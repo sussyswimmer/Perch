@@ -1,0 +1,453 @@
+import AppKit
+import SwiftUI
+
+// What every tile shares: its colors and metrics, its rounded shell, the small gauges, and the
+// edit mode (wiggle, remove button, drag to reorder).
+
+/// A measurement with its own color in the palettes that are not single-colored.
+enum Signal {
+    case cpu, gpu, ram, temp, down, up, battery, disk
+}
+
+/// Colors and metrics of the tiles in one bar. Handed down through the environment, so the same
+/// tile views draw the real dock, the settings preview and the library.
+struct TileStyle {
+    var h: CGFloat = 56
+    var look: Look = Palette.all[0].look
+    /// True in the settings window and the library, where there is nothing behind the bar to blur.
+    var preview = false
+
+    /// Scale of everything inside a tile. Tiles are designed at a height of 56 points.
+    var u: CGFloat { h / 56 }
+
+    private var barLuminance: Double {
+        Color(hex: look.barHex).luminance * look.barOpacity + (look.blur ? 0.18 : 0.5) * (1 - look.barOpacity)
+    }
+
+    var isLight: Bool {
+        Color(hex: look.tileHex).luminance * look.tileOpacity + barLuminance * (1 - look.tileOpacity) > 0.55
+    }
+
+    var fill: Color { Color(hex: look.tileHex).opacity(look.tileOpacity) }
+    var fg: Color { isLight ? Color(hex: "#14161A") : Color(hex: "#F2F5F7") }
+    var dim: Color { fg.opacity(0.64) }
+    var faint: Color { fg.opacity(0.13) }
+    var accent: Color { Color(hex: look.accentHex) }
+    var radius: CGFloat { max(6, min(h * 0.3, CGFloat(look.radius) - 7)) }
+
+    func signal(_ signal: Signal) -> Color {
+        if look.mono { return accent }
+        let dark = isLight
+        switch signal {
+        case .cpu: return Color(hex: dark ? "#0A7DB8" : "#5EE6FF")
+        case .gpu: return Color(hex: dark ? "#BC1A76" : "#FF6BB5")
+        case .ram: return Color(hex: dark ? "#B26100" : "#FFB13B")
+        case .temp: return Color(hex: dark ? "#1B7F43" : "#7CF29A")
+        case .down: return Color(hex: dark ? "#2456D6" : "#6FA8FF")
+        case .up: return Color(hex: dark ? "#7A35C9" : "#C58CFF")
+        case .battery: return Color(hex: dark ? "#1B7F43" : "#7CF29A")
+        case .disk: return Color(hex: dark ? "#8F6A00" : "#FFD75E")
+        }
+    }
+
+    /// The data face: numbers and small capital labels.
+    func mono(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
+        .system(size: size * u, weight: weight, design: .monospaced)
+    }
+
+    /// The reading face: names and titles.
+    func text(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
+        .system(size: size * u, weight: weight, design: .rounded)
+    }
+}
+
+private struct TileStyleKey: EnvironmentKey {
+    static let defaultValue = TileStyle()
+}
+
+extension EnvironmentValues {
+    var tile: TileStyle {
+        get { self[TileStyleKey.self] }
+        set { self[TileStyleKey.self] = newValue }
+    }
+}
+
+extension TileSpec {
+    func width(_ h: CGFloat) -> CGFloat {
+        // A gap is narrower than a tile of the same size.
+        if kind == .spacer { return (h * (size == .compact ? 0.25 : size == .medium ? 0.55 : 1)).rounded() }
+        return (h * size.units).rounded()
+    }
+}
+
+/// The rounded box of a tile.
+struct TileShell<Content: View>: View {
+    let size: TileSize
+    let content: Content
+    @Environment(\.tile) private var t
+
+    init(_ size: TileSize, @ViewBuilder content: () -> Content) {
+        self.size = size
+        self.content = content()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
+        content
+            .foregroundStyle(t.fg)
+            .frame(width: (t.h * size.units).rounded(), height: t.h)
+            .background(t.fill)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(t.fg.opacity(0.09), lineWidth: 1))
+            .contentShape(shape)
+    }
+}
+
+/// The small capital label of a gauge.
+struct TileLabel: View {
+    let text: String
+    @Environment(\.tile) private var t
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(t.mono(8, .semibold))
+            .tracking(0.9 * t.u)
+            .foregroundStyle(t.dim)
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+struct RingGauge: View {
+    let value: Double
+    var color: Color
+    var width: CGFloat = 4
+    /// False for a reading that changes with every sample: gliding to each new value would redraw
+    /// the ring for half a second out of every two.
+    var animated = true
+    @Environment(\.tile) private var t
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(t.faint, lineWidth: width)
+            Circle()
+                .trim(from: 0, to: min(1, max(0.004, value)))
+                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(width / 2)
+        .animation(reduceMotion || !animated ? nil : .easeOut(duration: 0.5), value: value)
+    }
+}
+
+/// A line graph of recent samples, newest at the right edge.
+struct Sparkline: View {
+    let values: [Double]
+    /// The value at the top edge. Nil scales to the largest sample.
+    var ceiling: Double? = 1
+    var color: Color
+    var second: [Double] = []
+    var secondColor: Color = .clear
+    @Environment(\.tile) private var t
+
+    var body: some View {
+        Canvas { context, size in
+            // A dotted rule through the middle, as on a scope.
+            var rule = Path()
+            rule.move(to: CGPoint(x: 0, y: size.height / 2))
+            rule.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+            context.stroke(rule, with: .color(t.faint), style: StrokeStyle(lineWidth: 1, dash: [1, 3]))
+
+            let top = max(ceiling ?? max(values.max() ?? 0, second.max() ?? 0), 0.0001)
+            draw(second, top: top, color: secondColor, filled: false, in: &context, size: size)
+            draw(values, top: top, color: color, filled: true, in: &context, size: size)
+        }
+    }
+
+    private func draw(_ samples: [Double], top: Double, color: Color, filled: Bool, in context: inout GraphicsContext, size: CGSize) {
+        guard samples.count > 1 else { return }
+        let step = size.width / CGFloat(SystemStats.historyLength - 1)
+        let start = size.width - step * CGFloat(samples.count - 1)
+        var line = Path()
+        for (index, sample) in samples.enumerated() {
+            let point = CGPoint(
+                x: start + CGFloat(index) * step,
+                y: size.height - 1 - CGFloat(min(max(sample / top, 0), 1)) * (size.height - 2)
+            )
+            if index == 0 { line.move(to: point) } else { line.addLine(to: point) }
+        }
+        if filled {
+            var area = line
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.addLine(to: CGPoint(x: start, y: size.height))
+            area.closeSubpath()
+            context.fill(area, with: .linearGradient(
+                Gradient(colors: [color.opacity(0.34), color.opacity(0)]),
+                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
+            ))
+        }
+        context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+    }
+}
+
+/// A level shown as lit segments, like the meter of a tape deck.
+struct SegMeter: View {
+    let value: Double
+    var color: Color
+    var segments = 12
+    var vertical = false
+    @Environment(\.tile) private var t
+
+    var body: some View {
+        Canvas { context, size in
+            let count = max(segments, 1)
+            let gap: CGFloat = 1.5
+            let length = ((vertical ? size.height : size.width) - gap * CGFloat(count - 1)) / CGFloat(count)
+            guard length > 0 else { return }
+            let lit = value > 0.01 ? max(1, Int((min(value, 1) * Double(count)).rounded())) : 0
+            for index in 0..<count {
+                let offset = CGFloat(index) * (length + gap)
+                let rect = vertical
+                    ? CGRect(x: 0, y: size.height - offset - length, width: size.width, height: length)
+                    : CGRect(x: offset, y: 0, width: length, height: size.height)
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: min(length, 2) / 2),
+                    with: .color(index < lit ? color : t.faint)
+                )
+            }
+        }
+    }
+}
+
+// MARK: Edit mode
+
+/// State of the dock itself that is not saved: edit mode and the open tile popover.
+@MainActor
+final class DockUI: ObservableObject {
+    static let shared = DockUI()
+
+    @Published var editing = false
+    /// The tile whose popover is open, if any. The dock stays up while it is.
+    @Published var popover: String?
+    @Published var draggingTile: String?
+    /// True while auto-hide has the dock off the screen. Animations rest then.
+    @Published var hidden = false
+    private var lastDismiss: (id: String, at: Date) = ("", .distantPast)
+
+    private init() {}
+
+    /// Opens or closes a tile's popover. A click on the tile while its popover is open has
+    /// already dismissed it, so that click must not open it again.
+    func toggle(_ id: String) {
+        if popover == id {
+            popover = nil
+        } else if !(lastDismiss.id == id && Date().timeIntervalSince(lastDismiss.at) < 0.25) {
+            popover = id
+        }
+    }
+
+    func binding(for id: String) -> Binding<Bool> {
+        Binding(
+            get: { self.popover == id },
+            set: { open in
+                if open {
+                    self.popover = id
+                } else if self.popover == id {
+                    self.popover = nil
+                    self.lastDismiss = (id, Date())
+                }
+            }
+        )
+    }
+}
+
+extension View {
+    /// A popover above a tile, tracked by DockUI so the dock does not hide under it.
+    func tilePopover<Panel: View>(_ id: String, @ViewBuilder panel: @escaping () -> Panel) -> some View {
+        popover(isPresented: DockUI.shared.binding(for: id), arrowEdge: .top, content: panel)
+    }
+}
+
+/// The menu entries every tile has.
+struct TileMenu: View {
+    let spec: TileSpec
+    @ObservedObject private var store = LayoutStore.shared
+    @ObservedObject private var ui = DockUI.shared
+
+    var body: some View {
+        if spec.kind.sizes.count > 1 {
+            Picker("Size", selection: Binding(
+                get: { spec.size },
+                set: { size in store.edit(spec.id) { $0.size = size } }
+            )) {
+                ForEach(spec.kind.sizes) { size in
+                    Text(size.title).tag(size)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+        }
+        Button("Move Left") { store.move(spec.id, by: -1) }
+        Button("Move Right") { store.move(spec.id, by: 1) }
+        Button("Remove " + spec.kind.title) { store.remove(spec.id) }
+        Divider()
+        if NotchStore.shared.has(spec.id) {
+            // A tile of the notch panel: the layout store passes the changes above on to the panel's own list.
+            Menu("Replace With") {
+                ForEach(TileCategory.allCases) { category in
+                    let kinds = NotchStore.kinds.filter { $0.category == category && $0 != .folder }
+                    if !kinds.isEmpty {
+                        Menu(category.title) {
+                            ForEach(kinds) { kind in
+                                Button(kind.title) { NotchStore.shared.replace(spec.id, with: kind) }
+                            }
+                        }
+                    }
+                }
+            }
+            Button(NotchStore.shared.editing ? "Done Rearranging" : "Rearrange Widgets") { NotchStore.shared.editing.toggle() }
+            Button("Panel Settings…") {
+                NotchController.shared.collapseAll()
+                AppDelegate.shared?.showSettings(pane: .notch)
+            }
+        } else {
+            Button(ui.editing ? "Done Editing" : "Edit Dock") { ui.editing.toggle() }
+            Button("Add Widgets…") { Library.shared.show() }
+            Button("Perch Settings…") { AppDelegate.shared?.showSettings() }
+        }
+    }
+}
+
+/// Edit-mode behavior of one tile: it wiggles, shows a remove button and can be dragged to a
+/// new place. Outside edit mode the tile is left alone.
+struct TileEditing: ViewModifier {
+    let spec: TileSpec
+    let h: CGFloat
+    @ObservedObject private var store = LayoutStore.shared
+    @ObservedObject private var ui = DockUI.shared
+    @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var model = DockModel.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var wiggle = false
+    @State private var pointer: CGFloat = 0
+    @State private var consumed: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let dragging = ui.draggingTile == spec.id
+        // Wide tiles turn less, so their ends move about as far as a small tile's.
+        let angle = ui.editing && !reduceMotion && !dragging ? (wiggle ? 1.3 : -1.3) / Double(max(1, spec.size.units)) : 0
+        content
+            .allowsHitTesting(!ui.editing)
+            .overlay {
+                if ui.editing { Color.clear.contentShape(Rectangle()) }
+            }
+            .rotationEffect(.degrees(angle))
+            .overlay(alignment: .topLeading) {
+                if ui.editing {
+                    Button { store.remove(spec.id) } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(.black)
+                            .frame(width: 17, height: 17)
+                            .background(Color.white, in: Circle())
+                            .overlay(Circle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5))
+                            .contentShape(Circle().inset(by: -4))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: -5, y: -5)
+                    .accessibilityLabel("Remove " + spec.kind.title)
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .scaleEffect(dragging ? 1.05 : 1)
+            .offset(x: pointer - consumed, y: dragging ? -5 : 0)
+            .zIndex(dragging ? 3 : 0)
+            .animation(ui.editing && !reduceMotion ? .easeInOut(duration: 0.13).repeatForever(autoreverses: true) : .easeOut(duration: 0.15), value: wiggle)
+            .animation(.easeOut(duration: 0.14), value: dragging)
+            .gesture(ui.editing ? drag : nil)
+            .onChange(of: ui.editing) { _, editing in wiggle = editing }
+            .onAppear { wiggle = ui.editing }
+    }
+
+    private func width(of tile: TileSpec) -> CGFloat {
+        tile.kind == .apps ? model.appsWidth(size: h, spacing: prefs.spacing) : tile.width(h)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .onChanged { value in
+                if ui.draggingTile != spec.id { ui.draggingTile = spec.id }
+                pointer = value.translation.width
+                for _ in 0..<4 {
+                    var step: CGFloat = 0
+                    withAnimation(DockDrag.settle) {
+                        step = store.reorderStep(spec.id, offset: pointer - consumed, spacing: prefs.spacing, width: width)
+                        consumed += step
+                    }
+                    if step == 0 { break }
+                }
+            }
+            .onEnded { _ in
+                withAnimation(DockDrag.settle) {
+                    pointer = 0
+                    consumed = 0
+                }
+                ui.draggingTile = nil
+            }
+    }
+}
+
+/// Picks the view of a tile.
+struct TileContent: View {
+    let spec: TileSpec
+
+    var body: some View {
+        switch spec.kind {
+        case .dotClock: DotClockTile(spec: spec)
+        case .digitalClock: DigitalClockTile(spec: spec)
+        case .analogClock: AnalogClockTile(spec: spec)
+        case .worldClock: WorldClockTile(spec: spec)
+        case .date: DateTile(spec: spec)
+        case .monthGrid: MonthGridTile(spec: spec)
+        case .daysLeft: DaysLeftTile(spec: spec)
+        case .events: EventsTile(spec: spec)
+        case .monitor: MonitorTile(spec: spec)
+        case .cpu: CPUTile(spec: spec)
+        case .gpu: GPUTile(spec: spec)
+        case .ram: MemoryTile(spec: spec)
+        case .thermal: ThermalTile(spec: spec)
+        case .network: NetworkTile(spec: spec)
+        case .disk: DiskTile(spec: spec)
+        case .battery: BatteryTile(spec: spec)
+        case .topMemory: TopAppsTile(spec: spec, byMemory: true)
+        case .topCPU: TopAppsTile(spec: spec, byMemory: false)
+        case .music: MusicTile(spec: spec)
+        case .pomodoro: PomodoroTile(spec: spec)
+        case .sounds: SoundsTile(spec: spec)
+        case .pet: PetTile(spec: spec)
+        case .gif: GifTile(spec: spec)
+        case .photo: PhotoTile(spec: spec)
+        case .quote: QuoteTile(spec: spec)
+        case .focus: FocusTile(spec: spec)
+        case .toggles: TogglesTile(spec: spec)
+        case .habits: HabitsTile(spec: spec)
+        case .screenTime: ScreenTimeTile(spec: spec)
+        case .listening: ListeningTile(spec: spec)
+        case .weather: WeatherTile(spec: spec)
+        case .wallpaper: WallpaperTile(spec: spec)
+        case .activeApps: ActiveAppsTile(spec: spec)
+        case .appGroup: AppGroupTile(spec: spec)
+        case .folder, .downloads: FolderTile(spec: spec)
+        case .shelf: ShelfTile(spec: spec)
+        case .shortcuts: ShortcutsTile(spec: spec)
+        case .trash: TrashTile(spec: spec)
+        case .app: SoloAppTile(spec: spec)
+        case .link: LinkTile(spec: spec)
+        case .spacer: SpacerBlock(spec: spec)
+        case .apps: EmptyView()
+        }
+    }
+}

@@ -1,0 +1,429 @@
+import AppKit
+import ApplicationServices
+import ScreenCaptureKit
+import SwiftUI
+
+struct WindowThumb: Identifiable {
+    let id: CGWindowID
+    let title: String
+    let frame: CGRect
+    var image: CGImage?
+    var failed = false
+}
+
+/// Accessibility helpers for focusing and closing one specific window of another app.
+enum AX {
+    static var trusted: Bool { AXIsProcessTrusted() }
+
+    static func prompt() {
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success else { return nil }
+        return ref as? String
+    }
+
+    private static func position(_ element: AXUIElement) -> CGPoint? {
+        var ref: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &ref) == .success,
+            let value = ref, CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
+        var point = CGPoint.zero
+        AXValueGetValue(value as! AXValue, .cgPoint, &point)
+        return point
+    }
+
+    static func window(pid: pid_t, title: String, frame: CGRect) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        var ref: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref) == .success,
+            let windows = ref as? [AXUIElement]
+        else { return nil }
+        func near(_ element: AXUIElement) -> Bool {
+            guard let p = position(element) else { return false }
+            return abs(p.x - frame.minX) < 4 && abs(p.y - frame.minY) < 4
+        }
+        func sameTitle(_ element: AXUIElement) -> Bool {
+            string(element, kAXTitleAttribute as String) == title
+        }
+        return windows.first { sameTitle($0) && near($0) }
+            ?? windows.first(where: near)
+            ?? windows.first(where: sameTitle)
+    }
+
+    static func raise(_ window: AXUIElement) {
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+    }
+
+    /// Makes the app frontmost. Works from a background app, unlike NSRunningApplication.activate.
+    static func bringToFront(pid: pid_t) {
+        AXUIElementSetAttributeValue(
+            AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue
+        )
+    }
+
+    static func close(_ window: AXUIElement) {
+        var ref: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &ref) == .success,
+            let button = ref, CFGetTypeID(button) == AXUIElementGetTypeID()
+        else { return }
+        AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+    }
+}
+
+/// Shows live thumbnails of an app's windows above its dock icon.
+@MainActor
+final class PreviewController: ObservableObject {
+    static let shared = PreviewController()
+
+    @Published private(set) var appName = ""
+    @Published private(set) var appIcon: NSImage?
+    @Published private(set) var windows: [WindowThumb] = []
+    @Published private(set) var permissionMissing = false
+    /// True once the user has been sent to grant Screen Recording in this run.
+    @Published private(set) var askedForAccess = false
+    @Published private(set) var loading = false
+
+    private var panel: NSPanel?
+    private var showTask: Task<Void, Never>?
+    private var hideTask: Task<Void, Never>?
+    private var hoverID: String?
+    private var currentID: String?
+    private var currentApp: NSRunningApplication?
+    private var anchor = CGPoint.zero
+    private var size = CGSize.zero
+    private var generation = 0
+
+    private init() {}
+
+    var isVisible: Bool { panel?.isVisible == true }
+    /// Screen frame of the preview panel while it is showing.
+    var visibleFrame: NSRect? { isVisible ? panel?.frame : nil }
+    var canControlWindows: Bool { AX.trusted }
+
+    // MARK: Hover flow
+
+    func iconEntered(id: String, app: NSRunningApplication?, name: String, icon: NSImage, anchor: CGPoint) {
+        hoverID = id
+        hideTask?.cancel()
+        showTask?.cancel()
+        guard Prefs.shared.previews, let app else {
+            close()
+            return
+        }
+        if currentID == id, isVisible { return }
+        let delay: UInt64 = isVisible ? 80_000_000 : 380_000_000
+        showTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled, let self else { return }
+            await self.present(id: id, app: app, name: name, icon: icon, anchor: anchor)
+        }
+    }
+
+    func iconExited(id: String) {
+        guard hoverID == id else { return }
+        hoverID = nil
+        showTask?.cancel()
+        scheduleHide()
+    }
+
+    func panelHover(_ inside: Bool) {
+        if inside {
+            hideTask?.cancel()
+        } else if hoverID == nil {
+            scheduleHide()
+        }
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            guard !Task.isCancelled else { return }
+            self?.close()
+        }
+    }
+
+    func close() {
+        showTask?.cancel()
+        hideTask?.cancel()
+        generation += 1
+        currentID = nil
+        currentApp = nil
+        panel?.orderOut(nil)
+    }
+
+    // MARK: Loading
+
+    private func present(id: String, app: NSRunningApplication, name: String, icon: NSImage, anchor: CGPoint) async {
+        generation += 1
+        let gen = generation
+        currentID = id
+        currentApp = app
+        self.anchor = anchor
+        appName = name
+        appIcon = icon
+        windows = []
+        ensurePanel()
+
+        guard CGPreflightScreenCaptureAccess() else {
+            permissionMissing = true
+            loading = false
+            show()
+            return
+        }
+        permissionMissing = false
+        loading = true
+        show()
+
+        let found = await Self.fetchWindows(pid: app.processIdentifier)
+        guard gen == generation else { return }
+        loading = false
+        windows = found.map { WindowThumb(id: $0.windowID, title: $0.title ?? "", frame: $0.frame) }
+        for window in found {
+            Task { [weak self] in
+                let image = await Self.capture(window)
+                guard let self, gen == self.generation,
+                      let index = self.windows.firstIndex(where: { $0.id == window.windowID })
+                else { return }
+                if let image {
+                    self.windows[index].image = image
+                } else {
+                    self.windows[index].failed = true
+                }
+            }
+        }
+    }
+
+    private func reload() {
+        guard let id = currentID, let app = currentApp, let icon = appIcon else { return }
+        let name = appName
+        let anchor = anchor
+        Task { await present(id: id, app: app, name: name, icon: icon, anchor: anchor) }
+    }
+
+    nonisolated private static func fetchWindows(pid: pid_t) async -> [SCWindow] {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        else { return [] }
+        let matching = content.windows.filter { window in
+            window.owningApplication?.processID == pid
+                && window.windowLayer == 0
+                && window.frame.width >= 120
+                && window.frame.height >= 80
+                && (window.isOnScreen || !(window.title ?? "").isEmpty)
+        }
+        return Array(matching.prefix(8))
+    }
+
+    nonisolated private static func capture(_ window: SCWindow) async -> CGImage? {
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let config = SCStreamConfiguration()
+        let scale = min(440 / window.frame.width, 280 / window.frame.height, 1)
+        config.width = max(Int(window.frame.width * scale), 16)
+        config.height = max(Int(window.frame.height * scale), 16)
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    // MARK: Window actions
+
+    func focus(_ thumb: WindowThumb) {
+        guard let app = currentApp else { return }
+        if AX.trusted {
+            if let window = AX.window(pid: app.processIdentifier, title: thumb.title, frame: thumb.frame) {
+                AX.raise(window)
+            }
+            AX.bringToFront(pid: app.processIdentifier)
+            app.activate(options: [])
+        } else if let url = app.bundleURL {
+            // Without Accessibility, Launch Services is the reliable way to bring an app forward.
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in }
+        }
+        close()
+    }
+
+    func closeWindow(_ thumb: WindowThumb) {
+        guard let app = currentApp, AX.trusted,
+              let window = AX.window(pid: app.processIdentifier, title: thumb.title, frame: thumb.frame)
+        else { return }
+        AX.close(window)
+        windows.removeAll { $0.id == thumb.id }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            self?.reload()
+        }
+    }
+
+    func requestScreenAccess() {
+        askedForAccess = true
+        if !CGRequestScreenCaptureAccess(),
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: Panel
+
+    private func ensurePanel() {
+        guard panel == nil else { return }
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 180),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        let root = PreviewView()
+            .environmentObject(self)
+            .fixedSize()
+        let host = SizingHostingView(rootView: root)
+        host.sizingOptions = [.intrinsicContentSize]
+        host.onIdealSize = { [weak self] size in self?.sizeChanged(size) }
+        p.contentView = host
+        panel = p
+        host.layoutSubtreeIfNeeded()
+        let ideal = host.intrinsicContentSize
+        if ideal.width > 1, ideal.height > 1 { size = ideal }
+    }
+
+    private func show() {
+        position()
+        panel?.orderFrontRegardless()
+    }
+
+    private func sizeChanged(_ newSize: CGSize) {
+        guard newSize.width > 1, newSize.height > 1 else { return }
+        size = newSize
+        position()
+    }
+
+    private func position() {
+        guard let panel, size.width > 1 else { return }
+        let screen = NSScreen.screens.first?.frame ?? .zero
+        var x = anchor.x - size.width / 2
+        x = max(screen.minX + 8, min(x, screen.maxX - size.width - 8))
+        panel.setFrame(NSRect(x: x, y: anchor.y, width: size.width, height: size.height), display: true)
+        panel.invalidateShadow()
+    }
+}
+
+struct PreviewView: View {
+    @EnvironmentObject var controller: PreviewController
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                if let icon = controller.appIcon {
+                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                }
+                Text(controller.appName).font(.system(size: 13, weight: .semibold))
+            }
+            if controller.permissionMissing {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(controller.askedForAccess
+                        ? "Turned Screen Recording on for Perch? Perch sees it after a restart."
+                        : "Window previews need Screen Recording access.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        if controller.askedForAccess {
+                            Button("Restart Perch") { AppDelegate.shared?.relaunch() }
+                        }
+                        Button(controller.askedForAccess ? "Open Settings…" : "Grant Access…") {
+                            controller.requestScreenAccess()
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                .frame(width: 230, alignment: .leading)
+            } else if controller.windows.isEmpty {
+                if controller.loading {
+                    ProgressView().controlSize(.small).frame(width: 200, height: 40)
+                } else {
+                    Text("No open windows")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 200, alignment: .leading)
+                }
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(controller.windows) { ThumbView(thumb: $0) }
+                }
+            }
+        }
+        .padding(12)
+        .background(VisualEffect(material: .hudWindow).clipShape(shape))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .onHoverAlways { controller.panelHover($0) }
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+struct ThumbView: View {
+    let thumb: WindowThumb
+    @EnvironmentObject var controller: PreviewController
+    @State private var hover = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.28))
+                if let image = thumb.image {
+                    Image(decorative: image, scale: 2)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .padding(5)
+                } else if thumb.failed {
+                    Image(systemName: "macwindow").font(.system(size: 30)).foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .frame(width: 200, height: 125)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(hover ? 1 : 0), lineWidth: 2)
+            )
+            .overlay(alignment: .topLeading) {
+                if hover && controller.canControlWindows {
+                    Button { controller.closeWindow(thumb) } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 17))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .black.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(6)
+                    .help("Close Window")
+                }
+            }
+            Text(thumb.title.isEmpty ? "Untitled" : thumb.title)
+                .font(.system(size: 11))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 190)
+        }
+        .contentShape(Rectangle())
+        .onHoverAlways { hover = $0 }
+        .onTapGesture { controller.focus(thumb) }
+    }
+}

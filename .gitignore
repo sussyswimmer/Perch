@@ -1,0 +1,11 @@
+# Build output
+build/
+dist/
+.build/
+
+# Local settings
+.signing-identity
+.claude/
+.playwright-mcp/
+.impeccable/
+.DS_Store

@@ -1,0 +1,156 @@
+import AppKit
+import SwiftUI
+
+final class DockPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Owns the dock window: sizing to content, placement at the screen bottom, and auto-hide.
+@MainActor
+final class DockController {
+    static let shared = DockController()
+
+    let panel: DockPanel
+    private var contentSize = CGSize(width: 400, height: 110)
+    private var hidden = false
+    private var lastInside = Date()
+    private var lastNearPreview = Date()
+    private var timer: Timer?
+
+    private init() {
+        panel = DockPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 110),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)))
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.becomesKeyOnlyIfNeeded = true
+
+        let root = DockView()
+            .environmentObject(Prefs.shared)
+            .environmentObject(DockModel.shared)
+            .environmentObject(Shelf.shared)
+            .environmentObject(MediaController.shared)
+            .fixedSize()
+        let host = SizingHostingView(rootView: root)
+        host.sizingOptions = [.intrinsicContentSize]
+        host.onIdealSize = { [weak self] size in self?.contentSizeChanged(size) }
+        panel.contentView = host
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.layout() }
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    func show() {
+        if let host = panel.contentView {
+            host.layoutSubtreeIfNeeded()
+            let ideal = host.intrinsicContentSize
+            if ideal.width > 1, ideal.height > 1 { contentSize = ideal }
+        }
+        layout()
+        panel.orderFrontRegardless()
+    }
+
+    /// Takes the dock off the screen, for the switch that turns Perch's dock off.
+    func hide() {
+        PreviewController.shared.close()
+        DockUI.shared.editing = false
+        panel.orderOut(nil)
+    }
+
+    private func contentSizeChanged(_ size: CGSize) {
+        guard size.width > 1, size.height > 1, size != contentSize else { return }
+        contentSize = size
+        layout()
+    }
+
+    private func targetFrame() -> NSRect {
+        let screen = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let width = min(contentSize.width, screen.width)
+        let x = screen.midX - width / 2
+        let y = hidden ? screen.minY - contentSize.height : screen.minY
+        return NSRect(x: x, y: y, width: width, height: contentSize.height)
+    }
+
+    private func layout() {
+        panel.setFrame(targetFrame(), display: true)
+    }
+
+    private func setHidden(_ value: Bool) {
+        guard value != hidden else { return }
+        hidden = value
+        DockUI.shared.hidden = value
+        if value { PreviewController.shared.close() }
+        NSAnimationContext.runAnimationGroup { context in
+            // Leaving is quicker than arriving, and each eases toward its resting place.
+            context.duration = value ? 0.16 : 0.2
+            context.timingFunction = CAMediaTimingFunction(name: value ? .easeIn : .easeOut)
+            panel.animator().setFrame(targetFrame(), display: true)
+            panel.animator().alphaValue = value ? 0 : 1
+        }
+    }
+
+    private func tick() {
+        let model = DockModel.shared
+        if model.draggingID != nil, NSEvent.pressedMouseButtons == 0 {
+            model.draggingID = nil
+        }
+        if DockUI.shared.draggingTile != nil, NSEvent.pressedMouseButtons == 0 {
+            DockUI.shared.draggingTile = nil
+        }
+        let mouse = NSEvent.mouseLocation
+        // Safety net: close a preview the pointer has left, even if a mouse-exit was never delivered.
+        if let previewFrame = PreviewController.shared.visibleFrame {
+            let near = panel.frame.insetBy(dx: -16, dy: -16).contains(mouse)
+                || previewFrame.insetBy(dx: -16, dy: -16).contains(mouse)
+            if near {
+                lastNearPreview = Date()
+            } else if Date().timeIntervalSince(lastNearPreview) > 0.6 {
+                PreviewController.shared.close()
+            }
+        } else {
+            lastNearPreview = Date()
+        }
+        guard Prefs.shared.autohide else {
+            if hidden { setHidden(false) }
+            return
+        }
+        let screen = NSScreen.screens.first?.frame ?? .zero
+        let frame = targetFrame()
+        if hidden {
+            if mouse.y <= screen.minY + 2, mouse.y >= screen.minY, mouse.x >= frame.minX, mouse.x <= frame.maxX {
+                lastInside = Date()
+                setHidden(false)
+            }
+            return
+        }
+        let iconSize = model.iconSize(preferred: Prefs.shared.iconSize, spacing: Prefs.shared.spacing)
+        let headroom = DockMetrics.headroom(iconSize: iconSize)
+        let bar = NSRect(x: frame.minX, y: screen.minY, width: frame.width, height: max(frame.height - headroom, 20))
+        // A preview holds the dock open only while the pointer is on it or on its way to it.
+        let onPreview = PreviewController.shared.visibleFrame?.insetBy(dx: -16, dy: -16).contains(mouse) ?? false
+        let ui = DockUI.shared
+        let hold = onPreview || Shelf.shared.popoverOpen || model.draggingID != nil
+            || ui.popover != nil || ui.editing || ui.draggingTile != nil || FolderOverlay.shared.isOpen
+        if hold || bar.insetBy(dx: -16, dy: -16).contains(mouse) {
+            lastInside = Date()
+        } else if Date().timeIntervalSince(lastInside) > Prefs.shared.hideDelay {
+            setHidden(true)
+        }
+    }
+}

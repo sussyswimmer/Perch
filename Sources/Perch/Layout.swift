@@ -1,0 +1,635 @@
+import AppKit
+import SwiftUI
+
+// The dock's contents as data: tiles in order, grouped into Spaces, each Space with its own look.
+// Saved as JSON in Application Support, so a later module (a notch panel, a launcher) can read
+// the same file.
+
+enum TileSize: String, Codable, CaseIterable, Identifiable {
+    case compact, medium, wide
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .compact: return "Compact"
+        case .medium: return "Medium"
+        case .wide: return "Wide"
+        }
+    }
+
+    var short: String {
+        switch self {
+        case .compact: return "S"
+        case .medium: return "M"
+        case .wide: return "L"
+        }
+    }
+
+    /// Width in tile heights. Every tile is one height tall; only the width changes.
+    var units: CGFloat {
+        switch self {
+        case .compact: return 1
+        case .medium: return 2.3
+        case .wide: return 4.2
+        }
+    }
+}
+
+enum TileCategory: String, CaseIterable, Identifiable {
+    case clock, calendar, system, music, mindfulness, weather, wallpaper, apps
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .clock: return "Clock"
+        case .calendar: return "Calendar"
+        case .system: return "System"
+        case .music: return "Music"
+        case .mindfulness: return "Mindfulness"
+        case .weather: return "Weather"
+        case .wallpaper: return "Wallpaper"
+        case .apps: return "Apps & Folders"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .clock: return "clock"
+        case .calendar: return "calendar"
+        case .system: return "cpu"
+        case .music: return "music.note"
+        case .mindfulness: return "leaf"
+        case .weather: return "cloud.sun"
+        case .wallpaper: return "photo"
+        case .apps: return "square.grid.2x2"
+        }
+    }
+}
+
+enum TileKind: String, Codable, CaseIterable, Identifiable {
+    case dotClock, digitalClock, analogClock, worldClock
+    case date, monthGrid, daysLeft, events
+    case monitor, cpu, gpu, ram, thermal, network, disk, battery, topMemory, topCPU
+    case music, pomodoro, sounds, pet, gif, photo, quote, weather, wallpaper
+    case toggles, habits, screenTime, listening, focus
+    case apps, app, link, spacer, activeApps, appGroup, folder, downloads, shelf, shortcuts, trash
+
+    var id: String { rawValue }
+
+    private var info: (title: String, blurb: String, category: TileCategory, sizes: [TileSize]) {
+        switch self {
+        case .dotClock: return ("Dot Clock", "The time on an LED dot matrix.", .clock, [.medium, .wide])
+        case .digitalClock: return ("Digital Clock", "Plain numerals, 12 or 24 hour.", .clock, [.compact, .medium])
+        case .analogClock: return ("Analog Clock", "A small face with a second hand.", .clock, [.compact])
+        case .worldClock: return ("World Clock", "The time in another city.", .clock, [.medium])
+        case .date: return ("Date", "Weekday and day number.", .calendar, [.compact, .medium])
+        case .monthGrid: return ("Month", "This month as a grid, today lit.", .calendar, [.medium])
+        case .daysLeft: return ("Days Left", "One dot per day of the month or year.", .calendar, [.medium, .wide])
+        case .events: return ("Next Events", "The next events from Calendar.", .calendar, [.medium, .wide])
+        case .monitor: return ("System Monitor", "CPU, GPU, memory, temperature and fan on one panel.", .system, [.wide])
+        case .cpu: return ("CPU", "Processor load with a live graph.", .system, [.compact, .medium, .wide])
+        case .gpu: return ("GPU", "Graphics load with a live graph.", .system, [.compact, .medium])
+        case .ram: return ("Memory", "Memory in use.", .system, [.compact, .medium])
+        case .thermal: return ("Temperature & Fan", "CPU temperature and fan speed, where the Mac reports them.", .system, [.compact, .medium])
+        case .network: return ("Network", "Download and upload speed.", .system, [.compact, .medium])
+        case .disk: return ("Disk", "Free space on the startup disk.", .system, [.compact, .medium])
+        case .battery: return ("Battery", "Charge level and charging state.", .system, [.compact, .medium])
+        case .topMemory: return ("Memory by App", "The three apps using the most memory.", .system, [.medium])
+        case .topCPU: return ("CPU by App", "The three apps using the most processor time.", .system, [.medium])
+        case .music: return ("Now Playing", "Spotify and Music: artwork, progress and controls.", .music, [.compact, .medium, .wide])
+        case .pomodoro: return ("Pomodoro", "Focus and break timer with a daily count.", .mindfulness, [.medium, .wide])
+        case .focus: return ("Focus", "One switch locks in for a set time and keeps chosen apps and sites away.", .mindfulness, [.medium, .wide])
+        case .sounds: return ("Background Sound", "Rain, waves, fire or wind, made as it plays.", .mindfulness, [.medium])
+        case .pet: return ("Pixel Bird", "A small bird that blinks, hops and dresses for the season.", .mindfulness, [.compact])
+        case .gif: return ("GIF", "Any animated GIF, in three sizes.", .mindfulness, [.compact, .medium, .wide])
+        case .photo: return ("Picture", "Any picture, with plain corners or a scalloped edge.", .mindfulness, [.compact, .medium, .wide])
+        case .quote: return ("Words", "A line of your own, drawn in dots.", .mindfulness, [.medium, .wide])
+        case .toggles: return ("Quick Toggles", "Round switches: Focus, dark mode, keep awake, desktop icons, microphone.", .system, [.medium, .wide])
+        case .habits: return ("Habits", "A square a day for up to four habits, with the streak.", .mindfulness, [.medium, .wide])
+        case .screenTime: return ("Screen Time", "The apps you had in front today, as bars.", .system, [.medium, .wide])
+        case .listening: return ("Listening", "This week's top artists and tracks, and the time you listened.", .music, [.medium, .wide])
+        case .weather: return ("Weather", "Conditions now and for the next hours.", .weather, [.compact, .medium, .wide])
+        case .wallpaper: return ("Wallpaper", "Step through generated wallpapers and apply one.", .wallpaper, [.medium])
+        case .apps: return ("Pinned Apps", "Your pinned apps, in a row.", .apps, [.compact])
+        case .app: return ("App", "One app, placed anywhere in the bar.", .apps, [.compact])
+        case .link: return ("Link", "A web address that opens with one click.", .apps, [.compact])
+        case .spacer: return ("Spacer", "A gap between tiles, in three widths, with or without a line.", .apps, [.compact, .medium, .wide])
+        case .activeApps: return ("Active Apps", "Open apps that are not pinned, in one tile.", .apps, [.compact])
+        case .appGroup: return ("App Group", "Up to nine apps behind one tile.", .apps, [.compact])
+        case .folder: return ("Folder", "A Finder folder with thumbnails.", .apps, [.compact])
+        case .downloads: return ("Downloads", "The Downloads folder, newest first.", .apps, [.compact])
+        case .shelf: return ("File Shelf", "Park files here and drag them out later.", .apps, [.compact])
+        case .shortcuts: return ("Shortcuts", "A menu of your chosen shortcuts.", .apps, [.compact])
+        case .trash: return ("Trash", "Drop files to trash them. Click to open.", .apps, [.compact])
+        }
+    }
+
+    var title: String { info.title }
+    var blurb: String { info.blurb }
+    var category: TileCategory { info.category }
+    var sizes: [TileSize] { info.sizes }
+    var defaultSize: TileSize { sizes.contains(.medium) ? .medium : sizes[0] }
+
+    /// Kinds that keep the system sampler running while they are in the dock.
+    static let stats: Set<TileKind> = [.monitor, .cpu, .gpu, .ram, .thermal, .network, .disk, .battery, .topMemory, .topCPU]
+    /// Kinds that may appear once per Space.
+    static let single: Set<TileKind> = [.apps, .activeApps, .downloads, .shelf, .shortcuts, .trash]
+}
+
+struct TileSpec: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var kind: TileKind
+    var size: TileSize
+    /// The folder of a folder tile.
+    var path: String?
+    /// The apps of an app group.
+    var paths: [String]?
+    /// A name or a setting of the tile: the time zone of a world clock, the name of a group.
+    var label: String?
+
+    init(_ kind: TileKind, _ size: TileSize? = nil, path: String? = nil, paths: [String]? = nil, label: String? = nil) {
+        self.kind = kind
+        self.size = size ?? kind.defaultSize
+        self.path = path
+        self.paths = paths
+        self.label = label
+    }
+}
+
+/// The colors and materials of one Space.
+struct Look: Codable, Equatable {
+    var palette: String
+    var barHex: String
+    var barOpacity: Double
+    var blur: Bool
+    var tileHex: String
+    var tileOpacity: Double
+    var accentHex: String
+    /// True draws every gauge in the accent color; false gives each measurement its own color.
+    var mono: Bool
+    var radius: Double
+    var border: Double
+    /// File name of a picture that fills the bar, in Perch's own folder. Nil for none.
+    var barImage: String?
+}
+
+struct Palette: Identifiable {
+    let look: Look
+    var id: String { look.palette }
+    var name: String { look.palette }
+
+    private init(_ name: String, bar: String, _ barOpacity: Double, blur: Bool = true, tile: String, _ tileOpacity: Double,
+                 accent: String, mono: Bool, radius: Double = 28, border: Double = 0.16) {
+        look = Look(palette: name, barHex: bar, barOpacity: barOpacity, blur: blur, tileHex: tile, tileOpacity: tileOpacity,
+                    accentHex: accent, mono: mono, radius: radius, border: border)
+    }
+
+    static let all: [Palette] = [
+        Palette("Phosphor", bar: "#0A0C10", 0.62, tile: "#12151B", 0.92, accent: "#5EE6FF", mono: false),
+        Palette("Terminal", bar: "#020805", 0.78, tile: "#06150D", 0.95, accent: "#3DFF8B", mono: true),
+        Palette("Amber CRT", bar: "#0D0803", 0.78, tile: "#1A1006", 0.95, accent: "#FFB13B", mono: true),
+        Palette("Ice", bar: "#CFE3F7", 0.42, tile: "#F3F9FF", 0.80, accent: "#1F6BFF", mono: false, radius: 30, border: 0.5),
+        Palette("Graphite", bar: "#2A2D33", 0.55, tile: "#3A3E46", 0.90, accent: "#FFFFFF", mono: true),
+        Palette("Blueprint", bar: "#071A3A", 0.75, tile: "#0D2B5E", 0.95, accent: "#7FD4FF", mono: true),
+        Palette("Infrared", bar: "#140406", 0.70, tile: "#2A070B", 0.95, accent: "#FF3B4E", mono: true),
+        Palette("Bubblegum", bar: "#2B0F3A", 0.60, tile: "#FF8AD8", 0.92, accent: "#5B1E8C", mono: true, radius: 30),
+        Palette("Sunset", bar: "#2A1020", 0.60, tile: "#FF9A5C", 0.95, accent: "#5A1038", mono: true),
+        Palette("Mint Chrome", bar: "#0E1F1C", 0.60, tile: "#BFF5DC", 0.92, accent: "#0B6B52", mono: true),
+        Palette("Vellum", bar: "#ECE7DC", 0.90, blur: false, tile: "#FFFFFF", 0.90, accent: "#2B3A8C", mono: true, radius: 22, border: 0.0),
+        Palette("Clear", bar: "#FFFFFF", 0.08, tile: "#000000", 0.30, accent: "#FFFFFF", mono: false, border: 0.25),
+    ]
+
+    static func named(_ name: String) -> Palette { all.first { $0.name == name } ?? all[0] }
+
+    /// A look built from a picture: a dark bar and tiles in the picture's overall color, and its
+    /// most vivid color as the accent. Dark tiles with a bright accent keep the text readable
+    /// whatever the picture is.
+    static func matching(_ image: NSImage) -> Look? {
+        let side = 24
+        guard
+            let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var sum = (r: 0.0, g: 0.0, b: 0.0)
+        var vivid = (r: 0.5, g: 0.8, b: 1.0)
+        var best = -1.0
+        for index in 0..<(side * side) {
+            let r = Double(pixels[index * 4]) / 255
+            let g = Double(pixels[index * 4 + 1]) / 255
+            let b = Double(pixels[index * 4 + 2]) / 255
+            sum.r += r; sum.g += g; sum.b += b
+            let high = max(r, g, b)
+            let score = (high - min(r, g, b)) * (0.4 + high)
+            if score > best {
+                best = score
+                vivid = (r, g, b)
+            }
+        }
+        let count = Double(side * side)
+        func hex(_ r: Double, _ g: Double, _ b: Double) -> String {
+            String(format: "#%02X%02X%02X", Int((min(max(r, 0), 1) * 255).rounded()), Int((min(max(g, 0), 1) * 255).rounded()), Int((min(max(b, 0), 1) * 255).rounded()))
+        }
+        let mean = (r: sum.r / count, g: sum.g / count, b: sum.b / count)
+        // Lift the accent until its brightest channel is nearly full.
+        let lift = 0.95 / max(vivid.r, vivid.g, vivid.b, 0.05)
+        return Look(
+            palette: "Wallpaper",
+            barHex: hex(mean.r * 0.3, mean.g * 0.3, mean.b * 0.3), barOpacity: 0.62, blur: true,
+            tileHex: hex(mean.r * 0.18 + 0.03, mean.g * 0.18 + 0.03, mean.b * 0.18 + 0.04), tileOpacity: 0.92,
+            accentHex: hex(vivid.r * lift, vivid.g * lift, vivid.b * lift), mono: true, radius: 28, border: 0.16
+        )
+    }
+}
+
+struct DockSpace: Codable, Identifiable {
+    var id: String = UUID().uuidString
+    var tiles: [TileSpec]
+    /// App bundle paths and spacer markers of the pinned-apps row, in order.
+    var pinned: [String]
+    var look: Look
+}
+
+/// A ready-made set of tiles and colors.
+struct Preset: Identifiable {
+    let name: String
+    let categories: [TileCategory]
+    let palette: String
+    let tiles: [TileSpec]
+    var id: String { name }
+
+    /// One line that lists what the preset holds.
+    var summary: String {
+        tiles.filter { $0.kind != .apps && $0.kind != .trash }.map { $0.kind.title }.joined(separator: " · ")
+    }
+
+    private static let tail: [TileSpec] = [TileSpec(.apps), TileSpec(.activeApps), TileSpec(.downloads), TileSpec(.trash)]
+
+    static let all: [Preset] = [
+        Preset(name: "Control Room", categories: [.system, .clock], palette: "Phosphor",
+               tiles: [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.network)] + tail),
+        Preset(name: "Green Screen", categories: [.system, .clock], palette: "Terminal",
+               tiles: [TileSpec(.dotClock, .wide), TileSpec(.cpu), TileSpec(.ram), TileSpec(.topCPU)] + tail),
+        Preset(name: "Deep Work", categories: [.mindfulness, .calendar], palette: "Graphite",
+               tiles: [TileSpec(.digitalClock), TileSpec(.pomodoro, .wide), TileSpec(.events, .wide)] + tail),
+        Preset(name: "Daybreak", categories: [.weather, .calendar, .music], palette: "Vellum",
+               tiles: [TileSpec(.weather, .wide), TileSpec(.date, .compact), TileSpec(.monthGrid), TileSpec(.music)] + tail),
+        Preset(name: "Listening Room", categories: [.music, .clock], palette: "Sunset",
+               tiles: [TileSpec(.analogClock), TileSpec(.music, .wide), TileSpec(.daysLeft)] + tail),
+        Preset(name: "Millennium", categories: [.clock, .system, .music], palette: "Ice",
+               tiles: [TileSpec(.digitalClock), TileSpec(.date, .compact), TileSpec(.cpu, .compact), TileSpec(.ram, .compact),
+                       TileSpec(.battery, .compact), TileSpec(.music)] + tail),
+        Preset(name: "Amber Watch", categories: [.system], palette: "Amber CRT",
+               tiles: [TileSpec(.dotClock), TileSpec(.thermal), TileSpec(.gpu), TileSpec(.disk)] + tail),
+        Preset(name: "Countdown", categories: [.calendar, .mindfulness], palette: "Infrared",
+               tiles: [TileSpec(.daysLeft, .wide), TileSpec(.date), TileSpec(.pomodoro)] + tail),
+        Preset(name: "Backdrop", categories: [.wallpaper, .weather], palette: "Blueprint",
+               tiles: [TileSpec(.wallpaper), TileSpec(.dotClock), TileSpec(.weather, .compact)] + tail),
+        Preset(name: "Bare Minimum", categories: [.clock], palette: "Clear",
+               tiles: [TileSpec(.dotClock), TileSpec(.apps), TileSpec(.activeApps), TileSpec(.trash)]),
+    ]
+}
+
+private struct LayoutFile: Codable {
+    var version = 1
+    var current: Int
+    var spaces: [DockSpace]
+    /// The Space each display other than the main one shows: display name to Space id.
+    var displays: [String: String]?
+}
+
+@MainActor
+final class LayoutStore: ObservableObject {
+    static let shared = LayoutStore()
+
+    @Published private(set) var spaces: [DockSpace]
+    @Published private(set) var current: Int
+    /// The Space each display other than the main one shows.
+    @Published private(set) var displays: [String: String] = [:]
+    /// Displays that are connected now and have a dock, so the tiles of their Spaces get data.
+    private var liveDisplays = Set<String>()
+    /// The Space as it was before the last preset, for one step of undo.
+    @Published private(set) var beforePreset: DockSpace?
+    /// True while the widget library is open, so its previews get live data.
+    @Published var previewing = false
+    /// Colors taken from the artwork of the playing track. Never saved.
+    @Published var songLook: Look?
+    /// False in snapshot runs, so trying a layout there never changes the saved one.
+    var persists = true
+    private var saveWork: DispatchWorkItem?
+
+    static var directory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
+        return base.appendingPathComponent("Perch", isDirectory: true)
+    }
+
+    private static var fileURL: URL { directory.appendingPathComponent("layout.json") }
+
+    private init() {
+        let url = Self.fileURL
+        if let data = try? Data(contentsOf: url) {
+            if let file = try? JSONDecoder().decode(LayoutFile.self, from: data), !file.spaces.isEmpty {
+                spaces = file.spaces
+                current = min(max(file.current, 0), file.spaces.count - 1)
+                // Only Spaces that exist, each on one display, none of them the current one.
+                let known = Set(file.spaces.map(\.id))
+                var taken: Set<String> = [file.spaces[current].id]
+                displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
+                return
+            }
+            // A file this version cannot read is kept beside the new one, never overwritten.
+            try? FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent("layout-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
+        }
+        spaces = [Self.firstSpace()]
+        current = 0
+    }
+
+    /// The layout of a first launch: the apps already pinned, with the new tiles around them.
+    private static func firstSpace() -> DockSpace {
+        let defaults = UserDefaults.standard
+        let pinned = defaults.stringArray(forKey: "pinned") ?? DockModel.importSystemDock()
+        var tiles = [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.music), TileSpec(.apps), TileSpec(.activeApps)]
+        if defaults.bool(forKey: "showShortcuts") { tiles.append(TileSpec(.shortcuts)) }
+        if defaults.object(forKey: "showShelf") as? Bool ?? true { tiles.append(TileSpec(.shelf)) }
+        tiles.append(TileSpec(.downloads))
+        if defaults.object(forKey: "showTrash") as? Bool ?? true { tiles.append(TileSpec(.trash)) }
+        return DockSpace(tiles: tiles, pinned: pinned, look: Palette.all[0].look)
+    }
+
+    // MARK: Reading
+
+    var space: DockSpace { spaces[current] }
+    var tiles: [TileSpec] { space.tiles }
+    /// The colors in use: those of the album art while the song-tinted mode is on, else the Space's own.
+    var look: Look { songLook ?? space.look }
+
+    /// True when the current Space shows one of these kinds, so their data source should run.
+    func uses(_ kinds: Set<TileKind>) -> Bool {
+        if previewing || space.tiles.contains(where: { kinds.contains($0.kind) }) || NotchStore.shared.uses(kinds) { return true }
+        return liveDisplays.contains { key in space(onDisplay: key)?.tiles.contains { kinds.contains($0.kind) } ?? false }
+    }
+
+    func has(_ kind: TileKind) -> Bool { space.tiles.contains { $0.kind == kind } }
+
+    // MARK: Changing the current Space
+
+    func update(_ change: (inout DockSpace) -> Void) {
+        update(at: current, change)
+    }
+
+    private func update(at index: Int, _ change: (inout DockSpace) -> Void) {
+        var copy = spaces[index]
+        change(&copy)
+        spaces[index] = copy
+        changed()
+    }
+
+    /// The Space a tile is in. A tile of a Space on another display is changed where it is.
+    private func home(of id: String) -> Int? {
+        if tiles.contains(where: { $0.id == id }) { return current }
+        return spaces.firstIndex { $0.tiles.contains { $0.id == id } }
+    }
+
+    // MARK: Other displays
+
+    /// The Space a display other than the main one shows, if it has one.
+    func space(onDisplay key: String) -> DockSpace? {
+        guard let id = displays[key], id != space.id else { return nil }
+        return spaces.first { $0.id == id }
+    }
+
+    /// Gives a display a Space of its own the first time it is seen: a copy of the current one.
+    func ensureSpace(forDisplay key: String) {
+        guard space(onDisplay: key) == nil else { return }
+        // A Space that no display shows is used before a new one is made.
+        let taken = Set(displays.values).union([space.id])
+        if let free = spaces.first(where: { !taken.contains($0.id) }) {
+            displays[key] = free.id
+        } else {
+            var copy = space
+            copy.id = UUID().uuidString
+            copy.tiles = copy.tiles.map { var tile = $0; tile.id = UUID().uuidString; return tile }
+            spaces.append(copy)
+            displays[key] = copy.id
+            Hotkeys.shared.apply(Prefs.shared.spaceKeys)
+        }
+        changed()
+    }
+
+    func showSpaces(onDisplays keys: Set<String>) {
+        liveDisplays = keys
+    }
+
+    /// Shows a Space on a display. A Space is on one display at a time, so the two trade places.
+    func show(spaceID: String, onDisplay key: String) {
+        guard let here = displays[key], here != spaceID, spaces.contains(where: { $0.id == spaceID }) else { return }
+        if spaceID == space.id {
+            // Without a Space to give the main display in return, nothing changes.
+            guard let index = spaces.firstIndex(where: { $0.id == here }) else { return }
+            // It is on the main display: the main display takes this display's Space.
+            displays[key] = spaceID
+            current = index
+            beforePreset = nil
+            DockModel.shared.adoptPinned(space.pinned)
+        } else if let other = displays.first(where: { $0.value == spaceID })?.key {
+            displays[other] = here
+            displays[key] = spaceID
+        } else {
+            displays[key] = spaceID
+        }
+        changed()
+    }
+
+    func add(_ kind: TileKind, toSpace id: String) {
+        guard let index = spaces.firstIndex(where: { $0.id == id }) else { return }
+        if TileKind.single.contains(kind), spaces[index].tiles.contains(where: { $0.kind == kind }) { return }
+        update(at: index) { $0.tiles.append(TileSpec(kind)) }
+    }
+
+    private func changed() {
+        Prefs.shared.objectWillChange.send()
+        // Which open apps the bar shows depends on the tiles (Active Apps, app groups).
+        DockModel.shared.rebuild()
+        guard persists else { return }
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.saveNow() }
+        }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    func saveNow() {
+        guard persists else { return }
+        saveWork?.cancel()
+        saveWork = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(LayoutFile(current: current, spaces: spaces, displays: displays.isEmpty ? nil : displays)) else { return }
+        try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+        try? data.write(to: Self.fileURL, options: .atomic)
+    }
+
+    @discardableResult
+    func add(_ kind: TileKind, size: TileSize? = nil, path: String? = nil, paths: [String]? = nil, label: String? = nil) -> TileSpec? {
+        if TileKind.single.contains(kind), has(kind) { return nil }
+        let spec = TileSpec(kind, size, path: path, paths: paths, label: label)
+        update { space in
+            // New tiles go in front of the pinned apps, where the other widgets are.
+            let utilities: Set<TileKind> = [.activeApps, .downloads, .shelf, .shortcuts, .trash]
+            if kind.category != .apps, let apps = space.tiles.firstIndex(where: { $0.kind == .apps }) {
+                space.tiles.insert(spec, at: apps)
+            } else if [.app, .link, .spacer].contains(kind), let end = space.tiles.firstIndex(where: { utilities.contains($0.kind) }) {
+                // Apps, links and gaps go where apps are: in front of the utilities at the end.
+                space.tiles.insert(spec, at: end)
+            } else {
+                space.tiles.append(spec)
+            }
+        }
+        return spec
+    }
+
+    // A tile that is not in the dock is in the notch panel, which keeps its own list.
+
+    func remove(_ id: String) {
+        guard let at = home(of: id) else {
+            NotchStore.shared.remove(id)
+            return
+        }
+        update(at: at) { $0.tiles.removeAll { $0.id == id } }
+    }
+
+    func edit(_ id: String, _ change: (inout TileSpec) -> Void) {
+        guard let at = home(of: id) else {
+            NotchStore.shared.edit(id, change)
+            return
+        }
+        update(at: at) { space in
+            guard let index = space.tiles.firstIndex(where: { $0.id == id }) else { return }
+            change(&space.tiles[index])
+        }
+    }
+
+    func move(_ id: String, by offset: Int) {
+        guard let at = home(of: id), let from = spaces[at].tiles.firstIndex(where: { $0.id == id }) else {
+            NotchStore.shared.move(id, by: offset)
+            return
+        }
+        let to = from + offset
+        guard spaces[at].tiles.indices.contains(to) else { return }
+        update(at: at) { $0.tiles.swapAt(from, to) }
+    }
+
+    /// Live drag reorder, the same way the pinned apps do it: swaps the tile with its neighbor
+    /// once it is dragged past most of it, and returns how far the tile's own slot moved.
+    func reorderStep(_ id: String, offset: CGFloat, spacing: CGFloat, width: (TileSpec) -> CGFloat) -> CGFloat {
+        guard offset != 0, let index = tiles.firstIndex(where: { $0.id == id }) else { return 0 }
+        let direction = offset > 0 ? 1 : -1
+        let neighbor = index + direction
+        guard tiles.indices.contains(neighbor) else { return 0 }
+        let slot = width(tiles[neighbor]) + spacing
+        guard abs(offset) > slot * 0.6 else { return 0 }
+        update { $0.tiles.swapAt(index, neighbor) }
+        return CGFloat(direction) * slot
+    }
+
+    func setPinned(_ pinned: [String]) {
+        guard pinned != space.pinned else { return }
+        update { $0.pinned = pinned }
+    }
+
+    func setLook(_ change: (inout Look) -> Void) {
+        update { change(&$0.look) }
+    }
+
+    func apply(_ palette: Palette) {
+        update { $0.look = palette.look }
+    }
+
+    // MARK: Presets
+
+    func apply(_ preset: Preset) {
+        beforePreset = space
+        update { space in
+            // Tiles that hold the user's own things (folders, app groups) stay.
+            let kept = space.tiles.filter { [.folder, .appGroup, .app, .link].contains($0.kind) }
+            var tiles = preset.tiles.map { TileSpec($0.kind, $0.size, path: $0.path, paths: $0.paths, label: $0.label) }
+            let at = tiles.firstIndex { $0.kind == .activeApps } ?? tiles.count
+            tiles.insert(contentsOf: kept, at: at)
+            space.tiles = tiles
+            space.look = Palette.named(preset.palette).look
+        }
+    }
+
+    func undoPreset() {
+        guard let before = beforePreset else { return }
+        beforePreset = nil
+        update { space in
+            space.tiles = before.tiles
+            space.look = before.look
+        }
+    }
+
+    // MARK: Spaces
+
+    func select(_ index: Int) {
+        guard spaces.indices.contains(index), index != current else { return }
+        // A Space is on one display at a time: the display that showed it takes the one the main display leaves.
+        if let other = displays.first(where: { $0.value == spaces[index].id })?.key { displays[other] = space.id }
+        current = index
+        beforePreset = nil
+        DockModel.shared.adoptPinned(space.pinned)
+        changed()
+    }
+
+    func cycle(by offset: Int) {
+        guard spaces.count > 1 else { return }
+        select((current + offset + spaces.count) % spaces.count)
+    }
+
+    func addSpace(duplicate: Bool) {
+        var new: DockSpace
+        if duplicate {
+            new = space
+            new.id = UUID().uuidString
+            new.tiles = new.tiles.map { var tile = $0; tile.id = UUID().uuidString; return tile }
+        } else {
+            new = DockSpace(tiles: [TileSpec(.dotClock), TileSpec(.apps), TileSpec(.activeApps), TileSpec(.trash)],
+                            pinned: space.pinned, look: space.look)
+        }
+        spaces.insert(new, at: current + 1)
+        select(current + 1)
+        Hotkeys.shared.apply(Prefs.shared.spaceKeys)
+    }
+
+    func removeSpace(_ index: Int) {
+        guard spaces.count > 1, spaces.indices.contains(index) else { return }
+        let gone = spaces[index].id
+        displays = displays.filter { $0.value != gone }
+        spaces.remove(at: index)
+        current = min(current > index ? current - 1 : current, spaces.count - 1)
+        beforePreset = nil
+        // The main display takes a Space no other display shows, where there is one, so no
+        // display loses its own.
+        if displays.values.contains(space.id) {
+            let shown = Set(displays.values)
+            if let free = spaces.firstIndex(where: { !shown.contains($0.id) }) {
+                current = free
+            } else {
+                displays = displays.filter { $0.value != space.id }
+            }
+        }
+        DockModel.shared.adoptPinned(space.pinned)
+        changed()
+        Hotkeys.shared.apply(Prefs.shared.spaceKeys)
+        // A display that showed the removed Space gets another one.
+        SecondaryDocks.shared.apply()
+    }
+}

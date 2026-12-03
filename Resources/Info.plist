@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>Perch</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.perch.Perch</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Perch</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.4.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.perch.Perch</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>perch</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<false/>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Perch shows and controls what is playing in Music and Spotify, and empties the Trash when you ask it to.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Perch shows your next events on the calendar tile in the dock.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Perch uses the place of this Mac for the weather tile, rounded to about a kilometer.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Perch uses the place of this Mac for the weather tile, rounded to about a kilometer.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>

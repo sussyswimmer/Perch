@@ -1,0 +1,449 @@
+import AppKit
+import Combine
+import SwiftUI
+
+// The notch panel: a black shape that hangs from the top of each display. On a MacBook with a
+// notch it grows out of the notch; on any other display it is a small pill under the top edge.
+// It has three states: at rest (with the live activities beside it), a short notice, and open.
+
+final class NotchPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// What the panel looks like at one moment.
+enum NotchDisplay: Equatable {
+    case compact, notice, expanded
+}
+
+/// The measurements of one display's panel.
+struct NotchGeometry: Equatable {
+    /// True on a display with a camera housing.
+    var hasNotch = false
+    /// The housing itself, or the pill at rest on a display without one.
+    var pill = CGSize(width: 180, height: 26)
+    /// Gap between the top of the display and the pill. Zero under a housing.
+    var gap: CGFloat = 4
+    var screenWidth: CGFloat = 1440
+
+    /// Room the open panel keeps free at its top: nothing can be seen behind the housing.
+    var top: CGFloat { hasNotch ? max(pill.height - 2, 0) : 10 }
+    var expanded: CGSize {
+        CGSize(width: min(screenWidth - 40, 920), height: top + NotchLayout.toolbar + NotchStore.tileHeight + 16)
+    }
+    /// The window is this big at all times; the shape is drawn inside it.
+    /// It spans the display and reaches below the panel, for the dimming behind an open panel.
+    var canvas: CGSize { CGSize(width: max(screenWidth, expanded.width + 60), height: expanded.height + gap + 190) }
+}
+
+/// What runs beside the pill while the panel is closed.
+struct NotchActivity: Equatable {
+    var music = false
+    var timer = false
+
+    /// Room for the other live things: Claude Code, camera and microphone, a recording, a focus session, a sleep timer.
+    var extraLeft: CGFloat = 0
+    var extraRight: CGFloat = 0
+
+    var isEmpty: Bool { !music && !timer && extraLeft == 0 && extraRight == 0 }
+    var left: CGFloat { (music ? 26 : 0) + (timer ? 24 : 0) + extraLeft }
+    var right: CGFloat { (music ? 26 : 0) + (timer ? 90 : 0) + extraRight }
+    var wing: CGFloat { isEmpty ? 0 : max(left, right) + 12 }
+
+    @MainActor
+    static var current: NotchActivity {
+        let prefs = NotchPrefs.shared
+        return NotchActivity(
+            music: prefs.showMusic && MediaController.shared.now?.playing == true,
+            timer: prefs.showTimer && (Countdown.shared.active || Pomodoro.shared.running),
+            extraLeft: LiveStatus.shared.leftWidth,
+            extraRight: LiveStatus.shared.rightWidth
+        )
+    }
+}
+
+enum NotchLayout {
+    static let toolbar: CGFloat = 46
+
+    static func size(_ display: NotchDisplay, _ g: NotchGeometry, _ activity: NotchActivity, _ notice: Notice?) -> CGSize {
+        switch display {
+        case .expanded:
+            return g.expanded
+        case .notice:
+            let width: CGFloat = notice?.isSlim == true ? 300 : notice?.isTall == true ? 400 : 360
+            return CGSize(width: max(width, g.pill.width + 80), height: (g.hasNotch ? g.pill.height : 0) + (notice?.isTall == true ? 104 : 58))
+        case .compact:
+            if g.hasNotch { return CGSize(width: g.pill.width + activity.wing * 2, height: g.pill.height) }
+            return CGSize(width: max(g.pill.width, activity.isEmpty ? 0 : activity.left + activity.right + 64), height: g.pill.height)
+        }
+    }
+}
+
+/// The panel of one display.
+@MainActor
+final class NotchSurface: ObservableObject {
+    let screenID: CGDirectDisplayID
+    let panel: NotchPanel
+    @Published var expanded = false
+    /// True while the pointer rests on the closed pill. The pill swells a little to answer it.
+    @Published var hovering = false
+    @Published var geometry: NotchGeometry
+    fileprivate var screenFrame: CGRect
+    fileprivate var hoverSince: Date?
+    fileprivate var outsideSince: Date?
+    /// The shape on the screen as last worked out. Pointer events are checked against this copy,
+    /// so a moving pointer costs one comparison per panel.
+    fileprivate var hitRect = CGRect.zero
+
+    fileprivate init(screenID: CGDirectDisplayID, geometry: NotchGeometry, screenFrame: CGRect) {
+        self.screenID = screenID
+        self.geometry = geometry
+        self.screenFrame = screenFrame
+        panel = NotchPanel(
+            contentRect: NSRect(origin: .zero, size: geometry.canvas),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.ignoresMouseEvents = true
+        let host = NSHostingView(rootView: NotchRoot(surface: self))
+        host.sizingOptions = []
+        panel.contentView = host
+    }
+
+    func display(notice: Notice?) -> NotchDisplay {
+        expanded ? .expanded : notice != nil ? .notice : .compact
+    }
+
+    /// The black shape in screen coordinates, as it is now.
+    fileprivate var shapeRect: CGRect {
+        let notice = NoticeCenter.shared.current
+        let display = display(notice: notice)
+        let size = NotchLayout.size(display, geometry, NotchActivity.current, notice)
+        return CGRect(x: screenFrame.midX - size.width / 2, y: screenFrame.maxY - geometry.gap - size.height, width: size.width, height: size.height)
+    }
+
+    fileprivate func place() {
+        let canvas = geometry.canvas
+        panel.setFrame(
+            NSRect(x: screenFrame.midX - canvas.width / 2, y: screenFrame.maxY - canvas.height, width: canvas.width, height: canvas.height),
+            display: true
+        )
+    }
+}
+
+@MainActor
+final class NotchController: ObservableObject {
+    static let shared = NotchController()
+
+    @Published private(set) var surfaces: [NotchSurface] = []
+    /// True while something else owns the screen (the full-screen player).
+    var suspended = false {
+        didSet {
+            guard suspended != oldValue else { return }
+            for surface in surfaces { suspended ? surface.panel.orderOut(nil) : surface.panel.orderFrontRegardless() }
+        }
+    }
+    /// Keeps an open panel open whatever the pointer does, for the development aid that measures it.
+    var pinnedOpen = false
+    private var running = false
+    private var timer: Timer?
+    private var monitors: [Any] = []
+    private let dragBoard = NSPasteboard(name: .drag)
+    private var dragCountAtRest = NSPasteboard(name: .drag).changeCount
+    private var lastTick = Date.distantPast
+    private var detached: NSPanel?
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuild() }
+        }
+    }
+
+    /// Follows the settings: shows the panels, or takes them away.
+    func apply() {
+        NotchPrefs.shared.enabled ? start() : stop()
+    }
+
+    private func start() {
+        if !running {
+            running = true
+            // The pointer drives everything: its moves are watched, and each state that has to
+            // last a moment (resting on the pill, being away from the open panel) asks for one
+            // later look. The timer is a slow safety net (four looks a second).
+            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            timer?.tolerance = 0.08
+            if let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { [weak self] _ in
+                MainActor.assumeIsolated { self?.pointerMoved() }
+            }) { monitors.append(global) }
+            if let local = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .keyDown], handler: { [weak self] event in
+                MainActor.assumeIsolated { self?.local(event) ?? event }
+            }) { monitors.append(local) }
+        }
+        rebuild()
+    }
+
+    private func stop() {
+        guard running else { return }
+        running = false
+        timer?.invalidate()
+        timer = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        surfaces.forEach { $0.panel.orderOut(nil) }
+        surfaces = []
+        NotchStore.shared.visible = false
+        MediaController.shared.hold("notch", false)
+    }
+
+    static func geometry(for screen: NSScreen) -> NotchGeometry {
+        let prefs = NotchPrefs.shared
+        var g = NotchGeometry()
+        g.screenWidth = screen.frame.width
+        if screen.safeAreaInsets.top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            g.hasNotch = true
+            g.pill = CGSize(width: max(screen.frame.width - left.width - right.width, 120), height: screen.safeAreaInsets.top)
+            g.gap = 0
+        } else {
+            let bar = screen.frame.maxY - screen.visibleFrame.maxY
+            g.pill = CGSize(width: prefs.islandWidth, height: prefs.islandHeight)
+            g.gap = bar > g.pill.height ? ((bar - g.pill.height) / 2).rounded() : 4
+        }
+        return g
+    }
+
+    func rebuild() {
+        guard running else { return }
+        let prefs = NotchPrefs.shared
+        var screens = NSScreen.screens
+        if !prefs.allScreens {
+            let builtIn = screens.filter { $0.safeAreaInsets.top > 0 }
+            screens = builtIn.isEmpty ? Array(screens.prefix(1)) : builtIn
+        }
+        var kept: [NotchSurface] = []
+        for screen in screens {
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { continue }
+            let geometry = Self.geometry(for: screen)
+            let surface = surfaces.first { $0.screenID == number }
+                ?? NotchSurface(screenID: number, geometry: geometry, screenFrame: screen.frame)
+            surface.screenFrame = screen.frame
+            if surface.geometry != geometry { surface.geometry = geometry }
+            surface.place()
+            if !suspended { surface.panel.orderFrontRegardless() }
+            kept.append(surface)
+        }
+        // A panel whose display is gone is taken apart: the view holds the surface and the
+        // surface holds the panel, so it would otherwise stay alive and keep redrawing.
+        for old in surfaces where !kept.contains(where: { $0 === old }) {
+            old.expanded = false
+            old.panel.orderOut(nil)
+            old.panel.contentView = nil
+        }
+        surfaces = kept
+        if !surfaces.contains(where: { $0.expanded }), detached?.isVisible != true { NotchStore.shared.visible = false }
+        refreshShapes()
+        MediaController.shared.hold("notch", prefs.showMusic)
+    }
+
+    /// A panel that is never put on the screen, for the snapshot development aid.
+    func previewSurface(hasNotch: Bool) -> NotchSurface {
+        var geometry = NotchGeometry()
+        geometry.hasNotch = hasNotch
+        geometry.pill = hasNotch ? CGSize(width: 200, height: 34) : CGSize(width: 180, height: 26)
+        geometry.gap = hasNotch ? 0 : 4
+        return NotchSurface(screenID: 0, geometry: geometry, screenFrame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+    }
+
+    // MARK: Pointer
+
+    private func refreshShapes() {
+        for surface in surfaces { surface.hitRect = surface.shapeRect }
+    }
+
+    /// Lets clicks through everywhere but on the shape itself.
+    private func aim() {
+        let mouse = NSEvent.mouseLocation
+        for surface in surfaces {
+            let inside = surface.hitRect.insetBy(dx: -1, dy: -3).contains(mouse)
+            if surface.panel.ignoresMouseEvents == inside { surface.panel.ignoresMouseEvents = !inside }
+        }
+    }
+
+    private func local(_ event: NSEvent) -> NSEvent? {
+        if event.type == .keyDown {
+            // Escape closes whatever is open, the topmost thing first.
+            guard event.keyCode == 53 else { return event }
+            if PlayerWindow.shared.isOpen { PlayerWindow.shared.close(); return nil }
+            if FolderOverlay.shared.isOpen { FolderOverlay.shared.close(); return nil }
+            if let open = surfaces.first(where: { $0.expanded && $0.panel.isKeyWindow }) {
+                collapse(open)
+                return nil
+            }
+            return event
+        }
+        pointerMoved()
+        return event
+    }
+
+    private func pointerMoved() {
+        // The pointer leaving the shape must give the clicks back to what is under it at once.
+        aim()
+        if Date().timeIntervalSince(lastTick) > 0.04 { tick() }
+    }
+
+    /// Looks again after a state has had time to last.
+    private func lookAgain(after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    /// True while a drag of files is under way.
+    private var draggingFiles: Bool {
+        let board = dragBoard
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            dragCountAtRest = board.changeCount
+            return false
+        }
+        return board.changeCount != dragCountAtRest && board.types?.contains(.fileURL) == true
+    }
+
+    private func tick() {
+        lastTick = Date()
+        guard !suspended else { return }
+        refreshShapes()
+        aim()
+        let mouse = NSEvent.mouseLocation
+        let now = Date()
+        let files = draggingFiles
+        for surface in surfaces {
+            let rect = surface.hitRect
+            if surface.expanded {
+                let inside = rect.insetBy(dx: -14, dy: -14).contains(mouse)
+                if inside || holdsOpen(surface) {
+                    surface.outsideSince = nil
+                } else if let since = surface.outsideSince {
+                    if now.timeIntervalSince(since) > 0.45 { collapse(surface) }
+                } else {
+                    surface.outsideSince = now
+                    lookAgain(after: 0.47)
+                }
+            } else {
+                // The top edge of the display counts, so a pointer pushed against it still opens the panel.
+                let zone = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + surface.geometry.gap + 2)
+                guard zone.contains(mouse) else {
+                    surface.hoverSince = nil
+                    if surface.hovering { surface.hovering = false }
+                    continue
+                }
+                if !surface.hovering { surface.hovering = true }
+                // With a timer's buttons on the pill, the pointer gets time to reach them. A message
+                // notice is answered where it is, so resting on it does not open the panel.
+                let wait = NotchActivity.current.timer ? 0.55 : 0.16
+                if files {
+                    expand(surface, tab: .shelf)
+                } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0, NoticeCenter.shared.current?.isTall != true {
+                    if let since = surface.hoverSince {
+                        if now.timeIntervalSince(since) > wait { expand(surface) }
+                    } else {
+                        surface.hoverSince = now
+                        lookAgain(after: wait + 0.02)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Things that keep an open panel open while the pointer is elsewhere.
+    private func holdsOpen(_ surface: NotchSurface) -> Bool {
+        if pinnedOpen || DockUI.shared.popover != nil || NSEvent.pressedMouseButtons != 0 { return true }
+        // A menu or an alert opened from the panel: the pointer is on it, not on the panel.
+        if RunLoop.current.currentMode == .eventTracking || NSApp.modalWindow != nil { return true }
+        if !(surface.panel.childWindows ?? []).isEmpty { return true }
+        if FolderOverlay.shared.isOpen { return true }
+        return surface.panel.isKeyWindow && !NotchSearch.shared.query.isEmpty
+    }
+
+    func expand(_ surface: NotchSurface, tab: NotchTab? = nil) {
+        if let tab { NotchStore.shared.tab = tab }
+        guard !surface.expanded else { return }
+        surface.hoverSince = nil
+        surface.outsideSince = nil
+        surface.hovering = false
+        NotchStore.shared.visible = true
+        Wallpaper.shared.load()
+        surface.expanded = true
+        refreshShapes()
+        aim()
+    }
+
+    func collapse(_ surface: NotchSurface) {
+        guard surface.expanded else { return }
+        surface.expanded = false
+        surface.hoverSince = nil
+        NotchStore.shared.editing = false
+        NotchSearch.shared.query = ""
+        surface.panel.makeFirstResponder(nil)
+        if !surfaces.contains(where: { $0.expanded }), detached?.isVisible != true { NotchStore.shared.visible = false }
+        refreshShapes()
+        aim()
+    }
+
+    /// Brings a window back when the place it remembers is on a display that is no longer there.
+    static func keepOnScreen(_ window: NSWindow) {
+        guard !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) else { return }
+        window.center()
+    }
+
+    func collapseAll() {
+        surfaces.forEach(collapse)
+    }
+
+    // MARK: Detached window
+
+    /// The open panel as a window of its own that stays where it is put.
+    func detach() {
+        collapseAll()
+        if detached == nil {
+            let size = CGSize(width: 900, height: NotchLayout.toolbar + NotchStore.tileHeight + 26)
+            let panel = NotchPanel(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+            )
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = true
+            panel.isMovableByWindowBackground = true
+            panel.hidesOnDeactivate = false
+            panel.becomesKeyOnlyIfNeeded = true
+            let host = NSHostingView(rootView: DetachedNotch().frame(width: size.width, height: size.height))
+            host.sizingOptions = []
+            panel.contentView = host
+            panel.center()
+            panel.setFrameAutosaveName("PerchDetachedNotch")
+            Self.keepOnScreen(panel)
+            detached = panel
+        }
+        NotchStore.shared.visible = true
+        detached?.orderFrontRegardless()
+    }
+
+    func closeDetached() {
+        detached?.orderOut(nil)
+        if !surfaces.contains(where: { $0.expanded }) { NotchStore.shared.visible = false }
+    }
+}

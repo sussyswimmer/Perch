@@ -1,0 +1,203 @@
+import AppKit
+import SwiftUI
+
+// The notch panel's own settings and tiles. The panel shows the same tile views as the dock, at
+// a larger height, so everything a tile needs (player, timer, weather) is the shared state the
+// dock already uses.
+
+enum NotchTab: String, CaseIterable, Identifiable {
+    case home, live, calendar, shelf, clips, timer
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return "Widgets"
+        case .live: return "Now"
+        case .calendar: return "Calendar"
+        case .shelf: return "Shelf"
+        case .clips: return "Clipboard"
+        case .timer: return "Timer"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .home: return "house.fill"
+        case .live: return "dot.radiowaves.left.and.right"
+        case .calendar: return "calendar"
+        case .shelf: return "tray.fill"
+        case .clips: return "doc.on.clipboard.fill"
+        case .timer: return "timer"
+        }
+    }
+}
+
+/// Settings of the notch panel, the notices and the music views.
+@MainActor
+final class NotchPrefs: ObservableObject {
+    static let shared = NotchPrefs()
+
+    @AppStorage("notch.enabled") var enabled: Bool = true
+    /// False keeps the panel on the built-in display only.
+    @AppStorage("notch.allScreens") var allScreens: Bool = true
+    @AppStorage("notch.openOnHover") var openOnHover: Bool = true
+    /// Size of the pill on a display without a notch.
+    @AppStorage("notch.islandWidth") var islandWidth: Double = 180
+    @AppStorage("notch.islandHeight") var islandHeight: Double = 26
+    /// Dims the screen behind the open panel.
+    @AppStorage("notch.dim") var dim: Bool = true
+    /// "black", "glass", "tinted", "clear" or "image".
+    @AppStorage("notch.material") var material: String = "black"
+    @AppStorage("notch.image") var imagePath: String = ""
+
+    @AppStorage("notch.showMusic") var showMusic: Bool = true
+    @AppStorage("notch.showTimer") var showTimer: Bool = true
+
+    @AppStorage("notch.noticePower") var noticePower: Bool = true
+    @AppStorage("notch.noticeAudio") var noticeAudio: Bool = true
+    /// Off until asked for: watching Downloads makes macOS ask for access to that folder.
+    @AppStorage("notch.noticeDownloads") var noticeDownloads: Bool = false
+    @AppStorage("notch.noticeVolume") var noticeVolume: Bool = false
+    /// Meters for the brightness and keyboard-light keys. Needs the Accessibility permission.
+    @AppStorage("notch.noticeKeys") var noticeKeys: Bool = false
+    /// Notices for incoming messages. Needs Full Disk Access.
+    @AppStorage("notch.noticeMessages") var noticeMessages: Bool = false
+    /// The particles of the full-screen player follow the real sound. Needs Screen Recording.
+    @AppStorage("music.realSound") var realSound: Bool = false
+
+    /// Off until the user starts it in the Clipboard tab.
+    @AppStorage("clips.enabled") var clipsEnabled: Bool = false
+    @AppStorage("clips.screenshots") var clipsScreenshots: Bool = false
+    /// Off by default: loading a preview opens the copied address, which can use up a one-time link.
+    @AppStorage("clips.linkPreviews") var linkPreviews: Bool = false
+
+    @AppStorage("music.cardStyle") var cardStyle: String = MusicCardStyle.fullArt.rawValue
+    @AppStorage("music.floatStyle") var floatStyle: String = MusicCardStyle.vinyl.rawValue
+    @AppStorage("music.playerStyle") var playerStyle: String = PlayerStyle.vinyl.rawValue
+
+    private init() {}
+}
+
+@MainActor
+final class NotchStore: ObservableObject {
+    static let shared = NotchStore()
+    /// Height of the tiles in the open panel. The dock's tiles are drawn for 56 points and scale.
+    static let tileHeight: CGFloat = 132
+
+    @Published private(set) var tiles: [TileSpec]
+    @Published var tab = NotchTab.home
+    /// True while a panel is open, so its tiles get live data.
+    @Published var visible = false
+    /// True while the tiles can be dragged to a new place, resized, swapped and removed.
+    @Published var editing = false
+    /// False in snapshot runs.
+    var persists = true
+
+    /// Kinds that make no sense in the panel: the pinned-apps row and the dock's own utilities.
+    static let excluded: Set<TileKind> = [.apps, .shelf, .shortcuts, .trash, .wallpaper]
+    static var kinds: [TileKind] { TileKind.allCases.filter { !excluded.contains($0) } }
+
+    private static var fileURL: URL { LayoutStore.directory.appendingPathComponent("notch.json") }
+
+    private init() {
+        if let data = try? Data(contentsOf: Self.fileURL), let saved = try? JSONDecoder().decode([TileSpec].self, from: data) {
+            tiles = saved
+        } else {
+            tiles = [TileSpec(.music, .wide), TileSpec(.weather, .medium), TileSpec(.daysLeft, .medium), TileSpec(.events, .medium), TileSpec(.pet, .compact)]
+        }
+    }
+
+    func uses(_ kinds: Set<TileKind>) -> Bool {
+        visible && tiles.contains { kinds.contains($0.kind) }
+    }
+
+    func has(_ id: String) -> Bool { tiles.contains { $0.id == id } }
+
+    private func save() {
+        guard persists else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(tiles) else { return }
+        try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
+        try? data.write(to: Self.fileURL, options: .atomic)
+    }
+
+    func set(_ new: [TileSpec]) {
+        tiles = new
+        save()
+    }
+
+    func add(_ kind: TileKind, size: TileSize? = nil, path: String? = nil, label: String? = nil) {
+        tiles.append(TileSpec(kind, size, path: path, label: label))
+        save()
+    }
+
+    func remove(_ id: String) {
+        tiles.removeAll { $0.id == id }
+        save()
+    }
+
+    func edit(_ id: String, _ change: (inout TileSpec) -> Void) {
+        guard let index = tiles.firstIndex(where: { $0.id == id }) else { return }
+        change(&tiles[index])
+        save()
+    }
+
+    /// Puts another widget in the place of a tile.
+    func replace(_ id: String, with kind: TileKind) {
+        edit(id) { tile in
+            tile.kind = kind
+            tile.size = kind.defaultSize
+            tile.path = nil
+            tile.paths = nil
+            tile.label = nil
+        }
+    }
+
+    /// Live drag reorder: swaps the tile with its neighbor once it is dragged past most of it,
+    /// and returns how far the tile's own slot moved.
+    func reorderStep(_ id: String, offset: CGFloat, spacing: CGFloat, height: CGFloat) -> CGFloat {
+        guard offset != 0, let index = tiles.firstIndex(where: { $0.id == id }) else { return 0 }
+        let direction = offset > 0 ? 1 : -1
+        let neighbor = index + direction
+        guard tiles.indices.contains(neighbor) else { return 0 }
+        let slot = tiles[neighbor].width(height) + spacing
+        guard abs(offset) > slot * 0.55 else { return 0 }
+        tiles.swapAt(index, neighbor)
+        save()
+        return CGFloat(direction) * slot
+    }
+
+    func move(_ id: String, by offset: Int) {
+        guard let from = tiles.firstIndex(where: { $0.id == id }) else { return }
+        let to = from + offset
+        guard tiles.indices.contains(to) else { return }
+        tiles.swapAt(from, to)
+        save()
+    }
+
+    /// The colors of the panel. The accent, and with the glass materials the tile colors too,
+    /// follow the palette of the dock, so one palette recolors both.
+    var look: Look {
+        let dock = LayoutStore.shared.look
+        let accent = Color(hex: dock.accentHex).luminance > 0.32 ? dock.accentHex : "#FF9F2E"
+        switch NotchPrefs.shared.material {
+        case "glass":
+            // Dark Liquid Glass, with tiles that are a light film on it.
+            return Look(palette: "Notch", barHex: "#000000", barOpacity: 0.46, blur: true, tileHex: "#FFFFFF",
+                        tileOpacity: 0.09, accentHex: accent, mono: dock.mono, radius: 26, border: 0.2)
+        case "tinted":
+            return Look(palette: "Notch", barHex: dock.barHex, barOpacity: 0.7, blur: true, tileHex: dock.tileHex,
+                        tileOpacity: dock.tileOpacity, accentHex: dock.accentHex, mono: dock.mono, radius: 26, border: 0.16)
+        case "clear":
+            return Look(palette: "Notch", barHex: "#000000", barOpacity: 0.16, blur: true, tileHex: "#000000",
+                        tileOpacity: 0.36, accentHex: accent, mono: dock.mono, radius: 26, border: 0.22)
+        case "image":
+            return Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#101012",
+                        tileOpacity: 0.72, accentHex: accent, mono: dock.mono, radius: 26, border: 0)
+        default:
+            return Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#1C1C1E",
+                        tileOpacity: 1, accentHex: accent, mono: dock.mono, radius: 26, border: 0)
+        }
+    }
+}
