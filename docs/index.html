@@ -22,7 +22,7 @@
 @font-face{font-family:"JetBrains Mono";src:url("assets/fonts/jetbrains-mono.woff2") format("woff2");font-weight:400 700;font-display:swap}
 :root{
   --paper:#E7EAEF;--raised:#F5F7FA;--ink:#121A2C;--ink-2:#465068;--line:#C5CCD8;
-  --navy:#16233F;--navy-2:#24376A;--coral:#F26B5B;--sun:#F6BE4F;--mint:#5FCFAB;--focus:#2450E6;
+  --navy:#16233F;--navy-2:#24376A;--focus:#2450E6;
   --night:#0B0D13;--night-2:#171A23;--on-night:#EEF0F5;--on-night-2:#A8B0C2;--focus-night:#A9BCFF;
   --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;--s8:64px;--s9:96px;--s10:128px;
   --r1:8px;--r2:12px;--r3:20px;--r4:28px;--pill:999px;
@@ -121,12 +121,12 @@ legend{padding:0;margin-bottom:var(--s3)}
 .note{font-size:var(--t-sm);color:var(--ink-2);max-width:60ch}
 
 /* sections */
-.section{padding-block:var(--s9)}
+.section{padding:var(--s9) 0}
 .section + .section{border-top:1px solid var(--line)}
 .head{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:var(--s5) var(--s8);align-items:end;margin-bottom:var(--s7)}
 .head h2{font:700 var(--t-h2)/1 var(--display);letter-spacing:-.03em;text-wrap:balance;margin-top:var(--s3)}
 .head p{font-size:var(--t-lg);line-height:1.45}
-@media (max-width:900px){.head{grid-template-columns:1fr}.section{padding-block:var(--s8)}}
+@media (max-width:900px){.head{grid-template-columns:1fr}.section{padding:var(--s8) 0}}
 
 /* tile inventory */
 .inv{display:grid;gap:var(--s5)}
@@ -136,7 +136,7 @@ legend{padding:0;margin-bottom:var(--s3)}
 .inv__tiles li{padding:var(--s3) var(--s4);border-radius:var(--r2);background:var(--raised);box-shadow:inset 0 0 0 1px var(--line);font:500 .8125rem/1.2 var(--mono)}
 @media (max-width:640px){.inv__row{grid-template-columns:1fr}.inv__row .label{padding-top:0}}
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s6);margin-top:var(--s8)}
-.facts div{padding-top:var(--s4);border-top:3px solid var(--k,var(--ink))}
+.facts div{padding-top:var(--s4);border-top:1px solid var(--line)}
 .facts dt{font:700 var(--t-lg)/1.2 var(--display);letter-spacing:-.01em;margin-bottom:var(--s2)}
 .facts dd{font-size:var(--t-sm);color:var(--ink-2)}
 @media (max-width:900px){.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -152,7 +152,7 @@ kbd{font:500 .9375em/1 ui-sans-serif,system-ui,sans-serif;padding:.2em .45em;bor
 .cap{grid-area:1/1;max-width:62ch;font-size:var(--t-lg);line-height:1.45;opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s .3s}
 
 /* music band */
-.band{background:var(--night);color:var(--on-night);padding-block:var(--s9)}
+.band{background:var(--night);color:var(--on-night);padding:var(--s9) 0}
 .band .label,.band .meta{color:var(--on-night-2)}
 .band .head p{color:var(--on-night-2)}
 .players{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s5)}
@@ -166,7 +166,7 @@ figcaption{margin-top:var(--s3)}
 .split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:var(--s6) var(--s8);align-items:start}
 .split h2{font:700 var(--t-h2)/1 var(--display);letter-spacing:-.03em;text-wrap:balance;margin-block:var(--s3) var(--s5)}
 .split > div > p + p{margin-top:var(--s4)}
-.net li{display:grid;grid-template-columns:11rem minmax(0,1fr);gap:var(--s2) var(--s5);padding-block:var(--s4);border-top:1px solid var(--line)}
+.net li{display:grid;grid-template-columns:11rem minmax(0,1fr);gap:var(--s2) var(--s5);padding:var(--s4) 0;border-top:1px solid var(--line)}
 .net li:last-child{border-bottom:1px solid var(--line)}
 .net b{font:500 .8125rem/1.6 var(--mono)}
 .net span{font-size:var(--t-sm)}
@@ -327,10 +327,10 @@ code{font-family:var(--mono);font-size:.9em}
       <div class="inv__row"><h3 class="label">Apps &amp; Folders</h3><ul class="inv__tiles" role="list"><li>Pinned Apps</li><li>App</li><li>Link</li><li>Spacer</li><li>Active Apps</li><li>App Group</li><li>Folder</li><li>Downloads</li><li>File Shelf</li><li>Shortcuts</li><li>Trash</li></ul></div>
     </div>
     <dl class="facts">
-      <div style="--k:var(--coral)"><dt>Spaces</dt><dd>Several whole docks, each with its own tiles, apps and colors. Switch with <kbd>⌃⌘←</kbd> and <kbd>⌃⌘→</kbd>.</dd></div>
-      <div style="--k:var(--sun)"><dt>Twelve palettes</dt><dd>Or set the tint, blur, tile color and accent yourself, or let Perch match the wallpaper.</dd></div>
-      <div style="--k:var(--mint)"><dt>Every display</dt><dd>Each extra display can have a dock that shows a Space of its own.</dd></div>
-      <div style="--k:var(--navy)"><dt>Window previews</dt><dd>Hover an open app to see its windows. Click one to bring it forward.</dd></div>
+      <div><dt>Spaces</dt><dd>Several whole docks, each with its own tiles, apps and colors. Switch with <kbd>⌃⌘←</kbd> and <kbd>⌃⌘→</kbd>.</dd></div>
+      <div><dt>Twelve palettes</dt><dd>Or set the tint, blur, tile color and accent yourself, or let Perch match the wallpaper.</dd></div>
+      <div><dt>Every display</dt><dd>Each extra display can have a dock that shows a Space of its own.</dd></div>
+      <div><dt>Window previews</dt><dd>Hover an open app to see its windows. Click one to bring it forward.</dd></div>
     </dl>
   </div>
 </section>
@@ -388,7 +388,7 @@ code{font-family:var(--mono);font-size:.9em}
       <figure><img src="assets/player-record.webp" width="1600" height="1000" loading="lazy" alt="The full-screen player in the Record style: a record sliding out of its sleeve above a bar of playback controls."><figcaption class="label">Full screen · Record</figcaption></figure>
       <figure><img src="assets/player-particles.webp" width="1600" height="1000" loading="lazy" alt="The full-screen player in the Particles style: glowing artwork in a dark field of drifting dots."><figcaption class="label">Full screen · Particles</figcaption></figure>
     </div>
-    <figure class="cards"><img src="assets/music-cards.webp" width="1800" height="730" loading="lazy" alt="Six music card styles side by side: Full Art, Art Beside, Light Card, Record, Record and Sleeve, and Glow. Each shows the title, a progress bar and playback buttons."><figcaption class="label">The six card styles, in the panel and the floating player</figcaption></figure>
+    <figure class="cards"><img src="assets/music-cards.webp" width="1800" height="730" loading="lazy" alt="Six music card styles side by side: Full Art, Art Beside, Light Card, Record, Record and Sleeve, and Glow. Each shows the title, a progress bar and playback buttons."><figcaption class="label">Six card styles</figcaption></figure>
   </div>
 </section>
 
@@ -397,11 +397,11 @@ code{font-family:var(--mono);font-size:.9em}
     <div>
       <p class="label">Privacy</p>
       <h2>What leaves your Mac.</h2>
-      <p>Perch has no account and no server of its own. Your layout, clips and logs are files in your own Library folder.</p>
+      <p>Perch has no account and no server of its own. Your layout, clips and logs are files in your own Library folder. Only the features listed here use the network.</p>
       <p>Clipboard history, link previews, message notices and location are off until you turn them on. macOS asks before Perch can use a permission, and Perch asks only when a feature needs it. <a href="https://github.com/sussyswimmer/Perch#permissions">See every permission</a>.</p>
     </div>
     <div>
-      <p class="label" style="margin-bottom:var(--s3)">The network is used by these features only</p>
+      <p class="label" style="margin-bottom:var(--s3)">Network use</p>
       <ul class="net" role="list">
         <li><b>Open-Meteo</b><span>Weather. It gets the city you chose or, with location on, where the Mac is, rounded to about a kilometer.</span></li>
         <li><b>LRCLIB</b><span>Lyrics, only while they show. It gets the title, artist, album and length of the track.</span></li>
