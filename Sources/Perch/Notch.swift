@@ -9,6 +9,11 @@ import SwiftUI
 final class NotchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    // ⌘V and the other editing keys, even while Perch is not the active app (EditMenu).
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        EditMenu.perform(event) || super.performKeyEquivalent(with: event)
+    }
 }
 
 /// What the panel looks like at one moment.

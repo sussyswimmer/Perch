@@ -381,6 +381,24 @@ enum EditMenu {
         main.addItem(item)
         NSApp.mainMenu = main
     }
+
+    /// The same keys handled by a window itself. The launcher is a non-activating panel: it takes
+    /// keys while another app stays in front, and then the main menu may never see them.
+    static func perform(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard flags == .command || flags == [.command, .shift] else { return false }
+        let shifted = flags.contains(.shift)
+        let action: Selector
+        switch event.charactersIgnoringModifiers?.lowercased() ?? "" {
+        case "x" where !shifted: action = #selector(NSText.cut(_:))
+        case "c" where !shifted: action = #selector(NSText.copy(_:))
+        case "v" where !shifted: action = #selector(NSText.paste(_:))
+        case "a" where !shifted: action = #selector(NSText.selectAll(_:))
+        case "z": action = shifted ? Selector(("redo:")) : Selector(("undo:"))
+        default: return false
+        }
+        return NSApp.sendAction(action, to: nil, from: nil)
+    }
 }
 
 struct LicenseGateView: View {
