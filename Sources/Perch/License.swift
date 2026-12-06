@@ -324,7 +324,7 @@ final class LicenseGate: NSObject, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        installEditMenu()
+        EditMenu.install()
         let view = LicenseGateView(
             key: key ?? License.shared.key,
             message: message ?? License.shared.notice
@@ -356,13 +356,21 @@ final class LicenseGate: NSObject, NSWindowDelegate {
         window = nil
         if !License.shared.unlocked { NSApp.terminate(nil) }
     }
+}
 
-    /// Perch has no menu bar of its own, and without an Edit menu ⌘V does nothing in a text field.
-    private func installEditMenu() {
+/// Perch runs as an accessory app with no menu bar of its own. AppKit routes ⌘X, ⌘C, ⌘V, ⌘A
+/// and ⌘Z to a text field through the key equivalents of the main menu, so without an Edit
+/// menu those keys do nothing in the launcher, the settings window or the license window.
+/// The menu is never drawn; it is only there for its keys. Installed once at launch.
+@MainActor
+enum EditMenu {
+    static func install() {
         guard NSApp.mainMenu == nil else { return }
         let main = NSMenu()
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")

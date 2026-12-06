@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        // Without it ⌘V and the other editing keys do nothing in any text field (License.swift).
+        EditMenu.install()
         // The license comes before everything else, the development aids included (License.swift).
         if LicenseCheck.run() { return }
         guard License.shared.unlocked else {

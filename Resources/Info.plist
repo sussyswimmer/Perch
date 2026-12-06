@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.5.0</string>
+	<string>0.5.2</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -29,8 +29,6 @@
 			</array>
 		</dict>
 	</array>
-	<key>NSCameraUseContinuityCameraDeviceType</key>
-	<false/>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -41,29 +39,31 @@
 	<string>Perch shows and controls what is playing in Music and Spotify. When you ask it to, it empties the Trash, restarts the Mac, switches dark mode, and selects a file it made in Finder.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Perch listens to the sound this Mac plays so the screen glow can move with the music, and takes the sound of one app to play it at the volume you set for that app. Nothing is recorded or kept.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Perch shows the camera in a small mirror window when you open the camera mirror. Nothing is recorded or kept.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Perch switches Bluetooth on or off when you run the Toggle Bluetooth command, and while the Mac sleeps if you turned that on.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Perch shows your next events on the calendar tile in the dock.</string>
-	<key>NSLocationUsageDescription</key>
-	<string>Perch uses the place of this Mac for the weather tile, rounded to about a kilometer.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Perch uses the place of this Mac for the weather tile, rounded to about a kilometer.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Perch shows the camera in a small mirror window when you open the camera mirror. Nothing is recorded or kept.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<false/>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Perch finds new screenshots here for its clipboard history. The wheel in Perch works with the files you drop on it and saves what it makes next to them or in a folder you chose.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>The wheel in Perch works with the files you drop on it and saves what it makes next to them or in a folder you chose.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Perch tells you when a download has finished, and lists the disk images there so you can install them. The wheel in Perch works with the files you drop on it and saves what it makes next to them or in a folder you chose.</string>
-	<key>NSRemovableVolumesUsageDescription</key>
-	<string>The wheel in Perch works with the files you drop on it and saves what it makes next to them or in a folder you chose.</string>
-	<key>NSNetworkVolumesUsageDescription</key>
-	<string>The wheel in Perch works with the files you drop on it and saves what it makes next to them or in a folder you chose.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocationUsageDescription</key>
+	<string>Perch uses the place of this Mac for the weather tile, rounded to about a kilometer.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Perch uses the place of this Mac for the weather tile, rounded to about a kilometer.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>The wheel in Perch works with the files you drop on it and saves what it makes next to them or in a folder you chose.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>The wheel in Perch works with the files you drop on it and saves what it makes next to them or in a folder you chose.</string>
 </dict>
 </plist>
