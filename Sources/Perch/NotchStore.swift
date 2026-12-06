@@ -52,6 +52,14 @@ final class NotchPrefs: ObservableObject {
 
     @AppStorage("notch.showMusic") var showMusic: Bool = true
     @AppStorage("notch.showTimer") var showTimer: Bool = true
+    /// The dots beside the pill while the camera or the microphone is in use.
+    @AppStorage("notch.showCapture") var showCapture: Bool = true
+    /// The mark beside the pill for running Claude Code sessions.
+    @AppStorage("notch.showClaude") var showClaude: Bool = true
+    /// The search field in the toolbar of the open panel.
+    @AppStorage("notch.search") var search: Bool = true
+    /// The tabs taken out of the open panel: their raw values with commas between.
+    @AppStorage("notch.hiddenTabs") var hiddenTabs: String = ""
 
     @AppStorage("notch.noticePower") var noticePower: Bool = true
     @AppStorage("notch.noticeAudio") var noticeAudio: Bool = true
@@ -68,14 +76,43 @@ final class NotchPrefs: ObservableObject {
     /// Off until the user starts it in the Clipboard tab.
     @AppStorage("clips.enabled") var clipsEnabled: Bool = false
     @AppStorage("clips.screenshots") var clipsScreenshots: Bool = false
+    /// Puts each screenshot macOS saves on the pasteboard too. Works without the history.
+    @AppStorage("clips.copyScreenshots") var copyScreenshots: Bool = false
     /// Off by default: loading a preview opens the copied address, which can use up a one-time link.
     @AppStorage("clips.linkPreviews") var linkPreviews: Bool = false
+    /// Control-Option-Command-T picks text off the screen.
+    @AppStorage("textGrab.key") var grabKey: Bool = true
+    /// Writes what played to the listening log.
+    @AppStorage("music.log") var listeningLog: Bool = true
 
     @AppStorage("music.cardStyle") var cardStyle: String = MusicCardStyle.fullArt.rawValue
     @AppStorage("music.floatStyle") var floatStyle: String = MusicCardStyle.vinyl.rawValue
     @AppStorage("music.playerStyle") var playerStyle: String = PlayerStyle.vinyl.rawValue
 
     private init() {}
+
+    /// The tabs of the open panel, in their order. Never empty: Widgets stays when nothing else does.
+    var tabs: [NotchTab] {
+        let hidden = Set(hiddenTabs.split(separator: ",").map(String.init))
+        let left = NotchTab.allCases.filter { !hidden.contains($0.rawValue) }
+        return left.isEmpty ? [.home] : left
+    }
+
+    func shows(_ tab: NotchTab) -> Bool { tabs.contains(tab) }
+
+    /// The tab to draw when this one is asked for: itself, or the first one that is left.
+    func shown(_ tab: NotchTab) -> NotchTab {
+        let all = tabs
+        return all.contains(tab) ? tab : all[0]
+    }
+
+    /// Takes a tab out of the panel or puts it back. The last tab cannot be taken out.
+    func setTab(_ tab: NotchTab, shown: Bool) {
+        var hidden = Set(NotchTab.allCases.filter { !shows($0) })
+        if shown { hidden.remove(tab) } else { hidden.insert(tab) }
+        guard hidden.count < NotchTab.allCases.count else { return }
+        hiddenTabs = NotchTab.allCases.filter { hidden.contains($0) }.map(\.rawValue).joined(separator: ",")
+    }
 }
 
 @MainActor

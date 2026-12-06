@@ -137,11 +137,12 @@ final class SystemStats: ObservableObject {
 
     private func tick() {
         let store = LayoutStore.shared
-        guard !demo, !busy, Power.shared.awake, store.uses(TileKind.stats) else { return }
+        // The menu bar panel, the readings beside the icon and the alerts need the readings too.
+        guard !demo, !busy, Power.shared.awake, store.uses(TileKind.stats) || MenuPanel.shared.isOpen || Monitor.shared.watching else { return }
         ticks += 1
         // The per-app lists walk every process, so they run on every third sample only.
         var apps: [(name: String, path: String)] = []
-        if store.uses([.topMemory, .topCPU]), ticks % 3 == 1 {
+        if store.uses([.topMemory, .topCPU]) || MenuPanel.shared.isOpen || ToolPrefs.shared.alerts, ticks % 3 == 1 {
             apps = NSWorkspace.shared.runningApplications.compactMap { app in
                 guard app.activationPolicy == .regular, let url = app.bundleURL else { return nil }
                 return (app.localizedName ?? url.deletingPathExtension().lastPathComponent, url.path)

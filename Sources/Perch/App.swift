@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var signalSources: [DispatchSourceSignal] = []
     private var dockWatch: Timer?
     private var relaunching = false
+    /// False while only the license window is up: nothing was started, so nothing needs stopping.
+    private var started = false
 
     /// The value that follows a flag on the command line.
     private func argument(after flag: String) -> String? {
@@ -33,6 +35,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        // The license comes before everything else, the development aids included (License.swift).
+        if LicenseCheck.run() { return }
+        guard License.shared.unlocked else {
+            // A locked Perch draws no dock, so the system Dock must not stay hidden from an earlier run.
+            NativeDock.restore()
+            LicenseGate.shared.show { [weak self] in self?.start() }
+            return
+        }
+        start()
+    }
+
+    /// Everything Perch does at launch, once this Mac holds a license.
+    private func start() {
+        started = true
         let args = CommandLine.arguments
         let prefs = Prefs.shared
 
@@ -54,6 +70,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if args.contains("--switcher-list") {
             print(WindowSwitcher.describe())
             exit(0)
+        }
+        // Carrier checks: pictures of the arrival, or its server alone with a test key.
+        if CarrierCheck.run() { return }
+        // The lyrics on the desktop alone, with a made-up song.
+        if LyricsCheck.run() { return }
+        // The screen glow on the real screens for a few seconds, from the engine's own demo beat.
+        if GlowCheck.run() { return }
+        // The opening animation alone, with pictures of it along the way.
+        if OpeningCheck.run() { return }
+        // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
+        if UpdateCheck.run() { return }
+        // Starts the wheel's helper for three seconds, stops it, and prints what happened.
+        if args.contains("--wheel-check") {
+            Wheel.shared.check()
+            return
         }
 
         // Shows a pane of glass over stripes and saves a picture of that window, to see whether
@@ -129,7 +160,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         installSignalHandlers()
-        setupStatusItem()
+        License.shared.startChecks()
+        Updater.shared.start()
+        applyStatusItem()
         MediaController.shared.start()
         Hotkeys.shared.enabled = true
         Hotkeys.shared.apply(prefs.spaceKeys)
@@ -139,6 +172,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         FolderOverlay.shared.warm()
         Phase12.start()
         WindowSwitcher.shared.apply()
+        Phase13.start()
+        Tools.start()
+        ToolBox.joinLauncher()
+        Carrier.shared.apply()
+        DesktopLyrics.shared.apply()
+        Wheel.shared.apply()
+        ScreenGlow.shared.apply()
         if prefs.dockEnabled {
             DockController.shared.show()
             SecondaryDocks.shared.apply()
@@ -156,17 +196,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NativeDock.noteIfShowing(dragging: DockModel.shared.draggingID != nil)
             }
         }
+        if prefs.openingAnimation { OpeningAnimation.shared.play() }
         if !UserDefaults.standard.bool(forKey: "didFirstRun") {
             UserDefaults.standard.set(true, forKey: "didFirstRun")
-            showSettings()
+            // The first thing a new user sees: every part of Perch, each with its switch.
+            showSettings(pane: .features)
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard started else { return }
         LayoutStore.shared.saveNow()
         ClipboardService.shared.saveNow(wait: true)
         ClipboardService.shared.removeScratch()
         Phase12.stop()
+        Phase13.stop()
+        Tools.stop()
+        Wheel.shared.stop()
+        ScreenGlow.shared.quit()
         // A restart keeps the system Dock hidden; putting it back would only make it flash.
         if Prefs.shared.hideNativeDock, !relaunching { NativeDock.restore() }
     }
@@ -187,7 +234,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.terminate(nil)
     }
 
+    /// Quits the normal way, so the system Dock comes back, and opens Perch again. Used when the
+    /// license stops holding: the new copy starts at the license window.
+    func restartLocked() {
+        let reopen = Process()
+        reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // open only starts a new copy once this one is gone, however long quitting takes.
+        reopen.arguments = [
+            "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"",
+            Bundle.main.bundlePath, String(ProcessInfo.processInfo.processIdentifier),
+        ]
+        try? reopen.run()
+        NSApp.terminate(nil)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Opening Perch while it runs brings up Settings. With the menu bar icon switched off,
+    /// this is the way back to them.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard License.shared.unlocked else {
+            LicenseGate.shared.show { [weak self] in self?.start() }
+            return true
+        }
+        showSettings()
+        return true
+    }
 
     /// Routes kill/interrupt signals through a normal quit, so the system Dock is restored.
     private func installSignalHandlers() {
@@ -204,18 +276,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Menu bar
 
+    /// Shows the menu bar icon while its switch in Settings is on, and takes it away when it is off.
+    func applyStatusItem() {
+        if Prefs.shared.menuBarIcon {
+            if statusItem == nil { setupStatusItem() }
+        } else if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
+    }
+
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "dock.rectangle", accessibilityDescription: "Perch")
+        item.button?.image = PerchMark.menuBarImage()
         let menu = NSMenu()
         menu.delegate = self
-        item.menu = menu
         statusItem = item
+        // A click opens the panel. The menu stays, for a right click.
+        MenuPanel.shared.attach(item, menu: menu)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(ActionItem("Settings…") { [weak self] in self?.showSettings() })
+        menu.addItem(ActionItem(Updater.shared.menuTitle) { Updater.shared.menuAction() })
         menu.addItem(ActionItem("Widget Library…") { Library.shared.show() })
         menu.addItem(ActionItem("Edit Dock", checked: DockUI.shared.editing) { DockUI.shared.editing.toggle() })
         menu.addItem(.separator())
@@ -231,14 +315,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(ActionItem("Notch Panel", checked: NotchPrefs.shared.enabled) {
             NotchPrefs.shared.enabled.toggle()
-            NotchController.shared.apply()
-            NoticeCenter.shared.apply()
-            ClipboardService.shared.apply()
+            FeatureEffects.notch()
         })
         menu.addItem(ActionItem("Windows on ⌘ Tab", checked: Prefs.shared.switcher) {
             Prefs.shared.switcher.toggle()
             WindowSwitcher.shared.apply()
         })
+        menu.addItem(ActionItem("Lyrics on the Desktop", checked: DesktopLyrics.shared.enabled) {
+            DesktopLyrics.shared.setEnabled(!DesktopLyrics.shared.enabled)
+        })
+        menu.addItem(ActionItem("Screen Glow", checked: ScreenGlow.shared.enabled) {
+            ScreenGlow.shared.setEnabled(!ScreenGlow.shared.enabled)
+        })
+        menu.addItem(ActionItem("Wheel on File Drags", checked: Wheel.shared.enabled) {
+            Wheel.shared.enabled.toggle()
+            Wheel.shared.apply()
+        })
+        if SystemPrefs.shared.shots {
+            let capture = NSMenuItem(title: "Screenshot", action: nil, keyEquivalent: "")
+            let modes = NSMenu()
+            for mode in ShotMode.allCases {
+                modes.addItem(ActionItem(mode.title) {
+                    // After the menu has closed, so it is not in the picture.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { Screenshotter.shared.start(mode) }
+                })
+            }
+            modes.addItem(.separator())
+            modes.addItem(ActionItem("Pin Last Screenshot") { Screenshotter.shared.pinLast() })
+            capture.submenu = modes
+            menu.addItem(capture)
+        }
+        if SystemPrefs.shared.launcher {
+            menu.addItem(ActionItem("Launcher") { Launcher.shared.show() })
+        }
         menu.addItem(ActionItem("Full-Screen Player") { PlayerWindow.shared.open() })
         menu.addItem(ActionItem("Floating Player", checked: FloatingPlayer.shared.isOpen) {
             FloatingPlayer.shared.isOpen ? FloatingPlayer.shared.close() : FloatingPlayer.shared.show()
@@ -276,24 +385,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// True while the settings window is on screen. Lets its panes stop polling when it is closed.
     var settingsVisible: Bool { settingsWindow?.isVisible ?? false }
+    /// True while the settings window can be seen: open, not minimized and not covered.
+    var settingsOnScreen: Bool { settingsWindow?.occlusionState.contains(.visible) ?? false }
 
     func showSettings(pane: SettingsPane? = nil) {
         if let pane { SettingsRouter.shared.pane = pane }
+        // A search left in the field would keep the sidebar on old results.
+        if pane != nil || !settingsVisible { SettingsRouter.shared.query = "" }
         Wallpaper.shared.load()
         if settingsWindow == nil {
             let hosting = NSHostingController(rootView: SettingsView())
-            // The window has one fixed size; without this the hosting view adds the title bar height.
+            // The window sets its own size; without this the hosting view adds the title bar height.
             hosting.sizingOptions = []
+            // The window keeps the toolbar it is given below.
+            hosting.sceneBridgingOptions = []
             let window = NSWindow(contentViewController: hosting)
             window.title = "Perch Settings"
             // The content runs under the title bar, so the sidebar reaches the top edge.
-            window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
+            // An empty toolbar makes the title bar as tall as the one of System Settings.
+            let toolbar = NSToolbar(identifier: "PerchSettings")
+            toolbar.showsBaselineSeparator = false
+            window.toolbar = toolbar
+            window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
+            // One width, any height.
             window.setContentSize(SettingsMetrics.window)
+            window.contentMinSize = CGSize(width: SettingsMetrics.window.width, height: SettingsMetrics.minHeight)
+            window.contentMaxSize = CGSize(width: SettingsMetrics.window.width, height: 4000)
             window.center()
             settingsWindow = window
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            // The keys start in the list of panes, as in System Settings, not in the search field:
+            // the arrow keys change the pane at once.
+            window.makeFirstResponder(nil)
+            after(0.1) {
+                if let list = window.contentView?.firstDescendant(NSTableView.self) { window.makeFirstResponder(list) }
+            }
+            return
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -333,12 +465,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let name = argument(after: "--palette") { store.apply(Palette.named(name)) }
         if args.contains("--demo") || args.contains("--demo-media") { MediaController.shared.showDemoTrack() }
         if args.contains("--demo") {
+            SystemPrefs.demo = true
             SystemStats.shared.showDemo()
             CalendarService.shared.showDemo()
             WeatherService.shared.showDemo()
             ClipboardService.shared.showDemo()
             Lyrics.shared.showDemo()
             Countdown.shared.showDemo()
+            Monitor.shared.showDemo()
+            AppVolumes.shared.showDemo()
+            ProcessTools.shared.showDemo()
+            Cleaner.shared.showDemo()
+            Uninstaller.shared.showDemo()
+            Brew.shared.showDemo()
+            MediaTools.shared.showDemo()
         }
         if args.contains("--demo-focus") { FocusSession.shared.showDemo() }
         if args.contains("--edit") { DockUI.shared.editing = true }
@@ -348,8 +488,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func runSnapshot(directory: String) {
         after(2.6) {
             // With --shots only the extra shots are taken, and only the ones asked for.
-            if self.argument(after: "--shots") != nil {
-                self.snapshotExtras(directory: directory)
+            if let wanted = self.argument(after: "--shots") {
+                // "--shots settings" takes the settings panes alone; "settings-dock" only that one.
+                if wanted.hasPrefix("settings") {
+                    self.showSettings()
+                    // --tall draws each pane to its full length.
+                    if CommandLine.arguments.contains("--tall") {
+                        self.settingsWindow?.setContentSize(CGSize(width: SettingsMetrics.window.width, height: 1500))
+                    }
+                    self.snapshot(panes: SettingsPane.allCases.filter { ("settings-" + $0.rawValue).contains(wanted) }, directory: directory)
+                } else {
+                    self.snapshotExtras(directory: directory)
+                }
                 return
             }
             Self.writePNG(DockController.shared.panel.contentView, to: directory + "/dock.png")
@@ -370,13 +520,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func snapshot(panes: [SettingsPane], directory: String) {
         guard let pane = panes.first else {
-            settingsWindow?.orderOut(nil)
-            snapshotExtras(directory: directory)
+            let wanted = argument(after: "--shots")
+            // One pane was asked for by name: there is nothing more to draw.
+            if let wanted, wanted != "settings" { exit(0) }
+            // Last, the sidebar with search results in it.
+            SettingsRouter.shared.query = "glass"
+            after(0.8) {
+                Self.writePNG(self.settingsWindow?.contentView, to: directory + "/settings-search.png")
+                SettingsRouter.shared.query = ""
+                self.settingsWindow?.orderOut(nil)
+                if wanted == nil { self.snapshotExtras(directory: directory) } else { exit(0) }
+            }
             return
         }
         SettingsRouter.shared.pane = pane
         after(0.8) {
-            Self.writePNG(self.settingsWindow?.contentView, to: directory + "/settings-\(pane.rawValue).png")
+            // The Portal pane shows scenes stopped in mid-animation, and the Screen Glow pane a
+            // Metal layer. Only the window server draws those.
+            if pane == .portal || pane == .glow, let window = self.settingsWindow {
+                Self.captureWindow(window, to: directory + "/settings-\(pane.rawValue).png")
+            } else {
+                Self.writePNG(self.settingsWindow?.contentView, to: directory + "/settings-\(pane.rawValue).png")
+            }
             self.snapshot(panes: Array(panes.dropFirst()), directory: directory)
         }
     }
@@ -425,9 +590,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 }.padding(20))
             }))
-            shots.append(("music-cards-tall", CGSize(width: 1580, height: 370), {
+            shots.append(("music-cards-tall", CGSize(width: 1700, height: 408), {
                 AnyView(HStack(spacing: 14) {
-                    ForEach(MusicCardStyle.allCases) { MusicCard(style: $0, now: now, radius: 24).frame(width: 240, height: 330) }
+                    ForEach(MusicCardStyle.allCases) { MusicCard(style: $0, now: now, radius: 24).frame(width: 240, height: 368) }
                     MusicCard(style: .vinyl, now: now).frame(width: 132, height: 132)
                 }.padding(20))
             }))
@@ -457,6 +622,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return AnyView(SwitcherView())
             }))
         }
+        shots.append(("launcher", CGSize(width: 800, height: 620), {
+            Launcher.shared.showDemo(chat: false)
+            return AnyView(LauncherView())
+        }))
+        shots.append(("launcher-ai", CGSize(width: 800, height: 620), {
+            Launcher.shared.showDemo(chat: true)
+            return AnyView(LauncherView())
+        }))
+        for view in ["home", "actions", "clipboard", "emoji", "schedule", "notes", "form"] {
+            shots.append(("launcher-" + view, CGSize(width: 800, height: 620), {
+                Launcher.shared.showDemo(view: view)
+                return AnyView(LauncherView())
+            }))
+        }
+        shots.append(("launcher-notes-window", CGSize(width: 360, height: 420), {
+            FloatingNotes.shared.showDemo()
+            return AnyView(FloatingNotesView())
+        }))
+        shots.append(("tiling-preview", CGSize(width: 1280, height: 800), {
+            WindowTiler.shared.showDemo(.left, in: CGSize(width: 1280, height: 800))
+            return AnyView(TilePreview())
+        }))
+        shots.append(("shot-hud", ShotHUD.size, {
+            ShotHUD.shared.showDemo()
+            return AnyView(ShotHUDView())
+        }))
+        shots.append(("shot-picker", CGSize(width: 520, height: 150), { AnyView(ShotPickerView()) }))
+        shots.append(("shot-annotate", CGSize(width: 1100, height: 760), {
+            ShotHUD.shared.showDemo()
+            guard let shot = ShotHUD.shared.shot else { return AnyView(EmptyView()) }
+            let model = AnnotateModel(shot)
+            model.showDemo()
+            return AnyView(AnnotateView(model: model, close: {}))
+        }))
         // The focus session last: it takes the place of the demo countdown.
         for hasNotch in [true, false] {
             let surface = NotchController.shared.previewSurface(hasNotch: hasNotch)
@@ -483,6 +682,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }))
             }
         }
+        // The menu bar panel: every tab, every screen below Tools, the quick panel and the ring.
+        for tab in PanelTab.allCases {
+            shots.append(("panel-" + tab.rawValue, CGSize(width: 400, height: tab == .tools || tab == .controls ? 1640 : 980), {
+                MenuPanel.shared.plain = true
+                MenuPanel.shared.page = nil
+                MenuPanel.shared.tab = tab
+                return AnyView(PanelRoot().padding(.top, 20).frame(maxHeight: .infinity, alignment: .top))
+            }))
+        }
+        for page in PanelPage.allCases {
+            shots.append(("panel-page-" + page.rawValue, CGSize(width: 400, height: 760), {
+                MenuPanel.shared.plain = true
+                MenuPanel.shared.tab = .tools
+                MenuPanel.shared.page = page
+                return AnyView(PanelRoot().padding(.top, 20).frame(maxHeight: .infinity, alignment: .top))
+            }))
+        }
+        shots.append(("panel-quick", CGSize(width: 390, height: 210), { AnyView(QuickPanelView(plain: true, shape: .grid)) }))
+        shots.append(("panel-ring", CGSize(width: 340, height: 340), { AnyView(QuickPanelView(plain: true, shape: .ring)) }))
         // --shots <text> keeps the shots whose name has that text in it.
         if let wanted = argument(after: "--shots") { shots = shots.filter { $0.name.contains(wanted) } }
         shoot(shots, directory: directory)
@@ -506,7 +724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// A picture of one of Perch's own windows as the window server draws it, glass included.
     /// The function is looked up by name because this kit no longer declares it.
-    private static func captureWindow(_ window: NSWindow, to path: String) {
+    static func captureWindow(_ window: NSWindow, to path: String) {
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
             print("no window capture on this macOS")

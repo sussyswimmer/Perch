@@ -356,7 +356,7 @@ struct WallpaperPane: View {
     @State private var targeted = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             Picker("Kind", selection: $studio.mode) {
                 ForEach(WallpaperMode.allCases) { mode in
                     Text(mode.title).tag(mode)
@@ -364,55 +364,50 @@ struct WallpaperPane: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .frame(width: SettingsMetrics.content)
             .padding(.bottom, 12)
 
-            stage.padding(.bottom, 24)
+            stage
 
-            if studio.mode == .rings {
-                SettingsSection("Picture", note: "Any picture works. Strong shapes and few colors read best.") {
-                    HStack(spacing: 8) {
-                        Button("Choose Picture…") { studio.chooseImage() }
-                        Text("or drop one on the preview").settingsCaption()
-                    }
-                    SliderRow(title: "Ring size", value: $studio.ringSize, range: 6...40, display: { String(Int($0.rounded())) + " pt" })
-                }
-            } else {
-                SettingsSection("Picture") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), alignment: .leading, spacing: 12) {
-                        ForEach(Array(studio.recipes.enumerated()), id: \.element.id) { index, recipe in
-                            RecipeSwatch(recipe: recipe, selected: index == studio.index) { studio.index = index }
+            SettingsForm {
+                if studio.mode == .rings {
+                    SettingsSection("Picture") {
+                        SettingsRow("Picture to draw as rings") {
+                            Button("Choose Picture…") { studio.chooseImage() }
                         }
+                        SliderRow(title: "Ring size", value: $studio.ringSize, range: 6...40, display: { String(Int($0.rounded())) + " pt" })
                     }
-                    SliderRow(title: "Definition", value: $studio.intensity, range: 0...1, display: { String(Int(($0 * 100).rounded())) + "%" })
-                    Text("Low is a soft wash of color. High pulls the colors apart into pools.").settingsCaption()
-                }
-            }
-            SettingsSection("Desktop") {
-                if NSScreen.screens.count > 1 {
-                    ChoiceRow(title: "Displays", selection: $studio.allScreens, options: [true, false], label: { $0 ? "All" : "Main only" })
-                }
-                HStack(spacing: 8) {
-                    Button(studio.working ? "Drawing…" : "Set as Wallpaper") { studio.apply() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!studio.canApply)
-                    if studio.hasOriginal {
-                        Button("Put Back the Earlier Wallpaper") { studio.restoreOriginal() }
-                    }
-                    Spacer(minLength: 0)
-                }
-                if let note = studio.note {
-                    Text(note).settingsCaption()
                 } else {
-                    Text("The desktop changes only when you press the button. Perch remembers the picture you have now, so you can put it back.")
-                        .settingsCaption()
+                    SettingsSection("Picture") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), alignment: .leading, spacing: 12) {
+                            ForEach(Array(studio.recipes.enumerated()), id: \.element.id) { index, recipe in
+                                RecipeSwatch(recipe: recipe, selected: index == studio.index) { studio.index = index }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        SliderRow(title: "Definition", value: $studio.intensity, range: 0...1, display: { String(Int(($0 * 100).rounded())) + "%" })
+                    }
                 }
-            }
-            SettingsSection("This window") {
-                ToggleRow(
-                    title: "Show the wallpaper behind Settings",
-                    caption: "A blurred copy of the desktop picture behind these panes.",
-                    isOn: $prefs.wallpaperBackdrop
-                )
+                SettingsSection("Desktop", note: studio.note) {
+                    if NSScreen.screens.count > 1 {
+                        ChoiceRow(title: "Displays", selection: $studio.allScreens, options: [true, false], label: { $0 ? "All" : "Main only" })
+                    }
+                    HStack(spacing: 8) {
+                        Button(studio.working ? "Drawing…" : "Set as Wallpaper") { studio.apply() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!studio.canApply)
+                        if studio.hasOriginal {
+                            Button("Put Back the Earlier Wallpaper") { studio.restoreOriginal() }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                SettingsSection("This window") {
+                    ToggleRow(
+                        title: "Show the wallpaper behind Settings",
+                        isOn: $prefs.wallpaperBackdrop
+                    )
+                }
             }
         }
     }
@@ -431,7 +426,7 @@ struct WallpaperPane: View {
                 .foregroundStyle(.white.opacity(0.75))
             }
         }
-        .frame(width: SettingsMetrics.content, height: 230)
+        .frame(width: SettingsMetrics.content, height: 190)
         .clipShape(shape)
         .overlay(shape.strokeBorder(targeted ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: targeted ? 2 : 1))
         .contentShape(shape)

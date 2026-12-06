@@ -46,6 +46,12 @@ final class Prefs: ObservableObject {
     @AppStorage("previews") var previews: Bool = true
     /// Perch answers ⌘ Tab with pictures of the open windows, in place of the system's row of icons.
     @AppStorage("switcher") var switcher: Bool = true
+    /// The icon in the menu bar. With it off, opening Perch again brings up Settings.
+    @AppStorage("menuBarIcon") var menuBarIcon: Bool = true
+    /// The short title card with the bird when Perch opens (Opening.swift).
+    @AppStorage("openingAnimation") var openingAnimation: Bool = true
+    /// Adds up how long each app is in front, for the Screen Time tile.
+    @AppStorage("screenTime.enabled") var screenTime: Bool = true
 
     // Spaces
     @AppStorage("showSpaces") var showSpaces: Bool = true

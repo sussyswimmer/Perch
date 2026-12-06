@@ -25,7 +25,8 @@ final class LiveStatus: ObservableObject {
     }
 
     var leftWidth: CGFloat {
-        (ClaudeSessions.shared.shown.isEmpty ? 0 : 24) + (CaptureWatch.shared.camera ? 13 : 0) + (CaptureWatch.shared.mic ? 13 : 0)
+        let dots = NotchPrefs.shared.showCapture
+        return (ClaudeSessions.shared.shown.isEmpty ? 0 : 24) + (dots && CaptureWatch.shared.camera ? 13 : 0) + (dots && CaptureWatch.shared.mic ? 13 : 0)
     }
 
     var rightWidth: CGFloat {
@@ -63,8 +64,10 @@ final class ClaudeSessions: ObservableObject {
     private init() {}
 
     /// Sessions worth showing: those at work or waiting, and those done in the last ten minutes.
+    /// None while the sessions are switched off in Settings.
     var shown: [ClaudeSession] {
-        sessions.filter { $0.state != .done || Date().timeIntervalSince($0.time) < 600 }
+        guard NotchPrefs.shared.showClaude else { return [] }
+        return sessions.filter { $0.state != .done || Date().timeIntervalSince($0.time) < 600 }
     }
 
     /// The most pressing state among them.
@@ -186,7 +189,7 @@ final class ClaudeSessions: ObservableObject {
             try FileManager.default.createDirectory(at: Self.settings.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
             try data.write(to: Self.settings, options: .atomic)
-            note = installed ? "Hooks added. They apply to Claude Code sessions started from now on." : "Hooks removed."
+            note = installed ? "Hooks added. New sessions only." : "Hooks removed"
         } catch {
             note = "Perch could not write the settings: " + error.localizedDescription
         }
@@ -398,6 +401,7 @@ struct LiveChipsLeft: View {
     let side: CGFloat
     @ObservedObject private var claude = ClaudeSessions.shared
     @ObservedObject private var capture = CaptureWatch.shared
+    @ObservedObject private var prefs = NotchPrefs.shared
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -413,8 +417,8 @@ struct LiveChipsLeft: View {
                 }
                 .accessibilityLabel("Claude Code: " + state.rawValue)
         }
-        if capture.camera { Circle().fill(Color(hex: "#34D15A")).frame(width: 7, height: 7).accessibilityLabel("Camera in use") }
-        if capture.mic { Circle().fill(Color(hex: "#FF9F2E")).frame(width: 7, height: 7).accessibilityLabel("Microphone in use") }
+        if prefs.showCapture, capture.camera { Circle().fill(Color(hex: "#34D15A")).frame(width: 7, height: 7).accessibilityLabel("Camera in use") }
+        if prefs.showCapture, capture.mic { Circle().fill(Color(hex: "#FF9F2E")).frame(width: 7, height: 7).accessibilityLabel("Microphone in use") }
     }
 }
 
@@ -464,7 +468,7 @@ struct LiveTab: View {
         HStack(spacing: 10) {
             FocusCard().frame(width: 270)
             card { sessions }
-            card { captureCard }.frame(width: 250)
+            card { captureCard }.frame(width: 226)
         }
         .foregroundStyle(t.fg)
     }
@@ -484,7 +488,7 @@ struct LiveTab: View {
         VStack(alignment: .leading, spacing: 5) {
             heading("Claude Code")
             if claude.shown.isEmpty {
-                Text(claude.hooksInstalled ? "No session is running." : "Add the hooks in Settings, Notch & Music, to see each session here.")
+                Text(!NotchPrefs.shared.showClaude ? "Off" : claude.hooksInstalled ? "No sessions" : "Hooks not added")
                     .font(.system(size: 11.5)).foregroundStyle(t.dim).fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollView(showsIndicators: false) {

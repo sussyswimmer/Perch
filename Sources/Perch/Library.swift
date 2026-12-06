@@ -218,12 +218,11 @@ struct LibraryView: View {
                         .font(.system(size: 28, weight: .bold))
                         .tracking(-0.6)
                         .accessibilityAddTraits(.isHeader)
-                    Text(heading.summary).font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 .padding(.bottom, 20)
 
                 if kinds.isEmpty, presets.isEmpty {
-                    Text("Nothing matches. Try a shorter word, such as “clock” or “cpu”.")
+                    Text("No results")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
@@ -319,12 +318,6 @@ private struct WidgetCard: View {
             .frame(height: 74)
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind.title).font(.system(size: 13, weight: .semibold))
-                Text(kind.blurb)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(height: 28, alignment: .top)
             }
             HStack(spacing: 6) {
                 if taken {

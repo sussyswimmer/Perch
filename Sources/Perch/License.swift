@@ -1,0 +1,634 @@
+import AppKit
+import CryptoKit
+import IOKit
+import SwiftUI
+
+// Perch runs only on a Mac that holds a license.
+//
+// A license key (PERCH-XXXXX-XXXXX-XXXXX-XXXXX) is entered once. The license server gives this Mac
+// a seat on the key and answers with a receipt: a few facts (whose key, which Mac, until when)
+// signed with a key that only the server holds. Perch checks the signature with the public half
+// below, so a receipt cannot be written by hand, copied to another Mac, or edited.
+//
+// A receipt lasts 30 days. Once a day Perch asks the server for a new one, which is also when
+// a key that was turned off stops working. Without a connection Perch keeps running until the
+// receipt in hand runs out.
+//
+// What leaves the Mac: the key, the model of the Mac ("Mac15,7"), and an ID made by hashing the
+// hardware UUID, which cannot be turned back into it. Nothing else.
+
+enum LicenseServer {
+    static let url = URL(string: "https://www.maxwellolander.site/api/license")!
+    /// The public half of the Ed25519 key that signs receipts, 32 bytes.
+    static let publicKey = Data(base64Encoded: "d4maInhriMBQTjZ3KbK2NraVA31pdOkvbblpsMZFxNg=") ?? Data()
+    /// How long Perch waits between two checks with the server.
+    static let checkEvery: TimeInterval = 20 * 3600
+}
+
+private extension Data {
+    init?(base64URL text: String) {
+        var s = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while s.count % 4 != 0 { s += "=" }
+        self.init(base64Encoded: s)
+    }
+}
+
+struct LicenseReceipt: Decodable, Equatable {
+    let v: Int
+    let lic: String
+    let name: String
+    let dev: String
+    /// Seconds since 1970: when the receipt was written, and until when it lets Perch run.
+    let iat: Double
+    let until: Double
+    /// When the key itself ends, if it has an end date.
+    let exp: Double?
+
+    /// The receipt in the text, if the server signed it and it was written for this Mac.
+    static func read(_ text: String, device: String) -> LicenseReceipt? {
+        let parts = text.split(separator: ".")
+        guard parts.count == 2,
+              let payload = Data(base64URL: String(parts[0])),
+              let signature = Data(base64URL: String(parts[1])),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: LicenseServer.publicKey),
+              key.isValidSignature(signature, for: payload),
+              let receipt = try? JSONDecoder().decode(LicenseReceipt.self, from: payload),
+              receipt.v == 1, receipt.dev == device
+        else { return nil }
+        return receipt
+    }
+
+    /// False once the receipt has run out, or while the clock says it has not been written yet.
+    func holds(at now: Date = Date()) -> Bool {
+        let t = now.timeIntervalSince1970
+        return t < until && t > iat - 86_400
+    }
+
+    /// The last day of the key. The server stores the end of that day plus twelve hours, so the
+    /// day is the same in every time zone.
+    var lastDay: String? {
+        guard let exp else { return nil }
+        let format = DateFormatter()
+        format.dateStyle = .medium
+        format.timeZone = TimeZone(identifier: "UTC")
+        return format.string(from: Date(timeIntervalSince1970: exp - 43_200))
+    }
+}
+
+@MainActor
+final class License: ObservableObject {
+    static let shared = License()
+
+    /// The receipt Perch runs on. Nil while Perch is locked.
+    @Published private(set) var receipt: LicenseReceipt?
+    /// Why Perch was locked, for the license window.
+    private(set) var notice: String?
+    /// The key last entered, so it need not be typed again after a lapse.
+    private(set) var key = ""
+
+    private var checkedAt: Double = 0
+    private var timer: Timer?
+    private var checking = false
+    /// Off for the command-line checks, which report a lock instead of restarting Perch.
+    var restartsWhenLocked = true
+
+    var unlocked: Bool { receipt != nil }
+
+    private struct Saved: Codable {
+        var key: String
+        var receipt: String?
+        var checkedAt: Double
+        var notice: String?
+    }
+
+    private static let file: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
+        return base.appendingPathComponent("Perch/license.json")
+    }()
+
+    /// A stand-in for this Mac: the hardware UUID, hashed, so the UUID itself never leaves.
+    static let deviceID: String = {
+        let entry = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        defer { IOObjectRelease(entry) }
+        let uuid = IORegistryEntryCreateCFProperty(entry, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? String ?? NSUserName() + "@" + (Host.current().name ?? "mac")
+        let digest = SHA256.hash(data: Data(("perch-device:" + uuid).utf8))
+        return String(digest.map { String(format: "%02x", $0) }.joined().prefix(32))
+    }()
+
+    static let model: String = {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        var buffer = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("hw.model", &buffer, &size, nil, 0)
+        return String(cString: buffer)
+    }()
+
+    /// Set when Perch locks, cleared when a key is accepted. It holds the lock even if the file
+    /// could not be rewritten, so a receipt left on disk cannot start Perch again.
+    private static let lockMark = "license.locked"
+
+    private init() {
+        guard let data = try? Data(contentsOf: Self.file),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+        key = saved.key
+        checkedAt = saved.checkedAt
+        notice = saved.notice
+        if let why = UserDefaults.standard.string(forKey: Self.lockMark) {
+            notice = notice ?? why
+            return
+        }
+        guard let text = saved.receipt, let found = LicenseReceipt.read(text, device: Self.deviceID) else { return }
+        if found.holds() {
+            receipt = found
+        } else if notice == nil {
+            notice = Self.lapsed(found)
+        }
+    }
+
+    private static func lapsed(_ receipt: LicenseReceipt) -> String {
+        if let exp = receipt.exp, Date().timeIntervalSince1970 >= exp { return message(for: "expired") }
+        return "Perch could not reach the license server for 30 days. Connect to the internet and activate again."
+    }
+
+    private func save(receiptText: String?) {
+        let saved = Saved(key: key, receipt: receiptText, checkedAt: checkedAt, notice: notice)
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: Self.file, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.file.path)
+    }
+
+    // MARK: Talking to the server
+
+    private enum Answer {
+        case receipt(String)
+        case done
+        /// The server said no: unknown, revoked, expired, devices, device, invalid.
+        case refused(String)
+        case unreachable
+        case failed
+    }
+
+    private static func ask(_ action: String, key: String) async -> Answer {
+        var request = URLRequest(url: LicenseServer.url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "action": action, "key": key, "device": deviceID, "model": model,
+        ])
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, _) = try? await session.data(for: request) else { return .unreachable }
+        guard let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .failed }
+        if reply["ok"] as? Bool == true {
+            if let text = reply["receipt"] as? String { return .receipt(text) }
+            return .done
+        }
+        let error = reply["error"] as? String ?? "server"
+        return error == "server" ? .failed : .refused(error)
+    }
+
+    static func message(for error: String) -> String {
+        switch error {
+        case "revoked": return "This key has been turned off."
+        case "expired": return "This key has ended."
+        case "devices": return "This key is in use on as many Macs as it covers. Deactivate Perch on one of them, in Settings > General, then try again."
+        case "device": return "This Mac was taken off the key. Activate again to put it back."
+        default: return "That key is not valid. Check it and try again."
+        }
+    }
+
+    private static let unreachable = "Perch could not reach the license server. Check the connection and try again."
+    private static let failed = "The license server had a problem. Try again in a minute."
+
+    /// Takes a seat for this Mac on the key. Returns what went wrong, or nil when Perch is unlocked.
+    func activate(_ entered: String) async -> String? {
+        let typed = entered.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return "Enter a license key." }
+        switch await Self.ask("activate", key: typed) {
+        case .receipt(let text):
+            guard let found = LicenseReceipt.read(text, device: Self.deviceID), found.holds() else {
+                return "This copy of Perch could not read the server's answer. Check the date on this Mac, or get the newest Perch."
+            }
+            key = typed
+            checkedAt = Date().timeIntervalSince1970
+            notice = nil
+            UserDefaults.standard.removeObject(forKey: Self.lockMark)
+            save(receiptText: text)
+            receipt = found
+            return nil
+        case .refused(let error): return Self.message(for: error)
+        case .unreachable: return Self.unreachable
+        case .done, .failed: return Self.failed
+        }
+    }
+
+    /// Gives the seat back, forgets the key, and restarts Perch at the license window.
+    /// Returns what went wrong when the server could not be told.
+    func deactivate() async -> String? {
+        switch await Self.ask("deactivate", key: key) {
+        case .done, .receipt, .refused:
+            break
+        case .unreachable:
+            return "Perch could not reach the license server, so this Mac still holds its place on the key. Try again when you are online."
+        case .failed:
+            return Self.failed
+        }
+        key = ""
+        notice = nil
+        receipt = nil
+        try? FileManager.default.removeItem(at: Self.file)
+        if restartsWhenLocked { AppDelegate.shared?.restartLocked() }
+        return nil
+    }
+
+    /// Starts the daily check. Called once Perch is running in earnest.
+    func startChecks() {
+        guard timer == nil else { return }
+        tick()
+        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
+            MainActor.assumeIsolated { License.shared.tick() }
+        }
+    }
+
+    private func tick() {
+        guard let receipt else { return }
+        guard receipt.holds() else {
+            lock(Self.lapsed(receipt))
+            return
+        }
+        if Date().timeIntervalSince1970 - checkedAt >= LicenseServer.checkEvery {
+            Task { await check() }
+        }
+    }
+
+    /// Asks the server for a new receipt. A key that was turned off, ended or taken from this Mac
+    /// locks Perch; no connection changes nothing. Returns a line for the command-line check.
+    @discardableResult
+    func check() async -> String {
+        guard unlocked, !checking else { return "no check: Perch is locked or a check is running" }
+        checking = true
+        defer { checking = false }
+        let asked = key
+        let answer = await Self.ask("check", key: asked)
+        // The key may have been given back while the server was answering.
+        guard unlocked, key == asked else { return "no change: the license was given up meanwhile" }
+        switch answer {
+        case .receipt(let text):
+            guard let found = LicenseReceipt.read(text, device: Self.deviceID), found.holds() else {
+                return "the server's answer could not be read; the old receipt stays"
+            }
+            checkedAt = Date().timeIntervalSince1970
+            save(receiptText: text)
+            receipt = found
+            return "renewed"
+        case .refused(let error):
+            lock(Self.message(for: error))
+            return "locked: " + error
+        case .unreachable:
+            return "server not reached; the old receipt stays"
+        case .done, .failed:
+            return "server problem; the old receipt stays"
+        }
+    }
+
+    private func lock(_ why: String) {
+        notice = why
+        receipt = nil
+        UserDefaults.standard.set(why, forKey: Self.lockMark)
+        save(receiptText: nil)
+        timer?.invalidate()
+        timer = nil
+        if restartsWhenLocked { AppDelegate.shared?.restartLocked() }
+    }
+}
+
+// MARK: The license window
+
+/// The one window a locked Perch shows. Closing it quits Perch.
+@MainActor
+final class LicenseGate: NSObject, NSWindowDelegate {
+    static let shared = LicenseGate()
+
+    private(set) var window: NSWindow?
+    private var whenUnlocked: (() -> Void)?
+
+    var isShowing: Bool { window != nil }
+
+    func show(key: String? = nil, message: String? = nil, whenUnlocked: @escaping () -> Void) {
+        self.whenUnlocked = whenUnlocked
+        if let window {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        installEditMenu()
+        let view = LicenseGateView(
+            key: key ?? License.shared.key,
+            message: message ?? License.shared.notice
+        ) { [weak self] in self?.finish() }
+        let hosting = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "Perch License"
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        self.window = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func finish() {
+        let next = whenUnlocked
+        whenUnlocked = nil
+        window?.delegate = nil
+        window?.close()
+        window = nil
+        next?()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window = nil
+        if !License.shared.unlocked { NSApp.terminate(nil) }
+    }
+
+    /// Perch has no menu bar of its own, and without an Edit menu ⌘V does nothing in a text field.
+    private func installEditMenu() {
+        guard NSApp.mainMenu == nil else { return }
+        let main = NSMenu()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let item = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        item.submenu = edit
+        main.addItem(item)
+        NSApp.mainMenu = main
+    }
+}
+
+struct LicenseGateView: View {
+    @State var key: String
+    @State var message: String?
+    let unlocked: () -> Void
+
+    @State private var busy = false
+    @FocusState private var typing: Bool
+
+    private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 64, height: 64)
+                .accessibilityHidden(true)
+            Text("Enter your license key")
+                .font(.system(size: 20, weight: .semibold))
+                .padding(.top, 14)
+            HStack(spacing: 8) {
+                TextField("PERCH-XXXXX-XXXXX-XXXXX-XXXXX", text: $key)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 14, design: .monospaced))
+                    .controlSize(.large)
+                    .autocorrectionDisabled()
+                    .focused($typing)
+                    .onSubmit(activate)
+                    .disabled(busy)
+                    .accessibilityLabel("License key")
+                Button("Paste", action: paste)
+                    .controlSize(.large)
+                    .disabled(busy)
+            }
+            .padding(.top, 18)
+            if let message {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            }
+            HStack(spacing: 10) {
+                Button("Quit Perch") { NSApp.terminate(nil) }
+                    .controlSize(.large)
+                Spacer()
+                if busy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Activating")
+                }
+                Button("Activate", action: activate)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || trimmed.isEmpty)
+            }
+            .padding(.top, 20)
+            Divider()
+                .padding(.top, 18)
+            Text("Sends the key, Mac model and an anonymous ID to maxwellolander.site. Checked daily.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 34)
+        .padding(.bottom, 24)
+        .frame(width: 460)
+        .onAppear { typing = true }
+    }
+
+    private func paste() {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return }
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        key = String(line.trimmingCharacters(in: .whitespaces).prefix(64))
+        message = nil
+    }
+
+    private func activate() {
+        guard !busy, !trimmed.isEmpty else { return }
+        busy = true
+        message = nil
+        Task {
+            let problem = await License.shared.activate(trimmed)
+            busy = false
+            if let problem {
+                message = problem
+                typing = true
+            } else {
+                unlocked()
+            }
+        }
+    }
+}
+
+// MARK: Settings
+
+/// The License block of Settings > General: whose key this is, and the way to give the seat back.
+struct LicenseSection: View {
+    @ObservedObject private var license = License.shared
+    @State private var problem: String?
+    @State private var busy = false
+
+    /// Pictures made with --snapshot may be published, so they never carry the name on the key.
+    private var demo: Bool { CommandLine.arguments.contains("--snapshot") }
+
+    var body: some View {
+        SettingsSection("License") {
+            SettingsRow(title, caption: caption) {
+                Button("Deactivate on This Mac…", action: confirm)
+                    .disabled(busy || demo || !license.unlocked)
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var title: String {
+        if demo { return "Licensed to Perch Demo" }
+        guard let receipt = license.receipt else { return "No license" }
+        return "Licensed to " + receipt.name
+    }
+
+    private var caption: String {
+        let check = "Perch checks the license once a day."
+        if demo { return "No end date. " + check }
+        guard let receipt = license.receipt else { return check }
+        if let day = receipt.lastDay { return "Ends " + day + ". " + check }
+        return "No end date. " + check
+    }
+
+    private func confirm() {
+        let alert = NSAlert()
+        alert.messageText = "Deactivate Perch on this Mac?"
+        alert.informativeText = "Perch quits, the system Dock comes back, and Perch asks for a key the next time it opens. The key becomes free for another Mac."
+        alert.addButton(withTitle: "Deactivate")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        busy = true
+        problem = nil
+        Task {
+            problem = await license.deactivate()
+            busy = false
+        }
+    }
+}
+
+// MARK: Checks from the command line
+
+/// --license-status              what this Mac holds, without asking the server
+/// --license-activate <key>      takes a seat on the key
+/// --license-check               asks the server for a new receipt now
+/// --license-deactivate          gives the seat back and forgets the key
+/// --license-shot <dir>          pictures of the license window (license-window.png, -notice.png)
+@MainActor
+enum LicenseCheck {
+    static func run() -> Bool {
+        let args = CommandLine.arguments
+        func value(after flag: String) -> String? {
+            guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
+            return args[index + 1]
+        }
+        let license = License.shared
+        license.restartsWhenLocked = false
+
+        if args.contains("--license-status") {
+            print(status())
+            exit(0)
+        }
+        if let key = value(after: "--license-activate") {
+            Task {
+                if let problem = await license.activate(key) {
+                    print("not activated: " + problem)
+                    exit(1)
+                }
+                print(status())
+                exit(0)
+            }
+            return true
+        }
+        if args.contains("--license-check") {
+            Task {
+                print(await license.check())
+                exit(0)
+            }
+            return true
+        }
+        if args.contains("--license-deactivate") {
+            Task {
+                if let problem = await license.deactivate() {
+                    print("not deactivated: " + problem)
+                    exit(1)
+                }
+                print("deactivated")
+                exit(0)
+            }
+            return true
+        }
+        if let directory = value(after: "--license-shot") {
+            shots(to: directory)
+            return true
+        }
+        license.restartsWhenLocked = true
+        return false
+    }
+
+    private static func status() -> String {
+        guard let receipt = License.shared.receipt else {
+            return "locked" + (License.shared.notice.map { ": " + $0 } ?? "")
+        }
+        let until = Date(timeIntervalSince1970: receipt.until).formatted(date: .abbreviated, time: .omitted)
+        return "licensed to \(receipt.name), key \(receipt.lic), receipt good until \(until), "
+            + (receipt.lastDay.map { "key ends " + $0 } ?? "no end date")
+    }
+
+    private static func shots(to directory: String) {
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let cases: [(String, String, String?)] = [
+            ("license-window", "", nil),
+            ("license-window-notice", "PERCH-7K2M4-QX9TD-3HWPA-B6VNE", License.message(for: "devices")),
+        ]
+        var index = 0
+        func next() {
+            guard index < cases.count else { exit(0) }
+            let (name, key, message) = cases[index]
+            index += 1
+            let host = NSHostingView(rootView: LicenseGateView(key: key, message: message) {})
+            let size = host.fittingSize
+            let window = NSWindow(
+                contentRect: NSRect(origin: NSPoint(x: 200, y: 300), size: size),
+                styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false
+            )
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                MainActor.assumeIsolated {
+                    if let frame = window.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {
+                        frame.cacheDisplay(in: frame.bounds, to: rep)
+                        let path = directory + "/" + name + ".png"
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                        print("wrote " + path)
+                    }
+                    window.close()
+                    next()
+                }
+            }
+        }
+        next()
+    }
+}

@@ -348,13 +348,17 @@ private struct ParticleField: View {
 
 // MARK: Floating player
 
-/// A small player that stays on top of other windows. Drag it by its background.
+/// A small player that stays on top of other windows. Drag any part of it but its buttons and
+/// its progress bar to move it; the place is kept for the next time.
 @MainActor
 final class FloatingPlayer {
     static let shared = FloatingPlayer()
     private var panel: NSPanel?
 
     private init() {}
+
+    /// The player's window, for the drag that moves it on macOS 14.
+    fileprivate var window: NSPanel? { panel }
 
     var isOpen: Bool { panel?.isVisible == true }
 
@@ -372,7 +376,7 @@ final class FloatingPlayer {
 
     func show() {
         if panel == nil {
-            let size = CGSize(width: 240, height: 330)
+            let size = CGSize(width: 240, height: 368)
             let panel = NotchPanel(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
@@ -393,6 +397,10 @@ final class FloatingPlayer {
                 panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - size.width - 24, y: screen.visibleFrame.maxY - size.height - 24))
             }
             panel.setFrameAutosaveName("PerchFloatingPlayer")
+            // A place saved by an older build has the older height. Keep its top left corner.
+            if panel.frame.size != size {
+                panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height), display: false)
+            }
             NotchController.keepOnScreen(panel)
             self.panel = panel
         }
@@ -443,6 +451,7 @@ private struct FloatingPlayerView: View {
             }
         }
         .onHover { hovering = $0 }
+        .modifier(MovesFloatingPlayer())
         .contextMenu {
             Picker("Style", selection: $prefs.floatStyle) {
                 ForEach(MusicCardStyle.allCases) { Text($0.title).tag($0.rawValue) }
@@ -450,6 +459,45 @@ private struct FloatingPlayerView: View {
             .pickerStyle(.inline)
             Button("Full-Screen Player") { PlayerWindow.shared.open() }
             Button("Put the Player Away") { FloatingPlayer.shared.close() }
+        }
+    }
+}
+
+/// Moves the floating player while it is dragged. A button or the progress bar under the pointer
+/// keeps its own drag, since a gesture of a view inside comes before this one. On macOS 15 and
+/// later the system moves the window, as it does a title bar; on macOS 14 the window follows the
+/// pointer.
+private struct MovesFloatingPlayer: ViewModifier {
+    /// Where the pointer and the window were when the drag began, in screen points.
+    @State private var start: (pointer: NSPoint, origin: NSPoint)?
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content
+                .gesture(WindowDragGesture())
+                // The player belongs to an app that is seldom in front, so the first click on it
+                // is the one that would bring it there. That click may start a drag too.
+                .allowsWindowActivationEvents(true)
+        } else {
+            content.gesture(
+                DragGesture(minimumDistance: 3)
+                    .onChanged { value in
+                        guard let panel = FloatingPlayer.shared.window else { return }
+                        let pointer = NSEvent.mouseLocation
+                        // The first reading comes after the pointer has moved a little: count from
+                        // where it went down. The view's y runs down, the screen's runs up.
+                        let from = start ?? (
+                            NSPoint(x: pointer.x - value.translation.width, y: pointer.y + value.translation.height),
+                            panel.frame.origin
+                        )
+                        start = from
+                        panel.setFrameOrigin(NSPoint(x: from.origin.x + pointer.x - from.pointer.x, y: from.origin.y + pointer.y - from.pointer.y))
+                    }
+                    .onEnded { _ in
+                        start = nil
+                        if let panel = FloatingPlayer.shared.window { NotchController.keepOnScreen(panel) }
+                    }
+            )
         }
     }
 }

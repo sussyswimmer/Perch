@@ -120,6 +120,8 @@ final class Hotkeys {
                 var id = EventHotKeyID()
                 GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
                                   MemoryLayout<EventHotKeyID>.size, nil, &id)
+                // Only the keys registered here ('PRCH' 1 to 3). The others belong to HotkeyCenter.
+                guard id.signature == 0x5052_4348, (1...3).contains(id.id) else { return OSStatus(eventNotHandledErr) }
                 let key = id.id
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {

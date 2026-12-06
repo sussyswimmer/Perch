@@ -145,7 +145,7 @@ struct TimerTab: View {
     var body: some View {
         HStack(spacing: 10) {
             timer
-            pomodoroCard.frame(width: 300)
+            pomodoroCard.frame(width: 260)
         }
     }
 
@@ -156,7 +156,7 @@ struct TimerTab: View {
                 .frame(height: 34)
                 .disabled(countdown.active)
                 .opacity(countdown.active ? 0.45 : 1)
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text(Fmt.clock(countdown.remaining.rounded(.up)))
                     .font(.system(size: 44, weight: .bold, design: .rounded))
                     .monospacedDigit()
@@ -165,14 +165,17 @@ struct TimerTab: View {
                 Spacer(minLength: 0)
                 if !countdown.active {
                     ForEach([5, 15, 25, 45], id: \.self) { preset in
-                        chip(String(preset) + " min", filled: false) { countdown.minutes = Double(preset) }
+                        // The ruler above gives the unit, so the number alone is enough here.
+                        chip(String(preset), filled: false) { countdown.minutes = Double(preset) }
+                            .help("Set " + String(preset) + " minutes")
+                            .accessibilityLabel(String(preset) + " minutes")
                     }
                 }
                 if countdown.active { chip("Cancel", filled: false) { countdown.cancel() } }
                 chip(countdown.running ? "Pause" : countdown.active ? "Resume" : "Start timer", filled: true) { countdown.toggle() }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(t.fill, in: shape)
@@ -387,10 +390,7 @@ struct ShelfTab: View {
             if shelf.paths.isEmpty {
                 VStack(spacing: 4) {
                     Image(systemName: "tray.and.arrow.down").font(.system(size: 20)).foregroundStyle(t.dim)
-                    Text("Drop files here to keep them close").font(.system(size: 12, weight: .semibold))
-                    Text("Drag them out to any app or folder later. Drop on an action to run it.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(t.dim)
+                    Text("Drop files here").font(.system(size: 12, weight: .semibold))
                 }
                 .foregroundStyle(t.fg)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

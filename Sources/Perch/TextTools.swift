@@ -70,12 +70,27 @@ final class TextGrab {
     static let shared = TextGrab()
     private var window: GrabWindow?
     private var key: EventHotKeyRef?
+    private var handles = false
 
     private init() {}
+
+    /// Takes the shortcut while its switch in Settings is on, and gives it back when it is off.
+    func apply() {
+        if NotchPrefs.shared.grabKey {
+            registerKey()
+        } else if let old = key {
+            UnregisterEventHotKey(old)
+            key = nil
+        }
+    }
 
     /// Registers the shortcut. A handler of its own takes key 3 and lets every other key pass on.
     func registerKey() {
         guard key == nil else { return }
+        defer { RegisterEventHotKey(UInt32(kVK_ANSI_T), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature: 0x5052_4348, id: 3), GetApplicationEventTarget(), 0, &key) }
+        // The handler is installed once; the key can come and go.
+        guard !handles else { return }
+        handles = true
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()
@@ -86,7 +101,6 @@ final class TextGrab {
             }
             return noErr
         }, 1, &spec, nil, nil)
-        RegisterEventHotKey(UInt32(kVK_ANSI_T), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature: 0x5052_4348, id: 3), GetApplicationEventTarget(), 0, &key)
     }
 
     func begin() {
@@ -161,7 +175,7 @@ private struct GrabView: View {
                 Rectangle().fill(Color.white.opacity(0.12)).overlay(Rectangle().strokeBorder(Color.white, lineWidth: 1.5))
                     .frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY)
             } else {
-                Text("Drag over the text to copy it. Esc cancels.").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Text("Drag over text · Esc to cancel").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.7), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

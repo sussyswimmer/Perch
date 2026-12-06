@@ -2,6 +2,8 @@
 build/
 dist/
 .build/
+# The wheel's helper app, built by Scripts/wheel.sh
+vendor/Perch Wheel.app/
 
 # Local settings
 .signing-identity

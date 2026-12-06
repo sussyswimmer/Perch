@@ -73,7 +73,7 @@ struct SwitchLayout {
             let rowHeight = height + label
             let total = CGFloat(rows.count) * rowHeight + CGFloat(rows.count - 1) * gap
             // Never narrower than the line of key names at the bottom.
-            let inner = max(widths.max() ?? 0, 460)
+            let inner = max(widths.max() ?? 0, 540)
             var cards = [CGRect](repeating: .zero, count: entries.count)
             for (number, row) in rows.enumerated() {
                 var x = pad + ((inner - widths[number]) / 2).rounded()
@@ -141,6 +141,9 @@ final class WindowSwitcher: ObservableObject {
         case cancel
         case closeWindow
         case quitApp
+        /// A letter typed while ⌘ is held: it narrows the cards to the ones that match.
+        case type(String)
+        case erase
     }
 
     @Published private(set) var entries: [SwitchEntry] = []
@@ -150,7 +153,11 @@ final class WindowSwitcher: ObservableObject {
     @Published private(set) var shown = false
     /// True when Screen Recording is missing, so the cards show icons.
     @Published private(set) var picturesOff = false
+    /// What was typed while ⌘ is held. Only the windows whose app or title has it are shown.
+    @Published private(set) var filter = ""
 
+    /// Every card of this hold of ⌘, before the filter.
+    private var all: [SwitchEntry] = []
     private var panel: NSPanel?
     /// True from ⌘ Tab until ⌘ is let go.
     private var open = false
@@ -230,8 +237,12 @@ final class WindowSwitcher: ObservableObject {
         case .row(let by): stepRow(by)
         case .commit: commit()
         case .cancel: if open { end() }
-        case .closeWindow: closeSelected()
-        case .quitApp: quitSelected()
+        // With no filter W closes and Q quits. Once a filter is typed they are letters of it,
+        // so the name of an app with a W or a Q in it cannot close or quit anything.
+        case .closeWindow: if filter.isEmpty { closeSelected() } else { type("w") }
+        case .quitApp: if filter.isEmpty { quitSelected() } else { type("q") }
+        case .type(let text): type(text)
+        case .erase: erase()
         }
     }
 
@@ -245,7 +256,8 @@ final class WindowSwitcher: ObservableObject {
             SwitcherTap.shared.finish(number)
             return
         }
-        let (found, fitted) = SwitchLayout.fitting(Self.scan(recent: recent).entries, screen: screen.visibleFrame.size)
+        let scanned = Self.scan(recent: recent).entries
+        let (found, fitted) = SwitchLayout.fitting(scanned, screen: screen.visibleFrame.size)
         guard !found.isEmpty else {
             SwitcherTap.shared.finish(number)
             return
@@ -254,13 +266,16 @@ final class WindowSwitcher: ObservableObject {
         generation += 1
         open = true
         area = screen.visibleFrame
-        let ids = Set(found.compactMap(\.windowID))
+        let ids = Set(scanned.compactMap(\.windowID))
         cache = cache.filter { ids.contains($0.key) }
-        entries = found.map { entry in
+        func pictured(_ entry: SwitchEntry) -> SwitchEntry {
             var entry = entry
             if let id = entry.windowID { entry.image = cache[id] }
             return entry
         }
+        entries = found.map(pictured)
+        all = scanned.map(pictured)
+        filter = ""
         // The first card is the window in use, so the mark starts on the one before it.
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let next = entries.count > 1 && entries[0].pid == front ? 1 : 0
@@ -310,6 +325,49 @@ final class WindowSwitcher: ObservableObject {
         announce()
     }
 
+    // MARK: Filter
+
+    private static func matches(_ entry: SwitchEntry, _ text: String) -> Bool {
+        (entry.appName + " " + entry.title).range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
+    /// Adds a letter to the filter. A letter that would leave no window is not taken, so the
+    /// panel never goes empty.
+    private func type(_ text: String) {
+        guard open, !(text == " " && filter.isEmpty) else { return }
+        let wanted = filter + text
+        let found = all.filter { Self.matches($0, wanted) }
+        guard !found.isEmpty else { return }
+        filter = wanted
+        show(found)
+    }
+
+    private func erase() {
+        guard open, !filter.isEmpty else { return }
+        filter.removeLast()
+        show(filter.isEmpty ? all : all.filter { Self.matches($0, filter) })
+    }
+
+    /// Shows these cards. The mark stays on its window when that window is still there.
+    private func show(_ cards: [SwitchEntry]) {
+        let marked = entries.indices.contains(selection) ? entries[selection].id : nil
+        let (kept, fitted) = SwitchLayout.fitting(cards, screen: area.size)
+        entries = kept
+        layout = fitted
+        selection = marked.flatMap { id in kept.firstIndex { $0.id == id } } ?? 0
+        // The cards moved under a pointer that did not. That is not a choice.
+        pointerAtShow = NSEvent.mouseLocation
+        if shown {
+            place()
+            loadPictures()
+            announce()
+        } else {
+            // Typing means ⌘ stays down: the panel comes at once.
+            showTask?.cancel()
+            present()
+        }
+    }
+
     /// The pointer marks a card only once it has moved, so a pointer that happens to rest
     /// where the panel opens does not take the mark.
     func hover(_ index: Int) {
@@ -343,6 +401,8 @@ final class WindowSwitcher: ObservableObject {
         shown = false
         panel?.orderOut(nil)
         entries = []
+        all = []
+        filter = ""
         // The pictures are kept for a quick return, then let go.
         purgeTask?.cancel()
         purgeTask = Task { [weak self] in
@@ -356,7 +416,7 @@ final class WindowSwitcher: ObservableObject {
 
     /// Brings the window forward. Accessibility calls wait on the other app, so they run off
     /// the main thread and a slow app cannot hold Perch up.
-    private static func activate(_ entry: SwitchEntry) {
+    static func activate(_ entry: SwitchEntry) {
         let pid = entry.pid
         let title = entry.title
         let frame = entry.frame
@@ -405,6 +465,7 @@ final class WindowSwitcher: ObservableObject {
         // The mark stays on the card that followed the ones taken away.
         let before = entries.prefix(selection).filter(gone).count
         entries.removeAll(where: gone)
+        all.removeAll(where: gone)
         guard !entries.isEmpty else {
             end()
             return
@@ -547,9 +608,10 @@ final class WindowSwitcher: ObservableObject {
     }
 
     private func store(_ image: CGImage, for id: CGWindowID, generation gen: Int) {
-        guard gen == generation, let index = entries.firstIndex(where: { $0.windowID == id }) else { return }
+        guard gen == generation else { return }
         cache[id] = image
-        entries[index].image = image
+        if let index = all.firstIndex(where: { $0.windowID == id }) { all[index].image = image }
+        if let index = entries.firstIndex(where: { $0.windowID == id }) { entries[index].image = image }
     }
 
     /// Takes the pictures four at a time and hands each one over as it is ready.
@@ -840,12 +902,28 @@ final class SwitcherTap: @unchecked Sendable {
             case 53: if endSession() { send(.cancel) }
             case 13: send(.closeWindow)
             case 12: send(.quitApp)
-            default: break
+            case 51: send(.erase)
+            default:
+                // Any other letter or digit narrows the list. W and Q stay Close and Quit.
+                if let typed = Self.letter(event) { send(.type(typed)) }
             }
             return true
         default:
             return false
         }
+    }
+}
+
+extension SwitcherTap {
+    /// The letter, digit or space a key press types, or nil for any other key.
+    fileprivate static func letter(_ event: CGEvent) -> String? {
+        var length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &chars)
+        guard length > 0 else { return nil }
+        let text = String(utf16CodeUnits: chars, count: length)
+        guard text.count == 1, let character = text.first, character.isLetter || character.isNumber || character == " " else { return nil }
+        return text
     }
 }
 
@@ -924,13 +1002,20 @@ struct SwitcherView: View {
                 Text(String(switcher.selection + 1) + "/" + String(switcher.entries.count))
             }
             Spacer(minLength: 12)
-            if switcher.picturesOff {
+            if !switcher.filter.isEmpty {
+                HStack(spacing: 5) {
+                    Text("FILTER")
+                    Text(switcher.filter.uppercased()).foregroundStyle(mark)
+                }
+                hint("⌫", "ERASE")
+            } else if switcher.picturesOff {
                 Text("PICTURES NEED SCREEN RECORDING")
             } else {
                 hint("TAB", "NEXT")
                 hint("\u{60}", "BACK")
                 hint("W", "CLOSE")
                 hint("Q", "QUIT")
+                hint("A–Z", "FILTER")
             }
         }
         .font(.system(size: 9, weight: .semibold, design: .monospaced))

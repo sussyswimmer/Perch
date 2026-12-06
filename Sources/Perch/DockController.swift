@@ -73,6 +73,14 @@ final class DockController {
         panel.orderOut(nil)
     }
 
+    /// How much of the bottom of the main display the bar itself takes, for window tiling. Zero
+    /// while the dock is off, away, or hides by itself.
+    var reservedHeight: CGFloat {
+        guard Prefs.shared.dockEnabled, !Prefs.shared.autohide, !hidden, panel.isVisible else { return 0 }
+        let iconSize = DockModel.shared.iconSize(preferred: Prefs.shared.iconSize, spacing: Prefs.shared.spacing)
+        return max(panel.frame.height - DockMetrics.headroom(iconSize: iconSize), 0)
+    }
+
     private func contentSizeChanged(_ size: CGSize) {
         guard size.width > 1, size.height > 1, size != contentSize else { return }
         contentSize = size

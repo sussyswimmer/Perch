@@ -1,0 +1,68 @@
+import AppKit
+import SwiftUI
+
+// Starts and stops the tools of the menu bar panel, and gives each its key. The development
+// modes never call start, so a snapshot run takes no key and watches no input.
+
+@MainActor
+enum Tools {
+    private(set) static var running = false
+    private static var timer: Timer?
+
+    static func start() {
+        running = true
+        applyAll()
+        // Accessibility can be granted while Perch runs. The taps that waited for it start then.
+        timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
+            MainActor.assumeIsolated { sync() }
+        }
+        timer?.tolerance = 1
+    }
+
+    static func applyAll() {
+        InputTweaks.shared.apply()
+        FocusFollows.shared.apply()
+        BluetoothSleep.shared.apply()
+        QuitOnClose.shared.apply()
+        GreenButton.shared.apply()
+        FileTools.shared.apply()
+        AppVolumes.shared.apply()
+        SoundKeys.shared.apply()
+        ColorPick.shared.apply()
+        CameraMirror.shared.apply()
+        Scratchpad.shared.apply()
+        QuickPanel.shared.apply()
+        Monitor.shared.apply()
+    }
+
+    private static var hadAccess = AX.trusted
+
+    private static func sync() {
+        guard Power.shared.awake else { return }
+        let access = AX.trusted
+        guard access != hadAccess else { return }
+        hadAccess = access
+        applyAll()
+    }
+
+    /// Gives every key, tap and system change back. Called when Perch quits.
+    static func stop() {
+        timer?.invalidate()
+        timer = nil
+        running = false
+        applyAll()
+        InputTweaks.shared.stop()
+        AppVolumes.shared.closeAll()
+        CleaningMode.shared.stop()
+        CameraMirror.shared.close()
+        Scratchpad.shared.saveNow()
+        QuickPanel.shared.close()
+        MenuPanel.shared.close()
+        KeepAwake.shared.release()
+    }
+
+    /// Takes the key of a tool while its switch is on, and gives it back while it is off.
+    static func bind(_ id: String, title: String, on: Bool, action: @escaping () -> Void) {
+        HotkeyCenter.shared.set("tool." + id, on && running ? ToolKeys.combo(id) : nil, title: title, action: action)
+    }
+}

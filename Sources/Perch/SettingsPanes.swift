@@ -3,7 +3,9 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
-// The panes of the settings window (the wallpaper pane is in WallpaperStudio.swift). Shared controls and the dock preview are in SettingsView.swift.
+// The panes of the settings window that belong to the dock, plus Windows and Permissions. The
+// panes of the notch panel are in NotchSettings.swift and the wallpaper pane is in
+// WallpaperStudio.swift. Shared rows and the dock preview are in SettingsView.swift.
 
 private func percent(_ value: Double) -> String { String(Int((value * 100).rounded())) + "%" }
 private func points(_ value: Double) -> String { String(Int(value.rounded())) + " pt" }
@@ -16,29 +18,19 @@ struct GeneralPane: View {
     @State private var loginError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSection("Perch Dock") {
+        SettingsForm {
+            SettingsSection {
                 ToggleRow(
                     title: "Use Perch as the dock",
-                    caption: "Off takes Perch off the screen and puts the system Dock back as it was. Nothing restarts.",
                     isOn: Binding(
                         get: { prefs.dockEnabled },
                         set: { AppDelegate.shared?.setDockEnabled($0) }
                     )
                 )
             }
-            SettingsSection("Displays", note: "With more than one display.") {
-                ToggleRow(
-                    title: "A dock on every display",
-                    caption: "Each other display shows a Space of its own, with its own tiles, apps and colors. Right-click that dock to add widgets or to show another Space there. A Space is on one display at a time.",
-                    isOn: $prefs.perDisplay
-                )
-                .onChange(of: prefs.perDisplay) { SecondaryDocks.shared.apply() }
-            }
             SettingsSection("System Dock") {
                 ToggleRow(
                     title: "Hide the system Dock",
-                    caption: "Perch takes its place. The Dock is parked out of sight at the right edge, and comes back as it was when you turn this off or quit Perch.",
                     isOn: Binding(
                         get: { prefs.hideNativeDock },
                         set: { AppDelegate.shared?.setNativeDockHidden($0) }
@@ -46,44 +38,7 @@ struct GeneralPane: View {
                 )
                 TimelineView(.periodic(from: .now, by: 2)) { _ in
                     let hidden = NativeDock.isHidden
-                    Label(dockStatus(hidden: hidden), systemImage: hidden ? "eye.slash" : "eye")
-                        .settingsCaption()
-                }
-            }
-            SettingsSection("Perch") {
-                ToggleRow(
-                    title: "Hide Perch automatically",
-                    caption: "It comes back when the pointer reaches the bottom of the screen.",
-                    isOn: $prefs.autohide
-                )
-                SliderRow(
-                    title: "Hide after",
-                    value: $prefs.hideDelay,
-                    range: 0...2,
-                    display: { String(format: "%.1f s", $0) }
-                )
-                .disabled(!prefs.autohide)
-                ToggleRow(
-                    title: "Show open apps that are not pinned in the bar",
-                    caption: "Only without an Active Apps tile. With that tile, open apps collect there and the bar keeps its width.",
-                    isOn: $prefs.showRunning
-                )
-                .onChange(of: prefs.showRunning) { DockModel.shared.rebuild() }
-                ToggleRow(
-                    title: "Window previews",
-                    caption: "Rest the pointer on an open app to see its windows.",
-                    isOn: $prefs.previews
-                )
-            }
-            SettingsSection("Window Switcher", note: "In place of the system's ⌘ Tab.") {
-                ToggleRow(
-                    title: "Show windows on ⌘ Tab",
-                    caption: "Hold ⌘ and press Tab to see a picture of every open window. Tab goes to the next one, and letting go of ⌘ opens the one marked. W closes that window, Q quits its app, Esc leaves things as they are.",
-                    isOn: $prefs.switcher
-                )
-                .onChange(of: prefs.switcher) { WindowSwitcher.shared.apply() }
-                if prefs.switcher {
-                    TimelineView(.periodic(from: .now, by: 2)) { _ in switcherStatus }
+                    SettingsStatus(text: dockStatus(hidden: hidden), symbol: hidden ? "eye.slash" : "eye")
                 }
             }
             SettingsSection("Startup") {
@@ -91,6 +46,7 @@ struct GeneralPane: View {
                     get: { loginEnabled },
                     set: { setLogin($0) }
                 ))
+                FeatureToggle("opening")
                 if let loginError {
                     Label(loginError, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11))
@@ -98,35 +54,26 @@ struct GeneralPane: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
-    }
-
-    /// What stands between the setting and a working switcher, with the button that fixes it.
-    @ViewBuilder
-    private var switcherStatus: some View {
-        if !AX.trusted {
-            HStack(alignment: .top, spacing: 12) {
-                Label("Perch cannot see ⌘ Tab without the Accessibility permission. Until then the system's switcher stays.", systemImage: "exclamationmark.circle")
-                    .settingsCaption()
-                Spacer(minLength: 12)
-                Button("Allow Accessibility…") { AX.prompt() }.controlSize(.small)
+            SettingsSection("Menu Bar") {
+                FeatureToggle("menuBar")
             }
-        } else if !CGPreflightScreenCaptureAccess() {
-            HStack(alignment: .top, spacing: 12) {
-                Label("Without Screen Recording the cards show app icons, not pictures. Perch sees a new grant only after it restarts.", systemImage: "exclamationmark.circle")
-                    .settingsCaption()
-                Spacer(minLength: 12)
-                Button("Allow Screen Recording…") { PreviewController.shared.requestScreenAccess() }.controlSize(.small)
+            SettingsSection("Screen Time") {
+                FeatureToggle("screenTime")
             }
-        } else {
-            Label("⌘ Tab shows your windows now.", systemImage: "checkmark.circle").settingsCaption()
+            SettingsSection("Features") {
+                SettingsRow("Every part of Perch has a switch") {
+                    Button("Open Features…") { SettingsRouter.shared.pane = .features }
+                }
+            }
+            UpdatesSection()
+            LicenseSection()
         }
     }
 
     private func dockStatus(hidden: Bool) -> String {
         if hidden { return "The system Dock is hidden now." }
-        if !prefs.dockEnabled { return "The system Dock is showing, because Perch's dock is off." }
-        if prefs.hideNativeDock { return "The system Dock is not put away yet. Perch does that within a few seconds." }
+        if !prefs.dockEnabled { return "System Dock showing" }
+        if prefs.hideNativeDock { return "Hiding the system Dock…" }
         return "The system Dock is showing."
     }
 
@@ -145,6 +92,64 @@ struct GeneralPane: View {
     }
 }
 
+// MARK: Dock
+
+struct DockPane: View {
+    @ObservedObject private var prefs = Prefs.shared
+
+    var body: some View {
+        DockForm {
+            SettingsSection("Size") {
+                SliderRow(title: "Tile and icon size", value: $prefs.iconSize, range: 36...96, display: points)
+                SliderRow(title: "Spacing", value: $prefs.spacing, range: 0...24, display: points)
+                SliderRow(title: "Gap from screen edge", value: $prefs.bottomGap, range: 0...40, display: points)
+            }
+            SettingsSection("Magnification") {
+                ToggleRow(title: "Magnify the icon under the pointer", isOn: $prefs.magnify)
+                SliderRow(
+                    title: "Magnification",
+                    value: $prefs.magnifyScale,
+                    range: 1.05...1.8,
+                    display: { String(format: "%.2f×", $0) }
+                )
+                .disabled(!prefs.magnify)
+            }
+            SettingsSection("Hiding") {
+                ToggleRow(
+                    title: "Hide Perch automatically",
+                    isOn: $prefs.autohide
+                )
+                SliderRow(
+                    title: "Hide after",
+                    value: $prefs.hideDelay,
+                    range: 0...2,
+                    display: { String(format: "%.1f s", $0) }
+                )
+                .disabled(!prefs.autohide)
+            }
+            SettingsSection("Open apps") {
+                ToggleRow(
+                    title: "Show open apps that are not pinned in the bar",
+                    isOn: $prefs.showRunning
+                )
+                .onChange(of: prefs.showRunning) { DockModel.shared.rebuild() }
+                ToggleRow(title: "Dots under open apps", isOn: $prefs.indicators)
+                ToggleRow(
+                    title: "Window previews",
+                    isOn: $prefs.previews
+                )
+            }
+            SettingsSection("Displays") {
+                ToggleRow(
+                    title: "A dock on every display",
+                    isOn: $prefs.perDisplay
+                )
+                .onChange(of: prefs.perDisplay) { SecondaryDocks.shared.apply() }
+            }
+        }
+    }
+}
+
 // MARK: Appearance
 
 struct AppearancePane: View {
@@ -153,9 +158,8 @@ struct AppearancePane: View {
     @ObservedObject private var wallpaper = Wallpaper.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DockStage().padding(.bottom, 24)
-            SettingsSection("Palette", note: "A starting point for this Space. Every value below can still change.") {
+        DockForm {
+            SettingsSection("Palette") {
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4),
                     alignment: .leading,
@@ -165,25 +169,23 @@ struct AppearancePane: View {
                         PaletteSwatch(palette: palette, selected: store.look == palette.look) { store.apply(palette) }
                     }
                 }
-                HStack(spacing: 8) {
+                .padding(.vertical, 4)
+                SettingsRow(
+                    "Colors from the wallpaper",
+                    caption: wallpaper.image == nil ? "Can’t read this wallpaper" : nil
+                ) {
                     Button("Match the Wallpaper") {
                         if let image = wallpaper.image, let look = Palette.matching(image) {
                             store.setLook { $0 = look }
                         }
                     }
                     .disabled(wallpaper.image == nil)
-                    Text(wallpaper.image == nil
-                        ? "Perch cannot read this desktop picture (a moving or dynamic wallpaper)."
-                        : "Dark tiles in the picture's color, with its most vivid color as the accent.")
-                        .settingsCaption()
                 }
             }
             SettingsSection("Bar") {
-                colorRow("Tint", Binding(get: { prefs.tint }, set: { prefs.tint = $0 }))
+                ColorPicker("Tint", selection: Binding(get: { prefs.tint }, set: { prefs.tint = $0 }), supportsOpacity: false)
                 SliderRow(title: "Tint strength", value: $prefs.opacity, range: 0...1, display: percent)
-                HStack(spacing: 8) {
-                    Text("Picture").font(.system(size: 13))
-                    Spacer(minLength: 12)
+                SettingsRow("Picture") {
                     if let name = store.look.barImage {
                         Button("Remove") {
                             store.setLook { $0.barImage = nil }
@@ -193,13 +195,10 @@ struct AppearancePane: View {
                     }
                     Button("Choose…", action: chooseBarPicture)
                 }
-                .controlSize(.small)
-                Text("A picture fills the bar, under the tint. Lower the tint strength to see more of it.").settingsCaption()
                 ToggleRow(title: "Blur what is behind the dock", isOn: $prefs.blur)
                 if Glass.exists {
                     ToggleRow(
                         title: "Liquid Glass",
-                        caption: "The blur is drawn as the glass of macOS 26: it bends and catches the light of what is behind it. Lower the tint strength to see more of it. Also used by the notch panel's glass backgrounds, open folders and the player.",
                         isOn: $prefs.liquidGlass
                     )
                     .disabled(!prefs.blur)
@@ -208,36 +207,20 @@ struct AppearancePane: View {
                 SliderRow(title: "Border", value: $prefs.borderOpacity, range: 0...0.6, display: percent)
                 ToggleRow(title: "Shadow", isOn: $prefs.shadow)
             }
-            SettingsSection("Tiles", note: "The boxes the widgets sit in. Text turns dark or light to stay readable.") {
-                colorRow("Tile color", Binding(get: { prefs.tileColor }, set: { prefs.tileColor = $0 }))
+            SettingsSection("Tiles") {
+                ColorPicker("Tile color", selection: Binding(get: { prefs.tileColor }, set: { prefs.tileColor = $0 }), supportsOpacity: false)
                 SliderRow(title: "Tile strength", value: $prefs.tileOpacity, range: 0...1, display: percent)
-                colorRow("Accent", Binding(get: { prefs.accent }, set: { prefs.accent = $0 }))
+                ColorPicker("Accent", selection: Binding(get: { prefs.accent }, set: { prefs.accent = $0 }), supportsOpacity: false)
                 ToggleRow(
                     title: "One color for every gauge",
-                    caption: "Off gives the processor, memory, graphics and network each their own color.",
                     isOn: $prefs.monoGauges
                 )
             }
-            SettingsSection("Icons") {
-                SliderRow(title: "Tile and icon size", value: $prefs.iconSize, range: 36...96, display: points)
-                SliderRow(title: "Spacing", value: $prefs.spacing, range: 0...24, display: points)
-                ToggleRow(title: "Magnify the icon under the pointer", isOn: $prefs.magnify)
-                SliderRow(
-                    title: "Magnification",
-                    value: $prefs.magnifyScale,
-                    range: 1.05...1.8,
-                    display: { String(format: "%.2f×", $0) }
-                )
-                .disabled(!prefs.magnify)
-                ToggleRow(title: "Dots under open apps", isOn: $prefs.indicators)
+            SettingsSection("App icons") {
                 ToggleRow(
                     title: "Tint app icons with the accent color",
-                    caption: "To give one app its own picture instead, right-click it in the dock and choose Choose Icon.",
                     isOn: $prefs.tintIcons
                 )
-            }
-            SettingsSection("Position") {
-                SliderRow(title: "Gap from screen edge", value: $prefs.bottomGap, range: 0...40, display: points)
             }
         }
     }
@@ -248,14 +231,6 @@ struct AppearancePane: View {
         panel.prompt = "Use Picture"
         guard panel.runModal() == .OK, let url = panel.url, let name = BarPicture.adopt(url) else { return }
         store.setLook { $0.barImage = name }
-    }
-
-    private func colorRow(_ title: String, _ color: Binding<Color>) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(.system(size: 13))
-            Spacer(minLength: 12)
-            ColorPicker(title, selection: color, supportsOpacity: false).labelsHidden()
-        }
     }
 }
 
@@ -314,7 +289,7 @@ private struct PaletteSwatch: View {
     }
 }
 
-// MARK: Layout
+// MARK: Pinned Apps
 
 struct LayoutPane: View {
     @ObservedObject private var model = DockModel.shared
@@ -326,9 +301,8 @@ struct LayoutPane: View {
     @State private var shortcutsLoaded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DockStage().padding(.bottom, 24)
-            SettingsSection("Pinned", note: "Drag rows to reorder. A spacer puts room, or a line, between groups of apps.") {
+        DockForm {
+            SettingsSection("Pinned") {
                 list
                 HStack(spacing: 8) {
                     Button("Add App…") { addApps() }
@@ -342,28 +316,20 @@ struct LayoutPane: View {
                     .fixedSize()
                     Spacer(minLength: 0)
                 }
-                Text(selection == nil
-                    ? "A new spacer goes at the end. Select a row first to put it right after that row."
-                    : "The new spacer goes right after the selected row.")
-                    .settingsCaption()
             }
-            SettingsSection("Groups", note: "Up to nine apps behind one tile.") {
-                Text("Right-click a pinned app in the dock and choose Move to Group, or drop apps from Finder onto a group tile.")
-                    .settingsCaption()
-                Button("Add an Empty Group") { store.add(.appGroup) }
+            SettingsSection("Groups") {
+                SettingsRow(
+                    "Add an empty group"                ) {
+                    Button("Add Group") { store.add(.appGroup) }
+                }
             }
             if store.has(.shortcuts) {
-                SettingsSection("Shortcuts tile", note: "The shortcuts in its menu.") {
+                SettingsSection("Shortcuts tile") {
                     shortcutChooser
                 }
             }
             SettingsSection("Start over") {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Copy the system Dock layout").font(.system(size: 13))
-                        Text("Replaces the pinned apps and removes your spacers.").settingsCaption()
-                    }
-                    Spacer(minLength: 12)
+                SettingsRow("Copy the system Dock layout") {
                     Button("Copy Layout…") { confirmImport = true }
                 }
             }
@@ -406,16 +372,14 @@ struct LayoutPane: View {
                 model.pinned = copy
             }
         }
-        .listStyle(.inset)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 32)
-        .frame(height: 236)
-        .background(Color.primary.opacity(0.04))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        // As tall as its rows, up to nine of them; past that the list scrolls.
+        .frame(height: CGFloat(min(max(model.pinned.count, 2), 9)) * 32 + 4)
         .overlay {
             if model.pinned.isEmpty {
-                Text("Nothing is pinned yet. Add an app here, or drag one onto the dock.")
+                Text("Nothing pinned")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
@@ -429,27 +393,23 @@ struct LayoutPane: View {
 
     @ViewBuilder
     private var shortcutChooser: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !shortcutsLoaded {
-                ProgressView().controlSize(.small)
-            } else if shortcuts.isEmpty {
-                Text("The Shortcuts app has no shortcuts yet. Make one there and it shows up here.")
-                    .settingsCaption()
-            } else {
-                Text("In the menu").settingsCaption()
-                ForEach(shortcuts, id: \.self) { name in
-                    Toggle(name, isOn: Binding(
-                        get: { prefs.shortcutNames.contains(name) },
-                        set: { on in
-                            if on {
-                                if !prefs.shortcutNames.contains(name) { prefs.shortcutNames.append(name) }
-                            } else {
-                                prefs.shortcutNames.removeAll { $0 == name }
-                            }
+        if !shortcutsLoaded {
+            ProgressView().controlSize(.small).accessibilityLabel("Loading shortcuts")
+        } else if shortcuts.isEmpty {
+            Text("No shortcuts")
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(shortcuts, id: \.self) { name in
+                Toggle(name, isOn: Binding(
+                    get: { prefs.shortcutNames.contains(name) },
+                    set: { on in
+                        if on {
+                            if !prefs.shortcutNames.contains(name) { prefs.shortcutNames.append(name) }
+                        } else {
+                            prefs.shortcutNames.removeAll { $0 == name }
                         }
-                    ))
-                    .font(.system(size: 13))
-                }
+                    }
+                ))
             }
         }
     }
@@ -532,7 +492,7 @@ private struct LayoutRow: View {
     }
 }
 
-// MARK: Widgets & Spaces
+// MARK: Widgets
 
 struct WidgetsPane: View {
     @ObservedObject private var locator = Locator.shared
@@ -541,26 +501,15 @@ struct WidgetsPane: View {
     @ObservedObject private var ui = DockUI.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DockStage().padding(.bottom, 24)
-            SettingsSection("Tiles", note: "In this Space, left to right. To reorder, choose Edit Dock and drag them in the dock.") {
-                VStack(spacing: 0) {
-                    ForEach(store.tiles) { tile in
-                        TileRow(tile: tile)
-                        if tile.id != store.tiles.last?.id {
-                            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
-                        }
-                    }
-                    if store.tiles.isEmpty {
-                        Text("This Space has no tiles yet. Add some from the library.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .padding(12)
-                    }
+        DockForm {
+            SettingsSection("Tiles") {
+                if store.tiles.isEmpty {
+                    Text("No tiles")
+                        .foregroundStyle(.secondary)
                 }
-                .background(Color.primary.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+                ForEach(store.tiles) { tile in
+                    TileRow(tile: tile)
+                }
                 HStack(spacing: 8) {
                     Button("Add Widgets…") { Library.shared.show(section: .all) }
                     Button("Presets…") { Library.shared.show(section: .presets) }
@@ -568,68 +517,23 @@ struct WidgetsPane: View {
                     Spacer(minLength: 0)
                 }
             }
-            SettingsSection("Spaces", note: "Each Space is a whole dock: its tiles, pinned apps and colors.") {
-                HStack(spacing: 12) {
-                    Text("Space " + String(store.current + 1) + " of " + String(store.spaces.count)).font(.system(size: 13))
-                    Spacer(minLength: 12)
-                    Button("New") { store.addSpace(duplicate: false) }
-                    Button("Duplicate") { store.addSpace(duplicate: true) }
-                }
-                .controlSize(.small)
-                ToggleRow(title: "Show the numbered switcher above the dock", isOn: $prefs.showSpaces)
-                HStack(spacing: 12) {
-                    Text("Switch with").font(.system(size: 13))
-                    Spacer(minLength: 12)
-                    Picker("Switch with", selection: $prefs.spaceKeys) {
-                        ForEach(SpaceKeys.allCases) { keys in
-                            Text(keys.title).tag(keys)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                .onChange(of: prefs.spaceKeys) { _, keys in Hotkeys.shared.apply(keys) }
-                Text(prefs.spaceKeys == .command
-                    ? "⌘ ← and ⌘ → now switch Spaces in every app, so they no longer jump to the start and end of a line of text."
-                    : "The keys work in every app, once there is a second Space. Right-click a number in the switcher to delete that Space.")
-                    .settingsCaption()
-            }
             SettingsSection("Clocks") {
                 ChoiceRow(title: "Time", selection: $prefs.clockFormat, options: ClockFormat.allCases, label: { $0.title })
                 ToggleRow(title: "Second hand on the analog clock", isOn: $prefs.analogSeconds)
             }
-            SettingsSection("Music", note: "Works with Spotify and Music.") {
-                ToggleRow(
-                    title: "Hide the tile when nothing is playing",
-                    caption: "Otherwise the tile stays and reads Not playing.",
-                    isOn: $prefs.mediaHideIdle
-                )
-                ChoiceRow(
-                    title: "Tile in the dock",
-                    selection: Binding(get: { prefs.musicStyle }, set: { prefs.musicStyle = $0 }),
-                    options: ["plain", "tint", "dark"],
-                    label: { $0 == "plain" ? "Plain" : $0 == "tint" ? "Artwork color" : "Dark" }
-                )
-                Text("Click the artwork on the tile for the full-screen player. The larger music cards are under Notch & Music.").settingsCaption()
-                Button("Check Music Permission…") { SettingsRouter.shared.pane = .permissions }
-                    .buttonStyle(.link)
-                    .font(.system(size: 12))
-            }
-            SettingsSection("Weather", note: "From Open-Meteo. Perch sends it the place, nothing else.") {
+            SettingsSection("Weather") {
                 ToggleRow(
                     title: "Use this Mac's location",
-                    caption: locator.problem ?? "macOS asks once. The place is rounded to about a kilometer before it is sent; Apple names the town. Until the Mac knows where it is, the city below is used.",
+                    caption: locator.problem,
                     isOn: $prefs.weatherUseLocation
                 )
                 .onChange(of: prefs.weatherUseLocation) { WeatherService.shared.refresh(force: true) }
-                HStack(spacing: 12) {
-                    Text("City").font(.system(size: 13))
-                    Spacer(minLength: 12)
+                SettingsRow("City") {
                     TextField("City", text: $prefs.weatherCity, prompt: Text(WeatherService.shared.cityQuery))
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 200)
+                        .labelsHidden()
+                        .frame(width: 180)
                 }
-                Text("Leave it empty to use the city this Mac's time zone is named after.").settingsCaption()
                 ChoiceRow(
                     title: "Units", selection: $prefs.weatherUnits, options: ["auto", "metric", "imperial"],
                     label: { $0 == "auto" ? "System" : $0 == "metric" ? "°C, km/h" : "°F, mph" }
@@ -646,12 +550,10 @@ private struct TileRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: tile.kind.category.symbol)
-                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
                 .accessibilityHidden(true)
             Text(tile.kind == .appGroup ? store.groupName(tile) : tile.kind.title)
-                .font(.system(size: 13))
                 .lineLimit(1)
             Spacer(minLength: 8)
             if tile.kind.sizes.count > 1 {
@@ -670,7 +572,6 @@ private struct TileRow: View {
             }
             Button { store.remove(tile.id) } label: {
                 Image(systemName: "minus.circle")
-                    .font(.system(size: 13))
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
@@ -679,8 +580,76 @@ private struct TileRow: View {
             .help("Remove " + tile.kind.title + " from the dock")
             .accessibilityLabel("Remove " + tile.kind.title + " from the dock")
         }
-        .padding(.horizontal, 10)
-        .frame(height: 34)
+    }
+}
+
+// MARK: Spaces
+
+struct SpacesPane: View {
+    @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var store = LayoutStore.shared
+
+    var body: some View {
+        DockForm {
+            SettingsSection {
+                SettingsRow(
+                    "Space " + String(store.current + 1) + " of " + String(store.spaces.count)                ) {
+                    Button("New") { store.addSpace(duplicate: false) }
+                    Button("Duplicate") { store.addSpace(duplicate: true) }
+                }
+                ToggleRow(title: "Show the numbered switcher above the dock", isOn: $prefs.showSpaces)
+            }
+            SettingsSection("Keys") {
+                Picker("Switch with", selection: $prefs.spaceKeys) {
+                    ForEach(SpaceKeys.allCases) { keys in
+                        Text(keys.title).tag(keys)
+                    }
+                }
+                .onChange(of: prefs.spaceKeys) { _, keys in Hotkeys.shared.apply(keys) }
+            }
+        }
+    }
+}
+
+// MARK: Windows
+
+/// The window switcher, at the top of the Windows pane. The tiling rows under it are in SystemPanes.swift.
+struct WindowSwitcherSettings: View {
+    @ObservedObject private var prefs = Prefs.shared
+
+    var body: some View {
+        Group {
+            SettingsSection("Window Switcher") {
+                ToggleRow(
+                    title: "Show windows on ⌘ Tab",
+                    isOn: $prefs.switcher
+                )
+                .onChange(of: prefs.switcher) { WindowSwitcher.shared.apply() }
+                if prefs.switcher {
+                    TimelineView(.periodic(from: .now, by: 2)) { _ in switcherStatus }
+                }
+            }
+        }
+    }
+
+    /// What stands between the setting and a working switcher, with the button that fixes it.
+    @ViewBuilder
+    private var switcherStatus: some View {
+        if !AX.trusted {
+            HStack(alignment: .top, spacing: 12) {
+                SettingsStatus(text: "Needs Accessibility", symbol: "exclamationmark.circle")
+                Spacer(minLength: 12)
+                Button("Allow Accessibility…") { AX.prompt() }
+            }
+        } else if !CGPreflightScreenCaptureAccess() {
+            HStack(alignment: .top, spacing: 12) {
+                SettingsStatus(text: "Needs Screen Recording for window pictures", symbol: "exclamationmark.circle")
+                Spacer(minLength: 12)
+                Button("Allow Screen Recording…") { PreviewController.shared.requestScreenAccess() }
+            }
+        } else {
+            SettingsStatus(text: "On", symbol: "checkmark.circle")
+        }
     }
 }
 
@@ -692,39 +661,39 @@ struct PermissionsPane: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 2)) { _ in
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsSection("Window previews") {
+            SettingsForm {
+                SettingsSection("Windows and keys") {
                     PermissionRow(
-                        title: "Screen Recording",
-                        detail: "Draws the window previews. Perch sees a new grant only after it restarts.",
-                        state: CGPreflightScreenCaptureAccess() ? .allowed : .missing,
+                        title: "Screen Recording",                        state: CGPreflightScreenCaptureAccess() ? .allowed : .missing,
                         actionTitle: "Allow…",
                         action: { PreviewController.shared.requestScreenAccess() },
                         secondTitle: "Restart Perch",
                         secondAction: { AppDelegate.shared?.relaunch() }
                     )
                     PermissionRow(
-                        title: "Accessibility",
-                        detail: "Lets a click on a preview focus or close that exact window, and lets Perch answer ⌘ Tab with the window switcher. Without it, the click brings the whole app forward and ⌘ Tab stays the system's.",
-                        state: AX.trusted ? .allowed : .missing,
+                        title: "Accessibility",                        state: AX.trusted ? .allowed : .missing,
                         actionTitle: "Allow…",
                         action: { AX.prompt() }
                     )
                 }
-                SettingsSection("Music", note: "macOS asks once per player, while that player is open.") {
+                SettingsSection("Music") {
                     ForEach(MediaController.players, id: \.self) { player in
                         automationRow(player)
                     }
                 }
-                SettingsSection("Folders", note: "macOS asks by itself, the first time.") {
-                    Text("Opening a folder tile, the finished-downloads notice, the shelf actions and screenshots in the clipboard history read files in Downloads, Desktop or Documents. macOS asks once per folder; change the answers under Privacy & Security, Files and Folders.")
-                        .settingsCaption()
+                SettingsSection("Folders") {
+                    SettingsRow(
+                        "Downloads, Desktop and Documents"                    ) {
+                        Button("Open Settings…") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
                 }
-                SettingsSection("Calendar", note: "For the Next Events tile.") {
+                SettingsSection("Calendar") {
                     PermissionRow(
-                        title: "Calendar",
-                        detail: "Reads the next events to show them in the dock. Perch never changes your calendars.",
-                        state: calendar.access == .granted ? .allowed : .missing,
+                        title: "Calendar",                        state: calendar.access == .granted ? .allowed : .missing,
                         status: calendar.access == .notAsked ? "Not asked yet" : nil,
                         actionTitle: calendar.access == .notAsked ? "Allow…" : "Open Settings…",
                         action: {
@@ -737,8 +706,7 @@ struct PermissionsPane: View {
                     )
                 }
                 SettingsSection("Privacy") {
-                    Text("Perch keeps everything on this Mac, with these exceptions. The Weather tile sends the place (the city, or with the location setting on, where the Mac is, rounded to about a kilometer) to Open-Meteo, and Apple names the town. Now Playing loads the artwork of a Spotify track from Spotify. Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB. Link previews in the clipboard history, off unless you turn them on, open the copied address. Clipboard history is stored in Application Support, not encrypted.")
-                        .font(.system(size: 13))
+                    Text("Leaves this Mac only for: weather (Open-Meteo), Spotify artwork, lyrics (LRCLIB), link previews when on, AI answers (your provider, your key), web searches.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -760,22 +728,21 @@ struct PermissionsPane: View {
     @ViewBuilder
     private func automationRow(_ player: String) -> some View {
         let name = MediaController.name(of: player)
-        let detail = "Reads the current track from " + name + " and sends play, pause and skip."
         switch automation[player] ?? .notRunning {
         case .allowed:
-            PermissionRow(title: "Control " + name, detail: detail, state: .allowed)
+            PermissionRow(title: "Control " + name, state: .allowed)
         case .denied:
-            PermissionRow(title: "Control " + name, detail: detail, state: .missing, actionTitle: "Open Settings…", action: {
+            PermissionRow(title: "Control " + name, state: .missing, actionTitle: "Open Settings…", action: {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
                     NSWorkspace.shared.open(url)
                 }
             })
         case .notAsked:
-            PermissionRow(title: "Control " + name, detail: detail, state: .missing, status: "Not asked yet", actionTitle: "Allow…", action: {
+            PermissionRow(title: "Control " + name, state: .missing, status: "Not asked yet", actionTitle: "Allow…", action: {
                 Task.detached { _ = MediaController.automation(for: player, ask: true) }
             })
         case .notRunning:
-            PermissionRow(title: "Control " + name, detail: "Open " + name + " to see whether Perch may control it.", state: .unknown)
+            PermissionRow(title: "Control " + name, state: .unknown)
         }
     }
 }
@@ -784,7 +751,6 @@ private struct PermissionRow: View {
     enum State { case allowed, missing, unknown }
 
     let title: String
-    let detail: String
     let state: State
     var status: String?
     var actionTitle: String?
@@ -804,7 +770,6 @@ private struct PermissionRow: View {
                     Text(title).font(.system(size: 13))
                     Text(status ?? defaultStatus).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                Text(detail).settingsCaption()
             }
             Spacer(minLength: 12)
             if state != .allowed, let actionTitle {

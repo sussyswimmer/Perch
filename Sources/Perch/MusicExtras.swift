@@ -350,7 +350,7 @@ struct QueueList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("UP NEXT").font(.system(size: 9, weight: .semibold, design: .monospaced)).tracking(1).foregroundStyle(.secondary)
-            if queue.tracks.isEmpty { Text("Nothing queued, or Spotify has not answered yet.").font(.system(size: 12)).foregroundStyle(.secondary) }
+            if queue.tracks.isEmpty { Text("Nothing queued").font(.system(size: 12)).foregroundStyle(.secondary) }
             ForEach(queue.tracks) { track in
                 Button { queue.play(track) } label: {
                     VStack(alignment: .leading, spacing: 0) {
@@ -405,6 +405,15 @@ final class ListeningLog: ObservableObject {
 
     private func tick() {
         let now = Date()
+        // Switched off in Settings: the track under way is written if it counts, then nothing more.
+        guard NotchPrefs.shared.listeningLog else {
+            if !key.isEmpty {
+                flush()
+                key = ""
+            }
+            last = now
+            return
+        }
         let playing = MediaController.shared.now
         if (playing?.trackKey ?? "") != key {
             flush()
@@ -561,11 +570,11 @@ enum Phase12 {
         _ = LiveStatus.shared
         ClaudeSessions.shared.start()
         CaptureWatch.shared.start()
-        ScreenTime.shared.start()
+        ScreenTime.shared.apply()
         ListeningLog.shared.start()
         SongTheme.shared.start()
         SpotifyQueue.shared.start()
-        TextGrab.shared.registerKey()
+        TextGrab.shared.apply()
     }
 
     static func stop() {
@@ -575,71 +584,94 @@ enum Phase12 {
     }
 }
 
-struct Phase12Settings: View {
+// MARK: Settings sections (used by the panes in NotchSettings.swift)
+
+struct ClaudeCodeSettings: View {
     @ObservedObject private var claude = ClaudeSessions.shared
-    @ObservedObject private var focus = FocusSession.shared
-    @ObservedObject private var spotify = SpotifyQueue.shared
-    @AppStorage("music.songTheme") private var songTheme = false
-    @State private var sites = ""
 
     var body: some View {
-        SettingsSection("Claude Code", note: "Each running session beside the notch: working, done, or waiting for permission.") {
-            HStack(spacing: 8) {
+        SettingsSection("Claude Code", note: "Writes hooks to ~/.claude/settings.json (backup kept).") {
+            SettingsRow(
+                "Sessions beside the notch",
+                caption: claude.note
+            ) {
                 Button(claude.hooksInstalled ? "Remove the Hooks" : "Add the Hooks") { claude.setHooks(installed: !claude.hooksInstalled) }
-                Text(claude.note ?? (claude.hooksInstalled ? "Hooks are in ~/.claude/settings.json." : "Not added.")).settingsCaption()
             }
-            Text("Adds three hooks (UserPromptSubmit, Notification, Stop) to ~/.claude/settings.json. Hooks that are there stay. The file is written again in sorted form, and a copy of it as it was is kept as settings.json.before-perch.")
-                .settingsCaption()
         }
-        SettingsSection("Focus session", note: "Turned on from the Focus tile or the Now tab of the panel. It stays on until the time is up.") {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Apps kept away").font(.system(size: 13))
-                ForEach(focus.blockedApps, id: \.self) { id in
-                    HStack {
-                        Text(id).font(.system(size: 12)).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Remove") { focus.blockedApps.removeAll { $0 == id } }.controlSize(.small)
-                    }
-                }
+    }
+}
+
+struct FocusSettings: View {
+    @ObservedObject private var focus = FocusSession.shared
+    @State private var sites = ""
+
+    private func saveSites() {
+        let list = sites.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        if list != focus.blockedSites { focus.blockedSites = list }
+    }
+
+    var body: some View {
+        SettingsSection("Apps kept away") {
+            if focus.blockedApps.isEmpty {
+                Text("No apps yet.").foregroundStyle(.secondary)
+            }
+            ForEach(focus.blockedApps, id: \.self) { id in
+                AppListRow(id: id) { focus.blockedApps.removeAll { $0 == id } }
+            }
+            HStack(spacing: 8) {
                 Button("Add App…") {
                     let panel = NSOpenPanel()
                     panel.allowedContentTypes = [.application]
                     panel.directoryURL = URL(fileURLWithPath: "/Applications")
                     if panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier, !focus.blockedApps.contains(id) { focus.blockedApps.append(id) }
                 }
-                .controlSize(.small)
+                Spacer(minLength: 0)
             }
-            HStack(spacing: 12) {
-                Text("Sites").font(.system(size: 13))
-                TextField("youtube.com, x.com", text: $sites)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { focus.blockedSites = sites.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty } }
-            }
-            Text("Sites are checked in the front tab of Safari and Chrome, which macOS asks you to allow once. Press Return to save the list.").settingsCaption()
         }
-        .onAppear { sites = focus.blockedSites.joined(separator: ", ") }
+        SettingsSection("Sites kept away") {
+            TextField("Sites", text: $sites, prompt: Text("youtube.com, x.com"))
+                .onSubmit(saveSites)
+                .onAppear { sites = focus.blockedSites.joined(separator: ", ") }
+                // Leaving the pane keeps what was typed, Return or not.
+                .onDisappear(perform: saveSites)
+        }
+    }
+}
+
+struct SongColorSettings: View {
+    @AppStorage("music.songTheme") private var songTheme = false
+
+    var body: some View {
         SettingsSection("Song colors") {
             ToggleRow(
                 title: "Take the colors from the album art",
-                caption: "While a track plays, the dock, the panel's accent and the tiles use colors from its artwork, and fade to the next track's. Your own palette comes back when nothing plays.",
                 isOn: $songTheme
             )
             .onChange(of: songTheme) { SongTheme.shared.update() }
         }
-        SettingsSection("Spotify queue", note: "Up Next, in the music card and the full-screen player.") {
-            HStack(spacing: 12) {
-                Text("Client ID").font(.system(size: 13))
-                TextField("From your app at developer.spotify.com", text: $spotify.clientID).textFieldStyle(.roundedBorder)
-            }
-            HStack(spacing: 8) {
+    }
+}
+
+struct SpotifyQueueSettings: View {
+    @ObservedObject private var spotify = SpotifyQueue.shared
+
+    var body: some View {
+        SettingsSection("Spotify queue", note: "Redirect URI: " + SpotifyQueue.redirect) {
+            TextField("Client ID", text: $spotify.clientID, prompt: Text("From your app at developer.spotify.com"))
+            SettingsRow(
+                "Up Next",
+                caption: spotify.note
+            ) {
                 Button(spotify.connected ? "Disconnect" : "Connect to Spotify…") { spotify.connected ? spotify.disconnect() : spotify.connect() }
-                Text(spotify.note ?? (spotify.connected ? "Connected." : "Not connected.")).settingsCaption()
             }
-            Text("Spotify gives its queue only to an app registered with it. Make one at developer.spotify.com, set its redirect address to " + SpotifyQueue.redirect + ", and paste its Client ID here. The token is kept in your Keychain.")
-                .settingsCaption()
         }
+    }
+}
+
+struct ScreenTextSettings: View {
+    var body: some View {
         SettingsSection("Text from the screen") {
-            Text("Control-Option-Command-T, or Grab Text on the Shelf tab: drag a box over any text and it is copied. Needs Screen Recording.").settingsCaption()
+            FeatureToggle("clips.grabKey")
         }
     }
 }

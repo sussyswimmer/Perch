@@ -1,0 +1,570 @@
+import AppKit
+import SwiftUI
+
+// Every part of Perch that can be switched off, as one list. The Features pane shows all of it.
+// The other panes show single switches from the list with FeatureToggle, so what a switch says
+// and what it does are written once, here.
+
+/// One part of Perch with an on and an off.
+struct FeatureSwitch: Identifiable {
+    let id: String
+    let title: String
+    /// The switch that must be on before this one does anything.
+    var needs: String?
+    /// True while the switch cannot move, such as the last tab left in the panel.
+    var locked: () -> Bool = { false }
+    let isOn: () -> Bool
+    let set: (Bool) -> Void
+}
+
+struct FeatureGroup: Identifiable {
+    let id: String
+    let title: String
+    let switches: [FeatureSwitch]
+}
+
+/// What has to happen after a switch moves. The panes call these too.
+@MainActor
+enum FeatureEffects {
+    static func notch() {
+        NotchController.shared.apply()
+        NoticeCenter.shared.apply()
+        ClipboardService.shared.apply()
+    }
+
+    static func tiling(_ on: Bool) {
+        if on { PermissionAsk.accessibility("Tiling moves and sizes the windows of other apps, and macOS allows that only with Accessibility.") }
+        WindowTiler.shared.apply()
+    }
+
+    static func launcher(_ on: Bool) {
+        Launcher.shared.apply()
+        if on { Launcher.shared.showGuideIfNeeded() }
+    }
+
+    static func snippets(_ on: Bool) {
+        if on { PermissionAsk.accessibility("To replace a trigger as you type it, Perch has to see the keys and type the text, and macOS allows that only with Accessibility.") }
+        SnippetExpander.shared.apply()
+    }
+
+    static func shots(_ on: Bool) {
+        Screenshotter.shared.apply()
+        guard on else { return }
+        PermissionAsk.screenRecording("A screenshot is a picture of the screen, and macOS lets an app take one only with Screen Recording.")
+        if Screenshotter.shared.systemHoldsAKey { Screenshotter.shared.showGuide() }
+    }
+
+    static func finderCut(_ on: Bool) {
+        if on { PermissionAsk.accessibility("To turn ⌘X and ⌘V into a move, Perch has to see those keys while Finder is in front, and macOS allows that only with Accessibility.") }
+        FinderCut.shared.apply()
+    }
+}
+
+@MainActor
+enum FeatureCatalog {
+    static let groups: [FeatureGroup] = [dock, notch, notices, clipboard, music, windows, launcher, system, phone, perch] + ToolCatalog.groups
+
+    private static let index: [String: FeatureSwitch] = {
+        var out: [String: FeatureSwitch] = [:]
+        for feature in groups.flatMap({ $0.switches }) { out[feature.id] = feature }
+        return out
+    }()
+
+    static func feature(_ id: String) -> FeatureSwitch? { index[id] }
+
+    /// False while a switch this one depends on is off.
+    static func reachable(_ feature: FeatureSwitch) -> Bool {
+        guard let needs = feature.needs, let parent = index[needs] else { return true }
+        return parent.isOn() && reachable(parent)
+    }
+
+    static var count: (on: Int, all: Int) {
+        let all = groups.flatMap { $0.switches }
+        // A switch under a part that is off counts as off: it does nothing until the part is on.
+        return (all.filter { $0.isOn() && reachable($0) }.count, all.count)
+    }
+
+    // MARK: Dock
+
+    private static let dock = FeatureGroup(id: "dock", title: "Dock", switches: [
+        FeatureSwitch(
+            id: "dock", title: "Perch dock",
+            isOn: { Prefs.shared.dockEnabled },
+            set: { AppDelegate.shared?.setDockEnabled($0) }
+        ),
+        FeatureSwitch(
+            id: "dock.hideSystem", title: "Hide the system Dock", needs: "dock",
+            isOn: { Prefs.shared.hideNativeDock },
+            set: { AppDelegate.shared?.setNativeDockHidden($0) }
+        ),
+        FeatureSwitch(
+            id: "dock.magnify", title: "Magnification", needs: "dock",
+            isOn: { Prefs.shared.magnify },
+            set: { Prefs.shared.magnify = $0 }
+        ),
+        FeatureSwitch(
+            id: "dock.indicators", title: "Dots under open apps", needs: "dock",
+            isOn: { Prefs.shared.indicators },
+            set: { Prefs.shared.indicators = $0 }
+        ),
+        FeatureSwitch(
+            id: "dock.running", title: "Open apps that are not pinned", needs: "dock",
+            isOn: { Prefs.shared.showRunning },
+            set: {
+                Prefs.shared.showRunning = $0
+                DockModel.shared.rebuild()
+            }
+        ),
+        FeatureSwitch(
+            id: "dock.previews", title: "Window previews", needs: "dock",
+            isOn: { Prefs.shared.previews },
+            set: { Prefs.shared.previews = $0 }
+        ),
+        FeatureSwitch(
+            id: "dock.perDisplay", title: "A dock on every display", needs: "dock",
+            isOn: { Prefs.shared.perDisplay },
+            set: {
+                Prefs.shared.perDisplay = $0
+                SecondaryDocks.shared.apply()
+            }
+        ),
+        FeatureSwitch(
+            id: "dock.spaces", title: "Space switcher", needs: "dock",
+            isOn: { Prefs.shared.showSpaces },
+            set: { Prefs.shared.showSpaces = $0 }
+        ),
+        FeatureSwitch(
+            id: "dock.spaceKeys", title: "Keys that switch Spaces",
+            isOn: { Prefs.shared.spaceKeys != .off },
+            set: { on in
+                let prefs = Prefs.shared
+                if on {
+                    // The keys that were chosen before the switch went off, or the standard ones.
+                    let last = UserDefaults.standard.string(forKey: "spaceKeys.last").flatMap { SpaceKeys(rawValue: $0) }
+                    prefs.spaceKeys = last == nil || last == .off ? .controlCommand : last!
+                } else {
+                    UserDefaults.standard.set(prefs.spaceKeys.rawValue, forKey: "spaceKeys.last")
+                    prefs.spaceKeys = .off
+                }
+                Hotkeys.shared.apply(prefs.spaceKeys)
+            }
+        ),
+    ])
+
+    // MARK: Notch panel
+
+    private static func tab(_ tab: NotchTab) -> FeatureSwitch {
+        FeatureSwitch(
+            id: "notch.tab." + tab.rawValue, title: tab.title + " tab", needs: "notch",
+            locked: { NotchPrefs.shared.shows(tab) && NotchPrefs.shared.tabs.count == 1 },
+            isOn: { NotchPrefs.shared.shows(tab) },
+            set: { NotchPrefs.shared.setTab(tab, shown: $0) }
+        )
+    }
+
+    private static let notch = FeatureGroup(id: "notch", title: "Notch Panel", switches: [
+        FeatureSwitch(
+            id: "notch", title: "Notch panel",
+            isOn: { NotchPrefs.shared.enabled },
+            set: {
+                NotchPrefs.shared.enabled = $0
+                FeatureEffects.notch()
+            }
+        ),
+        tab(.home),
+        tab(.live),
+        tab(.calendar),
+        tab(.shelf),
+        tab(.clips),
+        tab(.timer),
+        FeatureSwitch(
+            id: "notch.search", title: "Search field in the panel", needs: "notch",
+            isOn: { NotchPrefs.shared.search },
+            set: {
+                NotchPrefs.shared.search = $0
+                if !$0 { NotchSearch.shared.query = "" }
+            }
+        ),
+        FeatureSwitch(
+            id: "notch.music", title: "Music beside the pill", needs: "notch",
+            isOn: { NotchPrefs.shared.showMusic },
+            set: {
+                NotchPrefs.shared.showMusic = $0
+                NotchController.shared.rebuild()
+            }
+        ),
+        FeatureSwitch(
+            id: "notch.timer", title: "Timers beside the pill", needs: "notch",
+            isOn: { NotchPrefs.shared.showTimer },
+            set: { NotchPrefs.shared.showTimer = $0 }
+        ),
+        FeatureSwitch(
+            id: "notch.capture", title: "Camera and microphone dots", needs: "notch",
+            isOn: { NotchPrefs.shared.showCapture },
+            set: {
+                NotchPrefs.shared.showCapture = $0
+                NotchController.shared.rebuild()
+            }
+        ),
+        FeatureSwitch(
+            id: "notch.claude", title: "Claude Code sessions", needs: "notch",
+            isOn: { NotchPrefs.shared.showClaude },
+            set: {
+                NotchPrefs.shared.showClaude = $0
+                NotchController.shared.rebuild()
+            }
+        ),
+    ])
+
+    // MARK: Notices
+
+    private static func notice(_ id: String, _ title: String, _ isOn: @escaping () -> Bool, _ set: @escaping (Bool) -> Void) -> FeatureSwitch {
+        FeatureSwitch(id: "notice." + id, title: title, needs: "notch", isOn: isOn, set: {
+            set($0)
+            NoticeCenter.shared.apply()
+        })
+    }
+
+    private static let notices = FeatureGroup(id: "notices", title: "Notices", switches: [
+        notice("power", "Power", { NotchPrefs.shared.noticePower }, { NotchPrefs.shared.noticePower = $0 }),
+        notice("audio", "Bluetooth headphones", { NotchPrefs.shared.noticeAudio }, { NotchPrefs.shared.noticeAudio = $0 }),
+        notice("downloads", "Finished downloads", { NotchPrefs.shared.noticeDownloads }, { NotchPrefs.shared.noticeDownloads = $0 }),
+        notice("volume", "Volume", { NotchPrefs.shared.noticeVolume }, { NotchPrefs.shared.noticeVolume = $0 }),
+        notice("keys", "Brightness and keyboard light", { NotchPrefs.shared.noticeKeys }, { NotchPrefs.shared.noticeKeys = $0 }),
+        notice("messages", "New messages", { NotchPrefs.shared.noticeMessages }, { NotchPrefs.shared.noticeMessages = $0 }),
+    ])
+
+    // MARK: Clipboard
+
+    private static let clipboard = FeatureGroup(id: "clipboard", title: "Clipboard", switches: [
+        FeatureSwitch(
+            id: "clips", title: "Clipboard history", needs: "notch",
+            isOn: { NotchPrefs.shared.clipsEnabled },
+            set: {
+                NotchPrefs.shared.clipsEnabled = $0
+                ClipboardService.shared.apply()
+            }
+        ),
+        FeatureSwitch(
+            id: "clips.screenshots", title: "Collect new screenshots", needs: "clips",
+            isOn: { NotchPrefs.shared.clipsScreenshots },
+            set: {
+                NotchPrefs.shared.clipsScreenshots = $0
+                ClipboardService.shared.apply()
+            }
+        ),
+        FeatureSwitch(
+            id: "clips.copyScreenshots", title: "Copy new screenshots",
+            isOn: { NotchPrefs.shared.copyScreenshots },
+            set: {
+                NotchPrefs.shared.copyScreenshots = $0
+                ClipboardService.shared.apply()
+            }
+        ),
+        FeatureSwitch(
+            id: "clips.links", title: "Titles and pictures for copied links", needs: "clips",
+            isOn: { NotchPrefs.shared.linkPreviews },
+            set: { NotchPrefs.shared.linkPreviews = $0 }
+        ),
+        FeatureSwitch(
+            id: "clips.grabKey", title: "Text from the screen on ⌃⌥⌘T",
+            isOn: { NotchPrefs.shared.grabKey },
+            set: {
+                NotchPrefs.shared.grabKey = $0
+                TextGrab.shared.apply()
+            }
+        ),
+    ])
+
+    // MARK: Music
+
+    private static let music = FeatureGroup(id: "music", title: "Music", switches: [
+        FeatureSwitch(
+            id: "lyrics", title: "Lyrics on the desktop",
+            isOn: { DesktopLyrics.shared.enabled },
+            set: { DesktopLyrics.shared.setEnabled($0) }
+        ),
+        FeatureSwitch(
+            id: "glow", title: "Screen glow",
+            isOn: { ScreenGlow.shared.enabled },
+            set: { ScreenGlow.shared.setEnabled($0) }
+        ),
+        FeatureSwitch(
+            id: "music.songTheme", title: "Colors from the album art",
+            isOn: { SongTheme.on },
+            set: {
+                UserDefaults.standard.set($0, forKey: "music.songTheme")
+                SongTheme.shared.update()
+            }
+        ),
+        FeatureSwitch(
+            id: "music.log", title: "Listening log",
+            isOn: { NotchPrefs.shared.listeningLog },
+            set: { NotchPrefs.shared.listeningLog = $0 }
+        ),
+    ])
+
+    // MARK: Windows and keys
+
+    private static let windows = FeatureGroup(id: "windows", title: "Windows and Keys", switches: [
+        FeatureSwitch(
+            id: "switcher", title: "Windows on ⌘ Tab",
+            isOn: { Prefs.shared.switcher },
+            set: {
+                Prefs.shared.switcher = $0
+                WindowSwitcher.shared.apply()
+            }
+        ),
+        FeatureSwitch(
+            id: "tiling", title: "Window tiling",
+            isOn: { SystemPrefs.shared.tiling },
+            set: {
+                SystemPrefs.shared.tiling = $0
+                FeatureEffects.tiling($0)
+            }
+        ),
+        FeatureSwitch(
+            id: "tiling.drag", title: "Snap a window dragged to an edge", needs: "tiling",
+            isOn: { SystemPrefs.shared.tilingDrag },
+            set: {
+                SystemPrefs.shared.tilingDrag = $0
+                WindowTiler.shared.sync()
+            }
+        ),
+        FeatureSwitch(
+            id: "tiling.animate", title: "Glide windows into place", needs: "tiling",
+            isOn: { SystemPrefs.shared.tilingAnimate },
+            set: { SystemPrefs.shared.tilingAnimate = $0 }
+        ),
+        FeatureSwitch(
+            id: "shortcuts", title: "Custom shortcuts",
+            isOn: { SystemPrefs.shared.shortcuts },
+            set: {
+                SystemPrefs.shared.shortcuts = $0
+                CustomShortcuts.shared.apply()
+            }
+        ),
+    ])
+
+    // MARK: Launcher
+
+    private static let launcher = FeatureGroup(id: "launcher", title: "Launcher", switches: [
+        FeatureSwitch(
+            id: "launcher", title: "Launcher",
+            isOn: { SystemPrefs.shared.launcher },
+            set: {
+                SystemPrefs.shared.launcher = $0
+                FeatureEffects.launcher($0)
+            }
+        ),
+        FeatureSwitch(
+            id: "launcher.clipboard", title: "Clipboard history in the launcher", needs: "launcher",
+            isOn: { SystemPrefs.shared.launcherClipboard },
+            set: { SystemPrefs.shared.launcherClipboard = $0 }
+        ),
+        FeatureSwitch(
+            id: "launcher.ai", title: "AI answers", needs: "launcher",
+            isOn: { SystemPrefs.shared.aiAnswers },
+            set: { SystemPrefs.shared.aiAnswers = $0 }
+        ),
+        FeatureSwitch(
+            id: "snippets", title: "Snippets",
+            isOn: { SystemPrefs.shared.snippets },
+            set: {
+                SystemPrefs.shared.snippets = $0
+                FeatureEffects.snippets($0)
+            }
+        ),
+    ] + launcherCommands)
+
+    /// The commands of the launcher that have a list or a window of their own.
+    private static let launcherCommands: [FeatureSwitch] = LauncherPage.listed.filter { $0 != .clipboard && $0 != .notes }.map { page in
+        FeatureSwitch(
+            id: "launcher.page." + page.rawValue, title: page.title, needs: "launcher",
+            isOn: { LauncherStore.shared.isOn(page) },
+            set: { Launcher.shared.setCommand("page." + page.rawValue, on: $0) }
+        )
+    } + [
+        FeatureSwitch(
+            id: "launcher.notes", title: "Floating notes", needs: "launcher",
+            isOn: { LauncherStore.shared.isOn("notes") },
+            set: { Launcher.shared.setCommand("notes", on: $0) }
+        ),
+        FeatureSwitch(
+            id: "launcher.windows", title: "Window commands in the launcher", needs: "launcher",
+            isOn: { LauncherStore.shared.isOn("windows.manage") },
+            set: { Launcher.shared.setCommand("windows.manage", on: $0) }
+        ),
+        FeatureSwitch(
+            id: "launcher.ai.commands", title: "AI commands on selected text", needs: "launcher.ai",
+            isOn: { LauncherStore.shared.isOn("ai.commands") },
+            set: { Launcher.shared.setCommand("ai.commands", on: $0) }
+        ),
+        FeatureSwitch(
+            id: "launcher.utilities", title: "Timer, generators, ports and text tools", needs: "launcher",
+            isOn: { LauncherStore.shared.isOn(LauncherUtilities.switchID) },
+            set: { Launcher.shared.setCommand(LauncherUtilities.switchID, on: $0) }
+        ),
+        FeatureSwitch(
+            id: "launcher.ai.control", title: "AI can act on this Mac", needs: "launcher.ai",
+            isOn: { LauncherStore.shared.isOn("ai.control") },
+            set: { Launcher.shared.setCommand("ai.control", on: $0) }
+        ),
+    ]
+
+    // MARK: Screenshots and Finder
+
+    private static let system = FeatureGroup(id: "system", title: "Screenshots and Finder", switches: [
+        FeatureSwitch(
+            id: "shots", title: "Screenshot tool",
+            isOn: { SystemPrefs.shared.shots },
+            set: {
+                SystemPrefs.shared.shots = $0
+                FeatureEffects.shots($0)
+            }
+        ),
+        FeatureSwitch(
+            id: "finder.cut", title: "Cut and paste for files",
+            isOn: { SystemPrefs.shared.finderCut },
+            set: {
+                SystemPrefs.shared.finderCut = $0
+                FeatureEffects.finderCut($0)
+            }
+        ),
+        FeatureSwitch(
+            id: "finder.newFile", title: "New File in Finder's menu",
+            isOn: { SystemPrefs.shared.finderNewFile },
+            set: { on in
+                SystemPrefs.shared.finderNewFile = on
+                FinderNewFile.apply()
+                FinderNewFile.setExtension(on) { _ in }
+            }
+        ),
+        FeatureSwitch(
+            id: "wheel", title: "Wheel while you drag a file",
+            isOn: { Wheel.shared.enabled },
+            set: {
+                Wheel.shared.enabled = $0
+                Wheel.shared.apply()
+            }
+        ),
+    ])
+
+    // MARK: Phone
+
+    private static let phone = FeatureGroup(id: "phone", title: "Phone", switches: [
+        FeatureSwitch(
+            id: "carrier", title: "Pictures from a phone",
+            isOn: { Carrier.shared.enabled },
+            set: {
+                Carrier.shared.enabled = $0
+                Carrier.shared.apply()
+            }
+        ),
+        FeatureSwitch(
+            id: "carrier.effect", title: "Arrival animation on the whole screen", needs: "carrier",
+            isOn: { Carrier.shared.effect },
+            set: { Carrier.shared.effect = $0 }
+        ),
+    ])
+
+    // MARK: Perch itself
+
+    private static let perch = FeatureGroup(id: "perch", title: "Perch Itself", switches: [
+        FeatureSwitch(
+            id: "menuBar", title: "Icon in the menu bar",
+            isOn: { Prefs.shared.menuBarIcon },
+            set: {
+                Prefs.shared.menuBarIcon = $0
+                AppDelegate.shared?.applyStatusItem()
+            }
+        ),
+        FeatureSwitch(
+            id: "opening", title: "Opening animation",
+            isOn: { Prefs.shared.openingAnimation },
+            set: { Prefs.shared.openingAnimation = $0 }
+        ),
+        FeatureSwitch(
+            id: "screenTime", title: "Screen time count",
+            isOn: { Prefs.shared.screenTime },
+            set: {
+                Prefs.shared.screenTime = $0
+                ScreenTime.shared.apply()
+            }
+        ),
+        FeatureSwitch(
+            id: "updates", title: "Check for updates",
+            isOn: { Updater.shared.automatic },
+            set: {
+                Updater.shared.automatic = $0
+                Updater.shared.apply()
+            }
+        ),
+    ])
+}
+
+// MARK: Views
+
+/// One switch from the list, by its id. It watches every settings object, so it follows a change
+/// made anywhere: another pane, the menu bar, a shortcut.
+struct FeatureToggle: View {
+    let id: String
+    @ObservedObject private var launcherStore = LauncherStore.shared
+    @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var notch = NotchPrefs.shared
+    @ObservedObject private var system = SystemPrefs.shared
+    @ObservedObject private var carrier = Carrier.shared
+    @ObservedObject private var lyrics = DesktopLyrics.shared
+    @ObservedObject private var wheel = Wheel.shared
+    @ObservedObject private var glow = ScreenGlow.shared
+    @ObservedObject private var tools = ToolPrefs.shared
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage("music.songTheme") private var songTheme = false
+
+    init(_ id: String) {
+        self.id = id
+    }
+
+    var body: some View {
+        if let feature = FeatureCatalog.feature(id) {
+            ToggleRow(
+                title: feature.title,
+                isOn: Binding(get: { feature.isOn() }, set: { feature.set($0) })
+            )
+            .disabled(feature.locked() || !FeatureCatalog.reachable(feature))
+        }
+    }
+}
+
+struct FeaturesPane: View {
+    @ObservedObject private var launcherStore = LauncherStore.shared
+    @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var notch = NotchPrefs.shared
+    @ObservedObject private var system = SystemPrefs.shared
+    @ObservedObject private var carrier = Carrier.shared
+    @ObservedObject private var lyrics = DesktopLyrics.shared
+    @ObservedObject private var wheel = Wheel.shared
+    @ObservedObject private var glow = ScreenGlow.shared
+    @ObservedObject private var tools = ToolPrefs.shared
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage("music.songTheme") private var songTheme = false
+
+    var body: some View {
+        let count = FeatureCatalog.count
+        SettingsForm {
+            SettingsSection {
+                SettingsStatus(text: String(count.on) + " of " + String(count.all) + " parts are on.", symbol: "switch.2")
+            }
+            ForEach(FeatureCatalog.groups) { group in
+                SettingsSection(group.title) {
+                    ForEach(group.switches) { FeatureToggle($0.id) }
+                }
+            }
+            SettingsSection("Widgets") {
+                SettingsRow("Tiles in the dock and the panel") {
+                    Button("Open Widgets…") { SettingsRouter.shared.pane = .widgets }
+                }
+            }
+        }
+    }
+}

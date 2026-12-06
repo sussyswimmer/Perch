@@ -405,9 +405,9 @@ private struct FolderSheet: View {
 
     private var emptyText: String {
         if case .activeApps = request.source {
-            return "Every open app is already pinned.\nApps you open that are not in the dock show up here."
+            return "All open apps are pinned"
         }
-        return "Drag apps from Finder into this panel,\nor right-click a pinned app and choose Move to Group."
+        return "Drag apps here"
     }
 
     // MARK: Layout
@@ -506,7 +506,7 @@ private struct FolderSheet: View {
         if loading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if unreadable {
-            Text("Perch cannot read this folder. Allow it under Privacy & Security, Files and Folders, in System Settings.")
+            Text("No access to this folder")
                 .font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if files.isEmpty {

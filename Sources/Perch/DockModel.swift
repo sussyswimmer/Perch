@@ -331,6 +331,8 @@ final class DockModel: ObservableObject {
     func open(_ item: DockItem) {
         guard item.kind == .app else { return }
         PreviewController.shared.close()
+        // With the dock-click switches on, a click on the app in front minimizes or goes round its windows.
+        if let app = runningApp(for: item), DockClicks.handle(app) { return }
         if runningApp(for: item) == nil {
             launching.insert(item.id)
             let id = item.id

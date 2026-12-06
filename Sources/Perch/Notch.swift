@@ -26,10 +26,16 @@ struct NotchGeometry: Equatable {
     var gap: CGFloat = 4
     var screenWidth: CGFloat = 1440
 
-    /// Room the open panel keeps free at its top: nothing can be seen behind the housing.
-    var top: CGFloat { hasNotch ? max(pill.height - 2, 0) : 10 }
+    /// Room the open panel keeps free above its toolbar. Under a housing there is none: the
+    /// toolbar sits in the band beside the housing, where the menu bar is.
+    var top: CGFloat { hasNotch ? 0 : 8 }
+    /// Height of the toolbar row of the open panel.
+    var bar: CGFloat { hasNotch ? max(pill.height, 30) : NotchLayout.toolbar }
     var expanded: CGSize {
-        CGSize(width: min(screenWidth - 40, 920), height: top + NotchLayout.toolbar + NotchStore.tileHeight + 16)
+        CGSize(
+            width: min(screenWidth - 40, NotchLayout.width),
+            height: top + bar + NotchLayout.barGap + NotchStore.tileHeight + NotchLayout.inset
+        )
     }
     /// The window is this big at all times; the shape is drawn inside it.
     /// It spans the display and reaches below the panel, for the dimming behind an open panel.
@@ -40,6 +46,8 @@ struct NotchGeometry: Equatable {
 struct NotchActivity: Equatable {
     var music = false
     var timer = false
+    /// True while the timer shows a hundred minutes or more, which takes one more digit.
+    var longTimer = false
 
     /// Room for the other live things: Claude Code, camera and microphone, a recording, a focus session, a sleep timer.
     var extraLeft: CGFloat = 0
@@ -48,7 +56,6 @@ struct NotchActivity: Equatable {
     var isEmpty: Bool { !music && !timer && extraLeft == 0 && extraRight == 0 }
     var left: CGFloat { (music ? 26 : 0) + (timer ? 24 : 0) + extraLeft }
     var right: CGFloat { (music ? 26 : 0) + (timer ? 90 : 0) + extraRight }
-    var wing: CGFloat { isEmpty ? 0 : max(left, right) + 12 }
 
     @MainActor
     static var current: NotchActivity {
@@ -56,6 +63,7 @@ struct NotchActivity: Equatable {
         return NotchActivity(
             music: prefs.showMusic && MediaController.shared.now?.playing == true,
             timer: prefs.showTimer && (Countdown.shared.active || Pomodoro.shared.running),
+            longTimer: (Countdown.shared.active ? Countdown.shared.remaining : Pomodoro.shared.remaining) >= 6000,
             extraLeft: LiveStatus.shared.leftWidth,
             extraRight: LiveStatus.shared.rightWidth
         )
@@ -63,18 +71,48 @@ struct NotchActivity: Equatable {
 }
 
 enum NotchLayout {
-    static let toolbar: CGFloat = 46
+    /// Height of the toolbar where it has a row of its own: no housing, or the detached window.
+    static let toolbar: CGFloat = 36
+    /// Width of the open panel.
+    static let width: CGFloat = 760
+    /// Space between what the open panel holds and its edge.
+    static let inset: CGFloat = 12
+    /// Space between the toolbar row and the tiles under it.
+    static let barGap: CGFloat = 4
+    /// Space between the housing and the first thing beside it, at rest.
+    static let wingGap: CGFloat = 8
+
+    /// How far the shape at rest reaches out on each side of the housing. Each side is only as
+    /// wide as what it shows, so nothing floats in a stretch of empty black.
+    static func wings(_ g: NotchGeometry, _ activity: NotchActivity) -> (left: CGFloat, right: CGFloat) {
+        // Every item is counted with the space that follows it.
+        let item = max(g.pill.height - 10, 12) + 6
+        let left = activity.extraLeft + (activity.music ? item : 0) + (activity.timer ? item : 0)
+        let right = activity.extraRight + (activity.music ? 24 : 0) + (activity.timer ? (activity.longTimer ? 99 : 90) : 0)
+        return (left > 0 ? left + 12 : 0, right > 0 ? right + 12 : 0)
+    }
+
+    /// How far the shape sits to the right of the middle of the display. Only at rest under a
+    /// housing, when its two sides differ.
+    static func shift(_ display: NotchDisplay, _ g: NotchGeometry, _ activity: NotchActivity) -> CGFloat {
+        guard display == .compact, g.hasNotch else { return 0 }
+        let sides = wings(g, activity)
+        return (sides.right - sides.left) / 2
+    }
 
     static func size(_ display: NotchDisplay, _ g: NotchGeometry, _ activity: NotchActivity, _ notice: Notice?) -> CGSize {
         switch display {
         case .expanded:
             return g.expanded
         case .notice:
-            let width: CGFloat = notice?.isSlim == true ? 300 : notice?.isTall == true ? 400 : 360
+            let width: CGFloat = notice?.isSlim == true ? 280 : notice?.isTall == true ? 400 : 320
             return CGSize(width: max(width, g.pill.width + 80), height: (g.hasNotch ? g.pill.height : 0) + (notice?.isTall == true ? 104 : 58))
         case .compact:
-            if g.hasNotch { return CGSize(width: g.pill.width + activity.wing * 2, height: g.pill.height) }
-            return CGSize(width: max(g.pill.width, activity.isEmpty ? 0 : activity.left + activity.right + 64), height: g.pill.height)
+            if g.hasNotch {
+                let sides = wings(g, activity)
+                return CGSize(width: g.pill.width + sides.left + sides.right, height: g.pill.height)
+            }
+            return CGSize(width: max(g.pill.width, activity.isEmpty ? 0 : activity.left + activity.right + 40), height: g.pill.height)
         }
     }
 }
@@ -127,8 +165,10 @@ final class NotchSurface: ObservableObject {
     fileprivate var shapeRect: CGRect {
         let notice = NoticeCenter.shared.current
         let display = display(notice: notice)
-        let size = NotchLayout.size(display, geometry, NotchActivity.current, notice)
-        return CGRect(x: screenFrame.midX - size.width / 2, y: screenFrame.maxY - geometry.gap - size.height, width: size.width, height: size.height)
+        let activity = NotchActivity.current
+        let size = NotchLayout.size(display, geometry, activity, notice)
+        let shift = NotchLayout.shift(display, geometry, activity)
+        return CGRect(x: screenFrame.midX - size.width / 2 + shift, y: screenFrame.maxY - geometry.gap - size.height, width: size.width, height: size.height)
     }
 
     fileprivate func place() {
@@ -352,7 +392,8 @@ final class NotchController: ObservableObject {
                 // With a timer's buttons on the pill, the pointer gets time to reach them. A message
                 // notice is answered where it is, so resting on it does not open the panel.
                 let wait = NotchActivity.current.timer ? 0.55 : 0.16
-                if files {
+                // Files open the Shelf, unless that tab was switched off in Settings.
+                if files, NotchPrefs.shared.shows(.shelf) {
                     expand(surface, tab: .shelf)
                 } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0, NoticeCenter.shared.current?.isTall != true {
                     if let since = surface.hoverSince {
@@ -417,7 +458,10 @@ final class NotchController: ObservableObject {
     func detach() {
         collapseAll()
         if detached == nil {
-            let size = CGSize(width: 900, height: NotchLayout.toolbar + NotchStore.tileHeight + 26)
+            let size = CGSize(
+                width: NotchLayout.width,
+                height: 4 + NotchLayout.toolbar + NotchLayout.barGap + NotchStore.tileHeight + NotchLayout.inset
+            )
             let panel = NotchPanel(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
@@ -435,11 +479,23 @@ final class NotchController: ObservableObject {
             panel.contentView = host
             panel.center()
             panel.setFrameAutosaveName("PerchDetachedNotch")
+            // The remembered frame can be from an older, wider layout: keep the place, not the size.
+            panel.setContentSize(size)
             Self.keepOnScreen(panel)
             detached = panel
         }
         NotchStore.shared.visible = true
         detached?.orderFrontRegardless()
+    }
+
+    /// Shows the detached window on one tab, or puts it away when it already shows that tab.
+    func toggleDetached(tab: NotchTab) {
+        if detached?.isVisible == true, NotchStore.shared.tab == tab {
+            closeDetached()
+            return
+        }
+        NotchStore.shared.tab = tab
+        detach()
     }
 
     func closeDetached() {

@@ -1,0 +1,6 @@
+// The C part of the screen glow, for the Glow*.swift files: the engine's C ABI (rimlight_core.h, glow_math.h) and
+// the real-time audio ring (audio_ring.h, tap_io.h). SwiftPM would write this file itself; build.sh uses swiftc.
+module CRimlight {
+    umbrella "."
+    export *
+}

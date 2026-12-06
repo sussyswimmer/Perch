@@ -1,0 +1,138 @@
+
+/*
+ * Perch (Wheel/skin/settings.css). The window is laid out as Perch's own settings are, in the
+ * idiom of System Settings: the Mac's light or dark mode, groups on a quiet plate, 13-point
+ * type, and the accent color the person chose for the Mac on every control. The accent is
+ * never the color of text, so any accent stays readable.
+ */
+:root {
+  color-scheme: light dark;
+  --color-accent: #0a84ff;
+  --color-on-accent: #ffffff;
+  --color-bg: #1e1e1e;
+  --color-surface: rgba(255, 255, 255, 0.05);
+  --color-border: rgba(255, 255, 255, 0.09);
+  --color-text: rgba(255, 255, 255, 0.88);
+  --color-text-muted: rgba(255, 255, 255, 0.58);
+  --color-done: #32d74b;
+  --color-error: #ff6961;
+  --shadow-soft: rgba(0, 0, 0, 0.3);
+  --perch-control: rgba(255, 255, 255, 0.11);
+  --perch-control-hover: rgba(255, 255, 255, 0.16);
+  --perch-control-line: rgba(255, 255, 255, 0.06);
+  --perch-switch-off: rgba(255, 255, 255, 0.2);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --color-accent: #007aff;
+    --color-bg: #ececec;
+    --color-surface: rgba(255, 255, 255, 0.55);
+    --color-border: rgba(0, 0, 0, 0.08);
+    --color-text: rgba(0, 0, 0, 0.86);
+    --color-text-muted: rgba(0, 0, 0, 0.62);
+    --color-done: #1f7a35;
+    --color-error: #c4001a;
+    --shadow-soft: rgba(0, 0, 0, 0.12);
+    --perch-control: #ffffff;
+    --perch-control-hover: #f6f6f6;
+    --perch-control-line: rgba(0, 0, 0, 0.14);
+    --perch-switch-off: rgba(0, 0, 0, 0.16);
+  }
+}
+
+/* The accent of this Mac, where the web view knows it. */
+@supports (color: AccentColor) {
+  :root {
+    --color-accent: AccentColor;
+  }
+}
+
+html {
+  font-size: 14px;
+}
+
+html,
+body {
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.settings {
+  max-width: 40rem;
+  padding: 1.5rem 1.5rem 2rem;
+}
+
+.settings-header h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--color-text);
+}
+
+.lead,
+.note {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.section-title {
+  font-size: 13px;
+}
+
+.section-hint,
+.toggle-detail {
+  font-size: 12px;
+}
+
+.field-select,
+.button {
+  min-height: 1.75rem;
+  background: var(--perch-control);
+  border: 1px solid var(--perch-control-line);
+  border-radius: 6px;
+}
+
+.button:hover,
+.field-select:hover {
+  background: var(--perch-control-hover);
+  border-color: var(--perch-control-line);
+}
+
+.button-primary,
+.button-primary:hover {
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+  border-color: transparent;
+}
+
+.button-primary:hover {
+  filter: brightness(1.08);
+}
+
+/* What a change did, in words: never in the accent, which may be any color. */
+.settings-note,
+.welcome-title,
+.sc-item-icon {
+  color: var(--color-text);
+}
+
+.toggle-switch {
+  background: var(--perch-switch-off);
+  border-color: transparent;
+}
+
+.toggle-switch::before,
+.toggle-switch:checked::before {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.toggle-switch:checked {
+  border-color: transparent;
+}
+
+.welcome {
+  border: 1px solid var(--color-border);
+}

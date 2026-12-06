@@ -99,6 +99,22 @@ final class ClipboardService: ObservableObject {
     private var saveWork: DispatchWorkItem?
     private var screenshots: NSMetadataQuery?
     private var screenshotObserver: NSObjectProtocol?
+    /// Watches the folder macOS saves screenshots to. It is quicker than Spotlight, and opening
+    /// the folder makes macOS ask for it the usual way.
+    private var shotFolder: DispatchSourceFileSystemObject?
+    private var shotFolderPath = ""
+    private var shotsWanted = false
+    private var shotOpening = false
+    private var shotsSince = Date()
+    private var shotScan: DispatchWorkItem?
+    private var shotRescan: DispatchWorkItem?
+    /// A queue of its own: looking into the folder can wait on a question from macOS, and that
+    /// must not hold up the saving of the history.
+    private let shotQueue = DispatchQueue(label: "perch.clips.screenshots", qos: .utility)
+    /// Screenshots already handled and when, so the two watchers do not act twice on one picture.
+    private var seenShots: [String: Date] = [:]
+    /// Set when Perch may not look into the folder macOS saves screenshots to.
+    @Published private(set) var screenshotProblem: String?
     private let images = NSCache<NSString, NSImage>()
     private var missingPictures = Set<String>()
     private var highlights: [String: AttributedString] = [:]
@@ -152,7 +168,8 @@ final class ClipboardService: ObservableObject {
             if let deactivation { NSWorkspace.shared.notificationCenter.removeObserver(deactivation) }
             deactivation = nil
         }
-        watchScreenshots(on && prefs.clipsScreenshots)
+        // Screenshots are watched for the history, for the automatic copy, or for both.
+        watchScreenshots((on && prefs.clipsScreenshots) || prefs.copyScreenshots)
     }
 
     private func load() {
@@ -290,6 +307,30 @@ final class ClipboardService: ObservableObject {
         return score >= max(3, min(lines.count, 6)) ? .code : .text
     }
 
+    /// Keeps a screenshot Perch took itself: the picture goes into the clips folder and a card
+    /// into the Screenshots tab. Returns the file, or nil when it could not be written.
+    @discardableResult
+    func addScreenshot(_ png: Data) -> URL? {
+        guard NotchPrefs.shared.clipsEnabled, !demo else { return nil }
+        let name = "shot-" + UUID().uuidString + ".png"
+        let url = Self.directory.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try png.write(to: url, options: .atomic)
+            // A picture of the screen is for this user only.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            return nil
+        }
+        add(Clip(kind: .screenshot, paths: [url.path], image: name, app: Bundle.main.bundlePath))
+        return url
+    }
+
+    /// Perch put something on the pasteboard itself (a screenshot, an answer). It is not a new copy.
+    func noteOwnCopy() {
+        lastCount = NSPasteboard.general.changeCount
+    }
+
     private func add(_ new: Clip) {
         var clip = new
         // The same thing copied again moves to the front and keeps its pin and folder.
@@ -334,6 +375,7 @@ final class ClipboardService: ObservableObject {
     // MARK: Screenshots
 
     private func watchScreenshots(_ on: Bool) {
+        watchShotFolder(on)
         if on, screenshots == nil {
             let query = NSMetadataQuery()
             query.predicate = NSPredicate(format: "kMDItemIsScreenCapture == 1")
@@ -346,7 +388,7 @@ final class ClipboardService: ObservableObject {
                     return Date().timeIntervalSince(created) < 120 ? path : nil
                 }
                 MainActor.assumeIsolated {
-                    for path in added { self?.add(Clip(kind: .screenshot, paths: [path])) }
+                    for path in added { self?.noteScreenshot(path) }
                 }
             }
             screenshots = query
@@ -357,6 +399,157 @@ final class ClipboardService: ObservableObject {
             if let screenshotObserver { NotificationCenter.default.removeObserver(screenshotObserver) }
             screenshotObserver = nil
         }
+    }
+
+    /// The folder macOS saves screenshots to: the one chosen in the Screenshot app, or the
+    /// Desktop when none is chosen or the chosen one is gone.
+    nonisolated static func screenshotFolder() -> String {
+        let desktop = NSHomeDirectory() + "/Desktop"
+        guard let chosen = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") else { return desktop }
+        let path = (chosen as NSString).expandingTildeInPath
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue ? path : desktop
+    }
+
+    /// True for a file macOS marked as a screenshot or a screen recording when it saved it.
+    nonisolated static func isScreenCapture(_ path: String) -> Bool {
+        getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, 0) >= 0
+    }
+
+    private func watchShotFolder(_ on: Bool) {
+        shotsWanted = on
+        guard on else {
+            shotFolder?.cancel()
+            shotFolder = nil
+            shotScan?.cancel()
+            shotRescan?.cancel()
+            screenshotProblem = nil
+            return
+        }
+        guard shotFolder == nil, !shotOpening else { return }
+        shotOpening = true
+        // Looking into a folder such as Desktop makes macOS ask the user, and the look waits
+        // for the answer, so it happens off the main thread.
+        shotQueue.async {
+            let path = Self.screenshotFolder()
+            let descriptor = Darwin.open(path, O_EVTONLY)
+            let readable = (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { ClipboardService.shared.attachShotFolder(descriptor, path: path, readable: readable) }
+            }
+        }
+    }
+
+    private func attachShotFolder(_ descriptor: Int32, path: String, readable: Bool) {
+        shotOpening = false
+        guard shotsWanted else {
+            if descriptor >= 0 { Darwin.close(descriptor) }
+            return
+        }
+        screenshotProblem = descriptor >= 0 && readable ? nil
+            : "Perch may not look into “" + FileManager.default.displayName(atPath: path) + "”, the folder macOS saves screenshots to. Allow that folder for Perch in System Settings, then turn this off and on."
+        guard descriptor >= 0 else { return }
+        guard shotFolder == nil else {
+            Darwin.close(descriptor)
+            return
+        }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated { ClipboardService.shared.shotFolderChanged() }
+        }
+        source.setCancelHandler { Darwin.close(descriptor) }
+        shotFolderPath = path
+        // Pictures that were there before this moment are not new.
+        shotsSince = Date()
+        shotFolder = source
+        source.resume()
+    }
+
+    /// The folder changed. macOS writes a screenshot in steps, so the look waits a moment.
+    private func shotFolderChanged() {
+        shotScan?.cancel()
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated { ClipboardService.shared.scanShotFolder() }
+        }
+        shotScan = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func scanShotFolder(again: Bool = true) {
+        guard shotFolder != nil else { return }
+        let folder = URL(fileURLWithPath: shotFolderPath, isDirectory: true)
+        let since = shotsSince
+        shotQueue.async {
+            guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])
+            else { return }
+            let now = Date()
+            let new = files.filter { file in
+                guard let created = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate else { return false }
+                return created > since && now.timeIntervalSince(created) < 120
+            }
+            let shots = new.filter { Self.isScreenCapture($0.path) }.map(\.path)
+            // macOS may mark a file as a screenshot a moment after the file appears, and the
+            // mark alone is no change of the folder. So a new file without it gets one more look.
+            let unmarked = shots.count < new.count
+            guard !shots.isEmpty || (unmarked && again) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let service = ClipboardService.shared
+                    shots.forEach { service.noteScreenshot($0) }
+                    if unmarked, again { service.rescanShotFolder() }
+                }
+            }
+        }
+    }
+
+    private func rescanShotFolder() {
+        shotRescan?.cancel()
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated { ClipboardService.shared.scanShotFolder(again: false) }
+        }
+        shotRescan = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    /// A new screenshot, from either watcher: into the history, onto the pasteboard, or both.
+    private func noteScreenshot(_ path: String) {
+        let now = Date()
+        // The two watchers can name one file in two ways when a link is part of the path.
+        let key = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        guard seenShots[key] == nil else { return }
+        seenShots[key] = now
+        // Only a picture made in the last two minutes counts as new, so older entries can go.
+        if seenShots.count > 200 { seenShots = seenShots.filter { now.timeIntervalSince($0.value) < 600 } }
+        let prefs = NotchPrefs.shared
+        let kept = prefs.enabled && prefs.clipsEnabled && prefs.clipsScreenshots
+        if kept { add(Clip(kind: .screenshot, paths: [path])) }
+        if prefs.copyScreenshots { copyPicture(at: path) }
+    }
+
+    /// Puts the picture itself on the pasteboard, as ⌃ with a screenshot key does, so it can be
+    /// pasted at once. A screen recording is left alone.
+    private func copyPicture(at path: String) {
+        let url = URL(fileURLWithPath: path)
+        guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) else { return }
+        let isPNG = type.conforms(to: .png)
+        shotQueue.async {
+            guard let data = try? Data(contentsOf: url), data.count < 80_000_000 else { return }
+            guard let png = isPNG ? data : NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { ClipboardService.shared.place(png: png) }
+            }
+        }
+    }
+
+    private func place(png: Data) {
+        guard NotchPrefs.shared.copyScreenshots else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setData(png, forType: .png)
+        // Not one more clip: the screenshot is in the history as a file already, or the user
+        // chose not to collect screenshots.
+        lastCount = board.changeCount
+        NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: "Screenshot copied", detail: "Paste it anywhere."), hold: 2)
     }
 
     // MARK: Link previews
@@ -594,10 +787,6 @@ struct ClipsTab: View {
             Image(systemName: "doc.on.clipboard").font(.system(size: 30)).foregroundStyle(t.accent)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Clipboard history is off").font(.system(size: 14, weight: .bold))
-                Text("When it is on, Perch keeps what you copy (text, code, links, colors, files, pictures) on this Mac only. It never reads a copy that a password manager marks as secret, or one made in an app on the exclude list in Settings.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(t.dim)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             Button {
@@ -634,6 +823,14 @@ struct ClipsTab: View {
                                 }
                             }
                     }
+                }
+                .padding(.trailing, 20)
+            }
+            // A chip cut by the edge fades out, so the row reads as one that scrolls.
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing).frame(width: 20)
                 }
             }
             chip("Add Folder", symbol: "folder.badge.plus", active: false, action: addFolder)

@@ -174,7 +174,7 @@ struct FocusCard: View {
                 }
                 chip("Edit", filled: false) {
                     NotchController.shared.collapseAll()
-                    AppDelegate.shared?.showSettings(pane: .notch)
+                    AppDelegate.shared?.showSettings(pane: .focus)
                 }
             }
         }
@@ -254,7 +254,7 @@ struct FocusTile: View {
             }
             Button("Blocked Apps and Sites…") {
                 NotchController.shared.collapseAll()
-                AppDelegate.shared?.showSettings(pane: .notch)
+                AppDelegate.shared?.showSettings(pane: .focus)
             }
             Divider()
             TileMenu(spec: spec)
@@ -300,13 +300,18 @@ struct FocusTile: View {
 final class KeepAwake: ObservableObject {
     static let shared = KeepAwake()
     @Published private(set) var on = false
+    /// When it ends by itself. Nil while it runs until it is turned off.
+    @Published private(set) var until: Date?
     private var assertion = IOPMAssertionID(0)
     private var token = 0
 
     func set(minutes: Int?) {
         release()
-        guard IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Perch keeps the Mac awake" as CFString, &assertion) == kIOReturnSuccess else { return }
+        // With the display left to sleep, only the Mac itself is kept awake.
+        let kind = ToolPrefs.shared.awakeDisplay ? kIOPMAssertionTypePreventUserIdleDisplaySleep : kIOPMAssertionTypePreventUserIdleSystemSleep
+        guard IOPMAssertionCreateWithName(kind as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Perch keeps the Mac awake" as CFString, &assertion) == kIOReturnSuccess else { return }
         on = true
+        until = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
         guard let minutes else { return }
         let mine = token
         DispatchQueue.main.asyncAfter(deadline: .now() + Double(minutes) * 60) {
@@ -318,6 +323,7 @@ final class KeepAwake: ObservableObject {
         token += 1
         if on { IOPMAssertionRelease(assertion) }
         on = false
+        until = nil
     }
 }
 
@@ -556,16 +562,32 @@ final class ScreenTime: ObservableObject {
     private var front: String?
     private var since = Date()
     private var timer: Timer?
+    private var observer: NSObjectProtocol?
 
     private init() {
         days = (try? Data(contentsOf: perchFile("usage.json"))).flatMap { try? JSONDecoder().decode([String: [String: Double]].self, from: $0) } ?? [:]
+    }
+
+    /// Counts while the switch in Settings is on. Off stops the count and keeps what was counted.
+    func apply() {
+        if Prefs.shared.screenTime { start() } else { stop() }
+    }
+
+    private func stop() {
+        guard timer != nil else { return }
+        save()
+        timer?.invalidate()
+        timer = nil
+        if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        observer = nil
+        front = nil
     }
 
     func start() {
         guard timer == nil else { return }
         front = NSWorkspace.shared.frontmostApplication?.bundleURL?.path
         since = Date()
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+        observer = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             let path = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleURL?.path
             MainActor.assumeIsolated { ScreenTime.shared.account(next: path) }
         }
@@ -621,7 +643,7 @@ struct ScreenTimeTile: View {
                 }
                 .frame(width: 38 * t.u, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2 * t.u) {
-                    if top.isEmpty { Text("Nothing counted yet").font(t.text(8.5)).foregroundStyle(t.dim) }
+                    if top.isEmpty { Text(Prefs.shared.screenTime ? "Nothing counted yet" : "The count is off").font(t.text(8.5)).foregroundStyle(t.dim) }
                     ForEach(top, id: \.path) { entry in
                         HStack(spacing: 3 * t.u) {
                             Image(nsImage: DockModel.shared.icon(for: entry.path)).resizable().frame(width: 11 * t.u, height: 11 * t.u)

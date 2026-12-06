@@ -56,7 +56,7 @@ final class MessagesWatcher: ObservableObject {
                     // Turned off while this was reading: nothing to show.
                     guard self.timer != nil else { return }
                     guard result.readable else {
-                        self.problem = "Perch cannot read Messages. Give it Full Disk Access under Privacy & Security, then turn this off and on again."
+                        self.problem = "Needs Full Disk Access"
                         return
                     }
                     self.problem = nil

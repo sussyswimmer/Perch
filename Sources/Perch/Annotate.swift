@@ -1,0 +1,492 @@
+import AppKit
+import CoreImage
+import SwiftUI
+
+// The annotation editor for a screenshot: arrows, boxes, a highlighter, text, pixelated
+// patches over what should not be read, numbered steps, and a crop. The marks are kept in the
+// pixels of the picture, and one drawing routine serves both the editor and the finished file.
+
+enum MarkTool: String, CaseIterable, Identifiable {
+    case arrow, box, highlight, text, blur, step, crop
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .arrow: return "Arrow"
+        case .box: return "Box"
+        case .highlight: return "Highlight"
+        case .text: return "Text"
+        case .blur: return "Pixelate"
+        case .step: return "Steps"
+        case .crop: return "Crop"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .arrow: return "arrow.up.right"
+        case .box: return "rectangle"
+        case .highlight: return "highlighter"
+        case .text: return "textformat"
+        case .blur: return "checkerboard.rectangle"
+        case .step: return "1.circle"
+        case .crop: return "crop"
+        }
+    }
+}
+
+struct Mark: Identifiable {
+    let id = UUID()
+    var tool: MarkTool
+    var start: CGPoint
+    var end: CGPoint
+    /// The path of the highlighter.
+    var points: [CGPoint] = []
+    var text = ""
+    var number = 0
+    var color: Color
+
+    var rect: CGRect {
+        CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+    }
+}
+
+/// Draws a picture and its marks. Everything is in the pixels of the picture; the caller scales.
+enum MarkPainter {
+    static func draw(_ context: inout GraphicsContext, image: CGImage, pixelated: CGImage?, marks: [Mark], unit: CGFloat, skip: UUID?) {
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.draw(Image(decorative: image, scale: 1), in: full)
+        for mark in marks where mark.id != skip {
+            switch mark.tool {
+            case .blur:
+                let rect = mark.rect
+                context.drawLayer { layer in
+                    layer.clip(to: Path(rect))
+                    if let pixelated {
+                        layer.draw(Image(decorative: pixelated, scale: 1), in: full)
+                    } else {
+                        layer.fill(Path(rect), with: .color(Color(white: 0.5)))
+                    }
+                }
+            case .box:
+                context.stroke(
+                    Path(roundedRect: mark.rect, cornerRadius: unit * 1.2),
+                    with: .color(mark.color), style: StrokeStyle(lineWidth: unit * 1.3, lineJoin: .round)
+                )
+            case .highlight:
+                guard mark.points.count > 1 else { continue }
+                var path = Path()
+                path.addLines(mark.points)
+                context.stroke(path, with: .color(mark.color.opacity(0.4)), style: StrokeStyle(lineWidth: unit * 6, lineCap: .round, lineJoin: .round))
+            case .arrow:
+                let dx = mark.end.x - mark.start.x
+                let dy = mark.end.y - mark.start.y
+                let length = (dx * dx + dy * dy).squareRoot()
+                guard length > unit * 2 else { continue }
+                let ux = dx / length
+                let uy = dy / length
+                let head = min(unit * 6, length * 0.5)
+                let neck = CGPoint(x: mark.end.x - ux * head * 0.85, y: mark.end.y - uy * head * 0.85)
+                var shaft = Path()
+                shaft.move(to: mark.start)
+                shaft.addLine(to: neck)
+                context.stroke(shaft, with: .color(mark.color), style: StrokeStyle(lineWidth: unit * 1.5, lineCap: .round))
+                var tip = Path()
+                tip.move(to: mark.end)
+                tip.addLine(to: CGPoint(x: mark.end.x - ux * head - uy * head * 0.5, y: mark.end.y - uy * head + ux * head * 0.5))
+                tip.addLine(to: CGPoint(x: mark.end.x - ux * head + uy * head * 0.5, y: mark.end.y - uy * head - ux * head * 0.5))
+                tip.closeSubpath()
+                context.fill(tip, with: .color(mark.color))
+            case .text:
+                guard !mark.text.isEmpty else { continue }
+                let words = context.resolve(Text(mark.text).font(.system(size: unit * 5.5, weight: .bold)).foregroundColor(mark.color))
+                context.drawLayer { layer in
+                    layer.addFilter(.shadow(color: .black.opacity(0.45), radius: unit * 0.5, x: 0, y: unit * 0.3))
+                    layer.draw(words, at: mark.start, anchor: .topLeading)
+                }
+            case .step:
+                let radius = unit * 3.6
+                let circle = Path(ellipseIn: CGRect(x: mark.start.x - radius, y: mark.start.y - radius, width: radius * 2, height: radius * 2))
+                context.drawLayer { layer in
+                    layer.addFilter(.shadow(color: .black.opacity(0.35), radius: unit * 0.6, x: 0, y: unit * 0.3))
+                    layer.fill(circle, with: .color(mark.color))
+                }
+                let ink: Color = mark.color.luminance > 0.6 ? .black : .white
+                context.draw(Text(String(mark.number)).font(.system(size: unit * 4, weight: .bold, design: .rounded)).foregroundColor(ink), at: mark.start, anchor: .center)
+            case .crop:
+                break
+            }
+        }
+    }
+}
+
+@MainActor
+final class AnnotateModel: ObservableObject {
+    static let palette: [Color] = [Color(hex: "#FF453A"), Color(hex: "#FFD60A"), Color(hex: "#32D74B"), Color(hex: "#0A84FF"), .white, .black]
+
+    let shot: Shot
+    let size: CGSize
+    /// The width of a thin line, in pixels of the picture. Everything else is a multiple of it.
+    let unit: CGFloat
+    @Published var marks: [Mark] = []
+    @Published var draft: Mark?
+    @Published var tool = MarkTool.arrow
+    @Published var color = AnnotateModel.palette[0]
+    @Published var crop: CGRect?
+    @Published var editing: UUID?
+    @Published private(set) var pixelated: CGImage?
+    private var ignoreDrag = false
+
+    init(_ shot: Shot) {
+        self.shot = shot
+        size = CGSize(width: shot.image.width, height: shot.image.height)
+        unit = min(max(max(size.width, size.height) / 420, 2), 10)
+        let image = shot.image
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let made = AnnotateModel.pixelate(image)
+            await MainActor.run { self?.pixelated = made }
+        }
+    }
+
+    nonisolated private static func pixelate(_ image: CGImage) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIPixellate") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(max(12, Double(max(image.width, image.height)) / 80), forKey: kCIInputScaleKey)
+        filter.setValue(CIVector(x: 0, y: 0), forKey: kCIInputCenterKey)
+        guard let output = filter.outputImage else { return nil }
+        return CIContext().createCGImage(output, from: input.extent)
+    }
+
+    private func inside(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: min(max(point.x, 0), size.width), y: min(max(point.y, 0), size.height))
+    }
+
+    /// The pointer went down or moved. Both points are in pixels of the picture.
+    func drag(from first: CGPoint, to now: CGPoint) {
+        if editing != nil {
+            // A click away from the words ends them, and makes nothing new.
+            commitText()
+            ignoreDrag = true
+        }
+        guard !ignoreDrag else { return }
+        let start = inside(first)
+        let end = inside(now)
+        switch tool {
+        case .text, .step:
+            break
+        case .highlight:
+            if draft == nil { draft = Mark(tool: .highlight, start: start, end: start, points: [start], color: color) }
+            draft?.points.append(end)
+            draft?.end = end
+        default:
+            if draft == nil { draft = Mark(tool: tool, start: start, end: end, color: color) }
+            draft?.end = end
+        }
+    }
+
+    func dragEnded(at last: CGPoint) {
+        defer {
+            draft = nil
+            ignoreDrag = false
+        }
+        guard !ignoreDrag else { return }
+        let point = inside(last)
+        switch tool {
+        case .text:
+            let mark = Mark(tool: .text, start: point, end: point, color: color)
+            marks.append(mark)
+            editing = mark.id
+        case .step:
+            let next = marks.filter { $0.tool == .step }.count + 1
+            marks.append(Mark(tool: .step, start: point, end: point, number: next, color: color))
+        case .crop:
+            guard let rect = draft?.rect.integral, rect.width >= 16, rect.height >= 16 else {
+                crop = nil
+                return
+            }
+            crop = rect
+        case .highlight:
+            if let draft, draft.points.count > 2 { marks.append(draft) }
+        case .arrow:
+            if let draft, abs(draft.end.x - draft.start.x) + abs(draft.end.y - draft.start.y) > unit * 3 { marks.append(draft) }
+        case .box, .blur:
+            if let draft, draft.rect.width > unit * 2, draft.rect.height > unit * 2 { marks.append(draft) }
+        }
+    }
+
+    func commitText() {
+        guard let id = editing else { return }
+        editing = nil
+        if let index = marks.firstIndex(where: { $0.id == id }), marks[index].text.trimmingCharacters(in: .whitespaces).isEmpty {
+            marks.remove(at: index)
+        }
+    }
+
+    func undo() {
+        if editing != nil {
+            let id = editing
+            editing = nil
+            marks.removeAll { $0.id == id }
+        } else if !marks.isEmpty {
+            marks.removeLast()
+        } else {
+            crop = nil
+        }
+    }
+
+    var canUndo: Bool { !marks.isEmpty || crop != nil }
+
+    /// The finished picture: the marks drawn in, cut to the crop.
+    func export() -> CGImage? {
+        commitText()
+        let full = CGRect(origin: .zero, size: size)
+        let area = (crop ?? full).intersection(full).integral
+        guard area.width >= 1, area.height >= 1 else { return nil }
+        let image = shot.image
+        let patches = pixelated
+        let all = marks
+        let line = unit
+        let content = Canvas { context, _ in
+            context.translateBy(x: -area.minX, y: -area.minY)
+            MarkPainter.draw(&context, image: image, pixelated: patches, marks: all, unit: line, skip: nil)
+        }
+        .frame(width: area.width, height: area.height)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 1
+        renderer.isOpaque = true
+        return renderer.cgImage
+    }
+
+    /// A few marks on the picture, for the snapshot development aid.
+    func showDemo() {
+        let w = size.width
+        let h = size.height
+        marks = [
+            Mark(tool: .box, start: CGPoint(x: w * 0.17, y: h * 0.2), end: CGPoint(x: w * 0.45, y: h * 0.29), color: Self.palette[0]),
+            Mark(tool: .arrow, start: CGPoint(x: w * 0.7, y: h * 0.2), end: CGPoint(x: w * 0.47, y: h * 0.245), color: Self.palette[0]),
+            Mark(tool: .text, start: CGPoint(x: w * 0.71, y: h * 0.17), end: .zero, text: "Start here", color: Self.palette[0]),
+            Mark(tool: .highlight, start: .zero, end: .zero, points: [CGPoint(x: w * 0.19, y: h * 0.41), CGPoint(x: w * 0.6, y: h * 0.41)], color: Self.palette[1]),
+            Mark(tool: .blur, start: CGPoint(x: w * 0.19, y: h * 0.5), end: CGPoint(x: w * 0.62, y: h * 0.6), color: Self.palette[0]),
+            Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.45), end: .zero, number: 1, color: Self.palette[3]),
+            Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.58), end: .zero, number: 2, color: Self.palette[3]),
+        ]
+    }
+}
+
+struct AnnotateView: View {
+    @ObservedObject var model: AnnotateModel
+    let close: () -> Void
+    @State private var note: String?
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+            canvas
+                .padding(22)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(white: 0.07))
+        }
+        .background(Color.black)
+        .environment(\.colorScheme, .dark)
+        .onExitCommand {
+            if model.editing != nil { model.commitText() } else { close() }
+        }
+    }
+
+    // MARK: Toolbar
+
+    private var toolbar: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 2) {
+                ForEach(MarkTool.allCases) { tool in
+                    let active = model.tool == tool
+                    Button {
+                        model.commitText()
+                        model.tool = tool
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: tool.symbol)
+                                .font(.system(size: 14, weight: .medium))
+                                .frame(height: 16)
+                            Text(tool.title.uppercased())
+                                .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                                .tracking(0.6)
+                        }
+                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.86))
+                        .frame(width: 58, height: 40)
+                        .background(active ? Color.white : Color.white.opacity(0.001), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityLabel(tool.title)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            HStack(spacing: 7) {
+                ForEach(Array(AnnotateModel.palette.enumerated()), id: \.offset) { _, color in
+                    let active = model.color == color
+                    Button { model.color = color } label: {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 16, height: 16)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                            .padding(3)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(active ? 0.95 : 0), lineWidth: 1.5))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Color")
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+
+            Button { model.undo() } label: {
+                Image(systemName: "arrow.uturn.backward").font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(ShotPillStyle(filled: false))
+            .keyboardShortcut("z", modifiers: .command)
+            .disabled(!model.canUndo && model.editing == nil)
+            .opacity(model.canUndo || model.editing != nil ? 1 : 0.4)
+            .accessibilityLabel("Undo")
+            .help("Undo (⌘Z)")
+
+            Spacer(minLength: 8)
+
+            if let note {
+                Text(note.uppercased())
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .tracking(1)
+                    .foregroundStyle(Color.white.opacity(0.7))
+            }
+            Button("Copy") { finish { Screenshotter.shared.copy($0); say("Copied") } }
+                .buttonStyle(ShotPillStyle(filled: false))
+            Button("Save") { finish { if Screenshotter.shared.save($0) != nil { close() } } }
+                .buttonStyle(ShotPillStyle(filled: false))
+                .keyboardShortcut("s", modifiers: .command)
+            Button("Pin") { finish { Screenshotter.shared.pin($0); close() } }
+                .buttonStyle(ShotPillStyle(filled: false))
+            Button("Done") { finish { Screenshotter.shared.adopt($0); close() } }
+                .buttonStyle(ShotPillStyle(filled: true))
+                .help("Keeps the marked picture as the latest screenshot")
+        }
+        // Room for the window's close, minimize and zoom buttons.
+        .padding(.leading, 84)
+        .padding(.trailing, 14)
+        .frame(height: 58)
+    }
+
+    private func say(_ words: String) {
+        note = words
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { if note == words { note = nil } }
+    }
+
+    private func finish(_ then: (Shot) -> Void) {
+        guard let image = model.export() else {
+            say("Too large to draw")
+            return
+        }
+        then(Shot(image: image, scale: model.shot.scale, place: nil))
+    }
+
+    // MARK: Canvas
+
+    private var canvas: some View {
+        GeometryReader { proxy in
+            let scale = min(proxy.size.width / model.size.width, proxy.size.height / model.size.height)
+            let shown = CGSize(width: model.size.width * scale, height: model.size.height * scale)
+            let image = model.shot.image
+            let patches = model.pixelated
+            let marks = model.marks + (model.draft.map { $0.tool == .crop ? [] : [$0] } ?? [])
+            let unit = model.unit
+            let editing = model.editing
+            let crop = model.draft.flatMap { $0.tool == .crop ? $0.rect : nil } ?? model.crop
+            ZStack(alignment: .topLeading) {
+                Canvas { context, size in
+                    context.scaleBy(x: scale, y: scale)
+                    MarkPainter.draw(&context, image: image, pixelated: patches, marks: marks, unit: unit, skip: editing)
+                    if let crop {
+                        // What the crop takes away goes dark.
+                        var outside = Path(CGRect(x: 0, y: 0, width: size.width / scale, height: size.height / scale))
+                        outside.addRect(crop)
+                        context.fill(outside, with: .color(.black.opacity(0.6)), style: FillStyle(eoFill: true))
+                        context.stroke(Path(crop), with: .color(.white), lineWidth: 1 / scale)
+                    }
+                }
+                if let id = model.editing, let index = model.marks.firstIndex(where: { $0.id == id }) {
+                    TextField("Type, then Return", text: $model.marks[index].text)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: max(unit * 5.5 * scale, 9), weight: .bold))
+                        .foregroundStyle(model.marks[index].color)
+                        .focused($typing)
+                        .onSubmit { model.commitText() }
+                        .frame(width: max(shown.width - model.marks[index].start.x * scale - 4, 80), alignment: .leading)
+                        .offset(x: model.marks[index].start.x * scale, y: model.marks[index].start.y * scale)
+                        .onAppear { typing = true }
+                }
+            }
+            .frame(width: shown.width, height: shown.height)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        model.drag(
+                            from: CGPoint(x: value.startLocation.x / scale, y: value.startLocation.y / scale),
+                            to: CGPoint(x: value.location.x / scale, y: value.location.y / scale)
+                        )
+                    }
+                    .onEnded { value in
+                        model.dragEnded(at: CGPoint(x: value.location.x / scale, y: value.location.y / scale))
+                    }
+            )
+            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            .accessibilityLabel("Screenshot with " + String(model.marks.count) + " marks")
+        }
+    }
+}
+
+@MainActor
+final class Annotator: NSObject, NSWindowDelegate {
+    static let shared = Annotator()
+    private var windows: [NSWindow] = []
+
+    func open(_ shot: Shot) {
+        let model = AnnotateModel(shot)
+        let screen = NSScreen.main ?? NSScreen.screens[0]
+        let room = CGSize(width: screen.visibleFrame.width * 0.82, height: screen.visibleFrame.height * 0.84)
+        let wanted = CGSize(width: shot.pointSize.width + 44, height: shot.pointSize.height + 44 + 59)
+        let size = CGSize(width: min(max(wanted.width, 900), room.width), height: min(max(wanted.height, 520), room.height))
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false
+        )
+        let hosting = NSHostingController(rootView: AnnotateView(model: model) { [weak window] in window?.close() })
+        hosting.sizingOptions = []
+        window.contentViewController = hosting
+        window.title = "Annotate Screenshot"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = .black
+        window.isReleasedWhenClosed = false
+        window.minSize = CGSize(width: 900, height: 420)
+        window.setContentSize(size)
+        window.center()
+        window.delegate = self
+        windows.append(window)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        windows.removeAll { $0 === window }
+    }
+}

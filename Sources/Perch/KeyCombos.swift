@@ -1,0 +1,619 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import SwiftUI
+
+// Shared ground for the features that stand in for something macOS does itself: their switches,
+// a key combination that can be saved and shown, the registry of global hot keys, the list of
+// the system's own shortcuts, a key tap that can be reused, and the one line of explanation
+// that comes before a permission prompt.
+
+/// One switch per feature. All of them are off until the user turns them on, so nothing takes a
+/// key or asks for a permission by itself.
+@MainActor
+final class SystemPrefs: ObservableObject {
+    static let shared = SystemPrefs()
+    /// Set by the snapshot development aid: the panes show all their sections, switches off or not.
+    static var demo = false
+
+    // Window tiling
+    @AppStorage("tiling.enabled") var tiling: Bool = false
+    @AppStorage("tiling.drag") var tilingDrag: Bool = true
+    @AppStorage("tiling.gap") var tilingGap: Double = 0
+    /// Tiled windows stop above Perch's dock instead of running under it.
+    @AppStorage("tiling.aboveDock") var tilingAboveDock: Bool = true
+    /// A tiled window glides to its place instead of jumping there.
+    @AppStorage("tiling.animate") var tilingAnimate: Bool = true
+    /// True when Perch switched the system's own edge tiling off, so it knows to put it back.
+    @AppStorage("tiling.turnedOffSystem") var tilingTurnedOffSystem: Bool = false
+
+    // Launcher
+    @AppStorage("launcher.enabled") var launcher: Bool = false
+    @AppStorage("launcher.guideShown") var launcherGuideShown: Bool = false
+    @AppStorage("launcher.clipboard") var launcherClipboard: Bool = true
+    @AppStorage("snippets.enabled") var snippets: Bool = false
+    /// "claude" or "deepseek". The keys themselves are in the Keychain, never here.
+    @AppStorage("ai.provider") var aiProvider: String = "claude"
+    @AppStorage("ai.claudeModel") var claudeModel: String = "claude-opus-5-5"
+    @AppStorage("ai.deepseekModel") var deepseekModel: String = "deepseek-flash"
+    /// Tab and a question mark in the launcher send the words to the model.
+    @AppStorage("ai.enabled") var aiAnswers: Bool = true
+
+    // Screenshots
+    @AppStorage("shots.enabled") var shots: Bool = false
+    /// Empty means the folder macOS saves its own screenshots to.
+    @AppStorage("shots.folder") var shotsFolder: String = ""
+    @AppStorage("shots.history") var shotsHistory: Bool = true
+
+    // Finder
+    @AppStorage("finder.cut") var finderCut: Bool = false
+    @AppStorage("finder.newFile") var finderNewFile: Bool = false
+
+    // Custom shortcuts
+    @AppStorage("shortcuts.enabled") var shortcuts: Bool = false
+
+    private init() {}
+}
+
+// MARK: Key combinations
+
+/// A key with its modifiers, as the hot key service wants them.
+struct KeyCombo: Codable, Hashable {
+    var code: UInt32
+    /// Carbon modifier bits: cmdKey, optionKey, controlKey, shiftKey.
+    var mods: UInt32
+
+    static let command = UInt32(cmdKey)
+    static let option = UInt32(optionKey)
+    static let control = UInt32(controlKey)
+    static let shift = UInt32(shiftKey)
+    static let allModifiers = command | option | control | shift
+
+    init(_ code: Int, _ mods: UInt32) {
+        self.code = UInt32(code)
+        self.mods = mods & Self.allModifiers
+    }
+
+    /// From a file. Bits that are not modifiers are dropped, as in the other initializers.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        code = try box.decode(UInt32.self, forKey: .code)
+        mods = try box.decode(UInt32.self, forKey: .mods) & Self.allModifiers
+    }
+
+    /// True for a combination a hot key may take: a key with ⌘, ⌥ or ⌃, or a function key. A
+    /// bare letter, or Shift and a letter, is typing, and a hot key on it would take it from
+    /// every app. A file can hold anything, so this is asked before a key is registered.
+    var usable: Bool {
+        code < 0x80 && (mods & (Self.command | Self.option | Self.control) != 0 || KeyNames.functionKeys.contains(Int(code)))
+    }
+
+    /// The combination of a key press, or nil for one no hot key can be made of (a bare letter).
+    init?(event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        var mods: UInt32 = 0
+        if flags.contains(.command) { mods |= Self.command }
+        if flags.contains(.option) { mods |= Self.option }
+        if flags.contains(.control) { mods |= Self.control }
+        if flags.contains(.shift) { mods |= Self.shift }
+        let functionKey = KeyNames.functionKeys.contains(Int(event.keyCode))
+        // Shift alone types a capital; it is not a shortcut.
+        guard mods & (Self.command | Self.option | Self.control) != 0 || functionKey else { return nil }
+        self.code = UInt32(event.keyCode)
+        self.mods = mods
+    }
+
+    var flags: CGEventFlags {
+        var out: CGEventFlags = []
+        if mods & Self.command != 0 { out.insert(.maskCommand) }
+        if mods & Self.option != 0 { out.insert(.maskAlternate) }
+        if mods & Self.control != 0 { out.insert(.maskControl) }
+        if mods & Self.shift != 0 { out.insert(.maskShift) }
+        return out
+    }
+
+    @MainActor
+    var display: String {
+        var text = ""
+        if mods & Self.control != 0 { text += "⌃" }
+        if mods & Self.option != 0 { text += "⌥" }
+        if mods & Self.shift != 0 { text += "⇧" }
+        if mods & Self.command != 0 { text += "⌘" }
+        return text + KeyNames.name(code)
+    }
+}
+
+/// Names of keys, read from the keyboard layout in use.
+@MainActor
+enum KeyNames {
+    nonisolated static let functionKeys: Set<Int> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+
+    private static let special: [UInt32: String] = [
+        36: "↩", 76: "⌅", 48: "⇥", 49: "Space", 51: "⌫", 117: "⌦", 53: "⎋",
+        123: "←", 124: "→", 125: "↓", 126: "↑", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
+        101: "F9", 109: "F10", 103: "F11", 111: "F12",
+    ]
+    private static var cache: [UInt32: String] = [:]
+
+    static func name(_ code: UInt32) -> String {
+        if let known = special[code] { return known }
+        if let cached = cache[code] { return cached }
+        let found = character(code)?.uppercased() ?? "Key " + String(code)
+        cache[code] = found
+        return found
+    }
+
+    /// The character a key types by itself in the current layout.
+    static func character(_ code: UInt32) -> String? {
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+        else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        var dead: UInt32 = 0
+        var length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        let status: OSStatus = data.withUnsafeBytes { buffer in
+            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return OSStatus(-1) }
+            return UCKeyTranslate(
+                layout, UInt16(code), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &length, &chars
+            )
+        }
+        guard status == noErr, length > 0 else { return nil }
+        let text = String(utf16CodeUnits: chars, count: length)
+        return text.trimmingCharacters(in: .controlCharacters).isEmpty ? nil : text
+    }
+
+    /// The key that types this character in the current layout.
+    static func code(for wanted: String) -> UInt32? {
+        (0..<UInt32(51)).first { character($0)?.lowercased() == wanted.lowercased() }
+    }
+}
+
+// MARK: The system's own shortcuts
+
+enum SystemShortcuts {
+    /// Every key combination a shortcut of macOS itself holds now (Spotlight, screenshots,
+    /// Mission Control and the rest), as System Settings has them.
+    static func held() -> Set<KeyCombo> {
+        var raw: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&raw) == noErr, let list = raw?.takeRetainedValue() as? [[String: Any]] else { return [] }
+        var out = Set<KeyCombo>()
+        for item in list {
+            guard (item["kHISymbolicHotKeyEnabled"] as? Bool) == true,
+                  let code = item["kHISymbolicHotKeyCode"] as? Int,
+                  let mods = item["kHISymbolicHotKeyModifiers"] as? Int,
+                  code >= 0, code < 0xFFFF
+            else { continue }
+            // On a letter, digit or mark the 0x20000 bit is the Globe key (Globe F, Globe C).
+            // A hot key cannot have that bit, so such a shortcut is no rival of one. Arrows
+            // and function keys always carry the bit, and there it says nothing.
+            if mods & 0x20000 != 0, code <= 50 { continue }
+            out.insert(KeyCombo(code, UInt32(truncatingIfNeeded: mods)))
+        }
+        return out
+    }
+
+    static func holds(_ combo: KeyCombo) -> Bool { held().contains(combo) }
+
+    static let spotlight = KeyCombo(kVK_Space, KeyCombo.command)
+
+    /// Opens the Keyboard pane of System Settings, where the Keyboard Shortcuts button is.
+    static func openKeyboardSettings() {
+        for address in ["x-apple.systempreferences:com.apple.preference.keyboard?Shortcuts", "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"] {
+            if let url = URL(string: address), NSWorkspace.shared.open(url) { return }
+        }
+    }
+}
+
+/// What a key combination already means in most apps. A hot key on it takes it away from them.
+@MainActor
+enum CommonShortcuts {
+    private static let plain: [String: String] = [
+        "c": "Copy", "v": "Paste", "x": "Cut", "z": "Undo", "a": "Select All", "s": "Save", "q": "Quit",
+        "w": "Close Window", "n": "New", "o": "Open", "p": "Print", "f": "Find", "t": "New Tab",
+        "h": "Hide", "m": "Minimize", ",": "Settings", "r": "Reload", "l": "the address field in browsers",
+    ]
+    private static let shifted: [String: String] = [
+        "z": "Redo", "v": "Paste and Match Style", "p": "the command palette or Page Setup", "f": "Find in Files or full screen",
+        "n": "New Folder or a private window", "t": "Reopen Closed Tab", "s": "Save As", "a": "the Applications folder in Finder",
+    ]
+
+    static func meaning(_ combo: KeyCombo) -> String? {
+        guard let key = KeyNames.character(combo.code)?.lowercased() else { return nil }
+        if combo.mods == KeyCombo.command { return plain[key] }
+        if combo.mods == KeyCombo.command | KeyCombo.shift { return shifted[key] }
+        return nil
+    }
+}
+
+/// Looks through the menus of the open apps for a menu item on the same keys.
+enum MenuScan {
+    /// "App: Menu Item" for each app that uses the combination, a few at most. It asks every
+    /// open app in turn, so it runs off the main thread and gives up after a few seconds.
+    nonisolated static func users(of combo: KeyCombo, character: String?, limit: Int = 4) -> [String] {
+        guard AXIsProcessTrusted() else { return [] }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let deadline = Date().addingTimeInterval(4)
+        var found: [String] = []
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isTerminated }
+        for app in apps {
+            guard found.count < limit, Date() < deadline else { break }
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.3)
+            var bar: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &bar) == .success,
+                  let value = bar, CFGetTypeID(value) == AXUIElementGetTypeID()
+            else { continue }
+            if let title = search(value as! AXUIElement, combo: combo, character: character, depth: 0, deadline: deadline) {
+                found.append((app.localizedName ?? "An app") + ": " + title)
+            }
+        }
+        return found
+    }
+
+    nonisolated private static func search(_ element: AXUIElement, combo: KeyCombo, character: String?, depth: Int, deadline: Date) -> String? {
+        guard depth < 5, Date() < deadline else { return nil }
+        let names = [kAXChildrenAttribute, kAXTitleAttribute, kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdVirtualKeyAttribute] as CFArray
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success, let list = values as? [Any], list.count == 5 else { return nil }
+        let key = (list[2] as? String)?.lowercased()
+        let virtual = (list[4] as? NSNumber)?.uint32Value
+        if let modifiers = (list[3] as? NSNumber)?.intValue, key != nil || virtual != nil {
+            var mods: UInt32 = 0
+            if modifiers & 1 != 0 { mods |= KeyCombo.shift }
+            if modifiers & 2 != 0 { mods |= KeyCombo.option }
+            if modifiers & 4 != 0 { mods |= KeyCombo.control }
+            if modifiers & 8 == 0 { mods |= KeyCombo.command }
+            let sameKey = (key != nil && key == character?.lowercased()) || (key == nil && virtual == combo.code)
+            if sameKey, mods == combo.mods { return list[1] as? String ?? "a menu item" }
+        }
+        for child in list[0] as? [AXUIElement] ?? [] {
+            if let hit = search(child, combo: combo, character: character, depth: depth + 1, deadline: deadline) { return hit }
+        }
+        return nil
+    }
+}
+
+// MARK: Global hot keys
+
+/// Signature 'PRK3', so the older handlers for the Space keys can tell these keys from theirs.
+let perchHotkeySignature: OSType = 0x5052_4B33
+
+/// Every global hot key of the features in this group. A combination that macOS holds for a
+/// shortcut of its own is never registered: the system's shortcut keeps working, and the
+/// feature says in Settings that its key is taken.
+@MainActor
+final class HotkeyCenter: ObservableObject {
+    static let shared = HotkeyCenter()
+
+    private struct Entry {
+        var combo: KeyCombo
+        var title: String
+        var action: () -> Void
+        var ref: EventHotKeyRef?
+        var number: UInt32
+    }
+
+    /// Ids of the keys macOS holds for itself, and of the keys the hot key service refused.
+    @Published private(set) var blocked = Set<String>()
+    @Published private(set) var refused = Set<String>()
+    private var entries: [String: Entry] = [:]
+    private var ids: [UInt32: String] = [:]
+    private var next: UInt32 = 100
+    private var handler: EventHandlerRef?
+    /// Off in the development modes, which must not take keys from the running system.
+    var enabled = false
+    /// True while a shortcut is being recorded: the keys go to the recorder, not to their actions.
+    var paused = false {
+        didSet { if paused != oldValue { refresh() } }
+    }
+
+    private init() {}
+
+    /// Gives a key to an action, or takes it away with a nil combination. False when macOS or
+    /// another hot key has the combination.
+    @discardableResult
+    func set(_ id: String, _ combo: KeyCombo?, title: String, action: @escaping () -> Void) -> Bool {
+        clear(id)
+        guard let combo else { return true }
+        guard combo.usable else { return false }
+        next += 1
+        entries[id] = Entry(combo: combo, title: title, action: action, ref: nil, number: next)
+        ids[next] = id
+        return register(id)
+    }
+
+    func clear(_ id: String) {
+        guard let entry = entries.removeValue(forKey: id) else { return }
+        if let ref = entry.ref { UnregisterEventHotKey(ref) }
+        ids[entry.number] = nil
+        blocked.remove(id)
+        refused.remove(id)
+    }
+
+    func clear(prefix: String) {
+        for id in entries.keys where id.hasPrefix(prefix) { clear(id) }
+    }
+
+    /// The name of the action that has this combination, other than the one asking.
+    func owner(of combo: KeyCombo, except id: String? = nil) -> String? {
+        entries.first { $0.key != id && $0.value.combo == combo }?.value.title
+    }
+
+    func combo(_ id: String) -> KeyCombo? { entries[id]?.combo }
+
+    /// True when the key is registered and will fire.
+    func active(_ id: String) -> Bool { entries[id]?.ref != nil }
+
+    /// Looks at the system's shortcuts again: a key that macOS has let go is taken, and one it
+    /// has taken back is let go.
+    func refresh() {
+        guard !entries.isEmpty else { return }
+        // One look at the system's list for all the keys.
+        let held = SystemShortcuts.held()
+        for id in entries.keys { register(id, held: held) }
+    }
+
+    @discardableResult
+    private func register(_ id: String, held known: Set<KeyCombo>? = nil) -> Bool {
+        guard var entry = entries[id] else { return false }
+        let taken = (known ?? SystemShortcuts.held()).contains(entry.combo)
+        let wanted = enabled && !paused && !taken
+        if !wanted {
+            if let ref = entry.ref { UnregisterEventHotKey(ref) }
+            entry.ref = nil
+            entries[id] = entry
+            let held = enabled && !paused && taken
+            if held != blocked.contains(id) { if held { blocked.insert(id) } else { blocked.remove(id) } }
+            return !held
+        }
+        if blocked.contains(id) { blocked.remove(id) }
+        guard entry.ref == nil else { return true }
+        installHandler()
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(entry.combo.code, entry.combo.mods, EventHotKeyID(signature: perchHotkeySignature, id: entry.number), GetApplicationEventTarget(), 0, &ref)
+        entry.ref = status == noErr ? ref : nil
+        entries[id] = entry
+        let failed = entry.ref == nil
+        if failed != refused.contains(id) { if failed { refused.insert(id) } else { refused.remove(id) } }
+        return !failed
+    }
+
+    private func installHandler() {
+        guard handler == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard id.signature == perchHotkeySignature else { return OSStatus(eventNotHandledErr) }
+            let number = id.id
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { HotkeyCenter.shared.fire(number) }
+            }
+            return noErr
+        }, 1, &spec, nil, &handler)
+    }
+
+    private func fire(_ number: UInt32) {
+        guard !paused, let id = ids[number], let entry = entries[id] else { return }
+        entry.action()
+    }
+}
+
+/// A button that shows a key combination and takes a new one when clicked.
+struct ShortcutRecorder: View {
+    let combo: KeyCombo?
+    var width: CGFloat = 104
+    let onChange: (KeyCombo?) -> Void
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: toggle) {
+                Text(recording ? "Type the keys" : combo?.display ?? "Record")
+                    .font(.system(size: 12, weight: combo == nil || recording ? .regular : .semibold, design: recording || combo == nil ? .default : .rounded))
+                    .foregroundStyle(recording ? Color.accentColor : combo == nil ? Color.secondary : Color.primary)
+                    .lineLimit(1)
+                    .frame(width: width, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(recording ? 0.04 : 0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(recording ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: 1))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(combo.map { "Shortcut " + $0.display } ?? "No shortcut")
+            .accessibilityHint("Press to record new keys")
+            .help(recording ? "Esc cancels. Delete removes the shortcut." : "Click, then type the new keys")
+            if combo != nil, !recording {
+                Button { onChange(nil) } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove the shortcut")
+                .help("Remove the shortcut")
+            }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private func toggle() {
+        recording ? stop() : start()
+    }
+
+    private func start() {
+        recording = true
+        // The keys that are hot keys now must reach this window while one is being recorded.
+        HotkeyCenter.shared.paused = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let bare = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+            if event.keyCode == 53, bare {
+                stop()
+            } else if event.keyCode == 51 || event.keyCode == 117, bare {
+                stop()
+                onChange(nil)
+            } else if let made = KeyCombo(event: event) {
+                stop()
+                onChange(made)
+            } else {
+                NSSound.beep()
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if recording { HotkeyCenter.shared.paused = false }
+        recording = false
+    }
+}
+
+// MARK: Key tap
+
+/// Marks the key presses Perch makes itself, so its own taps let them pass untouched.
+enum Synthetic {
+    static let mark: Int64 = 0x5045_5243
+
+    static func source() -> CGEventSource? {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.userData = mark
+        return source
+    }
+
+    static func isOurs(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.eventSourceUserData) == mark
+    }
+
+    /// Presses and lets go of one key.
+    static func press(_ code: CGKeyCode, flags: CGEventFlags = [], source: CGEventSource? = Synthetic.source()) {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+            event.flags = flags
+            event.post(tap: .cgSessionEventTap)
+        }
+    }
+}
+
+/// An event tap on a thread of its own. The handler says whether an event is kept from the app
+/// in front; it may also change the event before it goes on. Needs the Accessibility permission.
+final class KeyTap: @unchecked Sendable {
+    typealias Handler = (CGEventType, CGEvent) -> Bool
+
+    private let lock = NSLock()
+    private var port: CFMachPort?
+    private var loop: CFRunLoop?
+    private let name: String
+    private let mask: CGEventMask
+    private let handler: Handler
+    /// Called when macOS switched the tap off for a moment. Keys went by unseen, so what the
+    /// handler remembers about keys that are down is out of date.
+    var reset: (() -> Void)?
+
+    init(name: String, events: [CGEventType], handler: @escaping Handler) {
+        self.name = name
+        self.mask = events.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << $1.rawValue }
+        self.handler = handler
+    }
+
+    var running: Bool { lock.withLock { port != nil } }
+
+    @discardableResult
+    func start() -> Bool {
+        guard !running else { return true }
+        guard let made = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: mask, callback: keyTapEvent, userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return false }
+        // Off until its thread is ready, so no key press waits on a tap nobody serves yet.
+        CGEvent.tapEnable(tap: made, enable: false)
+        lock.withLock { port = made }
+        let thread = Thread { [self] in
+            let current = CFRunLoopGetCurrent()
+            let wanted: Bool = lock.withLock {
+                guard port === made else { return false }
+                loop = current
+                return true
+            }
+            let source: CFRunLoopSource? = CFMachPortCreateRunLoopSource(nil, made, 0)
+            guard wanted, let source else { return }
+            CFRunLoopAddSource(current, source, .commonModes)
+            CGEvent.tapEnable(tap: made, enable: true)
+            CFRunLoopRun()
+        }
+        thread.name = name
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        return true
+    }
+
+    func stop() {
+        let (made, current): (CFMachPort?, CFRunLoop?) = lock.withLock {
+            let pair = (port, loop)
+            port = nil
+            loop = nil
+            return pair
+        }
+        guard let made else { return }
+        CGEvent.tapEnable(tap: made, enable: false)
+        CFMachPortInvalidate(made)
+        if let current { CFRunLoopStop(current) }
+    }
+
+    fileprivate func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // macOS switched the tap off. While this object still has it, it goes back on.
+            if let made = lock.withLock({ port }) { CGEvent.tapEnable(tap: made, enable: true) }
+            reset?()
+            return false
+        }
+        return handler(type, event)
+    }
+}
+
+private func keyTapEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    guard let info else { return Unmanaged.passUnretained(event) }
+    let tap = Unmanaged<KeyTap>.fromOpaque(info).takeUnretainedValue()
+    return tap.receive(type, event) ? nil : Unmanaged.passUnretained(event)
+}
+
+// MARK: Permissions
+
+/// Says in one line why a permission is needed, and only then lets macOS ask for it.
+@MainActor
+enum PermissionAsk {
+    /// True when Perch already has Accessibility. Otherwise explains, asks, and returns false:
+    /// the grant arrives later, and the feature starts by itself once it is there.
+    @discardableResult
+    static func accessibility(_ why: String) -> Bool {
+        if AX.trusted { return true }
+        if explain("Accessibility", why) { AX.prompt() }
+        return false
+    }
+
+    @discardableResult
+    static func screenRecording(_ why: String) -> Bool {
+        if CGPreflightScreenCaptureAccess() { return true }
+        if explain("Screen Recording", why + " Perch sees the grant after it restarts.") { PreviewController.shared.requestScreenAccess() }
+        return false
+    }
+
+    /// System Audio Recording has no way to ask macOS whether it is granted, so this one only
+    /// explains. True when the user chose to go on; macOS then asks by itself, the first time
+    /// Perch listens.
+    static func systemAudio(_ why: String) -> Bool {
+        explain("System Audio Recording", why)
+    }
+
+    private static func explain(_ permission: String, _ why: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Perch needs " + permission + " for this"
+        alert.informativeText = why
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Not Now")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+}

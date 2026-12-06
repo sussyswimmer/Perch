@@ -1,8 +1,8 @@
 # Perch
 
-A custom Dock for macOS 14 and later, written in Swift (AppKit + SwiftUI).
+A custom Dock for macOS 14.4 and later, written in Swift (AppKit + SwiftUI).
 
-**[Download Perch.zip](https://github.com/sussyswimmer/Perch/releases/latest/download/Perch.zip)** (Apple silicon, macOS 14 or later) · [See what it looks like](https://sussyswimmer.github.io/Perch/)
+**[Download Perch.zip](https://github.com/sussyswimmer/Perch/releases/latest/download/Perch.zip)** (Apple silicon, macOS 14.4 or later) · [See what it looks like](https://sussyswimmer.github.io/Perch/)
 
 The download is not notarized by Apple, so macOS stops it the first time you open it. Close that message, then choose
 System Settings > Privacy & Security > Open Anyway, and open Perch again.
@@ -22,6 +22,10 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
   history, a timer and a search for apps and files
 - Music: six card styles, a floating player, lyrics, and a full-screen player in four styles
+- Screen glow: light round the edges of the screen that moves with the music, in the colors of the album art
+  ([Rimlight](https://github.com/sussyswimmer/bordervisualizer), built in)
+- Lyrics on the desktop: the words of the song that is playing, above the wallpaper and under your windows, lit word
+  by word in eleven styles
 - Folders open over the blurred wallpaper: the tile grows into a glass panel and its icons fly into a grid
 - Apps, links and spacers as tiles of their own, placed anywhere among the widgets; a row of pinned apps is optional
 - A dock on every display, each showing a Space of its own
@@ -32,14 +36,41 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 Needs the Xcode Command Line Tools only.
 
 ```sh
-./build.sh
-open build/Perch.app
+Scripts/install.sh
 ```
 
+That builds Perch when the source has changed, quits the running copy, puts the new one at
+`/Applications/Perch.app` and opens it. Run it again after any change: it updates that one copy and leaves
+no second one in `build/`. `./build.sh` alone only builds `build/Perch.app`, for the checks below.
+
 `Scripts/package.sh` builds a separate copy for download, `dist/Perch.app` and `dist/Perch.zip`, and leaves
-`build/Perch.app` alone. The page at `docs/index.html` is served by GitHub Pages.
+the installed copy alone. The page at `docs/index.html` is served by GitHub Pages.
 
 Perch has no Dock icon of its own. Use the menu bar icon, or right-click the dock, for Settings and Quit.
+
+### The wheel
+
+Drag a file, tap Shift, Command or Control, and a wheel opens at the pointer: drop the file on a part of it to
+convert it, run a tool on it (compress, remove metadata, merge PDFs) or do a file action (AirDrop, Copy Path,
+Terminal). A second wheel, on Control-Option-G, runs your own shortcuts. The switch is in Settings, Wheel (and in
+Features and the menu bar menu), and it is off until you turn it on. Everything happens on this Mac, and the
+file you drag is never changed.
+
+The wheel is a program of its own, written in Rust: the [grape](https://github.com/sussyswimmer/grape)
+repository. Perch carries it whole as `Perch.app/Contents/Helpers/Perch Wheel.app` and runs it as a child
+process with no menu bar icon, which quits when Perch does. `Scripts/wheel.sh` builds it into
+`vendor/Perch Wheel.app` (not in git) from that repository on its `perch-embed` branch, by default at `../grape`.
+It works on a copy of the source, where it writes Perch for the app's name in everything a person reads and
+puts Perch's look over the windows: `Wheel/skin/tokens.css` takes the place of the colors (black glass and white
+type for the wheel, the notices, the options panel and the shelf, with the accent of the dock's palette), and
+`Wheel/skin/settings.css` lays the settings window out as System Settings, in light and dark. The script needs
+Rust and pnpm, and the wheel's own FFmpeg, ffprobe, bsdtar and PDFium, which `--sidecars-from <app>` takes from
+an app built from a release of that repository the first time. `build.sh` copies `vendor/Perch Wheel.app` into
+the app and signs it; without it Perch still builds, and the Wheel pane says the helper is missing. FFmpeg is a
+GPL program and stays a separate executable, with its license texts in the helper's
+`Contents/Resources/licenses`. `Perch --wheel-check` starts the helper, stops it, and prints what happened; run
+it when no other Perch is open. While the same wheel is open as an app of its own (Grape.app), the one in Perch
+waits, so two wheels never open on one drag.
 
 ## Editing the dock
 
@@ -61,14 +92,14 @@ without a line. Separate the Pinned Apps into Tiles, in the same menu, turns an 
 
 ## Displays
 
-With General > A dock on every display, each display other than the main one gets a dock that shows a Space of
+With Dock > A dock on every display, each display other than the main one gets a dock that shows a Space of
 its own, so its tiles, apps and colors can differ. A display seen for the first time takes a Space no display
 shows, or a copy of the current one. Right-click that dock to add widgets, or to show another Space there. A Space
 is on one display at a time: showing it somewhere else trades the two.
 
 ## The notch panel
 
-The panel is on by default (Settings > Notch & Music, or the menu bar icon, turns it off). At rest it is black and
+The panel is on by default (Settings > Notch, or the menu bar icon, turns it off). At rest it is black and
 the size of the notch, so it reads as part of the display. Rest the pointer on it, or click it, and it opens.
 Move the pointer away or press Escape and it closes. Dragging files onto it opens the shelf.
 
@@ -129,6 +160,34 @@ listens through ScreenCaptureKit (Screen Recording permission), only while it is
 Otherwise the bars beside the notch and the particles move on a steady beat while something plays. The record's label, the bars and the drifting artwork are Core Animation layers, so they cost
 no processor time in Perch.
 
+## Lyrics on the desktop
+
+Undertone was an app of its own ([lyricsync](https://github.com/sussyswimmer/lyricsync)). It is part of Perch now,
+with one switch and no icon of its own in the menu bar. With the switch on (Settings, Desktop Lyrics, or the menu
+of the menu bar icon), the words of the song playing in Spotify or Music are drawn on the desktop: above the
+wallpaper, under the icons and under every window, each word lit as it is sung.
+
+- Style: Picked for Each Song chooses a layout, a typeface and a way of moving from the song, and the colors from
+  its cover. Or pick one of eleven styles for every song: Slant, Pop, Reel, Cascade, Tape, Spotlight, Wave, Reveal,
+  Collage, Lens, Poster.
+- Pictures: a word that names something (fire, city, snow) becomes a small picture. Text effects, the karaoke dot,
+  size, movement, glow and opacity each have a setting.
+- Sync: one offset for all songs, and Earlier and Later for the song that is playing. A song you set keeps its
+  own sync; other songs start from what the songs you set last have in common.
+- Keys: Show or Hide Desktop Lyrics, Lyrics Earlier and Lyrics Later are Perch features, so Settings, Shortcuts
+  can give each a key, and the launcher lists them.
+- Lyrics come from LRCLIB and are kept in `~/Library/Application Support/Perch/Lyrics`, so a song is asked for once.
+- Whoever used Undertone keeps the look and the sync chosen there: Perch reads Undertone's settings the first time.
+
+The drawing is a web page. `Undertone/` holds its TypeScript source; `cd Undertone && pnpm install && pnpm build`
+writes `Resources/Lyrics`, which is kept in the repository, so `build.sh` needs no Node. `DesktopLyrics.swift`
+shows the page in a clear window at the level of the desktop and plays the part Undertone's Rust core played: it
+tells the page the song, where the player is, the lyrics and the settings (`Undertone/src/bridge/perch.ts`).
+
+To check it without a player: `--lyrics-test /some/folder` draws a made-up song on the desktop for a few seconds
+and writes `lyrics.png`. `--style slant`, `--from 40` (seconds into the song), `--seconds 9` and
+`--song "title|artist|album|seconds"` (a real song, asked from LRCLIB) change what it shows.
+
 ## Folders
 
 Click an app group, the Active Apps tile, Downloads or a folder tile, in the dock or in the notch panel. The tile
@@ -140,17 +199,42 @@ for its menu. With Reduce Motion on, the panel fades in instead of growing.
 
 ## Settings
 
-The settings window has seven panes. Command-1 to Command-7 switch between them.
+The settings window is laid out as System Settings is: panes in a sidebar, each setting a row in a group. The
+search field above the sidebar finds a setting by its name, and Command-F puts the cursor there. Command-1 to
+Command-9 open the first nine panes. The window can be made taller.
 
 | Pane | What it holds |
 | --- | --- |
-| General | The switch for Perch's dock, hide the system Dock, auto-hide Perch, open apps, window previews, open at login |
-| Appearance | Palettes, bar tint, a picture behind the bar, blur, tile color and accent, corners, border, shadow, tile and icon size, magnification |
-| Layout | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile |
-| Widgets & Spaces | The tiles of this Space and their sizes, Spaces and their keys, clock format, music, weather by location or city, units |
+| General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
+| Features | One switch for every part of Perch that can be turned off |
+| Dock | Size, magnification, auto-hide, open apps, a dock on every display |
+| Appearance | Palettes, colors from the wallpaper, bar tint, a picture behind the bar, blur, tile color and accent, corners, border, shadow, app icons |
+| Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
+| Widgets | The tiles of this Space and their sizes, clock format, weather by location or city, units |
+| Spaces | Spaces and the keys that switch them |
+| Notch | The panel, the pill, its look, live activities, the Claude Code hooks |
+| Notices | The banners that drop from the notch, their keys, messages |
+| Clipboard | Clipboard history, screenshots, the apps left out, text from the screen |
+| Music | The music tile, card and player styles, song colors, the Spotify queue |
+| Desktop Lyrics | Lyrics on the desktop: style, pictures, size, colors, displays, sync |
+| Screen Glow | The light round the screen: its switch and key, look, presets, colors, motion, displays, power |
+| Focus | Apps and sites kept away during a focus session |
+| Windows | The window switcher on Command-Tab, window tiling and its keys |
+| Launcher | Search, commands, snippets and AI answers, in place of Spotlight |
+| Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5 |
+| Finder | Cut and paste for files, New File in the right-click menu |
+| Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
+| Shortcuts | Your own keys for apps, files, commands, scripts and Perch's features |
+| Carrier | Pictures from a phone to this Mac |
 | Wallpaper | Light and abstract gradients, rings from any picture, set as wallpaper, put the earlier one back |
-| Notch & Music | The panel, its look and live activities, notices, clipboard history and its exclude list, music styles |
-| Permissions | Screen Recording, Accessibility, control of Spotify and Music, Calendar |
+| Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Calendar |
+
+Every part of Perch can be switched off. The Features pane lists all the switches in one place: the dock and its
+extras, the notch panel and each of its tabs, the search field, the live activities, each notice, the clipboard
+history, the listening log, the window switcher, tiling, the launcher and its AI answers, snippets, the screenshot
+tool, the Finder additions, Carrier, the menu bar icon and the screen time count. The other panes show the same
+switches beside the rest of each part's settings. A new user sees the Features pane first. With the menu bar icon
+off, open Perch again (from Applications or Spotlight) to bring up Settings.
 
 The keys that switch Spaces are Control-Command-Left and Right by default. They are registered only while there is
 more than one Space. Command-Left and Right can be chosen too, but they then stop moving the cursor in text in every app.
@@ -158,12 +242,36 @@ more than one Space. Command-Left and Right can be chosen too, but they then sto
 Spacers can also be added from the dock: right-click an app and choose Add Spacer After. Right-click a
 spacer to resize or remove it.
 
+## License
+
+Perch runs only on a Mac that holds a license. On a Mac without one, Perch opens a single window that asks
+for a key (`PERCH-XXXXX-XXXXX-XXXXX-XXXXX`) and starts nothing else: no dock, no menu bar item, and the system
+Dock stays as it was. Closing that window quits Perch.
+
+- Activating sends the key, the model of the Mac and a hash of its hardware ID to `maxwellolander.site/api/license`.
+  The answer is a receipt signed with Ed25519, good for 30 days and bound to this Mac. Perch checks the
+  signature with the public key in `License.swift` and keeps the receipt in
+  `~/Library/Application Support/Perch/license.json`.
+- Perch asks the server again about once a day and renews the receipt. With no network it keeps running
+  until the receipt ends. A key that was turned off, has ended or was removed locks Perch at the next check.
+- Settings > General shows who the license is for and has "Deactivate on This Mac", which frees the seat.
+- From a terminal: `--license-status`, `--license-activate <key>`, `--license-check`, `--license-deactivate`, and
+  `--license-shot <dir>` to write pictures of the license window. The other checks (`--snapshot` and the
+  rest) need a licensed Mac too.
+
 ## Signing
 
-`build.sh` signs ad-hoc unless you name a signing identity. With an ad-hoc signature macOS treats every
-rebuild as a new app and forgets its permissions. To keep them, put the name of an identity from your
-keychain (`security find-identity -v -p codesigning`) on one line in `.signing-identity`, or pass it
-in `PERCH_SIGN_IDENTITY`.
+macOS keeps Screen Recording, Accessibility and the other permissions with the signature of the app
+they were given to. An ad-hoc signature is new on every build, so every rebuild loses them, while
+System Settings still shows Perch switched on. Run `Scripts/signing.sh` once: it makes a signing
+identity of its own in `~/.perch-signing`, `build.sh` signs with it from then on, and the permissions
+stay from build to build. Without it `build.sh` signs ad-hoc.
+
+To sign with an identity from your own keychain instead (`security find-identity -v -p codesigning`),
+put its name on one line in `.signing-identity`, or pass it in `PERCH_SIGN_IDENTITY`.
+
+When a build is signed differently from the copy it replaces, `Scripts/install.sh` clears the old
+permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the switch tells the truth.
 
 ## Permissions
 
@@ -178,12 +286,14 @@ in `PERCH_SIGN_IDENTITY`.
 | Accessibility (also) | The brightness and keyboard-light meters | No meters |
 | Full Disk Access | Message notices (only with that setting on) | No message notices |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
+| System Audio Recording | The screen glow follows the sound the Mac plays | A soft glow that does not move with the music |
 
 Perch keeps everything on the Mac, with these exceptions:
 
 - The Weather tile sends the place to Open-Meteo: the city (then its coordinates), or with the location setting on,
   where the Mac is, rounded to about a kilometer. Apple's geocoder names the town for that rounded place.
-- Now Playing loads a Spotify track's artwork from Spotify.
+- Now Playing loads a Spotify track's artwork from Spotify. So does the screen glow, for its colors.
+- The screen glow listens to the sound the Mac plays, never the microphone, and keeps none of it.
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 
@@ -191,7 +301,7 @@ Temperature and fan speed are read from the SMC, graphics load from the IORegist
 of them shows its thermal state, or "--", instead.
 
 Perch sees a new Screen Recording grant only after it restarts; the Permissions pane and the preview
-prompt both have a Restart Perch button. After an ad-hoc rebuild, grant the permissions again.
+prompt both have a Restart Perch button. After an ad-hoc rebuild, grant the permissions again (see Signing).
 
 ## System Dock
 
@@ -232,8 +342,13 @@ the Dock as it found it on quit.
 - `Sources/Perch/Spaces.swift`, `Library.swift`, `WallpaperStudio.swift`: Space switcher and keys, widget library, wallpapers
 - `Sources/Perch/Notch.swift`, `NotchView.swift`, `NotchStore.swift`: the notch panel (windows and pointer, views, settings and tiles)
 - `Sources/Perch/Notices.swift`, `NotchTools.swift`, `Clipboard.swift`: notices; countdown, shelf actions and search; clipboard history
+- `Sources/Perch/Glow.swift`, `GlowPane.swift`: the screen glow's switch, key and settings pane. The other `Glow*.swift`
+  files, `Sources/CRimlight`, `Resources/Glow` and `vendor/Rimlight` are Rimlight's own code and engine
+  (`vendor/Rimlight/README.md`). `Perch --glow-test /some/folder` lights the screens for a few seconds and saves a picture.
 - `Sources/Perch/MusicStyles.swift`, `PlayerWindow.swift`, `LayerMotion.swift`: music cards and lyrics, the full-screen and
   floating players, and the Core Animation views for motion that never stops
+- `Sources/Perch/DesktopLyrics.swift`, `LyricsPane.swift`, `Undertone/`, `Resources/Lyrics`: the lyrics on the desktop, their
+  settings pane, the source of the page that draws them, and that page built
 - `Sources/Perch/FolderExpand.swift`, `MoreTiles.swift`, `NotchSettings.swift`: the folder animation, the picture and words tiles, the settings pane
 - `Sources/Perch/AppTiles.swift`, `Displays.swift`, `CalendarTab.swift`: app, link and spacer tiles; docks on other displays; the Calendar tab
 - `Sources/Perch/Glass.swift`, `Hardware.swift`, `Messages.swift`: Liquid Glass; headphone battery, brightness, the special keys and
@@ -247,6 +362,7 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/NativeDock.swift`: hiding and restoring the system Dock
 - `Sources/Perch/Previews.swift`: window previews (ScreenCaptureKit) and window actions (Accessibility)
 - `Sources/Perch/SettingsView.swift`, `SettingsPanes.swift`, `Prefs.swift`: settings
+- `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
 - `Scripts/make-icon.sh`: regenerates the app icon
 
 ## Checking the interface without launching it
@@ -288,7 +404,7 @@ desktop picture, or from `--picture file`). `--sound-test` prints the loudness o
 - Now tab of the panel, and marks beside the notch: Claude Code sessions (working, done, needs permission; a click
   brings the terminal forward), a green dot for the camera and an orange one for the microphone with the app using
   it and a mute switch, a screen recording Perch started (red dot, time, stop), a focus session, a sleep timer.
-- Claude Code: Settings > Notch & Music > Claude Code adds or removes three hooks in `~/.claude/settings.json`.
+- Claude Code: Settings > Notch > Claude Code adds or removes three hooks in `~/.claude/settings.json`.
   Other hooks stay; the file is written again in sorted form and a copy of it as it was is kept as
   `settings.json.before-perch`. The hooks write one small file per session in `Application Support/Perch/Claude`.
 - Focus session: 25, 50, 90 minutes or your own; a blocked app that comes to the front is hidden, and so is Safari

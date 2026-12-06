@@ -452,33 +452,76 @@ struct MusicControls: View {
     @Binding var lyrics: Bool
     /// False leaves out volume, lyrics and full screen, for narrow cards.
     var full = true
+    /// Two rows for a tall card: playback on top, the rest under it. Each row shares the width
+    /// it gets, so the buttons can never be wider than the card.
+    var stacked = false
     @ObservedObject private var media = MediaController.shared
 
     var body: some View {
-        HStack(spacing: size * 0.95) {
-            if full {
-                button("speaker.wave.2.fill", "Volume", small: true) { DockUI.shared.toggle("music.volume") }
-                    .tilePopover("music.volume") { VolumePopover() }
-                button("hifispeaker.fill", "Sound output", small: true) { AudioOutputs.showMenu() }
-                button(SleepTimer.shared.active ? "moon.fill" : "moon", "Sleep timer", small: true, on: SleepTimer.shared.active) { SleepTimer.shared.showMenu() }
-                if now.player == "com.spotify.client", SpotifyQueue.shared.connected {
-                    button("list.bullet", "Up Next", small: true) { DockUI.shared.toggle("music.queue") }
-                        .tilePopover("music.queue") { QueueList().frame(width: 280).padding(12) }
+        Group {
+            if stacked {
+                VStack(spacing: size * 0.3) {
+                    HStack(spacing: 0) {
+                        shuffle
+                        transport
+                        if now.liked != nil { like } else { lyricsButton }
+                    }
+                    HStack(spacing: 0) {
+                        outputs
+                        if now.liked != nil { lyricsButton }
+                        fullScreen
+                    }
                 }
-            }
-            button("shuffle", now.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On", small: true, on: now.shuffle) { media.toggleShuffle() }
-            button("backward.fill", "Previous Track") { media.send(.previous) }
-            button(now.playing ? "pause.fill" : "play.fill", now.playing ? "Pause" : "Play", large: true) { media.send(.playPause) }
-            button("forward.fill", "Next Track") { media.send(.next) }
-            if let liked = now.liked {
-                button(liked ? "heart.fill" : "heart", liked ? "Remove from Favorites" : "Add to Favorites", small: true, on: liked) { media.toggleLike() }
-            }
-            button("arrow.up.left.and.arrow.down.right", "Full-Screen Player", small: true) { PlayerWindow.shared.open() }
-            if full {
-                button("quote.bubble", lyrics ? "Hide Lyrics" : "Show Lyrics", small: true, on: lyrics) { lyrics.toggle() }
+            } else {
+                HStack(spacing: size * 0.95) {
+                    if full { outputs }
+                    shuffle
+                    transport
+                    like
+                    fullScreen
+                    if full { lyricsButton }
+                }
             }
         }
         .foregroundStyle(ink)
+    }
+
+    @ViewBuilder
+    private var outputs: some View {
+        button("speaker.wave.2.fill", "Volume", small: true) { DockUI.shared.toggle("music.volume") }
+            .tilePopover("music.volume") { VolumePopover() }
+        button("hifispeaker.fill", "Sound output", small: true) { AudioOutputs.showMenu() }
+        button(SleepTimer.shared.active ? "moon.fill" : "moon", "Sleep timer", small: true, on: SleepTimer.shared.active) { SleepTimer.shared.showMenu() }
+        if now.player == "com.spotify.client", SpotifyQueue.shared.connected {
+            button("list.bullet", "Up Next", small: true) { DockUI.shared.toggle("music.queue") }
+                .tilePopover("music.queue") { QueueList().frame(width: 280).padding(12) }
+        }
+    }
+
+    private var shuffle: some View {
+        button("shuffle", now.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On", small: true, on: now.shuffle) { media.toggleShuffle() }
+    }
+
+    @ViewBuilder
+    private var transport: some View {
+        button("backward.fill", "Previous Track") { media.send(.previous) }
+        button(now.playing ? "pause.fill" : "play.fill", now.playing ? "Pause" : "Play", large: true) { media.send(.playPause) }
+        button("forward.fill", "Next Track") { media.send(.next) }
+    }
+
+    @ViewBuilder
+    private var like: some View {
+        if let liked = now.liked {
+            button(liked ? "heart.fill" : "heart", liked ? "Remove from Favorites" : "Add to Favorites", small: true, on: liked) { media.toggleLike() }
+        }
+    }
+
+    private var fullScreen: some View {
+        button("arrow.up.left.and.arrow.down.right", "Full-Screen Player", small: true) { PlayerWindow.shared.open() }
+    }
+
+    private var lyricsButton: some View {
+        button("quote.bubble", lyrics ? "Hide Lyrics" : "Show Lyrics", small: true, on: lyrics) { lyrics.toggle() }
     }
 
     private func button(_ symbol: String, _ label: String, small: Bool = false, large: Bool = false, on: Bool = false, action: @escaping () -> Void) -> some View {
@@ -493,6 +536,7 @@ struct MusicControls: View {
         .buttonStyle(PressableStyle())
         .help(label)
         .accessibilityLabel(label)
+        .frame(maxWidth: stacked ? .infinity : nil)
     }
 }
 
@@ -674,23 +718,28 @@ struct MusicCard: View {
 
     private func tall(_ w: CGFloat, _ h: CGFloat) -> some View {
         let s = w / 230
+        // The words, the progress bar, the two rows of buttons, the gaps and the padding take
+        // this much of the height. The picture gets what is left, so nothing is pushed out.
+        let room = max(h - (lyrics ? 184 : 166) * s, 40)
         return VStack(spacing: 5 * s) {
             if style == .fullArt {
                 chip(s: s)
                 Spacer(minLength: 0)
             } else if style == .vinyl {
                 // The record shows its lower half, as if it were coming out of the top of the card.
-                RecordView(playing: now.playing).frame(width: w * 0.92, height: w * 0.92).offset(y: -w * 0.34).frame(height: w * 0.52, alignment: .top)
+                RecordView(playing: now.playing).frame(width: w * 0.92, height: w * 0.92).offset(y: -w * 0.34)
+                    .frame(height: min(w * 0.52, room), alignment: .top)
                 Spacer(minLength: 0)
             } else if style == .sleeve {
+                let side = min(w * 0.62, room / 1.45)
                 ZStack(alignment: .bottom) {
-                    RecordView(playing: now.playing, tint: vivid).frame(width: w * 0.62, height: w * 0.62).offset(y: -w * 0.24)
-                    ArtView(side: w * 0.62, radius: w * 0.04).shadow(color: .black.opacity(0.45), radius: 6, y: -2)
+                    RecordView(playing: now.playing, tint: vivid).frame(width: side, height: side).offset(y: -side * 0.39)
+                    ArtView(side: side, radius: side * 0.065).shadow(color: .black.opacity(0.45), radius: 6, y: -2)
                 }
-                .frame(height: w * 0.9, alignment: .bottom)
+                .frame(height: side * 1.45, alignment: .bottom)
                 Spacer(minLength: 0)
             } else {
-                visual(w - 44 * s)
+                visual(min(w - 44 * s, room))
                 Spacer(minLength: 0)
             }
             if lyrics {
@@ -700,9 +749,12 @@ struct MusicCard: View {
                 Text(now.artist).font(.system(size: 12 * s, weight: .medium)).opacity(0.7).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
             TrackProgress(now: now, ink: ink, fontSize: 9.5 * s)
-            MusicControls(now: now, ink: ink, size: 12.5 * s, lyrics: $lyrics)
+            MusicControls(now: now, ink: ink, size: 12.5 * s, lyrics: $lyrics, stacked: true)
         }
         .foregroundStyle(ink)
+        // A fixed width: a part that is wider than the card can no longer push the words,
+        // the bar and the buttons out past its edges.
+        .frame(width: max(w - 28 * s, 1))
         .padding(14 * s)
     }
 }
@@ -775,7 +827,7 @@ struct MusicCardTile: View {
                         DotGlyph(rows: DotGlyph.record, color: t.dim).frame(width: 34, height: 34)
                         Text("Not playing").font(.system(size: 12, weight: .semibold)).foregroundStyle(t.fg)
                         if spec.size != .compact {
-                            Text("Start something in Spotify or Music").font(.system(size: 10.5)).foregroundStyle(t.dim)
+                            Text("Nothing playing").font(.system(size: 10.5)).foregroundStyle(t.dim)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

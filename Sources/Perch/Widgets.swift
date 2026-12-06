@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreImage
 import SwiftUI
 
@@ -69,6 +70,11 @@ final class MediaController: ObservableObject {
     /// track, so no view has to blur a picture while it draws.
     @Published private(set) var glow: NSImage?
     let playhead = Playhead()
+    /// Where the player said it was at the last reading, and when. The playhead above moves only
+    /// when the player is not where the clock says; the lyrics on the desktop need every reading.
+    private(set) var sample: (position: Double, at: Date)?
+    /// Fires after every reading of the player.
+    let sampled = PassthroughSubject<Void, Never>()
     /// Views outside the dock that need the player state: the notch panel, the full-screen player.
     private var holders = Set<String>()
 
@@ -134,14 +140,17 @@ final class MediaController: ObservableObject {
                 if best == nil { best = state }
             }
             let result = best
+            let read = Date()
             Task { @MainActor in
                 self.busy = false
-                self.apply(result?.now, position: result?.position ?? 0)
+                self.apply(result?.now, position: result?.position ?? 0, read: read)
             }
         }
     }
 
-    private func apply(_ new: Now?, position: Double) {
+    private func apply(_ new: Now?, position: Double, read: Date = Date()) {
+        sample = new == nil ? nil : (position, read)
+        defer { sampled.send() }
         let changedTrack = new?.trackKey != now?.trackKey
         let changedState = new?.playing != now?.playing
         if now != new { now = new }

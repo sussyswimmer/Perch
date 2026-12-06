@@ -1,0 +1,65 @@
+/*
+ * Perch's look for the wheel's windows. Scripts/wheel.sh puts this file in the place of the
+ * wheel's own tokens.css, so the names of the variables are the ones its stylesheets ask for.
+ *
+ * The wheel, the notices, the options panel and the shelf float over the screen, so they are
+ * Perch's black glass with white type in light and dark mode alike, as the notch is. The
+ * settings window follows the Mac's light or dark mode (Wheel/skin/settings.css).
+ */
+:root {
+  /* The accent is the orange of Perch's notch, unless Perch hands over the accent of the
+     palette in use when it starts the helper (--host-accent, set on the root element). */
+  --perch-accent: var(--host-accent, #ff9f2e);
+  --perch-on-accent: var(--host-on-accent, #1c1203);
+  --perch-green: #34d15a;
+  --perch-red: #ff453a;
+  --perch-white: #ffffff;
+  --perch-white-strong: rgba(255, 255, 255, 0.92);
+  --perch-white-soft: rgba(255, 255, 255, 0.62);
+  --perch-white-line: rgba(255, 255, 255, 0.16);
+  --perch-white-plate: rgba(255, 255, 255, 0.1);
+  --perch-black-glass: rgba(8, 8, 10, 0.82);
+  --perch-black-pill: rgba(0, 0, 0, 0.9);
+
+  /* The upstream palette's names, for the few places that ask for a shade by name. */
+  --grape-950: #000000;
+  --grape-900: #1c1c1e;
+  --grape-700: var(--perch-white-soft);
+  --grape-600: var(--perch-accent);
+  --grape-500: var(--perch-accent);
+  --grape-300: var(--perch-accent);
+  --grape-100: var(--perch-white-strong);
+  --grape-50: #ffffff;
+  --leaf-600: var(--perch-green);
+  --leaf-500: var(--perch-green);
+  --wine-600: var(--perch-red);
+  --wine-400: var(--perch-red);
+
+  --color-accent: var(--perch-accent);
+  --color-bg: #1e1e1e;
+  --color-surface: #2a2a2c;
+  --color-text: var(--perch-white-strong);
+  --color-text-muted: var(--perch-white-soft);
+  --color-border: var(--perch-white-line);
+  --color-done: var(--perch-green);
+  --color-error: var(--perch-red);
+  --color-on-accent: var(--perch-on-accent);
+
+  --glass-fill: rgba(0, 0, 0, 0.5);
+  --glass-stroke: var(--perch-white-line);
+  --glass-blur: 30px;
+  --segment-fill: var(--perch-white-plate);
+  --segment-stroke: rgba(255, 255, 255, 0.08);
+  --segment-highlight: var(--perch-accent);
+
+  --glass-fill-solid: var(--perch-black-glass);
+  --glass-fill-pill: var(--perch-black-pill);
+  --shadow-strong: rgba(0, 0, 0, 0.45);
+  --shadow-soft: rgba(0, 0, 0, 0.35);
+  --track-fill: var(--perch-white-line);
+
+  /* San Francisco, the face of Perch and of the Mac. Nothing is downloaded. */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+
+  color-scheme: dark;
+}

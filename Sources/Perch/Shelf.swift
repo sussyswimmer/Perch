@@ -70,7 +70,7 @@ struct ShelfList: View {
                 }
             }
             if shelf.paths.isEmpty {
-                Text("Drop files on the tray to park them here. Drag them out when needed.")
+                Text("Drop files here")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

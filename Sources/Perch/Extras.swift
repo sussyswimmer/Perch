@@ -467,9 +467,6 @@ struct SoundsTile: View {
                     Slider(value: $ambience.volume, in: 0...1) { Text("Volume") }.labelsHidden()
                     Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
                 }
-                Text("Made by Perch as it plays. Nothing is downloaded.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
             }
             .padding(14)
             .frame(width: 280)

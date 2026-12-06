@@ -22,6 +22,7 @@ struct NotchRoot: View {
         let display = surface.display(notice: notice)
         let activity = NotchActivity.current
         let rest = NotchLayout.size(display, g, activity, notice)
+        let shift = NotchLayout.shift(display, g, activity)
         // The pill swells a little the moment the pointer arrives, before it opens.
         let nudged = display == .compact && surface.hovering && !reduceMotion
         let size = nudged ? CGSize(width: rest.width + 20, height: rest.height + (g.hasNotch ? 6 : 4)) : rest
@@ -44,10 +45,10 @@ struct NotchRoot: View {
                         .transition(Self.arrive)
                 }
             case .expanded:
-                NotchPanelContent(surface: surface)
+                NotchPanelContent(surface: surface, geometry: g)
                     .padding(.top, g.top)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 14)
+                    .padding(.horizontal, NotchLayout.inset)
+                    .padding(.bottom, NotchLayout.inset)
                     .transition(Self.arrive)
             }
         }
@@ -64,6 +65,8 @@ struct NotchRoot: View {
         .contentShape(shape)
         .shadow(color: .black.opacity(display == .compact ? 0 : 0.35), radius: display == .compact ? 0 : 14, y: display == .compact ? 0 : 6)
         .environment(\.tile, TileStyle(h: NotchStore.tileHeight, look: look))
+        // At rest the two sides of the housing can differ in width, so the shape sits off the middle.
+        .offset(x: shift)
         .padding(.top, g.gap)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
@@ -76,6 +79,7 @@ struct NotchRoot: View {
         }
         .animation(motion, value: display)
         .animation(motion, value: size)
+        .animation(motion, value: shift)
     }
 
     /// The content comes in a moment after the shape has started to grow, and leaves at once.
@@ -190,6 +194,7 @@ struct CompactNotch: View {
     var body: some View {
         let g = surface.geometry
         let side = max(g.pill.height - 10, 12)
+        let wings = NotchLayout.wings(g, activity)
         HStack(spacing: 0) {
             HStack(spacing: 6) {
                 LiveChipsLeft(side: side)
@@ -198,7 +203,10 @@ struct CompactNotch: View {
                     RingGauge(value: timerValue.progress, color: orange, width: 2.5, animated: false).frame(width: side, height: side)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: g.hasNotch ? .center : .leading)
+            // Under a housing each side stands against it and is only as wide as what it shows.
+            .padding(.trailing, g.hasNotch ? NotchLayout.wingGap : 0)
+            .frame(width: g.hasNotch ? wings.left : nil, alignment: .trailing)
+            .frame(maxWidth: g.hasNotch ? nil : .infinity, alignment: .leading)
             if g.hasNotch { Color.clear.frame(width: g.pill.width) }
             HStack(spacing: 6) {
                 LiveChipsRight(side: side)
@@ -220,7 +228,9 @@ struct CompactNotch: View {
                     WaveBars(playing: media.now?.playing == true, color: media.vivid ?? .white).frame(width: 18, height: side * 0.8)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: g.hasNotch ? .center : .trailing)
+            .padding(.leading, g.hasNotch ? NotchLayout.wingGap : 0)
+            .frame(width: g.hasNotch ? wings.right : nil, alignment: .leading)
+            .frame(maxWidth: g.hasNotch ? nil : .infinity, alignment: .trailing)
         }
         .padding(.horizontal, g.hasNotch ? 0 : 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -258,17 +268,23 @@ extension CompactNotch {
 /// The toolbar and the tab under it. Used by the panel and by the detached window.
 struct NotchPanelContent: View {
     var surface: NotchSurface?
+    /// The measurements of the display the panel hangs from. Nil in the detached window.
+    var geometry: NotchGeometry?
     @ObservedObject private var store = NotchStore.shared
     @ObservedObject private var search = NotchSearch.shared
+    @ObservedObject private var prefs = NotchPrefs.shared
 
     var body: some View {
-        VStack(spacing: 0) {
-            NotchToolbar(surface: surface).frame(height: NotchLayout.toolbar)
+        // Under a camera housing the toolbar sits in the band beside it.
+        let housing = geometry?.hasNotch == true ? geometry?.pill.width : nil
+        VStack(spacing: NotchLayout.barGap) {
+            NotchToolbar(surface: surface, housing: housing).frame(height: geometry?.bar ?? NotchLayout.toolbar)
             Group {
                 if !search.query.trimmingCharacters(in: .whitespaces).isEmpty {
                     SearchResults()
                 } else {
-                    switch store.tab {
+                    // A tab that was switched off in Settings gives way to the first one left.
+                    switch prefs.shown(store.tab) {
                     case .home: HomeTab()
                     case .live: LiveTab()
                     case .calendar: CalendarTab()
@@ -285,54 +301,89 @@ struct NotchPanelContent: View {
 
 struct NotchToolbar: View {
     var surface: NotchSurface?
+    /// Width of the camera housing when the row sits in the band beside it. Nil for a row of its own.
+    var housing: CGFloat?
     @ObservedObject private var store = NotchStore.shared
     @ObservedObject private var search = NotchSearch.shared
+    @ObservedObject private var prefs = NotchPrefs.shared
     @Environment(\.tile) private var t
 
+    /// The band beside the housing is as low as the menu bar, so the buttons are smaller there.
+    private var side: CGFloat { housing == nil ? 28 : 24 }
+
     var body: some View {
-        ZStack {
-            HStack(spacing: 6) {
-                ForEach(NotchTab.allCases) { tab in
-                    round(tab.symbol, tab.title, active: store.tab == tab && search.query.isEmpty) {
-                        search.query = ""
-                        store.tab = tab
-                    }
+        if let housing {
+            // The tabs to the left of the housing, the search field and the window buttons to its right.
+            HStack(spacing: 0) {
+                HStack(spacing: 5) { tabs }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(width: housing + 2 * NotchLayout.wingGap)
+                HStack(spacing: 5) {
+                    if prefs.search { field(width: nil) }
+                    tools
                 }
-                Spacer(minLength: 0)
-                if store.tab == .home, search.query.isEmpty {
-                    round("slider.horizontal.3", store.editing ? "Done rearranging" : "Rearrange, resize, swap or remove widgets", active: store.editing) {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { store.editing.toggle() }
-                    }
-                }
-                if surface != nil {
-                    round("macwindow.on.rectangle", "Open as a window", active: false) { NotchController.shared.detach() }
-                } else {
-                    round("xmark", "Close this window", active: false) { NotchController.shared.closeDetached() }
-                }
-                round("gearshape.fill", "Settings", active: false) {
-                    NotchController.shared.collapseAll()
-                    AppDelegate.shared?.showSettings(pane: .notch)
-                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
-                TextField("Search", text: $search.query, prompt: Text("Search apps and files").foregroundColor(t.fg.opacity(0.45)))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(t.fg)
-                    .onSubmit { search.submit() }
-                if !search.query.isEmpty {
-                    Button { search.query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(t.dim)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear the search")
+        } else {
+            ZStack {
+                HStack(spacing: 6) {
+                    tabs
+                    Spacer(minLength: 0)
+                    tools
                 }
+                if prefs.search { field(width: 230) }
             }
-            .padding(.horizontal, 10)
-            .frame(width: 230, height: 28)
-            .background(t.fg.opacity(0.12), in: Capsule())
         }
+    }
+
+    @ViewBuilder private var tabs: some View {
+        ForEach(prefs.tabs) { tab in
+            round(tab.symbol, tab.title, active: prefs.shown(store.tab) == tab && search.query.isEmpty) {
+                search.query = ""
+                store.tab = tab
+            }
+        }
+        // This one belongs to the Widgets tab. It stands with the tabs, so nothing else moves when it comes and goes.
+        if prefs.shown(store.tab) == .home, search.query.isEmpty {
+            round("slider.horizontal.3", store.editing ? "Done rearranging" : "Rearrange, resize, swap or remove widgets", active: store.editing) {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { store.editing.toggle() }
+            }
+            .padding(.leading, 6)
+        }
+    }
+
+    @ViewBuilder private var tools: some View {
+        if surface != nil {
+            round("macwindow.on.rectangle", "Open as a window", active: false) { NotchController.shared.detach() }
+        } else {
+            round("xmark", "Close this window", active: false) { NotchController.shared.closeDetached() }
+        }
+        round("gearshape.fill", "Settings", active: false) {
+            NotchController.shared.collapseAll()
+            AppDelegate.shared?.showSettings(pane: .notch)
+        }
+    }
+
+    /// The search field. With no width given it takes the room it is offered.
+    private func field(width: CGFloat?) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
+            TextField("Search", text: $search.query, prompt: Text("Search apps and files").foregroundColor(t.fg.opacity(0.45)))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(t.fg)
+                .onSubmit { search.submit() }
+            if !search.query.isEmpty {
+                Button { search.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(t.dim)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear the search")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: width, height: side)
+        .background(t.fg.opacity(0.12), in: Capsule())
     }
 
     private func round(_ symbol: String, _ label: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -340,7 +391,7 @@ struct NotchToolbar: View {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(active ? Color.black : t.fg.opacity(0.85))
-                .frame(width: 28, height: 28)
+                .frame(width: side, height: side)
                 .background(active ? Color.white : t.fg.opacity(0.14), in: Circle())
                 .contentShape(Circle())
         }
@@ -358,23 +409,42 @@ struct HomeTab: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var arrived = false
 
+    /// How much of the right edge fades when there are more tiles than fit.
+    private static let fade: CGFloat = 36
+
+    /// Width of all the tiles and the add button in one row.
+    private var rowWidth: CGFloat {
+        store.tiles.reduce(store.tiles.isEmpty ? 140 : 54) { $0 + $1.width(t.h) + 10 }
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(Array(store.tiles.enumerated()), id: \.element.id) { index, tile in
-                    TileContent(spec: tile)
-                        .contextMenu { TileMenu(spec: tile) }
-                        .modifier(PanelTileEditing(spec: tile))
-                        // The tiles pop in one after the other as the panel opens.
-                        .scaleEffect(arrived || reduceMotion ? 1 : 0.8)
-                        .opacity(arrived || reduceMotion ? 1 : 0)
-                        .animation(.spring(response: 0.42, dampingFraction: 0.58).delay(0.1 + 0.05 * Double(min(index, 6))), value: arrived)
+        GeometryReader { proxy in
+            // A tile cut by the right edge fades out there, so it reads as "more this way".
+            let overflows = rowWidth > proxy.size.width + 0.5
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Array(store.tiles.enumerated()), id: \.element.id) { index, tile in
+                        TileContent(spec: tile)
+                            .contextMenu { TileMenu(spec: tile) }
+                            .modifier(PanelTileEditing(spec: tile))
+                            // The tiles pop in one after the other as the panel opens.
+                            .scaleEffect(arrived || reduceMotion ? 1 : 0.8)
+                            .opacity(arrived || reduceMotion ? 1 : 0)
+                            .animation(.spring(response: 0.42, dampingFraction: 0.58).delay(0.1 + 0.05 * Double(min(index, 6))), value: arrived)
+                    }
+                    addButton
                 }
-                addButton
+                // Room to scroll the last tile clear of the fade.
+                .padding(.trailing, overflows ? Self.fade : 0)
             }
-            .padding(.vertical, store.editing ? 0 : 0)
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: overflows ? Self.fade : 0)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { arrived = true }
     }
 
@@ -539,9 +609,9 @@ struct DetachedNotch: View {
         let look = NotchStore.shared.look
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         NotchPanelContent(surface: nil)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, NotchLayout.inset)
             .padding(.top, 4)
-            .padding(.bottom, 12)
+            .padding(.bottom, NotchLayout.inset)
             .background(NotchBackground(look: look))
             .clipShape(shape)
             .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))

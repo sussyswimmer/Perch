@@ -1,0 +1,23 @@
+
+/*
+ * Perch (Wheel/skin/overlay.css). The wheel is black glass in light and dark mode alike, so its
+ * type is white in both; the part under the pointer takes the accent, with dark type on it.
+ * The sizes of the type stay as they are: the wheel's layout is counted from them.
+ */
+:root {
+  --wheel-label: var(--perch-white-strong);
+  --wheel-center-label: var(--perch-white);
+  --wheel-message: var(--perch-white-strong);
+  --wheel-placeholder-opacity: 0.5;
+}
+
+.wheel-label,
+.wheel-emoji {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.wheel-center {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}

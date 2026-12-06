@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="en" data-key="__KEY__" data-mac="__MAC__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Carrier</title>
+<meta name="theme-color" content="#0B0D13">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Carrier">
+<link rel="manifest" href="manifest.webmanifest?k=__KEY__">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"Bricolage Grotesque";src:url("bricolage-grotesque.woff2") format("woff2");font-weight:400 800;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url("jetbrains-mono.woff2") format("woff2");font-weight:400 700;font-display:swap}
+:root{
+  --night:#0B0D13;--line:#2A2F3D;--on:#EEF0F5;--on-2:#A8B0C2;
+  --sky:#56C2FF;--deep:#2F8FCC;--amber:#FFB13B;--amber-up:#FFC062;--amber-down:#EFA02B;--ink:#14161A;--warn:#FF9C8A;--focus:#A9BCFF;
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
+  --r1:2px;--r2:12px;--r3:22px;
+  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  --t-label:.75rem;--t-body:1.0625rem;--t-button:1.1875rem;--t-title:clamp(2.25rem,11.5vw,3.5rem);
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --cell:8px;--card:min(44vw,184px);--gate:min(150vw,640px);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--night);color:var(--on);font:400 var(--t-body)/1.45 var(--display);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;touch-action:manipulation;overflow:hidden;overscroll-behavior:none}
+h1,p{margin:0}
+
+/* One screen: the Mac it talks to, the bird, what is happening, the one button. */
+.app{position:relative;display:grid;grid-template-rows:auto minmax(220px,1fr) auto auto;gap:var(--s4);height:100vh;height:100dvh;
+  padding:calc(env(safe-area-inset-top) + var(--s4)) calc(env(safe-area-inset-right) + var(--s5)) calc(env(safe-area-inset-bottom) + var(--s5)) calc(env(safe-area-inset-left) + var(--s5));
+  background-image:radial-gradient(rgba(238,240,245,.075) 1px,transparent 1.6px);background-size:16px 16px}
+
+.bar{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:var(--s3);font:500 var(--t-label)/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--on-2)}
+.bar p{display:flex;align-items:center;gap:var(--s2);min-width:0}
+#mac{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lamp{flex:none;width:var(--s2);height:var(--s2);border-radius:50%;background:var(--amber)}
+[data-state=ready] .lamp,[data-state=sending] .lamp,[data-state=delivered] .lamp{background:var(--sky)}
+[data-state=offline] .lamp,[data-state=oldcode] .lamp,[data-state=failed] .lamp{background:var(--warn)}
+[data-state=checking] .lamp{animation:blink 1s step-end infinite}
+
+/* The gate the bird leaves through: rings of dots round the middle of the top edge. */
+.gate{position:fixed;z-index:0;left:50%;top:0;width:var(--gate);height:var(--gate);margin:calc(var(--gate) / -2) 0 0 calc(var(--gate) / -2);pointer-events:none}
+.gate svg{display:block;width:100%;height:100%;opacity:.2;transform:scale(.8)}
+.gate circle{fill:none;stroke-linecap:round;transform-box:fill-box;transform-origin:center}
+[data-state=sending] .gate circle,.launching .gate circle{animation:turn 16s linear infinite}
+[data-state=sending] .gate circle:nth-child(even),.launching .gate circle:nth-child(even){animation-direction:reverse}
+.trail{position:fixed;z-index:1;inset:0;pointer-events:none}
+.trail i{position:absolute;display:block;opacity:0}
+
+.stage{position:relative;z-index:1;min-height:0;container-type:size}
+.launching .stage{z-index:3}
+.roost{position:absolute;left:50%;top:max(36%,96px);width:0;height:0}
+.perch{position:absolute;left:calc(var(--cell) * -7);top:0;width:calc(var(--cell) * 14);height:calc(var(--cell) * .75);border-radius:var(--r1);background:var(--amber)}
+.bird{position:absolute;display:block}
+.bird svg{display:block;width:100%;height:100%}
+.sit{left:calc(var(--cell) * -6);top:calc(var(--cell) * -11);width:calc(var(--cell) * 12);height:calc(var(--cell) * 11)}
+.sit svg{transform:scaleX(-1)}
+.load{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden}
+.loaded .load{visibility:visible}
+.fly{left:calc(var(--cell) * -8);top:calc(var(--cell) * -11);width:calc(var(--cell) * 16);height:calc(var(--cell) * 11);opacity:0}
+.fly .b{opacity:0}
+.cord{position:absolute;left:-1px;top:calc(var(--cell) * .75);width:2px;height:var(--s5);background:rgba(244,247,250,.85)}
+.card{position:absolute;left:calc(var(--card) / -2);top:calc(var(--cell) * .75 + var(--s5));width:var(--card);padding:5px;border-radius:var(--r2);background:#F4F7FA;box-shadow:0 14px 30px rgba(0,0,0,.5);transform-origin:50% 0}
+.card img{display:block;width:100%;height:auto;min-height:72px;max-height:calc(58cqh - 60px);object-fit:cover;border-radius:8px;background:var(--line)}
+.more{position:absolute;right:calc(var(--s2) * -1);top:calc(var(--s2) * -1);min-width:30px;height:30px;padding:0 var(--s2);border-radius:999px;background:var(--amber);color:var(--ink);font:700 .8125rem/30px var(--mono);text-align:center}
+.more:empty{display:none}
+.launching .sit{opacity:0}
+.launching .fly{opacity:1}
+.launching .fly .a{animation:flap .24s step-end infinite}
+.launching .fly .b{animation:flap .24s step-end -.12s infinite}
+.launching .card{animation:swing .46s ease-in-out infinite alternate}
+
+/* The other ways to send. The bird stays on its perch and the picture leaves by itself, or (the
+   balloon) the whole perch is lifted away. */
+.away .cord{opacity:0}
+.away .stage,.floating .stage{z-index:3}
+.away .trail{z-index:4}
+.away .gate circle,.floating .gate circle{animation:turn 16s linear infinite}
+.away .gate circle:nth-child(even),.floating .gate circle:nth-child(even){animation-direction:reverse}
+.trail i.bit{opacity:1}
+.lift{position:absolute;left:calc(var(--cell) * -8);top:calc(var(--cell) * -21);width:calc(var(--cell) * 16);height:calc(var(--cell) * 21);opacity:0;transform-origin:50% 100%;pointer-events:none}
+.lift svg{display:block;width:100%;height:100%;overflow:visible}
+.floating .card{animation:swing .9s ease-in-out infinite alternate}
+
+.say{position:relative;z-index:2}
+h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spacing:-.02em;text-wrap:balance}
+#detail{max-width:34ch;min-height:2.9em;color:var(--on-2)}
+.meter{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;height:10px;margin-top:var(--s4);visibility:hidden}
+[data-state=sending] .meter{visibility:visible}
+.meter i{border-radius:var(--r1);background:var(--line)}
+.meter i.on{background:var(--amber)}
+
+.act{position:relative;z-index:2;min-height:60px}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:60px;padding:var(--s3) var(--s5);border:0;border-radius:var(--r3);background:var(--amber);color:var(--ink);font:700 var(--t-button)/1.1 var(--display);text-align:center;cursor:pointer;-webkit-user-select:none;user-select:none;transition:transform .12s var(--ease),background-color .12s linear,opacity .12s linear}
+.btn:hover{background:var(--amber-up)}
+.btn:active{transform:scale(.97);background:var(--amber-down)}
+.btn:focus-visible,.hide:focus-visible + .btn{outline:3px solid var(--focus);outline-offset:3px}
+.btn[hidden]{display:none}
+.hide:disabled + .btn{opacity:.4;pointer-events:none;cursor:default}
+
+@keyframes blink{50%{opacity:.25}}
+@keyframes turn{to{transform:rotate(360deg)}}
+@keyframes flap{0%{opacity:1}50%,100%{opacity:0}}
+@keyframes swing{from{transform:rotate(-5deg)}to{transform:rotate(5deg)}}
+
+@media (max-height:540px){
+  body{overflow:auto}
+  .app{height:auto;min-height:100dvh}
+}
+@media (prefers-reduced-motion:reduce){
+  .lamp,.gate circle,.fly g,.card{animation:none !important}
+  .btn{transition:none}
+}
+</style>
+</head>
+<body>
+<main class="app" id="app" data-state="checking">
+  <header class="bar">
+    <p><span class="lamp" aria-hidden="true"></span><span id="mac">Your Mac</span></p>
+    <p id="link">Looking</p>
+  </header>
+
+  <div class="gate" aria-hidden="true"><svg id="gate" viewBox="-200 -200 400 400"></svg></div>
+  <div class="trail" id="trail" aria-hidden="true"></div>
+
+  <div class="stage" id="stage" aria-hidden="true">
+    <div class="roost" id="roost">
+      <span class="lift" id="lift"></span>
+      <span class="perch"></span>
+      <span class="bird sit" id="sit"></span>
+      <div class="load" id="load">
+        <span class="bird fly" id="fly"></span>
+        <span class="cord"></span>
+        <div class="card" id="card"><span class="more" id="more"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <section class="say" aria-live="polite">
+    <h1 id="title">Finding your Mac</h1>
+    <p id="detail">One moment.</p>
+    <div class="meter" id="meter" role="progressbar" aria-label="Sent so far" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-hidden="true"></div>
+  </section>
+
+  <div class="act">
+    <input class="hide" type="file" id="pick" accept="image/*" multiple disabled>
+    <label class="btn" for="pick" id="choose">Choose pictures</label>
+    <button class="btn" type="button" id="retry" hidden>Try again</button>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var root = document.documentElement;
+  var KEY = new URLSearchParams(location.search).get('k') || '';
+  // Opened as a file, or before Perch filled in the key: nothing is sent, the page only shows itself.
+  var DEMO = location.protocol === 'file:' || root.dataset.key.indexOf('__') === 0;
+  var still = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function $(id) { return document.getElementById(id); }
+  var app = $('app'), pick = $('pick'), choose = $('choose'), retry = $('retry'), meter = $('meter');
+  var load = $('load'), sit = $('sit'), card = $('card'), more = $('more'), roost = $('roost'), gate = $('gate'), trail = $('trail'), lift = $('lift');
+  // The picture on the card. It is made when a picture is chosen, so the page never holds an empty one.
+  var thumb = null;
+
+  var mac = root.dataset.mac.indexOf('__') === 0 ? 'your Mac' : root.dataset.mac;
+  var state = 'checking', problem = '', canRetry = false;
+  var queue = [], total = 0, sent = 0, part = 0, batch = '', flown = null, thumbURL = '';
+  // Which way the picture leaves. The Mac names it (Perch Settings, Portal), so both screens match.
+  var look = 'courier';
+
+  // The bird, from the same character maps Perch draws it from. b body, d wing, w belly, k eye, o beak and feet.
+  var MAPS = {
+    rest: ['............', '....bbbb....', '...bbbbbb...', '..bbbbkbboo.', '..bbbbbbbo..', '.bbbwwwbbb..', '.bbwwwwwbb..', '.bbwwwwwbb..', '..bbwwwbb...', '...bbbbb....', '....o..o....'],
+    up: ['........dd......', '.......dddd.....', '......ddddd.....', '...bbbbdddd.....', '..bkbbbbdddbb...', 'oobbbbbbbbbbbbb.', '.obbbbbbbbbbbbbb', '..bbwwwwwwbbb...', '...bwwwwwwb.....', '....bbbbbb......', '......o..o......'],
+    down: ['................', '................', '................', '...bbbb.........', '..bkbbbbbbbbb...', 'oobbbbbbbbbbbbb.', '.obbbbddddbbbbbb', '..bbwwddddbbb...', '...bwwwddddb....', '....bbbbdddd....', '......o..odd....']
+  };
+  var INK = { b: '#56C2FF', d: '#2F8FCC', w: '#F4F7FA', k: '#14161A', o: '#FFB13B' };
+  function cells(rows, ink) {
+    ink = ink || INK;
+    var out = '';
+    rows.forEach(function (line, r) {
+      for (var c = 0; c < line.length; c++) {
+        if (line[c] !== '.') out += '<rect x="' + c + '" y="' + r + '" width="1.03" height="1.03" fill="' + ink[line[c]] + '"/>';
+      }
+    });
+    return out;
+  }
+  function sprite(el, frames) {
+    el.innerHTML = '<svg viewBox="0 0 ' + frames[0][0].length + ' ' + frames[0].length + '" shape-rendering="crispEdges">' +
+      frames.map(function (rows, i) { return '<g class="' + (i ? 'b' : 'a') + '">' + cells(rows) + '</g>'; }).join('') + '</svg>';
+  }
+  sprite(sit, [MAPS.rest]);
+  sprite($('fly'), [MAPS.up, MAPS.down]);
+  // The balloon, tied to both ends of the perch. a body, h shine, d shade, o knot.
+  var BALLOON = ['...aaaaa...', '..aaaaaaa..', '.aahaaaaaa.', '.ahhaaaaad.', 'aahaaaaaadd', 'aaaaaaaaadd', 'aaaaaaaaadd', '.aaaaaaadd.', '.aaaaaaadd.', '..aaaaadd..', '...aaadd...', '....add....', '....ooo....'];
+  lift.innerHTML = '<svg viewBox="0 0 16 21"><path d="M8 9 1.2 21M8 9 14.8 21" fill="none" stroke="rgba(244,247,250,.85)" stroke-width=".25"/><g transform="translate(4.15 0) scale(.7)" shape-rendering="crispEdges">' +
+    cells(BALLOON, { a: '#FFB13B', h: '#FFE3AE', d: '#E08A1C', o: '#F4F7FA' }) + '</g></svg>';
+
+  // The gate: five rings, each a dotted circle.
+  gate.innerHTML = [['#FFB13B', 70, 9], ['#F4F7FA', 100, 8], ['#56C2FF', 130, 7], ['#FFB13B', 160, 6], ['#2F8FCC', 190, 5]].map(function (ring) {
+    var round = 2 * Math.PI * ring[1], dots = Math.round(round / (ring[2] * 2.7));
+    return '<circle r="' + ring[1] + '" stroke="' + ring[0] + '" stroke-width="' + ring[2] + '" stroke-dasharray="0.01 ' + (round / dots).toFixed(3) + '"/>';
+  }).join('');
+
+  for (var i = 0; i < 16; i++) meter.appendChild(document.createElement('i'));
+
+  function pictures(n) { return n === 1 ? '1 picture' : n + ' pictures'; }
+
+  // What each state says: headline, one line under it, the word in the corner, the button.
+  function words() {
+    switch (state) {
+      case 'ready': return ['Ready to carry', 'Choose pictures and they fly to ' + mac + '.', 'Ready', 'Choose pictures'];
+      case 'sending': return [total > 1 ? 'Carrying ' + Math.min(sent + 1, total) + ' of ' + total : 'Carrying it over', 'Keep this page open until it lands.', 'Sending', 'Sending'];
+      case 'delivered': return ['Delivered', pictures(total) + ' landed on ' + mac + '.', 'Ready', 'Send more pictures'];
+      case 'offline': return ['Can’t reach your Mac', 'Put this phone on the same wifi as ' + mac + ', and keep Perch open there.', 'Offline', 'Choose pictures'];
+      case 'oldcode': return ['This code is old', 'On the Mac, open Perch Settings, then Carrier. Scan the code again.', 'Refused', 'Choose pictures'];
+      case 'failed': return ['That did not go through', problem, 'Stopped', 'Choose other pictures'];
+      default: return ['Finding your Mac', 'One moment.', 'Looking', 'Choose pictures'];
+    }
+  }
+  function put(el, text) { if (el.textContent !== text) el.textContent = text; }
+  function paint() {
+    var w = words();
+    app.dataset.state = state;
+    put($('title'), w[0]);
+    put($('detail'), w[1]);
+    put($('link'), w[2]);
+    put(choose, w[3]);
+    put($('mac'), mac);
+    var again = state === 'offline' || (state === 'failed' && canRetry);
+    retry.hidden = !again;
+    choose.hidden = again;
+    pick.disabled = !(state === 'ready' || state === 'delivered' || (state === 'failed' && !canRetry));
+    var done = total ? (sent + part) / total : 0;
+    var lit = Math.round(done * 16);
+    for (var n = 0; n < 16; n++) meter.children[n].className = n < lit ? 'on' : '';
+    meter.setAttribute('aria-valuenow', String(Math.round(done * 100)));
+    meter.setAttribute('aria-hidden', state === 'sending' ? 'false' : 'true');
+  }
+  function set(next) { state = next; paint(); }
+
+  // Is the Mac there, and does it still take this key?
+  function hello() {
+    if (DEMO) return Promise.resolve();
+    var stop = new AbortController();
+    var timer = setTimeout(function () { stop.abort(); }, 5000);
+    return fetch('hello?k=' + encodeURIComponent(KEY), { cache: 'no-store', signal: stop.signal }).then(function (answer) {
+      clearTimeout(timer);
+      if (!answer.ok) throw { status: answer.status };
+      return answer.json();
+    }).then(function (told) {
+      if (told && told.mac) mac = told.mac;
+      if (told && told.style) look = told.style;
+    });
+  }
+  function check() {
+    set('checking');
+    hello().then(function () { set('ready'); }, function (why) { set(why && why.status === 403 ? 'oldcode' : 'offline'); });
+  }
+
+  function upload(file) {
+    return new Promise(function (resolve, reject) {
+      if (DEMO) {
+        var step = 0;
+        var tick = setInterval(function () {
+          step++; part = step / 8; paint();
+          if (step === 8) { clearInterval(tick); resolve(); }
+        }, 110);
+        return;
+      }
+      var q = new URLSearchParams({ k: KEY, name: file.name || 'Picture', batch: batch, n: String(total) });
+      var x = new XMLHttpRequest();
+      x.open('POST', 'send?' + q.toString());
+      x.upload.onprogress = function (e) { if (e.lengthComputable) { part = e.loaded / e.total; paint(); } };
+      x.onload = function () {
+        var told = null;
+        try { told = JSON.parse(x.responseText); } catch (e) { /* not JSON: an old Perch, or a plain message */ }
+        if (x.status === 200) return resolve(told);
+        var said = '';
+        if (told && told.error) said = told.error;
+        reject({ status: x.status, message: said });
+      };
+      x.onerror = function () { reject({ status: 0 }); };
+      x.send(file);
+    });
+  }
+
+  function hang(file) {
+    if (thumbURL) URL.revokeObjectURL(thumbURL);
+    thumbURL = file ? URL.createObjectURL(file) : SAMPLE;
+    if (thumb) thumb.remove();
+    thumb = document.createElement('img');
+    thumb.alt = '';
+    thumb.width = 184;
+    thumb.height = 138;
+    thumb.src = thumbURL;
+    card.insertBefore(thumb, more);
+    more.textContent = total > 1 ? '+' + (total - 1) : '';
+    app.classList.add('loaded');
+    if (!still.matches) {
+      card.animate([{ opacity: 0, transform: 'translateY(-14px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }
+  function unhang() {
+    app.classList.remove('loaded', 'launching', 'away', 'floating');
+    card.style.transformOrigin = '';
+    if (thumb) thumb.remove();
+    thumb = null;
+    if (thumbURL && thumbURL !== SAMPLE) URL.revokeObjectURL(thumbURL);
+    thumbURL = '';
+  }
+
+  // The first picture is on the Mac: it leaves this page the way the Mac says it arrives there,
+  // and the Mac shows that arrival at the same moment.
+  var DOTS = ['#FFB13B', '#F4F7FA', '#56C2FF'];
+  function pulse(ms) {
+    return gate.animate([
+      { opacity: 0.2, transform: 'scale(.8)' },
+      { opacity: 1, transform: 'scale(1.05)', offset: 0.3 },
+      { opacity: 1, transform: 'scale(1)', offset: 0.75 },
+      { opacity: 0.2, transform: 'scale(.8)' }
+    ], { duration: ms, easing: 'ease-out' });
+  }
+  // Dots that stay behind on the way up from the perch.
+  function sparks(at, count, wait, gap) {
+    for (var n = 0; n < count; n++) {
+      var dot = document.createElement('i');
+      var size = 5 + (n % 3) * 3;
+      dot.style.cssText = 'width:' + size + 'px;height:' + size + 'px;left:' + (at.left + ((n * 37) % 23 - 11) * 2.4 - size / 2) + 'px;top:' + (at.top - (n + 1) * (at.top / (count + 1))) + 'px;background:' + DOTS[n % 3];
+      trail.appendChild(dot);
+      dot.animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.3)', offset: 0.2 }, { opacity: 1, transform: 'scale(1)', offset: 0.55 }, { opacity: 0, transform: 'scale(1)' }],
+        { duration: 700, delay: wait + n * gap, fill: 'backwards' });
+    }
+  }
+  function sweep() { trail.textContent = ''; }
+
+  var SEND = {
+    // The bird takes it up through the gate.
+    courier: function (at) {
+      app.classList.add('launching');
+      var rise = at.top + 200;
+      var ring = pulse(1500);
+      sparks(at, 9, 330, 62);
+      var flight = load.animate([
+        { transform: 'translateY(0) scale(1)', easing: 'ease-out' },
+        { transform: 'translateY(16px) scale(1)', offset: 0.2, easing: 'cubic-bezier(.5,0,.8,.4)' },
+        { transform: 'translateY(' + (-rise) + 'px) scale(.45)' }
+      ], { duration: 1050, fill: 'forwards' });
+      return flight.finished.then(function () {
+        unhang();
+        flight.cancel();
+        sit.animate([{ opacity: 0, transform: 'translateY(-20px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 360, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        return ring.finished;
+      }).then(sweep);
+    },
+    // The picture breaks into tiles, and the tiles stream up into the gate.
+    signal: function () {
+      app.classList.add('away');
+      var ring = pulse(1500);
+      var box = thumb.getBoundingClientRect();
+      var cols = 6, rows = Math.max(3, Math.min(8, Math.round(cols * box.height / box.width)));
+      var wide = (thumb.naturalWidth || box.width) / (thumb.naturalHeight || box.height), frame = box.width / box.height;
+      var bw = wide > frame ? box.height * wide : box.width, bh = wide > frame ? box.height : box.width / wide;
+      var ox = (box.width - bw) / 2, oy = (box.height - bh) / 2;
+      var tw = box.width / cols, th = box.height / rows, flights = [];
+      for (var r = 0; r < rows; r++) {
+        for (var c = 0; c < cols; c++) {
+          var bit = document.createElement('i');
+          bit.className = 'bit';
+          bit.style.cssText = 'left:' + (box.left + c * tw) + 'px;top:' + (box.top + r * th) + 'px;width:' + (tw + 0.5) + 'px;height:' + (th + 0.5) + 'px;background:url("' + thumbURL + '") ' + (ox - c * tw) + 'px ' + (oy - r * th) + 'px / ' + bw + 'px ' + bh + 'px no-repeat';
+          trail.appendChild(bit);
+          var dx = (window.innerWidth / 2 - (box.left + (c + 0.5) * tw)) * 0.8;
+          var dy = -(box.top + (r + 1) * th + 24);
+          flights.push(bit.animate([
+            { transform: 'translate(0,0) scale(1)', opacity: 1, easing: 'cubic-bezier(.5,0,.85,.35)' },
+            { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.3)', opacity: 0.9 }
+          ], { duration: 540, delay: 140 + r * 80 + ((c * 3 + r * 5) % 6) * 24, fill: 'both' }).finished);
+        }
+      }
+      var fade = card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, fill: 'forwards' });
+      return Promise.all(flights).then(function () { unhang(); fade.cancel(); return ring.finished; }).then(sweep);
+    },
+    // It crouches, then shoots up with a tail of sparks.
+    comet: function (at) {
+      app.classList.add('away');
+      var ring = pulse(1200);
+      sparks(at, 14, 240, 30);
+      var flight = load.animate([
+        { transform: 'translateY(0) scale(1,1)', easing: 'ease-out' },
+        { transform: 'translateY(20px) scale(1.07,.9)', offset: 0.3, easing: 'cubic-bezier(.7,0,.9,.3)' },
+        { transform: 'translateY(' + (-(at.top + 260)) + 'px) scale(.35,.6)' }
+      ], { duration: 760, fill: 'forwards' });
+      return flight.finished.then(function () { unhang(); flight.cancel(); return ring.finished; }).then(sweep);
+    },
+    // The perch takes it in a line at a time, the way the Mac prints it out.
+    teletype: function () {
+      app.classList.add('away');
+      var ring = pulse(1500);
+      // From the lower edge of the perch to the top of the card.
+      var tall = card.getBoundingClientRect().height, gap = 24;
+      var feed = card.animate([
+        { transform: 'translateY(0)', clipPath: 'inset(-12px -40px -60px -40px)', easing: 'ease-in' },
+        { transform: 'translateY(' + (-gap) + 'px)', clipPath: 'inset(0px -40px -60px -40px)', offset: gap / (tall + gap), easing: 'steps(12, end)' },
+        { transform: 'translateY(' + (-(tall + gap)) + 'px)', clipPath: 'inset(' + tall + 'px -40px -60px -40px)' }
+      ], { duration: 1250, fill: 'forwards' });
+      sit.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-4px)' }, { transform: 'translateY(0)' }], { duration: 190, delay: 220, iterations: 5 });
+      return feed.finished.then(function () { unhang(); feed.cancel(); return ring.finished; }).then(sweep);
+    },
+    // The gate draws it in: it turns and shrinks into the middle of the rings.
+    tunnel: function () {
+      app.classList.add('away');
+      var box = card.getBoundingClientRect();
+      var dx = window.innerWidth / 2 - (box.left + box.width / 2), dy = -(box.top + box.height / 2);
+      card.style.transformOrigin = '50% 50%';
+      var ring = gate.animate([
+        { opacity: 0.2, transform: 'scale(.8) rotate(0deg)' },
+        { opacity: 1, transform: 'scale(1.5) rotate(50deg)', offset: 0.28 },
+        { opacity: 1, transform: 'scale(.3) rotate(230deg)', offset: 0.8 },
+        { opacity: 0.2, transform: 'scale(.8) rotate(270deg)' }
+      ], { duration: 1350, easing: 'ease-in-out' });
+      var flight = card.animate([
+        { transform: 'translate(0,0) rotate(0deg) scale(1)', easing: 'ease-out' },
+        { transform: 'translate(0,12px) rotate(-10deg) scale(1.05)', offset: 0.22, easing: 'cubic-bezier(.6,0,.9,.4)' },
+        { transform: 'translate(' + dx + 'px,' + dy + 'px) rotate(320deg) scale(.03)' }
+      ], { duration: 980, fill: 'forwards' });
+      return flight.finished.then(function () { unhang(); flight.cancel(); return ring.finished; }).then(sweep);
+    },
+    // A balloon fills above the bird and lifts the whole perch away, picture and all.
+    balloon: function (at) {
+      app.classList.add('floating');
+      var ring = pulse(2100);
+      var blow = lift.animate([{ opacity: 0, transform: 'scale(.2)' }, { opacity: 1, transform: 'scale(1.12)', offset: 0.7 }, { opacity: 1, transform: 'scale(1)' }], { duration: 340, fill: 'forwards', easing: 'ease-out' });
+      var up = -(at.top + card.getBoundingClientRect().height + 90);
+      var flight = roost.animate([
+        { transform: 'translate(0,0) rotate(0deg)', easing: 'ease-in-out' },
+        { transform: 'translate(0,6px) rotate(0deg)', offset: 0.18, easing: 'ease-in-out' },
+        { transform: 'translate(-16px,' + (up * 0.36) + 'px) rotate(-5deg)', offset: 0.5, easing: 'ease-in-out' },
+        { transform: 'translate(14px,' + (up * 0.7) + 'px) rotate(4deg)', offset: 0.76, easing: 'ease-in' },
+        { transform: 'translate(0,' + up + 'px) rotate(0deg)' }
+      ], { duration: 1900, fill: 'forwards' });
+      return flight.finished.then(function () {
+        unhang();
+        flight.cancel();
+        blow.cancel();
+        roost.animate([{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        return ring.finished;
+      }).then(sweep);
+    }
+  };
+
+  // An arrival with no send of its own here borrows the nearest one.
+  const BORROW = {
+    rocket: 'comet', warp: 'comet', volcano: 'comet', dragon: 'comet',
+    ufo: 'tunnel', blackhole: 'tunnel', tornado: 'tunnel',
+    satellite: 'signal', lightning: 'signal', hologram: 'signal', glitch: 'signal',
+    hat: 'balloon'
+  };
+
+  function launch() {
+    if (still.matches) {
+      return load.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(function (fade) { unhang(); fade.cancel(); });
+    }
+    return (SEND[look] || SEND[BORROW[look]] || SEND.courier)(roost.getBoundingClientRect());
+  }
+
+  function begin(files) {
+    queue = files; total = files.length; sent = 0; part = 0; flown = null;
+    batch = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    hang(DEMO && !files[0].size ? null : files[0]);
+    resume();
+  }
+  function resume() {
+    set('sending');
+    next();
+  }
+  function next() {
+    if (sent >= total) {
+      (flown || Promise.resolve()).then(function () { queue = []; set('delivered'); });
+      return;
+    }
+    upload(queue[sent]).then(function (told) {
+      sent++; part = 0;
+      if (sent === 1) {
+        // The Mac says which arrival it plays for these pictures.
+        if (told && told.style) look = told.style;
+        flown = launch();
+      }
+      paint();
+      next();
+    }, function (why) {
+      part = 0;
+      if (why.status === 403) return set('oldcode');
+      if (why.status === 0) return set('offline');
+      canRetry = why.status !== 413 && why.status !== 415;
+      problem = why.message || 'The Mac answered with a problem.';
+      set('failed');
+    });
+  }
+
+  pick.addEventListener('change', function () {
+    var files = Array.prototype.slice.call(pick.files || []);
+    pick.value = '';
+    if (files.length) begin(files);
+  });
+  retry.addEventListener('click', function () {
+    if (queue.length && sent < total) {
+      hello().then(resume, function (why) { set(why && why.status === 403 ? 'oldcode' : 'offline'); });
+    } else {
+      check();
+    }
+  });
+  // Back from the Home Screen or another app: look for the Mac again if it was gone.
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && state === 'offline' && !(queue.length && sent < total)) check();
+  });
+
+  // A drawn evening sky, for showing the page without a picture of anyone's.
+  var SAMPLE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 66"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101A33"/><stop offset=".3" stop-color="#24376A"/><stop offset=".72" stop-color="#E86A5C"/><stop offset="1" stop-color="#FFB13B"/></linearGradient></defs><rect width="88" height="66" fill="url(#g)"/><circle cx="63" cy="43" r="8" fill="#FFF1D0"/><path d="M0 66V51C28 37 56 62 88 55v11z" fill="#0B0D13"/></svg>');
+
+  if (DEMO) {
+    var show = location.hash.slice(1);
+    if (show === 'loaded' || show === 'sending') { total = 3; sent = 1; part = 0.4; hang(null); set('sending'); }
+    else if (show === 'delivered') { total = 3; sent = 3; set('delivered'); }
+    else if (show === 'offline' || show === 'oldcode' || show === 'checking') { set(show); }
+    else if (show === 'failed') { problem = 'That file is not a picture this Mac can read.'; set('failed'); }
+    else if (show.indexOf('fly') === 0) {
+      // "#fly" plays the bird, "#fly-comet" and so on the others.
+      if (show.length > 4) look = show.slice(4);
+      set('ready');
+      begin([{ name: 'sample', size: 0 }]);
+    }
+    else { set('ready'); }
+  } else {
+    check();
+  }
+})();
+</script>
+</body>
+</html>
