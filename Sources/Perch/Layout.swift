@@ -351,13 +351,15 @@ final class LayoutStore: ObservableObject {
         current = 0
     }
 
-    /// The layout of a first launch: the apps already pinned, with the new tiles around them.
+    /// The layout of a first launch: a plain dock, like the one macOS starts with. The apps already
+    /// pinned in the Mac's own Dock, then Downloads and the Trash, and no widgets. People add their
+    /// own. The old "showShortcuts" and "showShelf" settings only matter to copies from before 0.3.
     private static func firstSpace() -> DockSpace {
         let defaults = UserDefaults.standard
         let pinned = defaults.stringArray(forKey: "pinned") ?? DockModel.importSystemDock()
-        var tiles = [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.music), TileSpec(.apps), TileSpec(.activeApps)]
+        var tiles = [TileSpec(.apps)]
         if defaults.bool(forKey: "showShortcuts") { tiles.append(TileSpec(.shortcuts)) }
-        if defaults.object(forKey: "showShelf") as? Bool ?? true { tiles.append(TileSpec(.shelf)) }
+        if defaults.bool(forKey: "showShelf") { tiles.append(TileSpec(.shelf)) }
         tiles.append(TileSpec(.downloads))
         if defaults.object(forKey: "showTrash") as? Bool ?? true { tiles.append(TileSpec(.trash)) }
         return DockSpace(tiles: tiles, pinned: pinned, look: Palette.all[0].look)

@@ -140,7 +140,8 @@ final class NotchStore: ObservableObject {
         if let data = try? Data(contentsOf: Self.fileURL), let saved = try? JSONDecoder().decode([TileSpec].self, from: data) {
             tiles = saved
         } else {
-            tiles = [TileSpec(.music, .wide), TileSpec(.weather, .medium), TileSpec(.daysLeft, .medium), TileSpec(.events, .medium), TileSpec(.pet, .compact)]
+            // A first launch starts with no widgets in the panel; it shows "Add a widget".
+            tiles = []
         }
     }
 

@@ -410,6 +410,11 @@ enum FeatureCatalog {
             isOn: { LauncherStore.shared.isOn("ai.control") },
             set: { Launcher.shared.setCommand("ai.control", on: $0) }
         ),
+        FeatureSwitch(
+            id: "launcher.ai.noask", title: "Run scripts without asking", needs: "launcher.ai.control",
+            isOn: { LauncherStore.shared.isOn("ai.noask") },
+            set: { Launcher.shared.setCommand("ai.noask", on: $0) }
+        ),
     ]
 
     // MARK: Screenshots and Finder
