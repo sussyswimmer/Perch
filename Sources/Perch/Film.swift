@@ -195,6 +195,8 @@ struct FilmSwitch: View {
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.4)
         .animation(reduceMotion ? nil : Film.ease, value: isOn)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
     }
 }
 
@@ -490,6 +492,7 @@ final class LineFieldRenderer {
     let pipeline: MTLRenderPipelineState?
     private var stills: [String: CGImage] = [:]
     private var order: [String] = []
+    private var stillBytes = 0
 
     private init() {
         let device = MTLCreateSystemDefaultDevice()
@@ -583,7 +586,12 @@ final class LineFieldRenderer {
         else { return nil }
         stills[key] = image
         order.append(key)
-        if order.count > 24 { stills[order.removeFirst()] = nil }
+        stillBytes += width * height * 4
+        // At most 24 pictures and 96 MB, so resizing a window with a still in it cannot pile them up.
+        while order.count > 1, order.count > 24 || stillBytes > 96 << 20 {
+            let old = order.removeFirst()
+            if let gone = stills.removeValue(forKey: old) { stillBytes -= gone.bytesPerRow * gone.height }
+        }
         return image
     }
 
@@ -702,8 +710,13 @@ private struct LineFieldLive: NSViewRepresentable {
 @MainActor
 private final class LineFieldView: NSView {
     var params: LineFieldParams {
-        didSet { if params != oldValue { rebuild() } }
+        didSet {
+            guard params != oldValue else { return }
+            if params.light != oldValue.light { updateTrackingAreas() }
+            rebuild()
+        }
     }
+    private var pendingRebuild: DispatchWorkItem?
     private var grid: LineFieldGrid?
     private var field: MTLTexture?
     private var link: CADisplayLink?
@@ -762,6 +775,18 @@ private final class LineFieldView: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        // While a window is dragged larger or smaller the field is rebuilt once it rests.
+        guard inLiveResize else { rebuild(); return }
+        pendingRebuild?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.rebuild() } }
+        pendingRebuild = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        pendingRebuild?.cancel()
+        pendingRebuild = nil
         rebuild()
     }
 
