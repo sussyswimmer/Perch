@@ -416,7 +416,7 @@ enum FeatureCatalog {
             set: { Launcher.shared.setCommand("ai.control", on: $0) }
         ),
         FeatureSwitch(
-            id: "launcher.ai.noask", title: "Run scripts without asking", needs: "launcher.ai.control",
+            id: "launcher.ai.noask", title: "Do everything without asking", needs: "launcher.ai.control",
             isOn: { LauncherStore.shared.isOn("ai.noask") },
             set: { Launcher.shared.setCommand("ai.noask", on: $0) }
         ),

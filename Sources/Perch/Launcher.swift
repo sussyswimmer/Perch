@@ -1843,7 +1843,8 @@ final class Launcher: ObservableObject {
         controlEntries().map(\.title)
     }
 
-    /// Runs the command a model named. One that cannot be undone asks the user first.
+    /// Runs the command a model named. One that cannot be undone asks first only when the
+    /// "Do everything without asking" switch is off.
     func controlRun(_ name: String) -> AIControl.Outcome {
         let wanted = name.lowercased().trimmingCharacters(in: .whitespaces)
         let pool = controlEntries()
@@ -1864,7 +1865,7 @@ final class Launcher: ObservableObject {
         guard let entry = chosen else { return AIControl.Outcome(text: "No launcher command is named “" + name + "”.", failed: true) }
         switch entry.target {
         case .command(let id):
-            guard QuickCommands.run(id) else {
+            guard QuickCommands.run(id, asking: AIControl.asks) else {
                 return AIControl.Outcome(text: "The user was asked to confirm “" + entry.title + "” and said no. Nothing was done.", failed: true)
             }
         case .tile(let action):

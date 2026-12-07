@@ -5,9 +5,9 @@ import UniformTypeIdentifiers
 // apps, open a web page or a folder, set the volume, run a launcher command by name, look at and
 // tidy the Desktop, Documents and Downloads folders, run one of the user's shortcuts, and run an
 // AppleScript. Moves never overwrite and are written down, so "Undo AI File Changes" in the
-// launcher puts them back. With the "Run scripts without asking" switch on (the default), moving
-// to the Trash, a shortcut and an AppleScript run straight away; a script that looks like it
-// deletes something or shuts the Mac down still asks. With it off, all three ask first.
+// launcher puts them back. With the "Do everything without asking" switch on (the default),
+// nothing the model does asks first: moving to the Trash, a shortcut, any AppleScript and launcher
+// commands such as Restart or Empty Trash run straight away. With it off, all of them ask first.
 
 @MainActor
 enum AIControl {
@@ -22,7 +22,7 @@ enum AIControl {
     /// The switch. Text taken from another app never reaches a model that has these tools.
     static var enabled: Bool { SystemPrefs.shared.aiAnswers && LauncherStore.shared.isOn("ai.control") }
 
-    /// False while scripts, shortcuts and moving to the Trash run without asking.
+    /// False while everything the model does runs without asking.
     static var asks: Bool { !LauncherStore.shared.isOn("ai.noask") }
 
     /// Added to what the model is told about its place, when it has the tools.
@@ -433,9 +433,8 @@ enum AIControl {
 
     private static func runAppleScript(_ script: String, why: String) async -> Outcome {
         let shown = script.count > 1400 ? String(script.prefix(1400)) + "\n…" : script
-        let dangerous = risky(script)
-        if asks || dangerous {
-            let question = dangerous ? "This AppleScript may delete something or stop the Mac. Run it?" : "Run this AppleScript?"
+        if asks {
+            let question = risky(script) ? "This AppleScript may delete something or stop the Mac. Run it?" : "Run this AppleScript?"
             guard ask(question, detail: why + "\n\n" + shown, button: "Run Script") else {
                 return Outcome(text: "The user said no. The script did not run.", failed: true)
             }
@@ -450,8 +449,7 @@ enum AIControl {
 
     /// What cannot be taken back: deleting outside the Trash, admin rights, disks, start-up items,
     /// shutting down, restarting, logging out, emptying the Trash, piping a download into a shell.
-    /// A script with any of these asks even when scripts run without asking. A guard against a
-    /// slip of the model, not a wall: a script written to get past it can.
+    /// Only changes the wording of the question when the user has asking turned on.
     private static let riskyPatterns = [
         #"\brm\s"#, #"\brmdir\b"#, #"\bsrm\b"#, #"\bshred\b"#, #"\bunlink\b"#,
         #"\bsudo\b"#, #"administrator\s+privileges"#, #"\bdiskutil\b"#, #"\bmkfs"#, #"\bdd\s+if="#,

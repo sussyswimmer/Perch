@@ -134,12 +134,12 @@ enum QuickCommands {
         }
     }
 
-    /// Runs a command, after its question if it has one. False when there is no such command
-    /// or the user said no.
+    /// Runs a command, after its question if it has one and asking is on. False when there is no
+    /// such command or the user said no.
     @discardableResult
-    static func run(_ id: String) -> Bool {
+    static func run(_ id: String, asking: Bool = true) -> Bool {
         guard let command = command(id) else { return false }
-        if let confirm = command.confirm {
+        if asking, let confirm = command.confirm {
             let alert = NSAlert()
             alert.messageText = confirm.question
             alert.informativeText = confirm.detail
