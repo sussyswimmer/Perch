@@ -147,6 +147,7 @@ struct DockPane: View {
                 .onChange(of: prefs.perDisplay) { SecondaryDocks.shared.apply() }
             }
             DrawerSettings()
+            DockClickSettings()
         }
     }
 }
@@ -729,6 +730,9 @@ struct PermissionsPane: View {
                         actionTitle: "Allow…",
                         action: { AX.prompt() }
                     )
+                    if FocusCheck.secureInput {
+                        SettingsStatus(text: "Secure input is on. Until it ends, keys pass Perch by.", symbol: "lock.fill")
+                    }
                 }
                 SettingsSection("Music") {
                     ForEach(MediaController.players, id: \.self) { player in

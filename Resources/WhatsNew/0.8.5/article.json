@@ -1,0 +1,81 @@
+{
+  "version": "0.8.5",
+  "date": "2026-12-07",
+  "title": "Small changes, all over the Mac",
+  "dek": "Over sixty new switches for Finder, windows, keys, sound, screenshots, AirDrop and macOS itself. Every one starts off, and each one puts things back the way they were when you turn it off.",
+  "hero": "hero.png",
+  "heroAlt": "The new Apps & System pane in Settings: apps that quit or hide when left unused, apps that Quit All leaves open, and disk image licenses.",
+  "blocks": [
+    {
+      "heading": "Finder"
+    },
+    {
+      "text": "Return opens and **⇧Return** renames. Delete moves to the Trash, or goes back a folder. Esc goes up a folder. **⌘V** with a picture or text makes a file, and **⇧⌘T** reopens the last window you closed."
+    },
+    {
+      "image": "finder.png",
+      "alt": "Settings > Finder, Keys in Finder: Return opens, F2 renames, Delete moves to the Trash, Delete goes back a folder, Esc goes up a folder, ⌘V makes a file, ⇧⌘T reopens a closed window, ⌘Q closes Finder's windows."
+    },
+    {
+      "text": "Also in the Finder pane: a middle click on the sidebar opens a tab, columns fit their names, Finder and the terminal come and go on a key, and the selection can be inverted, moved or copied to a folder."
+    },
+    {
+      "heading": "Windows"
+    },
+    {
+      "text": "The yellow button can hide the app instead of minimizing. The red button can hide chosen apps after their last window, or do nothing in apps you never want to close by accident. Hold ⌥ to get the usual button back."
+    },
+    {
+      "image": "windows.png",
+      "alt": "Settings > Tools, Window Buttons: yellow button hides the app, red button hides chosen apps after the last window, red button does nothing in chosen apps, a puff of smoke when a window closes."
+    },
+    {
+      "list": [
+        "Hold **⌃⌥** and move the pointer to move the window under it. Add **⇧** to resize it.",
+        "**⌘W**, **⌘Q**, **⌘H** and **⌘M** work on the window under the pointer in Mission Control.",
+        "Coming back to an app brings back its minimized windows.",
+        "In Perch's dock, a middle click quits, ⇧-click opens a new window and ⌥-click shows a folder in Finder."
+      ]
+    },
+    {
+      "heading": "Keys and sound"
+    },
+    {
+      "list": [
+        "Press **⌘Q** or **⌘W** twice, or with ⇧, instead of holding it.",
+        "The microphone mutes while you type in a call.",
+        "Media keys go to Music or Spotify while it is open, whatever else is playing.",
+        "Volume and brightness in quarter steps, and keys for the keyboard light.",
+        "A sound for the shortcuts you choose. Caps Lock without its wait."
+      ]
+    },
+    {
+      "heading": "Apps & System"
+    },
+    {
+      "text": "A new pane in Settings. Apps you leave alone can quit or hide after a time you set, but not while the camera or microphone is on. Quit All can leave chosen apps open."
+    },
+    {
+      "image": "apps.png",
+      "alt": "The lower half of the Apps & System pane: disk image licenses, closing the banners of running shortcuts, hidden accent colors with Yellow chosen, and dragged text that never makes a clipping file."
+    },
+    {
+      "text": "Night Shift, True Tone, grayscale, hot corners, the menu bar, the function keys and desktop widgets can now sit in the Toggles tile."
+    },
+    {
+      "heading": "Screen and files"
+    },
+    {
+      "list": [
+        "**Capture and Translate**: drag over text on the screen and read it in your language.",
+        "Scan a QR code on the screen or on the clipboard.",
+        "Screenshots can open in the editor, include the pointer, and move to a folder when they are old.",
+        "AirDrop can save to a folder of its own. Old downloads move out of the way, and calendar invites open in Calendar.",
+        "The clipboard can empty itself when the Mac locks."
+      ]
+    },
+    {
+      "text": "Switches marked **(Experimental)** use parts of macOS that Apple does not document. They may stop working after a macOS update."
+    }
+  ]
+}

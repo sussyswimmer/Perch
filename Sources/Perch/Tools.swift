@@ -33,6 +33,7 @@ enum Tools {
         Scratchpad.shared.apply()
         QuickPanel.shared.apply()
         Monitor.shared.apply()
+        Tweaks.applyAll()
     }
 
     private static var hadAccess = AX.trusted
@@ -59,6 +60,7 @@ enum Tools {
         QuickPanel.shared.close()
         MenuPanel.shared.close()
         KeepAwake.shared.release()
+        Tweaks.stop()
     }
 
     /// Takes the key of a tool while its switch is on, and gives it back while it is off.

@@ -76,6 +76,140 @@ final class ToolPrefs: ObservableObject {
     // Energy
     @AppStorage("energy.bluetoothSleep") var bluetoothSleep: Bool = false
 
+    // Finder
+    @AppStorage("finder.returnOpens") var finderReturnOpens: Bool = false
+    @AppStorage("finder.deleteTrash") var finderDeleteTrash: Bool = false
+    @AppStorage("finder.deleteBack") var finderDeleteBack: Bool = false
+    @AppStorage("finder.escUp") var finderEscUp: Bool = false
+    @AppStorage("finder.pasteAsFile") var finderPasteAsFile: Bool = false
+    @AppStorage("finder.reopenTab") var finderReopenTab: Bool = false
+    @AppStorage("finder.middleClick") var finderMiddleClick: Bool = false
+    @AppStorage("finder.fitColumns") var finderFitColumns: Bool = false
+    /// Columns are fitted each time a folder opens in column view, not only on the key.
+    @AppStorage("finder.fitAuto") var finderFitAuto: Bool = false
+    @AppStorage("finder.newWindow") var finderNewWindow: Bool = false
+    @AppStorage("finder.quitCloses") var finderQuitCloses: Bool = false
+    @AppStorage("finder.visor") var finderVisor: Bool = false
+    @AppStorage("finder.terminalVisor") var terminalVisor: Bool = false
+    /// The bundle ID of the terminal app the terminal key shows and hides.
+    @AppStorage("finder.terminalApp") var terminalApp: String = "com.apple.Terminal"
+    @AppStorage("finder.invert") var finderInvert: Bool = false
+    @AppStorage("finder.moveCopy") var finderMoveCopy: Bool = false
+    @AppStorage("finder.sidebarSpacers") var finderSidebarSpacers: Bool = false
+    @AppStorage("finder.spacerCount") var finderSpacerCount: Double = 2
+
+    // More for windows
+    @AppStorage("windows.unminimize") var unminimizeOnActivate: Bool = false
+    /// True brings back every minimized window of the app, false only the one minimized last.
+    @AppStorage("windows.unminimizeAll") var unminimizeAll: Bool = true
+    @AppStorage("windows.yellowHides") var yellowHides: Bool = false
+    @AppStorage("windows.redHides") var redHides: Bool = false
+    /// Bundle IDs whose red button hides the app when it closes the last window, one on a line.
+    @AppStorage("windows.redHidesApps") var redHidesApps: String = ""
+    @AppStorage("windows.redBlocked") var redBlocked: Bool = false
+    /// Bundle IDs whose red button does nothing without ⌥, one on a line.
+    @AppStorage("windows.redBlockedApps") var redBlockedApps: String = ""
+    @AppStorage("windows.poof") var poof: Bool = false
+    @AppStorage("windows.modifierDrag") var modifierDrag: Bool = false
+    /// Carbon modifier bits, as KeyCombo has them.
+    @AppStorage("windows.dragMods") var dragMods: Int = Int(KeyCombo.control | KeyCombo.option)
+    @AppStorage("windows.dragRaise") var dragRaise: Bool = true
+    @AppStorage("windows.missionControlKeys") var missionControlKeys: Bool = false
+
+    // Perch's dock
+    @AppStorage("windows.dockMiddle") var dockMiddle: Bool = false
+    /// "minimize", "cycle" or "quit".
+    @AppStorage("windows.dockMiddleAction") var dockMiddleAction: String = "quit"
+    @AppStorage("windows.dockShiftNew") var dockShiftNew: Bool = false
+    @AppStorage("windows.dockFolderReveal") var dockFolderReveal: Bool = false
+    @AppStorage("windows.dockFinderAlt") var dockFinderAlt: Bool = false
+    /// The path of the file manager that a click on Finder's tile opens instead.
+    @AppStorage("windows.dockFinderApp") var dockFinderApp: String = ""
+
+    // Apps
+    @AppStorage("apps.autoQuit") var autoQuit: Bool = false
+    /// The rules, as JSON: AutoQuitRule.
+    @AppStorage("apps.autoQuitRules") var autoQuitRules: String = ""
+    /// Bundle IDs that Quit All leaves open, one on a line.
+    @AppStorage("apps.quitExclude") var quitExclude: String = ""
+    @AppStorage("apps.dmgLicense") var dmgLicense: Bool = false
+
+    // More for the keyboard
+    @AppStorage("keys.doubleTap") var quitDoubleTap: Bool = false
+    @AppStorage("keys.shiftGuard") var quitShift: Bool = false
+    @AppStorage("keys.capsNoDelay") var capsNoDelay: Bool = false
+    @AppStorage("keys.sounds") var shortcutSounds: Bool = false
+    @AppStorage("keys.soundName") var shortcutSoundName: String = "Tink"
+    @AppStorage("keys.fineSteps") var fineSteps: Bool = false
+    /// 0.25 or 0.5 of a step.
+    @AppStorage("keys.fineStep") var fineStep: Double = 0.25
+    @AppStorage("keys.keyboardLight") var keyboardLightKeys: Bool = false
+
+    // Screen
+    @AppStorage("screen.translateKey") var translateKey: Bool = false
+    @AppStorage("screen.qrKey") var qrKey: Bool = false
+
+    // More for sound
+    @AppStorage("sound.mediaTarget") var mediaKeysTarget: Bool = false
+    /// "music", "spotify" or "podcasts".
+    @AppStorage("sound.mediaApp") var mediaApp: String = "music"
+    @AppStorage("sound.muteTyping") var muteWhileTyping: Bool = false
+    /// Seconds after the last key before the microphone comes back.
+    @AppStorage("sound.muteTypingDelay") var muteTypingDelay: Double = 0.8
+    @AppStorage("sound.volumeCap") var volumeCapOnWake: Bool = false
+    @AppStorage("sound.volumeCapLevel") var volumeCapLevel: Double = 40
+    @AppStorage("sound.inputKey") var inputKey: Bool = false
+    @AppStorage("sound.muteQuickLook") var muteQuickLook: Bool = false
+
+    // Screenshots
+    @AppStorage("shots.autoEdit") var shotsAutoEdit: Bool = false
+    @AppStorage("shots.pointer") var shotsPointer: Bool = false
+    @AppStorage("shots.archive") var shotsArchive: Bool = false
+    @AppStorage("shots.archiveDays") var shotsArchiveDays: Double = 14
+    /// "editor", "quicklook" or "app".
+    @AppStorage("shots.openLatest") var shotsOpenLatest: String = "editor"
+
+    // More for the clipboard
+    @AppStorage("files.clearOnLock") var clearOnLock: Bool = false
+    @AppStorage("files.noUniversalClipboard") var noUniversalClipboard: Bool = false
+
+    // More for the mouse and trackpad
+    @AppStorage("mouse.centerOnWake") var centerOnWake: Bool = false
+    @AppStorage("mouse.autoHide") var autoHidePointer: Bool = false
+    /// Seconds without a move before the pointer hides.
+    @AppStorage("mouse.autoHideAfter") var autoHideAfter: Double = 3
+    @AppStorage("mouse.trackpadMiddle") var trackpadMiddle: Bool = false
+    @AppStorage("mouse.middleFingers") var middleFingers: Double = 3
+    @AppStorage("mouse.trackpadEdges") var trackpadEdges: Bool = false
+
+    // Notifications
+    @AppStorage("notify.hideShortcutsBanners") var hideShortcutsBanners: Bool = false
+
+    // AirDrop and Downloads
+    @AppStorage("files.airdropMove") var airdropMove: Bool = false
+    /// Empty means a folder named AirDrop in the home folder.
+    @AppStorage("files.airdropFolder") var airdropFolder: String = ""
+    @AppStorage("files.airdropNoFinder") var airdropNoFinder: Bool = false
+    @AppStorage("files.airdropTarget") var airdropTarget: Bool = false
+    @AppStorage("files.airdropDevice") var airdropDevice: String = ""
+    @AppStorage("files.downloadsArchive") var downloadsArchive: Bool = false
+    @AppStorage("files.downloadsDays") var downloadsDays: Double = 30
+    @AppStorage("files.downloadsLowercase") var downloadsLowercase: Bool = false
+    @AppStorage("files.icsOpen") var icsAutoOpen: Bool = false
+    @AppStorage("files.icsStripAlarms") var icsStripAlarms: Bool = false
+
+    // System
+    @AppStorage("system.accentColors") var accentColors: Bool = false
+    /// The enclosure color the hidden accent set follows, as macOS numbers them.
+    @AppStorage("system.accentSet") var accentSet: Int = 3
+    @AppStorage("system.noTextClippings") var noTextClippings: Bool = false
+
+    // Apple apps
+    @AppStorage("apps.safariDeleteNav") var safariDeleteNav: Bool = false
+    @AppStorage("apps.textEditBlank") var textEditBlank: Bool = false
+    @AppStorage("apps.mapsLanguage") var mapsLanguage: Bool = false
+    @AppStorage("apps.mapsLanguageCode") var mapsLanguageCode: String = "en"
+
     // Tools that wait on a key
     @AppStorage("tools.quickPanel") var quickPanel: Bool = false
     @AppStorage("tools.radial") var radial: Bool = false
@@ -123,6 +257,18 @@ enum ToolKeys {
         "radial": KeyCombo(kVK_ANSI_R, KeyCombo.control | KeyCombo.option),
         "color": KeyCombo(kVK_ANSI_C, KeyCombo.control | KeyCombo.option | KeyCombo.command),
         "scratch": KeyCombo(kVK_ANSI_N, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "finderVisor": KeyCombo(kVK_ANSI_F, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "terminalVisor": KeyCombo(kVK_ANSI_Grave, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "invert": KeyCombo(kVK_ANSI_A, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "moveTo": KeyCombo(kVK_ANSI_M, KeyCombo.control | KeyCombo.option | KeyCombo.shift),
+        "copyTo": KeyCombo(kVK_ANSI_C, KeyCombo.control | KeyCombo.option | KeyCombo.shift),
+        "fitColumns": KeyCombo(kVK_ANSI_Equal, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "translate": KeyCombo(kVK_ANSI_L, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "qr": KeyCombo(kVK_ANSI_B, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "input": KeyCombo(kVK_ANSI_I, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "lightUp": KeyCombo(kVK_ANSI_RightBracket, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "lightDown": KeyCombo(kVK_ANSI_LeftBracket, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "hidePointer": KeyCombo(kVK_ANSI_P, KeyCombo.control | KeyCombo.option | KeyCombo.command),
     ]
 
     private static var saved: Saved = {

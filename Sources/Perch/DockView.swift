@@ -571,6 +571,7 @@ struct AppTile: View {
         // Icons the pointer crosses during a drag stay as they are.
         if inside, model.draggingID != nil { return }
         hovering = inside
+        DockExtras.hover(item, inside)
         let previews = PreviewController.shared
         guard inside else {
             previews.iconExited(id: item.id)

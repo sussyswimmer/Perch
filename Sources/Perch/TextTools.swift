@@ -71,6 +71,9 @@ final class TextGrab {
     private var window: GrabWindow?
     private var key: EventHotKeyRef?
     private var handles = false
+    /// What happens to the picture of the box. Nil copies its text.
+    private var after: ((CGImage) -> Void)?
+    fileprivate var hint = "Drag over text · Esc to cancel"
 
     private init() {}
 
@@ -104,7 +107,14 @@ final class TextGrab {
     }
 
     func begin() {
+        begin(hint: "Drag over text · Esc to cancel", then: nil)
+    }
+
+    /// The same box, for another use of what is in it: translating it, reading codes.
+    func begin(hint: String, then: ((CGImage) -> Void)?) {
         guard window == nil else { return }
+        self.hint = hint
+        after = then
         // The panel closes first: a notice does not show while it is open, and the box is drawn on the whole screen.
         NotchController.shared.collapseAll()
         guard CGPreflightScreenCaptureAccess() else {
@@ -136,6 +146,8 @@ final class TextGrab {
 
     /// The box, in points from the top left of the screen it was drawn on.
     fileprivate func finish(_ rect: CGRect, on screen: NSScreen) {
+        let then = after
+        after = nil
         cancel()
         guard rect.width > 6, rect.height > 6,
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
@@ -157,7 +169,7 @@ final class TextGrab {
                 NoticeCenter.shared.post(.info(symbol: "text.viewfinder", title: "Could not read the screen", detail: "Nothing was copied"))
                 return
             }
-            TextReader.copyText(in: image)
+            if let then { then(image) } else { TextReader.copyText(in: image) }
         }
     }
 }
@@ -175,7 +187,7 @@ private struct GrabView: View {
                 Rectangle().fill(Color.white.opacity(0.12)).overlay(Rectangle().strokeBorder(Color.white, lineWidth: 1.5))
                     .frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY)
             } else {
-                Text("Drag over text · Esc to cancel").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Text(TextGrab.shared.hint).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.7), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

@@ -95,11 +95,18 @@ final class MediaKeys {
 
     func apply() {
         let prefs = NotchPrefs.shared
-        let on = prefs.enabled && prefs.noticeKeys && AX.trusted
+        // The tweaks of the media keys (MediaKeyTap) use the same tap, and may keep a key back.
+        let taking = MediaKeyTap.shared.wanted
+        let on = ((prefs.enabled && prefs.noticeKeys) || taking) && AX.trusted
+        if on, tap != nil, taking != active {
+            // Listening and taking need different kinds of tap.
+            stopTap()
+        }
         if on, tap == nil {
+            active = taking
             // Event type 14 is the system-defined event the special keys send.
             guard let port = CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                tap: .cgSessionEventTap, place: .headInsertEventTap, options: taking ? .defaultTap : .listenOnly,
                 eventsOfInterest: CGEventMask(1) << 14, callback: mediaKeyEvent, userInfo: nil
             ) else { return }
             let made = CFMachPortCreateRunLoopSource(nil, port, 0)
@@ -107,13 +114,20 @@ final class MediaKeys {
             CGEvent.tapEnable(tap: port, enable: true)
             tap = port
             source = made
-        } else if !on, let port = tap {
-            CGEvent.tapEnable(tap: port, enable: false)
-            if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-            CFMachPortInvalidate(port)
-            tap = nil
-            source = nil
+        } else if !on {
+            stopTap()
         }
+    }
+
+    private var active = false
+
+    private func stopTap() {
+        guard let port = tap else { return }
+        CGEvent.tapEnable(tap: port, enable: false)
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        CFMachPortInvalidate(port)
+        tap = nil
+        source = nil
     }
 
     fileprivate func pressed(_ key: Int) {
@@ -142,6 +156,10 @@ private func mediaKeyEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGE
     } else if type.rawValue == 14, let key = NSEvent(cgEvent: event), key.subtype.rawValue == 8 {
         let code = (key.data1 & 0xFFFF_0000) >> 16
         let down = ((key.data1 & 0xFF00) >> 8) == 0xA
+        let repeated = key.data1 & 0x1 != 0
+        // The tap runs on the main run loop.
+        let kept = MainActor.assumeIsolated { MediaKeyTap.shared.take(code, down: down, repeated: repeated) }
+        if kept { return nil }
         if down {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { MediaKeys.shared.pressed(code) }

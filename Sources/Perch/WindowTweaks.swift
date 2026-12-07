@@ -244,7 +244,9 @@ final class GreenButton: @unchecked Sendable {
         } ?? NSScreen.main
         guard let screen else { return }
         // The room for windows on that screen, above Perch's dock, in Accessibility coordinates.
-        let area = WindowMover.shared.area(of: screen)
+        // The same frame as the tiling's Maximize, gap included, so the two never disagree.
+        let room = WindowMover.shared.area(of: screen)
+        let area = WindowAction.maximize.frame(in: room, gap: CGFloat(SystemPrefs.shared.tilingGap)) ?? room
         let key = CFHash(window)
         let filled = abs(frame.minX - area.minX) < 6 && abs(frame.minY - area.minY) < 6 && abs(frame.width - area.width) < 6 && abs(frame.height - area.height) < 6
         if filled {

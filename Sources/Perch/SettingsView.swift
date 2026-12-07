@@ -17,7 +17,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case dock, appearance, layout, icons, widgets, spaces
     case notch, notices, clipboard, music, lyrics, glow, focus
     case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal, wallpaper
-    case panel, tools, input, sound
+    case panel, tools, input, sound, appsSystem
     case permissions
 
     var id: String { rawValue }
@@ -29,6 +29,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus]),
         SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound]),
+        SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
         SidebarSection(title: "Extras", panes: [.panel, .tools, .wheel, .carrier, .portal, .wallpaper]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
     ]
@@ -66,6 +67,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .tools: return "Tools"
         case .input: return "Mouse & Keyboard"
         case .sound: return "Sound"
+        case .appsSystem: return "Apps & System"
         case .permissions: return "Permissions"
         }
     }
@@ -100,6 +102,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .tools: return "wrench.and.screwdriver.fill"
         case .input: return "computermouse.fill"
         case .sound: return "speaker.wave.2.fill"
+        case .appsSystem: return "macwindow.badge.plus"
         case .permissions: return "hand.raised.fill"
         }
     }
@@ -139,6 +142,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .tools: return "Window fixes, clipboard and file tools, and the keys of the tools in the panel."
         case .input: return "The mouse wheel, the extra buttons and keys that are held back."
         case .sound: return "A volume for each app, the order of outputs and a key for the microphone."
+        case .appsSystem: return "Apps that quit when left alone, notifications, hidden system settings and Apple's apps."
         case .permissions: return "What macOS lets Perch see and control."
         }
     }
@@ -163,17 +167,18 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .focus: return ["Apps kept away", "Sites kept away"]
         case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
         case .launcher: return ["Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets"]
-        case .screenshots: return ["Screenshot tool", "Screenshot keys", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved"]
-        case .finder: return ["Cut and paste files", "New File in Finder's menu"]
+        case .screenshots: return ["Screenshot tool", "Screenshot keys", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved", "Open editor after capture", "Pointer in screenshots", "Old screenshots", "Open latest screenshot"]
+        case .finder: return ["Cut and paste files", "New File in Finder's menu", "Return opens", "Delete moves to Trash", "Esc goes up", "Paste as file", "Reopen closed window", "Middle click sidebar", "Fit columns", "Finder on a key", "Terminal on a key", "Invert selection", "Move to folder", "Copy to folder", "Sidebar gaps"]
         case .wheel: return ["File wheel", "Convert a file while dragging", "File converter", "Compress", "Remove metadata", "Merge PDFs", "AirDrop", "Copy Path", "Shortcuts wheel", "Settings of the wheel"]
         case .shortcuts: return ["Custom shortcuts", "Record keys", "Import shortcuts", "Export shortcuts", "Shell script"]
         case .carrier: return ["Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved"]
         case .portal: return ["Arrival animation", "Courier", "Signal", "Comet", "Teletype", "Tunnel", "Balloon", "Rocket", "Warp Jump", "UFO", "Black Hole", "Satellite", "Lightning", "Volcano", "Tornado", "Hologram", "Dragon", "Magic Hat", "Glitch", "A different one each time", "Show each arrival on the whole screen", "Play on Screen"]
         case .wallpaper: return ["Gradients", "Rings", "Ring size", "Definition", "Set as wallpaper", "Wallpaper behind Settings"]
         case .panel: return ["Menu Bar Panel", "Menu bar panel", "Tabs of the menu bar panel", "Readings in the menu bar", "CPU in the menu bar", "Alerts", "Temperature alert", "Disk full alert"]
-        case .tools: return ["Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text", "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Quick panel", "Tool ring", "Radial menu", "Color picker", "Scratchpad", "Camera mirror", "Bluetooth on sleep", "Keep awake"]
-        case .input: return ["Reverse scrolling", "Invert scroll", "Smooth scrolling", "Linear scrolling", "Scroll sideways", "Side buttons", "Mouse buttons", "Double click filter", "Key debounce", "Hyper key", "Caps Lock", "Hold to quit", "Hold to close"]
+        case .tools: return ["Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text", "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Quick panel", "Tool ring", "Radial menu", "Color picker", "Scratchpad", "Camera mirror", "Bluetooth on sleep", "Keep awake", "Yellow button hides", "Red button hides", "Red button blocked", "Puff of smoke", "Move windows with keys", "Resize windows with keys", "Unminimize", "Mission Control keys", "Universal Clipboard", "Clear on lock", "AirDrop", "Old downloads", "Lowercase endings", "Calendar invites", "Capture and Translate", "QR code"]
+        case .input: return ["Reverse scrolling", "Invert scroll", "Smooth scrolling", "Linear scrolling", "Scroll sideways", "Side buttons", "Mouse buttons", "Double click filter", "Key debounce", "Hyper key", "Caps Lock", "Hold to quit", "Hold to close", "Press twice to quit", "Shift to quit", "Caps Lock delay", "Key sounds", "Fine volume steps", "Keyboard light", "Center pointer", "Hide pointer", "Three finger middle click", "Trackpad edges"]
         case .sound: return ["Volume mixer", "Volume for each app", "Output switcher", "Preferred devices", "Device priority", "Mute microphone", "Music app"]
+        case .appsSystem: return ["Quit apps left unused", "Hide apps left unused", "Quit all apps", "Disk image licenses", "Shortcuts banners", "Hidden accent colors", "Text clippings", "Safari Delete key", "TextEdit blank document", "Maps language"]
         case .permissions: return ["Screen Recording", "Accessibility", "Automation", "Calendar", "Files and Folders", "Privacy"]
         }
     }
@@ -428,6 +433,7 @@ struct SettingsView: View {
         case .tools: ToolsPane()
         case .input: InputPane()
         case .sound: SoundPane()
+        case .appsSystem: AppsSystemPane()
         case .permissions: PermissionsPane()
         }
     }

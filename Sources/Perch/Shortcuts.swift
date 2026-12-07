@@ -33,6 +33,9 @@ enum Features {
             Feature(id: "shot.picker", title: "Screenshot: Choose a Mode", symbol: "camera.viewfinder", keywords: ["screenshot", "capture"]),
             Feature(id: "shot.pin", title: "Pin Last Screenshot", symbol: "pin.fill", keywords: ["pin", "screenshot"]),
         ]
+        for item in TweakFeatures.all {
+            list.append(Feature(id: item.id, title: item.title, symbol: item.symbol, keywords: item.keywords))
+        }
         for action in WindowAction.allCases {
             list.append(Feature(id: "tile." + action.rawValue, title: "Window: " + action.title, symbol: action.symbol, keywords: ["tile", "window"]))
         }
@@ -104,7 +107,7 @@ enum Features {
             guard DesktopLyrics.shared.enabled else { return off("Lyrics on the desktop", "Desktop Lyrics") }
             DesktopLyrics.shared.nudge(by: id == "lyrics.earlier" ? 50 : -50)
         default:
-            break
+            TweakFeatures.run(id)
         }
     }
 }

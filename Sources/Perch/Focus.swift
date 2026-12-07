@@ -339,11 +339,13 @@ struct TogglesTile: View {
     @State private var dark = false
     @State private var icons = true
     @State private var dnd = UserDefaults.standard.bool(forKey: "toggles.dnd")
+    @ObservedObject private var system = SystemToggles.shared
 
-    private static let all = ["dnd", "dark", "awake", "icons", "mic"]
+    private static let standard = ["dnd", "dark", "awake", "icons", "mic"]
+    private static let all = standard + SystemToggles.ids
     private var chosen: [String] {
         let listed = (spec.label ?? "").split(separator: ",").map(String.init).filter(Self.all.contains)
-        return listed.isEmpty ? Self.all : listed
+        return listed.isEmpty ? Self.standard : listed
     }
 
     var body: some View {
@@ -368,12 +370,12 @@ struct TogglesTile: View {
     }
 
     private func title(_ id: String) -> String {
-        ["dnd": "Focus", "dark": "Dark Mode", "awake": "Keep Awake", "icons": "Desktop Icons", "mic": "Mic Mute"][id] ?? id
+        ["dnd": "Focus", "dark": "Dark Mode", "awake": "Keep Awake", "icons": "Desktop Icons", "mic": "Mic Mute"][id] ?? SystemToggles.title(id)
     }
 
     private func button(_ id: String) -> some View {
-        let on = id == "dnd" ? dnd : id == "dark" ? dark : id == "awake" ? awake.on : id == "icons" ? !icons : capture.muted
-        let symbol = ["dnd": "moon.fill", "dark": "circle.lefthalf.filled", "awake": "cup.and.saucer.fill", "icons": "eye.slash.fill", "mic": "mic.slash.fill"][id] ?? "circle"
+        let on = id == "dnd" ? dnd : id == "dark" ? dark : id == "awake" ? awake.on : id == "icons" ? !icons : id == "mic" ? capture.muted : system.on(id)
+        let symbol = ["dnd": "moon.fill", "dark": "circle.lefthalf.filled", "awake": "cup.and.saucer.fill", "icons": "eye.slash.fill", "mic": "mic.slash.fill"][id] ?? SystemToggles.symbol(id)
         return Button { flip(id) } label: {
             Image(systemName: symbol).font(.system(size: 13 * t.u, weight: .semibold))
                 .foregroundStyle(on ? (t.accent.luminance > 0.55 ? Color.black : Color.white) : t.fg)
@@ -389,6 +391,7 @@ struct TogglesTile: View {
     private func read() {
         dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
         icons = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop") as? Bool ?? true
+        if chosen.contains(where: SystemToggles.ids.contains) { system.read() }
     }
 
     private func flip(_ id: String) {
@@ -414,6 +417,8 @@ struct TogglesTile: View {
             }
         case "mic":
             capture.setMuted(!capture.muted)
+        case let other where SystemToggles.ids.contains(other):
+            system.flip(other)
         default:
             // Focus has no switch an app may press. A shortcut named "Perch Focus", made once in
             // Shortcuts with the action Set Focus (Toggle), does it.

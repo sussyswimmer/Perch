@@ -13,13 +13,14 @@ final class ColorPick: ObservableObject {
     static let shared = ColorPick()
 
     enum Format: String, CaseIterable, Identifiable {
-        case hex, rgb, hsl, swiftUI, appKit
+        case hex, rgb, hsl, oklch, swiftUI, appKit
         var id: String { rawValue }
         var title: String {
             switch self {
             case .hex: return "Hex"
             case .rgb: return "RGB"
             case .hsl: return "HSL"
+            case .oklch: return "OKLCH"
             case .swiftUI: return "SwiftUI"
             case .appKit: return "NSColor"
             }
@@ -95,11 +96,32 @@ final class ColorPick: ObservableObject {
             }
             let h = Int((hue * 360).rounded()), s = Int((saturation * 100).rounded()), l = Int((light * 100).rounded())
             return "hsl(\(h), \(s)%, \(l)%)"
+        case .oklch:
+            return oklch(r, g, b)
         case .swiftUI:
             return String(format: "Color(red: %.3f, green: %.3f, blue: %.3f)", r, g, b)
         case .appKit:
             return String(format: "NSColor(srgbRed: %.3f, green: %.3f, blue: %.3f, alpha: 1)", r, g, b)
         }
+    }
+
+    /// sRGB to OKLab to OKLCH, the way CSS writes it.
+    private static func oklch(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> String {
+        func linear(_ c: CGFloat) -> Double {
+            let v = Double(c)
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let red = linear(r), green = linear(g), blue = linear(b)
+        let l = cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue)
+        let m = cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue)
+        let s = cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue)
+        let lightness = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        let chroma = (a * a + bb * bb).squareRoot()
+        var hue = chroma < 0.0001 ? 0 : atan2(bb, a) * 180 / .pi
+        if hue < 0 { hue += 360 }
+        return String(format: "oklch(%.1f%% %.3f %.1f)", lightness * 100, chroma, hue)
     }
 }
 
@@ -117,6 +139,8 @@ final class CleaningMode: ObservableObject {
     private var limit: Timer?
     private var bothSince: Date?
     private var check: Timer?
+    /// Cat mode keeps the screen and the pointer; only the keys are taken.
+    private var blackout = true
     /// Set by the key tap's thread: both ⌘ keys are down.
     private let both = UnsafeMutablePointer<Int32>.allocate(capacity: 1)
 
@@ -124,7 +148,7 @@ final class CleaningMode: ObservableObject {
         both.initialize(to: 0)
     }
 
-    func start() {
+    func start(blackout: Bool = true) {
         guard !on else { return }
         guard PermissionAsk.accessibility("To keep the keys from the apps while you wipe the keyboard, Perch has to take them first, and macOS allows that only with Accessibility.") else { return }
         var events: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
@@ -141,7 +165,8 @@ final class CleaningMode: ObservableObject {
         guard made.start() else { return }
         tap = made
         both.pointee = 0
-        for screen in NSScreen.screens {
+        self.blackout = blackout
+        for screen in blackout ? NSScreen.screens : [] {
             let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.level = .screenSaver
             window.backgroundColor = .black
@@ -153,7 +178,11 @@ final class CleaningMode: ObservableObject {
             window.orderFrontRegardless()
             windows.append(window)
         }
-        NSCursor.hide()
+        if blackout {
+            NSCursor.hide()
+        } else {
+            NoticeCenter.shared.post(.info(symbol: "cat.fill", title: "Keyboard locked", detail: "Hold both ⌘ keys to unlock"), hold: 4)
+        }
         on = true
         limit = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { _ in
             MainActor.assumeIsolated { CleaningMode.shared.stop() }
@@ -187,7 +216,7 @@ final class CleaningMode: ObservableObject {
         bothSince = nil
         windows.forEach { $0.orderOut(nil) }
         windows = []
-        NSCursor.unhide()
+        if blackout { NSCursor.unhide() }
     }
 }
 

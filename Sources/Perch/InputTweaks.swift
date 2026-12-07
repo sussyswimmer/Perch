@@ -30,10 +30,14 @@ final class InputTweaks: @unchecked Sendable {
         var quitHold = false
         var closeHold = false
         var holdTime = 0.7
+        /// ⌘Q and ⌘W pressed twice in a row instead of held.
+        var doubleTap = false
+        /// ⌘Q and ⌘W do nothing; ⇧⌘Q quits and ⇧⌘W closes.
+        var shiftGuard = false
 
         var wheel: Bool { invert || sideways || smooth || linear || buttonKeys[100] != nil || buttonKeys[101] != nil }
         var buttons: Bool { sideButtons || buttonKeys.keys.contains { $0 < 100 } }
-        var keys: Bool { debounce || superKey || quitHold || closeHold }
+        var keys: Bool { debounce || superKey || quitHold || closeHold || doubleTap || shiftGuard }
         var any: Bool { wheel || buttons || clickFilter || keys }
 
         var events: [CGEventType] {
@@ -60,6 +64,8 @@ final class InputTweaks: @unchecked Sendable {
     private var superDown = false
     private var lastTilt = 0.0
     private var swallowedButtons = Set<Int>()
+    private var tappedAt: [Int64: Double] = [:]
+    private var keptUps = Set<Int64>()
 
     // The key that is being held to quit or close. Both threads use these, under the lock.
     private var holdCode: Int64?
@@ -107,6 +113,8 @@ final class InputTweaks: @unchecked Sendable {
         made.quitHold = prefs.quitHold
         made.closeHold = prefs.closeHold
         made.holdTime = max(0.3, min(2, prefs.holdTime))
+        made.doubleTap = prefs.quitDoubleTap
+        made.shiftGuard = prefs.quitShift && !prefs.quitDoubleTap
 
         let wanted = made.any && Tools.running && AX.trusted
         lock.withLock { config = wanted ? made : Config() }
@@ -132,6 +140,8 @@ final class InputTweaks: @unchecked Sendable {
     /// The tap missed events for a moment, so nothing it remembers about held keys is sure.
     private func forget() {
         superDown = false
+        keptUps.removeAll()
+        tappedAt.removeAll()
         lock.withLock {
             holdCode = nil
             holdSerial += 1
@@ -286,6 +296,9 @@ final class InputTweaks: @unchecked Sendable {
             return false
         }
         let held = event.flags.rawValue & Self.modifierMask
+        if now.doubleTap || now.shiftGuard, code == Int64(kVK_ANSI_Q) || code == Int64(kVK_ANSI_W) {
+            return guardStyle(code, down: down, held: held, repeated: repeated, event, now)
+        }
         let guarded = (code == Int64(kVK_ANSI_Q) && now.quitHold) || (code == Int64(kVK_ANSI_W) && now.closeHold)
         if guarded, held == CGEventFlags.maskCommand.rawValue || lock.withLock({ holdCode == code }) {
             return hold(code, down: down, repeated: repeated, time: now.holdTime)
@@ -302,6 +315,48 @@ final class InputTweaks: @unchecked Sendable {
         let bit: UInt64 = code == Int64(kVK_RightCommand) ? 0x10 : code == Int64(kVK_RightOption) ? 0x40 : 0x2000
         superDown = event.flags.rawValue & bit != 0
         return true
+    }
+
+    // MARK: Pressing ⌘Q and ⌘W twice, or with ⇧
+
+    private func guardStyle(_ code: Int64, down: Bool, held: UInt64, repeated: Bool, _ event: CGEvent, _ now: Config) -> Bool {
+        if !down { return keptUps.remove(code) != nil }
+        let command = CGEventFlags.maskCommand.rawValue
+        let shift = CGEventFlags.maskShift.rawValue
+        let quit = code == Int64(kVK_ANSI_Q)
+        if now.shiftGuard {
+            if held == command | shift {
+                // ⇧⌘Q goes on as ⌘Q.
+                event.flags = CGEventFlags(rawValue: event.flags.rawValue & ~shift)
+                return false
+            }
+            guard held == command else { return false }
+            keptUps.insert(code)
+            if !repeated { prompt(quit ? "Press ⇧⌘Q to quit" : "Press ⇧⌘W to close", seconds: 1) }
+            return true
+        }
+        guard held == command else { return false }
+        keptUps.insert(code)
+        if repeated { return true }
+        let clock = ProcessInfo.processInfo.systemUptime
+        if let last = tappedAt[code], clock - last < 0.6 {
+            tappedAt[code] = nil
+            keptUps.remove(code)
+            DispatchQueue.main.async { MainActor.assumeIsolated { HoldHUD.shared.hide() } }
+            return false
+        }
+        tappedAt[code] = clock
+        prompt(quit ? "Press ⌘Q again to quit" : "Press ⌘W again to close", seconds: 0.6)
+        return true
+    }
+
+    private func prompt(_ text: String, seconds: Double) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                HoldHUD.shared.show(text, seconds: seconds)
+                DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.1) { MainActor.assumeIsolated { HoldHUD.shared.hide() } }
+            }
+        }
     }
 
     // MARK: Holding ⌘Q and ⌘W

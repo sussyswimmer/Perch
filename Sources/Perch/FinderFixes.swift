@@ -16,7 +16,8 @@ final class FinderCut: @unchecked Sendable {
     static let shared = FinderCut()
 
     private let lock = NSLock()
-    private var tap: KeyTap?
+    /// True while cut and paste is on. The key tap is FinderKeys's, shared with the other Finder keys.
+    private var isActive = false
     private var observer: NSObjectProtocol?
     private var finderFront = false
     /// True after ⌘X on files, until they are pasted or something else is copied.
@@ -30,20 +31,22 @@ final class FinderCut: @unchecked Sendable {
 
     private init() {}
 
-    var running: Bool { tap?.running ?? false }
+    var active: Bool { lock.withLock { isActive } }
+    var running: Bool { active && FinderKeys.shared.running }
 
-    /// Starts or stops the tap, after the setting and the permission.
+    /// Starts or stops cut and paste, after the setting and the permission.
     @MainActor
     func apply() {
         let wanted = SystemPrefs.shared.finderCut && HotkeyCenter.shared.enabled && AX.trusted
         guard wanted else {
-            tap?.stop()
             if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
             observer = nil
             lock.withLock {
                 pending = false
                 releaseAsCopy = false
+                isActive = false
             }
+            FinderKeys.shared.apply()
             return
         }
         // The keys that type c, x and v in the keyboard layout in use.
@@ -64,16 +67,12 @@ final class FinderCut: @unchecked Sendable {
                 self?.lock.withLock { self?.finderFront = finder }
             }
         }
-        if tap == nil {
-            tap = KeyTap(name: "perch.findercut", events: [.keyDown, .keyUp]) { [unowned self] type, event in
-                self.handle(type, event)
-                // The key always goes on to Finder, as it came or changed. None is kept.
-                return false
-            }
-            tap?.reset = { [unowned self] in self.lock.withLock { self.releaseAsCopy = false } }
-        }
-        tap?.start()
+        lock.withLock { isActive = true }
+        FinderKeys.shared.apply()
     }
+
+    /// The tap missed keys for a moment.
+    func forgetKeys() { lock.withLock { releaseAsCopy = false } }
 
     /// True when the keys go into a text field: a file being renamed, the search field. There
     /// ⌘X and ⌘V must stay cut and paste of text. When Finder does not answer, the same.
@@ -89,7 +88,8 @@ final class FinderCut: @unchecked Sendable {
         return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField"].contains(name)
     }
 
-    private func handle(_ type: CGEventType, _ event: CGEvent) {
+    /// Called by FinderKeys's tap. The key always goes on to Finder, as it came or changed.
+    func handle(_ type: CGEventType, _ event: CGEvent) {
         if Synthetic.isOurs(event) { return }
         let code = event.getIntegerValueField(.keyboardEventKeycode)
         let (front, c, x, v, waiting, count, release): (Bool, Int64, Int64, Int64, Bool, Int, Bool) = lock.withLock {

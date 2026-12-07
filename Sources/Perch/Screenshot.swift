@@ -207,7 +207,7 @@ final class Screenshotter: ObservableObject {
         if rect != nil { config.sourceRect = area }
         config.width = max(Int((area.width * scale).rounded()), 2)
         config.height = max(Int((area.height * scale).rounded()), 2)
-        config.showsCursor = false
+        config.showsCursor = ShotExtras.pointer
         config.captureResolution = .best
         return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
@@ -247,6 +247,7 @@ final class Screenshotter: ObservableObject {
             }
         }
         ShotHUD.shared.show(shot)
+        ShotExtras.adopted(shot)
     }
 
     // MARK: Choosing an area or a window

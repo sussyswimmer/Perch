@@ -532,6 +532,7 @@ struct ScreenshotsPane: View {
                         Button("Choose…", action: chooseFolder)
                     }
                 }
+                ShotTweakSettings()
             }
         }
     }
@@ -605,6 +606,7 @@ struct FinderPane: View {
                 }
                 if prefs.finderNewFile { extensionStatus }
             }
+            FinderTweakSettings()
         }
         .onAppear(perform: refresh)
     }

@@ -213,7 +213,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Dock | Size, magnification, auto-hide, open apps, a dock on every display |
+| Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, bar tint, a picture behind the bar, blur, tile color and accent, corners, border, shadow, app icons |
 | Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
 | Widgets | The tiles of this Space and their sizes, clock format, weather by location or city, units |
@@ -227,10 +227,14 @@ Command-9 open the first nine panes. The window can be made taller.
 | Focus | Apps and sites kept away during a focus session |
 | Windows | The window switcher on Command-Tab, window tiling and its keys |
 | Launcher | Search, commands, snippets and AI answers, in place of Spotlight |
-| Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5 |
-| Finder | Cut and paste for files, New File in the right-click menu |
+| Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |
+| Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder, sidebar gaps |
 | Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
 | Shortcuts | Your own keys for apps, files, commands, scripts and Perch's features |
+| Mouse & Keyboard | The wheel, the extra buttons, held keys, ⌘Q and ⌘W pressed twice or with ⇧, Caps Lock without its wait, a sound for chosen keys, small volume and brightness steps, keys for the keyboard light, the pointer after waking and at rest, trackpad taps and edges |
+| Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking, Quick Look kept silent |
+| Apps & System | Apps that quit or hide when left unused, apps Quit All leaves open, disk image licenses, the banners of running shortcuts, hidden accent colors, text clippings, Delete in Safari, TextEdit and Maps |
+| Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
 | Carrier | Pictures from a phone to this Mac |
 | Wallpaper | Light and abstract gradients, rings from any picture, set as wallpaper, put the earlier one back |
 | Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Calendar |
@@ -293,6 +297,18 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Full Disk Access | Message notices (only with that setting on) | No message notices |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
 | System Audio Recording | The screen glow follows the sound the Mac plays | A soft glow that does not move with the music |
+| Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, Mission Control keys, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
+| Automation (Finder, Mail) | ⌘V as a file, move and copy to a folder, invert, reopened windows, ⌘Q in Finder; the link of a Mail message | That one action says where to allow it |
+| Screen Recording (also) | Capture and Translate, scanning a code on the screen | The box asks for it first |
+| System Audio Recording (also) | Quick Look kept silent | Quick Look plays its sound |
+
+While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
+while it lasts.
+
+The options that change a setting of macOS or of another app (Universal Clipboard, accent colors, text clippings,
+TextEdit, Maps) keep the earlier value in `defaults-restore.json` in Application Support/Perch and put it back when
+the option goes off or Perch quits. A small helper started with Perch puts them back if Perch ends any other way.
+Caps Lock's wait is the exception: the keyboard driver keeps no earlier value, so it comes back with the next restart.
 
 Perch keeps everything on the Mac, with these exceptions:
 
@@ -302,6 +318,7 @@ Perch keeps everything on the Mac, with these exceptions:
 - The screen glow listens to the sound the Mac plays, never the microphone, and keeps none of it.
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
+- Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
 
 Temperature and fan speed are read from the SMC, graphics load from the IORegistry. A Mac that does not report one
 of them shows its thermal state, or "--", instead.
@@ -369,6 +386,17 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/Previews.swift`: window previews (ScreenCaptureKit) and window actions (Accessibility)
 - `Sources/Perch/SettingsView.swift`, `SettingsPanes.swift`, `Prefs.swift`: settings
 - `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
+- `Sources/Perch/TweakKit.swift`: what the smaller options share: focus checks, the app in front, other apps' settings kept and put
+  back (with the helper that outlives a crash), and their commands and features
+- `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths, sidebar gaps
+- `Sources/Perch/WindowClicks.swift`: window buttons, moving windows and Mission Control keys (one mouse tap), minimized windows,
+  the window commands, clicks on Perch's dock
+- `Sources/Perch/AppTweaks.swift`: apps left unused, app settings, permissions, disk image licenses, quiet key listeners, Caps Lock,
+  the media keys, the keyboard light, the Shortcut Inspector
+- `Sources/Perch/ScreenTweaks.swift`: translation, codes, screenshot options, the clipboard, volume and brightness steps, sound,
+  the pointer and the trackpad (the multitouch library is looked up by name, like Hardware.swift does)
+- `Sources/Perch/SystemTweaks.swift`: Notification Center, AirDrop and Downloads, the system's switches, Apple's apps
+- `Sources/Perch/TweakPanes.swift`: their settings, in the panes they belong to, and the Apps & System pane
 - `Scripts/make-icon.sh`: regenerates the app icon
 
 ## Checking the interface without launching it

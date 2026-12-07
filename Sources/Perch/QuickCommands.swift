@@ -47,7 +47,7 @@ enum QuickCommands {
             if awake.on { awake.release() } else { awake.set(minutes: nil) }
             say("cup.and.saucer.fill", awake.on ? "Keeping the Mac awake" : "The Mac may sleep again", awake.on ? "Run the command again to stop" : "")
         },
-    ] + more + volumes
+    ] + more + volumes + TweakCommands.all
 
     /// The rest of what the system can do from the launcher: power, apps, sound.
     private static let more: [QuickCommand] = [
@@ -73,7 +73,8 @@ enum QuickCommands {
             id: "quitall", title: "Quit All Applications", symbol: "xmark.square.fill", keywords: ["quit", "all", "apps", "applications", "close"],
             confirm: ("Quit every open app?", "Each app is asked to quit, and may ask about unsaved changes. Finder and Perch stay open.", "Quit All")
         ) {
-            for app in openApps() where app.bundleIdentifier != "com.apple.finder" { app.terminate() }
+            let keep = AppTweaks.quitExcluded
+            for app in openApps() where app.bundleIdentifier != "com.apple.finder" && !keep.contains(app.bundleIdentifier ?? "") { app.terminate() }
         },
         QuickCommand(id: "hideothers", title: "Hide All Apps Except Frontmost", symbol: "eye.slash.fill", keywords: ["hide", "others", "apps", "except"]) {
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier

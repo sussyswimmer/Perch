@@ -4,7 +4,7 @@ import SwiftUI
 // The panes in Settings for the menu bar panel and the tools it holds.
 
 /// A key that can be recorded, for one tool.
-private struct ToolKeyRow: View {
+struct ToolKeyRow: View {
     let id: String
     let title: String
     var caption: String?
@@ -141,11 +141,13 @@ struct InputPane: View {
             SettingsSection("Quit and Close") {
                 FeatureToggle("tool.quitHold")
                 FeatureToggle("tool.closeHold")
+                QuitKeyToggles()
                 if prefs.quitHold || prefs.closeHold {
                     SliderRow(title: "Hold for", value: $prefs.holdTime, range: 0.3...2, display: { String(format: "%.1f s", $0) })
                         .onChange(of: prefs.holdTime) { _, _ in Tools.applyAll() }
                 }
             }
+            InputTweakSettings()
         }
     }
 }
@@ -199,6 +201,7 @@ struct SoundPane: View {
             SettingsSection("Music App") {
                 FeatureToggle("tool.musicBlock")
             }
+            SoundTweakSettings()
         }
         .onAppear { sound.read() }
     }
@@ -226,6 +229,7 @@ struct ToolsPane: View {
                     SliderRow(title: "After the pointer rests for", value: $prefs.focusDelay, range: 0.05...1, display: { String(format: "%.2f s", $0) })
                 }
             }
+            WindowTweakSettings()
             SettingsSection("Apps to Leave Alone", note: "One bundle ID per line") {
                 TextEditor(text: $prefs.leaveAlone)
                     .font(.system(size: 12, design: .monospaced))
@@ -243,12 +247,13 @@ struct ToolsPane: View {
                 FeatureToggle("tool.clearClipboard")
                 if prefs.clearClipboard {
                     SliderRow(title: "Empty it after", value: $prefs.clearAfter, range: 1...60, display: { String(Int($0)) + " min" })
+                    FeatureToggle("tool.clearOnLock")
                 }
-                FeatureToggle("tool.renameKey")
-                if prefs.renameKey { ToolKeyRow(id: "rename", title: "Key that renames in Finder") }
+                FeatureToggle("tool.noUniversalClipboard")
                 FeatureToggle("tool.dmgInstall")
                 if prefs.dmgInstall { ToggleRow(title: "Move the image to the Trash after installing", isOn: $prefs.dmgTrash) }
             }
+            FileTweakSettings()
             SettingsSection("Tools on a Key") {
                 FeatureToggle("tool.quickPanel")
                 if prefs.quickPanel { ToolKeyRow(id: "quickPanel", title: "Key for the quick panel") }
@@ -260,6 +265,7 @@ struct ToolsPane: View {
                 if prefs.scratchKey { ToolKeyRow(id: "scratch", title: "Key for the scratchpad") }
                 FeatureToggle("tool.cameraKey")
                 if prefs.cameraKey { ToolKeyRow(id: "camera", title: "Key for the camera mirror") }
+                ScreenKeyRows()
             }
             SettingsSection("In the Quick Panel and the Ring") {
                 ForEach(ToolBox.all) { tool in

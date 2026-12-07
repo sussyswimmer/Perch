@@ -40,6 +40,7 @@ extension View {
                      before: @escaping () -> Void = {}, onLoaded: (() -> Void)? = nil) -> some View {
         background(AnchorView(anchor: anchor))
             .onTapGesture {
+                if case .folder(let url, _) = source, DockExtras.revealFolder(url) { return }
                 before()
                 guard let origin = anchor.rect else { return }
                 FolderOverlay.shared.toggle(
