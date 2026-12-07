@@ -494,6 +494,7 @@ struct AppsModule: View {
     /// For pictures: the first screen, whatever was found.
     var start = false
     @ObservedObject private var center = AppCenter.shared
+    @ObservedObject private var updater = AppUpdater.shared
 
     var body: some View {
         if start || (!center.reviewing && center.apps.isEmpty && (center.scanning || center.scannedAt == nil)) {
@@ -533,6 +534,14 @@ struct AppsModule: View {
                 center.reviewing = true
             })
         }
+        let updates = updater.updates.count
+        lines.append(CleanerSummaryLine(
+            id: "updates", title: "Updates", count: updater.checkedAt == nil || updater.checking ? nil : String(updates),
+            value: updater.checking ? "…" : updater.checkedAt == nil ? "Not checked" : updates == 0 ? "Up to date" : ""
+        ) {
+            center.tab = .updates
+            center.reviewing = true
+        })
         add(.intel, "Intel only")
         add(.appStore, "From the App Store")
         add(.homebrew, "From Homebrew")
@@ -556,9 +565,11 @@ struct AppsModule: View {
     }
 }
 
-/// The lists behind the summary: every app with what it left, and the leftovers of removed apps.
+/// The lists behind the summary: every app with what it left, the leftovers of removed apps, and
+/// the updates.
 struct AppsDetail: View {
     @ObservedObject private var center = AppCenter.shared
+    @ObservedObject private var updater = AppUpdater.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -573,6 +584,8 @@ struct AppsDetail: View {
                 }
             case .leftovers:
                 LeftoversList()
+            case .updates:
+                UpdatesList()
             }
         }
     }
@@ -616,6 +629,7 @@ struct AppsDetail: View {
         switch tab {
         case .apps: return String(center.apps.count)
         case .leftovers: return String(Set(center.orphans.compactMap(\.ownerID)).count)
+        case .updates: return updater.checkedAt == nil || updater.checking ? "" : String(updater.updates.count)
         }
     }
 }

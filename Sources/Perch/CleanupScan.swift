@@ -459,6 +459,55 @@ enum CleanupCheck {
             note(read ? "PASS: the Mach-O reader" : "FAIL: the Mach-O reader")
             exit(read ? 0 : 1)
         }
+        if args.contains("--startup-check") {
+            // Startup & Extensions as the window reads them, on this Mac or on --home; nothing changes.
+            let context = self.context()
+            let items = StartupScan.all(context)
+            for item in items {
+                var state: [String] = []
+                if item.running { state.append("running") }
+                if item.off { state.append("off") }
+                if item.programMissing { state.append("program gone") }
+                if item.admin { state.append("admin") }
+                print([item.group.rawValue, item.title, item.detail, state.joined(separator: ","), context.shows(item.url)].joined(separator: "\t"))
+            }
+            let counts = StartupGroup.allCases.map { group in String(items.filter { $0.group == group }.count) + " " + group.title.lowercased() }
+            note(counts.joined(separator: ", "))
+            exit(0)
+        }
+        if args.contains("--updates-check") {
+            // The version reader and the appcast reader on made-up input, then the real check
+            // (network: each app's appcast and itunes.apple.com).
+            var wrong: [String] = []
+            let pairs: [(String, String, ComparisonResult)] = [("1.9", "1.10", .orderedAscending), ("2.0", "2", .orderedSame), ("3.5.10", "3.5.9", .orderedDescending), ("1.0b2", "1.0b10", .orderedAscending)]
+            for (a, b, expected) in pairs where AppUpdates.compare(a, b) != expected { wrong.append(a + " vs " + b) }
+            let feed = """
+            <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+            <item><enclosure url="https://example.com/a.zip" sparkle:version="120" sparkle:shortVersionString="1.2"/></item>
+            <item><sparkle:version>140</sparkle:version><sparkle:shortVersionString>1.4</sparkle:shortVersionString><enclosure url="https://example.com/b.zip"/></item>
+            <item><sparkle:channel>beta</sparkle:channel><enclosure url="https://example.com/c.zip" sparkle:version="150" sparkle:shortVersionString="1.5b1"/></item>
+            <item><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion><enclosure url="https://example.com/d.zip" sparkle:version="160" sparkle:shortVersionString="1.6"/></item>
+            </channel></rss>
+            """
+            let newest = AppUpdates.newest(appcast: Data(feed.utf8))
+            if newest?.version != "140" || newest?.short != "1.4" { wrong.append("appcast gave " + (newest?.short ?? "nothing")) }
+            note(wrong.isEmpty ? "PASS: versions and appcasts" : "FAIL: " + wrong.joined(separator: "; "))
+            let started = Date()
+            let probes = AppInventory.list(.live(), casks: AppInventory.casks()).map(AppUpdates.probe)
+            let lock = NSLock()
+            var found: [AppUpdate] = []
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                let list = await AppUpdates.check(probes)
+                lock.withLock { found = list }
+                done.signal()
+            }
+            done.wait()
+            for update in found { print([update.name, update.installed, update.latest, update.sourceTitle].joined(separator: "\t")) }
+            let asked = probes.filter { $0.cask == nil && ($0.source == .appStore || $0.feed != nil) }.count
+            note(String(probes.count) + " apps, " + String(asked) + " asked over the network, " + String(found.count) + " updates, " + String(format: "%.1f s", Date().timeIntervalSince(started)))
+            exit(wrong.isEmpty ? 0 : 1)
+        }
         if args.contains("--lens-test") {
             // Space Lens: first a made-up folder with known sizes, then the home folder (or the
             // folder after the flag) with the time and memory the walk took.

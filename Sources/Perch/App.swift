@@ -565,6 +565,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Uninstaller.shared.showDemo()
             AppCenter.shared.showDemo()
             SpaceLens.shared.showDemo()
+            AppUpdater.shared.showDemo()
+            StartupCenter.shared.showDemo()
             Brew.shared.showDemo()
             MediaTools.shared.showDemo()
         }
@@ -840,6 +842,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             AppCenter.shared.reviewing = true
             AppCenter.shared.tab = .leftovers
         }
+        cleaner("apps-updates", .applications) {
+            AppCenter.shared.reviewing = true
+            AppCenter.shared.tab = .updates
+        }
+        cleaner("startup-start", .startup, start: true)
+        cleaner("startup-summary", .startup) { StartupCenter.shared.reviewing = false }
+        cleaner("startup", .startup, height: 1000) { StartupCenter.shared.reviewing = true }
         shots.append(("cleanup-review", CGSize(width: 580, height: 420), {
             let rows = CleanupScanner.shared.items.filter { $0.chosen && $0.selectable }
             let context = CleanupContext.fake(home: URL(fileURLWithPath: "/Users/you"), root: URL(fileURLWithPath: "/"))

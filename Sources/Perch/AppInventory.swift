@@ -213,7 +213,7 @@ enum AppInventory {
 }
 
 enum AppsTab: String, CaseIterable, Identifiable {
-    case apps, leftovers
+    case apps, leftovers, updates
 
     var id: String { rawValue }
 
@@ -221,6 +221,7 @@ enum AppsTab: String, CaseIterable, Identifiable {
         switch self {
         case .apps: return "Apps"
         case .leftovers: return "Leftovers"
+        case .updates: return "Updates"
         }
     }
 }

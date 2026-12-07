@@ -273,18 +273,7 @@ final class Brew: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             if fetch { _ = runProcess(brew, ["update", "--quiet"]) }
             let result = runProcess(brew, ["outdated", "--json=v2"])
-            var list: [BrewPackage] = []
-            // The answer can have warnings before it: the JSON starts at the first brace.
-            if let start = result.output.firstIndex(of: "{"), let data = String(result.output[start...]).data(using: .utf8),
-               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                for (key, cask) in [("formulae", false), ("casks", true)] {
-                    for entry in root[key] as? [[String: Any]] ?? [] {
-                        guard let name = entry["name"] as? String else { continue }
-                        let installed = (entry["installed_versions"] as? [String])?.last ?? (entry["installed_versions"] as? String) ?? ""
-                        list.append(BrewPackage(name: name, installed: installed, latest: entry["current_version"] as? String ?? "", cask: cask))
-                    }
-                }
-            }
+            let list = Brew.outdated(result.output)
             let formulae = runProcess(brew, ["list", "--formula", "-1"]).output.split(separator: "\n").count
             let casks = runProcess(brew, ["list", "--cask", "-1"]).output.split(separator: "\n").count
             let failed = result.status != 0
@@ -298,6 +287,22 @@ final class Brew: ObservableObject {
                 }
             }
         }
+    }
+
+    /// The packages in the answer of brew outdated --json=v2.
+    nonisolated static func outdated(_ output: String) -> [BrewPackage] {
+        var list: [BrewPackage] = []
+        // The answer can have warnings before it: the JSON starts at the first brace.
+        guard let start = output.firstIndex(of: "{"), let data = String(output[start...]).data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return list }
+        for (key, cask) in [("formulae", false), ("casks", true)] {
+            for entry in root[key] as? [[String: Any]] ?? [] {
+                guard let name = entry["name"] as? String else { continue }
+                let installed = (entry["installed_versions"] as? [String])?.last ?? (entry["installed_versions"] as? String) ?? ""
+                list.append(BrewPackage(name: name, installed: installed, latest: entry["current_version"] as? String ?? "", cask: cask))
+            }
+        }
+        return list
     }
 
     /// Updates one package, or all of them when none is named.

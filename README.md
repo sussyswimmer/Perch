@@ -235,7 +235,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Cleaner | Opens Perch Cleaner, a black window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Space Lens: a ring map of the home folder, the whole disk, another disk or any folder, with the largest files and a basket of ticked items. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, and the leftovers of apps already gone. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access |
+| Cleaner | Opens Perch Cleaner, a black window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Space Lens: a ring map of the home folder, the whole disk, another disk or any folder, with the largest files and a basket of ticked items. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Startup & Extensions: launch agents (the user's own turn off and on), background services, Chrome, Brave, Edge and Arc extensions, and plug-ins, with a button to the Login Items settings. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access |
 | Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, bar tint, a picture behind the bar, blur, tile color and accent, corners, border, shadow, app icons |
 | Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
@@ -472,7 +472,14 @@ last opened, size) and checks the Mach-O reader. `--lens-test [folder]` first ma
 sizes (a hard-linked file, small files, a link to `/`, a folder no one can open) and checks every number, then maps
 the home folder, or the folder given, and prints its time and peak memory. On an M-series MacBook with a 291 GB
 home folder of 3.7 million files it took 50 s and peaked at 268 MB (2026-12-07). Folders under 1 MB keep their size
-but not what is inside them, so the map stays small.
+but not what is inside them, so the map stays small. `--startup-check` lists what Startup & Extensions reads (takes
+`--home`). `--updates-check` checks the version and appcast readers on made-up input, then runs the real check.
+
+Updates in Perch Cleaner is the one part of it that uses the network, and only when Updates is opened: it reads each
+Sparkle app's own appcast (the `SUFeedURL` in its Info.plist) and asks `itunes.apple.com` about App Store apps, at
+most six requests at a time, and keeps the answer for 12 hours. Homebrew apps are asked of Homebrew. Nothing is
+downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at the app, and Homebrew
+updates casks after a question that shows the command.
 
 ## Live status, focus and more
 
