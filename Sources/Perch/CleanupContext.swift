@@ -21,7 +21,7 @@ enum CleanupCategory: String, CaseIterable, Sendable {
     case appCaches, systemCaches, appLogs, crashReports, systemLogs, brokenSettings, brokenStartup
     case leftovers, xcode, developer, homebrew, backups, iosUpdates, mailDownloads, installers
     case trash, purgeable
-    case uninstall
+    case uninstall, lens
 
     var title: String {
         switch self {
@@ -43,6 +43,7 @@ enum CleanupCategory: String, CaseIterable, Sendable {
         case .trash: return "Trash"
         case .purgeable: return "Purgeable space"
         case .uninstall: return "Uninstall"
+        case .lens: return "Space Lens"
         }
     }
 
@@ -67,6 +68,7 @@ enum CleanupCategory: String, CaseIterable, Sendable {
         case .trash: return "trash"
         case .purgeable: return "externaldrive"
         case .uninstall: return "xmark.app"
+        case .lens: return "chart.pie"
         }
     }
 }

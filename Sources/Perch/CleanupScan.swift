@@ -459,6 +459,31 @@ enum CleanupCheck {
             note(read ? "PASS: the Mach-O reader" : "FAIL: the Mach-O reader")
             exit(read ? 0 : 1)
         }
+        if args.contains("--lens-test") {
+            // Space Lens: first a made-up folder with known sizes, then the home folder (or the
+            // folder after the flag) with the time and memory the walk took.
+            let fixture = lensFixture()
+            note(fixture ?? "PASS: Space Lens counted the made-up folder exactly")
+            var root = context().home
+            if let path = value(after: "--lens-test"), !path.hasPrefix("--") { root = URL(fileURLWithPath: path) }
+            let started = Date()
+            let tree = LensWalk(root: root).run()
+            let seconds = Date().timeIntervalSince(started)
+            var usage = rusage()
+            getrusage(RUSAGE_SELF, &usage)
+            for child in tree.children.prefix(12) {
+                print(DiskSize.text(child.bytes) + "\t" + child.name + (child.locked ? "\tlocked" : ""))
+            }
+            let parts: [String] = [
+                root.path + ": " + DiskSize.text(tree.bytes),
+                String(tree.files) + " files",
+                String(tree.count) + " nodes kept",
+                String(format: "%.1f s", seconds),
+                "peak memory " + DiskSize.text(Int64(usage.ru_maxrss)),
+            ]
+            note(parts.joined(separator: ", "))
+            exit(fixture == nil ? 0 : 1)
+        }
         if let id = value(after: "--leftovers-test") {
             let context = self.context()
             let pass = CleanupPass(context: context, apps: AppIndex.build(context), run: CleanupRun())
@@ -471,6 +496,46 @@ enum CleanupCheck {
             exit(0)
         }
         return false
+    }
+
+    /// A folder with a 3 MB file and a second name for it, five small files, a link to the top of
+    /// the disk and a folder no one can open. Nil when Space Lens counts it as it should.
+    private static func lensFixture() -> String? {
+        let files = FileManager.default
+        let top = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("perch-lens-" + UUID().uuidString)
+        let closed = top.appendingPathComponent("closed")
+        defer {
+            try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path)
+            try? files.removeItem(at: top)
+        }
+        do {
+            try files.createDirectory(at: top.appendingPathComponent("sub"), withIntermediateDirectories: true)
+            try files.createDirectory(at: closed, withIntermediateDirectories: true)
+            let big = top.appendingPathComponent("big.bin")
+            try Data(repeating: 7, count: 3_000_000).write(to: big)
+            try files.linkItem(at: big, to: top.appendingPathComponent("sub/same.bin"))
+            for index in 0..<5 { try Data(repeating: 1, count: 10_000).write(to: top.appendingPathComponent("small-" + String(index) + ".txt")) }
+            try files.createSymbolicLink(at: top.appendingPathComponent("out"), withDestinationURL: URL(fileURLWithPath: "/"))
+            try files.setAttributes([.posixPermissions: 0], ofItemAtPath: closed.path)
+        } catch {
+            return "FAIL: could not make the made-up folder: " + error.localizedDescription
+        }
+        func allocated(_ name: String) -> Int64 {
+            let values = try? top.appendingPathComponent(name).resourceValues(forKeys: [.totalFileAllocatedSizeKey])
+            return Int64(values?.totalFileAllocatedSize ?? 0)
+        }
+        let small = (0..<5).reduce(Int64(0)) { $0 + allocated("small-" + String($1) + ".txt") }
+        let expected = allocated("big.bin") + small
+        let tree = LensWalk(root: top).run()
+        let names = Set(tree.children.map(\.name))
+        let smaller = tree.children.first { $0.kind == .smaller }
+        var wrong: [String] = []
+        if tree.bytes != expected { wrong.append("total " + String(tree.bytes) + ", expected " + String(expected)) }
+        if smaller?.files != 5 || smaller?.bytes != small { wrong.append("smaller items wrong") }
+        if names.contains("out") { wrong.append("followed the link") }
+        if tree.children.first(where: { $0.name == "closed" })?.locked != true { wrong.append("the closed folder is not marked") }
+        if tree.children.first(where: { $0.name == "big.bin" })?.kind != .file { wrong.append("the big file has no node of its own") }
+        return wrong.isEmpty ? nil : "FAIL: Space Lens " + wrong.joined(separator: "; ")
     }
 
     private static func value(after flag: String) -> String? {

@@ -135,12 +135,14 @@ struct CleanerDiskMeter: View {
 
 /// A module's first screen: its lines, its name, one line of what it looks at or what it is
 /// doing, and one button. While it scans, light drifts along the line under the picture.
-struct CleanerStage: View {
+struct CleanerStage<Extra: View>: View {
     let section: CleanupSection
     let line: String
     let running: Bool
     let action: () -> Void
     var stop: (() -> Void)?
+    /// What sits between the line and the button, such as the places Space Lens can map.
+    @ViewBuilder var extra: () -> Extra
 
     var body: some View {
         VStack(spacing: 0) {
@@ -160,6 +162,7 @@ struct CleanerStage: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 10)
                 .padding(.horizontal, 40)
+            extra()
             Group {
                 if running {
                     if let stop {
@@ -178,6 +181,12 @@ struct CleanerStage: View {
             Spacer(minLength: 36)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension CleanerStage where Extra == EmptyView {
+    init(section: CleanupSection, line: String, running: Bool, action: @escaping () -> Void, stop: (() -> Void)? = nil) {
+        self.init(section: section, line: line, running: running, action: action, stop: stop) { EmptyView() }
     }
 }
 

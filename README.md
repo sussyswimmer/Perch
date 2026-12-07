@@ -235,7 +235,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Cleaner | Opens Perch Cleaner, a black window in the style of the Perch film: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access |
+| Cleaner | Opens Perch Cleaner, a black window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Space Lens: a ring map of the home folder, the whole disk, another disk or any folder, with the largest files and a basket of ticked items. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, and the leftovers of apps already gone. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access |
 | Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, bar tint, a picture behind the bar, blur, tile color and accent, corners, border, shadow, app icons |
 | Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
@@ -466,6 +466,13 @@ another). `Scripts/make-cleanup-fixture.sh` builds such a home in `$TMPDIR/perch
 their leftovers in every place the uninstaller looks, an app that is gone, broken files, Apple and iCloud folders
 that must never be offered, and a hard-linked pair of 50 MB files. With `--check` it runs both checks on it and
 compares the rows with the lists written in the script. Run the checks outside the sandbox.
+
+`--apps-check` lists the apps the Applications module reads on this Mac (name, version, source, what it runs on,
+last opened, size) and checks the Mach-O reader. `--lens-test [folder]` first maps a made-up folder with known
+sizes (a hard-linked file, small files, a link to `/`, a folder no one can open) and checks every number, then maps
+the home folder, or the folder given, and prints its time and peak memory. On an M-series MacBook with a 291 GB
+home folder of 3.7 million files it took 50 s and peaked at 268 MB (2026-12-07). Folders under 1 MB keep their size
+but not what is inside them, so the map stays small.
 
 ## Live status, focus and more
 

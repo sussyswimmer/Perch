@@ -564,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Cleaner.shared.showDemo()
             Uninstaller.shared.showDemo()
             AppCenter.shared.showDemo()
+            SpaceLens.shared.showDemo()
             Brew.shared.showDemo()
             MediaTools.shared.showDemo()
         }
@@ -826,6 +827,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cleaner("start", .cleanup, start: true)
         cleaner("summary", .cleanup) { CleanupRouter.shared.cleanupReviewing = false }
         cleaner("window", .cleanup, height: 1240) { CleanupRouter.shared.cleanupReviewing = true }
+        cleaner("lens-start", .lens, start: true)
+        cleaner("lens", .lens, height: 760) { SpaceLens.shared.largest = false }
+        cleaner("lens-largest", .lens) { SpaceLens.shared.largest = true }
         cleaner("apps-start", .applications, start: true)
         cleaner("apps-summary", .applications) { AppCenter.shared.reviewing = false }
         cleaner("apps", .applications, height: 820) {

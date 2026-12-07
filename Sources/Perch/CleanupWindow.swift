@@ -245,7 +245,7 @@ enum CleanupSection: String, CaseIterable, Identifiable {
     }
 
     /// True for the sections that are built.
-    var ready: Bool { self == .cleanup || self == .applications }
+    var ready: Bool { self == .cleanup || self == .lens || self == .applications }
 
     static var shown: [CleanupSection] { allCases.filter(\.ready) }
 }
@@ -324,6 +324,7 @@ struct CleanupWindowView: View {
             Group {
                 switch router.section {
                 case .applications: AppsModule(start: start)
+                case .lens: LensModule(start: start)
                 default: CleanupModule(start: start)
                 }
             }
@@ -334,10 +335,15 @@ struct CleanupWindowView: View {
         .background(shortcuts)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
-        // An app dropped anywhere on the window opens the uninstaller on it.
+        // An app dropped anywhere on the window opens the uninstaller on it; a folder or a disk
+        // opens Space Lens on it.
         .dropDestination(for: URL.self) { urls, _ in
-            guard let app = urls.first(where: { $0.pathExtension == "app" }) else { return false }
-            AppCenter.shared.open(app)
+            if let app = urls.first(where: { $0.pathExtension == "app" }) {
+                AppCenter.shared.open(app)
+                return true
+            }
+            guard let folder = urls.first else { return false }
+            SpaceLens.shared.dropped(folder)
             return true
         }
         .sheet(item: $router.review) { review in
@@ -362,6 +368,7 @@ struct CleanupWindowView: View {
             Button("Scan Again") {
                 switch router.section {
                 case .applications: AppCenter.shared.scan()
+                case .lens: SpaceLens.shared.scan(SpaceLens.shared.tree?.url)
                 default: Cleaner.shared.scan()
                 }
             }
