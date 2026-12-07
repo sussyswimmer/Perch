@@ -1018,6 +1018,15 @@ final class ShotHUD: ObservableObject {
     private var panel: NSPanel?
     private var timer: Timer?
     private var hovering = false
+    /// Where the window was when a drag began, and where the pointer was, in screen points.
+    private var dragBase: NSPoint?
+    private var dragStart = NSPoint.zero
+    /// Where the card sits under the notch; a drag that is let go early springs back here.
+    private var home = NSPoint.zero
+    /// The pointer's last few positions, for the speed of a flick.
+    private var dragSamples: [(time: TimeInterval, point: NSPoint)] = []
+    /// Counts flings, so the end of an old one leaves a newer screenshot alone.
+    private var flight = 0
 
     private init() {}
 
@@ -1041,7 +1050,11 @@ final class ShotHUD: ObservableObject {
         // Under the notch of the display that has one, else under the menu bar of the main one.
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
         let top = screen.frame.maxY - max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
-        panel.setFrameOrigin(NSPoint(x: (screen.frame.midX - Self.size.width / 2).rounded(), y: top - Self.size.height))
+        flight += 1
+        dragBase = nil
+        panel.alphaValue = 1
+        home = NSPoint(x: (screen.frame.midX - Self.size.width / 2).rounded(), y: top - Self.size.height)
+        panel.setFrameOrigin(home)
         shot = new
         note = nil
         panel.orderFrontRegardless()
@@ -1057,8 +1070,14 @@ final class ShotHUD: ObservableObject {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in
             MainActor.assumeIsolated {
-                // It stays for as long as the pointer is on it.
-                if ShotHUD.shared.hovering { ShotHUD.shared.restartTimer(2) } else { ShotHUD.shared.dismiss() }
+                // It stays for as long as the pointer is on it or holds it.
+                let hud = ShotHUD.shared
+                // A drag whose end never came (the gesture was cancelled) is over once the button is up.
+                if hud.dragBase != nil, NSEvent.pressedMouseButtons & 1 == 0 {
+                    hud.dragEnded()
+                    return
+                }
+                if hud.hovering || hud.dragBase != nil { hud.restartTimer(2) } else { hud.dismiss() }
             }
         }
     }
@@ -1079,6 +1098,87 @@ final class ShotHUD: ObservableObject {
                 ShotHUD.shared.shot = nil
             }
         }
+    }
+
+    // MARK: Drag away
+
+    /// The card follows the pointer. The window itself moves, so the card is never cut off at the
+    /// window's edges, and the pointer is read in screen points, which the move does not shift.
+    func dragChanged() {
+        guard let panel, shown else { return }
+        let mouse = NSEvent.mouseLocation
+        if dragBase == nil {
+            dragBase = panel.frame.origin
+            dragStart = mouse
+            dragSamples = []
+        }
+        guard let base = dragBase else { return }
+        let dx = mouse.x - dragStart.x
+        let dy = mouse.y - dragStart.y
+        panel.setFrameOrigin(NSPoint(x: base.x + dx, y: base.y + dy))
+        // It fades as it goes, so letting go far away reads as throwing it out.
+        panel.alphaValue = 1 - min(hypot(dx, dy) / 320, 0.5)
+        let now = ProcessInfo.processInfo.systemUptime
+        dragSamples.append((now, mouse))
+        dragSamples.removeAll { now - $0.time > 0.08 }
+    }
+
+    /// Far enough or fast enough and the card flies off the way it was going; otherwise it
+    /// springs back under the notch.
+    func dragEnded() {
+        guard let panel, dragBase != nil else { return }
+        dragBase = nil
+        let mouse = NSEvent.mouseLocation
+        let moved = CGVector(dx: mouse.x - dragStart.x, dy: mouse.y - dragStart.y)
+        var velocity = CGVector.zero
+        if let first = dragSamples.first, let last = dragSamples.last, last.time - first.time > 0.005 {
+            let span = last.time - first.time
+            velocity = CGVector(dx: (last.point.x - first.point.x) / span, dy: (last.point.y - first.point.y) / span)
+        }
+        dragSamples = []
+        let distance = hypot(moved.dx, moved.dy)
+        let speed = hypot(velocity.dx, velocity.dy)
+        if distance > 70 || speed > 650 {
+            let way = speed > 650 ? velocity : moved
+            let length = max(hypot(way.dx, way.dy), 1)
+            fling(toward: CGVector(dx: way.dx / length, dy: way.dy / length))
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
+            panel.animator().setFrameOrigin(home)
+            panel.animator().alphaValue = 1
+        }
+        restartTimer(note == nil ? 3 : 0.9)
+    }
+
+    private func fling(toward way: CGVector) {
+        guard let panel else { return }
+        timer?.invalidate()
+        timer = nil
+        flight += 1
+        let this = flight
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let from = panel.frame.origin
+        let target = still ? from : NSPoint(x: from.x + way.dx * 280, y: from.y + way.dy * 280)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = still ? 0.15 : 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrameOrigin(target)
+            panel.animator().alphaValue = 0
+        }, completionHandler: {
+            MainActor.assumeIsolated {
+                let hud = ShotHUD.shared
+                // A new screenshot came in during the flight and has the window now.
+                guard hud.flight == this else { return }
+                hud.panel?.orderOut(nil)
+                hud.panel?.alphaValue = 1
+                hud.shown = false
+                hud.shot = nil
+                hud.note = nil
+            }
+        })
     }
 
     /// Says what was done, then leaves.
@@ -1126,9 +1226,8 @@ struct ShotHUDView: View {
                     .frame(height: 150)
                     .accessibilityLabel("Screenshot")
                 if let note = hud.note {
-                    Text(note.uppercased())
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .tracking(1.2)
+                    Text(note)
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.9))
                         .frame(height: 52)
                 } else {
@@ -1163,6 +1262,13 @@ struct ShotHUDView: View {
         .frame(width: 316)
         .background(Color.black, in: shape)
         .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        // Drag it anywhere but on a button to throw it away before its time is up.
+        .contentShape(shape)
+        .gesture(
+            DragGesture(minimumDistance: 3)
+                .onChanged { _ in hud.dragChanged() }
+                .onEnded { _ in hud.dragEnded() }
+        )
         .shadow(color: .black.opacity(0.4), radius: 14, y: 8)
         .onHover { hud.hover($0) }
         .offset(y: hud.shown ? 0 : -ShotHUD.size.height)
@@ -1178,9 +1284,11 @@ struct ShotHUDView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 15, weight: .medium))
                     .frame(height: 18)
-                Text(title.uppercased())
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .tracking(0.8)
+                // Sentence case at 11 pt, as everywhere in the notch; one line, never cut.
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .foregroundStyle(Color.white.opacity(0.92))
             .frame(maxWidth: .infinity)

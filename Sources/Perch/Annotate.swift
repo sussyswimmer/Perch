@@ -311,12 +311,16 @@ struct AnnotateView: View {
                             Image(systemName: tool.symbol)
                                 .font(.system(size: 14, weight: .medium))
                                 .frame(height: 16)
-                            Text(tool.title.uppercased())
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .tracking(0.6)
+                            // The button is as wide as its word, so "Highlight" is never cut.
+                            Text(tool.title)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
                         }
                         .foregroundStyle(active ? Color.black : Color.white.opacity(0.86))
-                        .frame(width: 58, height: 40)
+                        .padding(.horizontal, 8)
+                        .frame(minWidth: 58)
+                        .frame(height: 40)
                         .background(active ? Color.white : Color.white.opacity(0.001), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .contentShape(Rectangle())
                     }
@@ -359,9 +363,8 @@ struct AnnotateView: View {
             Spacer(minLength: 8)
 
             if let note {
-                Text(note.uppercased())
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .tracking(1)
+                Text(note)
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.7))
             }
             Button("Copy") { finish { Screenshotter.shared.copy($0); say("Copied") } }
