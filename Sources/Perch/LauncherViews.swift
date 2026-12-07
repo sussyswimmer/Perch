@@ -641,7 +641,7 @@ private struct LauncherRow: View {
                 .foregroundStyle(Color.white.opacity(0.95))
                 .lineLimit(1)
                 .truncationMode(compact ? .tail : .middle)
-            if !item.detail.isEmpty, item.detail != item.title, !compact {
+            if !item.detail.isEmpty, item.detail != item.title, item.detail != item.kind, !compact {
                 Text(item.detail)
                     .font(.system(size: 14))
                     .foregroundStyle(Color.white.opacity(0.42))
