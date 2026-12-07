@@ -180,12 +180,14 @@ struct GifTile: View {
     @State private var targeted = false
 
     var body: some View {
-        TileShell(spec.size) {
+        let sticker = Stickers.isSticker(spec.path)
+        TileShell(spec.size, bare: sticker && player.frame != nil) {
             if let frame = player.frame {
                 Image(decorative: frame, scale: 1)
                     .resizable()
-                    .interpolation(.none)
-                    .aspectRatio(contentMode: .fill)
+                    .interpolation(sticker ? .high : .none)
+                    .aspectRatio(contentMode: sticker ? .fit : .fill)
+                    .padding(sticker ? t.h * 0.04 : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             } else {
@@ -200,8 +202,8 @@ struct GifTile: View {
         .overlay {
             if targeted { RoundedRectangle(cornerRadius: t.radius, style: .continuous).strokeBorder(t.accent, lineWidth: 2) }
         }
-        .onAppear { if let path = spec.path { player.load(path) } }
-        .onChange(of: spec.path) { _, path in if let path { player.load(path) } }
+        .onAppear { if let path = spec.path { player.load(Stickers.resolve(path)) } }
+        .onChange(of: spec.path) { _, path in if let path { player.load(Stickers.resolve(path)) } }
         .onTapGesture { if spec.path == nil || player.failed { choose() } }
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             loadURLs(providers) { url in store.edit(spec.id) { $0.path = url.path } }
@@ -209,11 +211,16 @@ struct GifTile: View {
         }
         .contextMenu {
             Button("Choose GIF…") { choose() }
+            Menu("Stickers") {
+                ForEach(Stickers.all, id: \.id) { sticker in
+                    Button(sticker.title) { store.edit(spec.id) { $0.path = Stickers.path(sticker.id) } }
+                }
+            }
             Divider()
             TileMenu(spec: spec)
         }
         .accessibilityLabel("Animation")
-        .help(spec.path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Drop a GIF here, or click to choose one")
+        .help(spec.path.map { Stickers.title($0) ?? URL(fileURLWithPath: $0).lastPathComponent } ?? "Drop a GIF here, or click to choose one")
     }
 
     private func choose() {

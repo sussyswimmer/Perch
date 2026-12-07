@@ -139,6 +139,14 @@ enum FeatureCatalog {
             set: { Prefs.shared.showSpaces = $0 }
         ),
         FeatureSwitch(
+            id: "dock.drawer", title: "Drawer above the dock", needs: "dock",
+            isOn: { DrawerStore.shared.enabled },
+            set: {
+                DrawerStore.shared.enabled = $0
+                if !$0 { DrawerStore.shared.open = false }
+            }
+        ),
+        FeatureSwitch(
             id: "dock.spaceKeys", title: "Keys that switch Spaces",
             isOn: { Prefs.shared.spaceKeys != .off },
             set: { on in

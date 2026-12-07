@@ -10,12 +10,13 @@ struct DockView: View {
     @EnvironmentObject var media: MediaController
     @ObservedObject private var store = LayoutStore.shared
     @ObservedObject private var ui = DockUI.shared
+    @ObservedObject private var drawer = DrawerStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let size = model.iconSize(preferred: prefs.iconSize, spacing: prefs.spacing)
         let tiles = store.visibleTiles(editing: ui.editing, playing: media.now != nil)
-        bar(tiles: tiles, size: size)
+        stack(tiles: tiles, size: size)
             // The strip sits in the room above the bar and takes the bar's width.
             .padding(.top, DockMetrics.stripHeight + DockMetrics.stripGap)
             .overlay(alignment: .top) { strip }
@@ -27,6 +28,17 @@ struct DockView: View {
             .padding(.horizontal, 24)
             .padding(.top, max(0, DockMetrics.headroom(iconSize: size) - DockMetrics.stripHeight - DockMetrics.stripGap))
             .padding(.bottom, prefs.bottomGap)
+    }
+
+    /// The bar, and the drawer above it when it is open, as wide as the bar.
+    private func stack(tiles: [TileSpec], size: CGFloat) -> some View {
+        DrawerStack(gap: 6) {
+            if drawer.enabled && drawer.open {
+                DockDrawer(h: size)
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.offset(y: 14).combined(with: .opacity))
+            }
+            bar(tiles: tiles, size: size)
+        }
     }
 
     private var strip: some View {
@@ -63,6 +75,7 @@ struct DockView: View {
     private func bar(tiles: [TileSpec], size: CGFloat) -> some View {
         let lastApp = tiles.last { $0.kind == .app }?.id
         return HStack(spacing: prefs.spacing) {
+            if drawer.enabled { DrawerButton(size: size) }
             if tiles.isEmpty {
                 Text("Right-click here to add widgets")
                     .font(.system(size: 12, weight: .medium))

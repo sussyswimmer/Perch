@@ -44,6 +44,10 @@ fi
 if [ -d Resources/IconPacks ]; then
   cp -R Resources/IconPacks "$APP/Contents/Resources/IconPacks"
 fi
+# The stickers the GIF tile offers (Noto Emoji Animation, CC BY 4.0; see their CREDITS.txt).
+if [ -d Resources/Stickers ]; then
+  cp -R Resources/Stickers "$APP/Contents/Resources/Stickers"
+fi
 # The engine of the screen glow, and its shader. Metal compiles the shader when the glow first
 # starts and cannot follow an #include, so the header goes into the file here.
 mkdir -p "$APP/Contents/Frameworks"

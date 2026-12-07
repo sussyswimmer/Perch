@@ -75,12 +75,18 @@ waits, so two wheels never open on one drag.
 ## Editing the dock
 
 Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
-place. Add Widgets opens the library: every tile with a live preview, and ten presets (a preset replaces the tiles
+place. Add Widgets opens the library: every tile with a live preview, and eighteen presets (a preset replaces the tiles
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
 onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Choose Icon.
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons and the wallpapers Perch
 made are in the same folder.
+
+The chevron at the left end of the bar opens the drawer, a row above the dock with emoji (typed into the app in
+front, or copied without Accessibility), system controls, chosen apps and Shortcuts. Settings > Behavior > Drawer picks
+the sections, the emoji, the controls and the apps; right-click anything in the drawer to remove it. A GIF tile starts
+with one of thirteen animated stickers that come with Perch (right-click > Stickers); they are Noto Emoji Animation by
+Google, CC BY 4.0, see `Resources/Stickers/CREDITS.txt`. The notch panel's + menu has Presets for the panel.
 
 ## Apps, links and spacers
 

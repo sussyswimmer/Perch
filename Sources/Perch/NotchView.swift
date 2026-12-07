@@ -64,7 +64,7 @@ struct NotchRoot: View {
         )
         .contentShape(shape)
         .shadow(color: .black.opacity(display == .compact ? 0 : 0.35), radius: display == .compact ? 0 : 14, y: display == .compact ? 0 : 6)
-        .environment(\.tile, TileStyle(h: NotchStore.tileHeight, look: look))
+        .environment(\.tile, TileStyle(h: NotchStore.tileHeight, look: look, refined: true))
         // At rest the two sides of the housing can differ in width, so the shape sits off the middle.
         .offset(x: shift)
         .padding(.top, g.gap)
@@ -309,17 +309,18 @@ struct NotchToolbar: View {
     @Environment(\.tile) private var t
 
     /// The band beside the housing is as low as the menu bar, so the buttons are smaller there.
-    private var side: CGFloat { housing == nil ? 28 : 24 }
+    private var side: CGFloat { housing == nil ? 26 : 22 }
+    private static let key = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
     var body: some View {
         if let housing {
             // The tabs to the left of the housing, the search field and the window buttons to its right.
             HStack(spacing: 0) {
-                HStack(spacing: 5) { tabs }
+                HStack(spacing: 4) { tabs }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Color.clear.frame(width: housing + 2 * NotchLayout.wingGap)
                 HStack(spacing: 5) {
-                    if prefs.search { field(width: nil) }
+                    if prefs.search { field(width: nil).frame(maxWidth: 200) }
                     tools
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -331,7 +332,7 @@ struct NotchToolbar: View {
                     Spacer(minLength: 0)
                     tools
                 }
-                if prefs.search { field(width: 230) }
+                if prefs.search { field(width: 200) }
             }
         }
     }
@@ -381,9 +382,9 @@ struct NotchToolbar: View {
                 .accessibilityLabel("Clear the search")
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .frame(width: width, height: side)
-        .background(t.fg.opacity(0.12), in: Capsule())
+        .background(t.fg.opacity(0.09), in: Self.key)
     }
 
     private func round(_ symbol: String, _ label: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -391,9 +392,9 @@ struct NotchToolbar: View {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(active ? Color.black : t.fg.opacity(0.85))
-                .frame(width: side, height: side)
-                .background(active ? Color.white : t.fg.opacity(0.14), in: Circle())
-                .contentShape(Circle())
+                .frame(width: (side * 1.18).rounded(), height: side)
+                .background(active ? Color.white : t.fg.opacity(0.09), in: Self.key)
+                .contentShape(Self.key)
         }
         .buttonStyle(PressableStyle())
         .help(label)
@@ -414,7 +415,7 @@ struct HomeTab: View {
 
     /// Width of all the tiles and the add button in one row.
     private var rowWidth: CGFloat {
-        store.tiles.reduce(store.tiles.isEmpty ? 140 : 54) { $0 + $1.width(t.h) + 10 }
+        store.tiles.reduce(store.tiles.isEmpty ? 140 : 44) { $0 + $1.width(t.h) + 8 }
     }
 
     var body: some View {
@@ -422,7 +423,7 @@ struct HomeTab: View {
             // A tile cut by the right edge fades out there, so it reads as "more this way".
             let overflows = rowWidth > proxy.size.width + 0.5
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ForEach(Array(store.tiles.enumerated()), id: \.element.id) { index, tile in
                         TileContent(spec: tile)
                             .contextMenu { TileMenu(spec: tile) }
@@ -456,7 +457,7 @@ struct HomeTab: View {
                 if store.tiles.isEmpty { Text("Add a widget").font(.system(size: 11, weight: .semibold)) }
             }
             .foregroundStyle(t.dim)
-            .frame(width: store.tiles.isEmpty ? 140 : 54, height: t.h)
+            .frame(width: store.tiles.isEmpty ? 140 : 44, height: t.h)
             .background(shape.strokeBorder(t.fg.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
             .contentShape(shape)
         }
@@ -467,6 +468,13 @@ struct HomeTab: View {
 
     private func showMenu() {
         let menu = NSMenu()
+        // Ready-made sets first, so there is something to start from.
+        let presets = NSMenuItem(title: "Presets", action: nil, keyEquivalent: "")
+        let list = NSMenu()
+        for preset in PanelPreset.all { list.addItem(ActionItem(preset.name) { preset.apply() }) }
+        presets.submenu = list
+        menu.addItem(presets)
+        menu.addItem(.separator())
         for category in TileCategory.allCases {
             let kinds = NotchStore.kinds.filter { $0.category == category }
             guard !kinds.isEmpty else { continue }
@@ -584,7 +592,7 @@ struct PanelTileEditing: ViewModifier {
                 for _ in 0..<4 {
                     var step: CGFloat = 0
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        step = store.reorderStep(spec.id, offset: pointer - consumed, spacing: 10, height: t.h)
+                        step = store.reorderStep(spec.id, offset: pointer - consumed, spacing: 8, height: t.h)
                         consumed += step
                     }
                     if step == 0 { break }
@@ -615,6 +623,6 @@ struct DetachedNotch: View {
             .background(NotchBackground(look: look))
             .clipShape(shape)
             .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-            .environment(\.tile, TileStyle(h: NotchStore.tileHeight, look: look))
+            .environment(\.tile, TileStyle(h: NotchStore.tileHeight, look: look, refined: true))
     }
 }

@@ -67,7 +67,7 @@ enum TileCategory: String, CaseIterable, Identifiable {
 }
 
 enum TileKind: String, Codable, CaseIterable, Identifiable {
-    case dotClock, digitalClock, analogClock, worldClock
+    case dotClock, digitalClock, analogClock, numeralClock, worldClock
     case date, monthGrid, daysLeft, events
     case monitor, cpu, gpu, ram, thermal, network, disk, battery, topMemory, topCPU
     case music, pomodoro, sounds, pet, gif, photo, quote, weather, wallpaper
@@ -81,10 +81,11 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .dotClock: return ("Dot Clock", "The time on an LED dot matrix.", .clock, [.medium, .wide])
         case .digitalClock: return ("Digital Clock", "Plain numerals, 12 or 24 hour.", .clock, [.compact, .medium])
         case .analogClock: return ("Analog Clock", "A small face with a second hand.", .clock, [.compact])
+        case .numeralClock: return ("Numerals", "Four big numerals and broad hands, round or square.", .clock, [.compact])
         case .worldClock: return ("World Clock", "The time in another city.", .clock, [.medium])
         case .date: return ("Date", "Weekday and day number.", .calendar, [.compact, .medium])
-        case .monthGrid: return ("Month", "This month as a grid, today lit.", .calendar, [.medium])
-        case .daysLeft: return ("Days Left", "One dot per day of the month or year.", .calendar, [.medium, .wide])
+        case .monthGrid: return ("Month", "This month as a grid, today lit.", .calendar, [.compact, .medium])
+        case .daysLeft: return ("Days Left", "One dot per day of the month or year.", .calendar, [.compact, .medium, .wide])
         case .events: return ("Next Events", "The next events from Calendar.", .calendar, [.medium, .wide])
         case .monitor: return ("System Monitor", "CPU, GPU, memory, temperature and fan on one panel.", .system, [.wide])
         case .cpu: return ("CPU", "Processor load with a live graph.", .system, [.compact, .medium, .wide])
@@ -277,6 +278,30 @@ struct Preset: Identifiable {
     private static let tail: [TileSpec] = [TileSpec(.activeApps), TileSpec(.downloads), TileSpec(.trash)]
 
     static let all: [Preset] = [
+        Preset(name: "Sticker Book", categories: [.mindfulness, .clock], palette: "Bubblegum",
+               tiles: [TileSpec(.numeralClock), TileSpec(.gif, .compact, path: Stickers.path("unicorn")), TileSpec(.music),
+                       TileSpec(.gif, .compact, path: Stickers.path("heart")), TileSpec(.weather, .compact)] + tail),
+        Preset(name: "Night Owl", categories: [.clock, .weather, .music], palette: "Graphite",
+               tiles: [TileSpec(.numeralClock), TileSpec(.weather), TileSpec(.music, .wide), TileSpec(.daysLeft),
+                       TileSpec(.gif, .compact, path: Stickers.path("ghost"))] + tail),
+        Preset(name: "Snow Day", categories: [.weather, .calendar], palette: "Ice",
+               tiles: [TileSpec(.gif, .compact, path: Stickers.path("snowman")), TileSpec(.weather, .wide), TileSpec(.monthGrid),
+                       TileSpec(.numeralClock)] + tail),
+        Preset(name: "Launch Pad", categories: [.system, .clock], palette: "Blueprint",
+               tiles: [TileSpec(.gif, .compact, path: Stickers.path("rocket")), TileSpec(.monitor), TileSpec(.network),
+                       TileSpec(.numeralClock)] + tail),
+        Preset(name: "Corner Café", categories: [.mindfulness, .music], palette: "Vellum",
+               tiles: [TileSpec(.gif, .compact, path: Stickers.path("coffee")), TileSpec(.sounds), TileSpec(.pomodoro),
+                       TileSpec(.music)] + tail),
+        Preset(name: "Cat Nap", categories: [.mindfulness, .clock], palette: "Mint Chrome",
+               tiles: [TileSpec(.gif, .compact, path: Stickers.path("cat")), TileSpec(.numeralClock), TileSpec(.habits),
+                       TileSpec(.focus)] + tail),
+        Preset(name: "Hype Mode", categories: [.music], palette: "Infrared",
+               tiles: [TileSpec(.gif, .compact, path: Stickers.path("fire")), TileSpec(.music, .wide), TileSpec(.listening),
+                       TileSpec(.gif, .compact, path: Stickers.path("party"))] + tail),
+        Preset(name: "Robot Lab", categories: [.system], palette: "Terminal",
+               tiles: [TileSpec(.gif, .compact, path: Stickers.path("robot")), TileSpec(.cpu), TileSpec(.gpu), TileSpec(.ram),
+                       TileSpec(.topCPU)] + tail),
         Preset(name: "Control Room", categories: [.system, .clock], palette: "Phosphor",
                tiles: [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.network)] + tail),
         Preset(name: "Green Screen", categories: [.system, .clock], palette: "Terminal",

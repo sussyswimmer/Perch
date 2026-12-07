@@ -476,15 +476,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let tiles: [TileSpec] = list.split(separator: ",").compactMap { entry in
                 let parts = entry.split(separator: ":").map(String.init)
                 guard let kind = parts.first.flatMap({ TileKind(rawValue: $0) }) else { return nil }
-                return TileSpec(kind, parts.count > 1 ? TileSize(rawValue: parts[1]) : nil, path: parts.count > 2 ? parts[2] : nil)
+                return TileSpec(kind, parts.count > 1 ? TileSize(rawValue: parts[1]) : nil, path: parts.count > 2 ? (kind == .gif ? Stickers.path(parts[2]) : parts[2]) : nil)
             }
             store.update { $0.tiles = tiles }
         }
         if let list = argument(after: "--notch-tiles") {
-            NotchStore.shared.set(list.split(separator: ",").compactMap { entry in
+            NotchStore.shared.set(list.split(separator: ",").compactMap { (entry: Substring) -> TileSpec? in
                 let parts = entry.split(separator: ":").map(String.init)
                 guard let kind = parts.first.flatMap({ TileKind(rawValue: $0) }) else { return nil }
-                return TileSpec(kind, parts.count > 1 ? TileSize(rawValue: parts[1]) : nil, label: parts.count > 2 ? parts[2] : nil)
+                let size = parts.count > 1 ? TileSize(rawValue: parts[1]) : nil
+                // A GIF tile named by one of the stickers: gif:compact:cat.
+                if kind == .gif, parts.count > 2 { return TileSpec(kind, size, path: Stickers.path(parts[2])) }
+                return TileSpec(kind, size, label: parts.count > 2 ? parts[2] : nil)
             })
         }
         if let name = argument(after: "--palette") { store.apply(Palette.named(name)) }
@@ -507,6 +510,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if args.contains("--demo-focus") { FocusSession.shared.showDemo() }
         if args.contains("--edit") { DockUI.shared.editing = true }
+        // --drawer emoji (or controls, apps, shortcuts) opens the drawer above the dock on that section.
+        if let name = argument(after: "--drawer"), let section = DrawerSection(rawValue: name) {
+            DrawerStore.shared.section = section
+            DrawerStore.shared.open = true
+        }
     }
 
     /// Writes dock.png, library.png and one settings-<pane>.png per settings pane.

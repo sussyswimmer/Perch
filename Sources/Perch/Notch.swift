@@ -79,7 +79,7 @@ enum NotchLayout {
     /// Height of the toolbar where it has a row of its own: no housing, or the detached window.
     static let toolbar: CGFloat = 36
     /// Width of the open panel.
-    static let width: CGFloat = 760
+    static let width: CGFloat = 780
     /// Space between what the open panel holds and its edge.
     static let inset: CGFloat = 12
     /// Space between the toolbar row and the tiles under it.

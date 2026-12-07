@@ -16,6 +16,8 @@ struct TileStyle {
     var look: Look = Palette.all[0].look
     /// True in the settings window and the library, where there is nothing behind the bar to blur.
     var preview = false
+    /// True in the notch panel: one plain face for numbers and names, as on the system's widgets.
+    var refined = false
 
     /// Scale of everything inside a tile. Tiles are designed at a height of 56 points.
     var u: CGFloat { h / 56 }
@@ -52,12 +54,12 @@ struct TileStyle {
 
     /// The data face: numbers and small capital labels.
     func mono(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
-        .system(size: size * u, weight: weight, design: .monospaced)
+        refined ? .system(size: size * u, weight: weight).monospacedDigit() : .system(size: size * u, weight: weight, design: .monospaced)
     }
 
     /// The reading face: names and titles.
     func text(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
-        .system(size: size * u, weight: weight, design: .rounded)
+        .system(size: size * u, weight: weight, design: refined ? .default : .rounded)
     }
 }
 
@@ -83,11 +85,14 @@ extension TileSpec {
 /// The rounded box of a tile.
 struct TileShell<Content: View>: View {
     let size: TileSize
+    /// True for content with a clear background of its own, such as a sticker: no box behind it.
+    var bare = false
     let content: Content
     @Environment(\.tile) private var t
 
-    init(_ size: TileSize, @ViewBuilder content: () -> Content) {
+    init(_ size: TileSize, bare: Bool = false, @ViewBuilder content: () -> Content) {
         self.size = size
+        self.bare = bare
         self.content = content()
     }
 
@@ -96,9 +101,9 @@ struct TileShell<Content: View>: View {
         content
             .foregroundStyle(t.fg)
             .frame(width: (t.h * size.units).rounded(), height: t.h)
-            .background(t.fill)
+            .background(bare ? Color.clear : t.fill)
             .clipShape(shape)
-            .overlay(shape.strokeBorder(t.fg.opacity(0.09), lineWidth: 1))
+            .overlay(shape.strokeBorder(t.fg.opacity(bare ? 0 : 0.09), lineWidth: 1))
             .contentShape(shape)
     }
 }
@@ -428,6 +433,7 @@ struct TileContent: View {
         case .dotClock: DotClockTile(spec: spec)
         case .digitalClock: DigitalClockTile(spec: spec)
         case .analogClock: AnalogClockTile(spec: spec)
+        case .numeralClock: NumeralClockTile(spec: spec)
         case .worldClock: WorldClockTile(spec: spec)
         case .date: DateTile(spec: spec)
         case .monthGrid: MonthGridTile(spec: spec)

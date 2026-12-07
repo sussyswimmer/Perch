@@ -146,6 +146,7 @@ struct DockPane: View {
                 )
                 .onChange(of: prefs.perDisplay) { SecondaryDocks.shared.apply() }
             }
+            DrawerSettings()
         }
     }
 }

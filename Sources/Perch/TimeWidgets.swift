@@ -263,12 +263,25 @@ struct MonthGridTile: View {
                 let first = calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
                 // Empty cells before the first day, so the columns are weekdays.
                 let lead = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
-                HStack(spacing: 8 * t.u) {
-                    VStack(alignment: .leading, spacing: -2 * t.u) {
-                        Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
-                            .font(t.mono(8.5, .bold))
-                            .foregroundStyle(dayColor(t))
-                        Text(String(day)).font(t.text(23, .bold)).monospacedDigit()
+                // Square, the month's name and today's date sit on one line above the grid.
+                let compact = spec.size == .compact
+                let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4 * t.u)) : AnyLayout(HStackLayout(spacing: 8 * t.u))
+                layout {
+                    if compact {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
+                                .font(t.mono(8.5, .bold))
+                                .foregroundStyle(dayColor(t))
+                            Spacer(minLength: 2)
+                            Text(String(day)).font(t.text(10, .bold)).monospacedDigit()
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: -2 * t.u) {
+                            Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
+                                .font(t.mono(8.5, .bold))
+                                .foregroundStyle(dayColor(t))
+                            Text(String(day)).font(t.text(23, .bold)).monospacedDigit()
+                        }
                     }
                     Canvas { canvas, size in
                         let rows = Int(ceil(Double(lead + days) / 7))
@@ -287,9 +300,10 @@ struct MonthGridTile: View {
                             canvas.fill(Path(roundedRect: rect, cornerRadius: side * 0.28), with: .color(color))
                         }
                     }
-                    .padding(.vertical, 7 * t.u)
+                    .padding(.vertical, compact ? 0 : 7 * t.u)
                 }
                 .padding(.horizontal, 10 * t.u)
+                .padding(.vertical, compact ? 9 * t.u : 0)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
             }
@@ -309,6 +323,7 @@ struct DaysLeftTile: View {
                 let date = context.date
                 let calendar = Calendar.current
                 let year = spec.size == .wide
+                let compact = spec.size == .compact
                 let unit: Calendar.Component = year ? .year : .month
                 let today = calendar.ordinality(of: .day, in: unit, for: date) ?? 1
                 let total = calendar.range(of: .day, in: unit, for: date)?.count ?? (year ? 365 : 30)
@@ -318,15 +333,28 @@ struct DaysLeftTile: View {
                     : date.formatted(.dateTime.month(.abbreviated))
                 VStack(spacing: 4 * t.u) {
                     DotField(
-                        columns: year ? 53 : 11, rows: year ? 7 : 3,
+                        columns: year ? 53 : compact ? 7 : 11, rows: year ? 7 : compact ? 5 : 3,
                         filled: today - 1, total: total,
                         lit: t.fg.opacity(0.72), unlit: t.faint,
                         marked: today - 1, mark: dayColor(t), byColumn: year
                     )
-                    HStack(spacing: 4) {
-                        TileLabel(name)
-                        Spacer(minLength: 2)
-                        TileLabel(left == 1 ? "1 day left" : String(left) + " days left")
+                    if compact {
+                        // Square, the two labels are smaller and plain so they fit beside each other.
+                        HStack(spacing: 2) {
+                            Text(name)
+                            Spacer(minLength: 2)
+                            Text(String(left) + " left")
+                        }
+                        .font(t.mono(6.5, .semibold))
+                        .foregroundStyle(t.dim)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    } else {
+                        HStack(spacing: 4) {
+                            TileLabel(name)
+                            Spacer(minLength: 2)
+                            TileLabel(left == 1 ? "1 day left" : String(left) + " days left")
+                        }
                     }
                 }
                 .padding(.horizontal, 9 * t.u)
