@@ -4,7 +4,7 @@ import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Tiles that hold other things: the open apps that are not pinned, groups of apps, and folders.
+// Tiles that hold other things: the open apps that are not in the dock, groups of apps, and folders.
 // A click opens them through FolderOverlay (FolderExpand.swift).
 
 /// Up to nine small icons in a grid, as the face of a tile.
@@ -71,7 +71,7 @@ struct ActiveAppsTile: View {
         .opensFolder(spec, .activeApps, anchor: anchor, radius: t.radius)
         .accessibilityLabel("Active apps, " + String(paths.count))
         .accessibilityAddTraits(.isButton)
-        .help(paths.isEmpty ? "Active Apps: every open app is pinned" : "Active Apps")
+        .help(paths.isEmpty ? "Active Apps: every open app is in the dock" : "Active Apps")
     }
 }
 

@@ -61,7 +61,8 @@ struct DockView: View {
     }
 
     private func bar(tiles: [TileSpec], size: CGFloat) -> some View {
-        HStack(spacing: prefs.spacing) {
+        let lastApp = tiles.last { $0.kind == .app }?.id
+        return HStack(spacing: prefs.spacing) {
             if tiles.isEmpty {
                 Text("Right-click here to add widgets")
                     .font(.system(size: 12, weight: .medium))
@@ -79,7 +80,10 @@ struct DockView: View {
                 }
                 .modifier(TileEditing(spec: tile, h: size))
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
+                // Open apps that are not in the dock follow the last app, as in the system Dock.
+                if tile.id == lastApp { openApps(size: size) }
             }
+            if lastApp == nil { openApps(size: size) }
         }
         .dockSurface()
         .contextMenu {
@@ -87,16 +91,17 @@ struct DockView: View {
             Button("Add Widgets…") { Library.shared.show(section: .all) }
             Button("Presets…") { Library.shared.show(section: .presets) }
             Divider()
-            Button("Add App…") {
-                for app in TilePrompt.details(for: .app) { store.add(.app, path: app.path) }
+            Button("Add App…") { AppDelegate.shared?.showSettings(pane: .layout) }
+            if !model.unpinnedRunning.isEmpty {
+                Menu("Add Open App") {
+                    ForEach(model.unpinnedRunning) { item in
+                        Button(model.name(for: item.path)) { store.keepApp(item.path) }
+                    }
+                }
             }
+            Button("Add Spacer") { store.addSpacer(after: nil) }
             Button("Add Link…") {
                 for link in TilePrompt.details(for: .link) { store.add(.link, path: link.path, label: link.label) }
-            }
-            Button("Add Spacer") { store.add(.spacer) }
-            if store.has(.apps) {
-                Button("Edit Pinned Apps…") { AppDelegate.shared?.showSettings(pane: .layout) }
-                Button("Separate the Pinned Apps into Tiles") { store.separatePinnedApps() }
             }
             Button("Perch Settings…") { AppDelegate.shared?.showSettings() }
             Divider()
@@ -124,7 +129,19 @@ struct DockView: View {
         }
     }
 
-    /// The pinned apps: bare icons in a row, one tile as far as the layout is concerned.
+    /// Open apps that are not in the dock, behind a thin line. Only without an Active Apps tile,
+    /// which holds them otherwise.
+    @ViewBuilder
+    private func openApps(size: CGFloat) -> some View {
+        let open = model.looseRunning
+        if !open.isEmpty {
+            DockDivider(size: size)
+            ForEach(open) { item in AppTile(item: item, size: size) }
+        }
+    }
+
+    /// The row of pinned apps of layouts saved before 0.6: bare icons in a row, one tile as far as
+    /// the layout is concerned. Saved layouts are turned into app tiles when they are read.
     private func appsRow(size: CGFloat) -> some View {
         HStack(spacing: prefs.spacing) {
             if model.items.isEmpty {
@@ -248,18 +265,28 @@ extension LayoutStore {
         return tiles.filter { $0.kind != .music }
     }
 
-    /// Moves a pinned app into an app group, or into a new group beside the pinned apps.
+    /// Moves an app into an app group, or into a new group in the app's place.
     func group(_ path: String, into id: String?) {
+        let solo = tiles.first { $0.kind == .app && $0.path == path }?.id
         if let id {
+            // A full group takes no more apps, and the app keeps its own tile.
+            if let group = spaces.flatMap({ $0.tiles }).first(where: { $0.id == id }),
+               let apps = group.paths, apps.count >= 9, !apps.contains(path) { return }
             edit(id) { tile in
                 var apps = tile.paths ?? []
-                if !apps.contains(path), apps.count < 9 { apps.append(path) }
+                if !apps.contains(path) { apps.append(path) }
                 tile.paths = apps
             }
+            if let solo { remove(solo) }
         } else {
             update { space in
-                let at = space.tiles.firstIndex { $0.kind == .apps }.map { $0 + 1 } ?? space.tiles.count
-                space.tiles.insert(TileSpec(.appGroup, paths: [path]), at: at)
+                let made = TileSpec(.appGroup, paths: [path])
+                if let solo, let at = space.tiles.firstIndex(where: { $0.id == solo }) {
+                    space.tiles[at] = made
+                } else {
+                    let at = space.tiles.firstIndex { $0.kind == .apps }.map { $0 + 1 } ?? space.tiles.count
+                    space.tiles.insert(made, at: at)
+                }
             }
         }
         DockModel.shared.unpin(path)
@@ -515,7 +542,7 @@ struct AppTile: View {
             }
             Button("Remove from Dock") { model.unpin(item.id) }
         } else {
-            Button("Keep in Dock") { model.pin(item.path) }
+            Button("Keep in Dock") { LayoutStore.shared.keepApp(item.path) }
         }
         Divider()
         Button("Choose Icon…") { chooseIcon() }

@@ -110,11 +110,11 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .listening: return ("Listening", "This week's top artists and tracks, and the time you listened.", .music, [.medium, .wide])
         case .weather: return ("Weather", "Conditions now and for the next hours.", .weather, [.compact, .medium, .wide])
         case .wallpaper: return ("Wallpaper", "Step through generated wallpapers and apply one.", .wallpaper, [.medium])
-        case .apps: return ("Pinned Apps", "Your pinned apps, in a row.", .apps, [.compact])
+        case .apps: return ("App Row", "The row of apps of layouts saved before Perch 0.6.", .apps, [.compact])
         case .app: return ("App", "One app, placed anywhere in the bar.", .apps, [.compact])
         case .link: return ("Link", "A web address that opens with one click.", .apps, [.compact])
         case .spacer: return ("Spacer", "A gap between tiles, in three widths, with or without a line.", .apps, [.compact, .medium, .wide])
-        case .activeApps: return ("Active Apps", "Open apps that are not pinned, in one tile.", .apps, [.compact])
+        case .activeApps: return ("Active Apps", "Open apps that are not in the dock, in one tile.", .apps, [.compact])
         case .appGroup: return ("App Group", "Up to nine apps behind one tile.", .apps, [.compact])
         case .folder: return ("Folder", "A Finder folder with thumbnails.", .apps, [.compact])
         case .downloads: return ("Downloads", "The Downloads folder, newest first.", .apps, [.compact])
@@ -134,6 +134,11 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
     static let stats: Set<TileKind> = [.monitor, .cpu, .gpu, .ram, .thermal, .network, .disk, .battery, .topMemory, .topCPU]
     /// Kinds that may appear once per Space.
     static let single: Set<TileKind> = [.apps, .activeApps, .downloads, .shelf, .shortcuts, .trash]
+    /// Apps and the gaps between them. They are added and arranged in Settings, Apps, not in the
+    /// widget library.
+    static let appsAndGaps: Set<TileKind> = [.app, .spacer]
+    /// The kinds the widget library offers. The old row of pinned apps is only read from saved files.
+    static let library: [TileKind] = allCases.filter { !appsAndGaps.contains($0) && $0 != .apps }
 }
 
 struct TileSpec: Codable, Identifiable, Hashable {
@@ -269,7 +274,7 @@ struct Preset: Identifiable {
         tiles.filter { $0.kind != .apps && $0.kind != .trash }.map { $0.kind.title }.joined(separator: " · ")
     }
 
-    private static let tail: [TileSpec] = [TileSpec(.apps), TileSpec(.activeApps), TileSpec(.downloads), TileSpec(.trash)]
+    private static let tail: [TileSpec] = [TileSpec(.activeApps), TileSpec(.downloads), TileSpec(.trash)]
 
     static let all: [Preset] = [
         Preset(name: "Control Room", categories: [.system, .clock], palette: "Phosphor",
@@ -292,7 +297,7 @@ struct Preset: Identifiable {
         Preset(name: "Backdrop", categories: [.wallpaper, .weather], palette: "Blueprint",
                tiles: [TileSpec(.wallpaper), TileSpec(.dotClock), TileSpec(.weather, .compact)] + tail),
         Preset(name: "Bare Minimum", categories: [.clock], palette: "Clear",
-               tiles: [TileSpec(.dotClock), TileSpec(.apps), TileSpec(.activeApps), TileSpec(.trash)]),
+               tiles: [TileSpec(.dotClock), TileSpec(.activeApps), TileSpec(.trash)]),
     ]
 }
 
@@ -342,6 +347,7 @@ final class LayoutStore: ObservableObject {
                 let known = Set(file.spaces.map(\.id))
                 var taken: Set<String> = [file.spaces[current].id]
                 displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
+                separateAppRows(original: data)
                 return
             }
             // A file this version cannot read is kept beside the new one, never overwritten.
@@ -351,18 +357,46 @@ final class LayoutStore: ObservableObject {
         current = 0
     }
 
-    /// The layout of a first launch: a plain dock, like the one macOS starts with. The apps already
-    /// pinned in the Mac's own Dock, then Downloads and the Trash, and no widgets. People add their
-    /// own. The old "showShortcuts" and "showShelf" settings only matter to copies from before 0.3.
+    /// The layout of a first launch: a plain dock, like the one macOS starts with. The apps of the
+    /// Mac's own Dock, each a tile of its own, then Downloads and the Trash, and no widgets. People
+    /// add their own. The old "showShortcuts" and "showShelf" settings only matter to copies from
+    /// before 0.3.
     private static func firstSpace() -> DockSpace {
         let defaults = UserDefaults.standard
-        let pinned = defaults.stringArray(forKey: "pinned") ?? DockModel.importSystemDock()
-        var tiles = [TileSpec(.apps)]
+        let saved = defaults.stringArray(forKey: "pinned") ?? []
+        var tiles = soloTiles(saved.isEmpty ? DockModel.importSystemDock() : saved)
         if defaults.bool(forKey: "showShortcuts") { tiles.append(TileSpec(.shortcuts)) }
         if defaults.bool(forKey: "showShelf") { tiles.append(TileSpec(.shelf)) }
         tiles.append(TileSpec(.downloads))
         if defaults.object(forKey: "showTrash") as? Bool ?? true { tiles.append(TileSpec(.trash)) }
-        return DockSpace(tiles: tiles, pinned: pinned, look: Palette.all[0].look)
+        return DockSpace(tiles: tiles, pinned: [], look: Palette.all[0].look)
+    }
+
+    /// Turns the row of pinned apps of every Space into tiles of their own, in the same order and
+    /// in the row's place. Done once, for layouts saved before Perch 0.6. The file as it was is
+    /// kept beside the new one.
+    private func separateAppRows(original: Data) {
+        guard spaces.contains(where: { $0.tiles.contains { $0.kind == .apps } || !$0.pinned.isEmpty }) else { return }
+        spaces = spaces.map { old in
+            var space = old
+            if let at = space.tiles.firstIndex(where: { $0.kind == .apps }) {
+                space.tiles.remove(at: at)
+                space.tiles.insert(contentsOf: Self.soloTiles(space.pinned), at: at)
+            }
+            space.tiles.removeAll { $0.kind == .apps }
+            space.pinned = []
+            return space
+        }
+        // Written a moment later: a snapshot run says only after launch that nothing may be saved.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated {
+                let store = LayoutStore.shared
+                guard store.persists else { return }
+                let backup = Self.directory.appendingPathComponent("layout-before-0.6.json")
+                if !FileManager.default.fileExists(atPath: backup.path) { try? original.write(to: backup, options: .atomic) }
+                store.saveNow()
+            }
+        }
     }
 
     // MARK: Reading
@@ -484,13 +518,18 @@ final class LayoutStore: ObservableObject {
         if TileKind.single.contains(kind), has(kind) { return nil }
         let spec = TileSpec(kind, size, path: path, paths: paths, label: label)
         update { space in
-            // New tiles go in front of the pinned apps, where the other widgets are.
             let utilities: Set<TileKind> = [.activeApps, .downloads, .shelf, .shortcuts, .trash]
-            if kind.category != .apps, let apps = space.tiles.firstIndex(where: { $0.kind == .apps }) {
-                space.tiles.insert(spec, at: apps)
+            let appLike: Set<TileKind> = [.apps, .app, .spacer]
+            let lastApp = space.tiles.lastIndex { appLike.contains($0.kind) }
+            if [.app, .link, .spacer].contains(kind), let lastApp {
+                // Apps, links and gaps join the apps, at their end.
+                space.tiles.insert(spec, at: lastApp + 1)
             } else if [.app, .link, .spacer].contains(kind), let end = space.tiles.firstIndex(where: { utilities.contains($0.kind) }) {
-                // Apps, links and gaps go where apps are: in front of the utilities at the end.
+                // With no apps yet, in front of the utilities at the end.
                 space.tiles.insert(spec, at: end)
+            } else if kind.category != .apps, let apps = space.tiles.firstIndex(where: { $0.kind == .apps || $0.kind == .app }) {
+                // Widgets go in front of the apps.
+                space.tiles.insert(spec, at: apps)
             } else {
                 space.tiles.append(spec)
             }
@@ -557,14 +596,21 @@ final class LayoutStore: ObservableObject {
 
     // MARK: Presets
 
+    /// The tiles a preset gives the current Space: its own, with the tiles that hold the user's own
+    /// things (apps, gaps, links, folders, groups) kept in front of the open apps. With fresh, the
+    /// preset's tiles get new ids, as they do when it is applied.
+    func presetTiles(_ preset: Preset, fresh: Bool = false) -> [TileSpec] {
+        let kept = space.tiles.filter { [.folder, .appGroup, .app, .link, .spacer].contains($0.kind) }
+        var tiles = fresh ? preset.tiles.map { TileSpec($0.kind, $0.size, path: $0.path, paths: $0.paths, label: $0.label) } : preset.tiles
+        let at = tiles.firstIndex { $0.kind == .activeApps } ?? tiles.count
+        tiles.insert(contentsOf: kept, at: at)
+        return tiles
+    }
+
     func apply(_ preset: Preset) {
         beforePreset = space
+        let tiles = presetTiles(preset, fresh: true)
         update { space in
-            // Tiles that hold the user's own things (folders, app groups) stay.
-            let kept = space.tiles.filter { [.folder, .appGroup, .app, .link].contains($0.kind) }
-            var tiles = preset.tiles.map { TileSpec($0.kind, $0.size, path: $0.path, paths: $0.paths, label: $0.label) }
-            let at = tiles.firstIndex { $0.kind == .activeApps } ?? tiles.count
-            tiles.insert(contentsOf: kept, at: at)
             space.tiles = tiles
             space.look = Palette.named(preset.palette).look
         }
@@ -603,8 +649,14 @@ final class LayoutStore: ObservableObject {
             new.id = UUID().uuidString
             new.tiles = new.tiles.map { var tile = $0; tile.id = UUID().uuidString; return tile }
         } else {
-            new = DockSpace(tiles: [TileSpec(.dotClock), TileSpec(.apps), TileSpec(.activeApps), TileSpec(.trash)],
-                            pinned: space.pinned, look: space.look)
+            // A new Space starts with the apps of this one.
+            let apps = space.tiles.filter { TileKind.appsAndGaps.contains($0.kind) }.map { tile -> TileSpec in
+                var copy = tile
+                copy.id = UUID().uuidString
+                return copy
+            }
+            new = DockSpace(tiles: [TileSpec(.dotClock)] + apps + [TileSpec(.activeApps), TileSpec(.trash)],
+                            pinned: [], look: space.look)
         }
         spaces.insert(new, at: current + 1)
         select(current + 1)

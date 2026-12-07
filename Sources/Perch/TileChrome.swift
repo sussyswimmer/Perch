@@ -292,7 +292,7 @@ struct TileMenu: View {
         }
         Button("Move Left") { store.move(spec.id, by: -1) }
         Button("Move Right") { store.move(spec.id, by: 1) }
-        Button("Remove " + spec.kind.title) { store.remove(spec.id) }
+        Button(spec.kind == .app ? "Remove from Dock" : "Remove " + spec.kind.title) { store.remove(spec.id) }
         Divider()
         if NotchStore.shared.has(spec.id) {
             // A tile of the notch panel: the layout store passes the changes above on to the panel's own list.
@@ -322,7 +322,8 @@ struct TileMenu: View {
 }
 
 /// Edit-mode behavior of one tile: it wiggles, shows a remove button and can be dragged to a
-/// new place. Outside edit mode the tile is left alone.
+/// new place. Outside edit mode only apps and gaps move: like the icons of a dock they can be
+/// dragged at any time, and dragged up and off the bar to remove them.
 struct TileEditing: ViewModifier {
     let spec: TileSpec
     let h: CGFloat
@@ -334,6 +335,12 @@ struct TileEditing: ViewModifier {
     @State private var wiggle = false
     @State private var pointer: CGFloat = 0
     @State private var consumed: CGFloat = 0
+    @State private var removing = false
+
+    /// An app or a gap of the dock's current Space.
+    private var loose: Bool {
+        TileKind.appsAndGaps.contains(spec.kind) && store.tiles.contains { $0.id == spec.id }
+    }
 
     func body(content: Content) -> some View {
         let dragging = ui.draggingTile == spec.id
@@ -362,12 +369,17 @@ struct TileEditing: ViewModifier {
                     .transition(.scale.combined(with: .opacity))
                 }
             }
+            .opacity(removing ? 0.4 : 1)
+            .overlay(alignment: .top) {
+                if removing { NameBubble(text: "Remove").offset(y: -30) }
+            }
             .scaleEffect(dragging ? 1.05 : 1)
             .offset(x: pointer - consumed, y: dragging ? -5 : 0)
             .zIndex(dragging ? 3 : 0)
             .animation(ui.editing && !reduceMotion ? .easeInOut(duration: 0.13).repeatForever(autoreverses: true) : .easeOut(duration: 0.15), value: wiggle)
             .animation(.easeOut(duration: 0.14), value: dragging)
-            .gesture(ui.editing ? drag : nil)
+            .animation(.easeOut(duration: 0.12), value: removing)
+            .gesture(ui.editing || loose ? drag : nil)
             .onChange(of: ui.editing) { _, editing in wiggle = editing }
             .onAppear { wiggle = ui.editing }
     }
@@ -379,8 +391,12 @@ struct TileEditing: ViewModifier {
     private var drag: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { value in
-                if ui.draggingTile != spec.id { ui.draggingTile = spec.id }
+                if ui.draggingTile != spec.id {
+                    ui.draggingTile = spec.id
+                    PreviewController.shared.close()
+                }
                 pointer = value.translation.width
+                removing = !ui.editing && loose && -value.translation.height > h * 1.5
                 for _ in 0..<4 {
                     var step: CGFloat = 0
                     withAnimation(DockDrag.settle) {
@@ -391,11 +407,14 @@ struct TileEditing: ViewModifier {
                 }
             }
             .onEnded { _ in
+                let remove = removing
                 withAnimation(DockDrag.settle) {
                     pointer = 0
                     consumed = 0
+                    removing = false
                 }
                 ui.draggingTile = nil
+                if remove { store.remove(spec.id) }
             }
     }
 }

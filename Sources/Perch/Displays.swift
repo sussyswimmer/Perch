@@ -196,7 +196,7 @@ struct SecondaryDockView: View {
     private func menu(_ space: DockSpace) -> some View {
         Menu("Add Widget") {
             ForEach(TileCategory.allCases) { category in
-                let kinds = TileKind.allCases.filter { $0.category == category && $0 != .folder }
+                let kinds = TileKind.library.filter { $0.category == category && $0 != .folder }
                 Menu(category.title) {
                     ForEach(kinds) { kind in
                         Button(kind.title) { store.add(kind, toSpace: space.id) }

@@ -62,7 +62,7 @@ struct SpaceSwitcher: View {
     private func confirmDelete(_ index: Int) {
         let alert = NSAlert()
         alert.messageText = "Delete Space " + String(index + 1) + "?"
-        alert.informativeText = "Its tiles, pinned apps and colors are removed. This cannot be undone."
+        alert.informativeText = "Its tiles, apps and colors are removed. This cannot be undone."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Delete Space")
         alert.addButton(withTitle: "Cancel")

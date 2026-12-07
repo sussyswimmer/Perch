@@ -108,7 +108,7 @@ enum FeatureCatalog {
             set: { Prefs.shared.indicators = $0 }
         ),
         FeatureSwitch(
-            id: "dock.running", title: "Open apps that are not pinned", needs: "dock",
+            id: "dock.running", title: "Open apps that are not in the dock", needs: "dock",
             isOn: { Prefs.shared.showRunning },
             set: {
                 Prefs.shared.showRunning = $0

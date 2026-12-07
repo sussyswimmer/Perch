@@ -181,14 +181,15 @@ struct LibraryView: View {
     private var heading: (title: String, summary: String) {
         if !query.isEmpty { return ("Results", "Widgets and presets that match “" + query + "”.") }
         switch router.section {
-        case .presets: return ("Presets", "A ready-made set of tiles and colors for this Space. Your pinned apps, folders and groups stay.")
+        case .presets: return ("Presets", "A ready-made set of tiles and colors for this Space. Your apps, folders and groups stay.")
         case .all: return ("All Widgets", "Add any tile to the dock. Right-click a tile in the dock to resize or remove it.")
         case .category(let category): return (category.title, "Add any tile to the dock. Right-click a tile in the dock to resize or remove it.")
         }
     }
 
     private var kinds: [TileKind] {
-        let all = TileKind.allCases
+        // Apps and gaps are added in Settings, Apps.
+        let all = TileKind.library
         if !query.isEmpty {
             return all.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.blurb.localizedCaseInsensitiveContains(query) || $0.category.title.localizedCaseInsensitiveContains(query) }
         }
@@ -282,7 +283,7 @@ private struct PresetCard: View {
                         .accessibilityLabel("Use the preset " + preset.name)
                 }
             }
-            BarPreview(tiles: preset.tiles, look: Palette.named(preset.palette).look, pinned: store.space.pinned, h: 42, maxWidth: width - 28)
+            BarPreview(tiles: store.presetTiles(preset), look: Palette.named(preset.palette).look, pinned: [], h: 42, maxWidth: width - 28)
             Text(preset.summary).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(14)

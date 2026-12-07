@@ -129,7 +129,7 @@ struct DockPane: View {
             }
             SettingsSection("Open apps") {
                 ToggleRow(
-                    title: "Show open apps that are not pinned in the bar",
+                    title: "Show open apps that are not in the dock",
                     isOn: $prefs.showRunning
                 )
                 .onChange(of: prefs.showRunning) { DockModel.shared.rebuild() }
@@ -289,37 +289,41 @@ private struct PaletteSwatch: View {
     }
 }
 
-// MARK: Pinned Apps
+// MARK: Apps
 
+/// The apps of the dock, each a tile of its own, and the gaps between them.
 struct LayoutPane: View {
-    @ObservedObject private var model = DockModel.shared
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var store = LayoutStore.shared
+    @ObservedObject private var installed = InstalledApps.shared
     @State private var selection: String?
+    @State private var query = ""
     @State private var confirmImport = false
     @State private var shortcuts: [String] = []
     @State private var shortcutsLoaded = false
 
+    private var entries: [TileSpec] { store.tiles.filter { TileKind.appsAndGaps.contains($0.kind) } }
+    private var matches: [InstalledApps.Entry] { installed.matching(query) }
+
     var body: some View {
         DockForm {
-            SettingsSection("Pinned") {
+            SettingsSection("In the Dock") {
                 list
                 HStack(spacing: 8) {
-                    Button("Add App…") { addApps() }
-                    Menu("Add Spacer") {
-                        ForEach(SpacerStyle.allCases) { style in
-                            Button(style.title) { addSpacer(style) }
-                        }
-                    } primaryAction: {
-                        addSpacer(.medium)
-                    }
-                    .fixedSize()
+                    Button("Add Spacer") { addSpacer(.medium) }
+                    Button("Add Line") { addSpacer(.line) }
                     Spacer(minLength: 0)
                 }
             }
+            SettingsSection("Add Apps") {
+                TextField("Search apps", text: $query, prompt: Text("Search apps"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .onSubmit(addFirstMatch)
+                picker
+            }
             SettingsSection("Groups") {
-                SettingsRow(
-                    "Add an empty group"                ) {
+                SettingsRow("Add an empty group") {
                     Button("Add Group") { store.add(.appGroup) }
                 }
             }
@@ -329,23 +333,24 @@ struct LayoutPane: View {
                 }
             }
             SettingsSection("Start over") {
-                SettingsRow("Copy the system Dock layout") {
-                    Button("Copy Layout…") { confirmImport = true }
+                SettingsRow("Copy the apps of the system Dock") {
+                    Button("Copy Apps…") { confirmImport = true }
                 }
             }
         }
         .confirmationDialog(
-            "Replace the pinned apps with the system Dock layout?",
+            "Replace the apps in the dock with those of the system Dock?",
             isPresented: $confirmImport
         ) {
-            Button("Replace Layout", role: .destructive) {
+            Button("Replace Apps", role: .destructive) {
                 selection = nil
-                model.reimportSystemDock()
+                store.copySystemDockApps()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The current order and all spacers are removed.")
         }
+        .task { installed.load() }
         .task(id: store.has(.shortcuts)) {
             guard store.has(.shortcuts), !shortcutsLoaded else { return }
             shortcuts = await Task.detached { ShortcutsRunner.list() }.value
@@ -355,39 +360,57 @@ struct LayoutPane: View {
 
     private var list: some View {
         List(selection: $selection) {
-            ForEach(model.pinned, id: \.self) { entry in
-                LayoutRow(entry: entry, onRestyle: { selection = $0 }, onRemove: { remove(entry) })
+            ForEach(entries) { tile in
+                DockEntryRow(tile: tile, onRemove: { remove(tile.id) })
                     .contextMenu {
-                        Menu("Add Spacer Below") {
+                        Menu("Add Spacer After") {
                             ForEach(SpacerStyle.allCases) { style in
-                                Button(style.title) { selection = model.addSpacer(after: entry, style: style) }
+                                Button(style.title) { selection = store.addSpacer(after: tile.id, style: style) }
                             }
                         }
-                        Button("Remove from Dock") { remove(entry) }
+                        Button("Remove from Dock") { remove(tile.id) }
                     }
             }
-            .onMove { from, to in
-                var copy = model.pinned
-                copy.move(fromOffsets: from, toOffset: to)
-                model.pinned = copy
-            }
+            .onMove { from, to in store.moveAppTiles(fromOffsets: from, toOffset: to) }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 32)
         // As tall as its rows, up to nine of them; past that the list scrolls.
-        .frame(height: CGFloat(min(max(model.pinned.count, 2), 9)) * 32 + 4)
+        .frame(height: CGFloat(min(max(entries.count, 2), 9)) * 32 + 4)
         .overlay {
-            if model.pinned.isEmpty {
-                Text("Nothing pinned")
+            if entries.isEmpty {
+                Text("No apps")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .padding(24)
             }
         }
         .onDeleteCommand {
             if let selection { remove(selection) }
+        }
+    }
+
+    private var picker: some View {
+        let shown = matches
+        return List {
+            ForEach(shown) { app in
+                InstalledAppRow(app: app, inDock: store.hasApp(app.path)) {
+                    if store.hasApp(app.path) { store.removeApp(app.path) } else { store.keepApp(app.path) }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 32)
+        .frame(height: 8 * 32 + 4)
+        .overlay {
+            if installed.apps.isEmpty {
+                ProgressView().controlSize(.small).accessibilityLabel("Reading Applications")
+            } else if shown.isEmpty {
+                Text("No app has that name")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -414,47 +437,45 @@ struct LayoutPane: View {
         }
     }
 
-    private func remove(_ entry: String) {
-        if selection == entry { selection = nil }
-        model.unpin(entry)
+    /// Return in the search field adds the first app that matches and is not in the dock yet.
+    private func addFirstMatch() {
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty,
+              let first = matches.first(where: { !store.hasApp($0.path) })
+        else { return }
+        store.keepApp(first.path)
+    }
+
+    private func remove(_ id: String) {
+        if selection == id { selection = nil }
+        store.remove(id)
     }
 
     private func addSpacer(_ style: SpacerStyle) {
-        selection = model.addSpacer(after: selection, style: style)
-    }
-
-    private func addApps() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add to Dock"
-        if panel.runModal() == .OK {
-            panel.urls.forEach { model.pin($0.path) }
-        }
+        selection = store.addSpacer(after: selection, style: style)
     }
 }
 
-private struct LayoutRow: View {
-    let entry: String
-    let onRestyle: (String) -> Void
+/// One app or gap of the dock, in the list of the Apps pane.
+private struct DockEntryRow: View {
+    let tile: TileSpec
     let onRemove: () -> Void
     @ObservedObject private var model = DockModel.shared
 
     var body: some View {
         HStack(spacing: 10) {
-            if let style = DockModel.spacerStyle(of: entry) {
+            if tile.kind == .spacer {
+                let style = SpacerStyle(tile: tile)
                 Image(systemName: style == .line ? "minus" : "arrow.left.and.right")
                     .rotationEffect(.degrees(style == .line ? 90 : 0))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(width: 22, height: 22)
                     .accessibilityHidden(true)
-                Text("Spacer").foregroundStyle(.secondary)
+                Text(style == .line ? "Line" : "Spacer").foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 Picker("Spacer size", selection: Binding(
                     get: { style },
-                    set: { onRestyle(model.setSpacerStyle(entry, $0)) }
+                    set: { new in LayoutStore.shared.edit(tile.id) { $0.setSpacerStyle(new) } }
                 )) {
                     ForEach(SpacerStyle.allCases) { option in
                         Text(option.title).tag(option)
@@ -465,14 +486,18 @@ private struct LayoutRow: View {
                 .controlSize(.small)
                 .fixedSize()
                 removeButton(label: "Remove this spacer")
-            } else {
-                Image(nsImage: model.icon(for: entry))
+            } else if let path = tile.path {
+                Image(nsImage: model.icon(for: path))
                     .resizable()
                     .frame(width: 22, height: 22)
                     .accessibilityHidden(true)
-                Text(model.name(for: entry)).lineLimit(1)
+                Text(model.name(for: path)).lineLimit(1)
                 Spacer(minLength: 8)
-                removeButton(label: "Remove " + model.name(for: entry) + " from the dock")
+                removeButton(label: "Remove " + model.name(for: path) + " from the dock")
+            } else {
+                Text("No app chosen").foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                removeButton(label: "Remove this tile")
             }
         }
         .font(.system(size: 13))
@@ -492,6 +517,32 @@ private struct LayoutRow: View {
     }
 }
 
+/// One app of this Mac, with a button that puts it in the dock or takes it out.
+private struct InstalledAppRow: View {
+    let app: InstalledApps.Entry
+    let inDock: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: DockModel.shared.icon(for: app.path))
+                .resizable()
+                .frame(width: 22, height: 22)
+                .accessibilityHidden(true)
+            Text(app.name)
+                .lineLimit(1)
+                .foregroundStyle(inDock ? Color.secondary : Color.primary)
+            Spacer(minLength: 8)
+            Button(inDock ? "Remove" : "Add", action: toggle)
+                .controlSize(.small)
+                .accessibilityLabel(inDock ? "Remove " + app.name + " from the dock" : "Add " + app.name + " to the dock")
+        }
+        .font(.system(size: 13))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: toggle)
+    }
+}
+
 // MARK: Widgets
 
 struct WidgetsPane: View {
@@ -503,11 +554,13 @@ struct WidgetsPane: View {
     var body: some View {
         DockForm {
             SettingsSection("Tiles") {
-                if store.tiles.isEmpty {
-                    Text("No tiles")
+                // Apps and gaps have a pane of their own.
+                let widgets = store.tiles.filter { !TileKind.appsAndGaps.contains($0.kind) && $0.kind != .apps }
+                if widgets.isEmpty {
+                    Text("No widgets")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(store.tiles) { tile in
+                ForEach(widgets) { tile in
                     TileRow(tile: tile)
                 }
                 HStack(spacing: 8) {

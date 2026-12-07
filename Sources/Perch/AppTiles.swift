@@ -3,8 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // Tiles that stand on their own in the bar: one app, a gap, a link. They go anywhere among the
-// widgets and move like any other tile, so a dock can be built from them without the row of
-// pinned apps.
+// widgets. Apps and gaps are added and arranged in Settings, Apps.
 
 /// Asks for what a new tile needs before it can be added: a folder, apps, or an address.
 @MainActor
@@ -64,43 +63,197 @@ enum TilePrompt {
     }
 }
 
-extension LayoutStore {
-    /// Keeps an app in the dock: in the row of pinned apps where a Space has one, else as a tile of its own.
-    func keepApp(_ path: String) {
-        if has(.apps) {
-            DockModel.shared.pin(path)
-        } else if !tiles.contains(where: { $0.kind == .app && $0.path == path }) {
-            add(.app, path: path)
+extension SpacerStyle {
+    /// The size and label of a spacer tile in this style.
+    var tileShape: (size: TileSize, label: String?) {
+        switch self {
+        case .small: return (.compact, nil)
+        case .medium: return (.medium, nil)
+        case .large: return (.wide, nil)
+        case .line: return (.compact, "line")
         }
     }
 
-    /// Turns the row of pinned apps into separate tiles, apps and gaps in the same order, each
-    /// free to move among the widgets.
-    func separatePinnedApps() {
-        guard let at = tiles.firstIndex(where: { $0.kind == .apps }) else { return }
-        let made: [TileSpec] = space.pinned.map { entry in
-            guard entry.hasPrefix(DockModel.spacerPrefix) else { return TileSpec(.app, path: entry) }
-            let style = DockModel.spacerStyle(of: entry) ?? .medium
-            return TileSpec(.spacer, style == .line ? .compact : .medium, label: style == .line ? "line" : nil)
+    init(tile: TileSpec) {
+        if tile.label == "line" {
+            self = .line
+        } else {
+            self = tile.size == .compact ? .small : tile.size == .wide ? .large : .medium
         }
+    }
+}
+
+extension TileSpec {
+    mutating func setSpacerStyle(_ style: SpacerStyle) {
+        size = style.tileShape.size
+        label = style.tileShape.label
+    }
+}
+
+extension LayoutStore {
+    /// Apps and gaps as tiles of their own, in the order given: app paths, and the spacer entries
+    /// of the old row of pinned apps.
+    static func soloTiles(_ entries: [String]) -> [TileSpec] {
+        entries.map { entry in
+            guard let style = DockModel.spacerStyle(of: entry) else { return TileSpec(.app, path: entry) }
+            var tile = TileSpec(.spacer)
+            tile.setSpacerStyle(style)
+            return tile
+        }
+    }
+
+    /// True when two paths are the same app: the same path, or the same bundle id.
+    private static func same(_ a: String, _ b: String) -> Bool {
+        guard a != b else { return true }
+        let model = DockModel.shared
+        guard let id = model.bundleID(for: a) else { return false }
+        return model.bundleID(for: b) == id
+    }
+
+    /// The tile of an app in the current Space, found by its path or its bundle id.
+    func appTile(for path: String) -> TileSpec? {
+        tiles.first { $0.kind == .app && $0.path.map { Self.same($0, path) } == true }
+    }
+
+    /// True when the app has a tile of its own or is in an app group of the current Space.
+    func hasApp(_ path: String) -> Bool {
+        appTile(for: path) != nil
+            || tiles.contains { $0.kind == .appGroup && ($0.paths ?? []).contains { Self.same($0, path) } }
+    }
+
+    /// Adds an app to the dock as a tile of its own, after the other apps, unless it is there already.
+    func keepApp(_ path: String) {
+        guard path.hasSuffix(".app"), !hasApp(path) else { return }
+        add(.app, path: path)
+    }
+
+    /// Takes an app out of the dock: its own tile, and its place in any app group.
+    func removeApp(_ path: String) {
         update { space in
-            space.tiles.remove(at: at)
-            space.tiles.insert(contentsOf: made, at: at)
+            space.tiles.removeAll { $0.kind == .app && $0.path.map { Self.same($0, path) } == true }
+            for index in space.tiles.indices where space.tiles[index].kind == .appGroup {
+                space.tiles[index].paths?.removeAll { Self.same($0, path) }
+            }
         }
-        DockModel.shared.pinned = []
+    }
+
+    /// Adds a gap after a tile, or after the last app. Returns the new tile's id.
+    @discardableResult
+    func addSpacer(after id: String?, style: SpacerStyle = .medium) -> String? {
+        var spec = TileSpec(.spacer)
+        spec.setSpacerStyle(style)
+        if let id, tiles.contains(where: { $0.id == id }) {
+            update { space in
+                guard let at = space.tiles.firstIndex(where: { $0.id == id }) else { return }
+                space.tiles.insert(spec, at: at + 1)
+            }
+            return spec.id
+        }
+        return add(.spacer, size: spec.size, label: spec.label)?.id
+    }
+
+    /// Reorders the apps and gaps among themselves, as the list in Settings shows them. The
+    /// widgets between them keep their places.
+    func moveAppTiles(fromOffsets source: IndexSet, toOffset destination: Int) {
+        update { space in
+            let slots = space.tiles.indices.filter { TileKind.appsAndGaps.contains(space.tiles[$0].kind) }
+            var order = slots.map { space.tiles[$0] }
+            order.move(fromOffsets: source, toOffset: destination)
+            for (slot, tile) in zip(slots, order) { space.tiles[slot] = tile }
+        }
+    }
+
+    /// Puts the apps of the system Dock in place of the apps and gaps of this Space.
+    func copySystemDockApps() {
+        let made = Self.soloTiles(DockModel.importSystemDock())
+        update { space in
+            let utilities: Set<TileKind> = [.activeApps, .downloads, .shelf, .shortcuts, .trash]
+            let at = space.tiles.firstIndex { TileKind.appsAndGaps.contains($0.kind) }
+                ?? space.tiles.firstIndex { utilities.contains($0.kind) }
+                ?? space.tiles.count
+            space.tiles.removeAll { TileKind.appsAndGaps.contains($0.kind) }
+            space.tiles.insert(contentsOf: made, at: min(at, space.tiles.count))
+        }
+    }
+}
+
+/// The apps on this Mac, for the list in Settings, Apps.
+@MainActor
+final class InstalledApps: ObservableObject {
+    static let shared = InstalledApps()
+
+    struct Entry: Identifiable, Hashable {
+        let path: String
+        let name: String
+        var id: String { path }
+    }
+
+    @Published private(set) var apps: [Entry] = []
+    private var loading = false
+    private var loaded: Date?
+
+    private init() {}
+
+    /// Reads the app folders, again once the list is more than a minute old.
+    func load() {
+        guard !loading, loaded.map({ Date().timeIntervalSince($0) > 60 }) ?? true else { return }
+        loading = true
+        Task.detached(priority: .userInitiated) {
+            let found = InstalledApps.scan()
+            await MainActor.run {
+                let list = InstalledApps.shared
+                list.apps = found
+                list.loading = false
+                list.loaded = Date()
+            }
+        }
+    }
+
+    func matching(_ query: String) -> [Entry] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return apps }
+        return apps.filter { $0.name.localizedCaseInsensitiveContains(text) }
+    }
+
+    nonisolated private static func scan() -> [Entry] {
+        let manager = FileManager.default
+        var folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", NSHomeDirectory() + "/Applications", "/System/Library/CoreServices/Applications"]
+        // One level down, for the folders some apps install into.
+        for name in (try? manager.contentsOfDirectory(atPath: "/Applications")) ?? [] where !name.hasSuffix(".app") && !name.hasPrefix(".") {
+            folders.append("/Applications/" + name)
+        }
+        var out: [Entry] = []
+        var seen = Set<String>()
+        func add(_ path: String) {
+            guard seen.insert(path).inserted else { return }
+            let name = manager.displayName(atPath: path)
+            out.append(Entry(path: path, name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name))
+        }
+        for folder in folders {
+            for name in (try? manager.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".app") { add(folder + "/" + name) }
+        }
+        add("/System/Library/CoreServices/Finder.app")
+        return out.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }
 
 // MARK: One app
 
+/// An app in the dock. It acts like an icon of the system Dock: a click opens the app, it bounces
+/// while the app starts, shows the app's windows under the pointer, and can be dragged to a new
+/// place or up and off the bar (TileEditing).
 struct SoloAppTile: View {
     let spec: TileSpec
     @ObservedObject private var model = DockModel.shared
     @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var ui = DockUI.shared
     @Environment(\.tile) private var t
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
+    @State private var previewing = false
+    @State private var bounce = false
     @State private var hops = 0
+    @State private var frame: CGRect = .zero
 
     var body: some View {
         if let path = spec.path {
@@ -123,6 +276,7 @@ struct SoloAppTile: View {
     private func icon(_ path: String) -> some View {
         let item = DockItem(id: path, kind: .app, path: path, pinned: false)
         let running = model.isRunning(item)
+        let launching = model.launching.contains(path)
         let inDock = t.h < 100 && !t.preview
         let scale = hovering && !reduceMotion ? (inDock && prefs.magnify ? prefs.magnifyScale : 1.06) : 1
         return Image(nsImage: model.icon(for: path))
@@ -131,14 +285,24 @@ struct SoloAppTile: View {
             .modifier(IconTint())
             .frame(width: t.h, height: t.h)
             .scaleEffect(scale, anchor: .bottom)
+            // With Reduce Motion on, a launching app fades in and out instead of bouncing.
+            .offset(y: bounce && !reduceMotion ? -t.h * 0.28 : 0)
+            .opacity(bounce && reduceMotion ? 0.45 : 1)
             .phaseAnimator([false, true], trigger: hops) { icon, up in
                 icon.offset(y: up && !reduceMotion ? -t.h * 0.22 : 0)
             } animation: { up in
                 up ? .easeOut(duration: 0.1) : .spring(response: 0.28, dampingFraction: 0.5)
             }
             .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: hovering)
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { frame = g.frame(in: .global) }
+                    .onChange(of: g.frame(in: .global)) { _, new in frame = new }
+            })
             .overlay(alignment: .top) {
-                if hovering && inDock { NameBubble(text: model.name(for: path)).offset(y: -(t.h * (scale - 1)) - 30) }
+                if hovering && inDock && !previewing && ui.draggingTile == nil {
+                    NameBubble(text: model.name(for: path)).offset(y: -(t.h * (scale - 1)) - 30)
+                }
             }
             .overlay(alignment: .bottom) {
                 if prefs.indicators && running {
@@ -146,7 +310,7 @@ struct SoloAppTile: View {
                 }
             }
             .contentShape(Rectangle())
-            .onHoverAlways { hovering = $0 }
+            .onHoverAlways { hoverChanged($0, item: item, inDock: inDock) }
             .onTapGesture {
                 hops += 1
                 model.open(path: path)
@@ -155,26 +319,85 @@ struct SoloAppTile: View {
                 loadURLs(providers) { model.open(files: [$0], with: item) }
                 return true
             }
-            .contextMenu {
-                Button(running ? "Show" : "Open") { model.open(path: path) }
-                if running { Button("Quit") { model.quit(path: path) } }
-                Divider()
-                Button("Choose Icon…") {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [.png, .jpeg]
-                    panel.prompt = "Use as Icon"
-                    NSApp.activate(ignoringOtherApps: true)
-                    if panel.runModal() == .OK, let url = panel.url { model.setCustomIcon(url, for: path) }
-                }
-                if model.customIcons[path] != nil {
-                    Button("Use the App's Own Icon") { model.clearCustomIcon(for: path) }
-                }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                Divider()
-                TileMenu(spec: spec)
+            .contextMenu { menu(path: path, item: item, running: running) }
+            .onDisappear {
+                if hovering { PreviewController.shared.iconExited(id: item.id) }
             }
+            // A tile that appears while its app starts (a Space switch) bounces too.
+            .onAppear { setBounce(launching) }
+            .onChange(of: launching) { _, now in setBounce(now) }
             .accessibilityLabel(model.name(for: path))
             .accessibilityAddTraits(.isButton)
+    }
+
+    private func setBounce(_ on: Bool) {
+        if on {
+            withAnimation(.easeInOut(duration: reduceMotion ? 0.6 : 0.34).repeatForever(autoreverses: true)) { bounce = true }
+        } else if bounce {
+            withAnimation(.easeOut(duration: 0.2)) { bounce = false }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(path: String, item: DockItem, running: Bool) -> some View {
+        let store = LayoutStore.shared
+        Button(running ? "Show" : "Open") { model.open(path: path) }
+        if running {
+            Button("Hide") { model.hide(item) }
+            Button("Quit") { model.quit(path: path) }
+        }
+        Divider()
+        if store.tiles.contains(where: { $0.id == spec.id }) {
+            Menu("Add Spacer After") {
+                ForEach(SpacerStyle.allCases) { style in
+                    Button(style.title) { store.addSpacer(after: spec.id, style: style) }
+                }
+            }
+            Menu("Move to Group") {
+                Button("New Group") { store.group(path, into: nil) }
+                ForEach(store.tiles.filter { $0.kind == .appGroup }) { group in
+                    Button(store.groupName(group)) { store.group(path, into: group.id) }
+                }
+            }
+            Divider()
+        }
+        Button("Choose Icon…") {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.png, .jpeg]
+            panel.prompt = "Use as Icon"
+            NSApp.activate(ignoringOtherApps: true)
+            if panel.runModal() == .OK, let url = panel.url { model.setCustomIcon(url, for: path) }
+        }
+        if model.customIcons[path] != nil {
+            Button("Use the App's Own Icon") { model.clearCustomIcon(for: path) }
+        }
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+        Divider()
+        TileMenu(spec: spec)
+    }
+
+    private func hoverChanged(_ inside: Bool, item: DockItem, inDock: Bool) {
+        // Icons the pointer crosses while a tile is dragged stay as they are.
+        if inside, ui.draggingTile != nil || model.draggingID != nil { return }
+        hovering = inside
+        let previews = PreviewController.shared
+        guard inside else {
+            previews.iconExited(id: item.id)
+            previewing = false
+            return
+        }
+        // Window previews open over the main dock, where the icon's place on screen is known.
+        let panel = DockController.shared.panel
+        guard inDock, panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) else { return }
+        let lift = prefs.magnify ? t.h * (prefs.magnifyScale - 1) : 0
+        previews.iconEntered(
+            id: item.id,
+            app: model.runningApp(for: item),
+            name: model.name(for: item.path),
+            icon: model.icon(for: item.path),
+            anchor: CGPoint(x: panel.frame.minX + frame.midX, y: panel.frame.maxY - frame.minY + lift + 10)
+        )
+        previewing = prefs.previews && model.isRunning(item)
     }
 }
 

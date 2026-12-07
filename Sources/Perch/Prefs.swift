@@ -41,7 +41,7 @@ final class Prefs: ObservableObject {
     @AppStorage("hideDelay") var hideDelay: Double = 0.3
     /// On by default: a second dock under Perch is never what anyone wants.
     @AppStorage("hideNativeDock") var hideNativeDock: Bool = true
-    /// Shows open apps that are not pinned in the bar itself. Only used without an Active Apps tile.
+    /// Shows open apps that are not in the dock in the bar itself. Only used without an Active Apps tile.
     @AppStorage("showRunning") var showRunning: Bool = true
     @AppStorage("previews") var previews: Bool = true
     /// Perch answers ⌘ Tab with pictures of the open windows, in place of the system's row of icons.

@@ -405,7 +405,7 @@ private struct FolderSheet: View {
 
     private var emptyText: String {
         if case .activeApps = request.source {
-            return "All open apps are pinned"
+            return "Every open app is in the dock"
         }
         return "Drag apps here"
     }

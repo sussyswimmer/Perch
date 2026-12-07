@@ -68,6 +68,7 @@ final class DockModel: ObservableObject {
     private var running: [NSRunningApplication] = []
     private var iconCache: [String: NSImage] = [:]
     private var bundleIDCache: [String: String] = [:]
+    private var noBundleID = Set<String>()
     private var timer: Timer?
 
     private init() {
@@ -185,8 +186,10 @@ final class DockModel: ObservableObject {
 
     func bundleID(for path: String) -> String? {
         if let cached = bundleIDCache[path] { return cached }
+        // Paths without one are remembered too: the Apps pane asks for every app on each redraw.
+        if noBundleID.contains(path) { return nil }
         let id = Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier
-        if let id { bundleIDCache[path] = id }
+        if let id { bundleIDCache[path] = id } else { noBundleID.insert(path) }
         return id
     }
 
@@ -197,6 +200,14 @@ final class DockModel: ObservableObject {
     }
 
     func isRunning(_ item: DockItem) -> Bool { runningApp(for: item) != nil }
+
+    /// Open apps the bar shows after the last app: those not in the dock, while there is no Active
+    /// Apps tile to hold them and no old row of pinned apps that shows them itself.
+    var looseRunning: [DockItem] {
+        let store = LayoutStore.shared
+        guard Prefs.shared.showRunning, !store.has(.activeApps), !store.has(.apps) else { return [] }
+        return unpinnedRunning
+    }
 
     /// Takes the pinned apps of the Space that was just switched to.
     func adoptPinned(_ new: [String]) {
@@ -304,7 +315,8 @@ final class DockModel: ObservableObject {
         var pieces = 0
         for tile in tiles {
             guard tile.kind == .apps else {
-                units += tile.size.units
+                // A gap is narrower than its size says (TileSpec.width).
+                units += tile.kind == .spacer ? tile.width(100) / 100 : tile.size.units
                 pieces += 1
                 continue
             }
@@ -320,6 +332,12 @@ final class DockModel: ObservableObject {
                 }
                 pieces += 1
             }
+        }
+        let open = looseRunning
+        if !open.isEmpty {
+            fixed += 5.5
+            units += CGFloat(open.count)
+            pieces += open.count + 1
         }
         // Screen margins, the bar's own padding, and the gaps between the pieces.
         let room = screenWidth - 48 - 20 - 12 - fixed - CGFloat(spacing) * CGFloat(max(pieces - 1, 0))
