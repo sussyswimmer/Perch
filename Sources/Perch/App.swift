@@ -33,6 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return args[index + 1]
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The event that opened Perch is only at hand until launching is over.
+        LaunchContext.read()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
         // Without it ⌘V and the other editing keys do nothing in any text field (License.swift).
@@ -198,11 +203,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NativeDock.noteIfShowing(dragging: DockModel.shared.draggingID != nil)
             }
         }
-        if prefs.openingAnimation { OpeningAnimation.shared.play() }
-        if !UserDefaults.standard.bool(forKey: "didFirstRun") {
-            UserDefaults.standard.set(true, forKey: "didFirstRun")
-            // The first thing a new user sees: every part of Perch, each with its switch.
-            showSettings(pane: .features)
+        let firstRun = !UserDefaults.standard.bool(forKey: "didFirstRun")
+        UserDefaults.standard.set(true, forKey: "didFirstRun")
+        if firstRun || !LaunchContext.atLogin {
+            // Opening Perch opens Settings, the icon growing into the window. The first thing a
+            // new user sees is every part of Perch, each with its switch.
+            showSettings(pane: firstRun ? .features : nil, opening: prefs.openingAnimation)
+        } else if prefs.openingAnimation {
+            // At login Perch starts without a window: the card plays and fades.
+            OpeningAnimation.shared.play()
         }
     }
 
@@ -259,7 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             LicenseGate.shared.show { [weak self] in self?.start() }
             return true
         }
-        showSettings()
+        showSettings(opening: Prefs.shared.openingAnimation)
         return true
     }
 
@@ -390,47 +399,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// True while the settings window can be seen: open, not minimized and not covered.
     var settingsOnScreen: Bool { settingsWindow?.occlusionState.contains(.visible) ?? false }
 
-    func showSettings(pane: SettingsPane? = nil) {
+    /// Brings up Settings. With `opening`, and the window not already up, Perch's icon opens out into
+    /// it (OpeningAnimation).
+    func showSettings(pane: SettingsPane? = nil, opening: Bool = false) {
         if let pane { SettingsRouter.shared.pane = pane }
         // A search left in the field would keep the sidebar on old results.
         if pane != nil || !settingsVisible { SettingsRouter.shared.query = "" }
         Wallpaper.shared.load()
-        if settingsWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView())
-            // The window sets its own size; without this the hosting view adds the title bar height.
-            hosting.sizingOptions = []
-            // The window keeps the toolbar it is given below.
-            hosting.sceneBridgingOptions = []
-            let window = NSWindow(contentViewController: hosting)
-            window.title = "Perch Settings"
-            // The content runs under the title bar, so the sidebar reaches the top edge.
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            // An empty toolbar makes the title bar as tall as the one of System Settings.
-            let toolbar = NSToolbar(identifier: "PerchSettings")
-            toolbar.showsBaselineSeparator = false
-            window.toolbar = toolbar
-            window.toolbarStyle = .unified
-            window.isReleasedWhenClosed = false
-            // One width, any height.
-            window.setContentSize(SettingsMetrics.window)
-            window.contentMinSize = CGSize(width: SettingsMetrics.window.width, height: SettingsMetrics.minHeight)
-            window.contentMaxSize = CGSize(width: SettingsMetrics.window.width, height: 4000)
-            window.center()
-            settingsWindow = window
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            // The keys start in the list of panes, as in System Settings, not in the search field:
-            // the arrow keys change the pane at once.
-            window.makeFirstResponder(nil)
-            after(0.1) {
-                if let list = window.contentView?.firstDescendant(NSTableView.self) { window.makeFirstResponder(list) }
-            }
-            return
-        }
+        let wasVisible = settingsVisible
+        let window = settingsWindow ?? makeSettingsWindow()
         NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        if opening, !wasVisible {
+            OpeningAnimation.shared.play(into: window)
+        } else {
+            window.alphaValue = 1
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// The settings window: dark glass from edge to edge, whatever the system's appearance, so it
+    /// reads as one piece with the notch and the dock.
+    private func makeSettingsWindow() -> NSWindow {
+        let hosting = NSHostingController(rootView: SettingsView())
+        // The window sets its own size; without this the hosting view adds the title bar height.
+        hosting.sizingOptions = []
+        // The window keeps the toolbar it is given below.
+        hosting.sceneBridgingOptions = []
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "Perch Settings"
+        // The content runs under the title bar, so the sidebar reaches the top edge.
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: .darkAqua)
+        // Clear, so the glass behind the views shows the desktop.
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        // An empty toolbar makes the title bar as tall as the one of System Settings.
+        let toolbar = NSToolbar(identifier: "PerchSettings")
+        toolbar.showsBaselineSeparator = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        // One width, any height.
+        window.setContentSize(SettingsMetrics.window)
+        window.contentMinSize = CGSize(width: SettingsMetrics.window.width, height: SettingsMetrics.minHeight)
+        window.contentMaxSize = CGSize(width: SettingsMetrics.window.width, height: 4000)
+        window.center()
+        settingsWindow = window
+        return window
     }
 
     // MARK: Snapshot (development aid: renders the UI to PNG files, then exits)
@@ -528,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Last, the sidebar with search results in it.
             SettingsRouter.shared.query = "glass"
             after(0.8) {
-                Self.writePNG(self.settingsWindow?.contentView, to: directory + "/settings-search.png")
+                if let window = self.settingsWindow { Self.captureWithBackdrop(window, to: directory + "/settings-search.png") }
                 SettingsRouter.shared.query = ""
                 self.settingsWindow?.orderOut(nil)
                 if wanted == nil { self.snapshotExtras(directory: directory) } else { exit(0) }
@@ -539,10 +556,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         after(0.8) {
             // The Portal pane shows scenes stopped in mid-animation, and the Screen Glow pane a
             // Metal layer. Only the window server draws those.
-            if pane == .portal || pane == .glow, let window = self.settingsWindow {
-                Self.captureWindow(window, to: directory + "/settings-\(pane.rawValue).png")
-            } else {
-                Self.writePNG(self.settingsWindow?.contentView, to: directory + "/settings-\(pane.rawValue).png")
+            // The window server draws the glass, the Portal pane's scenes and the Screen Glow
+            // pane's Metal layer, so the pictures come from it. A tall window does not fit on the
+            // screen, so it is drawn without the desktop under it.
+            if let window = self.settingsWindow {
+                let path = directory + "/settings-\(pane.rawValue).png"
+                if CommandLine.arguments.contains("--tall") {
+                    Self.captureWindow(window, to: path)
+                } else {
+                    Self.captureWithBackdrop(window, to: path)
+                }
             }
             self.snapshot(panes: Array(panes.dropFirst()), directory: directory)
         }
@@ -742,6 +765,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         print("wrote " + path)
     }
 
+    /// A picture of one of Perch's windows as it stands on the screen: the window and the desktop
+    /// under it. Without the Screen Recording permission the system leaves other apps' windows out.
+    static func captureWithBackdrop(_ window: NSWindow, to path: String) {
+        guard let main = NSScreen.screens.first else { return }
+        let frame = window.frame
+        // The window server counts y down from the top of the main display.
+        let rect = CGRect(x: frame.minX, y: main.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+        // The window and everything below it (4 | 8), at full resolution (8).
+        capture(rect, list: 4 | 8, window: UInt32(window.windowNumber), image: 8, to: path)
+    }
+
+    /// A picture of the main screen with only Perch's own windows on it, nothing of other apps
+    /// and not the desktop, at one pixel a point.
+    static func captureOwnWindows(to path: String) {
+        typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+        guard let main = NSScreen.screens.first,
+              let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray")
+        else { return }
+        let ids = NSApp.windows.filter(\.isVisible).map { UnsafeRawPointer(bitPattern: UInt(UInt32($0.windowNumber))) }
+        var values = ids
+        guard let list = CFArrayCreate(nil, &values, values.count, nil) else { return }
+        let create = unsafeBitCast(symbol, to: Capture.self)
+        guard let picture = create(CGRect(origin: .zero, size: main.frame.size), list, 16)?.takeRetainedValue() else { return }
+        try? NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    private static func capture(_ rect: CGRect, list: UInt32, window: UInt32, image: UInt32, to path: String) {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
+            print("no window capture on this macOS")
+            return
+        }
+        let create = unsafeBitCast(symbol, to: Capture.self)
+        guard let picture = create(rect, list, window, image)?.takeRetainedValue() else {
+            print("the capture gave no picture")
+            return
+        }
+        try? NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        print("wrote " + path)
+    }
+
     private static func cpuSeconds() -> Double {
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
@@ -775,5 +839,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+}
+
+/// How Perch was started. At login it starts quietly; opened by someone, it opens Settings.
+@MainActor
+enum LaunchContext {
+    /// True when macOS started Perch as a login item rather than someone opening it.
+    private(set) static var atLogin = false
+
+    static func read() {
+        if let event = NSAppleEventManager.shared().currentAppleEvent,
+           event.eventID == AEEventID(kAEOpenApplication),
+           event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) {
+            atLogin = true
+            return
+        }
+        // A login item added with SMAppService is started without that mark. A start in the first
+        // two minutes of the session counts as one.
+        if let since = sessionStart() {
+            atLogin = Date().timeIntervalSince(since) < 120
+        }
+    }
+
+    /// When the person now at the Mac logged in, from the login records.
+    private static func sessionStart() -> Date? {
+        setutxent()
+        defer { endutxent() }
+        var latest: Date?
+        while let entry = getutxent() {
+            var record = entry.pointee
+            guard record.ut_type == USER_PROCESS else { continue }
+            let line = withUnsafeBytes(of: &record.ut_line) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            guard line == "console" else { continue }
+            let when = Date(timeIntervalSince1970: TimeInterval(record.ut_tv.tv_sec))
+            if latest.map({ when > $0 }) ?? true { latest = when }
+        }
+        return latest
     }
 }

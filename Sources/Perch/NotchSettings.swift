@@ -300,7 +300,7 @@ struct MusicPane: View {
     }
 
     private func pick(_ title: String, _ selection: Binding<String>, _ options: [(String, String)]) -> some View {
-        Picker(title, selection: selection) {
+        PickerRow(title, selection: selection) {
             ForEach(options, id: \.0) { option in
                 Text(option.1).tag(option.0)
             }

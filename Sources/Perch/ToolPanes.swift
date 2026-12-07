@@ -229,6 +229,9 @@ struct ToolsPane: View {
             SettingsSection("Apps to Leave Alone", note: "One bundle ID per line") {
                 TextEditor(text: $prefs.leaveAlone)
                     .font(.system(size: 12, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .background(SettingsTheme.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .frame(height: 70)
                     .onChange(of: prefs.leaveAlone) { _, _ in Tools.applyAll() }
                     .accessibilityLabel("Apps to leave alone")

@@ -1,8 +1,16 @@
 import AppKit
 import SwiftUI
 
-// The settings window, laid out the way System Settings is: a sidebar of panes with a search
-// field on the left, and one pane of grouped rows on the right.
+// The settings window: a sidebar of panes with a search field on the left, and one pane of
+// grouped rows on the right. One look throughout, the notch's: white type on dark glass, no hue.
+// Icons are white symbols on dark tiles, switches are grey and white, and the only color left
+// is Perch's own mark.
+
+/// One group of the sidebar, with the name above it.
+struct SidebarSection: Hashable {
+    let title: String?
+    let panes: [SettingsPane]
+}
 
 enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
@@ -14,29 +22,33 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// The sidebar, top to bottom, with a gap between groups.
-    static let groups: [[SettingsPane]] = [
-        [.general, .features],
-        [.dock, .appearance, .layout, .widgets, .spaces],
-        [.notch, .notices, .clipboard, .music, .lyrics, .glow, .focus],
-        [.windows, .launcher, .screenshots, .finder, .wheel, .shortcuts, .carrier, .portal, .wallpaper],
-        [.panel, .tools, .input, .sound],
-        [.permissions],
+    /// The sidebar, top to bottom: groups of panes, each under its name.
+    static let sections: [SidebarSection] = [
+        SidebarSection(title: nil, panes: [.general, .features]),
+        SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .widgets, .spaces]),
+        SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus]),
+        SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
+        SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound]),
+        SidebarSection(title: "Extras", panes: [.panel, .tools, .wheel, .carrier, .portal, .wallpaper]),
+        SidebarSection(title: "Privacy", panes: [.permissions]),
     ]
+
+    /// Every pane in the order of the sidebar, for the arrow keys.
+    static let sidebarOrder: [SettingsPane] = sections.flatMap(\.panes)
 
     var title: String {
         switch self {
         case .general: return "General"
         case .features: return "Features"
-        case .dock: return "Dock"
+        case .dock: return "Behavior"
         case .appearance: return "Appearance"
         case .layout: return "Apps"
         case .widgets: return "Widgets"
         case .spaces: return "Spaces"
-        case .notch: return "Notch"
+        case .notch: return "Panel"
         case .notices: return "Notices"
         case .clipboard: return "Clipboard"
-        case .music: return "Music"
+        case .music: return "Now Playing"
         case .lyrics: return "Desktop Lyrics"
         case .glow: return "Screen Glow"
         case .focus: return "Focus"
@@ -49,7 +61,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .carrier: return "Carrier"
         case .portal: return "Portal"
         case .wallpaper: return "Wallpaper"
-        case .panel: return "Menu Bar Panel"
+        case .panel: return "Menu Bar"
         case .tools: return "Tools"
         case .input: return "Mouse & Keyboard"
         case .sound: return "Sound"
@@ -90,26 +102,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The color of the icon in the sidebar.
-    var color: Color {
-        switch self {
-        case .general, .permissions, .shortcuts: return Color(nsColor: .systemGray)
-        case .dock, .notch, .launcher: return Color(white: 0.2)
-        case .appearance, .windows: return Color(nsColor: .systemBlue)
-        case .layout, .screenshots: return Color(nsColor: .systemOrange)
-        case .widgets, .carrier, .features: return Color(nsColor: .systemGreen)
-        case .spaces, .portal, .lyrics, .glow: return Color(nsColor: .systemPurple)
-        case .wheel: return Color(nsColor: .systemOrange)
-        case .notices: return Color(nsColor: .systemRed)
-        case .clipboard, .finder: return Color(nsColor: .systemTeal)
-        case .music: return Color(nsColor: .systemPink)
-        case .focus: return Color(nsColor: .systemIndigo)
-        case .wallpaper: return Color(nsColor: .systemCyan)
-        case .panel: return Color(nsColor: .systemIndigo)
-        case .tools: return Color(nsColor: .systemOrange)
-        case .input: return Color(nsColor: .systemGray)
-        case .sound: return Color(nsColor: .systemPink)
-        }
+    /// The symbol without its fill, for the title of the pane.
+    var outlineSymbol: String {
+        symbol.hasSuffix(".fill") ? String(symbol.dropLast(5)) : symbol
     }
 
     var summary: String {
@@ -150,15 +145,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Opening animation", "Icon in the menu bar", "Screen time count"]
         case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Opening animation", "Tabs of the panel", "Search field in the panel", "Camera and microphone dots", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
-        case .dock: return ["Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
+        case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
         case .appearance: return ["Palette", "Match the wallpaper", "Tint", "Tint strength", "Picture in the bar", "Blur", "Liquid Glass", "Corner radius", "Border", "Shadow", "Tile color", "Tile strength", "Accent", "Gauge colors", "Tint app icons"]
         case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
         case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
         case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]
-        case .notch: return ["Show the panel", "Panel on every display", "Open when the pointer rests on it", "Pill width", "Pill height", "Glass or black panel", "Picture in the panel", "Dim the screen", "Tabs", "Search field", "Live activities", "Camera and microphone dots", "Claude Code"]
+        case .notch: return ["Notch", "Show the panel", "Panel on every display", "Open when the pointer rests on it", "Pill width", "Pill height", "Glass or black panel", "Picture in the panel", "Dim the screen", "Tabs", "Search field", "Live activities", "Camera and microphone dots", "Claude Code"]
         case .notices: return ["Power", "Bluetooth headphones", "Finished downloads", "Volume", "Brightness and keyboard light", "Messages"]
         case .clipboard: return ["Clipboard history", "Screenshots", "Link previews", "Apps left out of the history", "Clear history", "Text from the screen"]
-        case .music: return ["Music tile", "Hide the tile when nothing is playing", "Card in the panel", "Floating player", "Full-screen player", "Particles", "Song colors", "Listening log", "Spotify queue", "Lyrics"]
+        case .music: return ["Music", "Music tile", "Hide the tile when nothing is playing", "Card in the panel", "Floating player", "Full-screen player", "Particles", "Song colors", "Listening log", "Spotify queue", "Lyrics"]
         case .lyrics: return ["Lyrics on the desktop", "Style", "Text effects", "Pictures", "Karaoke dot", "Size", "Movement", "Glow", "Opacity", "Colors from the album art", "Show the lyrics", "Displays", "Sync", "Earlier", "Later"]
         case .glow: return ["Screen glow", "Edge light", "Music Sync", "Idle Glow", "Flow", "Pulse", "Thickness", "Brightness", "Corner radius", "Cover the menu bar and Dock", "Presets", "Colors from the album art", "Sensitivity", "Sound level", "Displays", "Frame rate limit", "Pause for full-screen videos and games", "On battery", "Hide the glow from screen recordings", "Show or hide the glow", "System Audio Recording"]
         case .focus: return ["Apps kept away", "Sites kept away"]
@@ -171,7 +166,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .carrier: return ["Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved"]
         case .portal: return ["Arrival animation", "Courier", "Signal", "Comet", "Teletype", "Tunnel", "Balloon", "Rocket", "Warp Jump", "UFO", "Black Hole", "Satellite", "Lightning", "Volcano", "Tornado", "Hologram", "Dragon", "Magic Hat", "Glitch", "A different one each time", "Show each arrival on the whole screen", "Play on Screen"]
         case .wallpaper: return ["Gradients", "Rings", "Ring size", "Definition", "Set as wallpaper", "Wallpaper behind Settings"]
-        case .panel: return ["Menu bar panel", "Tabs of the menu bar panel", "Readings in the menu bar", "CPU in the menu bar", "Alerts", "Temperature alert", "Disk full alert"]
+        case .panel: return ["Menu Bar Panel", "Menu bar panel", "Tabs of the menu bar panel", "Readings in the menu bar", "CPU in the menu bar", "Alerts", "Temperature alert", "Disk full alert"]
         case .tools: return ["Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text", "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Quick panel", "Tool ring", "Radial menu", "Color picker", "Scratchpad", "Camera mirror", "Bluetooth on sleep", "Keep awake"]
         case .input: return ["Reverse scrolling", "Invert scroll", "Smooth scrolling", "Linear scrolling", "Scroll sideways", "Side buttons", "Mouse buttons", "Double click filter", "Key debounce", "Hyper key", "Caps Lock", "Hold to quit", "Hold to close"]
         case .sound: return ["Volume mixer", "Volume for each app", "Output switcher", "Preferred devices", "Device priority", "Mute microphone", "Music app"]
@@ -242,25 +237,47 @@ final class SettingsRouter: ObservableObject {
 enum SettingsMetrics {
     static let window = CGSize(width: 840, height: 800)
     static let minHeight: CGFloat = 460
-    static let sidebar: CGFloat = 236
-    /// The space left and right of the rows, the same as a grouped form leaves.
-    static let margin: CGFloat = 20
-    /// The strip at the top, as tall as the title bar of the window.
-    static let header: CGFloat = 52
+    static let sidebar: CGFloat = 240
+    /// The space left and right of the cards.
+    static let margin: CGFloat = 28
+    /// The band at the top that holds the window's buttons.
+    static let titleBar: CGFloat = 52
     /// Width of a pane between its margins.
     static let content: CGFloat = window.width - sidebar - 1 - margin * 2
+    /// Corner of a card of rows.
+    static let card: CGFloat = 16
+    /// Space between the edge of a card and the text in it.
+    static let inset: CGFloat = 16
+    /// The least height of a row.
+    static let row: CGFloat = 50
+}
+
+/// The fills of the settings window. White in steps of opacity over the dark glass, no hue.
+enum SettingsTheme {
+    static let card = Color.white.opacity(0.055)
+    static let cardEdge = Color.white.opacity(0.085)
+    static let rule = Color.white.opacity(0.08)
+    static let selection = Color.white.opacity(0.11)
+    static let hover = Color.white.opacity(0.05)
+    static let tileTop = Color.white.opacity(0.11)
+    static let tileBottom = Color.white.opacity(0.04)
+    static let tileEdge = Color.white.opacity(0.15)
+    static let switchOn = Color.white.opacity(0.44)
+    static let switchOff = Color.white.opacity(0.14)
+    static let field = Color.white.opacity(0.07)
 }
 
 struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
     @ObservedObject private var prefs = Prefs.shared
     @State private var search = SearchHandle()
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar
             Rectangle()
-                .fill(Color(nsColor: .separatorColor))
+                .fill(Color.white.opacity(0.08))
                 .frame(width: 1)
             detail
         }
@@ -268,9 +285,10 @@ struct SettingsView: View {
             minWidth: SettingsMetrics.window.width, maxWidth: .infinity,
             minHeight: SettingsMetrics.minHeight, maxHeight: .infinity
         )
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background { SettingsBackdrop(picture: prefs.wallpaperBackdrop) }
         .background(shortcuts)
         .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
     }
 
     private var hits: [SettingsHit] { SettingsHit.all(for: router.query) }
@@ -279,65 +297,72 @@ struct SettingsView: View {
     // MARK: Sidebar
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             SearchField(text: $router.query, handle: search) {
                 if let first = hits.first { router.pane = first.pane }
             }
-            .padding(.horizontal, 10)
-            .padding(.top, SettingsMetrics.header)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 12)
+            .padding(.top, SettingsMetrics.titleBar)
+            .padding(.bottom, 8)
             if searching { resultList } else { paneList }
         }
         .frame(width: SettingsMetrics.sidebar)
-        .frame(maxHeight: .infinity)
-        .background(VisualEffect(material: .sidebar))
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.black.opacity(0.16))
     }
 
     private var paneList: some View {
-        List(selection: Binding<SettingsPane?>(
-            get: { router.pane },
-            set: { if let pane = $0 { router.pane = pane } }
-        )) {
-            Section { identity.selectionDisabled() }
-            ForEach(SettingsPane.groups, id: \.self) { group in
-                Section {
-                    ForEach(group) { pane in
-                        Label { Text(pane.title) } icon: { PaneBadge(pane: pane) }
-                            .tag(pane)
-                            .help(pane.summary)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsPane.sections, id: \.self) { section in
+                        if let title = section.title {
+                            Text(title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                                .padding(.leading, 10)
+                                .padding(.top, 16)
+                                .padding(.bottom, 4)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(section.panes) { pane in
+                            SidebarRow(pane: pane, selected: pane == router.pane) {
+                                router.pane = pane
+                                listFocused = true
+                            }
+                            .id(pane)
+                        }
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .padding(.bottom, 18)
+            }
+            .onChange(of: router.pane) { _, pane in
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(pane) }
             }
         }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
+        // The arrow keys walk the list, as in System Settings.
+        .focusable()
+        .focused($listFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.upArrow) { step(-1); return .handled }
+        .onKeyPress(.downArrow) { step(1); return .handled }
+        .onAppear { listFocused = true }
     }
 
-    /// Perch itself at the top of the list, where System Settings shows the account.
-    private var identity: some View {
-        HStack(spacing: 9) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 40, height: 40)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Perch").font(.system(size: 13, weight: .semibold))
-                Text("Version " + version)
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 6)
-        .accessibilityElement(children: .combine)
+    private func step(_ offset: Int) {
+        let order = SettingsPane.sidebarOrder
+        guard let index = order.firstIndex(of: router.pane) else { return }
+        router.pane = order[min(max(index + offset, 0), order.count - 1)]
     }
 
     private var resultList: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 if hits.isEmpty {
                     Text("No results")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8)
@@ -358,34 +383,14 @@ struct SettingsView: View {
 
     private var detail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                HStack(spacing: 0) {
-                    HistoryButton(symbol: "chevron.left", label: "Back", enabled: !router.backStack.isEmpty) { router.goBack() }
-                    HistoryButton(symbol: "chevron.right", label: "Forward", enabled: !router.forwardStack.isEmpty) { router.goForward() }
-                }
-                Text(router.pane.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: SettingsMetrics.header)
+            PaneTitle(pane: router.pane)
+                .padding(.horizontal, SettingsMetrics.margin)
+                .padding(.top, SettingsMetrics.titleBar - 6)
+                .padding(.bottom, 18)
             paneBody
                 .id(router.pane)
-                .environment(\.settingsHero, router.pane)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background {
-            ZStack {
-                Color(nsColor: .windowBackgroundColor)
-                if prefs.wallpaperBackdrop {
-                    // The desktop picture as a tint: blurred until no shape is left, and veiled so
-                    // the rows over it stay as readable as on a plain window.
-                    WallpaperFill().blur(radius: 70).opacity(0.4).accessibilityHidden(true)
-                    Color(nsColor: .windowBackgroundColor).opacity(0.7)
-                }
-            }
-            .clipped()
-        }
     }
 
     @ViewBuilder
@@ -422,10 +427,6 @@ struct SettingsView: View {
         }
     }
 
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-    }
-
     /// Perch has no menu bar of its own, so the window's key commands need a home: Command-W,
     /// Command-F for the search field, and Command-1 to 9 for the first nine panes.
     private var shortcuts: some View {
@@ -449,21 +450,54 @@ struct SettingsView: View {
     }
 }
 
-/// The colored square with a white symbol that marks a pane, as in System Settings.
+/// The tile that marks a pane: a white symbol on a dark tile with a fine light edge.
 struct PaneBadge: View {
     let pane: SettingsPane
-    var size: CGFloat = 20
+    var size: CGFloat = 26
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            .fill(pane.color.gradient)
+        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        shape
+            .fill(LinearGradient(colors: [SettingsTheme.tileTop, SettingsTheme.tileBottom], startPoint: .top, endPoint: .bottom))
+            .overlay(shape.strokeBorder(SettingsTheme.tileEdge, lineWidth: 1))
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: pane.symbol)
-                    .font(.system(size: size * 0.56, weight: .medium))
+                    .font(.system(size: size * 0.46, weight: .medium))
                     .foregroundStyle(.white)
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// One pane in the sidebar.
+private struct SidebarRow: View {
+    let pane: SettingsPane
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                PaneBadge(pane: pane)
+                Text(pane.title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(pane.summary)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -475,21 +509,21 @@ private struct ResultRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 PaneBadge(pane: hit.pane)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(hit.title).font(.system(size: 13)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(hit.title).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
                     if hit.title != hit.pane.title {
-                        Text(hit.pane.title).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(hit.pane.title).font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .frame(minHeight: 34)
+            .padding(.horizontal, 7)
+            .frame(minHeight: 40)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(hovering ? 0.08 : current ? 0.05 : 0))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(current ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
             )
             .contentShape(Rectangle())
         }
@@ -497,6 +531,111 @@ private struct ResultRow: View {
         .onHover { hovering = $0 }
         .accessibilityLabel(hit.title == hit.pane.title ? hit.title : hit.title + ", in " + hit.pane.title)
         .accessibilityAddTraits(current ? .isSelected : [])
+    }
+}
+
+/// The name of the pane on screen, large, with its symbol.
+struct PaneTitle: View {
+    let pane: SettingsPane
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: pane.outlineSymbol)
+                .font(.system(size: 22, weight: .regular))
+                .frame(width: 30, height: 30)
+            Text(pane.title)
+                .font(.system(size: 26, weight: .bold))
+                .tracking(-0.4)
+                .lineLimit(1)
+        }
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Behind the whole window: the desktop through dark glass. With "Wallpaper behind Settings" on,
+/// the desktop picture itself, blurred until no shape is left, so the color is there even when
+/// other windows are behind this one.
+private struct SettingsBackdrop: View {
+    let picture: Bool
+
+    var body: some View {
+        ZStack {
+            VisualEffect(material: .hudWindow)
+            if picture {
+                WallpaperFill().blur(radius: 70).opacity(0.55).accessibilityHidden(true)
+                Color.black.opacity(0.5)
+            } else {
+                Color.black.opacity(0.2)
+            }
+        }
+        .clipped()
+    }
+}
+
+/// Perch at the top of General, where System Settings shows the account: the icon, the name, and
+/// whose license this is.
+struct PerchIdentity: View {
+    @ObservedObject private var license = License.shared
+    /// Pictures made with --snapshot may be published, so they never carry the name on the key.
+    private var demo: Bool { CommandLine.arguments.contains("--snapshot") }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: SettingsLanding.iconSide, height: SettingsLanding.iconSide)
+                .background { SettingsLanding.Reporter() }
+                .padding(.bottom, 4)
+            Text("Perch")
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.3)
+            Text(line)
+                .font(.system(size: 13, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: String {
+        let version = "Version " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")
+        if demo { return "Licensed · " + version }
+        guard let receipt = license.receipt else { return "Not licensed · " + version }
+        return "Licensed to " + receipt.name + " · " + version
+    }
+}
+
+/// Where the icon at the top of General is in its window, so the opening animation can set the
+/// bird down exactly on it.
+@MainActor
+final class SettingsLanding {
+    static let shared = SettingsLanding()
+    static let iconSide: CGFloat = 96
+    /// In the window's content view, y down.
+    var iconFrame: CGRect?
+    private init() {}
+
+    /// The icon on the screen, y up, or nil while General is not showing.
+    func iconOnScreen(in window: NSWindow) -> CGRect? {
+        guard SettingsRouter.shared.pane == .general, let frame = iconFrame, let view = window.contentView else { return nil }
+        let local = view.isFlipped ? frame : CGRect(x: frame.minX, y: view.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+        return window.convertToScreen(view.convert(local, to: nil))
+    }
+
+    struct Reporter: View {
+        var body: some View {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { SettingsLanding.shared.iconFrame = proxy.frame(in: .global) }
+                    .onChange(of: proxy.frame(in: .global)) { _, frame in SettingsLanding.shared.iconFrame = frame }
+                    .onDisappear { SettingsLanding.shared.iconFrame = nil }
+            }
+        }
     }
 }
 
@@ -511,15 +650,38 @@ final class SearchHandle {
     }
 }
 
-/// The system's own search field. Return opens the first result, Esc empties the field.
-private struct SearchField: NSViewRepresentable {
+/// The search field of the sidebar: the system's own field, without its frame, on a dark tile.
+/// Return opens the first result, Esc empties the field.
+private struct SearchField: View {
     @Binding var text: String
+    let handle: SearchHandle
+    let onSubmit: () -> Void
+    @State private var editing = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        SearchBox(text: $text, editing: $editing, handle: handle, onSubmit: onSubmit)
+            .padding(.horizontal, 6)
+            .frame(height: 32)
+            .background(shape.fill(SettingsTheme.field))
+            .overlay(shape.strokeBorder(Color.white.opacity(editing ? 0.32 : 0.07), lineWidth: 1))
+    }
+}
+
+private struct SearchBox: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var editing: Bool
     let handle: SearchHandle
     let onSubmit: () -> Void
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = "Search"
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 13.5)
         field.delegate = context.coordinator
         // The clear button empties the field without a text-change notice; the action covers it.
         field.target = context.coordinator
@@ -537,8 +699,16 @@ private struct SearchField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, NSSearchFieldDelegate {
-        var parent: SearchField
-        init(_ parent: SearchField) { self.parent = parent }
+        var parent: SearchBox
+        init(_ parent: SearchBox) { self.parent = parent }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            parent.editing = true
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            parent.editing = false
+        }
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSSearchField else { return }
@@ -586,77 +756,172 @@ struct PressableStyle: ButtonStyle {
 
 // MARK: Pane building blocks
 
-/// The rows of a pane: a grouped form, the kind System Settings is made of.
+/// The rows of a pane. On macOS 15 and later each group is a card of its own, drawn here; on
+/// macOS 14 the system's grouped form stands in.
 struct SettingsForm<Content: View>: View {
-    @Environment(\.settingsHero) private var hero
-    let content: Content
+    private let top: AnyView?
+    private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
+        top = nil
+        self.content = content()
+    }
+
+    /// `top` stands above the first card, on no card of its own.
+    init<Top: View>(@ViewBuilder top: () -> Top, @ViewBuilder content: () -> Content) {
+        self.top = AnyView(top())
         self.content = content()
     }
 
     var body: some View {
-        Form {
-            if let hero { Section { PaneHero(pane: hero) } }
-            content
+        Group {
+            if #available(macOS 15, *) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 26) {
+                        if let top { top }
+                        ForEach(sections: content) { section in
+                            SettingsCard(header: section.header, rows: section.content, footer: section.footer)
+                        }
+                    }
+                    .padding(.horizontal, SettingsMetrics.margin)
+                    .padding(.top, 2)
+                    .padding(.bottom, 36)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Form {
+                    if let top { Section { top } }
+                    content
+                }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+            }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        // Rows a little taller than the form's own, closer to System Settings.
-        .environment(\.defaultMinListRowHeight, 40)
+        .toggleStyle(PerchSwitchStyle())
+        .labeledContentStyle(PerchRowStyle())
+        .tint(Color(white: 0.8))
     }
 }
 
-/// The top of a pane, as System Settings has it: the pane's badge and its name. No line about
-/// what the pane is for: Maxwell reads explanations under titles as generated UI.
-struct PaneHero: View {
-    let pane: SettingsPane
+/// One group of rows: its name above, the rows on a card with fine rules between them, its note
+/// below.
+@available(macOS 15, *)
+private struct SettingsCard: View {
+    let header: SubviewsCollection
+    let rows: SubviewsCollection
+    let footer: SubviewsCollection
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
-        VStack(spacing: 6) {
-            PaneBadge(pane: pane, size: 54)
-                .padding(.bottom, 4)
-            Text(pane.title)
-                .font(.system(size: 17, weight: .bold))
+        VStack(alignment: .leading, spacing: 8) {
+            if !header.isEmpty {
+                header
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, SettingsMetrics.inset)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        if row.id != rows.first?.id {
+                            Rectangle()
+                                .fill(SettingsTheme.rule)
+                                .frame(height: 1 / scale)
+                                .padding(.horizontal, SettingsMetrics.inset)
+                        }
+                        row
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.row, alignment: .leading)
+                            .padding(.horizontal, SettingsMetrics.inset)
+                    }
+                }
+                .font(.system(size: 13.5))
+                .background(RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous).fill(SettingsTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous).strokeBorder(SettingsTheme.cardEdge, lineWidth: 1))
+            }
+            if !footer.isEmpty {
+                footer.padding(.horizontal, SettingsMetrics.inset)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// The pane whose header the form shows at its top. SettingsView sets it for the pane on screen;
-/// forms anywhere else, and panes that open with the dock preview, show none.
-private struct SettingsHeroKey: EnvironmentKey {
-    static let defaultValue: SettingsPane? = nil
-}
-
-extension EnvironmentValues {
-    var settingsHero: SettingsPane? {
-        get { self[SettingsHeroKey.self] }
-        set { self[SettingsHeroKey.self] = newValue }
+/// A switch in the look of the window: a white knob on a grey track that lightens when on.
+struct PerchSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        if #available(macOS 15, *) {
+            PerchSwitchLabels(configuration: configuration)
+        } else {
+            PerchSwitchLine(configuration: configuration, showsLabel: true)
+        }
     }
 }
 
-/// The back and forward arrows of the title bar.
-private struct HistoryButton: View {
-    let symbol: String
-    let label: String
-    let enabled: Bool
-    let action: () -> Void
+/// Leaves the name out where the toggle was asked to hide it.
+@available(macOS 15, *)
+private struct PerchSwitchLabels: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.labelsVisibility) private var labels
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .frame(width: 28, height: 26)
-                .contentShape(Rectangle())
+        PerchSwitchLine(configuration: configuration, showsLabel: labels != .hidden)
+    }
+}
+
+private struct PerchSwitchLine: View {
+    let configuration: ToggleStyleConfiguration
+    let showsLabel: Bool
+
+    var body: some View {
+        HStack(spacing: 16) {
+            if showsLabel {
+                configuration.label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            PerchSwitch(isOn: configuration.$isOn)
         }
-        .buttonStyle(.borderless)
-        .disabled(!enabled)
-        .help(label)
-        .accessibilityLabel(label)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
+    }
+}
+
+struct PerchSwitch: View {
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            Capsule()
+                .fill(isOn ? SettingsTheme.switchOn : SettingsTheme.switchOff)
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+                .frame(width: 46, height: 24)
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: 28, height: 20)
+                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+                        .padding(2)
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: isOn)
+    }
+}
+
+/// A row with its name on the left and its value or controls on the right.
+struct PerchRowStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            configuration.label
+                .frame(maxWidth: .infinity, alignment: .leading)
+            configuration.content
+        }
     }
 }
 
@@ -671,9 +936,8 @@ struct DockForm<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             DockStage()
-            // The live dock stands where other panes have their header.
+                .padding(.bottom, 16)
             SettingsForm { content }
-                .environment(\.settingsHero, nil)
         }
     }
 }
@@ -702,7 +966,6 @@ struct SettingsSection<Content: View>: View {
                     .settingsCaption()
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
             }
         }
     }
@@ -711,7 +974,7 @@ struct SettingsSection<Content: View>: View {
 extension View {
     /// Small secondary text under a control or a group.
     func settingsCaption() -> some View {
-        font(.system(size: 11))
+        font(.system(size: 11.5))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -758,7 +1021,7 @@ struct SettingsStatus: View {
 
     var body: some View {
         Label(text, systemImage: symbol)
-            .font(.system(size: 12))
+            .font(.system(size: 12.5))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -771,7 +1034,6 @@ struct ToggleRow: View {
 
     var body: some View {
         Toggle(isOn: $isOn) { SettingsLabel(title: title, caption: caption) }
-            .toggleStyle(.switch)
     }
 }
 
@@ -783,7 +1045,7 @@ struct SliderRow: View {
 
     var body: some View {
         LabeledContent {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Slider(value: $value, in: range) { Text(title) }
                     .labelsHidden()
                     .frame(width: 180)
@@ -808,10 +1070,33 @@ struct ChoiceRow<Value: Hashable>: View {
     let label: (Value) -> String
 
     var body: some View {
-        Picker(title, selection: $selection) {
+        PickerRow(title, selection: $selection) {
             ForEach(options, id: \.self) { option in
                 Text(label(option)).tag(option)
             }
+        }
+    }
+}
+
+/// A picker with its name on the left of the row and the menu, or the segments, on the right.
+struct PickerRow<Value: Hashable, Options: View>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: Options
+
+    init(_ title: String, selection: Binding<Value>, @ViewBuilder content: () -> Options) {
+        self.title = title
+        _selection = selection
+        options = content()
+    }
+
+    var body: some View {
+        LabeledContent {
+            Picker(title, selection: $selection) { options }
+                .labelsHidden()
+                .fixedSize()
+        } label: {
+            Text(title)
         }
     }
 }
@@ -880,7 +1165,7 @@ struct DockStage: View {
     @ObservedObject private var media = MediaController.shared
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous)
         ZStack(alignment: .bottom) {
             WallpaperFill()
             BarPreview(
@@ -891,7 +1176,7 @@ struct DockStage: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.14)))
+        .overlay(shape.strokeBorder(SettingsTheme.cardEdge))
         .padding(.horizontal, SettingsMetrics.margin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview of the dock with the current settings")

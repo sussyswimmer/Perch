@@ -82,7 +82,7 @@ private struct GlowRows: View {
     @ViewBuilder
     private var look: some View {
         SettingsSection("Look") {
-            Picker("Edge", selection: $model.settings.edgeStyle) {
+            PickerRow("Edge", selection: $model.settings.edgeStyle) {
                 Text("Soft glow").tag("Glow")
                 Text("Bright line").tag("Line")
             }
@@ -134,7 +134,7 @@ private struct GlowRows: View {
     @ViewBuilder
     private var colors: some View {
         SettingsSection("Colors") {
-            Picker("Colors", selection: fromAlbum) {
+            PickerRow("Colors", selection: fromAlbum) {
                 Text("From the album art").tag(true)
                 Text("My colors").tag(false)
             }
@@ -183,11 +183,9 @@ private struct GlowRows: View {
                 default: return "Off"
                 }
             }
-            Picker(selection: $model.settings.movement) {
+            PickerRow("Movement", selection: $model.settings.movement) {
                 Text("Flow").tag("Flow")
                 Text("Pulse").tag("Pulse")
-            } label: {
-                SettingsLabel(title: "Movement")
             }
             .pickerStyle(.segmented)
             .disabled(!followsMusic)

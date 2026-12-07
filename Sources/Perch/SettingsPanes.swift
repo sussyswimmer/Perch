@@ -18,7 +18,7 @@ struct GeneralPane: View {
     @State private var loginError: String?
 
     var body: some View {
-        SettingsForm {
+        SettingsForm(top: { PerchIdentity() }) {
             SettingsSection {
                 ToggleRow(
                     title: "Use Perch as the dock",
@@ -653,7 +653,7 @@ struct SpacesPane: View {
                 ToggleRow(title: "Show the numbered switcher above the dock", isOn: $prefs.showSpaces)
             }
             SettingsSection("Keys") {
-                Picker("Switch with", selection: $prefs.spaceKeys) {
+                PickerRow("Switch with", selection: $prefs.spaceKeys) {
                     ForEach(SpaceKeys.allCases) { keys in
                         Text(keys.title).tag(keys)
                     }
@@ -815,7 +815,7 @@ private struct PermissionRow: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 14))
-                .foregroundStyle(state == .allowed ? Color.green : Color.secondary)
+                .foregroundStyle(state == .allowed ? Color.primary : Color.secondary)
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
