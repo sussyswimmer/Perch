@@ -1,0 +1,22 @@
+{
+  "version": "0.9.1",
+  "date": "2026-12-07",
+  "title": "Perch has a film",
+  "dek": "Light runs along the lines of the bird and comes to rest as the mark. It plays once, when this update opens.",
+  "hero": "hero.png",
+  "heroAlt": "A frame of the film: thin white lines sweep up and to the right over black, with light caught on the curve of the bird.",
+  "blocks": [
+    {
+      "image": "end.png",
+      "alt": "The last frame of the film: the white Perch bird on its branch, alone on black."
+    },
+    {
+      "list": [
+        "Type **Play Perch Film** in ⌘ Space to see it again.",
+        "Press **Escape** or click to skip it.",
+        "With Reduce Motion on, the last frame shows for a moment instead.",
+        "Turn it off under **Features › Perch Itself** in Settings."
+      ]
+    }
+  ]
+}

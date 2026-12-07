@@ -176,6 +176,8 @@ final class WhatsNew: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = WhatsNew()
 
     @AppStorage("whatsNew.automatic") var automatic = true
+    /// The film plays once on a Mac, before the page of the update that brought it (IntroFilm.swift).
+    @AppStorage("whatsNew.film") var film = true
     @Published var current: WhatsNewArticle?
     @Published private(set) var articles: [WhatsNewArticle] = []
     private(set) var window: NSWindow?
@@ -201,12 +203,18 @@ final class WhatsNew: NSObject, ObservableObject, NSWindowDelegate {
         defaults.set(version, forKey: "whatsNew.seen")
         // A copy without a record of a page shown is new on this Mac, unless an update opened it.
         let moved = seen.isEmpty ? updated : PerchVersion.isNewer(version, than: seen)
-        guard moved, automatic else { return false }
+        guard moved else { return false }
         reload()
         // The newest page of this copy that is newer than the last one shown.
-        guard let page = articles.first(where: {
+        let page = automatic ? articles.first(where: {
             !PerchVersion.isNewer($0.version, than: version) && (seen.isEmpty || PerchVersion.isNewer($0.version, than: seen))
-        }) else { return false }
+        }) : nil
+        if film, IntroFilm.shared.playOnce(then: { [weak self] in
+            if let page { self?.show(page, activate: true) }
+        }) {
+            return true
+        }
+        guard let page else { return false }
         show(page, activate: true)
         return true
     }

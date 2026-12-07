@@ -657,6 +657,9 @@ final class Launcher: ObservableObject {
         out.append(Entry(id: "act.color", title: "Pick Color", kind: "Command", icon: .tile("eyedropper.halffull", Color(hex: "#12A594")), keywords: ["color", "colour", "picker", "hex", "eyedropper"], target: .action("color")))
         out.append(Entry(id: "act.confetti", title: "Confetti", kind: "Command", icon: .tile("party.popper.fill", Color(hex: "#E5484D")), keywords: ["confetti", "party", "celebrate", "hooray"], target: .action("confetti")))
         out.append(Entry(id: "act.settings", title: "Launcher Settings", kind: "Command", icon: .tile("gearshape.fill", quiet), keywords: ["settings", "preferences", "perch"], target: .action("settings")))
+        if IntroFilm.shared.available {
+            out.append(Entry(id: "act.film", title: "Play Perch Film", kind: "Command", icon: .tile("play.rectangle.fill", quiet), keywords: ["perch", "film", "intro", "video", "opening"], target: .action("film")))
+        }
         if AIControl.canUndo {
             out.append(Entry(id: "act.ai.undo", title: "Undo AI File Changes", kind: "Command", icon: .tile("arrow.uturn.backward", Color(hex: "#8E4EC6")), keywords: ["undo", "ai", "files", "restore", "put", "back"], target: .action("ai.undo")))
         }
@@ -1476,6 +1479,9 @@ final class Launcher: ObservableObject {
         case "notes.new":
             hide()
             FloatingNotes.shared.showNew()
+        case "film":
+            hide()
+            after(0.2) { IntroFilm.shared.play() }
         case "quicklink.new":
             if !shown { show() }
             showQuicklinkForm()

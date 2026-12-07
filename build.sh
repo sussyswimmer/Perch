@@ -52,6 +52,10 @@ fi
 if [ -d Resources/Stickers ]; then
   cp -R Resources/Stickers "$APP/Contents/Resources/Stickers"
 fi
+# The film of Perch and its last frame (Scripts/make-intro.sh draws them, IntroFilm.swift plays them).
+if [ -d Resources/Intro ]; then
+  cp -R Resources/Intro "$APP/Contents/Resources/Intro"
+fi
 # The engine of the screen glow, and its shader. Metal compiles the shader when the glow first
 # starts and cannot follow an #include, so the header goes into the file here.
 mkdir -p "$APP/Contents/Frameworks"
