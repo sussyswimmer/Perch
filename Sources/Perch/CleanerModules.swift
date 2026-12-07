@@ -12,6 +12,7 @@ struct CleanerSidebar: View {
     @ObservedObject private var router = CleanupRouter.shared
     @ObservedObject private var scanner = CleanupScanner.shared
     @ObservedObject private var center = AppCenter.shared
+    @ObservedObject private var startup = StartupCenter.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -45,6 +46,8 @@ struct CleanerSidebar: View {
             return bytes > 0 ? DiskSize.text(bytes) : nil
         case .applications:
             return center.apps.isEmpty ? nil : String(center.apps.count)
+        case .startup:
+            return startup.items.isEmpty ? nil : String(startup.items.count)
         default:
             return nil
         }

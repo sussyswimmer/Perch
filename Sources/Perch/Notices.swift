@@ -376,6 +376,13 @@ struct NoticeView: View {
         case .message:
             // A click in this one is a click on its field or a button inside.
             break
+        case .info(let symbol, _, _) where symbol == "internaldrive.fill":
+            // The disk alert and the end of Scan Everything open Perch Cleaner.
+            NoticeCenter.shared.dismiss()
+            CleanupWindow.shared.show(.everything)
+        case .info(let symbol, _, _) where symbol == "arrow.down.app.fill":
+            NoticeCenter.shared.dismiss()
+            CleanupWindow.shared.showUpdates()
         default:
             NoticeCenter.shared.dismiss()
         }

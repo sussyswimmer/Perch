@@ -200,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotchController.shared.apply()
         NoticeCenter.shared.apply()
         ClipboardService.shared.apply()
+        AppUpdater.shared.applyWeekly()
         FolderOverlay.shared.warm()
         Phase12.start()
         Daylight.shared.start()
@@ -567,6 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             SpaceLens.shared.showDemo()
             AppUpdater.shared.showDemo()
             StartupCenter.shared.showDemo()
+            ScanEverything.shared.showDemo()
             Brew.shared.showDemo()
             MediaTools.shared.showDemo()
         }
@@ -826,6 +828,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return AnyView(CleanupWindowView(plain: true, start: start))
             }))
         }
+        cleaner("everything-start", .everything, start: true)
+        cleaner("everything", .everything)
         cleaner("start", .cleanup, start: true)
         cleaner("summary", .cleanup) { CleanupRouter.shared.cleanupReviewing = false }
         cleaner("window", .cleanup, height: 1240) { CleanupRouter.shared.cleanupReviewing = true }

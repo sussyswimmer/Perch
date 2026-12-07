@@ -120,7 +120,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "Whether Perch is the dock, and what happens to the system Dock."
         case .features: return "One switch for every part of Perch. Turn off what you do not use."
-        case .cleaner: return "Perch Cleaner: caches, logs, leftovers of deleted apps and the Trash, in a window of its own."
+        case .cleaner: return "Perch Cleaner: one scan of everything, caches and leftovers, a map of the disk, apps and their updates, and what starts on its own."
         case .dock: return "The size of the dock, when it hides, and what it shows for open apps."
         case .appearance: return "The colors of the bar and its tiles."
         case .layout: return "The apps in the dock, their order, and the gaps between them."
@@ -158,7 +158,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Opening animation", "Icon in the menu bar", "Screen time count"]
         case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Opening animation", "Tabs of the panel", "Search field in the panel", "Camera and microphone dots", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
-        case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Full Disk Access", "Places Perch Cleaner skips"]
+        case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Scan Everything", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Space Lens", "Disk map", "Largest files", "Applications", "Uninstall", "Reset an app", "App updates", "Startup items", "Login items", "Launch agents", "Browser extensions", "Plug-ins", "Full Disk Access", "Places Perch Cleaner skips"]
         case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
         case .appearance: return ["Palette", "Match the wallpaper", "Tint", "Tint strength", "Picture in the bar", "Blur", "Liquid Glass", "Corner radius", "Border", "Shadow", "Tile color", "Tile strength", "Accent", "Gauge colors", "Tint app icons"]
         case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Fur", "Clay", "Packs", "macOSicons.com", "Change icons in Finder too", "Folder color", "Reset icon"]

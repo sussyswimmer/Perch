@@ -1,0 +1,57 @@
+{
+  "version": "0.12.0",
+  "date": "2026-12-07",
+  "title": "Perch Cleaner",
+  "dek": "One scan for the whole Mac, a map of the disk, every app with its updates, and what starts on its own.",
+  "hero": "hero.png",
+  "heroAlt": "Space Lens on the home folder: folders with their sizes in a list, and grey rings with 239.8 GB in the middle, under the Perch Cleaner sidebar.",
+  "blocks": [
+    {
+      "heading": "Scan Everything"
+    },
+    {
+      "text": "Perch Cleaner now opens on one **Scan** button. It runs Cleanup, reads your apps and what removed apps left behind, lists what starts on its own and checks for app updates, all at once. The number at the top is what can go to the Trash now. Each line under it opens its module."
+    },
+    {
+      "image": "everything.png",
+      "alt": "The Scan Everything summary: 6.7 GB can go, then Cleanup 7.96 GB, leftovers of removed apps 2.25 GB, apps not opened in 90 days 9.2 GB, 5 app updates, 15 items that start on their own, and Space Lens."
+    },
+    {
+      "heading": "Space Lens"
+    },
+    {
+      "text": "A ring map of your home folder, the whole Mac, another disk, or any folder you drop on the window. Click a ring to go into it and the middle to come back out. Tick folders and files into the basket, then read the list before anything moves. Folders macOS keeps for itself can't be ticked."
+    },
+    {
+      "image": "lens.png",
+      "alt": "Space Lens on the home folder: a list of folders with their sizes on the left, and rings of grey segments on the right with the home folder's size in the middle."
+    },
+    {
+      "heading": "Apps and their updates"
+    },
+    {
+      "text": "Every app with its size, where it came from and when you last opened it. **Uninstall** takes the app and its support files. **Reset** keeps the app and clears its settings and caches. The **Updates** tab asks each app's own updater, the App Store and Homebrew, and opens the right place to update."
+    },
+    {
+      "image": "updates.png",
+      "alt": "The Updates tab of Applications: apps with a newer version, the version you have and the new one, and where the update comes from."
+    },
+    {
+      "heading": "Startup & Extensions"
+    },
+    {
+      "text": "Launch agents, background services, extensions for Chrome, Brave, Edge and Arc, and plug-ins, each under the app it belongs to. Turn your own agents off and on. An item whose program is gone says so."
+    },
+    {
+      "image": "startup.png",
+      "alt": "Startup & Extensions: launch agents with Turn Off and Turn On buttons, agents for every user and background services that need an administrator, and browser extensions that wait until Chrome is closed."
+    },
+    {
+      "list": [
+        "**Scan Everything**, **Space Lens**, **App Updates** and **Startup Items** are in the Quick Panel and the launcher.",
+        "A notice says when a scan is done. A weekly look for app updates is under **Settings › Features › Notices**, off until you turn it on.",
+        "Everything goes to the Trash, so you can take it back. Nothing outside your home folder starts ticked."
+      ]
+    }
+  ]
+}

@@ -245,7 +245,7 @@ enum CleanupSection: String, CaseIterable, Identifiable {
     }
 
     /// True for the sections that are built.
-    var ready: Bool { self != .everything }
+    var ready: Bool { true }
 
     static var shown: [CleanupSection] { allCases.filter(\.ready) }
 }
@@ -281,6 +281,8 @@ final class CleanupWindow {
     private var window: NSWindow?
 
     private init() {}
+
+    var isKey: Bool { window?.isKeyWindow == true }
 
     func show(_ section: CleanupSection = .cleanup) {
         CleanupRouter.shared.section = section.ready ? section : .cleanup
@@ -326,6 +328,7 @@ struct CleanupWindowView: View {
                 case .applications: AppsModule(start: start)
                 case .lens: LensModule(start: start)
                 case .startup: StartupModule(start: start)
+                case .everything: EverythingModule(start: start)
                 default: CleanupModule(start: start)
                 }
             }
@@ -371,6 +374,7 @@ struct CleanupWindowView: View {
                 case .applications: AppCenter.shared.scan()
                 case .lens: SpaceLens.shared.scan(SpaceLens.shared.tree?.url)
                 case .startup: StartupCenter.shared.scan()
+                case .everything: ScanEverything.shared.run()
                 default: Cleaner.shared.scan()
                 }
             }

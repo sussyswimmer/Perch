@@ -270,6 +270,16 @@ enum FeatureCatalog {
         notice("volume", "Volume", { NotchPrefs.shared.noticeVolume }, { NotchPrefs.shared.noticeVolume = $0 }),
         notice("keys", "Brightness and keyboard light", { NotchPrefs.shared.noticeKeys }, { NotchPrefs.shared.noticeKeys = $0 }),
         notice("messages", "New messages", { NotchPrefs.shared.noticeMessages }, { NotchPrefs.shared.noticeMessages = $0 }),
+        // Perch Cleaner's two: the end of Scan Everything, and a look for app updates once a week.
+        FeatureSwitch(id: "cleaner.scanNotice", title: "Perch Cleaner scan done", isOn: { CleanerPrefs.scanNotice }, set: { CleanerPrefs.scanNotice = $0 }),
+        FeatureSwitch(
+            id: "cleaner.weeklyUpdates", title: "App updates, once a week",
+            isOn: { CleanerPrefs.weeklyUpdates },
+            set: {
+                CleanerPrefs.weeklyUpdates = $0
+                AppUpdater.shared.applyWeekly()
+            }
+        ),
     ])
 
     // MARK: Clipboard

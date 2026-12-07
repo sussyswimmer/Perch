@@ -47,6 +47,13 @@ enum ToolBox {
         Tool(id: "ring", title: "Tool Ring", symbol: "circle.dotted.circle", group: "Windows", key: "radial", keywords: ["radial", "ring", "pie"]) { QuickPanel.shared.show(.ring) },
 
         Tool(id: "cleanup", title: "Perch Cleaner", symbol: "internaldrive.fill", group: "Clean Up", keywords: ["clean", "cleanup", "cleaner", "junk", "cache", "space", "disk", "storage", "free"]) { CleanupWindow.shared.show() },
+        Tool(id: "scanEverything", title: "Scan Everything", symbol: "checklist", group: "Clean Up", keywords: ["scan", "everything", "clean", "junk", "smart", "check"]) {
+            CleanupWindow.shared.show(.everything)
+            ScanEverything.shared.run()
+        },
+        Tool(id: "spaceLens", title: "Space Lens", symbol: "chart.pie.fill", group: "Clean Up", keywords: ["space", "lens", "disk", "map", "storage", "large", "files", "folder"]) { CleanupWindow.shared.show(.lens) },
+        Tool(id: "appUpdates", title: "App Updates", symbol: "arrow.down.app.fill", group: "Clean Up", keywords: ["update", "updates", "apps", "outdated", "version"]) { CleanupWindow.shared.showUpdates() },
+        Tool(id: "startupItems", title: "Startup Items", symbol: "power.circle.fill", group: "Clean Up", keywords: ["startup", "login", "launch", "agent", "extension", "plug-in", "background"]) { CleanupWindow.shared.show(.startup) },
         Tool(id: "cleaner", title: "Cleaner", symbol: "sparkles", group: "Clean Up", page: .cleaner, keywords: ["clean", "cache", "space"]),
         Tool(id: "uninstaller", title: "Uninstaller", symbol: "trash.square.fill", group: "Clean Up", page: .uninstaller, keywords: ["uninstall", "remove", "app"]),
         Tool(id: "brew", title: "Homebrew", symbol: "mug.fill", group: "Clean Up", page: .brew, keywords: ["brew", "update", "package"]),

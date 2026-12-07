@@ -213,8 +213,32 @@ final class AppUpdater: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var note: String?
     private var generation = 0
+    private var weekly: Timer?
+    private var weeklyPending = false
 
     private init() {}
+
+    /// Once a week, when its switch is on: a quiet check, and a notice when apps are behind.
+    func applyWeekly() {
+        weekly?.invalidate()
+        weekly = nil
+        guard CleanerPrefs.weeklyUpdates else { return }
+        weekly = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+            MainActor.assumeIsolated { AppUpdater.shared.weeklyCheck() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+            MainActor.assumeIsolated { AppUpdater.shared.weeklyCheck() }
+        }
+    }
+
+    private func weeklyCheck() {
+        guard CleanerPrefs.weeklyUpdates, !checking else { return }
+        let last = UserDefaults.standard.object(forKey: "cleaner.weeklyChecked") as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) > 7 * 86_400 else { return }
+        UserDefaults.standard.set(Date(), forKey: "cleaner.weeklyChecked")
+        weeklyPending = true
+        check(force: true)
+    }
 
     var casks: [AppUpdate] { updates.filter { $0.source == .homebrew } }
 
@@ -237,6 +261,13 @@ final class AppUpdater: ObservableObject {
                 updater.updates = found
                 updater.checking = false
                 updater.checkedAt = Date()
+                if updater.weeklyPending {
+                    updater.weeklyPending = false
+                    if !found.isEmpty {
+                        let title = found.count == 1 ? "1 app update" : String(found.count) + " app updates"
+                        NoticeCenter.shared.post(.info(symbol: "arrow.down.app.fill", title: title, detail: "In Perch Cleaner"), hold: 6)
+                    }
+                }
             }
         }
     }
@@ -293,6 +324,17 @@ final class AppUpdater: ObservableObject {
         ]
         checkedAt = Date()
         checking = false
+    }
+}
+
+extension CleanupWindow {
+    /// The Updates tab of Applications, from the Quick Panel and the launcher.
+    func showUpdates() {
+        let center = AppCenter.shared
+        center.tab = .updates
+        center.reviewing = true
+        if center.apps.isEmpty, !center.scanning { center.scan() }
+        show(.applications)
     }
 }
 
