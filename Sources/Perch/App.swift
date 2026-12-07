@@ -231,6 +231,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let firstRun = !UserDefaults.standard.bool(forKey: "didFirstRun")
         UserDefaults.standard.set(true, forKey: "didFirstRun")
         let updated = Updater.shared.justUpdated || AfterUpdate.previous != nil
+        // The Perch film plays each time Perch opens, and the rest waits for it (IntroFilm.swift).
+        guard WhatsNew.shared.film, IntroFilm.shared.available else {
+            welcome(firstRun: firstRun, updated: updated, filmed: false)
+            return
+        }
+        IntroFilm.shared.play { [weak self] in
+            self?.welcome(firstRun: firstRun, updated: updated, filmed: true)
+        }
+    }
+
+    /// What comes up once Perch has started. After the film the opening card stays away: the film
+    /// has already ended on the mark.
+    private func welcome(firstRun: Bool, updated: Bool, filmed: Bool) {
+        let opening = Prefs.shared.openingAnimation && !filmed
         if WhatsNew.shared.launched(updated: updated && !firstRun) {
             // An update opened this copy: the page about it comes up instead of Settings.
         } else if updated && !firstRun {
@@ -241,8 +255,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             FirstRun.shared.show()
         } else if !LaunchContext.atLogin {
             // Opening Perch opens Settings.
-            showSettings(opening: prefs.openingAnimation)
-        } else if prefs.openingAnimation {
+            showSettings(opening: opening)
+        } else if opening {
             // At login Perch starts without a window: the card plays and fades.
             OpeningAnimation.shared.play()
         }

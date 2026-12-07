@@ -176,7 +176,8 @@ final class WhatsNew: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = WhatsNew()
 
     @AppStorage("whatsNew.automatic") var automatic = true
-    /// The film plays once on a Mac, before the page of the update that brought it (IntroFilm.swift).
+    /// The Perch film plays each time Perch opens (App.swift, IntroFilm.swift). The key keeps its
+    /// first name, so a switch turned off stays off.
     @AppStorage("whatsNew.film") var film = true
     @Published var current: WhatsNewArticle?
     @Published private(set) var articles: [WhatsNewArticle] = []
@@ -209,11 +210,6 @@ final class WhatsNew: NSObject, ObservableObject, NSWindowDelegate {
         let page = automatic ? articles.first(where: {
             !PerchVersion.isNewer($0.version, than: version) && (seen.isEmpty || PerchVersion.isNewer($0.version, than: seen))
         }) : nil
-        if film, IntroFilm.shared.playOnce(then: { [weak self] in
-            if let page { self?.show(page, activate: true) }
-        }) {
-            return true
-        }
         guard let page else { return false }
         show(page, activate: true)
         return true

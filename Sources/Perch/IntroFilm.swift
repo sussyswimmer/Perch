@@ -3,8 +3,8 @@ import AVFoundation
 import QuartzCore
 
 // Perch's film (Resources/Intro, drawn by Scripts/make-intro.sh from the bird in PerchMark.swift):
-// light runs along the lines of the bird and comes to rest as the white mark. It plays once on a
-// Mac, when an update brings it, before that update's What's New page; the launcher plays it again
+// light runs along the lines of the bird and comes to rest as the white mark. It plays each time
+// Perch opens, before anything else comes up (App.swift); the launcher plays it again
 // ("Play Perch Film").
 
 /// Plays the film on a black plate in the middle of the screen, over everything, then fades out.
@@ -17,7 +17,6 @@ final class IntroFilm {
     /// The size the film was drawn for, in points. The file has twice as many pixels.
     private static let size = CGSize(width: 840, height: 800)
     private static let corner: CGFloat = 26
-    private static let seenKey = "intro.seen"
 
     private var panel: NSPanel?
     private var player: AVPlayer?
@@ -35,16 +34,6 @@ final class IntroFilm {
 
     var available: Bool { Self.file("intro", "mp4") != nil }
     var playing: Bool { panel != nil }
-
-    /// Plays the film if this Mac has not seen it yet, then calls then. Returns false, and plays
-    /// nothing, when it has been seen or is not in the app.
-    func playOnce(then: @escaping () -> Void) -> Bool {
-        let defaults = UserDefaults.standard
-        guard available, !defaults.bool(forKey: Self.seenKey) else { return false }
-        defaults.set(true, forKey: Self.seenKey)
-        play(then: then)
-        return true
-    }
 
     func play(then: (() -> Void)? = nil) {
         guard !playing, let url = Self.file("intro", "mp4"), let screen = NSScreen.main else {
