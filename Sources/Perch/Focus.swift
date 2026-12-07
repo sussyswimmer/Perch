@@ -302,6 +302,8 @@ final class KeepAwake: ObservableObject {
     @Published private(set) var on = false
     /// When it ends by itself. Nil while it runs until it is turned off.
     @Published private(set) var until: Date?
+    /// How long it was last set to run, in minutes. Nil while off or running until turned off.
+    @Published private(set) var length: Int?
     private var assertion = IOPMAssertionID(0)
     private var token = 0
 
@@ -311,6 +313,7 @@ final class KeepAwake: ObservableObject {
         let kind = ToolPrefs.shared.awakeDisplay ? kIOPMAssertionTypePreventUserIdleDisplaySleep : kIOPMAssertionTypePreventUserIdleSystemSleep
         guard IOPMAssertionCreateWithName(kind as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Perch keeps the Mac awake" as CFString, &assertion) == kIOReturnSuccess else { return }
         on = true
+        length = minutes
         until = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
         guard let minutes else { return }
         let mine = token
@@ -324,6 +327,7 @@ final class KeepAwake: ObservableObject {
         if on { IOPMAssertionRelease(assertion) }
         on = false
         until = nil
+        length = nil
     }
 }
 

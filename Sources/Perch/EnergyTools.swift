@@ -7,10 +7,6 @@ import SwiftUI
 // the Mac sleeps.
 
 extension KeepAwake {
-    static let choices: [(minutes: Int, title: String)] = [
-        (0, "Until I turn it off"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (300, "5 hours"),
-    ]
-
     func toggle() {
         on ? release() : set(minutes: nil)
     }
@@ -19,6 +15,30 @@ extension KeepAwake {
     func refresh() {
         guard on else { return }
         set(minutes: until.map { max(1, Int(($0.timeIntervalSinceNow / 60).rounded(.up))) })
+    }
+
+    /// The stops of the panel's slider, in minutes: 0 is off, nil runs until it is turned off.
+    static let stops: [Int?] = [0, 15, 30, 60, 120, 180, 300, 480, nil]
+
+    static func stopTitle(_ stop: Int?) -> String {
+        guard let stop else { return "Until off" }
+        if stop == 0 { return "Off" }
+        if stop < 60 { return String(stop) + " min" }
+        return stop == 60 ? "1 hour" : String(stop / 60) + " hours"
+    }
+
+    /// The stop the slider sits on: the length it was set to, rounded up to the next stop.
+    var stopIndex: Int {
+        guard on else { return 0 }
+        guard let length else { return Self.stops.count - 1 }
+        return Self.stops.firstIndex { stop in stop.map { $0 > 0 && $0 >= length } ?? true } ?? Self.stops.count - 1
+    }
+
+    func apply(stop index: Int) {
+        let index = min(max(index, 0), Self.stops.count - 1)
+        guard index != stopIndex else { return }
+        let stop = Self.stops[index]
+        if stop == 0 { release() } else { set(minutes: stop) }
     }
 
     var summary: String {

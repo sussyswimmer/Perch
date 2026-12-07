@@ -42,12 +42,39 @@ struct FeatureCard: View {
 
 // MARK: Keep awake
 
+/// Keep awake as one slider: off at the left, longer to the right, until turned off at the end.
+struct AwakeSlider: View {
+    @ObservedObject var awake: KeepAwake
+
+    private var index: Int { awake.stopIndex }
+    private var title: String { KeepAwake.stopTitle(KeepAwake.stops[index]) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Stay awake for").font(PanelStyle.caption).foregroundStyle(PanelStyle.dim)
+                Spacer()
+                Text(title).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(awake.on ? PanelStyle.text : PanelStyle.faint)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "moon.zzz.fill").font(.system(size: 11)).foregroundStyle(PanelStyle.dim).accessibilityHidden(true)
+                Slider(
+                    value: Binding(get: { Double(index) }, set: { awake.apply(stop: Int($0.rounded())) }),
+                    in: 0...Double(KeepAwake.stops.count - 1), step: 1
+                ) { Text("Stay awake for") }
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityValue(title)
+                Image(systemName: "infinity").font(.system(size: 12, weight: .semibold)).foregroundStyle(PanelStyle.dim).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 struct AwakeTab: View {
     @ObservedObject private var awake = KeepAwake.shared
     @ObservedObject private var prefs = ToolPrefs.shared
     @State private var levels: [CGDirectDisplayID: Double] = [:]
-
-    private static let short: [Int: String] = [0: "Until off", 30: "30 min", 60: "1 hour", 120: "2 hours", 300: "5 hours"]
 
     var body: some View {
         PanelSection(title: "Keep Awake", symbol: "slider.horizontal.3", help: "Keep Awake in Settings", action: { MenuPanel.shared.openSettings(.tools) }) {
@@ -55,23 +82,7 @@ struct AwakeTab: View {
                 symbol: "cup.and.saucer.fill", title: "Keep the Mac awake", caption: awake.summary,
                 isOn: Binding(get: { awake.on }, set: { $0 ? awake.set(minutes: nil) : awake.release() })
             )
-            PanelCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Stay awake for").font(PanelStyle.caption).foregroundStyle(PanelStyle.dim)
-                    HStack(spacing: 6) {
-                        ForEach(KeepAwake.choices, id: \.minutes) { choice in
-                            Button { awake.set(minutes: choice.minutes == 0 ? nil : choice.minutes) } label: {
-                                Text(Self.short[choice.minutes] ?? choice.title)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 28)
-                            }
-                            .buttonStyle(PanelButtonStyle(selected: awake.on && choice.minutes == 0 && awake.until == nil))
-                            .accessibilityLabel(choice.title)
-                        }
-                    }
-                }
-            }
+            PanelCard { AwakeSlider(awake: awake) }
             FeatureCard(id: "tool.awakeDisplay")
         }
         PanelSection(title: "Displays") {
