@@ -623,6 +623,17 @@ enum PermissionAsk {
         explain("System Audio Recording", why)
     }
 
+    /// Full Disk Access can only be switched on by the user in System Settings. True when Perch
+    /// has it. Otherwise explains, opens that page when the user goes on, and returns false.
+    @discardableResult
+    static func fullDiskAccess(_ why: String) -> Bool {
+        if FullDiskAccess.granted(home: FileManager.default.homeDirectoryForCurrentUser) { return true }
+        if explain("Full Disk Access", why), let url = URL(string: FullDiskAccess.settingsURL) {
+            NSWorkspace.shared.open(url)
+        }
+        return false
+    }
+
     private static func explain(_ permission: String, _ why: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Perch needs " + permission + " for this"

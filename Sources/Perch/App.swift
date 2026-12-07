@@ -805,13 +805,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }))
         }
         for page in PanelPage.allCases {
-            shots.append(("panel-page-" + page.rawValue, CGSize(width: 400, height: 760), {
+            // The cleaner lists a group of each kind, so its page is drawn taller.
+            shots.append(("panel-page-" + page.rawValue, CGSize(width: 400, height: page == .cleaner ? 1500 : 760), {
                 MenuPanel.shared.plain = true
                 MenuPanel.shared.tab = .tools
                 MenuPanel.shared.page = page
                 return AnyView(PanelRoot().padding(.top, 20).frame(maxHeight: .infinity, alignment: .top))
             }))
         }
+        shots.append(("cleanup-window", CGSize(width: 880, height: 1120), { AnyView(CleanupWindowView(plain: true)) }))
+        shots.append(("cleanup-review", CGSize(width: 580, height: 420), {
+            let rows = CleanupScanner.shared.items.filter { $0.chosen && $0.selectable }
+            let context = CleanupContext.fake(home: URL(fileURLWithPath: "/Users/you"), root: URL(fileURLWithPath: "/"))
+            return AnyView(CleanupReviewSheet(rows: rows, context: context, cancel: {}, move: {}).background(Color(white: 0.14)))
+        }))
         shots.append(("panel-quick", CGSize(width: 390, height: 210), { AnyView(QuickPanelView(plain: true, shape: .grid)) }))
         shots.append(("panel-ring", CGSize(width: 340, height: 340), { AnyView(QuickPanelView(plain: true, shape: .ring)) }))
         // --shots <text> keeps the shots whose name has that text in it.

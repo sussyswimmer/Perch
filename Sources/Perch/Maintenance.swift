@@ -52,6 +52,8 @@ final class Cleaner: ObservableObject {
     static let shared = Cleaner()
     @Published private(set) var moving = false
     @Published private(set) var note: String?
+    /// The group whose button is running its command.
+    @Published private(set) var acting: CleanupCategory?
 
     private var scanner: CleanupScanner { CleanupScanner.shared }
 
@@ -80,7 +82,8 @@ final class Cleaner: ObservableObject {
         }
     }
 
-    private func move(_ rows: [CleanupItem], context: CleanupContext) {
+    /// Moves rows the user has already confirmed, then scans again.
+    func move(_ rows: [CleanupItem], context: CleanupContext) {
         moving = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = CleanupTrash.move(rows, context: context)
@@ -94,8 +97,36 @@ final class Cleaner: ObservableObject {
         }
     }
 
+    /// Runs a row's button (Empty Trash, brew cleanup and the like) after its own question.
+    /// From the panel, the panel closes for the question and opens again on this page.
+    func perform(_ item: CleanupItem, fromPanel: Bool = false) {
+        guard let action = item.action, item.locked == nil, acting == nil else { return }
+        let ask = {
+            if CleanupActions.confirm(action) { Cleaner.shared.act(action, category: item.category) }
+            if fromPanel { MenuPanel.shared.show(page: .cleaner) }
+        }
+        if fromPanel { MenuPanel.shared.run(ask) } else { ask() }
+    }
+
+    private func act(_ action: CleanupAction, category: CleanupCategory) {
+        acting = category
+        // Finder's AppleScript runs on the queue Perch keeps for scripts.
+        let queue = action == .emptyTrash ? MediaController.scriptQueue : DispatchQueue.global(qos: .userInitiated)
+        queue.async {
+            let said = CleanupActions.run(action)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    Cleaner.shared.acting = nil
+                    Cleaner.shared.note = said
+                    CleanupScanner.shared.rescan([category])
+                }
+            }
+        }
+    }
+
     func showDemo() {
         note = nil
+        acting = nil
         scanner.showDemo()
     }
 }

@@ -83,6 +83,7 @@ enum CleanupRules {
             item.empties = CleanupFiles.isFolder(url)
             item.ownerApp = owner?.name
             item.ownerID = owner?.bundleID ?? (AppLeftovers.bundleLike(name) ? name : nil)
+            item.ownerURL = owner?.url
             if name == "CloudKit", iCloudBusy {
                 item.locked = "Skipped while iCloud is using it"
             } else if let user = context.user(of: name, ownerID: owner?.bundleID) {
@@ -106,6 +107,7 @@ enum CleanupRules {
             var item = CleanupItem(url, title: owner?.name ?? named(url.lastPathComponent), detail: context.shows(url), bytes: bytes, chosen: true, confidence: .certain, category: .appLogs)
             item.empties = CleanupFiles.isFolder(url)
             item.ownerApp = owner?.name
+            item.ownerURL = owner?.url
             out.append(item)
         }
         return out
@@ -249,7 +251,7 @@ enum CleanupRules {
             list = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         } catch {
             var item = CleanupItem(folder, title: "iPhone and iPad backups", detail: context.shows(folder), bytes: 0, chosen: false, confidence: .unsure, category: .backups)
-            item.locked = "Needs Full Disk Access"
+            item.locked = CleanupItem.needsFullDiskAccess
             return [item]
         }
         var out: [CleanupItem] = []
@@ -286,7 +288,7 @@ enum CleanupRules {
         guard CleanupFiles.exists(container), !context.skips(downloads) else { return [] }
         guard context.fullDiskAccess else {
             var item = CleanupItem(downloads, title: "Mail downloads", detail: context.shows(downloads), bytes: 0, chosen: false, confidence: .likely, category: .mailDownloads)
-            item.locked = "Needs Full Disk Access"
+            item.locked = CleanupItem.needsFullDiskAccess
             return [item]
         }
         return [folder(pass, downloads, "Mail downloads", .mailDownloads, confidence: .likely, reason: "Mail keeps its own copy")].compactMap { $0 }
@@ -346,10 +348,12 @@ enum CleanupRules {
         guard room > 0 || snapshots > 0 else { return [] }
         var item = CleanupItem(
             context.root, title: "Purgeable space",
-            detail: snapshots == 0 ? "No local snapshots" : String(snapshots) + (snapshots == 1 ? " local snapshot" : " local snapshots"),
+            detail: snapshots == 0 ? "Startup disk" : String(snapshots) + (snapshots == 1 ? " local snapshot" : " local snapshots"),
             bytes: room, chosen: false, confidence: .likely, category: .purgeable
         )
         item.action = .freePurgeable
+        // Thinning frees only Time Machine's local snapshots; the rest macOS gives back by itself.
+        if snapshots == 0 { item.locked = "No local snapshots" }
         return [item]
     }
 
@@ -381,7 +385,7 @@ enum CleanupRules {
         let bytes = DiskSize.of(url, stop: pass.stop)
         guard bytes > 0 else { return [] }
         var item = CleanupItem(url, title: title, detail: pass.context.shows(url), bytes: bytes, chosen: false, confidence: .admin, category: category)
-        item.locked = "Needs an administrator"
+        item.locked = CleanupItem.needsAdministrator
         return [item]
     }
 }

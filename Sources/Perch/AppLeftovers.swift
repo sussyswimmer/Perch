@@ -245,7 +245,7 @@ enum AppLeftovers {
                 item.ownerApp = name
                 item.ownerID = id
                 item.date = changed
-                if shut { item.locked = "Needs Full Disk Access" }
+                if shut { item.locked = CleanupItem.needsFullDiskAccess }
                 out.append(item)
             }
         }
@@ -298,6 +298,7 @@ enum AppLeftovers {
             )
             item.ownerApp = app.name
             item.ownerID = id
+            item.ownerURL = app.url
             item.locked = locked
             item.members = members
             out.append(item)
@@ -364,7 +365,7 @@ enum AppLeftovers {
             for url in CleanupFiles.children(context.system("Library/" + folder)) {
                 let name = url.lastPathComponent.lowercased()
                 if name == low || name.hasPrefix(low + ".") || (alone && name.hasPrefix(maker + ".")) {
-                    add(url, what, .admin, locked: "Needs an administrator")
+                    add(url, what, .admin, locked: CleanupItem.needsAdministrator)
                 }
             }
         }

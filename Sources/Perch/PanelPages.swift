@@ -98,11 +98,14 @@ struct CleanerPage: View {
     @ObservedObject private var cleaner = Cleaner.shared
     @ObservedObject private var scanner = CleanupScanner.shared
 
-    /// The groups with rows to tick, in the order of the rules. Rows that are buttons (the Trash,
-    /// Homebrew, purgeable space) are not on this page yet.
+    /// The panel shows this many rows of a group; the rest are in the full view.
+    private static let shown = 5
+
+    /// The groups in the order of the rules, the ones that are buttons (the Trash, Homebrew,
+    /// purgeable space) included.
     private var groups: [CleanupCategory] {
         var out: [CleanupCategory] = []
-        for item in scanner.items where item.action == nil && !out.contains(item.category) { out.append(item.category) }
+        for item in scanner.items where !out.contains(item.category) { out.append(item.category) }
         return out
     }
 
@@ -123,11 +126,19 @@ struct CleanerPage: View {
             }
         } else {
             ForEach(groups, id: \.self) { category in
+                let rows = scanner.items.filter { $0.category == category }
                 PanelSection(title: category.title) {
                     PanelCard {
                         VStack(alignment: .leading, spacing: 10) {
-                            ForEach(scanner.items.filter { $0.category == category && $0.action == nil }) { item in
-                                SizedRow(item: binding(item))
+                            ForEach(rows.prefix(Self.shown)) { item in
+                                if item.action == nil { SizedRow(item: binding(item)) } else { ActionRow(item: item) }
+                            }
+                            if rows.count > Self.shown {
+                                Button { openFullView() } label: {
+                                    Text(String(rows.count - Self.shown) + " more").font(PanelStyle.caption).foregroundStyle(PanelStyle.dim)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(String(rows.count - Self.shown) + " more " + category.title + " in the full view")
                             }
                         }
                     }
@@ -138,7 +149,59 @@ struct CleanerPage: View {
         if let note = cleaner.note, !groups.isEmpty { PanelNote(text: note, symbol: "checkmark.circle") }
         PageAction(title: cleaner.chosenBytes > 0 ? "Move " + DiskSize.text(cleaner.chosenBytes) + " to the Trash" : "Nothing is ticked", symbol: "trash.fill", busy: cleaner.scanning) { cleaner.clean() }
             .disabled(cleaner.chosenBytes == 0 || cleaner.scanning)
-            .onAppear { if !MenuPanel.shared.plain { cleaner.scan() } }
+            .onAppear {
+                // A list measured in the last five minutes stays, with the ticks the user set.
+                let stale = scanner.scannedAt.map { Date().timeIntervalSince($0) > 300 } ?? true
+                if !MenuPanel.shared.plain, scanner.items.isEmpty || stale { cleaner.scan() }
+            }
+        Button { openFullView() } label: {
+            Text("Open the Full View").font(.system(size: 12, weight: .medium)).frame(maxWidth: .infinity).frame(height: 32)
+        }
+        .buttonStyle(PanelButtonStyle())
+    }
+
+    private func openFullView() {
+        MenuPanel.shared.close()
+        CleanupWindow.shared.show(.cleanup)
+    }
+}
+
+/// A row that is a button: the Trash, Homebrew's old files, purgeable space, old simulators.
+private struct ActionRow: View {
+    let item: CleanupItem
+    @ObservedObject private var cleaner = Cleaner.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(PanelStyle.title).foregroundStyle(PanelStyle.text).lineLimit(2)
+                Text(item.locked ?? item.detail).font(PanelStyle.caption).foregroundStyle(PanelStyle.dim).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 6)
+            Text(item.bytes > 0 ? DiskSize.text(item.bytes) : "–").font(PanelStyle.number).foregroundStyle(PanelStyle.dim)
+            if let action = item.action, item.locked == nil {
+                if cleaner.acting == item.category {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button { cleaner.perform(item, fromPanel: true) } label: {
+                        Text(Self.label(action)).font(.system(size: 11, weight: .medium)).padding(.horizontal, 10).frame(height: 24)
+                    }
+                    .buttonStyle(PanelButtonStyle())
+                    .disabled(cleaner.acting != nil)
+                    .accessibilityLabel(action.command)
+                }
+            }
+        }
+    }
+
+    /// Short words for the panel's narrow rows; the question after the click names the command.
+    private static func label(_ action: CleanupAction) -> String {
+        switch action {
+        case .emptyTrash: return "Empty"
+        case .brewCleanup: return "brew cleanup"
+        case .deleteSimulators: return "Delete"
+        case .freePurgeable: return "Free Up"
+        }
     }
 }
 

@@ -721,6 +721,14 @@ struct PermissionsPane: View {
                     }
                 }
                 SettingsSection("Folders") {
+                    PermissionRow(
+                        title: "Full Disk Access",
+                        state: FullDiskAccess.granted(home: FileManager.default.homeDirectoryForCurrentUser) ? .allowed : .missing,
+                        actionTitle: "Open Settings…",
+                        action: {
+                            if let url = URL(string: FullDiskAccess.settingsURL) { NSWorkspace.shared.open(url) }
+                        }
+                    )
                     SettingsRow(
                         "Downloads, Desktop and Documents"                    ) {
                         Button("Open Settings…") {

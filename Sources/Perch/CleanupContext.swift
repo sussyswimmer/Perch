@@ -45,6 +45,30 @@ enum CleanupCategory: String, CaseIterable, Sendable {
         case .uninstall: return "Uninstall"
         }
     }
+
+    /// The symbol beside a row that has no app icon of its own.
+    var symbol: String {
+        switch self {
+        case .appCaches: return "shippingbox"
+        case .systemCaches: return "internaldrive"
+        case .appLogs: return "doc.text"
+        case .crashReports: return "exclamationmark.triangle"
+        case .systemLogs: return "doc.text.magnifyingglass"
+        case .brokenSettings: return "gearshape"
+        case .brokenStartup: return "power"
+        case .leftovers: return "folder"
+        case .xcode: return "hammer"
+        case .developer: return "chevron.left.forwardslash.chevron.right"
+        case .homebrew: return "mug"
+        case .backups: return "iphone"
+        case .iosUpdates: return "arrow.down.circle"
+        case .mailDownloads: return "envelope"
+        case .installers: return "arrow.down.doc"
+        case .trash: return "trash"
+        case .purgeable: return "externaldrive"
+        case .uninstall: return "xmark.app"
+        }
+    }
 }
 
 /// A row that is a button naming a command, not a checkbox. These remove things in a way of their
@@ -88,6 +112,8 @@ struct CleanupItem: Identifiable, Equatable, Sendable {
     }
     /// Set while the row can't be ticked: in use, needs an administrator, needs Full Disk Access.
     var locked: String?
+    /// The app the row belongs to, for its icon.
+    var ownerURL: URL?
     /// Set for a row that is a button rather than a checkbox.
     var action: CleanupAction?
     /// When it last changed, for the rows where that matters.
@@ -108,6 +134,9 @@ struct CleanupItem: Identifiable, Equatable, Sendable {
 
     /// True when the row is a checkbox that can be ticked.
     var selectable: Bool { locked == nil && action == nil }
+
+    static let needsFullDiskAccess = "Needs Full Disk Access"
+    static let needsAdministrator = "Needs an administrator"
 }
 
 /// An app that was open when the scan started.
@@ -210,6 +239,9 @@ struct CleanupContext: Sendable {
 
 /// Full Disk Access, which macOS gives only in System Settings and never asks for by itself.
 enum FullDiskAccess {
+    /// The Full Disk Access list in System Settings.
+    static let settingsURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+
     /// Safari's folder can be listed only with Full Disk Access, so a refusal there means there is no grant.
     static func granted(home: URL) -> Bool {
         do {

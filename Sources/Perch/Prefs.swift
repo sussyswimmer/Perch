@@ -83,7 +83,18 @@ final class Prefs: ObservableObject {
     @AppStorage("cleanup.ignore") var cleanupIgnore: String = ""
 
     var cleanupIgnored: [String] {
-        cleanupIgnore.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("/") }
+        cleanupIgnore.split(separator: "\n")
+            .map { NSString(string: $0.trimmingCharacters(in: .whitespaces)).expandingTildeInPath }
+            .filter { $0.hasPrefix("/") }
+    }
+
+    /// Adds a path to the list, written with ~ when it is in the home folder.
+    func skip(_ url: URL) {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        var path = url.standardizedFileURL.path
+        if path.hasPrefix(home + "/") { path = "~" + path.dropFirst(home.count) }
+        guard !cleanupIgnore.split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == path }) else { return }
+        cleanupIgnore = cleanupIgnore.isEmpty ? path : cleanupIgnore.trimmingCharacters(in: .newlines) + "\n" + path
     }
 
     @Published var shortcutNames: [String] {

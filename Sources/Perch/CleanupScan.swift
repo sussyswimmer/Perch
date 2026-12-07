@@ -125,15 +125,44 @@ final class CleanupScanner: ObservableObject {
     /// Starts a scan, unless one is running.
     func scan(_ rules: [CleanupRule] = CleanupRules.all) {
         guard !scanning else { return }
+        found = [:]
+        finished = []
+        items = []
+        order = rules.map(\.id)
+        start(rules)
+    }
+
+    /// Runs some rules again and replaces only their rows, as after a button has acted on them.
+    func rescan(_ categories: Set<CleanupCategory>) {
+        guard !scanning else { return }
+        let rules = CleanupRules.all.filter { categories.contains($0.id) }
+        guard !rules.isEmpty else { return }
+        if order.isEmpty { order = CleanupRules.all.map(\.id) }
+        finished.subtract(categories)
+        start(rules)
+    }
+
+    /// "Always skip this": the path goes on the ignore list, and its rows leave the list at once.
+    func skip(_ item: CleanupItem) {
+        Prefs.shared.skip(item.url)
+        let path = item.url.path
+        found = found.mapValues { rows in rows.filter { !CleanupContext.path($0.url.path, isIn: path) } }
+        items.removeAll { CleanupContext.path($0.url.path, isIn: path) }
+    }
+
+    /// Ticks or unticks the rows with these ids, as the box beside a group does.
+    func set(_ ids: Set<String>, chosen: Bool) {
+        for index in items.indices where ids.contains(items[index].id) && items[index].selectable {
+            items[index].chosen = chosen
+        }
+    }
+
+    private func start(_ rules: [CleanupRule]) {
         scanning = true
         generation += 1
         let mine = generation
         let run = CleanupRun()
         current = run
-        found = [:]
-        finished = []
-        items = []
-        order = rules.map(\.id)
         CleanupEngine.run(rules, context: CleanupContext.live(), run: run, each: { category, rows in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { CleanupScanner.shared.take(category, rows, generation: mine) }
@@ -173,24 +202,38 @@ final class CleanupScanner: ObservableObject {
     }
 
     func showDemo() {
-        func row(_ path: String, _ title: String, _ bytes: Int64, _ category: CleanupCategory, _ confidence: Confidence = .certain, reason: String? = nil, locked: String? = nil) -> CleanupItem {
+        func row(_ path: String, _ title: String, _ bytes: Int64, _ category: CleanupCategory, _ confidence: Confidence = .certain, reason: String? = nil, locked: String? = nil, app: String? = nil) -> CleanupItem {
+            let home = path.hasPrefix("/") ? "" : "/Users/you/"
             var item = CleanupItem(
-                URL(fileURLWithPath: "/Users/you/" + path), title: title, detail: "~/" + path, bytes: bytes,
+                URL(fileURLWithPath: home + path), title: title, detail: path.hasPrefix("/") ? path : "~/" + path, bytes: bytes,
                 chosen: confidence == .certain && locked == nil, confidence: confidence, category: category, reason: reason
             )
             item.locked = locked
-            item.empties = category == .appCaches || category == .xcode
+            item.empties = category == .appCaches || category == .xcode || category == .developer
+            item.ownerURL = app.map { URL(fileURLWithPath: "/Applications/" + $0 + ".app") }
+            return item
+        }
+        func button(_ path: String, _ title: String, _ detail: String, _ bytes: Int64, _ category: CleanupCategory, _ action: CleanupAction, locked: String? = nil) -> CleanupItem {
+            var item = CleanupItem(URL(fileURLWithPath: path), title: title, detail: detail, bytes: bytes, chosen: false, confidence: .likely, category: category)
+            item.action = action
+            item.locked = locked
             return item
         }
         items = [
-            row("Library/Caches/com.spotify.client", "Spotify", 2_140_000_000, .appCaches),
-            row("Library/Caches/com.apple.Safari", "Safari", 412_000_000, .appCaches, locked: "Skipped while Safari is open"),
+            row("Library/Caches/com.spotify.client", "Spotify", 2_140_000_000, .appCaches, app: "Spotify"),
+            row("Library/Caches/com.apple.Safari", "Safari", 412_000_000, .appCaches, locked: "Skipped while Safari is open", app: "Safari"),
+            row("/Library/Caches", "System caches", 31_000_000, .systemCaches, .admin, locked: CleanupItem.needsAdministrator),
             row("Library/Developer/Xcode/DerivedData", "Xcode build files", 2_310_000_000, .xcode),
             row("Library/Developer/Xcode/Archives", "Xcode archives", 840_000_000, .xcode, .unsure, reason: "Builds you archived"),
             row("Library/Application Support/com.tinyspeck.slackmacgap", "Slack", 612_000_000, .leftovers, .likely, reason: "No installed app uses this"),
             row(".npm/_cacache", "npm cache", 912_000_000, .developer, .likely, reason: "Downloaded again when a project needs it"),
+            button("/opt/homebrew", "Old downloads and versions", "14 files", 410_000_000, .homebrew, .brewCleanup),
+            row("Library/Application Support/MobileSync/Backup", "iPhone and iPad backups", 0, .backups, .unsure, locked: CleanupItem.needsFullDiskAccess),
+            button("/Users/you/.Trash", "Trash", "~/.Trash", 296_000_000, .trash, .emptyTrash),
+            button("/", "Purgeable space", "Startup disk", 18_600_000_000, .purgeable, .freePurgeable, locked: "No local snapshots"),
         ]
         finished = Set(items.map(\.category))
+        scannedAt = Date()
         scanning = false
     }
 }
@@ -206,7 +249,7 @@ struct CleanupMoved: Sendable {
 
     /// What the user reads after a move.
     var summary: String {
-        var text = "Moved about " + DiskSize.text(bytes) + " to the Trash."
+        var text = "Moved " + DiskSize.text(bytes) + " to the Trash."
         if skipped > 0 { text += " " + String(skipped) + (skipped == 1 ? " item was" : " items were") + " in use and stayed." }
         if failed > 0 { text += " " + String(failed) + (failed == 1 ? " item" : " items") + " could not be moved." }
         return text + " Empty the Trash to get the room back."
@@ -257,29 +300,49 @@ enum CleanupTrash {
     }
 }
 
+/// One line of the question before a move: a path that goes to the Trash and the room it takes.
+struct CleanupReviewLine: Identifiable, Sendable {
+    let id: Int
+    let path: String
+    /// Empty for a file listed under its row, whose size is in the row's own line.
+    let size: String
+}
+
 /// The question before anything moves: every path that goes to the Trash, with its size and the
-/// total. "Move to Trash" is the only button that acts.
+/// total. "Move to Trash" is the only button that acts. The panel asks with an alert; the window
+/// shows the same lines in a sheet (CleanupReviewSheet).
 @MainActor
 enum CleanupConfirm {
-    static func ask(_ rows: [CleanupItem], context: CleanupContext) -> Bool {
-        let total = rows.reduce(Int64(0)) { $0 + $1.bytes }
-        var lines: [String] = []
+    static func lines(_ rows: [CleanupItem], context: CleanupContext) -> [CleanupReviewLine] {
+        var out: [CleanupReviewLine] = []
         for row in rows {
             let size = DiskSize.text(row.bytes)
             if !row.members.isEmpty {
-                lines += row.members.map { context.shows($0) }
-                lines.append("    " + size + " in all")
+                for member in row.members { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
+                out.append(CleanupReviewLine(id: out.count, path: String(row.members.count) + " files from " + context.shows(row.url), size: size))
             } else if row.empties {
-                lines.append(context.shows(row.url) + "/  (everything in it)    " + size)
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + "/ (what is in it)", size: size))
             } else {
-                lines.append(context.shows(row.url) + "    " + size)
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url), size: size))
             }
         }
+        return out
+    }
+
+    static func title(_ rows: [CleanupItem]) -> String {
+        "Move " + String(rows.count) + (rows.count == 1 ? " item" : " items") + " to the Trash?"
+    }
+
+    static func total(_ rows: [CleanupItem]) -> String {
+        DiskSize.text(rows.reduce(Int64(0)) { $0 + $1.bytes }) + " in all. It stays in the Trash until you empty it."
+    }
+
+    static func ask(_ rows: [CleanupItem], context: CleanupContext) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Move " + String(rows.count) + (rows.count == 1 ? " item" : " items") + " to the Trash?"
-        alert.informativeText = DiskSize.text(total) + " in all. It stays in the Trash until you empty it."
+        alert.messageText = title(rows)
+        alert.informativeText = total(rows)
         let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 220))
-        text.string = lines.joined(separator: "\n")
+        text.string = lines(rows, context: context).map { $0.size.isEmpty ? "    " + $0.path : $0.path + "    " + $0.size }.joined(separator: "\n")
         text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         text.isEditable = false
         text.textContainerInset = NSSize(width: 4, height: 6)
@@ -292,6 +355,60 @@ enum CleanupConfirm {
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertFirstButtonReturn
+    }
+}
+
+// MARK: Buttons
+
+/// The rows that are buttons. Each runs a command that macOS or Homebrew carries out itself, so
+/// what it removes does not go to the Trash: the user is told so, and the button names the command.
+enum CleanupActions {
+    /// The words on the confirmation before a button acts.
+    @MainActor
+    static func confirm(_ action: CleanupAction) -> Bool {
+        let alert = NSAlert()
+        switch action {
+        case .emptyTrash:
+            alert.messageText = "Empty the Trash?"
+            alert.informativeText = "Items in the Trash are deleted permanently."
+        case .brewCleanup:
+            alert.messageText = "Run brew cleanup?"
+            alert.informativeText = "Homebrew deletes its old downloads and versions itself. They do not go to the Trash."
+        case .deleteSimulators:
+            alert.messageText = "Run xcrun simctl delete unavailable?"
+            alert.informativeText = "Simulators whose iOS version is gone are deleted. They do not go to the Trash."
+        case .freePurgeable:
+            alert.messageText = "Remove local Time Machine snapshots?"
+            alert.informativeText = "This runs tmutil thinlocalsnapshots. The snapshots are deleted; backups on your Time Machine disk stay."
+        }
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: action.command)
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Runs the command and says what came of it. Call it off the main thread.
+    static func run(_ action: CleanupAction) -> String {
+        switch action {
+        case .emptyTrash:
+            // Finder empties the Trash of every disk, as the Finder menu does.
+            let result = MediaController.runScript("tell application \"Finder\" to empty trash")
+            return result == nil ? "Could not empty the Trash. Allow Perch to control Finder in System Settings." : "Emptied the Trash."
+        case .brewCleanup:
+            guard let brew = Brew.path else { return "Homebrew is not installed." }
+            let result = runProcess(brew, ["cleanup"])
+            guard result.status == 0 else { return "brew cleanup stopped with an error." }
+            let freed = result.output.split(separator: "\n").last { $0.contains("freed") }.flatMap { CleanupRules.brewSize(String($0)) }
+            return freed.map { "Homebrew freed " + DiskSize.text($0) + "." } ?? "Homebrew has nothing more to remove."
+        case .deleteSimulators:
+            let result = runProcess("/usr/bin/xcrun", ["simctl", "delete", "unavailable"])
+            return result.status == 0 ? "Deleted the unavailable simulators." : "simctl stopped with an error."
+        case .freePurgeable:
+            let result = runProcess("/usr/bin/tmutil", ["thinlocalsnapshots", "/", "999999999999", "4"])
+            if result.status != 0 || result.output.lowercased().contains("root") { return CleanupItem.needsAdministrator + " to remove the snapshots." }
+            return "Removed the local snapshots. macOS shows the room as free in a minute or two."
+        }
     }
 }
 

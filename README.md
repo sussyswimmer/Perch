@@ -260,7 +260,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
 | Carrier | Pictures from a phone to this Mac |
 | Wallpaper | Light and abstract gradients, rings from any picture, set as wallpaper, put the earlier one back |
-| Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Calendar |
+| Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Full Disk Access, Calendar |
 
 Every part of Perch can be switched off. The Features pane lists all the switches in one place: the dock and its
 extras, the notch panel and each of its tabs, the search field, the live activities, each notice, the clipboard
@@ -294,7 +294,7 @@ Dock stays as it was. Closing that window quits Perch.
 
 ## Signing
 
-macOS keeps Screen Recording, Accessibility and the other permissions with the signature of the app
+macOS keeps Screen Recording, Accessibility, Full Disk Access and the other permissions with the signature of the app
 they were given to. An ad-hoc signature is new on every build, so every rebuild loses them, while
 System Settings still shows Perch switched on. Run `Scripts/signing.sh` once: it makes a signing
 identity of its own in `~/.perch-signing`, `build.sh` signs with it from then on, and the permissions
@@ -318,6 +318,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Location | Weather for where the Mac is (only with that setting on) | The weather uses the city |
 | Accessibility (also) | The brightness and keyboard-light meters | No meters |
 | Full Disk Access | Message notices (only with that setting on) | No message notices |
+| Full Disk Access (also) | Clean Up: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
 | System Audio Recording | The screen glow follows the sound the Mac plays | A soft glow that does not move with the music |
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, Mission Control keys, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
