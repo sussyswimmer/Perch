@@ -67,7 +67,7 @@ enum TileCategory: String, CaseIterable, Identifiable {
 }
 
 enum TileKind: String, Codable, CaseIterable, Identifiable {
-    case dotClock, digitalClock, analogClock, numeralClock, worldClock
+    case dotClock, digitalClock, analogClock, numeralClock, worldClock, timeConverter
     case date, monthGrid, daysLeft, events
     case monitor, cpu, gpu, ram, thermal, network, disk, battery, topMemory, topCPU
     case music, pomodoro, sounds, pet, gif, photo, quote, weather, wallpaper
@@ -83,6 +83,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .analogClock: return ("Analog Clock", "A small face with a second hand.", .clock, [.compact])
         case .numeralClock: return ("Numerals", "Four big numerals and broad hands, round or square.", .clock, [.compact])
         case .worldClock: return ("World Clock", "The time in another city.", .clock, [.medium])
+        case .timeConverter: return ("Time Converter", "Your time in other cities. Drag across it to try another time.", .clock, [.medium, .wide])
         case .date: return ("Date", "Weekday and day number.", .calendar, [.compact, .medium])
         case .monthGrid: return ("Month", "This month as a grid, today lit.", .calendar, [.compact, .medium])
         case .daysLeft: return ("Days Left", "One dot per day of the month or year.", .calendar, [.compact, .medium, .wide])

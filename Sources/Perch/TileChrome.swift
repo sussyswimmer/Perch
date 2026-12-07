@@ -434,6 +434,7 @@ struct TileContent: View {
         case .digitalClock: DigitalClockTile(spec: spec)
         case .analogClock: AnalogClockTile(spec: spec)
         case .numeralClock: NumeralClockTile(spec: spec)
+        case .timeConverter: TimeConverterTile(spec: spec)
         case .worldClock: WorldClockTile(spec: spec)
         case .date: DateTile(spec: spec)
         case .monthGrid: MonthGridTile(spec: spec)

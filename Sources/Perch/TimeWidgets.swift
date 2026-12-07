@@ -152,11 +152,12 @@ struct WorldClockTile: View {
     @Environment(\.tile) private var t
 
     static let zones: [(id: String, city: String)] = [
-        ("America/Los_Angeles", "Los Angeles"), ("America/Denver", "Denver"), ("America/Chicago", "Chicago"),
+        ("Pacific/Honolulu", "Honolulu"), ("America/Los_Angeles", "Los Angeles"), ("America/Denver", "Denver"), ("America/Chicago", "Chicago"),
         ("America/New_York", "New York"), ("America/Sao_Paulo", "São Paulo"), ("Europe/London", "London"),
         ("Europe/Paris", "Paris"), ("Europe/Berlin", "Berlin"), ("Africa/Johannesburg", "Johannesburg"),
-        ("Asia/Dubai", "Dubai"), ("Asia/Kolkata", "Mumbai"), ("Asia/Singapore", "Singapore"),
-        ("Asia/Hong_Kong", "Hong Kong"), ("Asia/Tokyo", "Tokyo"), ("Australia/Sydney", "Sydney"),
+        ("Asia/Dubai", "Dubai"), ("Asia/Kolkata", "Mumbai"), ("Asia/Bangkok", "Bangkok"),
+        ("Asia/Ho_Chi_Minh", "Ho Chi Minh City"), ("Asia/Singapore", "Singapore"), ("Asia/Shanghai", "Shanghai"),
+        ("Asia/Hong_Kong", "Hong Kong"), ("Asia/Seoul", "Seoul"), ("Asia/Tokyo", "Tokyo"), ("Australia/Sydney", "Sydney"),
         ("Pacific/Auckland", "Auckland"),
     ]
 
