@@ -215,28 +215,11 @@ final class NotchStore: ObservableObject {
         save()
     }
 
-    /// The colors of the panel. The accent, and with the glass materials the tile colors too,
-    /// follow the palette of the dock, so one palette recolors both.
+    /// The colors of the panel: the film's black and white, whatever the material setting says
+    /// (its storage is kept). Black panel, black tiles with hairline edges, white as the accent
+    /// and every gauge in it, and the smallest corner the tiles allow.
     var look: Look {
-        let dock = LayoutStore.shared.look
-        let accent = Color(hex: dock.accentHex).luminance > 0.32 ? dock.accentHex : "#FF9F2E"
-        switch NotchPrefs.shared.material {
-        case "glass":
-            // Dark Liquid Glass, with tiles that are a light film on it.
-            return Look(palette: "Notch", barHex: "#000000", barOpacity: 0.46, blur: true, tileHex: "#FFFFFF",
-                        tileOpacity: 0.09, accentHex: accent, mono: dock.mono, radius: 26, border: 0.2)
-        case "tinted":
-            return Look(palette: "Notch", barHex: dock.barHex, barOpacity: 0.7, blur: true, tileHex: dock.tileHex,
-                        tileOpacity: dock.tileOpacity, accentHex: dock.accentHex, mono: dock.mono, radius: 26, border: 0.16)
-        case "clear":
-            return Look(palette: "Notch", barHex: "#000000", barOpacity: 0.16, blur: true, tileHex: "#000000",
-                        tileOpacity: 0.36, accentHex: accent, mono: dock.mono, radius: 26, border: 0.22)
-        case "image":
-            return Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#101012",
-                        tileOpacity: 0.72, accentHex: accent, mono: dock.mono, radius: 26, border: 0)
-        default:
-            return Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#1C1C1E",
-                        tileOpacity: 1, accentHex: accent, mono: dock.mono, radius: 26, border: 0)
-        }
+        Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#000000",
+             tileOpacity: 1, accentHex: "#FFFFFF", mono: true, radius: 0, border: 0)
     }
 }

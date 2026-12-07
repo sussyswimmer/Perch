@@ -54,9 +54,10 @@ final class Launcher: ObservableObject {
     static let width: CGFloat = 750
     static let height: CGFloat = 480
     static let fieldHeight: CGFloat = 60
-    /// The rounded buttons that float over the bottom of the list.
+    /// The square buttons in the bar at the bottom of the window.
     static let pillHeight: CGFloat = 36
-    static let radius: CGFloat = 24
+    /// Square corners: the film's panes are never rounded.
+    static let radius: CGFloat = 0
     static let rowHeight: CGFloat = 38
     static let headerHeight: CGFloat = 30
     static let listWidth: CGFloat = 280
@@ -263,7 +264,7 @@ final class Launcher: ObservableObject {
         made.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenAuxiliary]
         made.backgroundColor = .clear
         made.isOpaque = false
-        // The shadow is drawn with the window's own shape.
+        // A square black pane with a hairline edge; no shadow.
         made.hasShadow = false
         made.hidesOnDeactivate = false
         made.isMovable = false

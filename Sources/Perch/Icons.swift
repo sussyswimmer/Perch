@@ -787,6 +787,7 @@ final class IconPicker: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 620, height: 640))
         window.delegate = self
@@ -822,14 +823,10 @@ struct IconPickerView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 40)
                 .padding(.bottom, 18)
-            Picker("Source", selection: $model.tab) {
-                ForEach(tabs) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            FilmSegments("Source", selection: $model.tab, options: Array(tabs)) { $0.title }
             .padding(.horizontal, 24)
             .padding(.bottom, 14)
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            FilmRule()
             ScrollView {
                 Group {
                     switch model.tab {
@@ -843,13 +840,9 @@ struct IconPickerView: View {
             }
         }
         .frame(minWidth: 620, minHeight: 640)
-        .background {
-            ZStack {
-                VisualEffect(material: .hudWindow)
-                Color.black.opacity(0.35)
-            }
-            .ignoresSafeArea()
-        }
+        .background { Film.ground.ignoresSafeArea() }
+        .buttonStyle(FilmButtonStyle())
+        .tint(.white)
         .environment(\.colorScheme, .dark)
         .onAppear { reset() }
         .onChange(of: model.target) { _, _ in reset() }
@@ -872,8 +865,8 @@ struct IconPickerView: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 88, height: 88)
-                .scaleEffect(dropping ? 1.08 : 1)
-                .animation(Motion.snappy, value: dropping)
+                .overlay(Rectangle().strokeBorder(dropping ? Film.ink : Color.clear, lineWidth: 1).padding(-4))
+                .animation(Film.ease, value: dropping)
                 .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
                     loadURLs(providers) { url in studio.apply(url: url, to: target, source: "file") }
                     return true
@@ -882,7 +875,7 @@ struct IconPickerView: View {
                 .accessibilityLabel("Icon of " + target.name)
             VStack(alignment: .leading, spacing: 6) {
                 Text(target.name)
-                    .font(.system(size: 20, weight: .semibold))
+                    .filmHeading(20)
                     .lineLimit(1)
                 status
                 HStack(spacing: 8) {
@@ -893,7 +886,7 @@ struct IconPickerView: View {
                         Button("Reset") { studio.reset(target) }
                     }
                 }
-                .controlSize(.small)
+                .buttonStyle(FilmButtonStyle(height: 24))
                 .padding(.top, 2)
             }
             Spacer(minLength: 0)
@@ -906,16 +899,16 @@ struct IconPickerView: View {
             HStack(spacing: 8) {
                 Label(note.text, systemImage: note.warning ? "exclamationmark.triangle.fill" : "checkmark")
                     .font(.system(size: 12))
-                    .foregroundStyle(note.warning ? Color.orange : Color.secondary)
+                    .foregroundStyle(note.warning ? Film.ink : Film.secondary)
                 if note.appManagement {
                     Button("App Management…") { IconStudio.openAppManagement() }
-                        .controlSize(.small)
+                        .buttonStyle(FilmButtonStyle(height: 24))
                 }
             }
         } else {
             Text(studio.sourceTitle(target.path).map { "Custom · " + $0 } ?? (target.isApp ? "The app's own icon" : "The folder's own icon"))
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
         }
     }
 
@@ -927,7 +920,7 @@ struct IconPickerView: View {
         if choices.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("No Fur or Clay icon for " + target.name)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
                 Button("Search macOSicons.com") { model.tab = .web }
             }
         } else {
@@ -953,11 +946,10 @@ struct IconPickerView: View {
     private var webTab: some View {
         if !hasKey {
             VStack(alignment: .leading, spacing: 12) {
-                Text("macOSicons.com key")
-                    .font(.system(size: 13, weight: .semibold))
+                FilmLabel("macOSicons.com key")
                 HStack(spacing: 8) {
                     SecureField("API key", text: $key)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                         .frame(width: 280)
                         .onSubmit(saveKey)
                     Button("Save", action: saveKey)
@@ -967,14 +959,14 @@ struct IconPickerView: View {
                 if let keyProblem {
                     Label(keyProblem, systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Film.ink)
                 }
             }
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 8) {
                     TextField("Search", text: $query, prompt: Text("Search macOSicons.com"))
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                         .onSubmit { web.search(query) }
                     Button("Search") { web.search(query) }
                     if web.searching { ProgressView().controlSize(.small) }
@@ -982,7 +974,7 @@ struct IconPickerView: View {
                 if let problem = web.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Film.ink)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 120), spacing: 14)], spacing: 14) {
                     ForEach(web.results) { icon in
@@ -1031,21 +1023,23 @@ struct IconPickerView: View {
                 .disabled(folder.isPlain)
             }
             VStack(alignment: .leading, spacing: 16) {
-                Text("Color").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                FilmLabel("Color")
                 HStack(spacing: 10) {
                     ForEach(FolderColor.allCases) { color in
                         Button { folder.color = color } label: {
-                            Circle()
+                            // The colors here are what the folder is painted with, so they stay.
+                            Rectangle()
                                 .fill(color.swatch)
                                 .frame(width: 22, height: 22)
-                                .overlay(Circle().strokeBorder(Color.white, lineWidth: folder.color == color ? 2 : 0).padding(-3))
+                                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                                .overlay(Rectangle().strokeBorder(Color.white, lineWidth: folder.color == color ? 1 : 0).padding(-3))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(color.title)
                         .accessibilityAddTraits(folder.color == color ? .isSelected : [])
                     }
                 }
-                Text("Symbol").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                FilmLabel("Symbol")
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), alignment: .leading, spacing: 6) {
                     SymbolChoice(name: nil, chosen: folder.symbol == nil) { folder.symbol = nil }
                     ForEach(FolderArt.symbols, id: \.self) { name in
@@ -1056,9 +1050,9 @@ struct IconPickerView: View {
                     }
                 }
                 HStack(spacing: 10) {
-                    Text("Emoji").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    FilmLabel("Emoji")
                     TextField("", text: $folder.emoji, prompt: Text("😀"))
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                         .frame(width: 56)
                         .onChange(of: folder.emoji) { _, new in
                             if !new.isEmpty { folder.symbol = nil }
@@ -1119,15 +1113,17 @@ private struct IconChoice<Picture: View>: View {
                     }
                 Text(title)
                     .font(.system(size: 11.5, weight: chosen ? .semibold : .regular))
-                    .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                    .foregroundStyle(chosen ? Film.ink : Film.secondary)
                     .lineLimit(1)
             }
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(chosen ? 0.12 : hovering ? 0.06 : 0)))
+            .background(chosen ? Film.selected : hovering ? Film.hover : Color.clear)
+            .overlay(Rectangle().strokeBorder(chosen ? Film.strong : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .animation(Film.ease, value: hovering)
         .accessibilityLabel(title.isEmpty ? "Icon" : title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
@@ -1144,11 +1140,13 @@ private struct SymbolChoice: View {
                 if let name {
                     Image(systemName: name).font(.system(size: 13, weight: .semibold))
                 } else {
-                    Image(systemName: "nosign").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Image(systemName: "nosign").font(.system(size: 13)).foregroundStyle(Film.secondary)
                 }
             }
             .frame(width: 30, height: 30)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(chosen ? 0.22 : 0.06)))
+            .background(chosen ? Film.selected : Color.clear)
+            .overlay(Rectangle().strokeBorder(chosen ? Film.ink : Film.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name ?? "No symbol")
@@ -1205,7 +1203,7 @@ struct IconsPane: View {
             SettingsSection("Apps and Folders") {
                 Group {
                     TextField("Search", text: $query, prompt: Text("Search apps and folders"))
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                         .labelsHidden()
                     list
                     SettingsRow("Another folder") {
@@ -1217,7 +1215,7 @@ struct IconsPane: View {
             SettingsSection("macOSicons.com") {
                 if hasKey {
                     SettingsRow("API key") {
-                        Text("In the Keychain").foregroundStyle(.secondary)
+                        Text("In the Keychain").foregroundStyle(Film.secondary)
                         Button("Remove") {
                             IconKeyVault.remove()
                             hasKey = false
@@ -1226,7 +1224,7 @@ struct IconsPane: View {
                 } else {
                     SettingsRow("API key") {
                         SecureField("Key", text: $key)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(PaneFieldStyle())
                             .frame(width: 200)
                             .onSubmit(saveKey)
                         Button("Save", action: saveKey)
@@ -1298,7 +1296,7 @@ struct IconsPane: View {
             if installed.apps.isEmpty {
                 ProgressView().controlSize(.small).accessibilityLabel("Reading Applications")
             } else if shown.isEmpty {
-                Text("No results").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("No results").font(.system(size: 12)).foregroundStyle(Film.secondary)
             }
         }
     }
@@ -1338,7 +1336,7 @@ private struct IconRow: View {
                 .accessibilityHidden(true)
             Text(target.name).lineLimit(1)
             if let source = studio.sourceTitle(target.path) {
-                Text(source).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(source).font(.system(size: 11.5)).foregroundStyle(Film.secondary)
             }
             Spacer(minLength: 8)
             if studio.isCustom(target.path) {
@@ -1348,15 +1346,13 @@ private struct IconRow: View {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 12))
                         .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(PaneIconStyle())
                 .help("Reset Icon")
                 .accessibilityLabel("Reset the icon of " + target.name)
             }
             Button("Change…") { IconPicker.shared.open(target.path) }
-                .controlSize(.small)
+                .buttonStyle(FilmButtonStyle(height: 22))
                 .accessibilityLabel("Change the icon of " + target.name)
         }
         .font(.system(size: 13))

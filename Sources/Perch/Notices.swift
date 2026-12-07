@@ -302,28 +302,27 @@ struct NoticeView: View {
                 Spacer(minLength: 8)
                 Image(systemName: "battery.100percent.bolt")
                     .font(.system(size: 24))
-                    .foregroundStyle(Color(hex: "#34D15A"))
-                    .symbolEffect(.pulse)
+                    .foregroundStyle(Film.ink)
             case .lowBattery(let percent):
-                Image(systemName: "battery.25percent").font(.system(size: 24)).foregroundStyle(Color(hex: "#FF453A"))
+                Image(systemName: "battery.25percent").font(.system(size: 24)).foregroundStyle(Film.ink)
                 text(String(percent) + "% Battery", "Click to turn on Low Power Mode")
                 Spacer(minLength: 0)
             case .download(let url, let bytes):
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 34, height: 34)
                 text(url.lastPathComponent, ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " · Downloads")
                 Spacer(minLength: 8)
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Color(hex: "#34D15A"))
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Film.ink)
             case .device(let name, let battery):
-                Image(systemName: "headphones").font(.system(size: 22)).foregroundStyle(.white)
+                Image(systemName: "headphones").font(.system(size: 22)).foregroundStyle(Film.ink)
                 text(name, "Connected")
                 Spacer(minLength: 0)
                 if let battery {
                     ZStack {
-                        RingGauge(value: battery, color: Color(hex: "#34D15A"), width: 3.5)
-                        Text(String(Int((battery * 100).rounded()))).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        RingGauge(value: battery, color: Film.ink, width: 3.5)
+                        Text(String(Int((battery * 100).rounded()))).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Film.ink)
                     }
                     .frame(width: 36, height: 36)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.opacity)
                     .accessibilityLabel("Battery " + String(Int((battery * 100).rounded())) + " percent")
                 }
             case .volume(let level):
@@ -333,7 +332,7 @@ struct NoticeView: View {
             case .keyboard(let level):
                 meter(level < 0.01 ? "light.min" : "light.max", level)
             case .info(let symbol, let title, let detail):
-                Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(accent)
+                Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(Film.ink)
                 text(title, detail)
                 Spacer(minLength: 0)
             case .blocked(let name):
@@ -341,7 +340,7 @@ struct NoticeView: View {
             case .message(let sender, let words, let chat):
                 MessageNotice(sender: sender, text: words, chat: chat)
             case .done(let title):
-                Image(systemName: "bell.fill").font(.system(size: 20)).foregroundStyle(accent)
+                Image(systemName: "bell.fill").font(.system(size: 20)).foregroundStyle(Film.ink)
                 text(title, "Time is up")
                 Spacer(minLength: 0)
             }
@@ -355,14 +354,14 @@ struct NoticeView: View {
 
     @ViewBuilder
     private func meter(_ symbol: String, _ level: Double) -> some View {
-        Image(systemName: symbol).font(.system(size: 16)).foregroundStyle(.white).frame(width: 26)
-        SegMeter(value: level, color: .white, segments: 16).frame(height: 8)
+        Image(systemName: symbol).font(.system(size: 16)).foregroundStyle(Film.ink).frame(width: 26)
+        SegMeter(value: level, color: Film.ink, segments: 16).frame(height: 8)
     }
 
     private func text(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(1).truncationMode(.middle)
-            Text(detail).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Film.ink).lineLimit(1).truncationMode(.middle)
+            Text(detail).font(.system(size: 12, weight: .medium)).foregroundStyle(Film.secondary).lineLimit(1)
         }
     }
 

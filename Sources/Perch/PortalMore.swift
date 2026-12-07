@@ -179,7 +179,6 @@ extension CarrierScene {
     private func heat(on s: PortalStage) -> CALayer {
         let made = CAGradientLayer()
         made.frame = CGRect(origin: .zero, size: s.cardSize)
-        made.cornerRadius = 16 * s.u
         made.masksToBounds = true
         made.colors = [ink(0xE86A5C, 0.95), ink(0xFFB13B, 0.9), ink(0xFFE3AE, 0.85)]
         made.opacity = 0
@@ -837,14 +836,12 @@ extension CarrierScene {
         // While it is only light: blue over it, and lines across it.
         let tint = CALayer()
         tint.frame = CGRect(origin: .zero, size: s.cardSize)
-        tint.cornerRadius = 16 * u
         tint.backgroundColor = ink(blue, 0.5)
         s.card.addSublayer(tint)
         let pitch = max(6 * u, 2)
         let lines = CAReplicatorLayer()
         lines.frame = CGRect(origin: .zero, size: s.cardSize)
         lines.masksToBounds = true
-        lines.cornerRadius = 16 * u
         lines.instanceCount = Int(tall / pitch) + 1
         lines.instanceTransform = CATransform3DMakeTranslation(0, pitch, 0)
         let line = CALayer()

@@ -39,6 +39,8 @@ enum CarrierBird {
         "......o..odd....",
     ]
     static let columns = 16
+    /// The plain grey screen of the checks and of the small screens in the settings.
+    static let standIn: UInt32 = 0x333333
 
     static func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
         CGColor(
@@ -266,9 +268,10 @@ final class CarrierScene: NSView {
         defer { CATransaction.commit() }
 
         if backdrop {
-            let back = CAGradientLayer()
+            // A plain grey screen stands in for the desktop in the checks and the settings.
+            let back = CALayer()
             back.frame = bounds
-            back.colors = [CarrierBird.color(0x8C96AA), CarrierBird.color(0x3A4660)]
+            back.backgroundColor = CarrierBird.color(CarrierBird.standIn)
             root.addSublayer(back)
         }
 
@@ -284,7 +287,7 @@ final class CarrierScene: NSView {
         key(veil, "opacity", [0, 0.38], at: 0, for: 0.35)
         key(veil, "opacity", [0.38, 0], at: leave + 0.3, for: 0.6, fill: .forwards)
 
-        // The card: the picture in a white edge, hung by the middle of its top.
+        // The card: the picture in a white edge, square, hung by the middle of its top.
         let aspect = CGFloat(picture.width) / CGFloat(max(picture.height, 1))
         let longest = 330 * u
         let inner = aspect >= 1
@@ -295,42 +298,33 @@ final class CarrierScene: NSView {
         let card = CALayer()
         card.bounds = CGRect(origin: .zero, size: cardSize)
         card.anchorPoint = CGPoint(x: 0.5, y: 1)
-        card.shadowColor = NSColor.black.cgColor
-        card.shadowOpacity = 0.5
-        card.shadowRadius = 26 * u
-        card.shadowOffset = CGSize(width: 0, height: -12 * u)
-        card.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: 16 * u, cornerHeight: 16 * u, transform: nil)
         // More pictures on the way show as sheets behind the first.
         for turn in count > 1 ? [0.075, -0.05] : [] {
             let sheet = CALayer()
             sheet.frame = card.bounds
-            sheet.backgroundColor = CarrierBird.color(0xDDE2EA)
-            sheet.cornerRadius = 16 * u
-            sheet.cornerCurve = .continuous
+            sheet.backgroundColor = CarrierBird.color(0xD9D9D9)
+            sheet.borderColor = CarrierBird.color(0x000000, 0.14)
+            sheet.borderWidth = 1
             sheet.transform = CATransform3DMakeRotation(turn, 0, 0, 1)
             card.addSublayer(sheet)
         }
         let paper = CALayer()
         paper.frame = card.bounds
-        paper.backgroundColor = CarrierBird.color(0xF4F7FA)
-        paper.cornerRadius = 16 * u
-        paper.cornerCurve = .continuous
+        paper.backgroundColor = CarrierBird.color(0xFFFFFF)
         card.addSublayer(paper)
         let photo = CALayer()
         photo.frame = card.bounds.insetBy(dx: edge, dy: edge)
         photo.contents = picture
         photo.contentsGravity = .resizeAspectFill
         photo.masksToBounds = true
-        photo.cornerRadius = 10 * u
-        photo.cornerCurve = .continuous
         card.addSublayer(photo)
 
         let words = (count == 1 ? "1 PICTURE" : String(count) + " PICTURES") + " FROM YOUR PHONE"
         let caption = CATextLayer()
         caption.string = NSAttributedString(string: words, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 15 * u, weight: .semibold),
+            .font: NSFont.monospacedSystemFont(ofSize: 15 * u, weight: .medium),
             .foregroundColor: NSColor.white,
-            .kern: 3 * u,
+            .kern: 1.2 * u,
         ])
         caption.alignmentMode = .center
         caption.contentsScale = scale
@@ -631,6 +625,8 @@ enum CarrierCheck {
             )
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
             window.title = "Carrier test"
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = Film.groundNS
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: view)
             window.center()
@@ -696,7 +692,7 @@ struct CarrierTryView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("Scan with the phone's camera").font(.system(size: 17, weight: .semibold))
+            Text("Scan with the phone's camera").filmHeading(17).foregroundStyle(Film.ink)
             if let link, let code = Carrier.code(link) {
                 Image(code, scale: 1, label: Text("Code that opens the Carrier page on a phone"))
                     .interpolation(.none)
@@ -704,30 +700,35 @@ struct CarrierTryView: View {
                     .frame(width: 240, height: 240)
                     .padding(12)
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 Text(link)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
                     .textSelection(.enabled)
                     .multilineTextAlignment(.center)
             } else {
-                Text("No network").foregroundStyle(.secondary)
+                Text("No network").foregroundStyle(Film.secondary)
             }
-            Toggle("Use this Mac's address in the code", isOn: $byAddress)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(nameLink == nil || addressLink == nil)
+            HStack(spacing: 10) {
+                Text("Use this Mac's address in the code").font(.system(size: 12)).foregroundStyle(Film.ink)
+                FilmSwitch(isOn: $byAddress)
+                    .accessibilityLabel("Use this Mac's address in the code")
+            }
+            .disabled(nameLink == nil || addressLink == nil)
             Text("Saved to " + folder)
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button("Play the Arrival") { CarrierOverlay.shared.play(file: nil, count: 1) }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
                 Button("Stop the Test") { exit(0) }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
             }
         }
         .padding(22)
         .frame(width: 380)
+        .background(Film.ground)
+        .environment(\.colorScheme, .dark)
     }
 }

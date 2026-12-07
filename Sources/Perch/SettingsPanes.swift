@@ -50,7 +50,7 @@ struct GeneralPane: View {
                 if let loginError {
                     Label(loginError, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Film.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -179,9 +179,11 @@ struct AppearancePane: View {
                 }
                 .padding(.vertical, 4)
             }
+            // In the film the bar, tiles and accent are greys of the palette, the bar has square
+            // corners and no shadow, and there is no glass. So the tint, tile and accent colors,
+            // corner radius, shadow, blur and Liquid Glass rows are not shown; their settings stay
+            // saved. The strength of the tint is the veil over a bar picture, so it shows with one.
             SettingsSection("Bar") {
-                ColorPicker("Tint", selection: Binding(get: { prefs.tint }, set: { prefs.tint = $0 }), supportsOpacity: false)
-                SliderRow(title: "Tint strength", value: $prefs.opacity, range: 0...1, display: percent)
                 SettingsRow("Picture") {
                     if let name = store.look.barImage {
                         Button("Remove") {
@@ -192,22 +194,13 @@ struct AppearancePane: View {
                     }
                     Button("Choose…", action: chooseBarPicture)
                 }
-                ToggleRow(title: "Blur what is behind the dock", isOn: $prefs.blur)
-                if Glass.exists {
-                    ToggleRow(
-                        title: "Liquid Glass",
-                        isOn: $prefs.liquidGlass
-                    )
-                    .disabled(!prefs.blur)
+                if store.look.barImage != nil {
+                    SliderRow(title: "Tint strength", value: $prefs.opacity, range: 0...1, display: percent)
                 }
-                SliderRow(title: "Corner radius", value: $prefs.cornerRadius, range: 0...40, display: points)
                 SliderRow(title: "Border", value: $prefs.borderOpacity, range: 0...0.6, display: percent)
-                ToggleRow(title: "Shadow", isOn: $prefs.shadow)
             }
             SettingsSection("Tiles") {
-                ColorPicker("Tile color", selection: Binding(get: { prefs.tileColor }, set: { prefs.tileColor = $0 }), supportsOpacity: false)
                 SliderRow(title: "Tile strength", value: $prefs.tileOpacity, range: 0...1, display: percent)
-                ColorPicker("Accent", selection: Binding(get: { prefs.accent }, set: { prefs.accent = $0 }), supportsOpacity: false)
                 ToggleRow(
                     title: "One color for every gauge",
                     isOn: $prefs.monoGauges
@@ -240,7 +233,6 @@ private struct PaletteSwatch: View {
     let action: () -> Void
 
     var body: some View {
-        let frame = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 GeometryReader { proxy in
@@ -251,16 +243,17 @@ private struct PaletteSwatch: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
                 .frame(height: 84)
-                .clipShape(frame)
-                .overlay { if selected { frame.strokeBorder(Color.accentColor, lineWidth: 2) } }
+                .clipped()
+                .overlay(Rectangle().strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: 1))
                 HStack(spacing: 4) {
                     Text(name)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Film.ink : Film.secondary)
                         .lineLimit(1)
                     if selected {
                         Image(systemName: "checkmark")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(Film.ink)
                     }
                 }
             }
@@ -300,7 +293,7 @@ struct LayoutPane: View {
             }
             SettingsSection("Add Apps") {
                 TextField("Search apps", text: $query, prompt: Text("Search apps"))
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(PaneFieldStyle())
                     .labelsHidden()
                     .onSubmit(addFirstMatch)
                 picker
@@ -358,6 +351,8 @@ struct LayoutPane: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        // A chosen row is the film's faint white, not the system's blue.
+        .tint(Film.selected)
         .environment(\.defaultMinListRowHeight, 32)
         // As tall as its rows, up to nine of them; past that the list scrolls.
         .frame(height: CGFloat(min(max(entries.count, 2), 9)) * 32 + 4)
@@ -365,7 +360,7 @@ struct LayoutPane: View {
             if entries.isEmpty {
                 Text("No apps")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
             }
         }
         .onDeleteCommand {
@@ -392,7 +387,7 @@ struct LayoutPane: View {
             } else if shown.isEmpty {
                 Text("No app has that name")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
             }
         }
     }
@@ -403,7 +398,7 @@ struct LayoutPane: View {
             ProgressView().controlSize(.small).accessibilityLabel("Loading shortcuts")
         } else if shortcuts.isEmpty {
             Text("No shortcuts")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
         } else {
             ForEach(shortcuts, id: \.self) { name in
                 Toggle(name, isOn: Binding(
@@ -451,22 +446,15 @@ private struct DockEntryRow: View {
                 Image(systemName: style == .line ? "minus" : "arrow.left.and.right")
                     .rotationEffect(.degrees(style == .line ? 90 : 0))
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
                     .frame(width: 22, height: 22)
                     .accessibilityHidden(true)
-                Text(style == .line ? "Line" : "Spacer").foregroundStyle(.secondary)
+                Text(style == .line ? "Line" : "Spacer").foregroundStyle(Film.secondary)
                 Spacer(minLength: 8)
-                Picker("Spacer size", selection: Binding(
+                FilmSegments("Spacer size", selection: Binding(
                     get: { style },
                     set: { new in LayoutStore.shared.edit(tile.id) { $0.setSpacerStyle(new) } }
-                )) {
-                    ForEach(SpacerStyle.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
+                ), options: Array(SpacerStyle.allCases), height: 22) { $0.title }
                 .fixedSize()
                 removeButton(label: "Remove this spacer")
             } else if let path = tile.path {
@@ -478,7 +466,7 @@ private struct DockEntryRow: View {
                 Spacer(minLength: 8)
                 removeButton(label: "Remove " + model.name(for: path) + " from the dock")
             } else {
-                Text("No app chosen").foregroundStyle(.secondary)
+                Text("No app chosen").foregroundStyle(Film.secondary)
                 Spacer(minLength: 8)
                 removeButton(label: "Remove this tile")
             }
@@ -488,13 +476,11 @@ private struct DockEntryRow: View {
 
     private func removeButton(label: String) -> some View {
         Button(action: onRemove) {
-            Image(systemName: "minus.circle")
-                .font(.system(size: 13))
+            Image(systemName: "minus")
+                .font(.system(size: 12, weight: .medium))
                 .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .buttonStyle(PaneIconStyle())
         .help(label)
         .accessibilityLabel(label)
     }
@@ -514,10 +500,10 @@ private struct InstalledAppRow: View {
                 .accessibilityHidden(true)
             Text(app.name)
                 .lineLimit(1)
-                .foregroundStyle(inDock ? Color.secondary : Color.primary)
+                .foregroundStyle(inDock ? Film.secondary : Film.ink)
             Spacer(minLength: 8)
             Button(inDock ? "Remove" : "Add", action: toggle)
-                .controlSize(.small)
+                .buttonStyle(FilmButtonStyle(height: 22))
                 .accessibilityLabel(inDock ? "Remove " + app.name + " from the dock" : "Add " + app.name + " to the dock")
         }
         .font(.system(size: 13))
@@ -541,7 +527,7 @@ struct WidgetsPane: View {
                 let widgets = store.tiles.filter { !TileKind.appsAndGaps.contains($0.kind) && $0.kind != .apps }
                 if widgets.isEmpty {
                     Text("No widgets")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                 }
                 ForEach(widgets) { tile in
                     TileRow(tile: tile)
@@ -566,7 +552,7 @@ struct WidgetsPane: View {
                 .onChange(of: prefs.weatherUseLocation) { WeatherService.shared.refresh(force: true) }
                 SettingsRow("City") {
                     TextField("City", text: $prefs.weatherCity, prompt: Text(WeatherService.shared.cityQuery))
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                         .labelsHidden()
                         .frame(width: 180)
                 }
@@ -586,33 +572,25 @@ private struct TileRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: tile.kind.category.symbol)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
                 .frame(width: 18)
                 .accessibilityHidden(true)
             Text(tile.kind == .appGroup ? store.groupName(tile) : tile.kind.title)
                 .lineLimit(1)
             Spacer(minLength: 8)
             if tile.kind.sizes.count > 1 {
-                Picker("Size of " + tile.kind.title, selection: Binding(
+                FilmSegments("Size of " + tile.kind.title, selection: Binding(
                     get: { tile.size },
                     set: { size in store.edit(tile.id) { $0.size = size } }
-                )) {
-                    ForEach(tile.kind.sizes) { size in
-                        Text(size.title).tag(size)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
+                ), options: Array(tile.kind.sizes), height: 22) { $0.title }
                 .fixedSize()
             }
             Button { store.remove(tile.id) } label: {
-                Image(systemName: "minus.circle")
+                Image(systemName: "minus")
+                    .font(.system(size: 12, weight: .medium))
                     .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PaneIconStyle())
             .help("Remove " + tile.kind.title + " from the dock")
             .accessibilityLabel("Remove " + tile.kind.title + " from the dock")
         }
@@ -809,13 +787,13 @@ private struct PermissionRow: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 14))
-                .foregroundStyle(state == .allowed ? Color.primary : Color.secondary)
+                .foregroundStyle(state == .allowed ? Film.ink : Film.secondary)
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(title).font(.system(size: 13))
-                    Text(status ?? defaultStatus).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(status ?? defaultStatus).font(.system(size: 11)).foregroundStyle(Film.secondary)
                 }
             }
             Spacer(minLength: 12)
@@ -827,7 +805,7 @@ private struct PermissionRow: View {
                         Button(secondTitle, action: secondAction)
                     }
                 }
-                .controlSize(.small)
+                .buttonStyle(FilmButtonStyle(height: 22))
             }
         }
     }

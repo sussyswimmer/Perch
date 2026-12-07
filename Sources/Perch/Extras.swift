@@ -155,7 +155,7 @@ struct GifTile: View {
             }
         }
         .overlay {
-            if targeted { RoundedRectangle(cornerRadius: t.radius, style: .continuous).strokeBorder(t.accent, lineWidth: 2) }
+            if targeted { RoundedRectangle(cornerRadius: t.radius, style: .continuous).strokeBorder(Color.white, lineWidth: 1) }
         }
         .onAppear { if let path = spec.path { player.load(Stickers.resolve(path)) } }
         .onChange(of: spec.path) { _, path in if let path { player.load(Stickers.resolve(path)) } }
@@ -393,8 +393,8 @@ struct SoundsTile: View {
                     Image(systemName: ambience.playing ? "pause.fill" : "play.fill")
                         .font(.system(size: 11 * t.u, weight: .bold))
                         .frame(width: 28 * t.u, height: 28 * t.u)
-                        .background(t.faint, in: Circle())
-                        .contentShape(Circle())
+                        .background(t.faint, in: Rectangle())
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel(ambience.playing ? "Pause " + ambience.kind.title : "Play " + ambience.kind.title)
@@ -416,18 +416,12 @@ struct SoundsTile: View {
         }
         .tilePopover(spec.id) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Background Sound").font(.headline)
-                Picker("Sound", selection: $ambience.kind) {
-                    ForEach(NoiseSynth.Kind.allCases) { kind in
-                        Text(kind.title).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                FilmLabel("Background Sound")
+                FilmSegments("Sound", selection: $ambience.kind, options: Array(NoiseSynth.Kind.allCases)) { $0.title }
                 HStack(spacing: 8) {
-                    Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                    Image(systemName: "speaker.fill").foregroundStyle(Film.secondary)
                     Slider(value: $ambience.volume, in: 0...1) { Text("Volume") }.labelsHidden()
-                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(Film.secondary)
                 }
             }
             .padding(14)
@@ -450,7 +444,7 @@ struct SoundsTile: View {
                     let level = ambience.playing ? 0.25 + 0.75 * wave : 0.18
                     let height = max(2, size.height * CGFloat(level))
                     canvas.fill(
-                        Path(roundedRect: CGRect(x: CGFloat(index) * (width + gap), y: (size.height - height) / 2, width: width, height: height), cornerRadius: width / 2),
+                        Path(CGRect(x: CGFloat(index) * (width + gap), y: (size.height - height) / 2, width: width, height: height)),
                         with: .color(ambience.playing ? (t.look.mono ? t.accent : t.signal(.down)) : t.faint)
                     )
                 }

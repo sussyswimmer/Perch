@@ -15,7 +15,7 @@ private struct NoteLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: warning ? "exclamationmark.triangle.fill" : "info.circle")
                 .font(.system(size: 10.5))
-                .foregroundStyle(warning ? Color.orange : Color.secondary)
+                .foregroundStyle(warning ? Film.ink : Film.secondary)
                 .accessibilityHidden(true)
             Text(text).settingsCaption()
         }
@@ -38,7 +38,7 @@ private struct KeyRow: View {
                 if let symbol {
                     Image(systemName: symbol)
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                         .frame(width: 20)
                         .accessibilityHidden(true)
                 }
@@ -133,12 +133,10 @@ struct WindowsPane: View {
                 SettingsSection("Keys While " + trigger.short + " Is Held") {
                     ForEach(WindowAction.Group.allCases) { group in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(group.rawValue)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                            FilmLabel(group.rawValue)
                             ForEach(WindowAction.allCases.filter { $0.group == group }) { action in
                                 HStack(spacing: 10) {
-                                    ActionGlyph(action: action, color: .secondary)
+                                    ActionGlyph(action: action, color: Film.secondary)
                                         .frame(width: 20, height: 14)
                                     Text(action.title).font(.system(size: 13))
                                     Spacer(minLength: 8)
@@ -265,7 +263,7 @@ struct LauncherPane: View {
                             Text("Model").font(.system(size: 13))
                             Spacer(minLength: 12)
                             TextField("Model name", text: provider == .claude ? $prefs.claudeModel : $prefs.deepseekModel, prompt: Text(provider.defaultModel))
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(PaneFieldStyle())
                                 .labelsHidden()
                                 .multilineTextAlignment(.leading)
                                 .font(.system(size: 12, design: .monospaced))
@@ -288,12 +286,12 @@ struct LauncherPane: View {
                                     .font(.system(size: 11.5, design: .monospaced))
                                     .accessibilityLabel("Link")
                                 Button { web.items.removeAll { $0.id == item.id } } label: {
-                                    Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                                    Image(systemName: "minus").font(.system(size: 12, weight: .medium))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PaneIconStyle())
                                 .accessibilityLabel("Remove " + (item.name.isEmpty ? "this quicklink" : item.name))
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(PaneFieldStyle())
                             .labelsHidden()
                             .multilineTextAlignment(.leading)
                             if let problem = WebShortcuts.problem(with: item) { NoteLine(text: problem, warning: true) }
@@ -322,11 +320,11 @@ struct LauncherPane: View {
                         ForEach(kept, id: \.self) { id in
                             HStack(spacing: 8) {
                                 if store.isFavorite(id) {
-                                    Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.secondary).accessibilityLabel("Favorite")
+                                    Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Film.secondary).accessibilityLabel("Favorite")
                                 }
                                 Text(launcher.title(for: id)).font(.system(size: 13)).lineLimit(1)
                                 if let alias = store.aliases[id] {
-                                    Text(alias).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).accessibilityLabel("Alias " + alias)
+                                    Text(alias).font(.system(size: 11, design: .monospaced)).foregroundStyle(Film.secondary).accessibilityLabel("Alias " + alias)
                                 }
                                 Spacer(minLength: 8)
                                 ShortcutRecorder(combo: store.hotkeys[id]) { combo in hotkeyNote = launcher.setHotkey(combo, for: id) }
@@ -335,9 +333,9 @@ struct LauncherPane: View {
                                     store.setAlias(nil, for: id)
                                     launcher.removeHotkey(id)
                                 } label: {
-                                    Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                                    Image(systemName: "minus").font(.system(size: 12, weight: .medium))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PaneIconStyle())
                                 .accessibilityLabel("Forget the favorite, alias and hot key of " + launcher.title(for: id))
                             }
                         }
@@ -377,13 +375,13 @@ struct LauncherPane: View {
                                 .lineLimit(1...4)
                                 .accessibilityLabel("Text for " + item.trigger)
                             Button { snippets.items.removeAll { $0.id == item.id } } label: {
-                                Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                                Image(systemName: "minus").font(.system(size: 12, weight: .medium))
                             }
-                            .buttonStyle(.plain)
-                            .padding(.top, 3)
+                            .buttonStyle(PaneIconStyle())
+                            .padding(.top, 1)
                             .accessibilityLabel("Remove " + (item.trigger.isEmpty ? "this snippet" : item.trigger))
                         }
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                             .labelsHidden()
                             .multilineTextAlignment(.leading)
                         if !item.trigger.isEmpty, let problem = snippets.problem(with: item) { NoteLine(text: problem, warning: true) }
@@ -439,7 +437,7 @@ struct LauncherPane: View {
             } else {
                 HStack(spacing: 8) {
                     SecureField(provider.title + " API key", text: $keyDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                         .multilineTextAlignment(.leading)
                         .onSubmit(saveKey)
                     Button("Save", action: saveKey)
@@ -448,8 +446,7 @@ struct LauncherPane: View {
                 Button("Get a key from " + provider.company + "…") {
                     if let url = URL(string: provider.keyPage) { NSWorkspace.shared.open(url) }
                 }
-                .buttonStyle(.link)
-                .font(.system(size: 11))
+                .buttonStyle(FilmButtonStyle(kind: .quiet, height: 22))
             }
             if let keyNote { Text(keyNote).settingsCaption() }
         }
@@ -683,17 +680,15 @@ struct ShortcutsPane: View {
                     ForEach(ShortcutAction.Kind.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
-                .fixedSize()
-                // A pop-up button in a form has room on its left; this lines its text up with the notes under it.
-                .padding(.leading, -11)
+                .filmMenu()
                 Spacer(minLength: 4)
                 ShortcutRecorder(combo: item.combo) { shortcuts.setCombo($0, for: item.id) }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(item.action.title)
                 Button { shortcuts.remove(item.id) } label: {
-                    Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                    Image(systemName: "minus").font(.system(size: 12, weight: .medium))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PaneIconStyle())
                 .accessibilityLabel("Remove the shortcut " + item.action.title)
             }
             valueEditor(binding)
@@ -722,7 +717,7 @@ struct ShortcutsPane: View {
             HStack(spacing: 8) {
                 Text(value.wrappedValue.isEmpty ? (app ? "No app chosen" : "No file chosen") : value.wrappedValue.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
                     .font(.system(size: 12))
-                    .foregroundStyle(value.wrappedValue.isEmpty ? .secondary : .primary)
+                    .foregroundStyle(value.wrappedValue.isEmpty ? Film.secondary : Film.ink)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
@@ -740,7 +735,7 @@ struct ShortcutsPane: View {
             }
         case .url:
             TextField("Address", text: value, prompt: Text("https://example.com"))
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(PaneFieldStyle())
                             .labelsHidden()
                             .multilineTextAlignment(.leading)
                 .accessibilityLabel("Address")
@@ -749,15 +744,13 @@ struct ShortcutsPane: View {
                 ForEach(QuickCommands.all) { Text($0.title).tag($0.id) }
             }
             .labelsHidden()
-            .fixedSize()
-            .padding(.leading, -11)
+            .filmMenu()
         case .feature:
             Picker("Feature", selection: value) {
                 ForEach(Features.all, id: \.id) { Text($0.title).tag($0.id) }
             }
             .labelsHidden()
-            .fixedSize()
-            .padding(.leading, -11)
+            .filmMenu()
         case .snippet:
             if snippets.items.isEmpty {
                 Text("No snippets").settingsCaption()
@@ -766,19 +759,18 @@ struct ShortcutsPane: View {
                     ForEach(snippets.items) { Text($0.trigger.isEmpty ? "(no trigger)" : $0.trigger).tag($0.trigger) }
                 }
                 .labelsHidden()
-                .fixedSize()
-                .padding(.leading, -11)
+                .filmMenu()
             }
         case .shortcut:
             TextField("Shortcut name", text: value, prompt: Text("Name of the shortcut, as the Shortcuts app shows it"))
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(PaneFieldStyle())
                             .labelsHidden()
                             .multilineTextAlignment(.leading)
                 .accessibilityLabel("Shortcut name")
         case .script:
             TextField("Shell script", text: value, prompt: Text("say hello"), axis: .vertical)
                 .lineLimit(2...6)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(PaneFieldStyle())
                             .labelsHidden()
                             .multilineTextAlignment(.leading)
                 .font(.system(size: 11.5, design: .monospaced))

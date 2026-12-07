@@ -495,7 +495,6 @@ extension CarrierScene {
         let pane = CALayer()
         pane.frame = inner
         pane.masksToBounds = true
-        pane.cornerRadius = 10 * s.u
         s.card.addSublayer(pane)
         let sweep = CAGradientLayer()
         sweep.bounds = CGRect(x: 0, y: 0, width: inner.width, height: 70 * s.u)
@@ -842,7 +841,6 @@ extension CarrierScene {
             echo.contents = s.picture
             echo.contentsGravity = .resizeAspectFill
             echo.masksToBounds = true
-            echo.cornerRadius = 10 * u
             echo.opacity = 0
             space(s).addSublayer(echo)
             let wait = 0.04 * Double(index), strength = 0.42 - 0.08 * Double(index)
@@ -1083,7 +1081,7 @@ extension CarrierScene {
             let outline = CAShapeLayer()
             outline.bounds = CGRect(origin: .zero, size: s.cardSize)
             outline.position = rest
-            outline.path = CGPath(roundedRect: outline.bounds, cornerWidth: 16 * u, cornerHeight: 16 * u, transform: nil)
+            outline.path = CGPath(rect: outline.bounds, transform: nil)
             outline.fillColor = nil
             outline.strokeColor = CarrierBird.color(portalInks[index])
             outline.lineWidth = 4 * u
@@ -1436,9 +1434,7 @@ final class PortalScreen: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
-        layer?.cornerRadius = 7
-        layer?.cornerCurve = .continuous
-        layer?.backgroundColor = CarrierBird.color(0x3A4660)
+        layer?.backgroundColor = CarrierBird.color(CarrierBird.standIn)
         notch.backgroundColor = NSColor.black.cgColor
         notch.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         notch.zPosition = 10
@@ -1577,6 +1573,7 @@ struct PortalPane: View {
                 )
                 SettingsRow("Try it on this screen") {
                     Button("Play on Screen") { CarrierOverlay.shared.play(file: nil, count: 1, style: style) }
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
                 }
             }
         }
@@ -1592,23 +1589,26 @@ struct PortalPane: View {
                 PortalScreenView(style: style, plays: plays)
                     .allowsHitTesting(false)
                     .frame(width: 352, height: 220)
+                    .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Play " + style.title + " in the preview")
             VStack(spacing: 2) {
-                Text(style.title).font(.system(size: 13, weight: .semibold))
+                Text(style.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Film.ink)
             }
         }
         .frame(maxWidth: .infinity)
     }
 }
 
-/// One arrival to choose: a still picture of it with its name under.
+/// One arrival to choose: a still picture of it with its name under. The chosen one has a white
+/// edge, the others a hairline.
 private struct PortalCard: View {
     let style: PortalStyle
     let selected: Bool
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -1618,16 +1618,18 @@ private struct PortalCard: View {
                     .aspectRatio(1.6, contentMode: .fit)
                     .padding(4)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 3)
+                        Rectangle()
+                            .strokeBorder(selected ? Film.ink : hovering ? Film.strong : Film.hairline, lineWidth: selected ? 2 : 1)
                     }
                 Text(style.title)
                     .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .foregroundStyle(selected ? Film.ink : Film.secondary)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Film.ease, value: hovering)
         .help(style.line)
         .accessibilityLabel(style.title)
         .accessibilityValue(style.line)

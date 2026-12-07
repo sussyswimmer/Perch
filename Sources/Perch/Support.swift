@@ -157,3 +157,96 @@ func loadURLs(_ providers: [NSItemProvider], _ each: @escaping @MainActor (URL) 
         }
     }
 }
+
+
+// MARK: Film pieces for the settings panes
+
+/// A text field in the film's look: no bezel, a square hairline edge that brightens while the
+/// field has the keyboard.
+struct PaneFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        PaneFieldFrame { configuration }
+    }
+}
+
+private struct PaneFieldFrame<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        content()
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .overlay(Rectangle().strokeBorder(focused ? Film.secondary : Film.hairline, lineWidth: 1).allowsHitTesting(false))
+            .animation(Film.ease, value: focused)
+    }
+}
+
+/// An icon-only button in the film's look: the bare symbol, with a square of light under the
+/// pointer and a brighter one while it is held.
+struct PaneIconStyle: ButtonStyle {
+    var side: CGFloat = 22
+
+    func makeBody(configuration: Configuration) -> some View {
+        PaneIconBody(configuration: configuration, side: side)
+    }
+}
+
+private struct PaneIconBody: View {
+    let configuration: ButtonStyleConfiguration
+    let side: CGFloat
+    @State private var hover = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        configuration.label
+            .foregroundStyle(hover && enabled ? Film.ink : Film.secondary)
+            .frame(minWidth: side, minHeight: side)
+            .background(configuration.isPressed ? Film.selected : hover && enabled ? Film.hover : Color.clear)
+            .contentShape(Rectangle())
+            .opacity(enabled ? 1 : 0.4)
+            .onHover { hover = $0 }
+            .animation(Film.ease, value: hover)
+            .animation(Film.ease, value: configuration.isPressed)
+    }
+}
+
+/// A checkbox in the film's look: a square hairline box, solid white with a black tick when on.
+struct PaneCheckStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PaneCheckBody(configuration: configuration)
+    }
+}
+
+private struct PaneCheckBody: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 7) {
+                ZStack {
+                    Rectangle().fill(configuration.isOn ? Color.white : Color.clear)
+                    Rectangle().strokeBorder(configuration.isOn ? Color.white : Film.strong, lineWidth: 1)
+                    if configuration.isOn {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color.black)
+                    }
+                }
+                .frame(width: 14, height: 14)
+                configuration.label
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
+        .animation(Film.ease, value: configuration.isOn)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.checkbox)
+        }
+    }
+}

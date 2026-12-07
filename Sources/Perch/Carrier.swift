@@ -198,6 +198,8 @@ final class CarrierServer: @unchecked Sendable {
     /// The kinds of picture a phone sends. Nothing else is kept.
     private static let kinds: [UTType] = [.jpeg, .png, .heic, .heif, .gif, .webP]
     private static let fonts = ["/bricolage-grotesque.woff2", "/jetbrains-mono.woff2"]
+    /// The film's lines on the page (Resources/Carrier/line-field.js).
+    private static let lines = "/line-field.js"
 
     private final class Exchange {
         let connection: NWConnection
@@ -387,7 +389,7 @@ final class CarrierServer: @unchecked Sendable {
             guard allowed else { return respond(exchange, 403, error: "This code is old.") }
             let manifest: [String: Any] = [
                 "name": "Perch Carrier", "short_name": "Carrier", "start_url": "/?k=" + key, "scope": "/",
-                "display": "standalone", "background_color": "#0B0D13", "theme_color": "#0B0D13",
+                "display": "standalone", "background_color": "#000000", "theme_color": "#000000",
                 "icons": [["src": "/icon.png", "sizes": "512x512", "type": "image/png"]],
             ]
             respond(exchange, 200, type: "application/manifest+json", body: (try? JSONSerialization.data(withJSONObject: manifest)) ?? Data())
@@ -398,6 +400,11 @@ final class CarrierServer: @unchecked Sendable {
                 return respond(exchange, 404, error: "Not here.")
             }
             respond(exchange, 200, type: "font/woff2", body: font, cache: true)
+        case ("GET", Self.lines):
+            guard let script = try? Data(contentsOf: pages.appendingPathComponent(String(Self.lines.dropFirst()))) else {
+                return respond(exchange, 404, error: "Not here.")
+            }
+            respond(exchange, 200, type: "text/javascript; charset=utf-8", body: script, cache: true)
         case ("GET", "/hello"):
             guard allowed else { return respond(exchange, 403, error: "This code is old.") }
             respond(exchange, 200, json: ["mac": macName, "style": look])
@@ -537,9 +544,9 @@ final class CarrierServer: @unchecked Sendable {
 
     private static let refusal = """
     <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\
-    <title>Carrier</title><body style="margin:0;padding:32px 24px;background:#0B0D13;color:#EEF0F5;font:17px/1.5 ui-sans-serif,system-ui,sans-serif">\
-    <h1 style="font-size:28px;margin:0 0 12px">This code is old</h1>\
-    <p style="margin:0;color:#A8B0C2">On the Mac, open Perch Settings, then Carrier, and scan the code again.</p></body></html>
+    <title>Carrier</title><body style="margin:0;padding:32px 24px;background:#000;color:#fff;font:17px/1.5 -apple-system,system-ui,sans-serif">\
+    <h1 style="font-size:28px;font-weight:600;letter-spacing:-.035em;margin:0 0 12px">This code is old</h1>\
+    <p style="margin:0;color:rgba(255,255,255,.64)">On the Mac, open Perch Settings, then Carrier, and scan the code again.</p></body></html>
     """
 
     /// Deletes pieces of pictures that an earlier run left behind when it ended badly.
@@ -617,9 +624,11 @@ struct CarrierSettings: View {
                 Spacer(minLength: 12)
                 Text(carrier.folderName).settingsCaption()
                 Button("Change…", action: chooseFolder)
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
             }
             HStack(spacing: 8) {
                 Button("Play the Arrival") { CarrierOverlay.shared.play(file: nil, count: 1) }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
                 if let last = carrier.lastName { Text("Last received: " + last).settingsCaption() }
             }
         }
@@ -639,7 +648,6 @@ struct CarrierSettings: View {
                         .frame(width: 124, height: 124)
                         .padding(8)
                         .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Scan with the phone’s camera")
@@ -656,7 +664,9 @@ struct CarrierSettings: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(link, forType: .string)
                         }
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
                         Button("New Code") { carrier.newCode() }
+                            .buttonStyle(FilmButtonStyle(kind: .secondary))
                     }
                 }
             }

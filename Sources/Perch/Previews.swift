@@ -286,7 +286,8 @@ final class PreviewController: ObservableObject {
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
         p.backgroundColor = .clear
         p.isOpaque = false
-        p.hasShadow = true
+        // A square black pane with a hairline edge: no shadow, as everywhere in the film style.
+        p.hasShadow = false
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         let root = PreviewView()
@@ -327,7 +328,6 @@ struct PreviewView: View {
     @EnvironmentObject var controller: PreviewController
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 if let icon = controller.appIcon {
@@ -341,7 +341,7 @@ struct PreviewView: View {
                         ? "Turned Screen Recording on for Perch? Perch sees it after a restart."
                         : "Window previews need Screen Recording access.")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
                         if controller.askedForAccess {
@@ -351,7 +351,7 @@ struct PreviewView: View {
                             controller.requestScreenAccess()
                         }
                     }
-                    .controlSize(.small)
+                    .buttonStyle(FilmButtonStyle(height: 24))
                 }
                 .frame(width: 230, alignment: .leading)
             } else if controller.windows.isEmpty {
@@ -360,7 +360,7 @@ struct PreviewView: View {
                 } else {
                     Text("No open windows")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                         .frame(width: 200, alignment: .leading)
                 }
             } else {
@@ -370,8 +370,7 @@ struct PreviewView: View {
             }
         }
         .padding(12)
-        .background(VisualEffect(material: .hudWindow).clipShape(shape))
-        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .filmPane()
         .onHoverAlways { controller.panelHover($0) }
         .environment(\.colorScheme, .dark)
     }
@@ -385,39 +384,39 @@ struct ThumbView: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.28))
+                Rectangle().fill(hover ? Film.hover : Color.clear)
                 if let image = thumb.image {
                     Image(decorative: image, scale: 2)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .padding(5)
                 } else if thumb.failed {
-                    Image(systemName: "macwindow").font(.system(size: 30)).foregroundStyle(.secondary)
+                    Image(systemName: "macwindow").font(.system(size: 30)).foregroundStyle(Film.secondary)
                 } else {
                     ProgressView().controlSize(.small)
                 }
             }
             .frame(width: 200, height: 125)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(hover ? 1 : 0), lineWidth: 2)
-            )
+            .overlay(Rectangle().strokeBorder(hover ? Film.ink : Film.hairline, lineWidth: 1))
+            .animation(Film.ease, value: hover)
             .overlay(alignment: .topLeading) {
                 if hover && controller.canControlWindows {
                     Button { controller.closeWindow(thumb) } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 17))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, .black.opacity(0.6))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Film.ink)
+                            .frame(width: 20, height: 20)
+                            .filmPane(Color.black, edge: Film.strong)
                     }
                     .buttonStyle(.plain)
                     .padding(6)
                     .help("Close Window")
+                    .accessibilityLabel("Close Window")
                 }
             }
             Text(thumb.title.isEmpty ? "Untitled" : thumb.title)
                 .font(.system(size: 11))
+                .foregroundStyle(hover ? Film.ink : Film.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(width: 190)

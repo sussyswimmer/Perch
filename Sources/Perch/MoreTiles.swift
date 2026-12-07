@@ -53,7 +53,7 @@ struct PhotoTile: View {
             }
         }
         .overlay {
-            if targeted { RoundedRectangle(cornerRadius: t.radius, style: .continuous).strokeBorder(t.accent, lineWidth: 2) }
+            if targeted { Rectangle().strokeBorder(t.fg.opacity(0.6), lineWidth: 1) }
         }
         .task(id: spec.path) { await load() }
         .onTapGesture { if image == nil { choose() } }
@@ -134,7 +134,7 @@ struct QuoteTile: View {
         TileShell(spec.size) {
             VStack(spacing: 2 * t.u) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    DotDisplay(text: line, lit: t.look.mono ? t.accent : t.fg, unlit: .clear, glow: true, field: false)
+                    DotDisplay(text: line, lit: t.fg, unlit: .clear, glow: false, field: false)
                 }
             }
             .padding(.horizontal, 5 * t.u)

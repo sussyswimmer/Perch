@@ -54,7 +54,7 @@ struct NotchKeyRow: View {
         if hotkeys.blocked.contains(NotchKey.id) {
             Label("macOS uses this key for a shortcut of its own.", systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
-                .foregroundStyle(.orange)
+                .foregroundStyle(Film.ink)
         }
     }
 }

@@ -118,7 +118,7 @@ private struct MinuteRuler: View {
                     }
                 }
                 let x = CGFloat(minutes) * step
-                context.fill(Path(roundedRect: CGRect(x: x - 1.5, y: 12, width: 3, height: size.height - 12), cornerRadius: 1.5), with: .color(color))
+                context.fill(Path(CGRect(x: x - 1, y: 12, width: 2, height: size.height - 12)), with: .color(color))
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
@@ -140,7 +140,8 @@ struct TimerTab: View {
     @ObservedObject private var pomodoro = Pomodoro.shared
     @Environment(\.tile) private var t
 
-    private var orange: Color { t.look.mono ? t.accent : Color(hex: "#FF9F2E") }
+    /// The time and its ruler are white; a break is the quieter white.
+    private var ink: Color { Film.ink }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -150,17 +151,16 @@ struct TimerTab: View {
     }
 
     private var timer: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
-        return VStack(spacing: 6) {
-            MinuteRuler(minutes: $countdown.minutes, color: orange, ink: t.fg)
+        VStack(spacing: 6) {
+            MinuteRuler(minutes: $countdown.minutes, color: ink, ink: Film.ink)
                 .frame(height: 34)
                 .disabled(countdown.active)
                 .opacity(countdown.active ? 0.45 : 1)
             HStack(spacing: 8) {
                 Text(Fmt.clock(countdown.remaining.rounded(.up)))
-                    .font(.system(size: 44, weight: .bold))
+                    .filmHeading(44)
                     .monospacedDigit()
-                    .foregroundStyle(orange)
+                    .foregroundStyle(ink)
                     .fixedSize()
                 Spacer(minLength: 0)
                 if !countdown.active {
@@ -178,35 +178,24 @@ struct TimerTab: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(t.fill, in: shape)
+        .filmPane()
     }
 
+    /// The film's buttons: the white block for the one main action, hairline boxes for the rest.
     private func chip(_ title: String, filled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(filled ? (orange.luminance > 0.55 ? Color.black : Color.white) : t.fg)
-                .padding(.horizontal, 11)
-                .frame(height: 26)
-                .background(filled ? orange : t.faint, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(PressableStyle())
+        Button(title, action: action)
+            .buttonStyle(FilmButtonStyle(kind: filled ? .primary : .secondary, height: 26))
     }
 
     private var pomodoroCard: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
         let cycle = max(pomodoro.settings.cycle, 1)
-        let color = pomodoro.phase == .focus ? orange : (t.look.mono ? t.accent : Color(hex: "#7CF29A"))
+        let color = pomodoro.phase == .focus ? ink : Film.secondary
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text((pomodoro.isIdle && pomodoro.phase == .focus ? "Ready" : pomodoro.phase.title).uppercased())
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .tracking(1)
-                        .foregroundStyle(t.dim)
+                VStack(alignment: .leading, spacing: 2) {
+                    FilmLabel(pomodoro.isIdle && pomodoro.phase == .focus ? "Ready" : pomodoro.phase.title)
                     Text(Fmt.clock(pomodoro.remaining.rounded(.up)))
-                        .font(.system(size: 36, weight: .bold))
+                        .filmHeading(36)
                         .monospacedDigit()
                         .foregroundStyle(color)
                         .fixedSize()
@@ -214,17 +203,19 @@ struct TimerTab: View {
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 6) {
                     Button { DockUI.shared.toggle("notch.pomodoro") } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).frame(width: 26, height: 22).background(t.faint, in: Capsule())
+                        Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).frame(width: 26, height: 22)
+                            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityLabel("Pomodoro settings")
                     .tilePopover("notch.pomodoro") { PomodoroSettings() }
                     Text("Today " + String(pomodoro.today.sessions) + " · " + String(Int(pomodoro.today.focusSeconds / 60)) + " min")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(t.dim)
+                        .foregroundStyle(Film.secondary)
                     HStack(spacing: 5) {
                         ForEach(0..<cycle, id: \.self) { index in
-                            Circle().fill(index < pomodoro.done % cycle ? color : t.faint).frame(width: 6, height: 6)
+                            Rectangle().fill(index < pomodoro.done % cycle ? Film.ink : Film.strong).frame(width: 6, height: 6)
                         }
                     }
                 }
@@ -236,14 +227,16 @@ struct TimerTab: View {
                 chip("Reset", filled: false) { pomodoro.reset() }
             }
         }
-        .foregroundStyle(t.fg)
+        .foregroundStyle(Film.ink)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(t.fill, in: shape)
+        .filmPane()
         .overlay {
+            // The edge of the pane lights up in white as the session runs.
             if !pomodoro.isIdle {
-                shape.inset(by: 1).trim(from: 0, to: pomodoro.progress).stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                Rectangle().inset(by: 0.5).trim(from: 0, to: pomodoro.progress).stroke(color, style: StrokeStyle(lineWidth: 1))
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -385,14 +378,20 @@ struct ShelfTab: View {
     }
 
     private var files: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
-        return Group {
+        Group {
             if shelf.paths.isEmpty {
-                VStack(spacing: 4) {
-                    Image(systemName: "tray.and.arrow.down").font(.system(size: 20)).foregroundStyle(t.dim)
-                    Text("Drop files here").font(.system(size: 12, weight: .semibold))
+                // The empty shelf: the film's level lines, still, in a band of their own, and the
+                // words below them in clear black.
+                VStack(spacing: 8) {
+                    LineField(shape: .level, size: 0.6, y: 0.86, lines: 4, gap: 14, light: .still, rest: 0.18)
+                        .frame(height: 40)
+                    HStack(spacing: 6) {
+                        Image(systemName: "tray.and.arrow.down").font(.system(size: 13)).foregroundStyle(Film.secondary)
+                        Text("Drop files here").font(.system(size: 12, weight: .semibold))
+                    }
+                    Spacer(minLength: 0)
                 }
-                .foregroundStyle(t.fg)
+                .foregroundStyle(Film.ink)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -408,16 +407,16 @@ struct ShelfTab: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(t.fill, in: shape)
-        .overlay(shape.strokeBorder(t.accent.opacity(targeted ? 0.9 : 0), lineWidth: 2))
+        .filmPane(Film.ground, edge: targeted ? Film.ink : Film.hairline)
+        .animation(Film.ease, value: targeted)
         .overlay(alignment: .bottomTrailing) {
             if let message {
                 Text(message)
                     .font(.system(size: 11, weight: .semibold))
                     .padding(.horizontal, 9)
                     .frame(height: 22)
-                    .background(Color.black.opacity(0.7), in: Capsule())
-                    .foregroundStyle(.white)
+                    .filmPane(Film.ground, edge: Film.strong)
+                    .foregroundStyle(Film.ink)
                     .padding(8)
                     .transition(.opacity)
             }
@@ -506,25 +505,27 @@ private struct ShelfActionTile: View {
     let busy: Bool
     /// Called with the dropped files, or nil for a click.
     let run: ([URL]?) -> Void
-    @Environment(\.tile) private var t
     @State private var targeted = false
+    @State private var hovering = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: min(t.radius, 16), style: .continuous)
         Button { run(nil) } label: {
             VStack(spacing: 4) {
                 if busy {
                     ProgressView().controlSize(.small).frame(height: 20)
                 } else {
-                    Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(t.accent).frame(height: 20)
+                    Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(Film.ink).frame(height: 20)
                 }
                 Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1)
             }
-            .foregroundStyle(t.fg)
+            .foregroundStyle(Film.ink)
             .frame(width: side + 14, height: side)
-            .background(t.fill, in: shape)
-            .overlay(shape.strokeBorder(t.accent.opacity(targeted ? 0.9 : 0), lineWidth: 2))
-            .contentShape(shape)
+            .background(hovering ? Film.hover : Color.clear)
+            .filmPane(Film.ground, edge: targeted ? Film.ink : hovering ? Film.strong : Film.hairline)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .animation(Film.ease, value: hovering)
+            .animation(Film.ease, value: targeted)
         }
         .buttonStyle(PressableStyle())
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
@@ -573,14 +574,13 @@ private struct ShelfThumb: View {
     private var url: URL { URL(fileURLWithPath: path) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: path))
             .resizable()
             .aspectRatio(contentMode: thumbnail == nil ? .fit : .fill)
             .frame(width: 58, height: 58)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(selected ? t.accent : t.fg.opacity(hovering ? 0.3 : 0), lineWidth: selected ? 2 : 1))
-            .contentShape(shape)
+            .clipShape(Rectangle())
+            .overlay(Rectangle().strokeBorder(selected ? Film.ink : hovering ? Film.strong : Film.hairline, lineWidth: selected ? 2 : 1))
+            .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
             .onTapGesture(perform: toggle)
@@ -743,7 +743,6 @@ struct SearchResults: View {
     @Environment(\.tile) private var t
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
         VStack(alignment: .leading, spacing: 6) {
             if let answer = search.answer { AnswerRow(answer: answer) }
             HStack(alignment: .top, spacing: 10) {
@@ -751,17 +750,17 @@ struct SearchResults: View {
                 column("Files", search.files, empty: "No files found yet")
             }
         }
-        .foregroundStyle(t.fg)
+        .foregroundStyle(Film.ink)
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(t.fill, in: shape)
+        .filmPane()
     }
 
     private func column(_ title: String, _ hits: [NotchSearch.Hit], empty: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
+            FilmLabel(title)
             if hits.isEmpty {
-                Text(empty).font(.system(size: 12)).foregroundStyle(t.dim)
+                Text(empty).font(.system(size: 12)).foregroundStyle(Film.secondary)
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], alignment: .leading, spacing: 3) {
                     ForEach(hits.prefix(6)) { hit in
@@ -787,12 +786,13 @@ private struct SearchRow: View {
                 Text(hit.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
                 if top {
-                    Text("↩ Open").font(.system(size: 10, weight: .semibold)).foregroundStyle(t.dim).fixedSize()
+                    Text("↩ Open").font(.system(size: 10, weight: .semibold)).foregroundStyle(Film.secondary).fixedSize()
                 }
             }
             .padding(.horizontal, 7)
             .frame(height: 30)
-            .background(t.fg.opacity(hovering || top ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(top ? Film.selected : hovering ? Film.hover : Color.clear)
+            .animation(Film.ease, value: hovering)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

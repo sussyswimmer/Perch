@@ -571,17 +571,16 @@ struct HoldHUDView: View {
                 .lineLimit(1)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.16))
-                    Capsule().fill(Color.white).frame(width: filled ? geometry.size.width : 0)
+                    Rectangle().fill(Film.hairline)
+                    Rectangle().fill(Color.white).frame(width: filled ? geometry.size.width : 0)
                 }
             }
-            .frame(height: 4)
+            .frame(height: 2)
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 13)
+        .padding(.vertical, 14)
         .frame(width: 360)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.86)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .filmPane()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: hud.run) { _, _ in restart() }
         .onAppear(perform: restart)

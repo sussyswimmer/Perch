@@ -43,7 +43,7 @@ private struct PageAction: View {
             .frame(maxWidth: .infinity)
             .frame(height: 34)
         }
-        .buttonStyle(PanelButtonStyle(selected: true))
+        .buttonStyle(FilmButtonStyle(kind: .primary, height: 34))
     }
 }
 
@@ -61,7 +61,7 @@ private struct PageField: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 32)
-        .background(RoundedRectangle(cornerRadius: PanelStyle.inner + 1, style: .continuous).fill(PanelStyle.card))
+        .filmPane(PanelStyle.card, edge: PanelStyle.edge)
     }
 }
 
@@ -510,9 +510,9 @@ struct ColorsPage: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
                         ForEach(colors.recent, id: \.self) { hex in
                             Button { colors.copy(hex) } label: {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                Rectangle()
                                     .fill(Color(hex: hex))
-                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                                    .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
                                     .frame(height: 34)
                             }
                             .buttonStyle(.plain)

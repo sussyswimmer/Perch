@@ -199,15 +199,14 @@ struct DrawerButton: View {
     @Environment(\.tile) private var t
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
         Button { drawer.toggle() } label: {
             Image(systemName: "chevron.up")
                 .font(.system(size: max(11, size * 0.24), weight: .semibold))
                 .rotationEffect(.degrees(drawer.open ? 180 : 0))
                 .foregroundStyle(t.fg.opacity(0.8))
                 .frame(width: (size * 0.52).rounded(), height: size)
-                .background(t.fill, in: shape)
-                .contentShape(shape)
+                .filmPane(t.fill, edge: t.edge)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .help(drawer.open ? "Close the drawer" : "Open the drawer")
@@ -226,7 +225,8 @@ struct DockDrawer: View {
     @State private var targeted = false
 
     private var row: CGFloat { max(30, (h * 0.62).rounded()) }
-    private var key: RoundedRectangle { RoundedRectangle(cornerRadius: max(7, t.radius * 0.7), style: .continuous) }
+    /// The square of a key.
+    private var key: Rectangle { Rectangle() }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -247,7 +247,7 @@ struct DockDrawer: View {
         .background(BarSurface(look: LayoutStore.shared.look))
         .overlay {
             if targeted {
-                RoundedRectangle(cornerRadius: CGFloat(LayoutStore.shared.look.radius), style: .continuous).strokeBorder(t.accent, lineWidth: 2)
+                Rectangle().strokeBorder(t.fg.opacity(0.6), lineWidth: 1)
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
@@ -268,7 +268,7 @@ struct DockDrawer: View {
                 .font(.system(size: row * 0.36, weight: .semibold))
                 .foregroundStyle(active ? (t.isLight ? Color.white : Color.black) : t.fg.opacity(0.75))
                 .frame(width: (row * 1.35).rounded(), height: row)
-                .background(active ? t.fg : t.fill, in: key)
+                .filmPane(active ? t.fg : t.fill, edge: active ? t.fg : t.edge)
                 .contentShape(key)
         }
         .buttonStyle(PressableStyle())
@@ -319,7 +319,7 @@ struct DockDrawer: View {
                     .font(.system(size: row * 0.38, weight: .semibold))
                     .foregroundStyle(t.fg.opacity(0.9))
                     .frame(width: (row * 1.35).rounded(), height: row)
-                    .background(t.fill, in: key)
+                    .filmPane(t.fill, edge: t.edge)
                     .contentShape(key)
             }
             .buttonStyle(PressableStyle())
@@ -367,18 +367,18 @@ struct DockDrawer: View {
                 .foregroundStyle(t.fg.opacity(0.7))
                 .padding(.horizontal, 12)
                 .frame(height: row)
-                .background(t.fill, in: key)
+                .filmPane(t.fill, edge: t.edge)
         }
         ForEach(prefs.shortcutNames, id: \.self) { name in
             Button { ShortcutsRunner.run(name) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "bolt.fill").font(.system(size: row * 0.3, weight: .semibold)).foregroundStyle(t.accent)
+                    Image(systemName: "bolt.fill").font(.system(size: row * 0.3, weight: .semibold)).foregroundStyle(t.dim)
                     Text(name).font(.system(size: max(11, row * 0.32), weight: .semibold)).lineLimit(1)
                 }
                 .foregroundStyle(t.fg)
                 .padding(.horizontal, 12)
                 .frame(height: row)
-                .background(t.fill, in: key)
+                .filmPane(t.fill, edge: t.edge)
                 .contentShape(key)
             }
             .buttonStyle(PressableStyle())
@@ -396,27 +396,27 @@ struct DockDrawer: View {
     }
 }
 
-/// A key with no box until the pointer is over it.
+/// A key with no box until the pointer is over it: then a square fill, nothing grows.
 struct HoverKeyStyle: ButtonStyle {
-    let shape: RoundedRectangle
+    let shape: Rectangle
     @Environment(\.tile) private var t
 
     func makeBody(configuration: Configuration) -> some View {
-        HoverKey(configuration: configuration, shape: shape, fill: t.faint)
+        HoverKey(configuration: configuration, shape: shape, fill: t.fg.opacity(0.08), pressed: t.fg.opacity(0.14))
     }
 
     private struct HoverKey: View {
         let configuration: ButtonStyleConfiguration
-        let shape: RoundedRectangle
+        let shape: Rectangle
         let fill: Color
+        let pressed: Color
         @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .background(hovering || configuration.isPressed ? fill : Color.clear, in: shape)
-                .scaleEffect(configuration.isPressed ? 0.94 : hovering ? 1.08 : 1)
-                .animation(Motion.release, value: hovering)
-                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+                .background(configuration.isPressed ? pressed : hovering ? fill : Color.clear, in: shape)
+                .animation(Film.ease, value: hovering)
+                .animation(Film.ease, value: configuration.isPressed)
                 .onHover { hovering = $0 }
         }
     }
@@ -435,9 +435,12 @@ struct DrawerSettings: View {
             }
             SettingsRow("Emoji") {
                 TextField("", text: $drawer.emoji)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 240)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 8)
+                    .frame(width: 240, height: 28)
+                    .filmPane()
                 Button("Reset") { drawer.emoji = DrawerStore.standardEmoji }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
             }
             .disabled(!drawer.enabled || !drawer.shows(.emoji))
             SettingsRow("Controls") {
@@ -452,7 +455,9 @@ struct DrawerSettings: View {
             SettingsRow("Apps") {
                 Text(String(drawer.apps.count)).foregroundStyle(.secondary)
                 Button("Add…") { drawer.addApps(TilePrompt.details(for: .app).compactMap(\.path)) }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
                 Button("Reset") { drawer.resetApps() }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
             }
             .disabled(!drawer.enabled || !drawer.shows(.apps))
         }

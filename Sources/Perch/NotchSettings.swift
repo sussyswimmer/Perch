@@ -25,23 +25,22 @@ struct AppListRow: View {
                 if let url {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
                 } else {
-                    Image(systemName: "app.dashed").foregroundStyle(.secondary)
+                    Image(systemName: "app.dashed").foregroundStyle(Film.secondary)
                 }
             }
             .frame(width: 20, height: 20)
             .accessibilityHidden(true)
             Text(name)
-                .foregroundStyle(url == nil ? Color.secondary : Color.primary)
+                .foregroundStyle(url == nil ? Film.secondary : Film.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
             Button(action: onRemove) {
-                Image(systemName: "minus.circle")
+                Image(systemName: "minus")
+                    .font(.system(size: 12, weight: .medium))
                     .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PaneIconStyle())
             .help("Remove " + name + " from the list")
             .accessibilityLabel("Remove " + name + " from the list")
         }
@@ -52,8 +51,6 @@ struct AppListRow: View {
 
 struct NotchPane: View {
     @ObservedObject private var prefs = NotchPrefs.shared
-
-    private static let materials = ["black", "glass", "tinted", "clear", "image"]
 
     var body: some View {
         SettingsForm {
@@ -73,13 +70,9 @@ struct NotchPane: View {
                 SliderRow(title: "Width", value: $prefs.islandWidth, range: 120...320, display: points)
                 SliderRow(title: "Height", value: $prefs.islandHeight, range: 20...38, display: points)
             }
+            // The open panel is the film's black now, so the choice of glass or a picture behind it
+            // is not shown. The saved choice and picture stay.
             SettingsSection("Look") {
-                ChoiceRow(title: "Open panel", selection: $prefs.material, options: Self.materials, label: materialName)
-                if prefs.material == "image" {
-                    SettingsRow("Picture", caption: prefs.imagePath.isEmpty ? "No picture chosen" : (prefs.imagePath as NSString).lastPathComponent) {
-                        Button("Choose Picture…", action: choosePicture)
-                    }
-                }
                 ToggleRow(title: "Dim the screen behind the open panel", isOn: $prefs.dim)
             }
             SettingsSection("Tabs") {
@@ -103,23 +96,6 @@ struct NotchPane: View {
     }
 
     private func points(_ value: Double) -> String { String(Int(value.rounded())) + " pt" }
-
-    private func materialName(_ key: String) -> String {
-        switch key {
-        case "glass": return "Dark glass"
-        case "tinted": return "Tinted glass"
-        case "clear": return "Clear glass"
-        case "image": return "Picture"
-        default: return "Black"
-        }
-    }
-
-    private func choosePicture() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.prompt = "Use Picture"
-        if panel.runModal() == .OK, let url = panel.url { prefs.imagePath = url.path }
-    }
 }
 
 // MARK: Notices

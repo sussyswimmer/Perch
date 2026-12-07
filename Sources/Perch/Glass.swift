@@ -1,60 +1,63 @@
 import AppKit
 import SwiftUI
 
-// Liquid Glass, the material of macOS 26 and later. Perch is built with an older kit that does
-// not describe it, so the system's own glass view is looked up by name while the app runs. On an
-// older macOS, or with the setting off, the plain blur stands in.
+// What used to be Liquid Glass. The Perch film has no glass, no blur and no tint: every surface
+// that asked for glass now gets the film's solid black ground, whatever the old setting says. The
+// type keeps its name and its parameters so the views that use it do not change.
 
 struct Glass: NSViewRepresentable {
+    /// Kept for callers; the ground is square.
     var radius: CGFloat = 0
-    /// A color the glass takes on. Nil leaves it clear.
+    /// Kept for callers; the ground takes no tint.
     var tint: Color?
 
     private static let glassClass: NSView.Type? = NSClassFromString("NSGlassEffectView") as? NSView.Type
 
-    /// True when this Mac has the glass view at all.
+    /// True when this Mac has the system's glass view. Perch no longer draws it.
     static var exists: Bool { glassClass != nil }
 
-    /// True when backgrounds should be drawn as glass.
+    /// Always true: a view that draws its background through Glass gets the solid ground, never
+    /// the blur that stood in for glass before.
     @MainActor
-    static var usable: Bool { exists && Prefs.shared.liquidGlass }
+    static var usable: Bool { true }
 
     func makeNSView(context: Context) -> NSView {
-        guard let glass = Self.glassClass else {
-            let blur = NSVisualEffectView()
-            blur.material = .hudWindow
-            blur.blendingMode = .behindWindow
-            blur.state = .active
-            return blur
-        }
-        return glass.init(frame: .zero)
+        GroundView(frame: .zero)
     }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        if view is NSVisualEffectView {
-            view.wantsLayer = true
-            view.layer?.cornerRadius = radius
-            view.layer?.masksToBounds = true
-            return
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    /// A plain layer of the film's black.
+    private final class GroundView: NSView {
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.backgroundColor = Film.groundNS.cgColor
         }
-        // The properties exist on the system's view; each is checked before it is set, so a
-        // change in a later macOS cannot stop the app.
-        if view.responds(to: NSSelectorFromString("setCornerRadius:")) {
-            view.setValue(radius, forKey: "cornerRadius")
-        }
-        if view.responds(to: NSSelectorFromString("setTintColor:")) {
-            view.setValue(tint.map { NSColor($0) }, forKey: "tintColor")
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override var isOpaque: Bool { true }
+
+        override func updateLayer() {
+            layer?.backgroundColor = Film.groundNS.cgColor
         }
     }
 }
 
-/// A picture for the glass check: stripes and words with a pane of glass over them.
+/// A picture for the glass check: grey stripes and words with the ground over them. In the film
+/// the pane is solid, so the words under it must not show.
 struct GlassTestView: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [.orange, .pink, .blue, .green], startPoint: .leading, endPoint: .trailing)
+            HStack(spacing: 0) {
+                ForEach(0..<8, id: \.self) { index in
+                    Rectangle().fill(Color(white: index.isMultiple(of: 2) ? 0.85 : 0.35))
+                }
+            }
             Text("PERCH PERCH PERCH PERCH").font(.system(size: 44, weight: .black)).foregroundStyle(.black).fixedSize()
-            Glass(radius: 30).frame(width: 300, height: 120)
+            Glass().frame(width: 300, height: 120)
             Text("Glass").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
         }
     }

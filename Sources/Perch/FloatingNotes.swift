@@ -184,7 +184,7 @@ final class FloatingNotes: ObservableObject {
         made.hidesOnDeactivate = false
         made.isMovableByWindowBackground = true
         made.isReleasedWhenClosed = false
-        made.backgroundColor = .clear
+        made.backgroundColor = Film.groundNS
         made.isOpaque = false
         made.minSize = NSSize(width: 260, height: 200)
         made.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -225,24 +225,21 @@ struct FloatingNotesView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            FilmRule()
             TextEditor(text: $draft)
                 .font(.system(size: 14))
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
-                .foregroundStyle(Color.white.opacity(0.94))
+                .foregroundStyle(Film.ink)
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
                 .focused($typing)
                 .accessibilityLabel("Note")
             footer
         }
+        // Solid black, never glass.
         .background {
-            ZStack {
-                VisualEffect(material: .hudWindow)
-                Color.black.opacity(0.45)
-            }
-            .ignoresSafeArea()
+            Film.ground.ignoresSafeArea()
         }
         .environment(\.colorScheme, .dark)
         .onAppear {
@@ -273,7 +270,7 @@ struct FloatingNotesView: View {
                     Text(store.shownNote?.title ?? "Notes").font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
                 }
-                .foregroundStyle(Color.white.opacity(0.8))
+                .foregroundStyle(Film.ink)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -295,7 +292,7 @@ struct FloatingNotesView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.7))
+                .foregroundStyle(Film.secondary)
                 .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
@@ -311,8 +308,8 @@ struct FloatingNotesView: View {
             Spacer()
             if let note = store.shownNote { Text(note.date.formatted(date: .abbreviated, time: .shortened)) }
         }
-        .font(.system(size: 10.5))
-        .foregroundStyle(Color.white.opacity(0.4))
+        .font(.system(size: 10.5).monospacedDigit())
+        .foregroundStyle(Film.label)
         .padding(.horizontal, 14)
         .frame(height: 24)
     }

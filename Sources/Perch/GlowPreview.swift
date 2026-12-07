@@ -35,7 +35,7 @@ final class GlowPreviewNSView: NSView {
         super.init(frame: .zero)
         metal?.configure(metalLayer)
         metalLayer.backgroundColor = CGColor(gray: 0.07, alpha: 1) // the "screen" behind the glow
-        metalLayer.cornerRadius = 10
+        metalLayer.cornerRadius = 0 // a square frame, as everywhere in the film style
         metalLayer.masksToBounds = true
         layer = metalLayer
         wantsLayer = true

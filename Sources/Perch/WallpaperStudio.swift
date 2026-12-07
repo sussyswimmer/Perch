@@ -352,18 +352,11 @@ final class WallpaperStudio: ObservableObject {
 
 struct WallpaperPane: View {
     @ObservedObject private var studio = WallpaperStudio.shared
-    @ObservedObject private var prefs = Prefs.shared
     @State private var targeted = false
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Kind", selection: $studio.mode) {
-                ForEach(WallpaperMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            FilmSegments("Kind", selection: $studio.mode, options: Array(WallpaperMode.allCases)) { $0.title }
             .frame(width: SettingsMetrics.content)
             .padding(.bottom, 12)
 
@@ -394,6 +387,7 @@ struct WallpaperPane: View {
                     }
                     HStack(spacing: 8) {
                         Button(studio.working ? "Drawing…" : "Set as Wallpaper") { studio.apply() }
+                            .buttonStyle(FilmButtonStyle(kind: .primary))
                             .keyboardShortcut(.defaultAction)
                             .disabled(!studio.canApply)
                         if studio.hasOriginal {
@@ -402,34 +396,34 @@ struct WallpaperPane: View {
                         Spacer(minLength: 0)
                     }
                 }
-                SettingsSection("This window") {
-                    ToggleRow(
-                        title: "Show the wallpaper behind Settings",
-                        isOn: $prefs.wallpaperBackdrop
-                    )
-                }
+                // Settings stands on the film's black now, so "Show the wallpaper behind Settings"
+                // is not shown. The saved choice stays.
             }
         }
     }
 
     private var stage: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return ZStack {
+        ZStack {
             Color.black
             if let preview = studio.preview {
                 Image(nsImage: preview).resizable().aspectRatio(contentMode: .fill)
             } else {
+                // The empty stage: the film's lines, still, with the words below them in clear black.
+                LineField(shape: .level, size: 0.36, y: 0.36, lines: 4, gap: 14, light: .still, rest: 0.14)
                 VStack(spacing: 8) {
-                    Image(systemName: "photo.badge.plus").font(.system(size: 26))
+                    Spacer(minLength: 0)
+                    Image(systemName: "photo.badge.plus").font(.system(size: 20))
                     Text("Drop a picture here, or click to choose one").font(.system(size: 13, weight: .medium))
                 }
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(Film.secondary)
+                .padding(.bottom, 22)
             }
         }
         .frame(width: SettingsMetrics.content, height: 190)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(targeted ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: targeted ? 2 : 1))
-        .contentShape(shape)
+        .clipped()
+        .overlay(Rectangle().strokeBorder(targeted ? Film.ink : Film.hairline, lineWidth: 1))
+        .animation(Film.ease, value: targeted)
+        .contentShape(Rectangle())
         .onTapGesture { if studio.mode == .rings { studio.chooseImage() } }
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             loadURLs(providers) { studio.load($0) }
@@ -448,7 +442,6 @@ private struct RecipeSwatch: View {
     @State private var image: NSImage?
 
     var body: some View {
-        let frame = RoundedRectangle(cornerRadius: 7, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
@@ -456,9 +449,11 @@ private struct RecipeSwatch: View {
                     if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
                 }
                 .frame(height: 52)
-                .clipShape(frame)
-                .overlay(frame.strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: selected ? 2 : 1))
-                Text(recipe.name).font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .clipped()
+                .overlay(Rectangle().strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: 1))
+                Text(recipe.name)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Film.ink : Film.secondary)
             }
             .contentShape(Rectangle())
         }
@@ -491,7 +486,7 @@ struct WallpaperTile: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: t.h - 12 * t.u)
-                .clipShape(RoundedRectangle(cornerRadius: max(4, t.radius - 6 * t.u), style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: max(0, t.radius - 6 * t.u), style: .continuous))
                 .accessibilityLabel("Wallpaper: " + studio.title)
                 VStack(spacing: 3 * t.u) {
                     HStack(spacing: 3 * t.u) {
@@ -514,7 +509,7 @@ struct WallpaperTile: View {
             Image(systemName: symbol)
                 .font(.system(size: 8.5 * t.u, weight: .bold))
                 .frame(width: 20 * t.u, height: 19 * t.u)
-                .background(t.faint, in: Capsule())
+                .background(t.faint, in: Rectangle())
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())

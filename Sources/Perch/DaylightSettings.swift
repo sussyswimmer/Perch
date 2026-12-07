@@ -57,7 +57,7 @@ struct DaylightPane: View {
                     Text("Minutes").tag(DaylightText.minutes)
                 }
                 .help("The words beside the drawing")
-                ToggleRow(title: "Show while idle", caption: "When off, the item hides until the next range starts.", isOn: $daylight.settings.showWhileIdle)
+                ToggleRow(title: "Show while idle", isOn: $daylight.settings.showWhileIdle)
                     .help("Keep the item in the menu bar between ranges")
             }
             SettingsSection("When a range ends") {
@@ -96,11 +96,11 @@ struct DaylightPane: View {
                     Text(look.text).font(.system(size: 11, weight: .medium)).monospacedDigit()
                 }
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(Film.ink)
             .opacity(daylight.now == nil ? 0.45 : 1)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .filmPane(Color.black)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Menu bar readout: " + DaylightBar.summary(daylight))
             .help(DaylightBar.summary(daylight))
@@ -133,12 +133,12 @@ struct DaylightPane: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name)
-                        Text(summary(range)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(summary(range)).font(.system(size: 11.5)).foregroundStyle(Film.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     Image(systemName: selected == range.id ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                 }
                 .contentShape(Rectangle())
             }
@@ -157,9 +157,8 @@ struct DaylightPane: View {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(PaneIconStyle())
         .accessibilityLabel(label)
         .help(label)
     }
@@ -202,6 +201,7 @@ struct DaylightPane: View {
         let value = range.wrappedValue
         SettingsSection(value.name.isEmpty ? "Untitled" : value.name, note: overlaps(id)) {
             TextField("Name", text: range.name, prompt: Text("Workday"))
+                .textFieldStyle(PaneFieldStyle())
                 .accessibilityLabel("Name of the range")
                 .help("Name of the range")
             ToggleRow(title: "Same time every day", isOn: Binding(
@@ -256,7 +256,7 @@ struct DaylightPane: View {
         return LabeledContent {
             HStack(spacing: 8) {
                 timePicker(span.start, label: title + ", start")
-                Text("to").foregroundStyle(.secondary)
+                Text("to").foregroundStyle(Film.secondary)
                 timePicker(span.end, label: title + ", end")
             }
             .disabled(!value.on)
@@ -264,7 +264,7 @@ struct DaylightPane: View {
             VStack(alignment: .leading, spacing: 2) {
                 if checkbox {
                     Toggle(title, isOn: span.on)
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(PaneCheckStyle())
                         .help(value.on ? "Turn " + title + " off" : "Turn " + title + " on")
                 } else {
                     Text(title)
@@ -348,10 +348,12 @@ struct DaylightPane: View {
                 } label: {
                     Image(nsImage: DaylightGlyph.image(style, fill: 0.63, segments: 8))
                         .renderingMode(.template)
-                        .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                        .foregroundStyle(chosen ? Film.ink : Film.secondary)
                         .frame(width: 44, height: 26)
-                        .background(chosen ? Color.white.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(chosen ? Film.selected : Color.clear)
+                        .overlay(Rectangle().strokeBorder(chosen ? Film.strong : Color.clear, lineWidth: 1))
                         .contentShape(Rectangle())
+                        .animation(Film.ease, value: chosen)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(DaylightGlyph.title(style))
@@ -389,9 +391,9 @@ struct DaylightPane: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(row.0, forType: .string)
                 } label: {
-                    Image(systemName: "doc.on.doc").frame(width: 22, height: 22).contentShape(Rectangle())
+                    Image(systemName: "doc.on.doc").frame(width: 22, height: 22)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(PaneIconStyle())
                 .accessibilityLabel("Copy " + row.1.lowercased())
                 .help("Copy")
             }

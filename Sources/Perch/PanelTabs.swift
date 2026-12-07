@@ -352,7 +352,7 @@ struct NetworkTab: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: PanelStyle.radius, style: .continuous).fill(PanelStyle.card))
+        .filmPane(PanelStyle.card, edge: PanelStyle.edge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(Fmt.rate(value))
@@ -525,7 +525,7 @@ private struct ControlGroup: View {
                         .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(shut ? 0 : 90))
                         .accessibilityHidden(true)
-                    Text(group.title).font(PanelStyle.label)
+                    FilmLabel(group.title)
                     Spacer()
                     Text(count)
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
