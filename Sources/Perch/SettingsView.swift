@@ -19,12 +19,13 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal, wallpaper
     case panel, tools, input, sound, appsSystem
     case permissions
+    case cleaner
 
     var id: String { rawValue }
 
     /// The sidebar, top to bottom: groups of panes, each under its name.
     static let sections: [SidebarSection] = [
-        SidebarSection(title: nil, panes: [.general, .features]),
+        SidebarSection(title: nil, panes: [.general, .features, .cleaner]),
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus, .daylight]),
         SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
@@ -40,6 +41,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "General"
         case .features: return "Features"
+        case .cleaner: return "Cleaner"
         case .dock: return "Behavior"
         case .appearance: return "Appearance"
         case .layout: return "Apps"
@@ -76,6 +78,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape.fill"
         case .features: return "switch.2"
+        case .cleaner: return "internaldrive.fill"
         case .dock: return "dock.rectangle"
         case .appearance: return "paintbrush.fill"
         case .layout: return "square.grid.3x3.fill"
@@ -117,6 +120,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "Whether Perch is the dock, and what happens to the system Dock."
         case .features: return "One switch for every part of Perch. Turn off what you do not use."
+        case .cleaner: return "Perch Cleaner: caches, logs, leftovers of deleted apps and the Trash, in a window of its own."
         case .dock: return "The size of the dock, when it hides, and what it shows for open apps."
         case .appearance: return "The colors of the bar and its tiles."
         case .layout: return "The apps in the dock, their order, and the gaps between them."
@@ -154,6 +158,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Opening animation", "Icon in the menu bar", "Screen time count"]
         case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Opening animation", "Tabs of the panel", "Search field in the panel", "Camera and microphone dots", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
+        case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Full Disk Access", "Places Perch Cleaner skips"]
         case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
         case .appearance: return ["Palette", "Match the wallpaper", "Tint", "Tint strength", "Picture in the bar", "Blur", "Liquid Glass", "Corner radius", "Border", "Shadow", "Tile color", "Tile strength", "Accent", "Gauge colors", "Tint app icons"]
         case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Fur", "Clay", "Packs", "macOSicons.com", "Change icons in Finder too", "Folder color", "Reset icon"]
@@ -411,6 +416,7 @@ struct SettingsView: View {
         switch router.pane {
         case .general: GeneralPane()
         case .features: FeaturesPane()
+        case .cleaner: CleanerPane()
         case .dock: DockPane()
         case .appearance: AppearancePane()
         case .layout: LayoutPane()

@@ -56,6 +56,10 @@ fi
 if [ -d Resources/Intro ]; then
   cp -R Resources/Intro "$APP/Contents/Resources/Intro"
 fi
+# The film's lines over the mark, for Perch Cleaner's window and its plate in Settings.
+if [ -d Resources/Cleaner ]; then
+  cp -R Resources/Cleaner "$APP/Contents/Resources/Cleaner"
+fi
 # The engine of the screen glow, and its shader. Metal compiles the shader when the glow first
 # starts and cannot follow an #include, so the header goes into the file here.
 mkdir -p "$APP/Contents/Frameworks"

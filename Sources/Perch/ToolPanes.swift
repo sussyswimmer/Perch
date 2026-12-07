@@ -216,7 +216,6 @@ struct SoundPane: View {
 
 struct ToolsPane: View {
     @ObservedObject private var prefs = ToolPrefs.shared
-    @ObservedObject private var main = Prefs.shared
 
     var body: some View {
         SettingsForm {
@@ -240,15 +239,6 @@ struct ToolsPane: View {
                     .frame(height: 70)
                     .onChange(of: prefs.leaveAlone) { _, _ in Tools.applyAll() }
                     .accessibilityLabel("Apps to leave alone")
-            }
-            SettingsSection("Places Clean Up Skips", note: "One folder per line") {
-                TextEditor(text: $main.cleanupIgnore)
-                    .font(.system(size: 12, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .background(SettingsTheme.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .frame(height: 70)
-                    .accessibilityLabel("Places Clean Up skips")
             }
             SettingsSection("Clipboard and Files") {
                 FeatureToggle("tool.pastePlain")

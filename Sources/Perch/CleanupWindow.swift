@@ -1,10 +1,214 @@
 import AppKit
+import CoreImage
 import SwiftUI
 
-// The Clean Up window. Dark glass like Settings, one list of what can go grouped by kind, and a
-// bar at the bottom with what is ticked and the button that shows every path before anything
-// moves. Space Lens and the app tools join the sidebar as they are built; until there is more
-// than one section the window shows the cleanup alone, without a sidebar.
+// Perch Cleaner: a window of its own, opened from Settings > Cleaner and from the panel. It is
+// drawn in the line style of the Perch film: a black ground, white type, white hairlines, square
+// edges, and the film's lines over Perch's mark at the top. Space Lens and the app tools join the
+// sidebar as they are built; until there is more than one section the window shows the cleanup
+// alone, without a sidebar.
+
+// MARK: Style
+
+/// The tokens of the Perch line style: black, white, and white dimmed. No colour.
+enum CleanerStyle {
+    static let ink = Color.white
+    /// Secondary text.
+    static let ink2 = Color.white.opacity(0.64)
+    /// Labels and quiet text.
+    static let ink3 = Color.white.opacity(0.5)
+    static let hair = Color.white.opacity(0.14)
+    static let hair2 = Color.white.opacity(0.3)
+    static let hover = Color.white.opacity(0.04)
+    static let fade = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.16)
+    static let sweep = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.7)
+    static let mono = Font.system(size: 11, weight: .regular, design: .monospaced)
+    static let number = Font.system(size: 12, weight: .regular, design: .monospaced)
+
+    /// The film's lines over Perch's mark, drawn once with line-field.js into Resources/Cleaner.
+    static let header = art("header")
+    static let plate = art("plate")
+
+    private static func art(_ name: String) -> NSImage? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Cleaner") else { return nil }
+        return NSImage(contentsOf: url)
+    }
+}
+
+/// A small label: monospaced, upper case, spaced out.
+struct CleanerLabel: View {
+    let text: String
+    var color: Color = CleanerStyle.ink3
+
+    init(_ text: String, color: Color = CleanerStyle.ink3) {
+        self.text = text
+        self.color = color
+    }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(CleanerStyle.mono)
+            .tracking(0.9)
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+}
+
+/// The film's lines, cut to the space they are given. Lines run off both edges, so any crop of
+/// the middle reads the same.
+struct CleanerArt: View {
+    let image: NSImage?
+    let height: CGFloat
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+            } else {
+                Color.black
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+/// The white block: the button that acts.
+struct CleanerSolidButton: ButtonStyle {
+    var height: CGFloat = 40
+
+    func makeBody(configuration: Configuration) -> some View {
+        SolidButtonBody(configuration: configuration, height: height)
+    }
+}
+
+private struct SolidButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let height: CGFloat
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Color.black)
+            .padding(.horizontal, 18)
+            .frame(minHeight: height)
+            .background(configuration.isPressed ? Color(white: 0.74) : hovering ? Color(white: 0.86) : Color.white)
+            .opacity(enabled ? 1 : 0.3)
+            .contentShape(Rectangle())
+            .onHover { inside in withAnimation(CleanerStyle.fade) { hovering = inside } }
+    }
+}
+
+/// A hairline box. On hover a line of light slides once along its top edge.
+struct CleanerLineButton: ButtonStyle {
+    var height: CGFloat = 36
+
+    func makeBody(configuration: Configuration) -> some View {
+        LineButtonBody(configuration: configuration, height: height)
+    }
+}
+
+private struct LineButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let height: CGFloat
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var hovering = false
+    @State private var swept = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(CleanerStyle.ink)
+            .padding(.horizontal, 14)
+            .frame(minHeight: height)
+            .background(configuration.isPressed ? Color.white.opacity(0.06) : Color.clear)
+            .overlay(Rectangle().strokeBorder(hovering ? Color.white.opacity(0.5) : CleanerStyle.hair2, lineWidth: 1))
+            .overlay(alignment: .top) { light }
+            .clipped()
+            .opacity(enabled ? 1 : 0.3)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                withAnimation(CleanerStyle.fade) { hovering = inside }
+                if inside, enabled, !still {
+                    withAnimation(CleanerStyle.sweep) { swept = true }
+                } else {
+                    var reset = Transaction()
+                    reset.disablesAnimations = true
+                    withTransaction(reset) { swept = false }
+                }
+            }
+    }
+
+    private var light: some View {
+        GeometryReader { box in
+            CleanerSweep()
+                .frame(width: box.size.width, height: 1)
+                .offset(x: swept ? box.size.width : -box.size.width)
+        }
+        .frame(height: 1)
+        .allowsHitTesting(false)
+    }
+}
+
+/// A short line of light: hard in the middle, gone at both ends.
+private struct CleanerSweep: View {
+    var body: some View {
+        LinearGradient(stops: [
+            .init(color: .white.opacity(0), location: 0),
+            .init(color: .white, location: 0.45),
+            .init(color: .white, location: 0.55),
+            .init(color: .white.opacity(0), location: 1),
+        ], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// A square box: a hairline when empty, white with a black tick when on, a black bar when some
+/// of what it stands for is on.
+struct CleanerCheckbox: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        CheckboxBody(configuration: configuration)
+    }
+}
+
+private struct CheckboxBody: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let filled = configuration.isOn || configuration.isMixed
+        Button {
+            configuration.isOn = configuration.isMixed ? true : !configuration.isOn
+        } label: {
+            ZStack {
+                Rectangle().fill(filled ? Color.white : Color.clear)
+                Rectangle().strokeBorder(filled ? Color.white : CleanerStyle.hair2, lineWidth: 1)
+                if configuration.isMixed {
+                    Rectangle().fill(Color.black).frame(width: 7, height: 1.5)
+                } else if configuration.isOn {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color.black)
+                }
+            }
+            .frame(width: 15, height: 15)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
+    }
+}
+
+// MARK: Window
 
 enum CleanupSection: String, CaseIterable, Identifiable {
     case everything, cleanup, lens, applications, startup
@@ -58,6 +262,7 @@ final class CleanupRouter: ObservableObject {
 @MainActor
 final class CleanupWindow {
     static let shared = CleanupWindow()
+    static let title = "Perch Cleaner"
     private var window: NSWindow?
 
     private init() {}
@@ -76,20 +281,16 @@ final class CleanupWindow {
         hosting.sizingOptions = []
         hosting.sceneBridgingOptions = []
         let window = NSWindow(contentViewController: hosting)
-        window.title = "Clean Up"
+        window.title = Self.title
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        let toolbar = NSToolbar(identifier: "PerchCleanUp")
-        toolbar.showsBaselineSeparator = false
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
+        window.isOpaque = true
+        window.backgroundColor = .black
         window.isReleasedWhenClosed = false
-        window.setContentSize(CGSize(width: 880, height: 660))
-        window.contentMinSize = CGSize(width: 720, height: 460)
+        window.setContentSize(CGSize(width: 880, height: 700))
+        window.contentMinSize = CGSize(width: 720, height: 520)
         window.center()
         self.window = window
         return window
@@ -97,7 +298,7 @@ final class CleanupWindow {
 }
 
 struct CleanupWindowView: View {
-    /// For pictures: a flat backdrop, as the window server is not there to draw the glass.
+    /// For pictures. The window is plain black either way, so pictures and the window match.
     var plain = false
     @ObservedObject private var router = CleanupRouter.shared
 
@@ -105,12 +306,12 @@ struct CleanupWindowView: View {
         HStack(spacing: 0) {
             if CleanupSection.shown.count > 1 {
                 sidebar
-                Rectangle().fill(SettingsTheme.rule).frame(width: 1)
+                Rectangle().fill(CleanerStyle.hair).frame(width: 1)
             }
             CleanupPane()
         }
-        .frame(minWidth: 720, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity)
-        .background { backdrop }
+        .frame(minWidth: 720, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
+        .background(Color.black)
         .background(shortcuts)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
@@ -124,38 +325,29 @@ struct CleanupWindowView: View {
         }
     }
 
-    @ViewBuilder private var backdrop: some View {
-        if plain {
-            Color(white: 0.11)
-        } else {
-            ZStack {
-                VisualEffect(material: .hudWindow)
-                Color.black.opacity(0.2)
-            }
-        }
-    }
-
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(CleanupSection.shown) { section in
                 Button { router.section = section } label: {
-                    Label(section.title, systemImage: section.symbol)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(router.section == section ? SettingsTheme.selection : .clear)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 10) {
+                        Image(systemName: section.symbol).frame(width: 18).accessibilityHidden(true)
+                        Text(section.title)
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(router.section == section ? CleanerStyle.ink : CleanerStyle.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(router.section == section ? Color.white.opacity(0.08) : .clear)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(router.section == section ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, SettingsMetrics.titleBar)
+        .padding(.top, 60)
         .frame(width: 210)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.black.opacity(0.16))
     }
 
     /// Perch has no menu bar of its own, so the window's key commands live here, as in Settings.
@@ -197,49 +389,54 @@ struct CleanupPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(SettingsTheme.rule).frame(height: 1)
+            CleanerScanLine(running: scanner.scanning || cleaner.moving)
             if groups.isEmpty { empty } else { list }
-            Rectangle().fill(SettingsTheme.rule).frame(height: 1)
+            Rectangle().fill(CleanerStyle.hair).frame(height: 1)
             footer
         }
     }
 
+    /// The film's lines over the mark, and under their base line the name of the window.
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "trash")
-                .font(.system(size: 22, weight: .regular))
-                .frame(width: 30, height: 30)
-                .accessibilityHidden(true)
-            Text("Cleanup")
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.4)
+        HStack(alignment: .center, spacing: 16) {
+            Text(CleanupWindow.title)
+                .font(.system(size: 26, weight: .semibold))
+                .tracking(-1.0)
+                .foregroundStyle(CleanerStyle.ink)
                 .accessibilityAddTraits(.isHeader)
+            if let found {
+                Text(found).font(.system(size: 13)).monospacedDigit().foregroundStyle(CleanerStyle.ink2)
+            }
             Spacer(minLength: 12)
             status
             Button(scanner.scanning ? "Stop" : "Scan Again") {
                 if scanner.scanning { scanner.cancel() } else { cleaner.scan() }
             }
-            .buttonStyle(CleanupButtonStyle())
+            .buttonStyle(CleanerLineButton())
             .disabled(cleaner.moving)
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 24)
-        .padding(.top, SettingsMetrics.titleBar - 6)
+        .padding(.horizontal, 28)
         .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .frame(height: 200)
+        // In the background, the picture takes the width it is given and adds none of its own.
+        .background(alignment: .top) { CleanerArt(image: CleanerStyle.header, height: 168) }
+    }
+
+    private var found: String? {
+        // Purgeable space is macOS's to give back, so it is not counted as found.
+        let bytes = scanner.items.filter { $0.category != .purgeable }.reduce(Int64(0)) { $0 + $1.bytes }
+        return bytes > 0 ? DiskSize.text(bytes) + " found" : nil
     }
 
     @ViewBuilder private var status: some View {
         if cleaner.moving {
-            Text("Moving to the Trash…").font(.system(size: 12)).foregroundStyle(.secondary)
+            CleanerLabel("Moving to the Trash")
         } else if scanner.scanning {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Measuring " + String(scanner.finished.count) + " of " + String(CleanupRules.all.count))
-                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
-            }
+            CleanerLabel("Measuring " + String(scanner.finished.count) + " of " + String(CleanupRules.all.count))
         } else if let date = scanner.scannedAt {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                Text(Self.measured(date, now: context.date)).font(.system(size: 12)).foregroundStyle(.secondary)
+                CleanerLabel(Self.measured(date, now: context.date))
             }
         }
     }
@@ -253,20 +450,19 @@ struct CleanupPane: View {
     }
 
     private var empty: some View {
-        VStack(spacing: 10) {
-            if scanner.scanning { ProgressView().controlSize(.small) }
-            Text(scanner.scanning ? "Measuring…" : "Nothing to clean")
-                .font(.system(size: 13)).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Text(scanner.scanning ? "Measuring…" : "Nothing to clean")
+            .font(.system(size: 13))
+            .foregroundStyle(CleanerStyle.ink2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(groups, id: \.self) { category in
+                ForEach(Array(groups.enumerated()), id: \.element) { index, category in
                     let rows = scanner.items.filter { $0.category == category }
                     let open = router.open[category] ?? (rows.count <= Self.long)
+                    if index > 0 { Rectangle().fill(CleanerStyle.hair).frame(height: 1).padding(.horizontal, 28) }
                     CleanupGroupHeader(category: category, rows: rows, open: open) {
                         router.open[category] = !open
                     }
@@ -275,29 +471,56 @@ struct CleanupPane: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
         }
+        .scrollIndicators(.automatic)
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 16) {
             if let note = cleaner.note {
-                Label(note, systemImage: "checkmark.circle")
-                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                Text(note).font(.system(size: 13)).foregroundStyle(CleanerStyle.ink2).lineLimit(2)
             } else {
-                Text(chosen.isEmpty ? "Nothing is ticked" : String(chosen.count) + " ticked, " + DiskSize.text(chosen.reduce(Int64(0)) { $0 + $1.bytes }))
-                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                CleanerLabel(chosen.isEmpty ? "Nothing ticked" : String(chosen.count) + " ticked · " + DiskSize.text(chosen.reduce(Int64(0)) { $0 + $1.bytes }), color: CleanerStyle.ink2)
             }
             Spacer(minLength: 12)
             Button("Move to Trash…") {
                 router.review = CleanupReview(rows: chosen, context: CleanupContext.live())
             }
-            .buttonStyle(CleanupButtonStyle(prominent: true))
+            .buttonStyle(CleanerSolidButton())
             .disabled(chosen.isEmpty || scanner.scanning || cleaner.moving)
         }
-        .padding(.horizontal, 24)
-        .frame(height: 56)
+        .padding(.horizontal, 28)
+        .frame(height: 72)
+    }
+}
+
+/// The hairline under the header. While Perch measures or moves, light drifts along it.
+private struct CleanerScanLine: View {
+    let running: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        Rectangle()
+            .fill(CleanerStyle.hair)
+            .frame(height: 1)
+            .overlay {
+                if running, !still {
+                    TimelineView(.animation) { context in
+                        GeometryReader { box in
+                            let pass = 2.8
+                            let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: pass) / pass
+                            let eased = t * t * (3 - 2 * t)
+                            CleanerSweep()
+                                .frame(width: 220, height: 1)
+                                .offset(x: -220 + (box.size.width + 220) * eased)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
     }
 }
 
@@ -311,39 +534,38 @@ private struct CleanupGroupHeader: View {
 
     var body: some View {
         let boxes = rows.filter(\.selectable)
-        HStack(spacing: 10) {
+        HStack(spacing: 14) {
             if boxes.isEmpty {
-                Color.clear.frame(width: 14, height: 14)
+                Color.clear.frame(width: 15, height: 15)
             } else {
                 Toggle(sources: boxes.map { row in
                     Binding(get: { scanner.items.first { $0.id == row.id }?.chosen ?? false },
                             set: { scanner.set([row.id], chosen: $0) })
                 }, isOn: \.self) { Text(category.title) }
-                .toggleStyle(.checkbox)
-                .labelsHidden()
+                .toggleStyle(CleanerCheckbox())
             }
             Button(action: toggle) {
-                HStack(spacing: 6) {
+                HStack(spacing: 10) {
+                    CleanerLabel(category.title, color: CleanerStyle.ink2)
+                    CleanerLabel(String(rows.count))
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .rotationEffect(.degrees(open ? 90 : 0))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CleanerStyle.ink3)
                         .accessibilityHidden(true)
-                    Text(category.title).font(.system(size: 13, weight: .semibold))
-                    Text(String(rows.count)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.tertiary)
                     Spacer(minLength: 8)
                     let total = rows.reduce(Int64(0)) { $0 + $1.bytes }
                     Text(total > 0 ? DiskSize.text(total) : "–")
-                        .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(.secondary)
+                        .font(CleanerStyle.number)
+                        .foregroundStyle(CleanerStyle.ink2)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(category.title + (open ? ", open" : ", closed"))
         }
-        .padding(.horizontal, 8)
-        .frame(height: 36)
-        .padding(.top, 6)
+        .padding(.horizontal, 28)
+        .frame(height: 46)
         .help(CleanupRules.rule(category)?.explanation ?? "")
     }
 }
@@ -357,34 +579,37 @@ private struct CleanupRowView: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 14) {
             if item.action == nil {
                 Toggle(isOn: chosen) { Text(item.title) }
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
+                    .toggleStyle(CleanerCheckbox())
                     .disabled(!item.selectable)
             } else {
-                Color.clear.frame(width: 14, height: 14)
+                Color.clear.frame(width: 15, height: 15)
             }
             icon
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.system(size: 13)).lineLimit(1)
-                Text(item.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.system(size: 13)).foregroundStyle(CleanerStyle.ink).lineLimit(1)
+                Text(item.detail)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(CleanerStyle.ink3)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
             Spacer(minLength: 12)
             note
             Text(item.bytes > 0 ? DiskSize.text(item.bytes) : "–")
-                .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(.secondary)
-                .frame(width: 74, alignment: .trailing)
+                .font(CleanerStyle.number)
+                .foregroundStyle(CleanerStyle.ink2)
+                .frame(width: 78, alignment: .trailing)
             trailing
         }
-        .padding(.leading, 30)
-        .padding(.trailing, 8)
-        .frame(minHeight: 42)
-        .background(hovering ? SettingsTheme.hover : .clear)
+        .padding(.horizontal, 28)
+        .frame(minHeight: 50)
+        .background(hovering ? CleanerStyle.hover : Color.clear)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { if item.selectable { scanner.set([item.id], chosen: !item.chosen) } }
+        .onHover { inside in withAnimation(CleanerStyle.fade) { hovering = inside } }
+        .onTapGesture { if item.selectable, item.action == nil { scanner.set([item.id], chosen: !item.chosen) } }
         .contextMenu {
             Button("Always Skip This") { scanner.skip(item) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
@@ -401,13 +626,18 @@ private struct CleanupRowView: View {
                 set: { scanner.set([item.id], chosen: $0) })
     }
 
+    /// The app's own icon, in grey like everything else here, or a white symbol for the kind.
     @ViewBuilder private var icon: some View {
         if let app = item.ownerURL, FileManager.default.fileExists(atPath: app.path) {
-            AppIcon(path: app.path, size: 24)
+            Image(nsImage: GreyIcons.icon(app.path))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: item.category.symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13, weight: .light))
+                .foregroundStyle(CleanerStyle.ink3)
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
         }
@@ -415,10 +645,14 @@ private struct CleanupRowView: View {
 
     @ViewBuilder private var note: some View {
         if let locked = item.locked {
-            Label(locked, systemImage: "lock")
-                .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 6) {
+                Image(systemName: "lock").font(.system(size: 10)).accessibilityHidden(true)
+                Text(locked).lineLimit(1)
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(CleanerStyle.ink2)
         } else if !item.chosen, item.action == nil, let reason = item.reason {
-            Text(reason).font(.system(size: 11.5)).foregroundStyle(.tertiary).lineLimit(1)
+            Text(reason).font(.system(size: 11.5)).foregroundStyle(CleanerStyle.ink3).lineLimit(1)
         }
     }
 
@@ -429,16 +663,39 @@ private struct CleanupRowView: View {
                     scanner.rescan([item.category])
                 }
             }
-            .buttonStyle(CleanupButtonStyle())
+            .buttonStyle(CleanerLineButton(height: 30))
         } else if let action = item.action, item.locked == nil {
             if cleaner.acting == item.category {
-                ProgressView().controlSize(.small).frame(width: 60)
+                CleanerLabel("Working").frame(minWidth: 60)
             } else {
                 Button(action.command) { cleaner.perform(item) }
-                    .buttonStyle(CleanupButtonStyle())
+                    .buttonStyle(CleanerLineButton(height: 30))
                     .disabled(cleaner.acting != nil)
             }
         }
+    }
+}
+
+/// App icons in grey, kept once per app. The picture itself is grey, so it stays grey wherever
+/// it is drawn, pictures for the README included.
+@MainActor
+enum GreyIcons {
+    private static var cache: [String: NSImage] = [:]
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+
+    static func icon(_ path: String) -> NSImage {
+        if let hit = cache[path] { return hit }
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        var rect = CGRect(x: 0, y: 0, width: 64, height: 64)
+        guard let source = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let filter = CIFilter(name: "CIColorControls") else { return icon }
+        filter.setValue(CIImage(cgImage: source), forKey: kCIInputImageKey)
+        filter.setValue(0, forKey: kCIInputSaturationKey)
+        guard let output = filter.outputImage,
+              let grey = context.createCGImage(output, from: output.extent) else { return icon }
+        let image = NSImage(cgImage: grey, size: CGSize(width: 32, height: 32))
+        cache[path] = image
+        return image
     }
 }
 
@@ -453,62 +710,128 @@ struct CleanupReviewSheet: View {
     let move: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(CleanupConfirm.title(rows)).font(.system(size: 15, weight: .semibold))
-            Text(CleanupConfirm.total(rows)).font(.system(size: 12)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(CleanupConfirm.title(rows))
+                .font(.system(size: 18, weight: .semibold))
+                .tracking(-0.6)
+                .foregroundStyle(CleanerStyle.ink)
+            Text(CleanupConfirm.total(rows))
+                .font(.system(size: 13))
+                .foregroundStyle(CleanerStyle.ink2)
+                .padding(.top, 6)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(CleanupConfirm.lines(rows, context: context)) { line in
                         HStack(spacing: 12) {
                             Text(line.path)
                                 .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(line.size.isEmpty ? .secondary : .primary)
-                                .lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(line.size.isEmpty ? CleanerStyle.ink3 : CleanerStyle.ink)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                                 .padding(.leading, line.size.isEmpty ? 14 : 0)
                             Spacer(minLength: 8)
-                            Text(line.size).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
+                            Text(line.size).font(CleanerStyle.number).foregroundStyle(CleanerStyle.ink2)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
             }
             .frame(height: 260)
-            .background(SettingsTheme.field)
-            .overlay(Rectangle().strokeBorder(SettingsTheme.cardEdge, lineWidth: 1))
-            HStack(spacing: 10) {
+            .overlay(Rectangle().strokeBorder(CleanerStyle.hair, lineWidth: 1))
+            .padding(.top, 20)
+            HStack(spacing: 12) {
                 Spacer()
                 Button("Cancel", action: cancel)
-                    .buttonStyle(CleanupButtonStyle())
+                    .buttonStyle(CleanerLineButton(height: 40))
                     .keyboardShortcut(.cancelAction)
                 Button("Move to Trash", action: move)
-                    .buttonStyle(CleanupButtonStyle(prominent: true))
+                    .buttonStyle(CleanerSolidButton())
                     .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 24)
         }
-        .padding(20)
-        .frame(width: 580)
+        .padding(28)
+        .frame(width: 600)
+        .background(Color.black)
         .environment(\.colorScheme, .dark)
     }
 }
 
-/// The window's buttons: white on the one that acts, a faint fill on the rest. Corners stay small.
-struct CleanupButtonStyle: ButtonStyle {
-    var prominent = false
-    @Environment(\.isEnabled) private var enabled
+// MARK: Settings
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(prominent ? Color.black : Color.white)
-            .padding(.horizontal, 12)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(prominent ? Color.white.opacity(configuration.isPressed ? 0.75 : 0.92) : Color.white.opacity(configuration.isPressed ? 0.16 : 0.09))
-            )
-            .opacity(enabled ? 1 : 0.4)
-            .contentShape(Rectangle())
+/// Settings > Cleaner: the plate that opens Perch Cleaner, the places it skips, and its access.
+struct CleanerPane: View {
+    @ObservedObject private var prefs = Prefs.shared
+    @State private var access = FullDiskAccess.granted(home: FileManager.default.homeDirectoryForCurrentUser)
+
+    var body: some View {
+        SettingsForm {
+            CleanerPlate()
+        } content: {
+            SettingsSection("Places Perch Cleaner Skips", note: "One folder per line") {
+                TextEditor(text: $prefs.cleanupIgnore)
+                    .font(.system(size: 12, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .background(SettingsTheme.field)
+                    .frame(height: 90)
+                    .accessibilityLabel("Places Perch Cleaner skips")
+            }
+            SettingsSection("Access") {
+                SettingsRow("Full Disk Access") {
+                    Text(access ? "Allowed" : "Not allowed").foregroundStyle(.secondary)
+                    Button("Open Settings…") {
+                        if let url = URL(string: FullDiskAccess.settingsURL) { NSWorkspace.shared.open(url) }
+                    }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            access = FullDiskAccess.granted(home: FileManager.default.homeDirectoryForCurrentUser)
+        }
+    }
+}
+
+/// A black plate in the Settings pane: the film's lines over the mark, the name under their base
+/// line, what the last measure found, and the button that opens the window.
+struct CleanerPlate: View {
+    @ObservedObject private var scanner = CleanupScanner.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(CleanupWindow.title)
+                .font(.system(size: 22, weight: .semibold))
+                .tracking(-0.8)
+                .foregroundStyle(CleanerStyle.ink)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .frame(height: 150)
+                .background(alignment: .top) { CleanerArt(image: CleanerStyle.plate, height: 150) }
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 16) {
+                Text(summary)
+                    .font(.system(size: 13))
+                    .monospacedDigit()
+                    .foregroundStyle(CleanerStyle.ink2)
+                Spacer(minLength: 12)
+                Button("Open Perch Cleaner") { CleanupWindow.shared.show(.cleanup) }
+                    .buttonStyle(CleanerSolidButton(height: 36))
+            }
+            .padding(20)
+        }
+        .background(Color.black)
+        .overlay(Rectangle().strokeBorder(CleanerStyle.hair, lineWidth: 1))
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var summary: String {
+        let bytes = scanner.items.filter { $0.category != .purgeable }.reduce(Int64(0)) { $0 + $1.bytes }
+        if scanner.scanning { return "Measuring…" }
+        guard bytes > 0 else { return "Caches, logs, leftovers and the Trash" }
+        let ticked = scanner.items.filter { $0.chosen && $0.selectable }.reduce(Int64(0)) { $0 + $1.bytes }
+        return DiskSize.text(bytes) + " found, " + DiskSize.text(ticked) + " ticked"
     }
 }

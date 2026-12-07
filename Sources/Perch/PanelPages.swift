@@ -138,7 +138,7 @@ struct CleanerPage: View {
                                     Text(String(rows.count - Self.shown) + " more").font(PanelStyle.caption).foregroundStyle(PanelStyle.dim)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(String(rows.count - Self.shown) + " more " + category.title + " in the full view")
+                                .accessibilityLabel(String(rows.count - Self.shown) + " more " + category.title + " in Perch Cleaner")
                             }
                         }
                     }
@@ -155,7 +155,7 @@ struct CleanerPage: View {
                 if !MenuPanel.shared.plain, scanner.items.isEmpty || stale { cleaner.scan() }
             }
         Button { openFullView() } label: {
-            Text("Open the Full View").font(.system(size: 12, weight: .medium)).frame(maxWidth: .infinity).frame(height: 32)
+            Text("Open Perch Cleaner").font(.system(size: 12, weight: .medium)).frame(maxWidth: .infinity).frame(height: 32)
         }
         .buttonStyle(PanelButtonStyle())
     }

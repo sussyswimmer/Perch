@@ -235,6 +235,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
+| Cleaner | Opens Perch Cleaner, a black window in the style of the Perch film: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access |
 | Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, bar tint, a picture behind the bar, blur, tile color and accent, corners, border, shadow, app icons |
 | Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
@@ -318,7 +319,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Location | Weather for where the Mac is (only with that setting on) | The weather uses the city |
 | Accessibility (also) | The brightness and keyboard-light meters | No meters |
 | Full Disk Access | Message notices (only with that setting on) | No message notices |
-| Full Disk Access (also) | Clean Up: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
+| Full Disk Access (also) | Perch Cleaner: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
 | System Audio Recording | The screen glow follows the sound the Mac plays | A soft glow that does not move with the music |
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, Mission Control keys, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |

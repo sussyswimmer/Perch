@@ -46,7 +46,7 @@ enum ToolBox {
         Tool(id: "quick", title: "Quick Panel", symbol: "square.grid.3x3.fill", group: "Windows", key: "quickPanel", keywords: ["quick", "tools"]) { QuickPanel.shared.show(.grid) },
         Tool(id: "ring", title: "Tool Ring", symbol: "circle.dotted.circle", group: "Windows", key: "radial", keywords: ["radial", "ring", "pie"]) { QuickPanel.shared.show(.ring) },
 
-        Tool(id: "cleanup", title: "Clean Up", symbol: "trash.fill", group: "Clean Up", keywords: ["clean", "cleanup", "junk", "cache", "space", "disk", "storage", "free"]) { CleanupWindow.shared.show() },
+        Tool(id: "cleanup", title: "Perch Cleaner", symbol: "internaldrive.fill", group: "Clean Up", keywords: ["clean", "cleanup", "cleaner", "junk", "cache", "space", "disk", "storage", "free"]) { CleanupWindow.shared.show() },
         Tool(id: "cleaner", title: "Cleaner", symbol: "sparkles", group: "Clean Up", page: .cleaner, keywords: ["clean", "cache", "space"]),
         Tool(id: "uninstaller", title: "Uninstaller", symbol: "trash.square.fill", group: "Clean Up", page: .uninstaller, keywords: ["uninstall", "remove", "app"]),
         Tool(id: "brew", title: "Homebrew", symbol: "mug.fill", group: "Clean Up", page: .brew, keywords: ["brew", "update", "package"]),

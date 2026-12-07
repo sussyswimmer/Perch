@@ -373,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(ActionItem("What's New in Perch") { WhatsNew.shared.show() })
         }
         menu.addItem(ActionItem("Widget Library…") { Library.shared.show() })
-        menu.addItem(ActionItem("Clean Up…") { CleanupWindow.shared.show() })
+        menu.addItem(ActionItem("Perch Cleaner…") { CleanupWindow.shared.show() })
         menu.addItem(ActionItem("Edit Dock", checked: DockUI.shared.editing) { DockUI.shared.editing.toggle() })
         menu.addItem(.separator())
         let enabled = Prefs.shared.dockEnabled
@@ -814,7 +814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return AnyView(PanelRoot().padding(.top, 20).frame(maxHeight: .infinity, alignment: .top))
             }))
         }
-        shots.append(("cleanup-window", CGSize(width: 880, height: 1120), { AnyView(CleanupWindowView(plain: true)) }))
+        shots.append(("cleanup-window", CGSize(width: 880, height: 1240), { AnyView(CleanupWindowView(plain: true)) }))
         shots.append(("cleanup-review", CGSize(width: 580, height: 420), {
             let rows = CleanupScanner.shared.items.filter { $0.chosen && $0.selectable }
             let context = CleanupContext.fake(home: URL(fileURLWithPath: "/Users/you"), root: URL(fileURLWithPath: "/"))
