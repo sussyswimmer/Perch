@@ -1,0 +1,48 @@
+{
+  "version": "0.8.4",
+  "date": "2026-12-07",
+  "title": "A new ⌘ Space",
+  "dek": "The launcher has a new look. The search is bigger, the rows are quieter, and the buttons float at the bottom.",
+  "hero": "hero.png",
+  "heroAlt": "The Perch launcher with nothing typed. The Commands list shows ⌘1 to ⌘6 beside the first six commands, and two rounded buttons float at the bottom.",
+  "blocks": [
+    {
+      "heading": "Quieter rows"
+    },
+    {
+      "text": "The search field is taller and its text larger. Groups have small grey names and no lines between them. Each row says where it comes from, like **Clipboard History** or **Window Management**, and what it is on the right."
+    },
+    {
+      "text": "The six square tiles are gone. Their commands lead the **Commands** list, with ⌘1 to ⌘6 beside them."
+    },
+    {
+      "heading": "Buttons that float"
+    },
+    {
+      "text": "Two rounded buttons float over the bottom of the list. The right one names what Return does, like **Open Command** or **Paste to Notes**, beside **Actions ⌘K**. The left one shows the page you are on. On the first page it opens the launcher's settings."
+    },
+    {
+      "image": "actions.png",
+      "alt": "The Actions panel open at the bottom right of the launcher: Open Command, Add to Favorites, Add Alias, Record Hot Key, Disable Command and Launcher Settings."
+    },
+    {
+      "heading": "Emoji and AI Chat"
+    },
+    {
+      "text": "Emoji sit in bigger squares, in groups with a count beside each. Up and down keep to the column you are in."
+    },
+    {
+      "images": [
+        "emoji.png",
+        "chat.png"
+      ],
+      "alt": "Left: the emoji grid with one face picked. Right: AI Chat with two answers, and Paste Answer, Copy and Continue in Chat at the bottom."
+    },
+    {
+      "list": [
+        "Press **Tab** with nothing typed to open AI Chat.",
+        "Paste Answer, Copy and Continue in Chat sit in the buttons at the bottom."
+      ]
+    }
+  ]
+}

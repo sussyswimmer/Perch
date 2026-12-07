@@ -52,19 +52,21 @@ final class Launcher: ObservableObject {
     }
 
     static let width: CGFloat = 750
-    static let height: CGFloat = 520
-    static let fieldHeight: CGFloat = 56
-    static let barHeight: CGFloat = 40
-    static let rowHeight: CGFloat = 42
+    static let height: CGFloat = 480
+    static let fieldHeight: CGFloat = 60
+    /// The rounded buttons that float over the bottom of the list.
+    static let pillHeight: CGFloat = 36
+    static let radius: CGFloat = 24
+    static let rowHeight: CGFloat = 38
     static let headerHeight: CGFloat = 30
-    static let listWidth: CGFloat = 290
+    static let listWidth: CGFloat = 280
     static let gridColumns = 8
 
     @Published var query = "" {
         didSet { if query != oldValue { changed() } }
     }
     @Published private(set) var items: [Item] = []
-    /// The large squares at the top of the window when nothing is typed. ⌘ 1 to ⌘ 6 open them.
+    /// The commands ⌘ 1 to ⌘ 6 open when nothing is typed.
     @Published private(set) var quick: [Item] = []
     @Published private(set) var selection = 0
     @Published private(set) var shown = false
@@ -347,10 +349,10 @@ final class Launcher: ObservableObject {
             back()
             return nil
         case kVK_DownArrow:
-            move(page == .emoji ? Self.gridColumns : 1)
+            if page == .emoji { selection = gridStep(from: selection, down: true) } else { move(1) }
             return nil
         case kVK_UpArrow:
-            move(page == .emoji ? -Self.gridColumns : -1)
+            if page == .emoji { selection = gridStep(from: selection, down: false) } else { move(-1) }
             return nil
         case kVK_LeftArrow where page == .emoji && flags.isEmpty:
             move(-1)
@@ -425,6 +427,32 @@ final class Launcher: ObservableObject {
         if items.indices.contains(index), index != selection { selection = index }
     }
 
+    /// Where a step up or down lands in the emoji grid. Each group starts a row of its own, so
+    /// the step keeps the column and crosses into the next or last group at its edge.
+    private func gridStep(from index: Int, down: Bool) -> Int {
+        guard items.indices.contains(index) else { return index }
+        let columns = Self.gridColumns
+        let starts = items.indices.filter { $0 == 0 || items[$0 - 1].section != items[$0].section }
+        guard let group = starts.lastIndex(where: { $0 <= index }) else { return index }
+        let start = starts[group]
+        let end = group + 1 < starts.count ? starts[group + 1] : items.count
+        let offset = index - start
+        let column = offset % columns
+        if down {
+            if offset + columns < end - start { return index + columns }
+            // A shorter last row under this one: its last square.
+            if offset / columns < (end - start - 1) / columns { return end - 1 }
+            guard group + 1 < starts.count else { return index }
+            let after = group + 2 < starts.count ? starts[group + 2] : items.count
+            return min(end + column, after - 1)
+        }
+        if offset >= columns { return index - columns }
+        guard group > 0 else { return index }
+        let before = starts[group - 1]
+        let lastRow = (start - before - 1) / columns
+        return min(before + lastRow * columns + column, start - 1)
+    }
+
     /// Esc: one step back each time, and out at the end.
     private func back() {
         if !query.isEmpty {
@@ -444,7 +472,8 @@ final class Launcher: ObservableObject {
         }
         guard page == nil, SystemPrefs.shared.aiAnswers else { return }
         let text = query.trimmingCharacters(in: .whitespaces)
-        if !text.isEmpty { ask(text.hasPrefix("?") ? String(text.dropFirst()) : text) }
+        // Nothing typed: Tab opens the chat, the way the hint beside the field says.
+        if text.isEmpty { builtin("chat") } else { ask(text.hasPrefix("?") ? String(text.dropFirst()) : text) }
     }
 
     var selected: Item? { items.indices.contains(selection) ? items[selection] : nil }
@@ -543,7 +572,7 @@ final class Launcher: ObservableObject {
         case .schedule:
             return ("calendar", "Nothing in the next two weeks", "")
         default:
-            return ("magnifyingglass", "Nothing found", "")
+            return ("magnifyingglass", "No Results", "")
         }
     }
 
@@ -602,7 +631,10 @@ final class Launcher: ObservableObject {
     func refresh() {
         guard !demo else { return }
         let text = query.trimmingCharacters(in: .whitespaces)
+        // Results that arrive late (files, say) rebuild the list: the row picked stays picked.
+        let picked = selection > 0 && items.indices.contains(selection) ? items[selection].id : nil
         if let page { rebuildPage(page, text) } else { rebuildRoot(text) }
+        if let picked, let index = items.firstIndex(where: { $0.id == picked }) { selection = index }
         if selection >= items.count { selection = max(items.count - 1, 0) }
     }
 
@@ -675,7 +707,27 @@ final class Launcher: ObservableObject {
     }
 
     private func item(_ entry: Entry, section: String = "Results") -> Item {
-        Item(id: entry.id, section: section, title: entry.title, kind: entry.kind, icon: entry.icon, target: entry.target)
+        Item(id: entry.id, section: section, title: entry.title, detail: Self.source(entry.id), kind: entry.kind, icon: entry.icon, target: entry.target)
+    }
+
+    /// The part of Perch a command belongs to, shown grey after its name.
+    private static func source(_ id: String) -> String {
+        if id.hasPrefix("tile.") { return "Window Management" }
+        if id.hasPrefix("act.util.") { return "Utilities" }
+        if id.hasPrefix("ai.") || id == "act.chat" || id == "act.ai.undo" { return "AI" }
+        if id.hasPrefix("act.notes") || id == "page.notes" { return "Floating Notes" }
+        if id.hasPrefix("link.") || id == "act.quicklink.new" || id == "page.quicklinks" { return "Quicklinks" }
+        if id.hasPrefix("cmd.") { return "System" }
+        switch id {
+        case "page.clipboard": return "Clipboard History"
+        case "page.files": return "File Search"
+        case "page.emoji": return "Emoji Picker"
+        case "page.schedule": return "Calendar"
+        case "page.menu": return "Menu Items"
+        case "page.windows": return "Window Switcher"
+        case "act.color": return "Color Picker"
+        default: return "Perch"
+        }
     }
 
     private func item(app path: String, name: String, section: String = "Results") -> Item {
@@ -769,15 +821,22 @@ final class Launcher: ObservableObject {
         items = out
     }
 
-    /// What shows before anything is typed: the favorites, a call about to start, and the
-    /// things used most.
-    /// The squares at the top, in this order, as far as each is switched on.
+    /// What shows before anything is typed: the favorites, a call about to start, the things
+    /// used most, then the core commands.
+    /// The commands ⌘ 1 to ⌘ 6 open, in this order, as far as each is switched on.
     private static let quickIDs = ["page.clipboard", "page.files", "page.emoji", "act.chat", "page.schedule", "act.notes.toggle", "page.windows", "page.quicklinks"]
     private static let quickLabels = ["page.clipboard": "Clipboard", "page.files": "Files", "page.emoji": "Emoji", "act.chat": "AI Chat", "page.schedule": "Schedule", "act.notes.toggle": "Notes", "page.windows": "Windows", "page.quicklinks": "Quicklinks"]
     private static let digitKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6]
 
-    /// The short name of a square.
+    /// The short name of a quick command.
     static func quickLabel(_ item: Item) -> String { quickLabels[item.id] ?? item.title }
+
+    /// The digit after ⌘ that opens this row, while nothing is typed.
+    func quickNumber(_ item: Item) -> Int? {
+        guard page == nil, query.trimmingCharacters(in: .whitespaces).isEmpty,
+              let index = quick.firstIndex(where: { $0.id == item.id }) else { return nil }
+        return index + 1
+    }
 
     private func home() -> [Item] {
         let store = LauncherStore.shared
@@ -785,9 +844,8 @@ final class Launcher: ObservableObject {
         var seen = Set<String>()
         var tiles: [Item] = []
         for id in Self.quickIDs where tiles.count < Self.digitKeys.count {
-            guard let row = item(for: id, section: "Quick") else { continue }
+            guard let row = item(for: id, section: "Commands") else { continue }
             tiles.append(row)
-            seen.insert(id)
         }
         quick = tiles
         for id in store.favorites where !seen.contains(id) {
@@ -804,13 +862,14 @@ final class Launcher: ObservableObject {
             suggestions.append(row)
             seen.insert(id)
         }
+        var commands: [Item] = []
         let standard = ["page.menu", "page.quicklinks", "page.windows", "act.color", "act.util.password", "act.quicklink.new", "act.notes.new"]
-        for id in standard where !seen.contains(id) && suggestions.count < 6 {
-            guard let row = item(for: id, section: "Suggestions") else { continue }
-            suggestions.append(row)
+        for id in Self.quickIDs + standard where !seen.contains(id) {
+            guard let row = item(for: id, section: "Commands") else { continue }
+            commands.append(row)
             seen.insert(id)
         }
-        return out + suggestions
+        return out + suggestions + commands
     }
 
     // MARK: The lists of the pages
@@ -1685,8 +1744,8 @@ final class Launcher: ObservableObject {
         }
         form = LauncherForm(title: editing == nil ? "Create Quicklink" : "Edit Quicklink", symbol: "link", fields: [
             .init(id: "name", label: "Name", placeholder: "Google", value: editing?.name ?? ""),
-            .init(id: "url", label: "Link", placeholder: "https://www.google.com/search?q={query}", value: start, note: "A web address, or the path of a file or folder. Write {query} where typed words go, {clipboard} for what you copied last."),
-            .init(id: "keyword", label: "Keyword", placeholder: "g", value: editing?.keyword ?? "", note: "Optional. Type it, a space, then the words."),
+            .init(id: "url", label: "Link", placeholder: "https://www.google.com/search?q={query}", value: start),
+            .init(id: "keyword", label: "Keyword", placeholder: "Optional", value: editing?.keyword ?? ""),
         ], submitTitle: editing == nil ? "Create Quicklink" : "Save Quicklink") { values in
             var link = editing ?? WebShortcut(keyword: "", name: "", url: "")
             link.name = (values["name"] ?? "").trimmingCharacters(in: .whitespaces)
@@ -1784,7 +1843,7 @@ final class Launcher: ObservableObject {
     }
 
     /// Return in a conversation: the next question, in this conversation or a fresh one.
-    private func send() {
+    func send() {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, !chat.busy, SystemPrefs.shared.aiAnswers else { return }
         if !chat.continuing { chat.reset() }
@@ -1793,7 +1852,7 @@ final class Launcher: ObservableObject {
     }
 
     /// ⌘ Return in a conversation: the answer goes into the app that was in use.
-    private func pasteAnswer() {
+    func pasteAnswer() {
         let answer = chat.lastAnswer
         guard !answer.isEmpty, !chat.busy else {
             NSSound.beep()
@@ -1954,11 +2013,12 @@ final class Launcher: ObservableObject {
             chat.showDemo()
             chatting = true
         case "home":
-            quick = ["page.clipboard", "page.files", "page.emoji", "act.chat", "page.schedule", "act.notes.toggle"].compactMap { entry($0, "Quick") }
+            quick = ["page.clipboard", "page.files", "page.emoji", "act.chat", "page.schedule", "act.notes.toggle"].compactMap { entry($0, "Commands") }
             items = [app("Notes", "Favorites"), app("Calendar", "Favorites")]
                 + [Item(id: "next.demo", section: "Up Next", title: "Robotics build review", detail: "10:00 AM to 11:00 AM", kind: "Join", icon: .tile("video.fill", Color(hex: "#30A46C")), target: .action("none"))]
                 + [app("Music", "Suggestions"), app("Maps", "Suggestions")]
-                + ["page.windows", "act.util.password", "act.quicklink.new"].compactMap { entry($0, "Suggestions") }
+                + quick
+                + ["page.windows", "act.util.password", "act.quicklink.new"].compactMap { entry($0, "Commands") }
         case "clipboard":
             ClipboardService.shared.showDemo()
             page = .clipboard

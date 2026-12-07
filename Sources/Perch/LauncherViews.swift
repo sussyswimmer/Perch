@@ -18,7 +18,7 @@ private struct LauncherField: NSViewRepresentable {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 18, weight: .regular)
+        field.font = .systemFont(ofSize: 19, weight: .regular)
         field.textColor = .white
         field.lineBreakMode = .byTruncatingHead
         field.cell?.usesSingleLineMode = true
@@ -34,7 +34,7 @@ private struct LauncherField: NSViewRepresentable {
         if field.stringValue != text { field.stringValue = text }
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .foregroundColor: NSColor.white.withAlphaComponent(0.36),
-            .font: NSFont.systemFont(ofSize: 18, weight: .regular),
+            .font: NSFont.systemFont(ofSize: 19, weight: .regular),
         ])
     }
 
@@ -57,11 +57,11 @@ struct KeyCaps: View {
         HStack(spacing: 3) {
             ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
                 Text(key)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.82))
-                    .padding(.horizontal, key.count > 1 ? 5 : 0)
-                    .frame(minWidth: 20, minHeight: 20)
-                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.7))
+                    .padding(.horizontal, key.count > 1 ? 4 : 0)
+                    .frame(minWidth: 17, minHeight: 17)
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.26), lineWidth: 1))
             }
         }
         .fixedSize()
@@ -86,14 +86,17 @@ struct LauncherIconView: View {
                 .frame(width: size, height: size)
                 .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
         case .tile(let name, let color):
+            let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
             Image(systemName: name)
-                .font(.system(size: size * 0.52, weight: .semibold))
+                .font(.system(size: size * 0.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
-                .background(
-                    LinearGradient(colors: [color.opacity(0.95), color.opacity(0.72)], startPoint: .top, endPoint: .bottom),
-                    in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                )
+                .background {
+                    // A flat colour with a soft light on its top half, like a made icon.
+                    shape.fill(color)
+                        .overlay(shape.fill(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0)], startPoint: .top, endPoint: .center)))
+                        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+                }
         case .image(let image):
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
@@ -116,43 +119,42 @@ struct LauncherView: View {
         return accent.luminance < 0.3 ? .white : accent
     }
 
-    private var line: some View { Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1) }
+    /// The room the floating buttons take at the bottom; lists end above it.
+    private var footerRoom: CGFloat { Launcher.pillHeight + 16 }
+    @State private var copied = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Launcher.radius, style: .continuous)
         VStack(spacing: 0) {
             fieldRow
-            line
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .mask { fadeMask }
                 .overlay { if launcher.recording != nil { recordingCard } }
-            if !launcher.chatting {
-                line
-                bottomBar
-            }
         }
         .frame(width: Launcher.width, height: Launcher.height)
+        .overlay(alignment: .bottom) { footer }
         .overlay(alignment: .bottomTrailing) {
             if launcher.actionsShown {
                 LauncherActionPanel(mark: mark)
                     .padding(.trailing, 8)
-                    .padding(.bottom, Launcher.barHeight + 8)
+                    .padding(.bottom, 8)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .bottomTrailing)))
             }
         }
         .background {
             shape
-                .fill(Color.black.opacity(Glass.usable ? 0.6 : 0.56))
+                .fill(Color(hex: "#111113").opacity(Glass.usable ? 0.72 : 0.66))
                 .background {
                     if Glass.usable {
-                        Glass(radius: 16)
+                        Glass(radius: Launcher.radius)
                     } else {
                         VisualEffect(material: .hudWindow).clipShape(shape)
                     }
                 }
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.15), lineWidth: 1))
+        .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.2), Color.white.opacity(0.07)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
         .padding(.top, 30)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -166,17 +168,24 @@ struct LauncherView: View {
     // MARK: The search bar
 
     private var fieldRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             if launcher.page != nil || launcher.chatting || launcher.form != nil || launcher.prompt != nil {
                 Button { launcher.goBack() } label: {
-                    Image(systemName: "arrow.left")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color.white.opacity(0.8))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .frame(width: 22, height: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
+                .help("Back  esc")
+            } else {
+                PerchMarkShape(wing: false)
+                    .fill(Color.white.opacity(0.5))
+                    .frame(width: 20, height: 16)
+                    .frame(width: 22, height: 28)
+                    .accessibilityHidden(true)
             }
             if let prompt = launcher.prompt {
                 Label(prompt.title, systemImage: prompt.symbol)
@@ -188,47 +197,42 @@ struct LauncherView: View {
                     .background(mark.opacity(0.3), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .fixedSize()
             }
-            if let form = launcher.form {
-                Label(form.title, systemImage: form.symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.95))
-            }
             // The field stays in the window while a form shows, so it can take the keys back.
             LauncherField(text: $launcher.query, placeholder: placeholder)
-                .frame(height: 26)
+                .frame(height: 28)
                 .frame(maxWidth: launcher.form == nil ? .infinity : 0)
                 .opacity(launcher.form == nil ? 1 : 0)
                 .accessibilityHidden(launcher.form != nil)
             if launcher.form != nil { Spacer(minLength: 0) }
             trailing
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 17)
+        .padding(.trailing, 14)
         .frame(height: Launcher.fieldHeight)
     }
 
     @ViewBuilder
     private var trailing: some View {
-        if launcher.chatting {
-            hint(["⌘", "↩"], "Paste Answer")
-        } else if launcher.form != nil {
+        if launcher.chatting || launcher.form != nil {
             EmptyView()
         } else if let prompt = launcher.prompt {
             hint(["↩"], prompt.verb)
         } else if launcher.page == .clipboard {
             Button { launcher.cycleClipFilter() } label: {
-                HStack(spacing: 6) {
-                    Text(launcher.clipFilter == .recent ? "All Kinds" : launcher.clipFilter.title).font(.system(size: 12, weight: .medium))
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+                HStack(spacing: 7) {
+                    Image(systemName: "list.bullet").font(.system(size: 12, weight: .medium))
+                    Text(launcher.clipFilter == .recent ? "All Types" : launcher.clipFilter.title).font(.system(size: 14))
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                 }
                 .foregroundStyle(Color.white.opacity(0.8))
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.horizontal, 6)
+                .frame(height: 28)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Kind of clip: " + launcher.clipFilter.title)
             .help("⌘P shows another kind")
-        } else if launcher.page == nil, SystemPrefs.shared.aiAnswers, !launcher.query.isEmpty, !launcher.query.hasPrefix("?") {
+        } else if launcher.page == nil, SystemPrefs.shared.aiAnswers, !launcher.query.hasPrefix("?") {
             hint(["⇥"], "Ask " + AIProvider.chosen.title)
         }
     }
@@ -240,12 +244,12 @@ struct LauncherView: View {
             return launcher.chat.continuing ? "Reply to " + AIProvider.chosen.title : "Ask something else"
         }
         if let page = launcher.page { return page.placeholder }
-        return "Search for apps and commands…"
+        return "Search for apps or commands…"
     }
 
     private func hint(_ keys: [String], _ verb: String) -> some View {
-        HStack(spacing: 6) {
-            Text(verb).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.55))
+        HStack(spacing: 8) {
+            Text(verb).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.45))
             KeyCaps(keys: keys)
         }
         .fixedSize()
@@ -256,7 +260,7 @@ struct LauncherView: View {
     @ViewBuilder
     private var content: some View {
         if launcher.chatting {
-            AIChatView(chat: launcher.chat) { launcher.openSettings() }
+            AIChatView(chat: launcher.chat, bottomRoom: footerRoom) { launcher.openSettings() }
         } else if launcher.form != nil {
             LauncherFormView(mark: mark)
         } else if launcher.items.isEmpty {
@@ -276,14 +280,14 @@ struct LauncherView: View {
 
     private var emptyState: some View {
         let note = launcher.emptyNote
-        return VStack(spacing: 8) {
-            Image(systemName: note.symbol).font(.system(size: 30, weight: .light)).foregroundStyle(Color.white.opacity(0.4))
-            Text(note.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.white.opacity(0.9))
+        return VStack(spacing: 12) {
+            Image(systemName: note.symbol).font(.system(size: 34, weight: .light)).foregroundStyle(Color.white.opacity(0.32))
+            Text(note.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.white.opacity(0.62))
             if !note.detail.isEmpty {
-                Text(note.detail).font(.system(size: 12.5)).foregroundStyle(Color.white.opacity(0.5)).multilineTextAlignment(.center).frame(maxWidth: 380)
+                Text(note.detail).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.42)).multilineTextAlignment(.center).frame(maxWidth: 380)
             }
         }
-        .padding(.bottom, 20)
+        .padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
     }
@@ -292,11 +296,9 @@ struct LauncherView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let tiles = showsTiles
-                    if tiles { quickStrip }
                     ForEach(Array(launcher.items.enumerated()), id: \.element.id) { index, item in
                         if index == 0 || launcher.items[index - 1].section != item.section {
-                            sectionHeader(item.section, divider: index > 0 || tiles)
+                            sectionHeader(item.section, first: index == 0)
                         }
                         row(item, index: index, compact: compact)
                             .contentShape(Rectangle())
@@ -304,48 +306,40 @@ struct LauncherView: View {
                             .id(item.id)
                     }
                 }
-                .padding(.bottom, 10)
             }
+            .contentMargins(.bottom, footerRoom + 6, for: .scrollContent)
             .onChange(of: launcher.selection) { _, new in
                 guard launcher.items.indices.contains(new) else { return }
                 proxy.scrollTo(launcher.items[new].id)
             }
-        }
-    }
-
-    /// The squares show on the first screen only: no page, nothing typed.
-    private var showsTiles: Bool {
-        launcher.page == nil && !launcher.quick.isEmpty && launcher.query.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    private var quickStrip: some View {
-        HStack(spacing: 8) {
-            ForEach(Array(launcher.quick.enumerated()), id: \.element.id) { index, item in
-                LauncherQuickTile(item: item, label: Launcher.quickLabel(item), number: index + 1) { launcher.perform(item) }
+            // Late results (files) rebuild the rows; the picked one stays in view.
+            .onChange(of: launcher.items.map(\.id)) {
+                guard launcher.selection > 0, launcher.items.indices.contains(launcher.selection) else { return }
+                proxy.scrollTo(launcher.items[launcher.selection].id)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 4)
     }
 
-    /// A rule between groups, then the name of the group in small capitals.
-    private func sectionHeader(_ title: String, divider: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if divider {
-                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 16).padding(.top, 10)
-            }
-            Text(title.uppercased())
-                .font(.system(size: 10.5, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(Color.white.opacity(0.42))
-                .lineLimit(1)
-                .padding(.leading, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
-                .accessibilityAddTraits(.isHeader)
+    /// The name of a group, small and grey above its rows.
+    private func sectionHeader(_ title: String, first: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.45))
+            .lineLimit(1)
+            .padding(.leading, 16)
+            .padding(.top, first ? 6 : 14)
+            .padding(.bottom, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The bottom of the list fades out under the floating buttons.
+    private var fadeMask: some View {
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: footerRoom + 10)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -357,40 +351,68 @@ struct LauncherView: View {
                 item: item, selected: index == launcher.selection, compact: compact,
                 alias: launcher.page == nil ? store.aliases[item.id] : nil,
                 hotkey: launcher.page == nil ? store.hotkeys[item.id] : nil,
+                number: launcher.quickNumber(item),
                 favorite: launcher.page == nil && item.section != "Favorites" && store.isFavorite(item.id)
             )
             .frame(height: Launcher.rowHeight)
         }
     }
 
+    /// The emoji in groups, each group starting a row of its own under its name.
+    private var gridGroups: [(title: String, indices: [Int])] {
+        var out: [(title: String, indices: [Int])] = []
+        for (index, item) in launcher.items.enumerated() {
+            if out.last?.title == item.section { out[out.count - 1].indices.append(index) } else { out.append((item.section, [index])) }
+        }
+        return out
+    }
+
     private var grid: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: Launcher.gridColumns), spacing: 6) {
-                    ForEach(Array(launcher.items.enumerated()), id: \.element.id) { index, item in
-                        let selected = index == launcher.selection
-                        LauncherIconView(icon: item.icon, size: 34)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 58)
-                            .background(Color.white.opacity(selected ? 0.16 : 0.045), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .overlay {
-                                if selected { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.3), lineWidth: 1) }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(gridGroups.enumerated()), id: \.offset) { number, group in
+                        HStack(spacing: 10) {
+                            sectionHeader(group.title, first: number == 0).fixedSize()
+                            Text(String(group.indices.count))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.3))
+                                .padding(.top, number == 0 ? 6 : 14)
+                                .padding(.bottom, 7)
+                            Spacer(minLength: 0)
+                        }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: Launcher.gridColumns), spacing: 8) {
+                            ForEach(group.indices, id: \.self) { index in
+                                emojiSquare(index)
                             }
-                            .contentShape(Rectangle())
-                            .onTapGesture { launcher.activate(index) }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(item.title)
-                            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-                            .id(item.id)
+                        }
+                        .padding(.horizontal, 16)
                     }
                 }
-                .padding(12)
             }
+            .contentMargins(.bottom, footerRoom + 6, for: .scrollContent)
             .onChange(of: launcher.selection) { _, new in
                 guard launcher.items.indices.contains(new) else { return }
                 proxy.scrollTo(launcher.items[new].id)
             }
         }
+    }
+
+    private func emojiSquare(_ index: Int) -> some View {
+        let item = launcher.items[index]
+        let selected = index == launcher.selection
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return LauncherIconView(icon: item.icon, size: 38)
+            .frame(maxWidth: .infinity)
+            .frame(height: 80)
+            .background(Color.white.opacity(selected ? 0.14 : 0.05), in: shape)
+            .overlay { if selected { shape.strokeBorder(Color.white.opacity(0.8), lineWidth: 2.5) } }
+            .contentShape(Rectangle())
+            .onTapGesture { launcher.activate(index) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(item.title)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .id(item.id)
     }
 
     private var recordingCard: some View {
@@ -412,60 +434,188 @@ struct LauncherView: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: The bar at the bottom
+    // MARK: The buttons at the bottom
 
-    private var bottomBar: some View {
-        HStack(spacing: 8) {
-            if let toast = launcher.toast {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(mark)
-                Text(toast).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.88)).lineLimit(1)
-            } else if launcher.page == .emoji, let item = launcher.selected {
-                LauncherIconView(icon: item.icon, size: 18)
-                Text(item.title).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.7)).lineLimit(1)
-            } else {
-                if let symbol = launcher.page?.symbol {
-                    Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 18)
-                } else {
-                    PerchMarkShape(wing: false).fill(Color.white.opacity(0.5)).frame(width: 16, height: 13).frame(width: 18).accessibilityHidden(true)
-                }
-                Text(launcher.page?.title ?? "Perch").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.5)).lineLimit(1)
-            }
+    /// Two rounded buttons float over the bottom of the list: where you are on the left, what
+    /// Return does and the actions on the right.
+    private var footer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            place
             Spacer(minLength: 8)
-            if let form = launcher.form {
+            doing
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private var place: some View {
+        if let toast = launcher.toast {
+            pill {
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(mark)
+                    Text(toast).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.white.opacity(0.9)).lineLimit(1)
+                }
+                .padding(.horizontal, 13)
+            }
+            .transition(.opacity)
+        } else if launcher.chatting {
+            pill {
+                HStack(spacing: 8) {
+                    LauncherIconView(icon: .tile("sparkles", Color(hex: "#8E4EC6")), size: 18)
+                    Text("AI Chat").font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.75))
+                    Text(chatSource).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.4)).lineLimit(1)
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, 13)
+            }
+        } else if let form = launcher.form {
+            pill {
+                HStack(spacing: 8) {
+                    LauncherIconView(icon: .tile(form.symbol, Color(hex: "#0090FF")), size: 18)
+                    Text(form.title).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.75)).lineLimit(1)
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, 13)
+            }
+        } else if let page = launcher.page {
+            let title = page == .emoji ? page.title + (launcher.selected.map { " – " + $0.title } ?? "") : page.title
+            pill {
+                HStack(spacing: 8) {
+                    LauncherIconView(icon: .tile(page.symbol, page.tint), size: 18)
+                    Text(title).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.75)).lineLimit(1)
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, 13)
+            }
+        } else {
+            Button { launcher.openSettings() } label: {
+                PerchMarkShape(wing: false)
+                    .fill(Color.white.opacity(0.62))
+                    .frame(width: 17, height: 14)
+                    .frame(width: Launcher.pillHeight, height: Launcher.pillHeight)
+                    .background(Color(white: 0.16).opacity(0.95), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
+            .accessibilityLabel("Launcher Settings")
+            .help("Launcher Settings")
+        }
+    }
+
+    @ViewBuilder
+    private var doing: some View {
+        if launcher.chatting {
+            pill {
+                HStack(spacing: 0) {
+                    if launcher.chat.busy {
+                        pillButton("Stop", keys: [], strong: true, first: true) { launcher.chat.cancel() }
+                    } else {
+                        let typed = !launcher.query.trimmingCharacters(in: .whitespaces).isEmpty
+                        if typed || launcher.chat.lastAnswer.isEmpty {
+                            pillButton("Ask", keys: ["↩"], strong: typed, first: true) { launcher.send() }
+                        } else {
+                            pillButton("Paste Answer", keys: ["⌘", "↩"], strong: true, first: true) { launcher.pasteAnswer() }
+                        }
+                    }
+                    if !launcher.chat.busy, !launcher.chat.lastAnswer.isEmpty {
+                        pillButton(copied ? "Copied" : "Copy", keys: [], strong: false, first: false) { copyAnswer() }
+                        pillButton(launcher.chat.continuing ? "In Chat" : "Continue in Chat", keys: [], strong: false, first: false) {
+                            launcher.chat.continuing = true
+                            launcher.focusField()
+                        }
+                    }
+                }
+                .padding(.trailing, 5)
+            }
+        } else if let form = launcher.form {
+            pill {
                 Button { launcher.submitForm() } label: {
-                    HStack(spacing: 7) {
-                        Text(form.submitTitle).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.white.opacity(0.9))
+                    HStack(spacing: 8) {
+                        Text(form.submitTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.white.opacity(0.92))
                         KeyCaps(keys: ["⌘", "↩"])
                     }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 9)
+                    .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else if launcher.prompt == nil {
-                if let title = launcher.primaryTitle {
-                    Button { launcher.activate() } label: {
-                        HStack(spacing: 7) {
-                            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.white.opacity(0.9)).lineLimit(1)
-                            KeyCaps(keys: ["↩"])
+            }
+        } else if launcher.prompt == nil {
+            pill {
+                HStack(spacing: 0) {
+                    if let title = launcher.primaryTitle {
+                        Button { launcher.activate() } label: {
+                            HStack(spacing: 8) {
+                                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.white.opacity(0.92)).lineLimit(1)
+                                KeyCaps(keys: ["↩"])
+                            }
+                            .padding(.leading, 14)
+                            .padding(.trailing, 8)
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                    }
+                    Button { launcher.actionsShown ? launcher.closeActions() : launcher.openActions() } label: {
+                        HStack(spacing: 8) {
+                            Text("Actions").font(.system(size: 13)).foregroundStyle(Color.white.opacity(launcher.actionsShown ? 0.92 : 0.6))
+                            KeyCaps(keys: ["⌘", "K"])
+                        }
+                        .padding(.leading, launcher.primaryTitle == nil ? 14 : 8)
+                        .padding(.trailing, 9)
+                        .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    Rectangle().fill(Color.white.opacity(0.14)).frame(width: 1.5, height: 14).padding(.horizontal, 4)
                 }
-                Button { launcher.actionsShown ? launcher.closeActions() : launcher.openActions() } label: {
-                    HStack(spacing: 7) {
-                        Text("Actions").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.white.opacity(0.75))
-                        KeyCaps(keys: ["⌘", "K"])
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .frame(height: Launcher.barHeight)
-        .background(Color.white.opacity(0.045))
+    }
+
+    /// A rounded button floating over the list.
+    /// Which provider and model the chat uses.
+    private var chatSource: String {
+        guard let turn = launcher.chat.turns.last else { return AIProvider.chosen.title }
+        // A long model name would push into the buttons on the right.
+        return turn.model.isEmpty || turn.model.count > 24 ? turn.provider.title : turn.provider.title + " · " + turn.model
+    }
+
+    private func copyAnswer() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(launcher.chat.lastAnswer, forType: .string)
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+    }
+
+    /// One command inside a footer pill: its name, then its keys when it has some.
+    private func pillButton(_ title: String, keys: [String], strong: Bool, first: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 13, weight: strong ? .medium : .regular))
+                    .foregroundStyle(Color.white.opacity(strong ? 0.92 : 0.6))
+                    .lineLimit(1)
+                if !keys.isEmpty { KeyCaps(keys: keys) }
+            }
+            .padding(.leading, first ? 14 : 8)
+            .padding(.trailing, 4)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pill<Inside: View>(@ViewBuilder _ inside: () -> Inside) -> some View {
+        inside()
+            .frame(height: Launcher.pillHeight)
+            .background(Color(white: 0.16).opacity(0.95), in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+            .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
+            .fixedSize()
     }
 }
 
@@ -477,10 +627,11 @@ private struct LauncherRow: View {
     let compact: Bool
     let alias: String?
     let hotkey: KeyCombo?
+    let number: Int?
     let favorite: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             LauncherIconView(icon: item.icon, size: 22)
                 .overlay(alignment: .bottom) {
                     if item.running { Circle().fill(Color.white.opacity(0.75)).frame(width: 3, height: 3).offset(y: 5) }
@@ -490,10 +641,10 @@ private struct LauncherRow: View {
                 .foregroundStyle(Color.white.opacity(0.95))
                 .lineLimit(1)
                 .truncationMode(compact ? .tail : .middle)
-            if !item.detail.isEmpty, !compact {
+            if !item.detail.isEmpty, item.detail != item.title, !compact {
                 Text(item.detail)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.white.opacity(0.45))
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.white.opacity(0.42))
                     .lineLimit(1)
                     .truncationMode(.head)
                     .layoutPriority(-1)
@@ -510,51 +661,18 @@ private struct LauncherRow: View {
             Spacer(minLength: 6)
             if favorite { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Color.white.opacity(0.4)).accessibilityLabel("Favorite") }
             if let hotkey { Text(hotkey.display).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.55)) }
+            if let number { KeyCaps(keys: ["⌘", String(number)]).opacity(selected ? 1 : 0.7) }
             if !item.kind.isEmpty {
-                Text(item.kind).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.45)).lineLimit(1).fixedSize()
+                Text(item.kind).font(.system(size: 13.5)).foregroundStyle(Color.white.opacity(0.42)).lineLimit(1).fixedSize()
             }
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
-        .background(Color.white.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .background(Color.white.opacity(selected ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(.horizontal, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title + (item.kind.isEmpty ? "" : ", " + item.kind) + (item.detail.isEmpty ? "" : ", " + item.detail))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-/// One of the squares at the top of the first screen: a command, its short name and its key.
-private struct LauncherQuickTile: View {
-    let item: LauncherItem
-    let label: String
-    let number: Int
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 7) {
-                LauncherIconView(icon: item.icon, size: 26)
-                Text(label)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.88))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Text("⌘" + String(number))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.36))
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 84)
-            .background(Color.white.opacity(hovered ? 0.1 : 0.045), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityLabel(label)
-        .accessibilityHint("Command " + String(number))
     }
 }
 
@@ -568,12 +686,16 @@ private struct LauncherAnswerRow: View {
     var body: some View {
         HStack(spacing: 0) {
             side(typed.trimmingCharacters(in: .whitespaces), "Question")
-            Image(systemName: "arrow.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.white.opacity(0.35)).frame(width: 34)
+            VStack(spacing: 8) {
+                Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
+                Image(systemName: "arrow.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.white.opacity(0.75))
+                Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
+            }
+            .frame(width: 34)
             side(answer.text, answer.detail)
         }
-        .padding(.horizontal, 6)
-        .frame(height: 92)
-        .background(Color.white.opacity(selected ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .frame(height: 118)
+        .background(Color.white.opacity(selected ? 0.1 : 0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(typed + " is " + answer.text)
@@ -581,20 +703,20 @@ private struct LauncherAnswerRow: View {
     }
 
     private func side(_ big: String, _ small: String) -> some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 12) {
             Text(big)
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 26, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
                 .monospacedDigit()
             Text(small)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.55))
+                .foregroundStyle(Color.white.opacity(0.72))
                 .lineLimit(1)
-                .padding(.horizontal, 7)
-                .frame(height: 18)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .padding(.horizontal, 8)
+                .frame(height: 20)
+                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
@@ -609,15 +731,16 @@ struct LauncherActionPanel: View {
 
     var body: some View {
         let actions = launcher.filteredActions
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(spacing: 0) {
             if let item = launcher.selected {
                 Text(item.title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.5))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.45))
                     .lineLimit(1)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -626,16 +749,16 @@ struct LauncherActionPanel: View {
                             let selected = index == launcher.actionSelection
                             HStack(spacing: 10) {
                                 Image(systemName: action.symbol)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: 13, weight: .medium))
                                     .frame(width: 18)
-                                Text(action.title).font(.system(size: 13)).lineLimit(1)
+                                Text(action.title).font(.system(size: 14)).lineLimit(1)
                                 Spacer(minLength: 8)
                                 if let key = action.key { KeyCaps(keys: key.caps) }
                             }
                             .foregroundStyle(action.destructive ? Color(hex: "#FF6363") : Color.white.opacity(0.92))
                             .padding(.horizontal, 8)
-                            .frame(height: 34)
-                            .background(Color.white.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .frame(height: 36)
+                            .background(Color.white.opacity(selected ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .contentShape(Rectangle())
                             .onTapGesture { launcher.run(action) }
                             .accessibilityElement(children: .ignore)
@@ -647,10 +770,10 @@ struct LauncherActionPanel: View {
                             Text("No action has that name").font(.system(size: 12.5)).foregroundStyle(Color.white.opacity(0.5)).frame(height: 34)
                         }
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
                 }
-                .frame(height: min(CGFloat(max(actions.count, 1)) * 34 + 6, 244))
+                .frame(height: min(CGFloat(max(actions.count, 1)) * 36 + 8, 260))
                 .onChange(of: launcher.actionSelection) { _, new in
                     if actions.indices.contains(new) { proxy.scrollTo(actions[new].id) }
                 }
@@ -658,18 +781,18 @@ struct LauncherActionPanel: View {
             Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
             HStack(spacing: 0) {
                 Text(launcher.actionFilter.isEmpty ? "Search for actions…" : launcher.actionFilter)
-                    .font(.system(size: 13))
+                    .font(.system(size: 14))
                     .foregroundStyle(Color.white.opacity(launcher.actionFilter.isEmpty ? 0.4 : 0.95))
                     .lineLimit(1)
                 if !launcher.actionFilter.isEmpty { Rectangle().fill(mark).frame(width: 1.5, height: 15).padding(.leading, 1) }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 38)
+            .padding(.horizontal, 16)
+            .frame(height: 44)
         }
-        .frame(width: 340)
-        .background(Color(white: 0.12), in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        .frame(width: 350)
+        .background(Color(white: 0.15), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Actions")
@@ -691,8 +814,8 @@ struct LauncherFormView: View {
                         let field = form.fields[index]
                         HStack(alignment: .top, spacing: 16) {
                             Text(field.label)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.6))
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(Color.white.opacity(0.62))
                                 .frame(width: 120, alignment: .trailing)
                                 .padding(.top, 8)
                             VStack(alignment: .leading, spacing: 5) {
@@ -701,10 +824,10 @@ struct LauncherFormView: View {
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 14))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(focus == field.id ? mark.opacity(0.8) : Color.white.opacity(0.12), lineWidth: 1))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(focus == field.id ? Color.white.opacity(0.45) : Color.white.opacity(0.14), lineWidth: 1.5))
                                     .focused($focus, equals: field.id)
                                     .accessibilityLabel(field.label)
                                 if !field.note.isEmpty {
@@ -768,20 +891,28 @@ private struct FactList: View {
 
     var body: some View {
         let shown = facts.filter { !$0.1.isEmpty }
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Information")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.45))
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+                .accessibilityAddTraits(.isHeader)
             ForEach(Array(shown.enumerated()), id: \.offset) { index, fact in
-                if index > 0 { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1) }
                 HStack(spacing: 12) {
-                    Text(fact.0).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.48))
+                    Text(fact.0).font(.system(size: 12.5)).foregroundStyle(Color.white.opacity(0.5))
                     Spacer(minLength: 8)
-                    Text(fact.1).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.88)).lineLimit(1).truncationMode(.middle)
+                    Text(fact.1).font(.system(size: 12.5)).foregroundStyle(Color.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
                 }
+                .padding(.horizontal, 8)
                 .frame(height: 28)
+                .background(Color.white.opacity(index % 2 == 0 ? 0.045 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, Launcher.pillHeight + 18)
     }
 }
 
@@ -804,7 +935,9 @@ private struct TextDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
-            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+            .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding([.horizontal, .top], 10)
             FactList(facts: facts)
         }
     }
@@ -842,7 +975,6 @@ private struct ClipDetail: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
                 FactList(facts: facts)
             }
         case .color:
@@ -853,13 +985,13 @@ private struct ClipDetail: View {
                     Text(clip.text ?? "").font(.system(size: 15, weight: .semibold, design: .monospaced)).foregroundStyle(.white).textSelection(.enabled)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
                 FactList(facts: facts)
             }
         case .image, .screenshot, .file:
             VStack(spacing: 0) {
                 picture.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
-                Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+                    .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding([.horizontal, .top], 10)
                 FactList(facts: facts + [("Name", (clip.paths?.first as NSString?)?.lastPathComponent ?? "")])
             }
         }
@@ -915,7 +1047,8 @@ private struct FileDetail: View {
     var body: some View {
         VStack(spacing: 0) {
             FilePicture(path: path).padding(18).frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding([.horizontal, .top], 10)
             FactList(facts: facts)
         }
     }
@@ -943,7 +1076,6 @@ private struct EventDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
-            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
             FactList(facts: [("Calendar", event.calendar), ("Place", event.place.replacingOccurrences(of: "\n", with: ", "))])
         }
     }

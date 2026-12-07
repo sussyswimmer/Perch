@@ -509,18 +509,25 @@ final class AIChat: ObservableObject {
 /// The conversation as it shows under the launcher's field.
 struct AIChatView: View {
     @ObservedObject var chat: AIChat
+    /// Room left at the bottom for the launcher's floating buttons.
+    let bottomRoom: CGFloat
     let openSettings: () -> Void
-    @State private var copied = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        if chat.turns.isEmpty {
+            Text("Ask Anything")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .padding(.bottom, bottomRoom)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(chat.turns) { turn in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(turn.question)
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(Color.white.opacity(0.55))
                                     .lineLimit(2)
                                 answer(turn)
@@ -528,16 +535,15 @@ struct AIChatView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(turn.id)
                         }
-                        Color.clear.frame(height: 1).id("end")
+                        // Room under the last answer, so it can scroll clear of the buttons.
+                        Color.clear.frame(height: bottomRoom).id("end")
                     }
                     .padding(.horizontal, 20)
-                    .padding(.vertical, 14)
+                    .padding(.top, 14)
                 }
                 .onChange(of: chat.lastAnswer) { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.turns.count) { proxy.scrollTo("end", anchor: .bottom) }
             }
-            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
-            footer
         }
     }
 
@@ -597,55 +603,5 @@ struct AIChatView: View {
             .foregroundStyle(Color.white.opacity(0.94))
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 10) {
-            if let turn = chat.turns.last {
-                // Which provider answered, and with which model.
-                HStack(spacing: 6) {
-                    Circle().fill(chat.busy ? Color(hex: "#FFB13B") : Color(hex: "#7CF29A")).frame(width: 6, height: 6)
-                    Text((turn.provider.title + " · " + turn.model).uppercased())
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                        .tracking(1)
-                        .foregroundStyle(Color.white.opacity(0.62))
-                        .lineLimit(1)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Answered by " + turn.provider.title + ", model " + turn.model)
-            }
-            Spacer(minLength: 8)
-            if chat.busy {
-                pill("Stop", "stop.fill") { chat.cancel() }
-            } else if !chat.lastAnswer.isEmpty {
-                pill(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(chat.lastAnswer, forType: .string)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-                }
-                pill(chat.continuing ? "In chat" : "Continue in chat", "bubble.left.and.bubble.right.fill", active: chat.continuing) {
-                    chat.continuing = true
-                    Launcher.shared.focusField()
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 40)
-    }
-
-    private func pill(_ title: String, _ symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-                Text(title).font(.system(size: 11.5, weight: .semibold))
-            }
-            .foregroundStyle(active ? Color.black : Color.white.opacity(0.92))
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(active ? Color.white : Color.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
     }
 }
