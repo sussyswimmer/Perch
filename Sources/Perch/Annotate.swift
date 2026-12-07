@@ -112,7 +112,7 @@ enum MarkPainter {
                     layer.fill(circle, with: .color(mark.color))
                 }
                 let ink: Color = mark.color.luminance > 0.6 ? .black : .white
-                context.draw(Text(String(mark.number)).font(.system(size: unit * 4, weight: .bold, design: .rounded)).foregroundColor(ink), at: mark.start, anchor: .center)
+                context.draw(Text(String(mark.number)).font(.system(size: unit * 4, weight: .bold)).foregroundColor(ink), at: mark.start, anchor: .center)
             case .crop:
                 break
             }
@@ -312,7 +312,7 @@ struct AnnotateView: View {
                                 .font(.system(size: 14, weight: .medium))
                                 .frame(height: 16)
                             Text(tool.title.uppercased())
-                                .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
                                 .tracking(0.6)
                         }
                         .foregroundStyle(active ? Color.black : Color.white.opacity(0.86))
@@ -360,7 +360,7 @@ struct AnnotateView: View {
 
             if let note {
                 Text(note.uppercased())
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
                     .tracking(1)
                     .foregroundStyle(Color.white.opacity(0.7))
             }

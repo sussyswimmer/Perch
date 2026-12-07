@@ -491,7 +491,7 @@ struct ScratchpadView: View {
                         ForEach(Array(store.pads.enumerated()), id: \.element.id) { index, pad in
                             Button { store.current = pad.id } label: {
                                 Text(String(index + 1))
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 11, weight: .semibold))
                                     .frame(width: 24, height: 20)
                                     .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(pad.id == store.current ? 0.22 : 0.07)))
                                     .contentShape(Rectangle())

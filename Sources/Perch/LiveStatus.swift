@@ -434,7 +434,7 @@ struct LiveChipsRight: View {
             Circle().fill(Color(hex: "#FF453A")).frame(width: 8, height: 8)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(Fmt.clock(context.date.timeIntervalSince(recorder.startedAt)))
-                    .font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(.white).fixedSize()
+                    .font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(.white).fixedSize()
             }
             Button { recorder.stop() } label: {
                 Image(systemName: "stop.fill").font(.system(size: 7, weight: .heavy)).foregroundStyle(.white)
@@ -446,12 +446,12 @@ struct LiveChipsRight: View {
         }
         if focus.active {
             RingGauge(value: focus.progress, color: Color(hex: "#7CF29A"), width: 2.5, animated: false).frame(width: side, height: side)
-            Text(Fmt.clock(focus.remaining.rounded(.up))).font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(Fmt.clock(focus.remaining.rounded(.up))).font(.system(size: 11, weight: .bold)).monospacedDigit()
                 .foregroundStyle(Color(hex: "#7CF29A")).fixedSize()
         }
         if sleep.active {
             Image(systemName: "moon.fill").font(.system(size: 9)).foregroundStyle(Color(hex: "#C58CFF"))
-            Text(sleep.label).font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(Color(hex: "#C58CFF")).fixedSize()
+            Text(sleep.label).font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(Color(hex: "#C58CFF")).fixedSize()
         }
         DaylightChip(side: side)
     }
@@ -482,7 +482,7 @@ struct LiveTab: View {
     }
 
     private func heading(_ text: String) -> some View {
-        Text(text.uppercased()).font(.system(size: 9, weight: .semibold, design: .monospaced)).tracking(1).foregroundStyle(t.dim)
+        Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
     }
 
     private var sessions: some View {

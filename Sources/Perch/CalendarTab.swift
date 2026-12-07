@@ -31,7 +31,9 @@ struct CalendarTab: View {
     private static let hourWidth: CGFloat = 104
     private var calendar: Calendar { Calendar.current }
     private var isToday: Bool { calendar.isDateInToday(service.dayShown) }
-    private var red: Color { t.look.mono ? t.accent : Color(hex: "#FF453A") }
+    /// Red, as in Calendar, unless the palette draws in a dark accent. A white accent would hide
+    /// the white number of today.
+    private var red: Color { t.look.mono && t.accent.luminance < 0.9 ? t.accent : Color(hex: "#FF453A") }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -78,10 +80,10 @@ struct CalendarTab: View {
         let day = service.dayShown
         return VStack(alignment: .leading, spacing: 0) {
             Text(day.formatted(.dateTime.weekday(.wide)).uppercased())
-                .font(.system(size: 10, weight: .bold, design: .monospaced)).tracking(1)
+                .font(.system(size: 10, weight: .bold).monospacedDigit()).tracking(1)
                 .foregroundStyle(isToday ? red : t.dim).lineLimit(1).minimumScaleFactor(0.7)
             Text(day.formatted(.dateTime.day()))
-                .font(.system(size: 46, weight: .bold, design: .rounded)).monospacedDigit()
+                .font(.system(size: 46, weight: .bold)).monospacedDigit()
             Text(day.formatted(.dateTime.month(.wide).year()))
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(t.dim).lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 2)
@@ -128,19 +130,19 @@ struct CalendarTab: View {
         let rows = max((lanes.values.max() ?? 0) + 1, 1)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-                Text("ALL DAY").font(.system(size: 8.5, weight: .semibold, design: .monospaced)).tracking(0.8).foregroundStyle(t.dim)
+                Text("All day").font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
                 if whole.isEmpty {
-                    Text(service.day.isEmpty ? "Nothing on this day" : "None").font(.system(size: 10.5)).foregroundStyle(t.dim)
+                    Text(service.day.isEmpty ? "Nothing on this day" : "None").font(.system(size: 11)).foregroundStyle(t.dim)
                 }
                 ForEach(whole.prefix(4)) { event in
-                    Text(event.title).font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
+                    Text(event.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                         .padding(.horizontal, 7).frame(height: 18)
                         .background(event.color.opacity(0.32), in: Capsule())
                         .overlay(Capsule().strokeBorder(event.color.opacity(0.7), lineWidth: 1))
                 }
                 if whole.count > 4 { Text("+" + String(whole.count - 4)).font(.system(size: 10, weight: .semibold)).foregroundStyle(t.dim) }
                 Spacer(minLength: 0)
-                Button("Open Calendar") { openCalendar() }.buttonStyle(.plain).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(t.accent)
+                Button("Open Calendar") { openCalendar() }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(t.accent)
             }
             .frame(height: 18)
             ScrollViewReader { reader in
@@ -178,7 +180,7 @@ struct CalendarTab: View {
                 HStack(spacing: 0) {
                     ForEach(0..<24, id: \.self) { hour in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(hourLabel(hour)).font(.system(size: 8.5, weight: .semibold, design: .monospaced)).foregroundStyle(t.dim).frame(height: 10)
+                            Text(hourLabel(hour)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(t.dim).frame(height: 10)
                             Rectangle().fill(t.faint).frame(width: 1).frame(maxHeight: .infinity)
                         }
                         .frame(width: width, alignment: .leading)
@@ -214,9 +216,9 @@ struct CalendarTab: View {
             HStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 1.5).fill(event.color).frame(width: 3)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(event.title).font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
+                    Text(event.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                     if height > 25 {
-                        Text(event.place.isEmpty ? times : times + " · " + event.place).font(.system(size: 9)).foregroundStyle(t.dim).lineLimit(1)
+                        Text(event.place.isEmpty ? times : times + " · " + event.place).font(.system(size: 11)).foregroundStyle(t.dim).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -260,7 +262,7 @@ struct CalendarTab: View {
             }
             HStack(spacing: 0) {
                 ForEach(Array(names.enumerated()), id: \.offset) { _, name in
-                    Text(name).font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundStyle(t.dim).frame(maxWidth: .infinity)
+                    Text(name).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(t.dim).frame(maxWidth: .infinity)
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 1) {
@@ -273,7 +275,7 @@ struct CalendarTab: View {
                         let chosen = calendar.isDate(date, inSameDayAs: service.dayShown)
                         Button { show(date) } label: {
                             Text(String(cell - lead + 1))
-                                .font(.system(size: 9.5, weight: today || chosen ? .bold : .medium)).monospacedDigit()
+                                .font(.system(size: 11, weight: today || chosen ? .bold : .medium)).monospacedDigit()
                                 .foregroundStyle(today ? Color.white : t.fg)
                                 .frame(maxWidth: .infinity).frame(height: 13)
                                 .background {

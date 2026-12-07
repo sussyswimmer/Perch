@@ -320,7 +320,7 @@ struct NoticeView: View {
                 if let battery {
                     ZStack {
                         RingGauge(value: battery, color: Color(hex: "#34D15A"), width: 3.5)
-                        Text(String(Int((battery * 100).rounded()))).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        Text(String(Int((battery * 100).rounded()))).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                     }
                     .frame(width: 36, height: 36)
                     .transition(.scale.combined(with: .opacity))

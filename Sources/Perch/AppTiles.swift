@@ -294,9 +294,9 @@ struct SoloAppTile: View {
             .phaseAnimator([false, true], trigger: hops) { icon, up in
                 icon.offset(y: up && !reduceMotion ? -t.h * 0.22 : 0)
             } animation: { up in
-                up ? .easeOut(duration: 0.1) : .spring(response: 0.28, dampingFraction: 0.5)
+                up ? Motion.press : Motion.release
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: hovering)
+            .animation(reduceMotion ? nil : Motion.release, value: hovering)
             .background(GeometryReader { g in
                 Color.clear
                     .onAppear { frame = g.frame(in: .global) }
@@ -549,7 +549,7 @@ struct LinkTile: View {
                     Image(systemName: "link.badge.plus").font(.system(size: t.h * 0.34, weight: .medium)).foregroundStyle(t.dim)
                 } else {
                     Text(String(name.first { $0.isLetter || $0.isNumber } ?? "#").uppercased())
-                        .font(.system(size: t.h * 0.44, weight: .bold, design: .rounded))
+                        .font(.system(size: t.h * 0.44, weight: .bold))
                         .foregroundStyle(t.accent)
                 }
             }
@@ -571,9 +571,9 @@ struct LinkTile: View {
         .phaseAnimator([false, true], trigger: hops) { icon, up in
             icon.offset(y: up && !reduceMotion ? -t.h * 0.2 : 0)
         } animation: { up in
-            up ? .easeOut(duration: 0.1) : .spring(response: 0.28, dampingFraction: 0.5)
+            up ? Motion.press : Motion.release
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: hovering)
+        .animation(reduceMotion ? nil : Motion.release, value: hovering)
         .overlay(alignment: .top) {
             if hovering && inDock { NameBubble(text: name).offset(y: -30) }
         }

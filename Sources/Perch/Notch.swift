@@ -199,6 +199,9 @@ final class NotchController: ObservableObject {
     }
     /// Keeps an open panel open whatever the pointer does, for the development aid that measures it.
     var pinnedOpen = false
+    /// The panel opened from the keyboard. It stays open until the key comes again, Escape, or the
+    /// pointer has been on it and left.
+    private weak var heldByKey: NotchSurface?
     private var running = false
     private var timer: Timer?
     private var monitors: [Any] = []
@@ -237,12 +240,30 @@ final class NotchController: ObservableObject {
                 MainActor.assumeIsolated { self?.local(event) ?? event }
             }) { monitors.append(local) }
         }
+        NotchKey.shared.apply(running: true)
         rebuild()
+    }
+
+    /// Opens the panel on the display with the pointer, or closes whatever is open. For the key.
+    func toggleFromKey() {
+        if let open = surfaces.first(where: { $0.expanded }) {
+            collapse(open)
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        guard let surface = surfaces.first(where: { $0.screenID == number }) ?? surfaces.first else { return }
+        expand(surface)
+        heldByKey = surface
+        // Key, so that Escape and the search field work without a click.
+        surface.panel.makeKeyAndOrderFront(nil)
     }
 
     private func stop() {
         guard running else { return }
         running = false
+        NotchKey.shared.apply(running: false)
         timer?.invalidate()
         timer = nil
         monitors.forEach(NSEvent.removeMonitor)
@@ -377,6 +398,8 @@ final class NotchController: ObservableObject {
             let rect = surface.hitRect
             if surface.expanded {
                 let inside = rect.insetBy(dx: -14, dy: -14).contains(mouse)
+                // Once the pointer comes to a panel the key opened, the pointer is in charge of it.
+                if inside, heldByKey === surface { heldByKey = nil }
                 if inside || holdsOpen(surface) {
                     surface.outsideSince = nil
                 } else if let since = surface.outsideSince {
@@ -414,7 +437,7 @@ final class NotchController: ObservableObject {
 
     /// Things that keep an open panel open while the pointer is elsewhere.
     private func holdsOpen(_ surface: NotchSurface) -> Bool {
-        if pinnedOpen || DockUI.shared.popover != nil || NSEvent.pressedMouseButtons != 0 { return true }
+        if pinnedOpen || heldByKey === surface || DockUI.shared.popover != nil || NSEvent.pressedMouseButtons != 0 { return true }
         // A menu or an alert opened from the panel: the pointer is on it, not on the panel.
         if RunLoop.current.currentMode == .eventTracking || NSApp.modalWindow != nil { return true }
         if !(surface.panel.childWindows ?? []).isEmpty { return true }
@@ -437,6 +460,7 @@ final class NotchController: ObservableObject {
 
     func collapse(_ surface: NotchSurface) {
         guard surface.expanded else { return }
+        if heldByKey === surface { heldByKey = nil }
         surface.expanded = false
         surface.hoverSince = nil
         NotchStore.shared.editing = false

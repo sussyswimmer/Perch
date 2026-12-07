@@ -8,7 +8,8 @@ import UniformTypeIdentifiers
 // right edge, Perch's bird flies out of it with the picture on a cord, holds it up, and lets it
 // go into the notch. Everything is Core Animation, so the window server moves it.
 
-/// The bird in flight, as character maps. It faces left, the way it flies across the screen.
+/// The bird in flight. It faces left, the way it flies across the screen. The character maps below
+/// set its size; the bird itself is drawn from Perch's mark.
 enum CarrierBird {
     // b body, d wing, w belly, k eye, o beak and feet. Sixteen columns.
     static let up = [
@@ -36,20 +37,6 @@ enum CarrierBird {
         "...bwwwddddb....",
         "....bbbbdddd....",
         "......o..odd....",
-    ]
-    /// The bird at rest, the same one as on the pixel bird tile, for the icon of the phone page.
-    static let rest = [
-        "............",
-        "....bbbb....",
-        "...bbbbbb...",
-        "..bbbbkbboo.",
-        "..bbbbbbbo..",
-        ".bbbwwwbbb..",
-        ".bbwwwwwbb..",
-        ".bbwwwwwbb..",
-        "..bbwwwbb...",
-        "...bbbbb....",
-        "....o..o....",
     ]
     static let columns = 16
 
@@ -91,6 +78,30 @@ enum CarrierBird {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         fill(rows, in: context, origin: .zero, cell: CGFloat(cell))
+        return context.makeImage()
+    }
+
+    /// The bird of Perch's mark, facing left the way it flies, tipped up or down a little for each
+    /// beat of its wings. The same bird as the app icon.
+    static func markImage(size: CGSize, tilt: CGFloat, scale: CGFloat = 2) -> CGImage? {
+        let width = Int(size.width * scale), height = Int(size.height * scale)
+        guard width > 0, height > 0, let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        let w = CGFloat(width), h = CGFloat(height)
+        let shape = PerchMark.bird
+        let path = PerchMark.fitted(shape, into: CGRect(x: 0, y: 0, width: w, height: h).insetBy(dx: w * 0.1, dy: h * 0.1), box: shape.boundingBoxOfPath)
+        context.translateBy(x: w / 2, y: h / 2)
+        context.scaleBy(x: -1, y: 1)
+        context.rotate(by: tilt)
+        context.translateBy(x: -w / 2, y: -h / 2)
+        // A soft shadow, so the light bird reads over a light window too.
+        context.setShadow(offset: .zero, blur: 5 * scale, color: color(0x000000, 0.4))
+        context.addPath(path)
+        context.setFillColor(color(PerchMark.ink))
+        context.fillPath()
         return context.makeImage()
     }
 
@@ -489,9 +500,8 @@ final class CarrierScene: NSView {
         let bird = CALayer()
         bird.bounds = CGRect(origin: .zero, size: birdSize)
         bird.position = from
-        bird.magnificationFilter = .nearest
-        bird.minificationFilter = .nearest
-        let wingsUp = CarrierBird.image(CarrierBird.up), wingsDown = CarrierBird.image(CarrierBird.down)
+        let wingsUp = CarrierBird.markImage(size: birdSize, tilt: 0.14)
+        let wingsDown = CarrierBird.markImage(size: birdSize, tilt: -0.06)
         bird.contents = wingsUp
         if let wingsUp, let wingsDown {
             let flap = CAKeyframeAnimation(keyPath: "contents")

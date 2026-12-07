@@ -52,14 +52,14 @@ struct TileStyle {
         }
     }
 
-    /// The data face: numbers and small capital labels.
+    /// The data face: the system face with digits of one width, so readings do not jiggle.
     func mono(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
-        refined ? .system(size: size * u, weight: weight).monospacedDigit() : .system(size: size * u, weight: weight, design: .monospaced)
+        .system(size: size * u, weight: weight).monospacedDigit()
     }
 
-    /// The reading face: names and titles.
+    /// The reading face: names and titles, in the same system face.
     func text(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
-        .system(size: size * u, weight: weight, design: refined ? .default : .rounded)
+        .system(size: size * u, weight: weight)
     }
 }
 
@@ -82,7 +82,8 @@ extension TileSpec {
     }
 }
 
-/// The rounded box of a tile.
+/// The rounded box of a tile. No outline: tiles stand apart by their fill and the space between
+/// them, and only the bar itself has an edge.
 struct TileShell<Content: View>: View {
     let size: TileSize
     /// True for content with a clear background of its own, such as a sticker: no box behind it.
@@ -103,12 +104,11 @@ struct TileShell<Content: View>: View {
             .frame(width: (t.h * size.units).rounded(), height: t.h)
             .background(bare ? Color.clear : t.fill)
             .clipShape(shape)
-            .overlay(shape.strokeBorder(t.fg.opacity(bare ? 0 : 0.09), lineWidth: 1))
             .contentShape(shape)
     }
 }
 
-/// The small capital label of a gauge.
+/// The small label of a gauge, in sentence case and the quieter color.
 struct TileLabel: View {
     let text: String
     @Environment(\.tile) private var t
@@ -116,9 +116,8 @@ struct TileLabel: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text.uppercased())
-            .font(t.mono(8, .semibold))
-            .tracking(0.9 * t.u)
+        Text(text)
+            .font(t.text(9.5, .semibold))
             .foregroundStyle(t.dim)
             .lineLimit(1)
             .fixedSize()
@@ -160,12 +159,6 @@ struct Sparkline: View {
 
     var body: some View {
         Canvas { context, size in
-            // A dotted rule through the middle, as on a scope.
-            var rule = Path()
-            rule.move(to: CGPoint(x: 0, y: size.height / 2))
-            rule.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-            context.stroke(rule, with: .color(t.faint), style: StrokeStyle(lineWidth: 1, dash: [1, 3]))
-
             let top = max(ceiling ?? max(values.max() ?? 0, second.max() ?? 0), 0.0001)
             draw(second, top: top, color: secondColor, filled: false, in: &context, size: size)
             draw(values, top: top, color: color, filled: true, in: &context, size: size)
@@ -189,10 +182,7 @@ struct Sparkline: View {
             area.addLine(to: CGPoint(x: size.width, y: size.height))
             area.addLine(to: CGPoint(x: start, y: size.height))
             area.closeSubpath()
-            context.fill(area, with: .linearGradient(
-                Gradient(colors: [color.opacity(0.34), color.opacity(0)]),
-                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
-            ))
+            context.fill(area, with: .color(color.opacity(0.16)))
         }
         context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
     }
@@ -326,8 +316,8 @@ struct TileMenu: View {
     }
 }
 
-/// Edit-mode behavior of one tile: it wiggles, shows a remove button and can be dragged to a
-/// new place. Outside edit mode only apps and gaps move: like the icons of a dock they can be
+/// Edit-mode behavior of one tile: it gets an outline and a remove button and can be dragged to
+/// a new place. It does not wiggle: that is the phone's gesture, and the Mac's widgets stay still. Outside edit mode only apps and gaps move: like the icons of a dock they can be
 /// dragged at any time, and dragged up and off the bar to remove them.
 struct TileEditing: ViewModifier {
     let spec: TileSpec
@@ -337,7 +327,6 @@ struct TileEditing: ViewModifier {
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var model = DockModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var wiggle = false
     @State private var pointer: CGFloat = 0
     @State private var consumed: CGFloat = 0
     @State private var removing = false
@@ -349,14 +338,15 @@ struct TileEditing: ViewModifier {
 
     func body(content: Content) -> some View {
         let dragging = ui.draggingTile == spec.id
-        // Wide tiles turn less, so their ends move about as far as a small tile's.
-        let angle = ui.editing && !reduceMotion && !dragging ? (wiggle ? 1.3 : -1.3) / Double(max(1, spec.size.units)) : 0
         content
             .allowsHitTesting(!ui.editing)
             .overlay {
-                if ui.editing { Color.clear.contentShape(Rectangle()) }
+                if ui.editing {
+                    RoundedRectangle(cornerRadius: LayoutStore.shared.look.radius > 0 ? max(6, min(h * 0.3, CGFloat(LayoutStore.shared.look.radius) - 7)) : 6, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.45), lineWidth: 1)
+                        .contentShape(Rectangle())
+                }
             }
-            .rotationEffect(.degrees(angle))
             .overlay(alignment: .topLeading) {
                 if ui.editing {
                     Button { store.remove(spec.id) } label: {
@@ -381,12 +371,9 @@ struct TileEditing: ViewModifier {
             .scaleEffect(dragging ? 1.05 : 1)
             .offset(x: pointer - consumed, y: dragging ? -5 : 0)
             .zIndex(dragging ? 3 : 0)
-            .animation(ui.editing && !reduceMotion ? .easeInOut(duration: 0.13).repeatForever(autoreverses: true) : .easeOut(duration: 0.15), value: wiggle)
             .animation(.easeOut(duration: 0.14), value: dragging)
             .animation(.easeOut(duration: 0.12), value: removing)
             .gesture(ui.editing || loose ? drag : nil)
-            .onChange(of: ui.editing) { _, editing in wiggle = editing }
-            .onAppear { wiggle = ui.editing }
     }
 
     private func width(of tile: TileSpec) -> CGFloat {

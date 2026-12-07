@@ -347,7 +347,7 @@ struct NetworkTab: View {
                 Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(color).accessibilityHidden(true)
                 Text(title).font(PanelStyle.caption).foregroundStyle(PanelStyle.dim)
             }
-            Text(Fmt.rate(value)).font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(PanelStyle.text).lineLimit(1).minimumScaleFactor(0.7)
+            Text(Fmt.rate(value)).font(.system(size: 17, weight: .semibold).monospacedDigit()).foregroundStyle(PanelStyle.text).lineLimit(1).minimumScaleFactor(0.7)
             PanelSpark(values: history, color: color).frame(height: 26)
         }
         .padding(10)
@@ -525,10 +525,10 @@ private struct ControlGroup: View {
                         .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(shut ? 0 : 90))
                         .accessibilityHidden(true)
-                    Text(group.title.uppercased()).font(PanelStyle.label).tracking(0.7)
+                    Text(group.title).font(PanelStyle.label)
                     Spacer()
                     Text(count)
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(on > 0 ? PanelStyle.accent : PanelStyle.faint)
                 }
                 .foregroundStyle(PanelStyle.dim)

@@ -331,7 +331,7 @@ struct PortsPage: View {
                     if tools.ports.isEmpty { PanelNote(text: tools.loading ? "Reading…" : "No open ports").padding(6) }
                     ForEach(tools.ports) { port in
                         HStack(spacing: 8) {
-                            Text(String(port.port)).font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(PanelStyle.text).frame(width: 52, alignment: .leading)
+                            Text(String(port.port)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(PanelStyle.text).frame(width: 52, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(port.command).font(PanelStyle.title).foregroundStyle(PanelStyle.text).lineLimit(1)
                                 Text(port.address == "*" ? "Open to the network" : "This Mac only").font(PanelStyle.caption).foregroundStyle(port.address == "*" ? PanelStyle.warn : PanelStyle.faint)
@@ -399,7 +399,7 @@ struct ColorsPage: View {
             HStack(spacing: 5) {
                 ForEach(ColorPick.Format.allCases) { format in
                     Button { colors.format = format } label: {
-                        Text(format.title).font(.system(size: 10.5, weight: .medium)).frame(maxWidth: .infinity).frame(height: 28)
+                        Text(format.title).font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 28)
                     }
                     .buttonStyle(PanelButtonStyle(selected: colors.format == format))
                     .accessibilityAddTraits(colors.format == format ? .isSelected : [])
@@ -440,7 +440,7 @@ struct LayoutPage: View {
                     Button { WindowMover.shared.perform(action) } label: {
                         VStack(spacing: 5) {
                             Image(systemName: action.symbol).font(.system(size: 16, weight: .medium)).frame(height: 20)
-                            Text(action.title).font(.system(size: 10.5, weight: .medium)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
+                            Text(action.title).font(.system(size: 11, weight: .medium)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
                         }
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity)

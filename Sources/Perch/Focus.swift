@@ -150,9 +150,9 @@ struct FocusCard: View {
     var body: some View {
         let green = t.look.mono ? t.accent : Color(hex: "#7CF29A")
         VStack(alignment: .leading, spacing: 4) {
-            Text("FOCUS SESSION").font(.system(size: 9, weight: .semibold, design: .monospaced)).tracking(1).foregroundStyle(t.dim)
+            Text("Focus session").font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
             Text(focus.active ? Fmt.clock(focus.remaining.rounded(.up)) : String(focus.minutes) + ":00")
-                .font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(focus.active ? green : t.fg)
+                .font(.system(size: 34, weight: .bold)).monospacedDigit().foregroundStyle(focus.active ? green : t.fg)
             Text(focus.note ?? String(focus.blockedApps.count) + " apps and " + String(focus.blockedSites.count) + " sites kept away")
                 .font(.system(size: 10.5)).foregroundStyle(t.dim).lineLimit(1)
             Spacer(minLength: 0)
@@ -223,8 +223,9 @@ struct FocusTile: View {
                     .buttonStyle(.plain)
                     .help(focus.active ? "Time left" : "Click to change the length")
                     if spec.size != .wide {
-                        Text(String(focus.blockedApps.count + focus.blockedSites.count) + " blocked")
-                            .font(t.mono(8, .semibold)).foregroundStyle(t.dim).lineLimit(1)
+                        // Nothing is blocked while the switch is off: the apps and sites are only on the list.
+                        Text(String(focus.blockedApps.count + focus.blockedSites.count) + (focus.active ? " blocked" : " on the list"))
+                            .font(t.text(9.5, .medium)).foregroundStyle(t.dim).lineLimit(1)
                     }
                 }
                 if spec.size == .wide {
@@ -279,7 +280,7 @@ struct FocusTile: View {
             }
             .frame(width: 31 * t.u, height: height)
             .contentShape(Rectangle())
-            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: focus.active)
+            .animation(Motion.smooth, value: focus.active)
         }
         .buttonStyle(PressableStyle())
         .help(focus.active ? "On until the time is up" : "Turn on focus for " + String(focus.minutes) + " minutes")

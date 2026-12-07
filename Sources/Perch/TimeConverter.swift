@@ -137,7 +137,7 @@ struct TimeConverterTile: View {
     /// The first line names your own zone, or how far it has moved from now.
     private func name(_ id: String, here: Bool) -> String {
         if here && offset != 0 { return Self.offsetText(offset) }
-        return Self.city(id).uppercased()
+        return Self.city(id)
     }
 
     @ViewBuilder private var menu: some View {

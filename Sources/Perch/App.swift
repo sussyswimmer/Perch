@@ -235,10 +235,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // An update opened this copy: the page about it comes up instead of Settings.
         } else if updated && !firstRun {
             // An update with no page: back to work without a window.
-        } else if firstRun || !LaunchContext.atLogin {
-            // Opening Perch opens Settings, the icon growing into the window. The first thing a
-            // new user sees is every part of Perch, each with its switch.
-            showSettings(pane: firstRun ? .features : nil, opening: prefs.openingAnimation)
+        } else if firstRun {
+            // The first run is three short steps, not all of Settings. The opening animation
+            // plays once, into that window.
+            FirstRun.shared.show()
+        } else if !LaunchContext.atLogin {
+            // Opening Perch opens Settings.
+            showSettings(opening: prefs.openingAnimation)
         } else if prefs.openingAnimation {
             // At login Perch starts without a window: the card plays and fades.
             OpeningAnimation.shared.play()
@@ -626,6 +629,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func snapshotExtras(directory: String) {
         typealias Shot = (name: String, size: CGSize, view: () -> AnyView)
         var shots: [Shot] = []
+        // The three steps of the first run.
+        for step in 0..<3 {
+            shots.append(("first-run-" + String(step + 1), FirstRunView.size, { AnyView(FirstRunView(step: step) {}) }))
+        }
         let notices = NoticeCenter.shared
         for hasNotch in [true, false] {
             let surface = NotchController.shared.previewSurface(hasNotch: hasNotch)

@@ -91,7 +91,7 @@ struct TrashTile: View {
             .resizable()
             .frame(width: size, height: size)
             .scaleEffect(targeted ? 1.15 : 1, anchor: .bottom)
-            .animation(.spring(response: 0.24, dampingFraction: 0.7), value: targeted)
+            .animation(Motion.snappy, value: targeted)
             .contentShape(Rectangle())
             .onTapGesture { NSWorkspace.shared.open(trashURL) }
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in

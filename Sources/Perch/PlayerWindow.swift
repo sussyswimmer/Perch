@@ -114,7 +114,7 @@ struct PlayerView: View {
                         // The glow is larger than the window; it must not make the layout larger too.
                         .frame(width: size.width, height: size.height)
                         .offset(x: lyrics ? -size.width * 0.18 : 0)
-                        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: lyrics)
+                        .animation(Motion.smooth, value: lyrics)
                     if lyrics {
                         LyricsLines(now: now, size: min(size.height * 0.04, 34), around: 2)
                             .frame(width: size.width * 0.36, height: size.height * 0.5)
@@ -239,9 +239,9 @@ struct PlayerView: View {
             control("hifispeaker.fill", "Sound output") { AudioOutputs.showMenu() }
             control(SleepTimer.shared.active ? "moon.fill" : "moon", "Sleep timer", on: SleepTimer.shared.active) { SleepTimer.shared.showMenu() }
             if SpotifyQueue.shared.connected, media.now?.player == "com.spotify.client" {
-                control("list.bullet", "Up Next", on: panel == "queue") { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { panel = panel == "queue" ? "" : "queue" } }
+                control("list.bullet", "Up Next", on: panel == "queue") { withAnimation(Motion.smooth) { panel = panel == "queue" ? "" : "queue" } }
             }
-            control("chart.bar.fill", "This week's listening", on: panel == "stats") { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { panel = panel == "stats" ? "" : "stats" } }
+            control("chart.bar.fill", "This week's listening", on: panel == "stats") { withAnimation(Motion.smooth) { panel = panel == "stats" ? "" : "stats" } }
             control("photo", "Use the Artwork as the Wallpaper", action: setWallpaper)
             control("xmark", "Close (Esc)") { PlayerWindow.shared.close() }
         }

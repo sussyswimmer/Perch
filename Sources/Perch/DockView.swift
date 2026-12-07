@@ -12,6 +12,8 @@ struct DockView: View {
     @ObservedObject private var ui = DockUI.shared
     @ObservedObject private var drawer = DrawerStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// True while the pointer is over the dock. The Space switcher shows only then.
+    @State private var pointerInside = false
 
     var body: some View {
         let size = model.iconSize(preferred: prefs.iconSize, spacing: prefs.spacing)
@@ -20,10 +22,11 @@ struct DockView: View {
             // The strip sits in the room above the bar and takes the bar's width.
             .padding(.top, DockMetrics.stripHeight + DockMetrics.stripGap)
             .overlay(alignment: .top) { strip }
+            .onHoverAlways { pointerInside = $0 }
             .environment(\.tile, TileStyle(h: size, look: store.look))
             .foregroundStyle(prefs.foreground)
-            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.items)
-            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: tiles)
+            .animation(Motion.smooth, value: model.items)
+            .animation(reduceMotion ? nil : Motion.smooth, value: tiles)
             .animation(.easeOut(duration: 0.15), value: ui.editing)
             .padding(.horizontal, 24)
             .padding(.top, max(0, DockMetrics.headroom(iconSize: size) - DockMetrics.stripHeight - DockMetrics.stripGap))
@@ -43,7 +46,12 @@ struct DockView: View {
 
     private var strip: some View {
         HStack(spacing: 6) {
-            if prefs.showSpaces { SpaceSwitcher() }
+            if prefs.showSpaces {
+                // Out of the way until the pointer is on the dock.
+                SpaceSwitcher()
+                    .opacity(pointerInside || ui.editing ? 1 : 0)
+                    .animation(Motion.release, value: pointerInside)
+            }
             Spacer(minLength: 12)
             if ui.editing {
                 pill("Add Widgets", symbol: "plus", filled: false) { Library.shared.show(section: .all) }
@@ -471,9 +479,9 @@ struct AppTile: View {
             .phaseAnimator([false, true], trigger: hops) { icon, up in
                 icon.offset(y: up && !reduceMotion ? -size * 0.22 : 0)
             } animation: { up in
-                up ? .easeOut(duration: 0.1) : .spring(response: 0.28, dampingFraction: 0.5)
+                up ? Motion.press : Motion.release
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: hovering)
+            .animation(reduceMotion ? nil : Motion.release, value: hovering)
             .frame(width: size, height: size)
             .background(GeometryReader { g in
                 Color.clear

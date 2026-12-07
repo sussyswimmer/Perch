@@ -275,7 +275,8 @@ enum SettingsTheme {
     static let tileTop = Color.white.opacity(0.11)
     static let tileBottom = Color.white.opacity(0.04)
     static let tileEdge = Color.white.opacity(0.15)
-    static let switchOn = Color.white.opacity(0.44)
+    /// A switch that is on takes the system accent, so its state reads without looking at the knob.
+    static let switchOn = Color(nsColor: .controlAccentColor)
     static let switchOff = Color.white.opacity(0.14)
     static let field = Color.white.opacity(0.07)
 }
@@ -466,7 +467,7 @@ struct SettingsView: View {
     }
 }
 
-/// The tile that marks a pane: a white symbol on a dark tile with a fine light edge.
+/// The tile that marks a pane: a white symbol on a quiet dark tile.
 struct PaneBadge: View {
     let pane: SettingsPane
     var size: CGFloat = 26
@@ -474,8 +475,7 @@ struct PaneBadge: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
         shape
-            .fill(LinearGradient(colors: [SettingsTheme.tileTop, SettingsTheme.tileBottom], startPoint: .top, endPoint: .bottom))
-            .overlay(shape.strokeBorder(SettingsTheme.tileEdge, lineWidth: 1))
+            .fill(SettingsTheme.tileTop)
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: pane.symbol)
@@ -680,7 +680,7 @@ private struct SearchField: View {
             .padding(.horizontal, 6)
             .frame(height: 32)
             .background(shape.fill(SettingsTheme.field))
-            .overlay(shape.strokeBorder(Color.white.opacity(editing ? 0.32 : 0.07), lineWidth: 1))
+            .overlay { if editing { shape.strokeBorder(Color(nsColor: .controlAccentColor).opacity(0.7), lineWidth: 1.5) } }
     }
 }
 
@@ -854,7 +854,6 @@ private struct SettingsCard: View {
                 }
                 .font(.system(size: 13.5))
                 .background(RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous).fill(SettingsTheme.card))
-                .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous).strokeBorder(SettingsTheme.cardEdge, lineWidth: 1))
             }
             if !footer.isEmpty {
                 footer.padding(.horizontal, SettingsMetrics.inset)
@@ -863,7 +862,7 @@ private struct SettingsCard: View {
     }
 }
 
-/// A switch in the look of the window: a white knob on a grey track that lightens when on.
+/// A switch in the look of the window: a white knob on a grey track that fills with the accent when on.
 struct PerchSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         if #available(macOS 15, *) {
@@ -913,7 +912,6 @@ struct PerchSwitch: View {
         Button { isOn.toggle() } label: {
             Capsule()
                 .fill(isOn ? SettingsTheme.switchOn : SettingsTheme.switchOff)
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
                 .frame(width: 46, height: 24)
                 .overlay(alignment: isOn ? .trailing : .leading) {
                     Capsule()
@@ -926,7 +924,7 @@ struct PerchSwitch: View {
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.4)
-        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: isOn)
+        .animation(reduceMotion ? nil : Motion.snappy, value: isOn)
     }
 }
 
@@ -1192,7 +1190,6 @@ struct DockStage: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(SettingsTheme.cardEdge))
         .padding(.horizontal, SettingsMetrics.margin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview of the dock with the current settings")

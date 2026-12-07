@@ -32,9 +32,9 @@ enum PanelStyle {
 
     static let title = Font.system(size: 13, weight: .medium)
     static let caption = Font.system(size: 11)
-    static let label = Font.system(size: 10.5, weight: .semibold)
-    static let number = Font.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit()
-    static let big = Font.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()
+    static let label = Font.system(size: 11, weight: .semibold)
+    static let number = Font.system(size: 12, weight: .semibold).monospacedDigit()
+    static let big = Font.system(size: 22, weight: .semibold).monospacedDigit()
 
     /// Green while there is room, orange when it gets tight, red when it is nearly gone.
     static func level(_ value: Double) -> Color {
@@ -65,9 +65,8 @@ struct PanelSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PanelStyle.gap) {
             HStack(spacing: 6) {
-                Text(title.uppercased())
+                Text(title)
                     .font(PanelStyle.label)
-                    .tracking(0.7)
                     .foregroundStyle(PanelStyle.faint)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
@@ -220,7 +219,7 @@ struct PanelRow: View {
                 Spacer(minLength: 4)
                 if !hint.isEmpty {
                     Text(hint)
-                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(PanelStyle.dim)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
@@ -305,7 +304,7 @@ struct PanelStat: View {
                 Text(title).font(PanelStyle.caption)
             }
             .foregroundStyle(PanelStyle.dim)
-            Text(value).font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+            Text(value).font(.system(size: 17, weight: .semibold).monospacedDigit()).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

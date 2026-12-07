@@ -97,7 +97,7 @@ struct AppGroupTile: View {
             }
         }
         .scaleEffect(targeted ? 1.08 : 1)
-        .animation(.spring(response: 0.24, dampingFraction: 0.7), value: targeted)
+        .animation(Motion.snappy, value: targeted)
         .opensFolder(spec, .group(spec.id), anchor: anchor, radius: t.radius)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             loadURLs(providers) { url in
@@ -160,17 +160,18 @@ struct FolderTile: View {
     var body: some View {
         let name = FileManager.default.displayName(atPath: url.path)
         let folder = url
-        TileShell(spec.size) {
-            if spec.kind == .downloads, !(icons.enabled && icons.isCustom(url.path)) {
-                DotGlyph(rows: DotGlyph.arrowDown, color: t.look.mono ? t.accent : t.signal(.down))
-                    .padding(14 * t.u)
-                    // The arrow dips when the pointer arrives and when a file lands.
-                    .offset(y: hovering && !reduceMotion ? 2 * t.u : 0)
-                    .animation(.spring(response: 0.26, dampingFraction: 0.5), value: hovering)
-                    .phaseAnimator([false, true], trigger: watch.fresh) { glyph, down in
-                        glyph.offset(y: down && !reduceMotion ? 4 * t.u : 0)
+        // Downloads is drawn like the Trash beside it: the system's own icon, with no box.
+        TileShell(spec.size, bare: spec.kind == .downloads) {
+            if spec.kind == .downloads {
+                Image(nsImage: PerchIcon.image(for: url.path))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: t.h, height: t.h)
+                    // The icon dips when a file lands.
+                    .phaseAnimator([false, true], trigger: watch.fresh) { icon, down in
+                        icon.offset(y: down && !reduceMotion ? 3 * t.u : 0)
                     } animation: { down in
-                        down ? .easeOut(duration: 0.12) : .spring(response: 0.3, dampingFraction: 0.45)
+                        down ? Motion.press : Motion.release
                     }
             } else {
                 Image(nsImage: PerchIcon.image(for: url.path))
@@ -178,7 +179,7 @@ struct FolderTile: View {
                     .interpolation(.high)
                     .padding(6 * t.u)
                     .scaleEffect(hovering && !reduceMotion ? 1.06 : 1)
-                    .animation(.spring(response: 0.26, dampingFraction: 0.6), value: hovering)
+                    .animation(Motion.release, value: hovering)
             }
         }
         .overlay(alignment: .topTrailing) {

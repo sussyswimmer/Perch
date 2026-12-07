@@ -185,7 +185,7 @@ struct TrackProgress: View {
                     }
                 }
             }
-            .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+            .font(.system(size: fontSize, weight: .semibold))
             .monospacedDigit()
             .foregroundStyle(ink.opacity(0.8))
             .accessibilityElement(children: .ignore)
@@ -796,7 +796,7 @@ struct FloatOnDrag: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.62), value: pull == .zero)
+            .animation(reduceMotion ? nil : Motion.smooth, value: pull == .zero)
             .animation(.easeOut(duration: 0.12), value: far)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12, coordinateSpace: .global)

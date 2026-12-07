@@ -8,20 +8,21 @@ import SwiftUI
 
 /// The mark as a SwiftUI shape, for the menu bar panel and Settings.
 struct PerchMarkShape: Shape {
-    /// The fold of the wing. Leave it out below about 24 points, where it only blurs.
+    /// The full drawing, with the bird's eye. Below about 24 points use the small drawing.
     var wing = true
 
     func path(in rect: CGRect) -> Path {
-        Path(PerchMark.fitted(wing ? PerchMark.whole : PerchMark.plainWhole, into: rect, flipped: true))
+        let shape = wing ? PerchMark.whole : PerchMark.plainWhole
+        return Path(PerchMark.fitted(shape, into: rect, flipped: true, box: shape.boundingBoxOfPath))
     }
 }
 
 extension PerchMark {
     /// The mark for the menu bar: a template image, so macOS colors it like the icons beside it.
     @MainActor static func menuBarImage() -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { rect in
+        let image = NSImage(size: NSSize(width: 22, height: 16), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.addPath(fitted(plainWhole, into: rect))
+            context.addPath(fitted(plainWhole, into: rect, box: plainWhole.boundingBoxOfPath))
             context.setFillColor(CGColor(gray: 0, alpha: 1))
             context.fillPath()
             return true
@@ -162,7 +163,7 @@ final class OpeningAnimation {
         plateShadow.position = center
         plateShadow.cornerRadius = corner
         plateShadow.cornerCurve = .continuous
-        plateShadow.backgroundColor = PerchMark.color(0x101522)
+        plateShadow.backgroundColor = PerchMark.color(PerchMark.plate)
         plateShadow.shadowColor = PerchMark.color(0x000000)
         plateShadow.shadowOpacity = 0.5
         plateShadow.shadowRadius = 24
@@ -174,33 +175,27 @@ final class OpeningAnimation {
         let plate = CAGradientLayer()
         plate.bounds = box
         plate.position = center
-        plate.colors = PerchMark.sky.map { PerchMark.color($0) }
-        plate.locations = PerchMark.skyStops.map { NSNumber(value: Double($0)) }
+        plate.colors = [PerchMark.color(PerchMark.plate), PerchMark.color(PerchMark.plate)]
         plate.startPoint = CGPoint(x: 0.5, y: 1)
         plate.endPoint = CGPoint(x: 0.5, y: 0)
         plate.cornerRadius = corner
         plate.cornerCurve = .continuous
         plate.masksToBounds = true
-        plate.borderWidth = 1
-        plate.borderColor = PerchMark.color(0xFFFFFF, 0.16)
+        plate.borderWidth = 0
         stage.addSublayer(plate)
 
         // The mark, laid out on a square the size of the plate, where the icon has it.
         let mark = CALayer()
         mark.bounds = box
         mark.position = center
-        let area = CGRect(x: side / 2 - side * 0.334, y: side * 0.183, width: side * 0.668, height: side * 0.668)
-        let branch = painted(PerchMark.fitted(PerchMark.branch, into: area), colors: PerchMark.wood, scale: scale)
+        let markWidth = side * 0.64
+        let area = CGRect(x: side / 2 - markWidth / 2, y: side / 2 - markWidth / 2 + side * 0.015, width: markWidth, height: markWidth)
+        let ink = [PerchMark.ink, PerchMark.ink]
+        let branch = painted(PerchMark.fitted(PerchMark.branch, into: area), colors: ink, scale: scale)
         mark.addSublayer(branch)
-        // The bird and its legs fly in together.
         let flier = CALayer()
         flier.frame = box
-        flier.addSublayer(painted(PerchMark.fitted(PerchMark.legs, into: area), colors: PerchMark.wood, scale: scale))
-        flier.addSublayer(painted(PerchMark.fitted(PerchMark.bird, into: area), colors: PerchMark.feather, scale: scale))
-        flier.shadowColor = PerchMark.color(0x000000)
-        flier.shadowOpacity = 0.35
-        flier.shadowRadius = 4
-        flier.shadowOffset = CGSize(width: 0, height: -2)
+        flier.addSublayer(painted(PerchMark.fitted(PerchMark.bird, into: area), colors: ink, scale: scale))
         mark.addSublayer(flier)
         stage.addSublayer(mark)
 
@@ -246,7 +241,7 @@ final class OpeningAnimation {
             grow.toValue = 1
             grow.mass = 1
             grow.stiffness = 240
-            grow.damping = 19
+            grow.damping = 26
             grow.duration = grow.settlingDuration
             grow.beginTime = start
             grow.fillMode = .backwards
@@ -266,11 +261,11 @@ final class OpeningAnimation {
         // The bird drops onto it and settles.
         fade(flier, from: 0, to: 1, at: start + 0.42, duration: 0.14)
         let drop = CASpringAnimation(keyPath: "transform.translation.y")
-        drop.fromValue = side * 0.5
+        drop.fromValue = side * 0.25
         drop.toValue = 0
         drop.mass = 1
         drop.stiffness = 300
-        drop.damping = 16
+        drop.damping = 26
         drop.duration = drop.settlingDuration
         drop.beginTime = start + 0.42
         drop.fillMode = .backwards

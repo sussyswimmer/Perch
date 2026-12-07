@@ -75,10 +75,8 @@ a:hover{text-decoration-thickness:.14em}
 
 /* hero */
 .hero{position:relative;padding-block:var(--s4) var(--s8)}
-.hero::before{content:"";position:absolute;inset:-120px 0 auto 0;height:520px;z-index:-1;background-image:radial-gradient(circle,rgba(18,26,44,.13) 1.2px,transparent 1.7px);background-size:14px 14px;-webkit-mask-image:linear-gradient(180deg,#000 0%,transparent 100%);mask-image:linear-gradient(180deg,#000 0%,transparent 100%)}
 .hero__grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:var(--s6) var(--s8);align-items:end}
 .hero h1{font:700 var(--t-h1)/.93 var(--display);letter-spacing:-.035em;text-wrap:balance}
-.hero h1 em{font-style:normal;color:var(--navy-2)}
 .hero__side{display:grid;gap:var(--s5);padding-bottom:var(--s2)}
 .lede{font-size:var(--t-lg);line-height:1.45;max-width:34em}
 .cta{display:flex;flex-wrap:wrap;gap:var(--s3)}
@@ -86,12 +84,9 @@ a:hover{text-decoration-thickness:.14em}
 
 /* showcase */
 .showcase{margin-top:var(--s6)}
-.stage{--dot:#2A2F6B;position:relative;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;min-height:clamp(320px,30vw,430px);border-radius:var(--r4);overflow:hidden;background:#C9D2E6;box-shadow:0 0 0 1px rgba(18,26,44,.14),0 40px 70px -40px rgba(18,26,44,.45);isolation:isolate}
+.stage{position:relative;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;min-height:clamp(320px,30vw,430px);border-radius:var(--r4);overflow:hidden;background:#C9D2E6;box-shadow:0 0 0 1px rgba(18,26,44,.14),0 40px 70px -40px rgba(18,26,44,.45);isolation:isolate}
 .wall{position:absolute;inset:0;z-index:-1;opacity:0;visibility:hidden;transition:opacity .5s ease,visibility 0s .5s}
 .pill{width:min(420px,62%);animation:drop .6s .15s var(--ease) both}
-.board{align-self:center;width:min(640px,84%);margin-block:var(--s5);color:var(--dot);transition:color .5s ease;--base:350ms}
-.board circle{fill:currentColor;opacity:.16;transition:opacity .35s ease}
-.board circle.on{opacity:1;animation:lit .5s both;animation-delay:calc(var(--c) * 22ms + var(--base))}
 .dockarea{width:100%;display:grid;gap:var(--s2);padding:0 var(--s5) var(--s5);animation:rise .8s .55s var(--ease) both}
 .switch{position:relative;z-index:1;display:inline-flex;gap:var(--s1);justify-self:start;margin-left:max(0px,calc(50% - 560px));margin-bottom:-36px}
 .switch button{min-width:64px;min-height:44px;padding:0 var(--s3);border:0;border-radius:var(--r2);background:rgba(20,24,34,.82);color:#fff;font:600 var(--t-label)/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;cursor:pointer;transition:background-color .15s ease}
@@ -146,7 +141,7 @@ kbd{font:500 .9375em/1 ui-sans-serif,system-ui,sans-serif;padding:.2em .45em;bor
 /* notch viewer */
 .viewer{display:grid;gap:var(--s5)}
 .scroller{border-radius:var(--r3);overflow-x:auto;box-shadow:0 0 0 1px rgba(18,26,44,.14);scrollbar-width:thin}
-.screen{position:relative;aspect-ratio:2080/600;min-width:820px;background:linear-gradient(165deg,#C6D4F2 0%,#E2D2EA 55%,#F6DDCB 100%)}
+.screen{position:relative;aspect-ratio:2080/600;min-width:820px;background:#2B2F36}
 .shot{position:absolute;inset:0;width:100%;height:100%;opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s .3s}
 .caps{display:grid}
 .cap{grid-area:1/1;max-width:62ch;font-size:var(--t-lg);line-height:1.45;opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s .3s}
@@ -206,29 +201,21 @@ code{font-family:var(--mono);font-size:.9em}
   .presets,.states{display:none}
 }
 .showcase:has(#p-daybreak:checked) .wall--daybreak,.showcase:has(#p-daybreak:checked) .dock__img--daybreak{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-daybreak:checked) .stage{--dot:#2A2F6B}
-.wall--daybreak{background:linear-gradient(160deg,#F5DCC6 0%,#EBC9D2 45%,#B7C5EA 100%)}
+.wall--daybreak{background:#8C97A6}
 .showcase:has(#p-control:checked) .wall--control,.showcase:has(#p-control:checked) .dock__img--control{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-control:checked) .stage{--dot:#EEF1F7}
-.wall--control{background:linear-gradient(160deg,#2E3757 0%,#161B2B 60%,#0C0F18 100%)}
+.wall--control{background:#59606C}
 .showcase:has(#p-green:checked) .wall--green,.showcase:has(#p-green:checked) .dock__img--green{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-green:checked) .stage{--dot:#7CF29A}
-.wall--green{background:linear-gradient(160deg,#143524 0%,#0A1A12 60%,#060D09 100%)}
+.wall--green{background:#4F5D57}
 .showcase:has(#p-deep:checked) .wall--deep,.showcase:has(#p-deep:checked) .dock__img--deep{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-deep:checked) .stage{--dot:#F1F2F5}
-.wall--deep{background:linear-gradient(160deg,#666E7D 0%,#3E4350 55%,#2A2E37 100%)}
+.wall--deep{background:#62666E}
 .showcase:has(#p-listening:checked) .wall--listening,.showcase:has(#p-listening:checked) .dock__img--listening{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-listening:checked) .stage{--dot:#FFE9D6}
-.wall--listening{background:linear-gradient(160deg,#E9966C 0%,#B8566B 50%,#4A2560 100%)}
+.wall--listening{background:#6E5A55}
 .showcase:has(#p-millennium:checked) .wall--millennium,.showcase:has(#p-millennium:checked) .dock__img--millennium{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-millennium:checked) .stage{--dot:#1C2740}
-.wall--millennium{background:linear-gradient(160deg,#E0E6F0 0%,#B6C2D6 55%,#8E9CB5 100%)}
+.wall--millennium{background:#7F8A97}
 .showcase:has(#p-amber:checked) .wall--amber,.showcase:has(#p-amber:checked) .dock__img--amber{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-amber:checked) .stage{--dot:#FFB13B}
-.wall--amber{background:linear-gradient(160deg,#3D2C11 0%,#1C1408 60%,#0D0A05 100%)}
+.wall--amber{background:#655C50}
 .showcase:has(#p-countdown:checked) .wall--countdown,.showcase:has(#p-countdown:checked) .dock__img--countdown{opacity:1;visibility:visible;transition-delay:0s}
-.showcase:has(#p-countdown:checked) .stage{--dot:#FF6B6B}
-.wall--countdown{background:linear-gradient(160deg,#4E1419 0%,#230A0D 60%,#120506 100%)}
+.wall--countdown{background:#6A5458}
 .viewer:has(#n-rest:checked) .shot--rest,.viewer:has(#n-rest:checked) .cap--rest{opacity:1;visibility:visible;transition-delay:0s}
 .viewer:has(#n-notice:checked) .shot--notice,.viewer:has(#n-notice:checked) .cap--notice{opacity:1;visibility:visible;transition-delay:0s}
 .viewer:has(#n-home:checked) .shot--home,.viewer:has(#n-home:checked) .cap--home{opacity:1;visibility:visible;transition-delay:0s}
@@ -253,7 +240,7 @@ code{font-family:var(--mono);font-size:.9em}
 <main id="main">
 <section class="hero wrap">
   <div class="hero__grid">
-    <h1>The Dock, rebuilt as <em>one bar of tiles.</em></h1>
+    <h1>The Dock, rebuilt as one bar of tiles.</h1>
     <div class="hero__side">
       <p class="lede">Clocks, meters, music and your apps sit side by side. A panel grows out of the notch. Perch replaces the Dock on macOS 14.4 and later, and puts it back when you quit.</p>
       <div class="cta">
@@ -275,20 +262,15 @@ code{font-family:var(--mono);font-size:.9em}
       <div class="wall wall--amber"></div>
       <div class="wall wall--countdown"></div>
       <img class="pill" src="assets/notch-pill.webp" width="472" height="40" alt="The notch panel at rest, showing album artwork and a running timer.">
-      <svg class="board" data-board viewBox="0 0 33 9" role="img" aria-label="Perch, drawn in dots"><g style="--c:0"><circle cx="0.5" cy="0.5" r=".34"/><circle cx="0.5" cy="1.5" r=".34"/><circle cx="0.5" cy="2.5" r=".34"/><circle cx="0.5" cy="3.5" r=".34"/><circle cx="0.5" cy="4.5" r=".34"/><circle cx="0.5" cy="5.5" r=".34"/><circle cx="0.5" cy="6.5" r=".34"/><circle cx="0.5" cy="7.5" r=".34"/><circle cx="0.5" cy="8.5" r=".34"/></g><g style="--c:1"><circle cx="1.5" cy="0.5" r=".34"/><circle cx="1.5" cy="1.5" r=".34"/><circle cx="1.5" cy="2.5" r=".34"/><circle cx="1.5" cy="3.5" r=".34"/><circle cx="1.5" cy="4.5" r=".34"/><circle cx="1.5" cy="5.5" r=".34"/><circle cx="1.5" cy="6.5" r=".34"/><circle cx="1.5" cy="7.5" r=".34"/><circle cx="1.5" cy="8.5" r=".34"/></g><g style="--c:2"><circle cx="2.5" cy="0.5" r=".34"/><circle cx="2.5" cy="1.5" r=".34" class="on"/><circle cx="2.5" cy="2.5" r=".34" class="on"/><circle cx="2.5" cy="3.5" r=".34" class="on"/><circle cx="2.5" cy="4.5" r=".34" class="on"/><circle cx="2.5" cy="5.5" r=".34" class="on"/><circle cx="2.5" cy="6.5" r=".34" class="on"/><circle cx="2.5" cy="7.5" r=".34" class="on"/><circle cx="2.5" cy="8.5" r=".34"/></g><g style="--c:3"><circle cx="3.5" cy="0.5" r=".34"/><circle cx="3.5" cy="1.5" r=".34" class="on"/><circle cx="3.5" cy="2.5" r=".34"/><circle cx="3.5" cy="3.5" r=".34"/><circle cx="3.5" cy="4.5" r=".34" class="on"/><circle cx="3.5" cy="5.5" r=".34"/><circle cx="3.5" cy="6.5" r=".34"/><circle cx="3.5" cy="7.5" r=".34"/><circle cx="3.5" cy="8.5" r=".34"/></g><g style="--c:4"><circle cx="4.5" cy="0.5" r=".34"/><circle cx="4.5" cy="1.5" r=".34" class="on"/><circle cx="4.5" cy="2.5" r=".34"/><circle cx="4.5" cy="3.5" r=".34"/><circle cx="4.5" cy="4.5" r=".34" class="on"/><circle cx="4.5" cy="5.5" r=".34"/><circle cx="4.5" cy="6.5" r=".34"/><circle cx="4.5" cy="7.5" r=".34"/><circle cx="4.5" cy="8.5" r=".34"/></g><g style="--c:5"><circle cx="5.5" cy="0.5" r=".34"/><circle cx="5.5" cy="1.5" r=".34" class="on"/><circle cx="5.5" cy="2.5" r=".34"/><circle cx="5.5" cy="3.5" r=".34"/><circle cx="5.5" cy="4.5" r=".34" class="on"/><circle cx="5.5" cy="5.5" r=".34"/><circle cx="5.5" cy="6.5" r=".34"/><circle cx="5.5" cy="7.5" r=".34"/><circle cx="5.5" cy="8.5" r=".34"/></g><g style="--c:6"><circle cx="6.5" cy="0.5" r=".34"/><circle cx="6.5" cy="1.5" r=".34"/><circle cx="6.5" cy="2.5" r=".34" class="on"/><circle cx="6.5" cy="3.5" r=".34" class="on"/><circle cx="6.5" cy="4.5" r=".34"/><circle cx="6.5" cy="5.5" r=".34"/><circle cx="6.5" cy="6.5" r=".34"/><circle cx="6.5" cy="7.5" r=".34"/><circle cx="6.5" cy="8.5" r=".34"/></g><g style="--c:7"><circle cx="7.5" cy="0.5" r=".34"/><circle cx="7.5" cy="1.5" r=".34"/><circle cx="7.5" cy="2.5" r=".34"/><circle cx="7.5" cy="3.5" r=".34"/><circle cx="7.5" cy="4.5" r=".34"/><circle cx="7.5" cy="5.5" r=".34"/><circle cx="7.5" cy="6.5" r=".34"/><circle cx="7.5" cy="7.5" r=".34"/><circle cx="7.5" cy="8.5" r=".34"/></g><g style="--c:8"><circle cx="8.5" cy="0.5" r=".34"/><circle cx="8.5" cy="1.5" r=".34" class="on"/><circle cx="8.5" cy="2.5" r=".34" class="on"/><circle cx="8.5" cy="3.5" r=".34" class="on"/><circle cx="8.5" cy="4.5" r=".34" class="on"/><circle cx="8.5" cy="5.5" r=".34" class="on"/><circle cx="8.5" cy="6.5" r=".34" class="on"/><circle cx="8.5" cy="7.5" r=".34" class="on"/><circle cx="8.5" cy="8.5" r=".34"/></g><g style="--c:9"><circle cx="9.5" cy="0.5" r=".34"/><circle cx="9.5" cy="1.5" r=".34" class="on"/><circle cx="9.5" cy="2.5" r=".34"/><circle cx="9.5" cy="3.5" r=".34"/><circle cx="9.5" cy="4.5" r=".34" class="on"/><circle cx="9.5" cy="5.5" r=".34"/><circle cx="9.5" cy="6.5" r=".34"/><circle cx="9.5" cy="7.5" r=".34" class="on"/><circle cx="9.5" cy="8.5" r=".34"/></g><g style="--c:10"><circle cx="10.5" cy="0.5" r=".34"/><circle cx="10.5" cy="1.5" r=".34" class="on"/><circle cx="10.5" cy="2.5" r=".34"/><circle cx="10.5" cy="3.5" r=".34"/><circle cx="10.5" cy="4.5" r=".34" class="on"/><circle cx="10.5" cy="5.5" r=".34"/><circle cx="10.5" cy="6.5" r=".34"/><circle cx="10.5" cy="7.5" r=".34" class="on"/><circle cx="10.5" cy="8.5" r=".34"/></g><g style="--c:11"><circle cx="11.5" cy="0.5" r=".34"/><circle cx="11.5" cy="1.5" r=".34" class="on"/><circle cx="11.5" cy="2.5" r=".34"/><circle cx="11.5" cy="3.5" r=".34"/><circle cx="11.5" cy="4.5" r=".34" class="on"/><circle cx="11.5" cy="5.5" r=".34"/><circle cx="11.5" cy="6.5" r=".34"/><circle cx="11.5" cy="7.5" r=".34" class="on"/><circle cx="11.5" cy="8.5" r=".34"/></g><g style="--c:12"><circle cx="12.5" cy="0.5" r=".34"/><circle cx="12.5" cy="1.5" r=".34" class="on"/><circle cx="12.5" cy="2.5" r=".34"/><circle cx="12.5" cy="3.5" r=".34"/><circle cx="12.5" cy="4.5" r=".34"/><circle cx="12.5" cy="5.5" r=".34"/><circle cx="12.5" cy="6.5" r=".34"/><circle cx="12.5" cy="7.5" r=".34" class="on"/><circle cx="12.5" cy="8.5" r=".34"/></g><g style="--c:13"><circle cx="13.5" cy="0.5" r=".34"/><circle cx="13.5" cy="1.5" r=".34"/><circle cx="13.5" cy="2.5" r=".34"/><circle cx="13.5" cy="3.5" r=".34"/><circle cx="13.5" cy="4.5" r=".34"/><circle cx="13.5" cy="5.5" r=".34"/><circle cx="13.5" cy="6.5" r=".34"/><circle cx="13.5" cy="7.5" r=".34"/><circle cx="13.5" cy="8.5" r=".34"/></g><g style="--c:14"><circle cx="14.5" cy="0.5" r=".34"/><circle cx="14.5" cy="1.5" r=".34" class="on"/><circle cx="14.5" cy="2.5" r=".34" class="on"/><circle cx="14.5" cy="3.5" r=".34" class="on"/><circle cx="14.5" cy="4.5" r=".34" class="on"/><circle cx="14.5" cy="5.5" r=".34" class="on"/><circle cx="14.5" cy="6.5" r=".34" class="on"/><circle cx="14.5" cy="7.5" r=".34" class="on"/><circle cx="14.5" cy="8.5" r=".34"/></g><g style="--c:15"><circle cx="15.5" cy="0.5" r=".34"/><circle cx="15.5" cy="1.5" r=".34" class="on"/><circle cx="15.5" cy="2.5" r=".34"/><circle cx="15.5" cy="3.5" r=".34"/><circle cx="15.5" cy="4.5" r=".34" class="on"/><circle cx="15.5" cy="5.5" r=".34"/><circle cx="15.5" cy="6.5" r=".34"/><circle cx="15.5" cy="7.5" r=".34"/><circle cx="15.5" cy="8.5" r=".34"/></g><g style="--c:16"><circle cx="16.5" cy="0.5" r=".34"/><circle cx="16.5" cy="1.5" r=".34" class="on"/><circle cx="16.5" cy="2.5" r=".34"/><circle cx="16.5" cy="3.5" r=".34"/><circle cx="16.5" cy="4.5" r=".34" class="on"/><circle cx="16.5" cy="5.5" r=".34" class="on"/><circle cx="16.5" cy="6.5" r=".34"/><circle cx="16.5" cy="7.5" r=".34"/><circle cx="16.5" cy="8.5" r=".34"/></g><g style="--c:17"><circle cx="17.5" cy="0.5" r=".34"/><circle cx="17.5" cy="1.5" r=".34" class="on"/><circle cx="17.5" cy="2.5" r=".34"/><circle cx="17.5" cy="3.5" r=".34"/><circle cx="17.5" cy="4.5" r=".34" class="on"/><circle cx="17.5" cy="5.5" r=".34"/><circle cx="17.5" cy="6.5" r=".34" class="on"/><circle cx="17.5" cy="7.5" r=".34"/><circle cx="17.5" cy="8.5" r=".34"/></g><g style="--c:18"><circle cx="18.5" cy="0.5" r=".34"/><circle cx="18.5" cy="1.5" r=".34"/><circle cx="18.5" cy="2.5" r=".34" class="on"/><circle cx="18.5" cy="3.5" r=".34" class="on"/><circle cx="18.5" cy="4.5" r=".34"/><circle cx="18.5" cy="5.5" r=".34"/><circle cx="18.5" cy="6.5" r=".34"/><circle cx="18.5" cy="7.5" r=".34" class="on"/><circle cx="18.5" cy="8.5" r=".34"/></g><g style="--c:19"><circle cx="19.5" cy="0.5" r=".34"/><circle cx="19.5" cy="1.5" r=".34"/><circle cx="19.5" cy="2.5" r=".34"/><circle cx="19.5" cy="3.5" r=".34"/><circle cx="19.5" cy="4.5" r=".34"/><circle cx="19.5" cy="5.5" r=".34"/><circle cx="19.5" cy="6.5" r=".34"/><circle cx="19.5" cy="7.5" r=".34"/><circle cx="19.5" cy="8.5" r=".34"/></g><g style="--c:20"><circle cx="20.5" cy="0.5" r=".34"/><circle cx="20.5" cy="1.5" r=".34"/><circle cx="20.5" cy="2.5" r=".34" class="on"/><circle cx="20.5" cy="3.5" r=".34" class="on"/><circle cx="20.5" cy="4.5" r=".34" class="on"/><circle cx="20.5" cy="5.5" r=".34" class="on"/><circle cx="20.5" cy="6.5" r=".34" class="on"/><circle cx="20.5" cy="7.5" r=".34"/><circle cx="20.5" cy="8.5" r=".34"/></g><g style="--c:21"><circle cx="21.5" cy="0.5" r=".34"/><circle cx="21.5" cy="1.5" r=".34" class="on"/><circle cx="21.5" cy="2.5" r=".34"/><circle cx="21.5" cy="3.5" r=".34"/><circle cx="21.5" cy="4.5" r=".34"/><circle cx="21.5" cy="5.5" r=".34"/><circle cx="21.5" cy="6.5" r=".34"/><circle cx="21.5" cy="7.5" r=".34" class="on"/><circle cx="21.5" cy="8.5" r=".34"/></g><g style="--c:22"><circle cx="22.5" cy="0.5" r=".34"/><circle cx="22.5" cy="1.5" r=".34" class="on"/><circle cx="22.5" cy="2.5" r=".34"/><circle cx="22.5" cy="3.5" r=".34"/><circle cx="22.5" cy="4.5" r=".34"/><circle cx="22.5" cy="5.5" r=".34"/><circle cx="22.5" cy="6.5" r=".34"/><circle cx="22.5" cy="7.5" r=".34" class="on"/><circle cx="22.5" cy="8.5" r=".34"/></g><g style="--c:23"><circle cx="23.5" cy="0.5" r=".34"/><circle cx="23.5" cy="1.5" r=".34" class="on"/><circle cx="23.5" cy="2.5" r=".34"/><circle cx="23.5" cy="3.5" r=".34"/><circle cx="23.5" cy="4.5" r=".34"/><circle cx="23.5" cy="5.5" r=".34"/><circle cx="23.5" cy="6.5" r=".34"/><circle cx="23.5" cy="7.5" r=".34" class="on"/><circle cx="23.5" cy="8.5" r=".34"/></g><g style="--c:24"><circle cx="24.5" cy="0.5" r=".34"/><circle cx="24.5" cy="1.5" r=".34"/><circle cx="24.5" cy="2.5" r=".34" class="on"/><circle cx="24.5" cy="3.5" r=".34"/><circle cx="24.5" cy="4.5" r=".34"/><circle cx="24.5" cy="5.5" r=".34"/><circle cx="24.5" cy="6.5" r=".34" class="on"/><circle cx="24.5" cy="7.5" r=".34"/><circle cx="24.5" cy="8.5" r=".34"/></g><g style="--c:25"><circle cx="25.5" cy="0.5" r=".34"/><circle cx="25.5" cy="1.5" r=".34"/><circle cx="25.5" cy="2.5" r=".34"/><circle cx="25.5" cy="3.5" r=".34"/><circle cx="25.5" cy="4.5" r=".34"/><circle cx="25.5" cy="5.5" r=".34"/><circle cx="25.5" cy="6.5" r=".34"/><circle cx="25.5" cy="7.5" r=".34"/><circle cx="25.5" cy="8.5" r=".34"/></g><g style="--c:26"><circle cx="26.5" cy="0.5" r=".34"/><circle cx="26.5" cy="1.5" r=".34" class="on"/><circle cx="26.5" cy="2.5" r=".34" class="on"/><circle cx="26.5" cy="3.5" r=".34" class="on"/><circle cx="26.5" cy="4.5" r=".34" class="on"/><circle cx="26.5" cy="5.5" r=".34" class="on"/><circle cx="26.5" cy="6.5" r=".34" class="on"/><circle cx="26.5" cy="7.5" r=".34" class="on"/><circle cx="26.5" cy="8.5" r=".34"/></g><g style="--c:27"><circle cx="27.5" cy="0.5" r=".34"/><circle cx="27.5" cy="1.5" r=".34"/><circle cx="27.5" cy="2.5" r=".34"/><circle cx="27.5" cy="3.5" r=".34"/><circle cx="27.5" cy="4.5" r=".34" class="on"/><circle cx="27.5" cy="5.5" r=".34"/><circle cx="27.5" cy="6.5" r=".34"/><circle cx="27.5" cy="7.5" r=".34"/><circle cx="27.5" cy="8.5" r=".34"/></g><g style="--c:28"><circle cx="28.5" cy="0.5" r=".34"/><circle cx="28.5" cy="1.5" r=".34"/><circle cx="28.5" cy="2.5" r=".34"/><circle cx="28.5" cy="3.5" r=".34"/><circle cx="28.5" cy="4.5" r=".34" class="on"/><circle cx="28.5" cy="5.5" r=".34"/><circle cx="28.5" cy="6.5" r=".34"/><circle cx="28.5" cy="7.5" r=".34"/><circle cx="28.5" cy="8.5" r=".34"/></g><g style="--c:29"><circle cx="29.5" cy="0.5" r=".34"/><circle cx="29.5" cy="1.5" r=".34"/><circle cx="29.5" cy="2.5" r=".34"/><circle cx="29.5" cy="3.5" r=".34"/><circle cx="29.5" cy="4.5" r=".34" class="on"/><circle cx="29.5" cy="5.5" r=".34"/><circle cx="29.5" cy="6.5" r=".34"/><circle cx="29.5" cy="7.5" r=".34"/><circle cx="29.5" cy="8.5" r=".34"/></g><g style="--c:30"><circle cx="30.5" cy="0.5" r=".34"/><circle cx="30.5" cy="1.5" r=".34" class="on"/><circle cx="30.5" cy="2.5" r=".34" class="on"/><circle cx="30.5" cy="3.5" r=".34" class="on"/><circle cx="30.5" cy="4.5" r=".34" class="on"/><circle cx="30.5" cy="5.5" r=".34" class="on"/><circle cx="30.5" cy="6.5" r=".34" class="on"/><circle cx="30.5" cy="7.5" r=".34" class="on"/><circle cx="30.5" cy="8.5" r=".34"/></g><g style="--c:31"><circle cx="31.5" cy="0.5" r=".34"/><circle cx="31.5" cy="1.5" r=".34"/><circle cx="31.5" cy="2.5" r=".34"/><circle cx="31.5" cy="3.5" r=".34"/><circle cx="31.5" cy="4.5" r=".34"/><circle cx="31.5" cy="5.5" r=".34"/><circle cx="31.5" cy="6.5" r=".34"/><circle cx="31.5" cy="7.5" r=".34"/><circle cx="31.5" cy="8.5" r=".34"/></g><g style="--c:32"><circle cx="32.5" cy="0.5" r=".34"/><circle cx="32.5" cy="1.5" r=".34"/><circle cx="32.5" cy="2.5" r=".34"/><circle cx="32.5" cy="3.5" r=".34"/><circle cx="32.5" cy="4.5" r=".34"/><circle cx="32.5" cy="5.5" r=".34"/><circle cx="32.5" cy="6.5" r=".34"/><circle cx="32.5" cy="7.5" r=".34"/><circle cx="32.5" cy="8.5" r=".34"/></g></svg>
       <div class="dockarea">
-        <div class="switch" role="group" aria-label="What the dot display shows">
-          <button type="button" data-mode="name" aria-pressed="true">Name</button>
-          <button type="button" data-mode="time" aria-pressed="false">Time</button>
-        </div>
         <div class="dock" tabindex="0" role="group" aria-label="Screenshot of the dock. On a narrow screen it scrolls sideways.">
-          <img class="dock__img dock__img--daybreak" src="assets/dock-daybreak.webp" width="1170" height="138" alt="Perch dock in the Daybreak preset: weather for Lisbon, the date, a month grid, now playing, five apps, the pixel bird, Downloads and Trash on a pale bar." fetchpriority="high">
+          <img class="dock__img dock__img--daybreak" src="assets/dock-daybreak.webp" width="1170" height="138" alt="Perch dock in the Daybreak preset: weather for Lisbon, the date, a month grid, now playing, five apps, the Perch bird, Downloads and Trash on a pale bar." fetchpriority="high">
           <img class="dock__img dock__img--control" src="assets/dock-control.webp" width="1040" height="138" alt="Perch dock in the Control Room preset: a dot-matrix clock, a system monitor with CPU, GPU, memory, temperature and fan, network speed, and apps on a near-black bar." loading="lazy" fetchpriority="low">
-          <img class="dock__img dock__img--green" src="assets/dock-green.webp" width="1179" height="138" alt="Perch dock in the Green Screen preset: a green dot-matrix clock with seconds, CPU graph, memory meter and CPU by app." loading="lazy" fetchpriority="low">
+          <img class="dock__img dock__img--green" src="assets/dock-green.webp" width="1179" height="138" alt="Perch dock in the Activity preset: a green dot-matrix clock with seconds, CPU graph, memory meter and CPU by app." loading="lazy" fetchpriority="low">
           <img class="dock__img dock__img--deep" src="assets/dock-deep.webp" width="1148" height="138" alt="Perch dock in the Deep Work preset: a digital clock, a Pomodoro timer at 25:00 and the next three calendar events on a graphite bar." loading="lazy" fetchpriority="low">
           <img class="dock__img dock__img--listening" src="assets/dock-listening.webp" width="1031" height="138" alt="Perch dock in the Listening Room preset: an analog clock, a wide now-playing tile with controls and a days-left grid, in warm orange tiles." loading="lazy" fetchpriority="low">
           <img class="dock__img dock__img--millennium" src="assets/dock-millennium.webp" width="1053" height="138" alt="Perch dock in the Millennium preset: a digital clock, the date, ring gauges for CPU, memory and battery, and now playing on a slate bar." loading="lazy" fetchpriority="low">
-          <img class="dock__img dock__img--amber" src="assets/dock-amber.webp" width="1071" height="138" alt="Perch dock in the Amber Watch preset: an amber dot-matrix clock, temperature and fan, GPU graph and free disk space." loading="lazy" fetchpriority="low">
+          <img class="dock__img dock__img--amber" src="assets/dock-amber.webp" width="1071" height="138" alt="Perch dock in the Thermals preset: an amber dot-matrix clock, temperature and fan, GPU graph and free disk space." loading="lazy" fetchpriority="low">
           <img class="dock__img dock__img--countdown" src="assets/dock-countdown.webp" width="1105" height="138" alt="Perch dock in the Countdown preset: one dot for each day of the year with 28 days left, the date with week and day numbers, and a Pomodoro timer in dark red." loading="lazy" fetchpriority="low">
         </div>
       </div>
@@ -296,16 +278,16 @@ code{font-family:var(--mono);font-size:.9em}
     <fieldset class="presets">
       <legend class="label">Try a preset</legend>
       <div class="chips">
-        <label class="chip"><input type="radio" name="preset" id="p-daybreak" value="daybreak" checked><span><i style="--a:#2A2F8F;--b:#E6E2D6"></i>Daybreak</span></label>
-        <label class="chip"><input type="radio" name="preset" id="p-control" value="control"><span><i style="--a:#F2F4F8;--b:#12141C"></i>Control Room</span></label>
-        <label class="chip"><input type="radio" name="preset" id="p-green" value="green"><span><i style="--a:#7CF29A;--b:#0D1510"></i>Green Screen</span></label>
-        <label class="chip"><input type="radio" name="preset" id="p-deep" value="deep"><span><i style="--a:#F0F1F4;--b:#2B2F38"></i>Deep Work</span></label>
-        <label class="chip"><input type="radio" name="preset" id="p-listening" value="listening"><span><i style="--a:#E3956B;--b:#24161F"></i>Listening Room</span></label>
-        <label class="chip"><input type="radio" name="preset" id="p-millennium" value="millennium"><span><i style="--a:#DDE2EA;--b:#68717E"></i>Millennium</span></label>
-        <label class="chip"><input type="radio" name="preset" id="p-amber" value="amber"><span><i style="--a:#FFB13B;--b:#17120B"></i>Amber Watch</span></label>
-        <label class="chip"><input type="radio" name="preset" id="p-countdown" value="countdown"><span><i style="--a:#FF5A5A;--b:#1C0B0D"></i>Countdown</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-daybreak" value="daybreak" checked><span><i style="--a:#1D1D1F;--b:#F4F4F6"></i>Daybreak</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-control" value="control"><span><i style="--a:#FFFFFF;--b:#141518"></i>Control Room</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-green" value="green"><span><i style="--a:#FFFFFF;--b:#141518"></i>Activity</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-deep" value="deep"><span><i style="--a:#FFFFFF;--b:#141518"></i>Deep Work</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-listening" value="listening"><span><i style="--a:#FFFFFF;--b:#141518"></i>Listening Room</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-millennium" value="millennium"><span><i style="--a:#1D1D1F;--b:#F4F4F6"></i>Millennium</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-amber" value="amber"><span><i style="--a:#FFFFFF;--b:#141518"></i>Thermals</span></label>
+        <label class="chip"><input type="radio" name="preset" id="p-countdown" value="countdown"><span><i style="--a:#FFFFFF;--b:#141518"></i>Countdown</span></label>
       </div>
-      <p class="note">A preset sets the tiles and the colors of one Space. Perch comes with ten. These are real screenshots, taken with the demo data that ships in the app.</p>
+      <p class="note">A preset sets the tiles and the colors of one Space. These are real screenshots, taken with the demo data that ships in the app.</p>
     </fieldset>
   </div>
 </section>
@@ -321,7 +303,7 @@ code{font-family:var(--mono);font-size:.9em}
       <div class="inv__row"><h3 class="label">Calendar</h3><ul class="inv__tiles" role="list"><li>Date</li><li>Month</li><li>Days Left</li><li>Next Events</li></ul></div>
       <div class="inv__row"><h3 class="label">System</h3><ul class="inv__tiles" role="list"><li>System Monitor</li><li>CPU</li><li>GPU</li><li>Memory</li><li>Temperature &amp; Fan</li><li>Network</li><li>Disk</li><li>Battery</li><li>Memory by App</li><li>CPU by App</li><li>Quick Toggles</li><li>Screen Time</li></ul></div>
       <div class="inv__row"><h3 class="label">Music</h3><ul class="inv__tiles" role="list"><li>Now Playing</li><li>Listening</li></ul></div>
-      <div class="inv__row"><h3 class="label">Mindfulness</h3><ul class="inv__tiles" role="list"><li>Pomodoro</li><li>Focus</li><li>Background Sound</li><li>Pixel Bird</li><li>GIF</li><li>Picture</li><li>Words</li><li>Habits</li></ul></div>
+      <div class="inv__row"><h3 class="label">Mindfulness</h3><ul class="inv__tiles" role="list"><li>Pomodoro</li><li>Focus</li><li>Background Sound</li><li>Bird</li><li>GIF</li><li>Picture</li><li>Words</li><li>Habits</li></ul></div>
       <div class="inv__row"><h3 class="label">Weather</h3><ul class="inv__tiles" role="list"><li>Weather</li></ul></div>
       <div class="inv__row"><h3 class="label">Wallpaper</h3><ul class="inv__tiles" role="list"><li>Wallpaper</li></ul></div>
       <div class="inv__row"><h3 class="label">Apps &amp; Folders</h3><ul class="inv__tiles" role="list"><li>Pinned Apps</li><li>App</li><li>Link</li><li>Spacer</li><li>Active Apps</li><li>App Group</li><li>Folder</li><li>Downloads</li><li>File Shelf</li><li>Shortcuts</li><li>Trash</li></ul></div>
@@ -458,50 +440,6 @@ open build/Perch.app</code></pre>
 
 <script>
 (function () {
-  var G = {"0":["01110","10001","10011","10101","11001","10001","01110"],"1":["00100","01100","00100","00100","00100","00100","01110"],"2":["01110","10001","00001","00010","00100","01000","11111"],"3":["11110","00001","00001","01110","00001","00001","11110"],"4":["00010","00110","01010","10010","11111","00010","00010"],"5":["11111","10000","11110","00001","00001","10001","01110"],"6":["00110","01000","10000","11110","10001","10001","01110"],"7":["11111","00001","00010","00100","01000","01000","01000"],"8":["01110","10001","10001","01110","10001","10001","01110"],"9":["01110","10001","10001","01111","00001","00010","01100"],"P":["11110","10001","10001","11110","10000","10000","10000"],"E":["11111","10000","10000","11110","10000","10000","11111"],"R":["11110","10001","10001","11110","10100","10010","10001"],"C":["01110","10001","10000","10000","10000","10001","01110"],"H":["10001","10001","10001","11111","10001","10001","10001"],":":["0","0","1","0","1","0","0"]};
-  var COLS = 33, ROWS = 9;
-  var board = document.querySelector("[data-board]");
-  if (board) {
-    var dots = board.querySelectorAll("circle");
-    var buttons = document.querySelectorAll(".switch button");
-    var timer = null;
-    var show = function (text) {
-      var cols = [];
-      text.split("").forEach(function (ch, i) {
-        var g = G[ch];
-        if (!g) return;
-        if (i) cols.push("0000000");
-        for (var c = 0; c < g[0].length; c++) cols.push(g.map(function (row) { return row[c]; }).join(""));
-      });
-      var start = Math.floor((COLS - cols.length) / 2);
-      var on = {};
-      cols.forEach(function (col, i) {
-        col.split("").forEach(function (v, r) { if (v === "1") on[(start + i) * ROWS + r + 1] = true; });
-      });
-      for (var n = 0; n < dots.length; n++) dots[n].classList.toggle("on", !!on[n]);
-    };
-    var now = function () {
-      var d = new Date();
-      var two = function (v) { return (v < 10 ? "0" : "") + v; };
-      return two(d.getHours()) + ":" + two(d.getMinutes());
-    };
-    var setMode = function (mode) {
-      board.style.setProperty("--base", "0ms");
-      clearInterval(timer);
-      for (var b = 0; b < buttons.length; b++) buttons[b].setAttribute("aria-pressed", String(buttons[b].getAttribute("data-mode") === mode));
-      if (mode === "time") {
-        show(now());
-        board.setAttribute("aria-label", "The time, drawn in dots");
-        timer = setInterval(function () { show(now()); }, 10000);
-      } else {
-        show("PERCH");
-        board.setAttribute("aria-label", "Perch, drawn in dots");
-      }
-    };
-    for (var b = 0; b < buttons.length; b++) {
-      buttons[b].addEventListener("click", function () { setMode(this.getAttribute("data-mode")); });
-    }
-  }
   var centered = document.querySelectorAll("[data-center]");
   for (var i = 0; i < centered.length; i++) centered[i].scrollLeft = (centered[i].scrollWidth - centered[i].clientWidth) / 2;
 })();

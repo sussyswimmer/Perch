@@ -9,6 +9,8 @@ struct RingStat: View {
     let value: Double
     let text: String
     let color: Color
+    /// A glyph in place of the word under the reading, such as a bolt while charging.
+    var symbol: String? = nil
     @Environment(\.tile) private var t
 
     var body: some View {
@@ -19,9 +21,17 @@ struct RingStat: View {
                     .font(t.mono(11.5, .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text(label)
-                    .font(t.mono(6.5, .semibold))
-                    .foregroundStyle(t.dim)
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 8 * t.u, weight: .semibold))
+                        .foregroundStyle(t.dim)
+                } else {
+                    Text(label)
+                        .font(t.text(8, .semibold))
+                        .foregroundStyle(t.dim)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             .frame(width: 31 * t.u)
         }
@@ -139,7 +149,7 @@ struct MemoryTile: View {
         let now = stats.now
         TileShell(spec.size) {
             if spec.size == .compact {
-                RingStat(label: "MEM", value: now.memory, text: Fmt.percent(now.memory), color: t.signal(.ram))
+                RingStat(label: "RAM", value: now.memory, text: Fmt.percent(now.memory), color: t.signal(.ram))
             } else {
                 VStack(alignment: .leading, spacing: 4 * t.u) {
                     HStack(spacing: 2) {
@@ -171,9 +181,9 @@ struct ThermalTile: View {
         TileShell(spec.size) {
             if spec.size == .compact {
                 if let temp = now.temp {
-                    RingStat(label: "TEMP", value: temp / 110, text: degrees(temp), color: color)
+                    RingStat(label: "Temp", value: temp / 110, text: degrees(temp), color: color)
                 } else {
-                    RingStat(label: "HEAT", value: thermalLevel(now.thermal), text: thermalWord(now.thermal), color: color)
+                    RingStat(label: "Heat", value: thermalLevel(now.thermal), text: thermalWord(now.thermal), color: color)
                 }
             } else {
                 HStack(spacing: 0) {
@@ -299,9 +309,9 @@ struct BatteryTile: View {
         TileShell(spec.size) {
             if spec.size == .compact {
                 if let level = now.battery {
-                    RingStat(label: now.charging ? "CHRG" : "BATT", value: level, text: Fmt.percent(level), color: color)
+                    RingStat(label: now.charging ? "Charging" : "Battery", value: level, text: Fmt.percent(level), color: color, symbol: now.charging ? "bolt.fill" : "battery.75percent")
                 } else {
-                    RingStat(label: "PWR", value: 1, text: "AC", color: color)
+                    RingStat(label: "Power adapter", value: 1, text: "AC", color: color, symbol: "powerplug.fill")
                 }
             } else {
                 HStack(spacing: 9 * t.u) {

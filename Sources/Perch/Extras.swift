@@ -3,94 +3,49 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-// The playful tiles: a pixel bird, any GIF, and background sounds made by a small synthesizer.
+// The playful tiles: Perch's bird, any GIF, and background sounds made by a small synthesizer.
 
-// MARK: Pixel bird
+// MARK: Bird
 
-/// Perch's own animation: a small bird that blinks, hops and pecks. Drawn from character maps,
-/// so there are no image files. It dresses for the season.
+/// The bird of Perch's mark, on its bar: mostly still, it blinks, hops and now and then pecks.
+/// The same drawing as the app icon, so the app has one bird.
 struct PetTile: View {
     let spec: TileSpec
     @ObservedObject private var ui = DockUI.shared
     @Environment(\.tile) private var t
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    // b body, w belly, k eye, o beak and feet, h hat, p hat trim. Twelve columns.
-    private static let idle = [
-        "............",
-        "....bbbb....",
-        "...bbbbbb...",
-        "..bbbbkbboo.",
-        "..bbbbbbbo..",
-        ".bbbwwwbbb..",
-        ".bbwwwwwbb..",
-        ".bbwwwwwbb..",
-        "..bbwwwbb...",
-        "...bbbbb....",
-        "....o..o....",
-    ]
-    private static let peck = [
-        "............",
-        "............",
-        "....bbbb....",
-        "...bbbbbb...",
-        "..bbbbbbkb..",
-        ".bbbwwbbbbo.",
-        ".bbwwwwwboo.",
-        ".bbwwwwwbb..",
-        "..bbwwwbb...",
-        "...bbbbb....",
-        "....o..o....",
-    ]
-    private static let hat = ["......hhp...", ".....hhhh...", "...pppppp..."]
+    private static let open = PerchMark.bird
+    private static let shut = PerchMark.bird(PerchMark.Drawing(
+        barFrom: 6, barTo: 94, barBottom: 32, barHeight: 12, gap: 2.4, birdScale: 1.36, birdInset: 22, eye: false
+    ))
 
     var body: some View {
         TileShell(spec.size) {
             TimelineView(.periodic(from: .now, by: reduceMotion || ui.hidden ? 3600 : 0.5)) { context in
-                let step = reduceMotion ? 1 : Int(context.date.timeIntervalSinceReferenceDate * 2)
-                let month = Calendar.current.component(.month, from: context.date)
+                let beat = reduceMotion ? 0 : Int(context.date.timeIntervalSinceReferenceDate * 2) % 24
                 Canvas { canvas, size in
-                    // A slow loop: mostly still, a blink, a hop, now and then a peck.
-                    let beat = step % 24
+                    let side = min(size.width, size.height) - 12 * t.u
+                    let rect = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side)
                     let blinking = beat == 4 || beat == 15
                     let hopping = beat == 9
                     let pecking = beat == 19 || beat == 21
-                    var rows = pecking ? Self.peck : Self.idle
-                    if month == 12, !pecking {
-                        for (index, line) in Self.hat.enumerated() {
-                            rows[index] = String(zip(rows[index], line).map { $1 == "." ? $0 : $1 })
-                        }
+                    canvas.fill(Path(PerchMark.fitted(PerchMark.branch, into: rect, flipped: true)), with: .color(t.dim))
+                    var bird = Path(PerchMark.fitted(blinking ? Self.shut : Self.open, into: rect, flipped: true))
+                    let feet = CGPoint(x: bird.boundingRect.midX, y: bird.boundingRect.maxY)
+                    if pecking {
+                        // Tips forward about its feet.
+                        bird = bird.applying(CGAffineTransform(translationX: feet.x, y: feet.y)
+                            .rotated(by: 0.3)
+                            .translatedBy(x: -feet.x, y: -feet.y))
                     }
-                    let halloween = month == 10
-                    let pixel = (min(size.width, size.height) - 12 * t.u) / 12
-                    let originX = (size.width - pixel * 12) / 2
-                    let originY = (size.height - pixel * CGFloat(rows.count)) / 2 - (hopping ? pixel : 0)
-                    for (r, line) in rows.enumerated() {
-                        for (c, cell) in line.enumerated() where cell != "." {
-                            let color: Color
-                            switch cell {
-                            case "b": color = Color(hex: halloween ? "#FF8A1F" : "#56C2FF")
-                            case "w": color = Color(hex: halloween ? "#2B1B3D" : "#F4F7FA")
-                            case "k": color = blinking ? Color(hex: halloween ? "#C2620F" : "#2F8FCC") : Color(hex: "#14161A")
-                            case "o": color = Color(hex: "#FFB13B")
-                            case "h": color = Color(hex: "#E5352B")
-                            default: color = Color(hex: "#F4F7FA")
-                            }
-                            // A hair wider than the grid, so no seams show between pixels.
-                            canvas.fill(Path(CGRect(
-                                x: originX + CGFloat(c) * pixel, y: originY + CGFloat(r) * pixel,
-                                width: pixel + 0.4, height: pixel + 0.4
-                            )), with: .color(color))
-                        }
-                    }
-                    // The perch it sits on.
-                    let y = originY + CGFloat(rows.count) * pixel + (hopping ? pixel : 0)
-                    canvas.fill(Path(CGRect(x: originX + pixel * 2, y: y, width: pixel * 8, height: max(1, pixel * 0.6))), with: .color(t.dim))
+                    if hopping { bird = bird.offsetBy(dx: 0, dy: -side * 0.08) }
+                    canvas.fill(bird, with: .color(t.fg))
                 }
             }
         }
-        .accessibilityLabel("Pixel bird")
-        .help("Pixel bird")
+        .accessibilityLabel("Bird")
+        .help("Bird")
     }
 }
 

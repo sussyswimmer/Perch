@@ -46,7 +46,8 @@ struct NumeralClockTile: View {
         if round {
             Circle().strokeBorder(t.fg.opacity(0.1), lineWidth: 1)
         } else {
-            RoundedRectangle(cornerRadius: t.radius, style: .continuous).strokeBorder(t.fg.opacity(0.1), lineWidth: 1)
+            // A square tile needs no edge: tiles stand apart by their fill.
+            Color.clear
         }
     }
 

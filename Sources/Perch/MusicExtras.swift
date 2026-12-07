@@ -353,7 +353,7 @@ struct QueueList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("UP NEXT").font(.system(size: 9, weight: .semibold, design: .monospaced)).tracking(1).foregroundStyle(.secondary)
+            Text("Up next").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             if queue.tracks.isEmpty { Text("Nothing queued").font(.system(size: 12)).foregroundStyle(.secondary) }
             ForEach(queue.tracks) { track in
                 Button { queue.play(track) } label: {
@@ -535,7 +535,7 @@ struct PlayerSidePanel: View {
                             Text("Last week").tag(true)
                         }
                         .pickerStyle(.segmented).labelsHidden()
-                        Text(ScreenTime.span(week.total) + " listened").font(.system(size: 22, weight: .bold, design: .rounded))
+                        Text(ScreenTime.span(week.total) + " listened").font(.system(size: 22, weight: .bold))
                         list("Top artists", week.artists)
                         list("Top tracks", week.tracks)
                     }
@@ -553,13 +553,13 @@ struct PlayerSidePanel: View {
 
     private func list(_ title: String, _ rows: [(name: String, seconds: Double)]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased()).font(.system(size: 9, weight: .semibold, design: .monospaced)).tracking(1).foregroundStyle(.white.opacity(0.6)).padding(.top, 4)
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6)).padding(.top, 4)
             if rows.isEmpty { Text("Nothing yet").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)) }
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 HStack {
                     Text(String(index + 1) + "  " + row.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                     Spacer(minLength: 6)
-                    Text(ScreenTime.span(row.seconds)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.6))
+                    Text(ScreenTime.span(row.seconds)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
                 }
             }
         }

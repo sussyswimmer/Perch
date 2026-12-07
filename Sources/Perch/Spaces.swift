@@ -2,7 +2,8 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-// Dock Spaces: the numbered switcher above the bar, and the global keys that step through them.
+// Dock Spaces: the numbered switcher above the bar (shown while the pointer is on the dock), and
+// the global keys that step through them.
 
 struct SpaceSwitcher: View {
     @ObservedObject private var store = LayoutStore.shared
@@ -13,7 +14,7 @@ struct SpaceSwitcher: View {
                 let active = index == store.current
                 Button { store.select(index) } label: {
                     chip(active: active) {
-                        Text(String(index + 1)).font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        Text(String(index + 1)).font(.system(size: 11, weight: .semibold).monospacedDigit())
                     }
                 }
                 .buttonStyle(PressableStyle())
@@ -48,7 +49,6 @@ struct SpaceSwitcher: View {
             .foregroundStyle(active ? (accent.luminance > 0.55 ? Color.black : Color.white) : Color.white.opacity(0.88))
             .frame(width: 21, height: 21)
             .background(active ? accent : Color.black.opacity(0.52), in: shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(active ? 0 : 0.18), lineWidth: 1))
             .contentShape(Rectangle())
     }
 

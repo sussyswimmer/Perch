@@ -29,12 +29,10 @@ struct NotchRoot: View {
         let size = nudged ? CGSize(width: rest.width + 20, height: rest.height + (g.hasNotch ? 6 : 4)) : rest
         let look = NotchStore.shared.look
         let shape = Self.shape(display, g, size)
-        // Opening overshoots and settles, like something let go on a spring. Closing is quick and firm.
+        // The panel opens many times a day, so it glides open without overshoot. Closing is quick and firm.
         let motion: Animation = reduceMotion ? .easeOut(duration: 0.12)
-            : display == .expanded ? .spring(response: 0.46, dampingFraction: 0.56)
-            : display == .notice ? .spring(response: 0.42, dampingFraction: 0.6)
-            : nudged ? .spring(response: 0.26, dampingFraction: 0.42)
-            : .spring(response: 0.32, dampingFraction: 0.8)
+            : display == .expanded || display == .notice ? Motion.smooth
+            : Motion.snappy
         ZStack {
             switch display {
             case .compact:
@@ -83,9 +81,9 @@ struct NotchRoot: View {
         .animation(motion, value: shift)
     }
 
-    /// The content comes in a moment after the shape has started to grow, and leaves at once.
+    /// The content arrives with the shape in one short fade, and leaves at once.
     private static let arrive = AnyTransition.asymmetric(
-        insertion: .opacity.combined(with: .scale(scale: 0.88, anchor: .top)).animation(.spring(response: 0.44, dampingFraction: 0.6).delay(0.07)),
+        insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).animation(.easeOut(duration: 0.15)),
         removal: .opacity.animation(.easeOut(duration: 0.08))
     )
 
@@ -340,7 +338,8 @@ struct NotchToolbar: View {
 
     @ViewBuilder private var tabs: some View {
         ForEach(prefs.tabs) { tab in
-            round(tab.symbol, tab.title, active: prefs.shown(store.tab) == tab && search.query.isEmpty) {
+            // The open tab shows its name beside its symbol, so the row of symbols is labeled.
+            round(tab.symbol, tab.title, active: prefs.shown(store.tab) == tab && search.query.isEmpty, named: prefs.shown(store.tab) == tab && search.query.isEmpty) {
                 search.query = ""
                 store.tab = tab
             }
@@ -348,7 +347,7 @@ struct NotchToolbar: View {
         // This one belongs to the Widgets tab. It stands with the tabs, so nothing else moves when it comes and goes.
         if prefs.shown(store.tab) == .home, search.query.isEmpty {
             round("slider.horizontal.3", store.editing ? "Done rearranging" : "Rearrange, resize, swap or remove widgets", active: store.editing) {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { store.editing.toggle() }
+                withAnimation(Motion.snappy) { store.editing.toggle() }
             }
             .padding(.leading, 6)
         }
@@ -388,12 +387,16 @@ struct NotchToolbar: View {
         .background(t.fg.opacity(0.09), in: Self.key)
     }
 
-    private func round(_ symbol: String, _ label: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func round(_ symbol: String, _ label: String, active: Bool, named: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(active ? Color.black : t.fg.opacity(0.85))
-                .frame(width: (side * 1.18).rounded(), height: side)
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                if named { Text(label).lineLimit(1).fixedSize() }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(active ? Color.black : t.fg.opacity(0.85))
+            .padding(.horizontal, named ? 9 : 0)
+            .frame(minWidth: (side * 1.18).rounded(), minHeight: side, maxHeight: side)
                 .background(active ? Color.white : t.fg.opacity(0.09), in: Self.key)
                 .contentShape(Self.key)
         }
@@ -408,8 +411,6 @@ struct NotchToolbar: View {
 struct HomeTab: View {
     @ObservedObject private var store = NotchStore.shared
     @Environment(\.tile) private var t
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var arrived = false
 
     /// How much of the right edge fades when there are more tiles than fit.
     private static let fade: CGFloat = 36
@@ -425,14 +426,10 @@ struct HomeTab: View {
             let overflows = rowWidth > proxy.size.width + 0.5
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(Array(store.tiles.enumerated()), id: \.element.id) { index, tile in
+                    ForEach(store.tiles) { tile in
                         TileContent(spec: tile)
                             .contextMenu { TileMenu(spec: tile) }
                             .modifier(PanelTileEditing(spec: tile))
-                            // The tiles pop in one after the other as the panel opens.
-                            .scaleEffect(arrived || reduceMotion ? 1 : 0.8)
-                            .opacity(arrived || reduceMotion ? 1 : 0)
-                            .animation(.spring(response: 0.42, dampingFraction: 0.58).delay(0.1 + 0.05 * Double(min(index, 6))), value: arrived)
                     }
                     addButton
                 }
@@ -447,7 +444,6 @@ struct HomeTab: View {
                 }
             }
         }
-        .onAppear { arrived = true }
     }
 
     private var addButton: some View {
@@ -497,27 +493,28 @@ struct HomeTab: View {
     }
 }
 
-/// What a tile of the panel can do while the widgets are being rearranged: it wiggles, can be
-/// dragged to a new place, and shows buttons to remove it, change its size and swap it for another.
+/// What a tile of the panel can do while the widgets are being rearranged: it gets an outline,
+/// can be dragged to a new place, and shows buttons to remove it, change its size and swap it for
+/// another. It does not wiggle: widgets on the Mac stay still while they are edited.
 struct PanelTileEditing: ViewModifier {
     let spec: TileSpec
     @ObservedObject private var store = NotchStore.shared
     @Environment(\.tile) private var t
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var wiggle = false
     @State private var pointer: CGFloat = 0
     @State private var consumed: CGFloat = 0
     @State private var dragging = false
 
     func body(content: Content) -> some View {
         let editing = store.editing
-        let angle = editing && !reduceMotion && !dragging ? (wiggle ? 0.8 : -0.8) / Double(max(1, spec.size.units)) : 0
         content
             .allowsHitTesting(!editing)
             .overlay {
-                if editing { Color.black.opacity(0.18).clipShape(RoundedRectangle(cornerRadius: t.radius, style: .continuous)).contentShape(Rectangle()) }
+                if editing {
+                    RoundedRectangle(cornerRadius: t.radius, style: .continuous)
+                        .strokeBorder(t.fg.opacity(0.4), lineWidth: 1)
+                        .contentShape(Rectangle())
+                }
             }
-            .rotationEffect(.degrees(angle))
             .overlay(alignment: .topLeading) {
                 if editing {
                     knob("minus", "Remove " + spec.kind.title) { store.remove(spec.id) }.padding(6)
@@ -530,7 +527,7 @@ struct PanelTileEditing: ViewModifier {
                             knob(nil, "Size: " + spec.size.title + ". Click for the next size.", text: spec.size.short) {
                                 let sizes = spec.kind.sizes
                                 let next = sizes[((sizes.firstIndex(of: spec.size) ?? 0) + 1) % sizes.count]
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.7)) { store.edit(spec.id) { $0.size = next } }
+                                withAnimation(Motion.snappy) { store.edit(spec.id) { $0.size = next } }
                             }
                         }
                         knob("arrow.triangle.2.circlepath", "Swap for another widget", action: swap)
@@ -541,11 +538,8 @@ struct PanelTileEditing: ViewModifier {
             .scaleEffect(dragging ? 1.04 : 1)
             .offset(x: pointer - consumed)
             .zIndex(dragging ? 3 : 0)
-            .animation(editing && !reduceMotion ? .easeInOut(duration: 0.14).repeatForever(autoreverses: true) : .easeOut(duration: 0.15), value: wiggle)
             .animation(.easeOut(duration: 0.14), value: dragging)
             .gesture(editing ? drag : nil)
-            .onChange(of: editing) { _, now in wiggle = now }
-            .onAppear { wiggle = editing }
     }
 
     private func knob(_ symbol: String?, _ label: String, text: String? = nil, action: @escaping () -> Void) -> some View {
@@ -554,7 +548,7 @@ struct PanelTileEditing: ViewModifier {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: 10, weight: .heavy))
                 } else {
-                    Text(text ?? "").font(.system(size: 11, weight: .heavy, design: .rounded))
+                    Text(text ?? "").font(.system(size: 11, weight: .bold))
                 }
             }
             .foregroundStyle(.black)
@@ -592,7 +586,7 @@ struct PanelTileEditing: ViewModifier {
                 pointer = value.translation.width
                 for _ in 0..<4 {
                     var step: CGFloat = 0
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    withAnimation(Motion.snappy) {
                         step = store.reorderStep(spec.id, offset: pointer - consumed, spacing: 8, height: t.h)
                         consumed += step
                     }
@@ -600,7 +594,7 @@ struct PanelTileEditing: ViewModifier {
                 }
             }
             .onEnded { _ in
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                withAnimation(Motion.snappy) {
                     pointer = 0
                     consumed = 0
                 }

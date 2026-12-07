@@ -162,27 +162,22 @@ struct AppearancePane: View {
     var body: some View {
         DockForm {
             SettingsSection("Palette") {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4),
-                    alignment: .leading,
-                    spacing: 12
-                ) {
+                // Each choice shows this Space's own bar in its colors, on the wallpaper.
+                let tiles = store.visibleTiles(editing: false, playing: true)
+                let matched = wallpaper.image.flatMap { Palette.matching($0) }
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(Palette.all) { palette in
-                        PaletteSwatch(palette: palette, selected: store.look == palette.look) { store.apply(palette) }
-                    }
-                }
-                .padding(.vertical, 4)
-                SettingsRow(
-                    "Colors from the wallpaper",
-                    caption: wallpaper.image == nil ? "Can’t read this wallpaper" : nil
-                ) {
-                    Button("Match the Wallpaper") {
-                        if let image = wallpaper.image, let look = Palette.matching(image) {
-                            store.setLook { $0 = look }
+                        PaletteSwatch(name: palette.name, look: palette.look, tiles: tiles, selected: store.look == palette.look) {
+                            store.apply(palette)
                         }
                     }
-                    .disabled(wallpaper.image == nil)
+                    PaletteSwatch(name: "Wallpaper", look: matched ?? Palette.all[0].look, tiles: tiles, selected: store.look.palette == "Wallpaper") {
+                        if let matched { store.setLook { $0 = matched } }
+                    }
+                    .disabled(matched == nil)
+                    .help(matched == nil ? "Can’t read this wallpaper" : "Colors taken from the wallpaper")
                 }
+                .padding(.vertical, 4)
             }
             SettingsSection("Bar") {
                 ColorPicker("Tint", selection: Binding(get: { prefs.tint }, set: { prefs.tint = $0 }), supportsOpacity: false)
@@ -236,44 +231,30 @@ struct AppearancePane: View {
     }
 }
 
+/// One palette: the real bar of this Space drawn in its colors, big enough to tell them apart.
 private struct PaletteSwatch: View {
-    let palette: Palette
+    let name: String
+    let look: Look
+    let tiles: [TileSpec]
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
-        let frame = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let style = TileStyle(look: palette.look, preview: true)
+        let frame = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                WallpaperFill()
-                    .frame(height: 44)
-                    .overlay {
-                        // A bar with three tiles, one showing the accent.
-                        HStack(spacing: 3) {
-                            ForEach(0..<3, id: \.self) { index in
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .fill(style.fill)
-                                    .frame(width: index == 0 ? 22 : 13, height: 13)
-                                    .overlay {
-                                        if index == 0 {
-                                            Capsule().fill(style.accent).frame(width: 12, height: 3)
-                                        } else {
-                                            Circle().fill(style.fg.opacity(0.75)).frame(width: 4, height: 4)
-                                        }
-                                    }
-                            }
-                        }
-                        .padding(4)
-                        .background(BarSurface(look: palette.look, radius: 6, preview: true, shadow: false))
+                GeometryReader { proxy in
+                    ZStack {
+                        WallpaperFill()
+                        BarPreview(tiles: tiles, look: look, pinned: LayoutStore.shared.space.pinned, h: 40, maxWidth: proxy.size.width - 14)
                     }
-                    .clipShape(frame)
-                    .overlay(frame.strokeBorder(
-                        selected ? Color.accentColor : Color.primary.opacity(0.14),
-                        lineWidth: selected ? 2 : 1
-                    ))
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                }
+                .frame(height: 84)
+                .clipShape(frame)
+                .overlay { if selected { frame.strokeBorder(Color.accentColor, lineWidth: 2) } }
                 HStack(spacing: 4) {
-                    Text(palette.name)
+                    Text(name)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
                         .lineLimit(1)
                     if selected {
@@ -286,7 +267,7 @@ private struct PaletteSwatch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .accessibilityLabel(palette.name + " palette")
+        .accessibilityLabel(name + " palette")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

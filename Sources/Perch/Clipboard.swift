@@ -914,7 +914,7 @@ private struct ClipCard: View {
         .frame(maxHeight: .infinity)
         .background(t.fill)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(t.fg.opacity(hovering ? 0.3 : 0.08), lineWidth: 1))
+        .overlay(shape.strokeBorder(t.fg.opacity(hovering ? 0.3 : 0), lineWidth: 1))
         .overlay(alignment: .topTrailing) { if hovering { actions } }
         .contentShape(shape)
         .onHover { hovering = $0 }
@@ -958,7 +958,7 @@ private struct ClipCard: View {
             let color = Color(hex: clip.text ?? "")
             color.overlay(alignment: .topLeading) {
                 Text(clip.text ?? "")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(color.luminance > 0.6 ? Color.black : Color.white)
                     .padding(9)
             }

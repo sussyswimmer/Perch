@@ -49,8 +49,9 @@ struct DotClockTile: View {
                 let p = ClockText.parts(context.date, twentyFour: ClockText.twentyFour)
                 DotDisplay(
                     text: wide ? p.hour + ":" + p.minute + ":" + p.second : p.hour + ":" + p.minute,
-                    lit: t.look.mono ? t.accent : t.fg,
-                    unlit: t.fg.opacity(0.1)
+                    // Quieter than the apps and what is playing: a clock should not be the loudest tile.
+                    lit: (t.look.mono ? t.accent : t.fg).opacity(0.72),
+                    unlit: t.fg.opacity(0.05)
                 )
                 .padding(3 * t.u)
             }

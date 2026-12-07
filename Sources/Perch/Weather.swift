@@ -345,9 +345,8 @@ struct WeatherTile: View {
 
     /// The place, on one line. A long name is cut short instead of pushing the readings out of the tile.
     private func cityLabel(_ city: String) -> some View {
-        Text(city.uppercased())
-            .font(t.mono(8, .semibold))
-            .tracking(0.9 * t.u)
+        Text(city)
+            .font(t.text(9.5, .semibold))
             .foregroundStyle(t.dim)
             .lineLimit(1)
             .truncationMode(.tail)

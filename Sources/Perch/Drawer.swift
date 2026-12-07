@@ -136,7 +136,7 @@ final class DrawerStore: ObservableObject {
     }
 
     func toggle() {
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) { open.toggle() }
+        withAnimation(Motion.smooth) { open.toggle() }
     }
 
     /// Types an emoji where the cursor is in the app in front. Without Accessibility it is copied.
@@ -207,7 +207,6 @@ struct DrawerButton: View {
                 .foregroundStyle(t.fg.opacity(0.8))
                 .frame(width: (size * 0.52).rounded(), height: size)
                 .background(t.fill, in: shape)
-                .overlay(shape.strokeBorder(t.fg.opacity(0.09), lineWidth: 1))
                 .contentShape(shape)
         }
         .buttonStyle(PressableStyle())
@@ -416,7 +415,7 @@ struct HoverKeyStyle: ButtonStyle {
             configuration.label
                 .background(hovering || configuration.isPressed ? fill : Color.clear, in: shape)
                 .scaleEffect(configuration.isPressed ? 0.94 : hovering ? 1.08 : 1)
-                .animation(.spring(response: 0.22, dampingFraction: 0.7), value: hovering)
+                .animation(Motion.release, value: hovering)
                 .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
                 .onHover { hovering = $0 }
         }

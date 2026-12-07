@@ -910,7 +910,7 @@ private struct ScrollBarView: View {
                     .foregroundStyle(Color.white.opacity(0.95))
                     .lineLimit(1)
                 Text(String(capture.pixels) + " PX TALL")
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
                     .tracking(1)
                     .foregroundStyle(Color.white.opacity(0.55))
             }
@@ -973,7 +973,7 @@ struct ShotPickerView: View {
                             .frame(height: 28)
                         Text(mode.title).font(.system(size: 12, weight: .semibold))
                         Text(String(index + 1))
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.5))
                     }
                     .foregroundStyle(Color.white.opacity(0.94))
@@ -1127,7 +1127,7 @@ struct ShotHUDView: View {
                     .accessibilityLabel("Screenshot")
                 if let note = hud.note {
                     Text(note.uppercased())
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .tracking(1.2)
                         .foregroundStyle(Color.white.opacity(0.9))
                         .frame(height: 52)
@@ -1179,7 +1179,7 @@ struct ShotHUDView: View {
                     .font(.system(size: 15, weight: .medium))
                     .frame(height: 18)
                 Text(title.uppercased())
-                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
                     .tracking(0.8)
             }
             .foregroundStyle(Color.white.opacity(0.92))

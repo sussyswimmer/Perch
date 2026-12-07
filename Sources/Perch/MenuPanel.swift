@@ -306,7 +306,8 @@ struct PanelRoot: View {
         ZStack {
             HStack(spacing: 7) {
                 PerchMarkShape(wing: false).frame(width: 19, height: 15).accessibilityHidden(true)
-                Text("Perch").font(.system(size: 15, weight: .semibold, design: .rounded))
+                // The name of the open tab: the strip below shows its tabs as symbols only.
+                Text(model.tab.title).font(.system(size: 15, weight: .semibold))
             }
             .foregroundStyle(Color.white)
             .accessibilityElement(children: .combine)

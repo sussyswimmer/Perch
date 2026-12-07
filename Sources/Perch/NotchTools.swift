@@ -112,7 +112,7 @@ private struct MinuteRuler: View {
                     context.stroke(tick, with: .color(passed ? color : ink.opacity(major ? 0.5 : 0.25)), lineWidth: 1)
                     if major, minute > 0, minute < Int(top) {
                         context.draw(
-                            Text(String(minute)).font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundColor(ink.opacity(0.5)),
+                            Text(String(minute)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(ink.opacity(0.5)),
                             at: CGPoint(x: x, y: 5)
                         )
                     }
@@ -158,7 +158,7 @@ struct TimerTab: View {
                 .opacity(countdown.active ? 0.45 : 1)
             HStack(spacing: 8) {
                 Text(Fmt.clock(countdown.remaining.rounded(.up)))
-                    .font(.system(size: 44, weight: .bold, design: .rounded))
+                    .font(.system(size: 44, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(orange)
                     .fixedSize()
@@ -202,11 +202,11 @@ struct TimerTab: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text((pomodoro.isIdle && pomodoro.phase == .focus ? "Ready" : pomodoro.phase.title).uppercased())
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .tracking(1)
                         .foregroundStyle(t.dim)
                     Text(Fmt.clock(pomodoro.remaining.rounded(.up)))
-                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .font(.system(size: 36, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(color)
                         .fixedSize()
@@ -220,7 +220,7 @@ struct TimerTab: View {
                     .accessibilityLabel("Pomodoro settings")
                     .tilePopover("notch.pomodoro") { PomodoroSettings() }
                     Text("Today " + String(pomodoro.today.sessions) + " · " + String(Int(pomodoro.today.focusSeconds / 60)) + " min")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundStyle(t.dim)
                     HStack(spacing: 5) {
                         ForEach(0..<cycle, id: \.self) { index in
@@ -579,7 +579,7 @@ private struct ShelfThumb: View {
             .aspectRatio(contentMode: thumbnail == nil ? .fit : .fill)
             .frame(width: 58, height: 58)
             .clipShape(shape)
-            .overlay(shape.strokeBorder(selected ? t.accent : t.fg.opacity(hovering ? 0.3 : 0.08), lineWidth: selected ? 2 : 1))
+            .overlay(shape.strokeBorder(selected ? t.accent : t.fg.opacity(hovering ? 0.3 : 0), lineWidth: selected ? 2 : 1))
             .contentShape(shape)
             .onHover { hovering = $0 }
             .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
@@ -759,7 +759,7 @@ struct SearchResults: View {
 
     private func column(_ title: String, _ hits: [NotchSearch.Hit], empty: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title.uppercased()).font(.system(size: 9, weight: .semibold, design: .monospaced)).tracking(1).foregroundStyle(t.dim)
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
             if hits.isEmpty {
                 Text(empty).font(.system(size: 12)).foregroundStyle(t.dim)
             } else {

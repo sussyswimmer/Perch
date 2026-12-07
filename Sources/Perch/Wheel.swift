@@ -364,7 +364,7 @@ struct WheelPane: View {
     private func wheelRow(_ key: String, _ title: String, _ caption: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(key)
-                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .font(.system(size: 13, weight: .medium))
                 .frame(width: 26, height: 22)
                 .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
                 .accessibilityHidden(true)

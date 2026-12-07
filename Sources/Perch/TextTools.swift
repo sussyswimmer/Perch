@@ -378,7 +378,7 @@ struct AnswerRow: View {
         let shown = Calculator.answer(for: search.query) ?? answer
         HStack(spacing: 10) {
             Image(systemName: "equal.circle.fill").font(.system(size: 20)).foregroundStyle(t.accent)
-            Text(shown.text).font(.system(size: 20, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(shown.text).font(.system(size: 20, weight: .bold)).monospacedDigit()
             Text(shown.detail).font(.system(size: 11)).foregroundStyle(t.dim).lineLimit(1)
             Spacer(minLength: 4)
             Text("↩ Copy").font(.system(size: 10, weight: .semibold)).foregroundStyle(t.dim)

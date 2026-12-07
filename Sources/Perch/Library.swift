@@ -18,6 +18,10 @@ final class Library: NSObject, NSWindowDelegate {
             window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
+            // The same dark glass as Settings, so the two windows read as one app.
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.isReleasedWhenClosed = false
             window.setContentSize(CGSize(width: 880, height: 580))
             window.center()
@@ -114,11 +118,16 @@ struct LibraryView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Rectangle().fill(Color.primary.opacity(0.1)).frame(width: 1)
+            Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
             detail
         }
         .frame(minWidth: 880, maxWidth: .infinity, minHeight: 580, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background {
+            ZStack {
+                VisualEffect(material: .hudWindow)
+                Color.black.opacity(0.2)
+            }
+        }
         .background(
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w", modifiers: .command)
@@ -133,10 +142,16 @@ struct LibraryView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
-            TextField("Search widgets and presets", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.regular)
-                .padding(.bottom, 12)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary)
+                TextField("Search", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(SettingsTheme.field))
+            .padding(.bottom, 12)
             row(.presets, "Presets", "square.stack.3d.up")
             row(.all, "All Widgets", "square.grid.2x2")
             ForEach(TileCategory.allCases) { category in
@@ -152,7 +167,6 @@ struct LibraryView: View {
         .padding(.bottom, 16)
         .frame(width: Self.sidebarWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
-        .background(VisualEffect(material: .sidebar))
     }
 
     private func row(_ section: Section, _ title: String, _ symbol: String) -> some View {
@@ -169,7 +183,7 @@ struct LibraryView: View {
             .foregroundStyle(selected ? Color.primary : Color.secondary)
             .padding(.horizontal, 8)
             .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(selected ? 0.1 : 0)))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? SettingsTheme.selection : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -288,8 +302,7 @@ private struct PresetCard: View {
         }
         .padding(14)
         .frame(width: width, alignment: .leading)
-        .background(shape.fill(Color.primary.opacity(0.04)))
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.1)))
+        .background(shape.fill(SettingsTheme.card))
     }
 }
 
@@ -339,8 +352,7 @@ private struct WidgetCard: View {
             .frame(height: 22)
         }
         .padding(12)
-        .background(shape.fill(Color.primary.opacity(0.04)))
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.1)))
+        .background(shape.fill(SettingsTheme.card))
     }
 
     private func add(_ size: TileSize) {

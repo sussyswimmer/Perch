@@ -50,7 +50,8 @@ final class Prefs: ObservableObject {
     /// The icon in the menu bar. With it off, opening Perch again brings up Settings.
     @AppStorage("menuBarIcon") var menuBarIcon: Bool = true
     /// The short title card with the bird when Perch opens (Opening.swift).
-    @AppStorage("openingAnimation") var openingAnimation: Bool = true
+    /// Off: the opening plays once, on the first run. A utility should open at once after that.
+    @AppStorage("openingAnimation") var openingAnimation: Bool = false
     /// Adds up how long each app is in front, for the Screen Time tile.
     @AppStorage("screenTime.enabled") var screenTime: Bool = true
 

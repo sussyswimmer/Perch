@@ -67,6 +67,7 @@ struct NotchPane: View {
                     title: "Open when the pointer rests on it",
                     isOn: $prefs.openOnHover
                 )
+                NotchKeyRow()
             }
             SettingsSection("Pill") {
                 SliderRow(title: "Width", value: $prefs.islandWidth, range: 120...320, display: points)

@@ -240,7 +240,7 @@ struct FolderOverlayView: View {
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
         .animation(
-            reduceMotion ? .easeOut(duration: 0.18) : .spring(response: overlay.shown ? 0.35 : 0.3, dampingFraction: 0.82),
+            reduceMotion ? .easeOut(duration: 0.18) : Motion.smooth,
             value: overlay.shown
         )
     }
@@ -391,7 +391,7 @@ private struct FolderSheet: View {
             }
         }
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: page)
+        .animation(reduceMotion ? nil : Motion.smooth, value: page)
         .onAppear {
             name = title
             overlay.pageCount = pages
@@ -574,7 +574,7 @@ private struct OverlayAppCell: View {
                 .modifier(IconTint())
                 .frame(width: side, height: side)
                 .scaleEffect(hovering && labeled ? 1.08 : 1)
-                .animation(.spring(response: 0.24, dampingFraction: 0.7), value: hovering)
+                .animation(Motion.release, value: hovering)
             Text(model.name(for: path))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.white)

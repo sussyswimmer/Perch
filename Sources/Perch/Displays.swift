@@ -185,7 +185,7 @@ struct SecondaryDockView: View {
             .environment(\.tile, TileStyle(h: size, look: look))
             .foregroundStyle(Prefs.foreground(tint: Color(hex: look.barHex), opacity: look.barOpacity, blur: look.blur))
             .contextMenu { menu(space) }
-            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: space.tiles)
+            .animation(reduceMotion ? nil : Motion.smooth, value: space.tiles)
             .padding(.horizontal, 24)
             .padding(.top, 30)
             .padding(.bottom, prefs.bottomGap)
@@ -257,7 +257,7 @@ private struct StaticAppIcon: View {
             .modifier(IconTint())
             .frame(width: size, height: size)
             .scaleEffect(hovering && prefs.magnify && !reduceMotion ? min(prefs.magnifyScale, 1.2) : 1, anchor: .bottom)
-            .animation(.spring(response: 0.24, dampingFraction: 0.68), value: hovering)
+            .animation(Motion.release, value: hovering)
             .overlay(alignment: .bottom) {
                 if prefs.indicators && running {
                     Circle().fill(Color.white.opacity(0.7)).frame(width: 4, height: 4).offset(y: 7)

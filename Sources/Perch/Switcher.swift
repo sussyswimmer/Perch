@@ -966,7 +966,7 @@ struct SwitcherView: View {
                     .overlay(plate.strokeBorder(mark, lineWidth: 2.5))
                     .frame(width: card.width + 16, height: card.height + 16)
                     .offset(x: card.minX - 8, y: card.minY - 8)
-                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: switcher.selection)
+                    .animation(reduceMotion ? nil : Motion.snappy, value: switcher.selection)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1018,7 +1018,7 @@ struct SwitcherView: View {
                 hint("A–Z", "FILTER")
             }
         }
-        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+        .font(.system(size: 10, weight: .semibold).monospacedDigit())
         .tracking(1)
         .foregroundStyle(Color.white.opacity(0.66))
         .lineLimit(1)
@@ -1075,7 +1075,7 @@ private struct SwitcherCard: View {
                 }
             }
             Text(entry.label)
-                .font(.system(size: 11.5, weight: selected ? .semibold : .medium, design: .rounded))
+                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                 .foregroundStyle(Color.white.opacity(selected ? 1 : 0.74))
                 .lineLimit(1)
                 .truncationMode(.middle)

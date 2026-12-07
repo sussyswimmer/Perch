@@ -103,7 +103,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .pomodoro: return ("Pomodoro", "Focus and break timer with a daily count.", .mindfulness, [.medium, .wide])
         case .focus: return ("Focus", "One switch locks in for a set time and keeps chosen apps and sites away.", .mindfulness, [.medium, .wide])
         case .sounds: return ("Background Sound", "Rain, waves, fire or wind, made as it plays.", .mindfulness, [.medium])
-        case .pet: return ("Pixel Bird", "A small bird that blinks, hops and dresses for the season.", .mindfulness, [.compact])
+        case .pet: return ("Bird", "Perch's bird on its bar. It blinks, hops and pecks.", .mindfulness, [.compact])
         case .gif: return ("GIF", "Any animated GIF, in three sizes.", .mindfulness, [.compact, .medium, .wide])
         case .photo: return ("Picture", "Any picture, with plain corners or a scalloped edge.", .mindfulness, [.compact, .medium, .wide])
         case .quote: return ("Words", "A line of your own, drawn in dots.", .mindfulness, [.medium, .wide])
@@ -192,22 +192,19 @@ struct Palette: Identifiable {
                     accentHex: accent, mono: mono, radius: radius, border: border)
     }
 
+    /// Two palettes and the wallpaper's own colors (Palette.matching) are all there is: a dock
+    /// should sit quietly on the desktop, not wear a theme.
     static let all: [Palette] = [
-        Palette("Phosphor", bar: "#0A0C10", 0.62, tile: "#12151B", 0.92, accent: "#5EE6FF", mono: false),
-        Palette("Terminal", bar: "#020805", 0.78, tile: "#06150D", 0.95, accent: "#3DFF8B", mono: true),
-        Palette("Amber CRT", bar: "#0D0803", 0.78, tile: "#1A1006", 0.95, accent: "#FFB13B", mono: true),
-        Palette("Ice", bar: "#CFE3F7", 0.42, tile: "#F3F9FF", 0.80, accent: "#1F6BFF", mono: false, radius: 30, border: 0.5),
-        Palette("Graphite", bar: "#2A2D33", 0.55, tile: "#3A3E46", 0.90, accent: "#FFFFFF", mono: true),
-        Palette("Blueprint", bar: "#071A3A", 0.75, tile: "#0D2B5E", 0.95, accent: "#7FD4FF", mono: true),
-        Palette("Infrared", bar: "#140406", 0.70, tile: "#2A070B", 0.95, accent: "#FF3B4E", mono: true),
-        Palette("Bubblegum", bar: "#2B0F3A", 0.60, tile: "#FF8AD8", 0.92, accent: "#5B1E8C", mono: true, radius: 30),
-        Palette("Sunset", bar: "#2A1020", 0.60, tile: "#FF9A5C", 0.95, accent: "#5A1038", mono: true),
-        Palette("Mint Chrome", bar: "#0E1F1C", 0.60, tile: "#BFF5DC", 0.92, accent: "#0B6B52", mono: true),
-        Palette("Vellum", bar: "#ECE7DC", 0.90, blur: false, tile: "#FFFFFF", 0.90, accent: "#2B3A8C", mono: true, radius: 22, border: 0.0),
-        Palette("Clear", bar: "#FFFFFF", 0.08, tile: "#000000", 0.30, accent: "#FFFFFF", mono: false, border: 0.25),
+        Palette("Dark", bar: "#141518", 0.6, tile: "#25272C", 0.9, accent: "#FFFFFF", mono: true, radius: 26, border: 0.12),
+        Palette("Light", bar: "#F4F4F6", 0.62, tile: "#FFFFFF", 0.88, accent: "#1D1D1F", mono: true, radius: 26, border: 0.22),
     ]
 
-    static func named(_ name: String) -> Palette { all.first { $0.name == name } ?? all[0] }
+    /// A palette by name. Names of the palettes of earlier versions find the nearest of the two.
+    static func named(_ name: String) -> Palette {
+        if let palette = all.first(where: { $0.name == name }) { return palette }
+        let light = ["Ice", "Vellum", "Mint Chrome", "Bubblegum", "Sunset"]
+        return light.contains(name) ? all[1] : all[0]
+    }
 
     /// A look built from a picture: a dark bar and tiles in the picture's overall color, and its
     /// most vivid color as the accent. Dark tiles with a bright accent keep the text readable
@@ -280,50 +277,50 @@ struct Preset: Identifiable {
     private static let tail: [TileSpec] = [TileSpec(.activeApps), TileSpec(.downloads), TileSpec(.trash)]
 
     static let all: [Preset] = [
-        Preset(name: "Sticker Book", categories: [.mindfulness, .clock], palette: "Bubblegum",
+        Preset(name: "Sticker Book", categories: [.mindfulness, .clock], palette: "Dark",
                tiles: [TileSpec(.numeralClock), TileSpec(.gif, .compact, path: Stickers.path("unicorn")), TileSpec(.music),
                        TileSpec(.gif, .compact, path: Stickers.path("heart")), TileSpec(.weather, .compact)] + tail),
-        Preset(name: "Night Owl", categories: [.clock, .weather, .music], palette: "Graphite",
+        Preset(name: "Night Owl", categories: [.clock, .weather, .music], palette: "Dark",
                tiles: [TileSpec(.numeralClock), TileSpec(.weather), TileSpec(.music, .wide), TileSpec(.daysLeft),
                        TileSpec(.gif, .compact, path: Stickers.path("ghost"))] + tail),
-        Preset(name: "Snow Day", categories: [.weather, .calendar], palette: "Ice",
+        Preset(name: "Snow Day", categories: [.weather, .calendar], palette: "Light",
                tiles: [TileSpec(.gif, .compact, path: Stickers.path("snowman")), TileSpec(.weather, .wide), TileSpec(.monthGrid),
                        TileSpec(.numeralClock)] + tail),
-        Preset(name: "Launch Pad", categories: [.system, .clock], palette: "Blueprint",
+        Preset(name: "Launch Pad", categories: [.system, .clock], palette: "Dark",
                tiles: [TileSpec(.gif, .compact, path: Stickers.path("rocket")), TileSpec(.monitor), TileSpec(.network),
                        TileSpec(.numeralClock)] + tail),
-        Preset(name: "Corner Café", categories: [.mindfulness, .music], palette: "Vellum",
+        Preset(name: "Corner Café", categories: [.mindfulness, .music], palette: "Light",
                tiles: [TileSpec(.gif, .compact, path: Stickers.path("coffee")), TileSpec(.sounds), TileSpec(.pomodoro),
                        TileSpec(.music)] + tail),
-        Preset(name: "Cat Nap", categories: [.mindfulness, .clock], palette: "Mint Chrome",
+        Preset(name: "Cat Nap", categories: [.mindfulness, .clock], palette: "Light",
                tiles: [TileSpec(.gif, .compact, path: Stickers.path("cat")), TileSpec(.numeralClock), TileSpec(.habits),
                        TileSpec(.focus)] + tail),
-        Preset(name: "Hype Mode", categories: [.music], palette: "Infrared",
+        Preset(name: "Hype Mode", categories: [.music], palette: "Dark",
                tiles: [TileSpec(.gif, .compact, path: Stickers.path("fire")), TileSpec(.music, .wide), TileSpec(.listening),
                        TileSpec(.gif, .compact, path: Stickers.path("party"))] + tail),
-        Preset(name: "Robot Lab", categories: [.system], palette: "Terminal",
+        Preset(name: "Robot Lab", categories: [.system], palette: "Dark",
                tiles: [TileSpec(.gif, .compact, path: Stickers.path("robot")), TileSpec(.cpu), TileSpec(.gpu), TileSpec(.ram),
                        TileSpec(.topCPU)] + tail),
-        Preset(name: "Control Room", categories: [.system, .clock], palette: "Phosphor",
+        Preset(name: "Control Room", categories: [.system, .clock], palette: "Dark",
                tiles: [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.network)] + tail),
-        Preset(name: "Green Screen", categories: [.system, .clock], palette: "Terminal",
+        Preset(name: "Activity", categories: [.system, .clock], palette: "Dark",
                tiles: [TileSpec(.dotClock, .wide), TileSpec(.cpu), TileSpec(.ram), TileSpec(.topCPU)] + tail),
-        Preset(name: "Deep Work", categories: [.mindfulness, .calendar], palette: "Graphite",
+        Preset(name: "Deep Work", categories: [.mindfulness, .calendar], palette: "Dark",
                tiles: [TileSpec(.digitalClock), TileSpec(.pomodoro, .wide), TileSpec(.events, .wide)] + tail),
-        Preset(name: "Daybreak", categories: [.weather, .calendar, .music], palette: "Vellum",
+        Preset(name: "Daybreak", categories: [.weather, .calendar, .music], palette: "Light",
                tiles: [TileSpec(.weather, .wide), TileSpec(.date, .compact), TileSpec(.monthGrid), TileSpec(.music)] + tail),
-        Preset(name: "Listening Room", categories: [.music, .clock], palette: "Sunset",
+        Preset(name: "Listening Room", categories: [.music, .clock], palette: "Dark",
                tiles: [TileSpec(.analogClock), TileSpec(.music, .wide), TileSpec(.daysLeft)] + tail),
-        Preset(name: "Millennium", categories: [.clock, .system, .music], palette: "Ice",
+        Preset(name: "Millennium", categories: [.clock, .system, .music], palette: "Light",
                tiles: [TileSpec(.digitalClock), TileSpec(.date, .compact), TileSpec(.cpu, .compact), TileSpec(.ram, .compact),
                        TileSpec(.battery, .compact), TileSpec(.music)] + tail),
-        Preset(name: "Amber Watch", categories: [.system], palette: "Amber CRT",
+        Preset(name: "Thermals", categories: [.system], palette: "Dark",
                tiles: [TileSpec(.dotClock), TileSpec(.thermal), TileSpec(.gpu), TileSpec(.disk)] + tail),
-        Preset(name: "Countdown", categories: [.calendar, .mindfulness], palette: "Infrared",
+        Preset(name: "Countdown", categories: [.calendar, .mindfulness], palette: "Dark",
                tiles: [TileSpec(.daysLeft, .wide), TileSpec(.daylight), TileSpec(.date), TileSpec(.pomodoro)] + tail),
-        Preset(name: "Backdrop", categories: [.wallpaper, .weather], palette: "Blueprint",
+        Preset(name: "Backdrop", categories: [.wallpaper, .weather], palette: "Dark",
                tiles: [TileSpec(.wallpaper), TileSpec(.dotClock), TileSpec(.weather, .compact)] + tail),
-        Preset(name: "Bare Minimum", categories: [.clock], palette: "Clear",
+        Preset(name: "Bare Minimum", categories: [.clock], palette: "Dark",
                tiles: [TileSpec(.dotClock), TileSpec(.activeApps), TileSpec(.trash)]),
     ]
 }

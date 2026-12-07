@@ -873,7 +873,7 @@ struct IconPickerView: View {
                 .interpolation(.high)
                 .frame(width: 88, height: 88)
                 .scaleEffect(dropping ? 1.08 : 1)
-                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: dropping)
+                .animation(Motion.snappy, value: dropping)
                 .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
                     loadURLs(providers) { url in studio.apply(url: url, to: target, source: "file") }
                     return true
