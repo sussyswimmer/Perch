@@ -1,0 +1,40 @@
+{
+  "version": "0.10.1",
+  "date": "2026-12-07",
+  "title": "Cleanup, and typing from the first key",
+  "dek": "A Cleanup window that shows every path before anything moves, and a launcher that takes your keys the moment ⌘ Space opens it.",
+  "hero": "hero.png",
+  "heroAlt": "The Perch launcher with “no” typed in the search field, and Notes picked at the top of the results.",
+  "blocks": [
+    {
+      "heading": "Type the moment it opens"
+    },
+    {
+      "text": "The first time you pressed **⌘ Space** after Perch started, the search field was not ready yet, so your keys went nowhere until you clicked it. Now the field takes them from the first key, every time."
+    },
+    {
+      "heading": "Cleanup"
+    },
+    {
+      "text": "Cleanup finds app caches, Xcode build files, leftovers of deleted apps, developer caches and more. Each kind has its own group with its size. Rows that are safe to clear start ticked. Rows Perch leaves alone say why: the app is open, it needs an administrator, or it needs Full Disk Access."
+    },
+    {
+      "image": "cleanup.png",
+      "alt": "The Cleanup window: App caches, System caches, Xcode, Leftovers of deleted apps, Developer caches and Homebrew, each with its size. Spotify's cache and Xcode build files are ticked; Safari's cache is locked while Safari is open."
+    },
+    {
+      "text": "Before anything moves, a sheet lists every path and its size. Files go to the Trash, so you can still take them back."
+    },
+    {
+      "image": "review.png",
+      "alt": "The sheet that asks to move 2 items, 4.45 GB, to the Trash, with both paths listed and Cancel and Move to Trash buttons."
+    },
+    {
+      "list": [
+        "Open it from **Cleaner** in Perch's menu bar panel, then **Open the Full View**.",
+        "**Empty Trash**, **brew cleanup** and the other commands ask first and name the command they run.",
+        "To keep a folder out of it, add it under **Settings › Tools › Places Clean Up Skips**."
+      ]
+    }
+  ]
+}
