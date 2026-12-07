@@ -353,9 +353,10 @@ struct PanelLine: View {
 struct AppIcon: View {
     let path: String
     var size: CGFloat = 22
+    @ObservedObject private var icons = IconStudio.shared
 
     var body: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+        Image(nsImage: PerchIcon.image(for: path))
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)

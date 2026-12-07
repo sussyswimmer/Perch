@@ -14,7 +14,7 @@ struct SidebarSection: Hashable {
 
 enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
-    case dock, appearance, layout, widgets, spaces
+    case dock, appearance, layout, icons, widgets, spaces
     case notch, notices, clipboard, music, lyrics, glow, focus
     case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal, wallpaper
     case panel, tools, input, sound
@@ -25,7 +25,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// The sidebar, top to bottom: groups of panes, each under its name.
     static let sections: [SidebarSection] = [
         SidebarSection(title: nil, panes: [.general, .features]),
-        SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .widgets, .spaces]),
+        SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus]),
         SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound]),
@@ -43,6 +43,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .dock: return "Behavior"
         case .appearance: return "Appearance"
         case .layout: return "Apps"
+        case .icons: return "Icons"
         case .widgets: return "Widgets"
         case .spaces: return "Spaces"
         case .notch: return "Panel"
@@ -76,6 +77,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .dock: return "dock.rectangle"
         case .appearance: return "paintbrush.fill"
         case .layout: return "square.grid.3x3.fill"
+        case .icons: return "app.fill"
         case .widgets: return "square.grid.2x2.fill"
         case .spaces: return "square.stack.3d.up.fill"
         case .notch: return "rectangle.topthird.inset.filled"
@@ -114,6 +116,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .dock: return "The size of the dock, when it hides, and what it shows for open apps."
         case .appearance: return "The colors of the bar and its tiles."
         case .layout: return "The apps in the dock, their order, and the gaps between them."
+        case .icons: return "New icons for apps and folders, in the dock and in Finder."
         case .widgets: return "The tiles in the dock, the clocks and the weather."
         case .spaces: return "Whole docks you switch between."
         case .notch: return "The panel at the top of the display."
@@ -147,6 +150,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Opening animation", "Tabs of the panel", "Search field in the panel", "Camera and microphone dots", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
         case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
         case .appearance: return ["Palette", "Match the wallpaper", "Tint", "Tint strength", "Picture in the bar", "Blur", "Liquid Glass", "Corner radius", "Border", "Shadow", "Tile color", "Tile strength", "Accent", "Gauge colors", "Tint app icons"]
+        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Fur", "Clay", "Packs", "macOSicons.com", "Change icons in Finder too", "Folder color", "Reset icon"]
         case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
         case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
         case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]
@@ -401,6 +405,7 @@ struct SettingsView: View {
         case .dock: DockPane()
         case .appearance: AppearancePane()
         case .layout: LayoutPane()
+        case .icons: IconsPane()
         case .widgets: WidgetsPane()
         case .spaces: SpacesPane()
         case .notch: NotchPane()

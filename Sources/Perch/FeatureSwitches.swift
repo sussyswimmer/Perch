@@ -121,6 +121,11 @@ enum FeatureCatalog {
             set: { Prefs.shared.previews = $0 }
         ),
         FeatureSwitch(
+            id: "icons", title: "Custom icons",
+            isOn: { IconStudio.shared.enabled },
+            set: { IconStudio.shared.enabled = $0 }
+        ),
+        FeatureSwitch(
             id: "dock.perDisplay", title: "A dock on every display", needs: "dock",
             isOn: { Prefs.shared.perDisplay },
             set: {
@@ -530,6 +535,7 @@ struct FeatureToggle: View {
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var icons = IconStudio.shared
     @AppStorage("music.songTheme") private var songTheme = false
 
     init(_ id: String) {
@@ -559,6 +565,7 @@ struct FeaturesPane: View {
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var icons = IconStudio.shared
     @AppStorage("music.songTheme") private var songTheme = false
 
     var body: some View {

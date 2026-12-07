@@ -73,11 +73,12 @@ struct KeyCaps: View {
 struct LauncherIconView: View {
     let icon: LauncherIcon
     var size: CGFloat = 22
+    @ObservedObject private var icons = IconStudio.shared
 
     var body: some View {
         switch icon {
         case .file(let path):
-            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().interpolation(.high).frame(width: size, height: size)
+            Image(nsImage: PerchIcon.image(for: path)).resizable().interpolation(.high).frame(width: size, height: size)
         case .symbol(let name):
             Image(systemName: name)
                 .font(.system(size: size * 0.52, weight: .semibold))

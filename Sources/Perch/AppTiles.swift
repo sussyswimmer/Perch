@@ -361,15 +361,11 @@ struct SoloAppTile: View {
             }
             Divider()
         }
-        Button("Choose Icon…") {
-            let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.png, .jpeg]
-            panel.prompt = "Use as Icon"
-            NSApp.activate(ignoringOtherApps: true)
-            if panel.runModal() == .OK, let url = panel.url { model.setCustomIcon(url, for: path) }
-        }
-        if model.customIcons[path] != nil {
-            Button("Use the App's Own Icon") { model.clearCustomIcon(for: path) }
+        if IconStudio.shared.enabled {
+            Button("Customize Icon…") { IconPicker.shared.open(path) }
+            if IconStudio.shared.isCustom(path) {
+                Button("Reset Icon") { IconStudio.shared.reset(IconTarget(path: path)) }
+            }
         }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
         Divider()

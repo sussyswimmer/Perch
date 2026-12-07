@@ -88,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if OpeningCheck.run() { return }
         // The lock screen music card for a moment, with a made-up song.
         if LockScreenCheck.run() { return }
+        // Icons: the packs, the folder maker, a Finder write on scratch copies, and the picker.
+        if IconCheck.run() { return }
         // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
         if UpdateCheck.run() { return }
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
@@ -189,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Wheel.shared.apply()
         ScreenGlow.shared.apply()
         LockScreenMusic.shared.apply()
+        IconStudio.shared.startLater()
         if prefs.dockEnabled {
             DockController.shared.show()
             SecondaryDocks.shared.apply()

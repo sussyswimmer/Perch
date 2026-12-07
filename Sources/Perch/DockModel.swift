@@ -243,47 +243,42 @@ final class DockModel: ObservableObject {
     func icon(for path: String) -> NSImage {
         if let cached = iconCache[path] { return cached }
         var image = NSWorkspace.shared.icon(forFile: path)
-        if let name = customIcons[path], let custom = NSImage(contentsOf: Self.iconFolder.appendingPathComponent(name)) {
+        if IconStudio.shared.enabled, let name = customIcons[path], let custom = NSImage(contentsOf: Self.iconFolder.appendingPathComponent(name)) {
             image = custom
         }
         iconCache[path] = image
         return image
     }
 
+    /// Forgets every icon read so far, after custom icons were switched on or off.
+    func forgetIcons() {
+        iconCache.removeAll()
+        objectWillChange.send()
+    }
+
+    /// The picture chosen for a path, as it was saved.
+    func customPicture(for path: String) -> CGImage? {
+        guard let name = customIcons[path] else { return nil }
+        return IconStudio.image(at: Self.iconFolder.appendingPathComponent(name))
+    }
+
     // MARK: Custom icons
 
     private static var iconFolder: URL { LayoutStore.directory.appendingPathComponent("Icons", isDirectory: true) }
 
-    /// Replaces an app's icon in the dock with a picture. A picture with transparency is used
-    /// as it is; one without (a JPEG, say) is cut to the rounded square of a Mac app icon.
+    /// Replaces an app's icon in the dock with a picture.
     @discardableResult
     func setCustomIcon(_ picture: URL, for path: String) -> Bool {
-        let side = 512
         guard
             let source = CGImageSourceCreateWithURL(picture as CFURL, nil),
-            let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-            let context = CGContext(
-                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return false }
-        context.interpolationQuality = .high
-        let opaque = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
-        let canvas = CGRect(x: 0, y: 0, width: side, height: side)
-        let width = CGFloat(image.width)
-        let height = CGFloat(image.height)
-        if opaque {
-            let box = canvas.insetBy(dx: 50, dy: 50)
-            context.addPath(CGPath(roundedRect: box, cornerWidth: 92, cornerHeight: 92, transform: nil))
-            context.clip()
-            let scale = max(box.width / width, box.height / height)
-            context.draw(image, in: CGRect(x: box.midX - width * scale / 2, y: box.midY - height * scale / 2, width: width * scale, height: height * scale))
-        } else {
-            let scale = min(canvas.width / width, canvas.height / height)
-            context.draw(image, in: CGRect(x: canvas.midX - width * scale / 2, y: canvas.midY - height * scale / 2, width: width * scale, height: height * scale))
-        }
-        guard let result = context.makeImage() else { return false }
+        return setCustomIcon(image: image, for: path)
+    }
+
+    @discardableResult
+    func setCustomIcon(image: CGImage, for path: String) -> Bool {
+        guard let result = Self.iconPicture(image, side: 512) else { return false }
         try? FileManager.default.createDirectory(at: Self.iconFolder, withIntermediateDirectories: true)
         let name = UUID().uuidString + ".png"
         guard WallpaperArt.png(result, to: Self.iconFolder.appendingPathComponent(name)) else { return false }
@@ -291,6 +286,35 @@ final class DockModel: ObservableObject {
         customIcons[path] = name
         iconCache[path] = nil
         return true
+    }
+
+    /// A picture placed as a Mac icon on a square of side pixels. A picture with transparency is
+    /// used as it is; one without (a JPEG, say) is cut to the rounded square of a Mac app icon.
+    nonisolated static func iconPicture(_ image: CGImage, side: Int) -> CGImage? {
+        let unit = CGFloat(side) / 512
+        guard
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else { return nil }
+        context.interpolationQuality = .high
+        let opaque = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let canvas = CGRect(x: 0, y: 0, width: side, height: side)
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        if opaque {
+            let box = canvas.insetBy(dx: 50 * unit, dy: 50 * unit)
+            context.addPath(CGPath(roundedRect: box, cornerWidth: 92 * unit, cornerHeight: 92 * unit, transform: nil))
+            context.clip()
+            let scale = max(box.width / width, box.height / height)
+            context.draw(image, in: CGRect(x: box.midX - width * scale / 2, y: box.midY - height * scale / 2, width: width * scale, height: height * scale))
+        } else {
+            let scale = min(canvas.width / width, canvas.height / height)
+            context.draw(image, in: CGRect(x: canvas.midX - width * scale / 2, y: canvas.midY - height * scale / 2, width: width * scale, height: height * scale))
+        }
+        return context.makeImage()
     }
 
     func clearCustomIcon(for path: String) {

@@ -144,6 +144,7 @@ final class FolderWatch: ObservableObject {
 struct FolderTile: View {
     let spec: TileSpec
     @StateObject private var watch = FolderWatch()
+    @ObservedObject private var icons = IconStudio.shared
     @Environment(\.tile) private var t
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
@@ -159,7 +160,7 @@ struct FolderTile: View {
         let name = FileManager.default.displayName(atPath: url.path)
         let folder = url
         TileShell(spec.size) {
-            if spec.kind == .downloads {
+            if spec.kind == .downloads, !(icons.enabled && icons.isCustom(url.path)) {
                 DotGlyph(rows: DotGlyph.arrowDown, color: t.look.mono ? t.accent : t.signal(.down))
                     .padding(14 * t.u)
                     // The arrow dips when the pointer arrives and when a file lands.
@@ -171,7 +172,7 @@ struct FolderTile: View {
                         down ? .easeOut(duration: 0.12) : .spring(response: 0.3, dampingFraction: 0.45)
                     }
             } else {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                Image(nsImage: PerchIcon.image(for: url.path))
                     .resizable()
                     .interpolation(.high)
                     .padding(6 * t.u)
@@ -195,6 +196,12 @@ struct FolderTile: View {
         )
         .contextMenu {
             Button("Open in Finder") { NSWorkspace.shared.open(url) }
+            if icons.enabled {
+                Button("Customize Icon…") { IconPicker.shared.open(url.path) }
+                if icons.isCustom(url.path) {
+                    Button("Reset Icon") { icons.reset(IconTarget(path: url.path)) }
+                }
+            }
             Divider()
             TileMenu(spec: spec)
         }
@@ -244,6 +251,12 @@ struct FileCell: View {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
             Button("Quick Look") { QuickLook.shared.show(url) }
+            if IconStudio.shared.enabled, Self.takesIcon(url) {
+                Button("Customize Icon…") {
+                    FolderOverlay.shared.close()
+                    IconPicker.shared.open(url.path)
+                }
+            }
             Divider()
             Button("Copy File") { copy([url as NSURL]) }
             Button("Copy Name") { copy([url.lastPathComponent as NSString]) }
@@ -267,6 +280,12 @@ struct FileCell: View {
                 thumbnail = representation.nsImage
             }
         }
+    }
+
+    /// A plain folder or an app: not a package such as a photo library, whose look is its own.
+    private static func takesIcon(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return values?.isDirectory == true && (values?.isPackage != true || url.pathExtension == "app")
     }
 
     private func copy(_ objects: [NSPasteboardWriting]) {

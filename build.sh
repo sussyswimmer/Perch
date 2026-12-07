@@ -40,6 +40,10 @@ fi
 if [ -d Resources/Portal ]; then
   cp -R Resources/Portal "$APP/Contents/Resources/Portal"
 fi
+# The Fur and Clay icon packs of Settings > Icons.
+if [ -d Resources/IconPacks ]; then
+  cp -R Resources/IconPacks "$APP/Contents/Resources/IconPacks"
+fi
 # The engine of the screen glow, and its shader. Metal compiles the shader when the glow first
 # starts and cannot follow an #include, so the header goes into the file here.
 mkdir -p "$APP/Contents/Frameworks"

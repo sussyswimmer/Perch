@@ -545,20 +545,13 @@ struct AppTile: View {
             Button("Keep in Dock") { LayoutStore.shared.keepApp(item.path) }
         }
         Divider()
-        Button("Choose Icon…") { chooseIcon() }
-        if model.customIcons[item.path] != nil {
-            Button("Use the App's Own Icon") { model.clearCustomIcon(for: item.path) }
+        if IconStudio.shared.enabled {
+            Button("Customize Icon…") { IconPicker.shared.open(item.path) }
+            if IconStudio.shared.isCustom(item.path) {
+                Button("Reset Icon") { IconStudio.shared.reset(IconTarget(path: item.path)) }
+            }
         }
         Button("Show in Finder") { model.revealInFinder(item) }
-    }
-
-    private func chooseIcon() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg]
-        panel.message = "Choose a PNG or JPEG for " + model.name(for: item.path)
-        panel.prompt = "Use as Icon"
-        NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url { model.setCustomIcon(url, for: item.path) }
     }
 
     private func hoverChanged(_ inside: Bool) {
