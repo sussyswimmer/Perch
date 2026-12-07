@@ -242,7 +242,11 @@ final class Launcher: ObservableObject {
     }
 
     func focusField() {
-        guard let field, let panel else { return }
+        guard let panel else { return }
+        // The first time the window opens, SwiftUI has not made the field yet. Laying the view
+        // out now makes it, so the keys go to the field from the first one.
+        if field?.window !== panel { panel.contentView?.layoutSubtreeIfNeeded() }
+        guard let field, field.window === panel else { return }
         panel.makeFirstResponder(field)
         // The whole text selected would be replaced by the next key; the cursor goes to the end.
         field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.count, length: 0)
