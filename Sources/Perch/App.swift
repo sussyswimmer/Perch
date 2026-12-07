@@ -76,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             runProbe()
             return
         }
+        // The cleanup's rules, or the uninstaller's finder, on this Mac or a made-up home; nothing moves.
+        if CleanupCheck.run() { return }
         if let directory = argument(after: "--wallpaper-test") {
             WallpaperStudio.shared.writeSamples(to: directory, picture: argument(after: "--picture").map { URL(fileURLWithPath: $0) })
             exit(0)
@@ -557,6 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Monitor.shared.showDemo()
             AppVolumes.shared.showDemo()
             ProcessTools.shared.showDemo()
+            CleanupScanner.shared.showDemo()
             Cleaner.shared.showDemo()
             Uninstaller.shared.showDemo()
             Brew.shared.showDemo()

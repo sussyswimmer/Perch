@@ -78,6 +78,14 @@ final class Prefs: ObservableObject {
     @AppStorage("weatherUseLocation") var weatherUseLocation: Bool = false
     @AppStorage("wallpaperBackdrop") var wallpaperBackdrop: Bool = false
 
+    // Clean up
+    /// Paths the cleanup always skips, with everything below them, one on a line.
+    @AppStorage("cleanup.ignore") var cleanupIgnore: String = ""
+
+    var cleanupIgnored: [String] {
+        cleanupIgnore.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("/") }
+    }
+
     @Published var shortcutNames: [String] {
         didSet { UserDefaults.standard.set(shortcutNames, forKey: "shortcutNames") }
     }

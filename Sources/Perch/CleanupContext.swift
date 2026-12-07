@@ -1,0 +1,308 @@
+import AppKit
+
+// The ground every clean-up scanner stands on: which home folder and which disk it reads, what is
+// running, what the user said to skip, and the rows the scanners hand back. A scanner never asks
+// for the real home folder itself, so the checks can point it at a made-up one.
+
+/// How sure Perch is that a row can go. Only a certain row is ticked before the user ticks it.
+enum Confidence: String, Sendable {
+    /// An exact match on the bundle identifier, or a cache the app makes again by itself.
+    case certain
+    /// Very probably the app's, matched another way.
+    case likely
+    /// Matched by name or by a guess, or it holds the user's own things.
+    case unsure
+    /// Outside the home folder and owned by the system or another user.
+    case admin
+}
+
+/// The groups the rows come in: one for each rule of the cleanup, and one for the uninstaller.
+enum CleanupCategory: String, CaseIterable, Sendable {
+    case appCaches, systemCaches, appLogs, crashReports, systemLogs, brokenSettings, brokenStartup
+    case leftovers, xcode, developer, homebrew, backups, iosUpdates, mailDownloads, installers
+    case trash, purgeable
+    case uninstall
+
+    var title: String {
+        switch self {
+        case .appCaches: return "App caches"
+        case .systemCaches: return "System caches"
+        case .appLogs: return "App logs"
+        case .crashReports: return "Crash reports"
+        case .systemLogs: return "System logs"
+        case .brokenSettings: return "Broken settings files"
+        case .brokenStartup: return "Broken startup items"
+        case .leftovers: return "Leftovers of deleted apps"
+        case .xcode: return "Xcode"
+        case .developer: return "Developer caches"
+        case .homebrew: return "Homebrew"
+        case .backups: return "iPhone and iPad backups"
+        case .iosUpdates: return "Old iOS updates"
+        case .mailDownloads: return "Mail downloads"
+        case .installers: return "Old installers"
+        case .trash: return "Trash"
+        case .purgeable: return "Purgeable space"
+        case .uninstall: return "Uninstall"
+        }
+    }
+}
+
+/// A row that is a button naming a command, not a checkbox. These remove things in a way of their
+/// own, so they run only when the user presses the button that names them.
+enum CleanupAction: String, Sendable {
+    case emptyTrash, freePurgeable, brewCleanup, deleteSimulators
+
+    /// The command, as the button names it.
+    var command: String {
+        switch self {
+        case .emptyTrash: return "Empty Trash"
+        case .freePurgeable: return "tmutil thinlocalsnapshots / 999999999999 4"
+        case .brewCleanup: return "brew cleanup"
+        case .deleteSimulators: return "xcrun simctl delete unavailable"
+        }
+    }
+}
+
+/// One row of a scan: a file or a folder that can go to the Trash, or a button.
+struct CleanupItem: Identifiable, Equatable, Sendable {
+    var id: String { category.rawValue + ":" + url.path }
+    let url: URL
+    let title: String
+    let detail: String
+    var bytes: Int64
+    var chosen: Bool
+    var confidence: Confidence
+    /// Why a row starts unticked. One short line.
+    var reason: String?
+    /// The name of the app the row belongs to, when it is known.
+    var ownerApp: String?
+    /// That app's bundle identifier, so the row is skipped if the app opens before the move.
+    var ownerID: String?
+    let category: CleanupCategory
+    /// The folder stays and what is in it goes: apps expect their cache folder to be there.
+    var empties = false
+    /// The files that go when only some of what is in the folder goes, such as old crash reports.
+    /// Kept in the same form as url (see init); setting it again inside didSet does not call didSet.
+    var members: [URL] = [] {
+        didSet { members = members.map(\.standardizedFileURL) }
+    }
+    /// Set while the row can't be ticked: in use, needs an administrator, needs Full Disk Access.
+    var locked: String?
+    /// Set for a row that is a button rather than a checkbox.
+    var action: CleanupAction?
+    /// When it last changed, for the rows where that matters.
+    var date: Date?
+
+    init(_ url: URL, title: String, detail: String, bytes: Int64, chosen: Bool, confidence: Confidence, category: CleanupCategory, reason: String? = nil) {
+        // A folder list can give /private/var/… where the context says /var/…. Every row keeps the
+        // short form, so paths compare and print the same whichever way they were found.
+        self.url = url.standardizedFileURL
+        self.title = title
+        self.detail = detail
+        self.bytes = bytes
+        self.chosen = chosen
+        self.confidence = confidence
+        self.category = category
+        self.reason = reason
+    }
+
+    /// True when the row is a checkbox that can be ticked.
+    var selectable: Bool { locked == nil && action == nil }
+}
+
+/// An app that was open when the scan started.
+struct RunningApp: Sendable {
+    let id: String?
+    let name: String
+}
+
+/// Where a scan looks. `home` stands for the user's home folder and `root` for the top of the disk,
+/// so /Library is read at root/Library. The checks point both at a made-up folder.
+struct CleanupContext: Sendable {
+    let home: URL
+    let root: URL
+    /// The apps that were open when the context was made. Their caches are skipped.
+    var running: [RunningApp] = []
+    /// Paths the user said to always skip, with everything below them.
+    var ignored: [String] = []
+    /// False when Perch can't read the places macOS keeps behind Full Disk Access.
+    var fullDiskAccess = true
+    var uid: uid_t = getuid()
+
+    init(home: URL, root: URL) {
+        self.home = home.standardizedFileURL
+        self.root = root.standardizedFileURL
+    }
+
+    /// The context of this Mac and this user, as it is now.
+    @MainActor
+    static func live() -> CleanupContext {
+        var context = CleanupContext(home: FileManager.default.homeDirectoryForCurrentUser, root: URL(fileURLWithPath: "/"))
+        context.running = NSWorkspace.shared.runningApplications.map {
+            RunningApp(id: $0.bundleIdentifier, name: $0.localizedName ?? $0.executableURL?.lastPathComponent ?? "")
+        }
+        context.ignored = Prefs.shared.cleanupIgnored
+        context.fullDiskAccess = FullDiskAccess.granted(home: context.home)
+        return context
+    }
+
+    /// A made-up home folder for the checks. Without a root of its own, the system places are read
+    /// in its `root` folder, so a check never sees the real /Library or /Applications.
+    @MainActor
+    static func fake(home: URL, root: URL? = nil) -> CleanupContext {
+        var context = CleanupContext(home: home, root: root ?? home.appendingPathComponent("root"))
+        context.running = CleanupContext.live().running
+        return context
+    }
+
+    /// True when this is the real home folder and the real disk. Commands that act on the whole
+    /// Mac (brew, xcrun, tmutil) run only then.
+    var real: Bool {
+        home.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path && root.path == "/"
+    }
+
+    var library: URL { home.appendingPathComponent("Library") }
+
+    /// A place in the user's Library.
+    func library(_ path: String) -> URL { library.appendingPathComponent(path) }
+
+    /// A place on the disk, such as "Library/Caches" for /Library/Caches.
+    func system(_ path: String) -> URL { root.appendingPathComponent(path) }
+
+    /// True when the path is the folder or anything below it.
+    static func path(_ path: String, isIn folder: String) -> Bool {
+        if folder == "/" { return path.hasPrefix("/") }
+        return path == folder || path.hasPrefix(folder + "/")
+    }
+
+    func isAtHome(_ url: URL) -> Bool { Self.path(url.standardizedFileURL.path, isIn: home.path) }
+
+    /// The path as a person reads it, with ~ for the home folder.
+    func shows(_ url: URL) -> String {
+        let path = url.standardizedFileURL.path
+        guard Self.path(path, isIn: home.path) else { return path }
+        return "~" + path.dropFirst(home.path.count)
+    }
+
+    /// True for a path the user said to always skip, or one below it.
+    func skips(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return ignored.contains { Self.path(path, isIn: $0) }
+    }
+
+    /// The open app that a folder of that name belongs to, if one is open. Matches the bundle
+    /// identifier, the maker's part of it ("Google" for com.google.Chrome), or the app's name.
+    func user(of name: String, ownerID: String? = nil) -> RunningApp? {
+        let wanted = name.lowercased()
+        let owner = ownerID?.lowercased()
+        for app in running {
+            if let id = app.id?.lowercased() {
+                if id == wanted || wanted.hasPrefix(id + ".") || id == owner { return app }
+                let parts = id.split(separator: ".")
+                if parts.count > 2, parts[1] == wanted { return app }
+            }
+            let title = app.name.lowercased()
+            if !title.isEmpty, title == wanted || title.hasPrefix(wanted + " ") { return app }
+        }
+        return nil
+    }
+}
+
+/// Full Disk Access, which macOS gives only in System Settings and never asks for by itself.
+enum FullDiskAccess {
+    /// Safari's folder can be listed only with Full Disk Access, so a refusal there means there is no grant.
+    static func granted(home: URL) -> Bool {
+        do {
+            _ = try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("Library/Safari").path)
+            return true
+        } catch {
+            let code = (error as NSError).code
+            return !(code == NSFileReadNoPermissionError || code == NSFileReadUnknownError)
+        }
+    }
+}
+
+/// The places this version never offers to move, whatever found them. Every row and every file
+/// that is about to go passes through here.
+enum CleanupGuard {
+    /// Folders of the system that are never touched.
+    private static let system = ["System", "usr", "bin", "sbin", "private/var/db", "Library/Apple"]
+    /// Folders in the user's Library that hold iCloud Drive, keys, mail, messages and photos.
+    private static let personal: Set<String> = ["Mobile Documents", "CloudStorage", "Keychains", "Mail", "Messages", "Photos"]
+    /// The only Apple folders in the user's Library that a rule names on purpose.
+    private static let named = ["Caches/com.apple.Safari", "Containers/com.apple.mail/Data/Library/Mail Downloads"]
+
+    static func forbidden(_ url: URL, in context: CleanupContext) -> Bool {
+        let path = url.standardizedFileURL.path
+        for top in Set([context.root.path, "/"]) {
+            for place in system where CleanupContext.path(path, isIn: join(top, place)) { return true }
+        }
+        if url.pathComponents.contains(where: { $0.lowercased().hasSuffix(".photoslibrary") }) { return true }
+        for home in Set([context.home.path, FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path]) {
+            let library = home + "/Library"
+            guard CleanupContext.path(path, isIn: library), path != library else { continue }
+            let rest = String(path.dropFirst(library.count + 1))
+            if let first = rest.split(separator: "/").first, personal.contains(String(first)) { return true }
+            if rest.lowercased().contains("com.apple"), !named.contains(where: { rest == $0 || rest.hasPrefix($0 + "/") }) { return true }
+        }
+        return false
+    }
+
+    /// False for what must never go, and for the folders that hold everything else: the home
+    /// folder, the Library and the folders right inside it, Downloads, the Trash, the top of the
+    /// disk. A rule empties such a folder; it never moves it.
+    static func movable(_ url: URL, in context: CleanupContext) -> Bool {
+        guard !forbidden(url, in: context) else { return false }
+        let path = url.standardizedFileURL.path
+        let home = context.home.path
+        let root = context.root.path
+        let kept = [home, home + "/Library", home + "/Downloads", home + "/Applications", home + "/.Trash", root, join(root, "Library"), join(root, "Applications")]
+        if kept.contains(path) { return false }
+        if url.standardizedFileURL.deletingLastPathComponent().path == home + "/Library" { return false }
+        return true
+    }
+
+    private static func join(_ top: String, _ place: String) -> String {
+        top == "/" ? "/" + place : top + "/" + place
+    }
+}
+
+/// Small file questions the scanners all ask. Lists leave out hidden files; nothing here follows a
+/// symbolic link.
+enum CleanupFiles {
+    static func children(_ folder: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+    }
+
+    static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    static func isFolder(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        return values?.isDirectory == true && values?.isSymbolicLink != true
+    }
+
+    static func isLink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+    }
+
+    static func modified(_ url: URL) -> Date? {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    /// The newest change to a folder or to anything right inside it. With `inside` false only the
+    /// folder itself is read, for places macOS guards, where looking in would ask the user.
+    static func lastChange(_ url: URL, inside: Bool = true) -> Date? {
+        var newest = modified(url)
+        guard inside, isFolder(url) else { return newest }
+        for child in children(url) {
+            if let date = modified(child), newest.map({ date > $0 }) ?? true { newest = date }
+        }
+        return newest
+    }
+
+    /// The contents of a settings file, or nil when it can't be read as one.
+    static func plist(_ url: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+    }
+}

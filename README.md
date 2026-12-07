@@ -456,6 +456,15 @@ it measured on each display (`--demo` adds a track and a timer, `--open home` me
 check once after each build before you trust its number: the first launch of a new build does extra work. `--wallpaper-test /some/folder` writes sample wallpapers (rings from the
 desktop picture, or from `--picture file`). `--sound-test` prints the loudness of each background sound.
 
+Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
+Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
+`--leftovers-test com.example.App` prints what the uninstaller would offer for that app. Both take `--home /path`
+to look at a made-up home folder instead, with `/path/root` standing for the top of the disk (`--root` names
+another). `Scripts/make-cleanup-fixture.sh` builds such a home in `$TMPDIR/perch-fixture`: two apps from one team,
+their leftovers in every place the uninstaller looks, an app that is gone, broken files, Apple and iCloud folders
+that must never be offered, and a hard-linked pair of 50 MB files. With `--check` it runs both checks on it and
+compares the rows with the lists written in the script. Run the checks outside the sandbox.
+
 ## Live status, focus and more
 
 - Now tab of the panel, and marks beside the notch: Claude Code sessions (working, done, needs permission; a click

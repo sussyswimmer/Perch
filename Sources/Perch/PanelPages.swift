@@ -65,9 +65,10 @@ private struct PageField: View {
     }
 }
 
-/// A row that can be ticked, with a size at its right end.
+/// A row that can be ticked, with a size at its right end. A row that starts unticked says why in
+/// one line, and a row that can't be ticked says what stops it.
 private struct SizedRow: View {
-    @Binding var item: SizedItem
+    @Binding var item: CleanupItem
 
     var body: some View {
         Toggle(isOn: $item.chosen) {
@@ -75,13 +76,19 @@ private struct SizedRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(PanelStyle.title).foregroundStyle(PanelStyle.text).lineLimit(1)
                     Text(item.detail).font(PanelStyle.caption).foregroundStyle(PanelStyle.dim).lineLimit(2).truncationMode(.middle)
+                    if let locked = item.locked {
+                        Text(locked).font(PanelStyle.caption).foregroundStyle(PanelStyle.warn).lineLimit(1)
+                    } else if !item.chosen, let reason = item.reason {
+                        Text(reason).font(PanelStyle.caption).foregroundStyle(PanelStyle.faint).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 6)
-                Text(DiskSize.text(item.bytes)).font(PanelStyle.number).foregroundStyle(PanelStyle.dim)
+                Text(item.bytes > 0 ? DiskSize.text(item.bytes) : "–").font(PanelStyle.number).foregroundStyle(PanelStyle.dim)
             }
         }
         .toggleStyle(.checkbox)
         .tint(PanelStyle.accent)
+        .disabled(!item.selectable)
     }
 }
 
@@ -89,20 +96,46 @@ private struct SizedRow: View {
 
 struct CleanerPage: View {
     @ObservedObject private var cleaner = Cleaner.shared
+    @ObservedObject private var scanner = CleanupScanner.shared
+
+    /// The groups with rows to tick, in the order of the rules. Rows that are buttons (the Trash,
+    /// Homebrew, purgeable space) are not on this page yet.
+    private var groups: [CleanupCategory] {
+        var out: [CleanupCategory] = []
+        for item in scanner.items where item.action == nil && !out.contains(item.category) { out.append(item.category) }
+        return out
+    }
+
+    /// A row of the scanner's list, found by its id, so a tick lands on the right row while rows still arrive.
+    private func binding(_ item: CleanupItem) -> Binding<CleanupItem> {
+        Binding(
+            get: { scanner.items.first { $0.id == item.id } ?? item },
+            set: { new in
+                if let index = scanner.items.firstIndex(where: { $0.id == new.id }) { scanner.items[index] = new }
+            }
+        )
+    }
 
     var body: some View {
-        PanelSection(title: "Safe to clear") {
-            if cleaner.items.isEmpty {
+        if groups.isEmpty {
+            PanelSection(title: "Safe to clear") {
                 PanelCard { PanelNote(text: cleaner.scanning ? "Measuring…" : cleaner.note ?? "Nothing to clean") }
-            } else {
-                PanelCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach($cleaner.items) { $item in SizedRow(item: $item) }
+            }
+        } else {
+            ForEach(groups, id: \.self) { category in
+                PanelSection(title: category.title) {
+                    PanelCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(scanner.items.filter { $0.category == category && $0.action == nil }) { item in
+                                SizedRow(item: binding(item))
+                            }
+                        }
                     }
                 }
             }
+            if scanner.scanning { PanelNote(text: "Measuring…") }
         }
-        if let note = cleaner.note, !cleaner.items.isEmpty { PanelNote(text: note, symbol: "checkmark.circle") }
+        if let note = cleaner.note, !groups.isEmpty { PanelNote(text: note, symbol: "checkmark.circle") }
         PageAction(title: cleaner.chosenBytes > 0 ? "Move " + DiskSize.text(cleaner.chosenBytes) + " to the Trash" : "Nothing is ticked", symbol: "trash.fill", busy: cleaner.scanning) { cleaner.clean() }
             .disabled(cleaner.chosenBytes == 0 || cleaner.scanning)
             .onAppear { if !MenuPanel.shared.plain { cleaner.scan() } }
