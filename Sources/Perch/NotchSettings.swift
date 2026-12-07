@@ -286,6 +286,7 @@ struct MusicPane: View {
                     Spacer(minLength: 0)
                 }
             }
+            LockScreenMusicSettings()
             SongColorSettings()
             SettingsSection("Listening log") {
                 FeatureToggle("music.log")

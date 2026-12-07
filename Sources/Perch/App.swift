@@ -86,6 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if GlowCheck.run() { return }
         // The opening animation alone, with pictures of it along the way.
         if OpeningCheck.run() { return }
+        // The lock screen music card for a moment, with a made-up song.
+        if LockScreenCheck.run() { return }
         // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
         if UpdateCheck.run() { return }
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
@@ -186,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DesktopLyrics.shared.apply()
         Wheel.shared.apply()
         ScreenGlow.shared.apply()
+        LockScreenMusic.shared.apply()
         if prefs.dockEnabled {
             DockController.shared.show()
             SecondaryDocks.shared.apply()

@@ -290,6 +290,11 @@ enum FeatureCatalog {
             set: { ScreenGlow.shared.setEnabled($0) }
         ),
         FeatureSwitch(
+            id: "music.lockScreen", title: "Music on the lock screen",
+            isOn: { LockScreenMusic.shared.enabled },
+            set: { LockScreenMusic.shared.setEnabled($0) }
+        ),
+        FeatureSwitch(
             id: "music.songTheme", title: "Colors from the album art",
             isOn: { SongTheme.on },
             set: {
@@ -522,6 +527,7 @@ struct FeatureToggle: View {
     @ObservedObject private var lyrics = DesktopLyrics.shared
     @ObservedObject private var wheel = Wheel.shared
     @ObservedObject private var glow = ScreenGlow.shared
+    @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @AppStorage("music.songTheme") private var songTheme = false
@@ -550,6 +556,7 @@ struct FeaturesPane: View {
     @ObservedObject private var lyrics = DesktopLyrics.shared
     @ObservedObject private var wheel = Wheel.shared
     @ObservedObject private var glow = ScreenGlow.shared
+    @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @AppStorage("music.songTheme") private var songTheme = false

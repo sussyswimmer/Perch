@@ -100,7 +100,8 @@ final class MediaController: ObservableObject {
     /// About once a second while something plays, every third second otherwise.
     private func tick() {
         ticks += 1
-        guard Power.shared.awake else { return }
+        // While the Mac is locked only the card on the lock screen needs the player.
+        guard Power.shared.awake || LockScreenMusic.shared.wantsReadings else { return }
         if now?.playing == true || ticks % 3 == 0 { poll() }
     }
 

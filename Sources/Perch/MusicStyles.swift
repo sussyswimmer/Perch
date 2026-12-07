@@ -455,11 +455,20 @@ struct MusicControls: View {
     /// Two rows for a tall card: playback on top, the rest under it. Each row shares the width
     /// it gets, so the buttons can never be wider than the card.
     var stacked = false
+    /// On the lock screen the buttons that open a menu, a popover or a window are left out:
+    /// none of those can show over the lock screen.
+    @Environment(\.lockScreenCard) private var onLockScreen
     @ObservedObject private var media = MediaController.shared
 
     var body: some View {
         Group {
-            if stacked {
+            if stacked && onLockScreen {
+                HStack(spacing: 0) {
+                    shuffle
+                    transport
+                    lyricsButton
+                }
+            } else if stacked {
                 VStack(spacing: size * 0.3) {
                     HStack(spacing: 0) {
                         shuffle
@@ -474,12 +483,13 @@ struct MusicControls: View {
                 }
             } else {
                 HStack(spacing: size * 0.95) {
-                    if full { outputs }
+                    if full && !onLockScreen { outputs }
                     shuffle
                     transport
-                    like
-                    fullScreen
-                    if full { lyricsButton }
+                    // Favorites change the library, which needs the Mac unlocked.
+                    if !onLockScreen { like }
+                    if !onLockScreen { fullScreen }
+                    if full || onLockScreen { lyricsButton }
                 }
             }
         }
