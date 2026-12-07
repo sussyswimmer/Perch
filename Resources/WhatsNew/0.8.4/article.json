@@ -43,6 +43,40 @@
         "Press **Tab** with nothing typed to open AI Chat.",
         "Paste Answer, Copy and Continue in Chat sit in the buttons at the bottom."
       ]
+    },
+    {
+      "heading": "Also new: the Window Ring"
+    },
+    {
+      "text": "The old tiling keys are gone. In their place: hold **Right Option** and a ring opens at the pointer. The sides are halves, the corners are quarters. Move toward one and Perch shows where the window will land. Let go and it moves there. Leave the pointer in the middle to maximize."
+    },
+    {
+      "image": "ring.png",
+      "alt": "The Window Ring in the middle of a screen, pointing left, with the left half of the screen lit where the window will land."
+    },
+    {
+      "text": "Click while the ring is open to step through more sizes on that side: a half, two thirds, then a third. While you hold the key:"
+    },
+    {
+      "list": [
+        "**←** **→** **↑** **↓** for halves, two arrows together for a quarter",
+        "**Return** to maximize, **F** for full screen, **C** to center",
+        "**1**, **2** and **3** for thirds, **=** and **-** to grow and shrink",
+        "**[** and **]** to send the window to the other display",
+        "**Shift** with **←** or **→** to stash the window at the edge of the screen. Touch the edge to bring it out.",
+        "**Z** to undo, **Delete** to put the window back as it was, **Esc** to close the ring"
+      ]
+    },
+    {
+      "image": "ring-settings.png",
+      "alt": "The Window Ring settings in Settings > Windows: the key to hold, the wait before the ring shows, and what the middle of the ring does.",
+      "caption": "Every key, and the key you hold, can be changed in Settings > Windows."
+    },
+    {
+      "list": [
+        "Window moves you gave your own shortcut in **Settings > Shortcuts** still work, and so does dragging a window to an edge of the screen.",
+        "To switch the ring off, open **Settings > Features** and turn off **Window ring**."
+      ]
     }
   ]
 }
