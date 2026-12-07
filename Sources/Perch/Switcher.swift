@@ -675,7 +675,7 @@ final class WindowSwitcher: ObservableObject {
         made.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         made.backgroundColor = .clear
         made.isOpaque = false
-        made.hasShadow = true
+        made.hasShadow = false
         made.hidesOnDeactivate = false
         made.isMovable = false
         let host = SizingHostingView(rootView: SwitcherView())
@@ -937,33 +937,23 @@ struct SwitcherView: View {
     @ObservedObject private var switcher = WindowSwitcher.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The mark takes the accent of the dock, or white when that color is too dark to see here.
-    private var mark: Color {
-        let accent = Prefs.shared.accent
-        return accent.luminance < 0.3 ? .white : accent
-    }
+    /// The mark is white: the film has no accent colour.
+    private var mark: Color { Film.ink }
 
     var body: some View {
         let layout = switcher.layout
-        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
         ZStack(alignment: .topLeading) {
-            shape
-                .fill(Color.black.opacity(Glass.usable ? 0.5 : 0.42))
-                .background {
-                    if Glass.usable {
-                        Glass(radius: 30)
-                    } else {
-                        VisualEffect(material: .hudWindow).clipShape(shape)
-                    }
-                }
-                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+            // A square black pane with a hairline edge: no glass, no rounded corners.
+            Rectangle()
+                .fill(Film.ground)
+                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
 
             if layout.cards.indices.contains(switcher.selection) {
                 let card = layout.cards[switcher.selection]
-                let plate = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                plate
-                    .fill(Color.white.opacity(0.12))
-                    .overlay(plate.strokeBorder(mark, lineWidth: 2.5))
+                // The chosen card: a square with a 2 px white edge.
+                Rectangle()
+                    .fill(Film.selected)
+                    .overlay(Rectangle().strokeBorder(mark, lineWidth: 2))
                     .frame(width: card.width + 16, height: card.height + 16)
                     .offset(x: card.minX - 8, y: card.minY - 8)
                     .animation(reduceMotion ? nil : Motion.snappy, value: switcher.selection)
@@ -989,8 +979,7 @@ struct SwitcherView: View {
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         .opacity(switcher.shown ? 1 : 0)
-        .scaleEffect(switcher.shown || reduceMotion ? 1 : 0.97)
-        .animation(.easeOut(duration: 0.13), value: switcher.shown)
+        .animation(reduceMotion ? .easeOut(duration: 0.1) : Film.ease, value: switcher.shown)
         .environment(\.colorScheme, .dark)
     }
 
@@ -998,7 +987,7 @@ struct SwitcherView: View {
         HStack(spacing: 16) {
             if switcher.entries.indices.contains(switcher.selection) {
                 Text(switcher.entries[switcher.selection].appName.uppercased())
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .foregroundStyle(Film.ink)
                 Text(String(switcher.selection + 1) + "/" + String(switcher.entries.count))
             }
             Spacer(minLength: 12)
@@ -1018,16 +1007,16 @@ struct SwitcherView: View {
                 hint("A–Z", "FILTER")
             }
         }
-        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-        .tracking(1)
-        .foregroundStyle(Color.white.opacity(0.66))
+        .font(Film.labelFont)
+        .tracking(Film.labelTracking)
+        .foregroundStyle(Film.label)
         .lineLimit(1)
         .accessibilityHidden(true)
     }
 
     private func hint(_ key: String, _ verb: String) -> some View {
         HStack(spacing: 5) {
-            Text(key).foregroundStyle(Color.white.opacity(0.92))
+            Text(key).foregroundStyle(Film.ink)
             Text(verb)
         }
     }
@@ -1039,20 +1028,17 @@ private struct SwitcherCard: View {
     let picture: CGFloat
 
     var body: some View {
-        let corner = RoundedRectangle(cornerRadius: 7, style: .continuous)
         VStack(spacing: 8) {
             ZStack {
                 if let image = entry.image {
                     Image(decorative: image, scale: 2)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .clipShape(corner)
-                        .overlay(corner.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
+                        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
                 } else {
                     if entry.isWindow {
-                        corner.fill(Color.white.opacity(0.07))
-                        corner.strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
+                        Rectangle().fill(Film.raised)
+                        Rectangle().strokeBorder(Film.hairline, lineWidth: 1)
                     }
                     Image(nsImage: entry.icon)
                         .resizable()
@@ -1070,13 +1056,12 @@ private struct SwitcherCard: View {
                         .resizable()
                         .interpolation(.high)
                         .frame(width: side, height: side)
-                        .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
                         .offset(x: 5, y: 5)
                 }
             }
             Text(entry.label)
                 .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                .foregroundStyle(Color.white.opacity(selected ? 1 : 0.74))
+                .foregroundStyle(selected ? Film.ink : Film.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity)

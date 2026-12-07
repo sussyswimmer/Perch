@@ -494,9 +494,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
-        // Clear, so the glass behind the views shows the desktop.
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        // The film's black ground, solid: no glass shows the desktop through it.
+        window.isOpaque = true
+        window.backgroundColor = .black
         // An empty toolbar makes the title bar as tall as the one of System Settings.
         let toolbar = NSToolbar(identifier: "PerchSettings")
         toolbar.showsBaselineSeparator = false

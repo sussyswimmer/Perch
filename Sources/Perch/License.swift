@@ -335,6 +335,8 @@ final class LicenseGate: NSObject, NSWindowDelegate {
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -418,33 +420,36 @@ struct LicenseGateView: View {
                 .frame(width: 64, height: 64)
                 .accessibilityHidden(true)
             Text("Enter your license key")
-                .font(.system(size: 20, weight: .semibold))
+                .filmHeading(20)
                 .padding(.top, 14)
             HStack(spacing: 8) {
                 TextField("PERCH-XXXXX-XXXXX-XXXXX-XXXXX", text: $key)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .font(.system(size: 14, design: .monospaced))
-                    .controlSize(.large)
                     .autocorrectionDisabled()
                     .focused($typing)
                     .onSubmit(activate)
                     .disabled(busy)
                     .accessibilityLabel("License key")
+                    .padding(.horizontal, 9)
+                    .frame(height: 32)
+                    .overlay(Rectangle().strokeBorder(typing ? Film.secondary : Film.hairline, lineWidth: 1).allowsHitTesting(false))
+                    .animation(Film.ease, value: typing)
                 Button("Paste", action: paste)
-                    .controlSize(.large)
+                    .buttonStyle(FilmButtonStyle(height: 32))
                     .disabled(busy)
             }
             .padding(.top, 18)
             if let message {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Film.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
             }
             HStack(spacing: 10) {
                 Button("Quit Perch") { NSApp.terminate(nil) }
-                    .controlSize(.large)
+                    .buttonStyle(FilmButtonStyle(kind: .quiet, height: 32))
                 Spacer()
                 if busy {
                     ProgressView()
@@ -452,16 +457,16 @@ struct LicenseGateView: View {
                         .accessibilityLabel("Activating")
                 }
                 Button("Activate", action: activate)
-                    .controlSize(.large)
+                    .buttonStyle(FilmButtonStyle(kind: .primary, height: 32))
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy || trimmed.isEmpty)
             }
             .padding(.top, 20)
-            Divider()
+            FilmRule()
                 .padding(.top, 18)
             Text("Sends the key, Mac model and an anonymous ID to maxwellolander.site. Checked daily.")
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 12)
         }
@@ -469,6 +474,9 @@ struct LicenseGateView: View {
         .padding(.top, 34)
         .padding(.bottom, 24)
         .frame(width: 460)
+        .background(Film.ground)
+        .tint(.white)
+        .environment(\.colorScheme, .dark)
         .onAppear { typing = true }
     }
 
@@ -516,7 +524,7 @@ struct LicenseSection: View {
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Film.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

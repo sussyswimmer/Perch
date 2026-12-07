@@ -186,17 +186,19 @@ struct Palette: Identifiable {
     var id: String { look.palette }
     var name: String { look.palette }
 
-    private init(_ name: String, bar: String, _ barOpacity: Double, blur: Bool = true, tile: String, _ tileOpacity: Double,
-                 accent: String, mono: Bool, radius: Double = 28, border: Double = 0.16) {
+    private init(_ name: String, bar: String, _ barOpacity: Double, blur: Bool = false, tile: String, _ tileOpacity: Double,
+                 accent: String, mono: Bool, radius: Double = 0, border: Double = 0.14) {
         look = Look(palette: name, barHex: bar, barOpacity: barOpacity, blur: blur, tileHex: tile, tileOpacity: tileOpacity,
                     accentHex: accent, mono: mono, radius: radius, border: border)
     }
 
-    /// Two palettes and the wallpaper's own colors (Palette.matching) are all there is: a dock
-    /// should sit quietly on the desktop, not wear a theme.
+    /// The film's two looks and the wallpaper's greys (Palette.matching) are all there is: a dock
+    /// should sit quietly on the desktop, not wear a theme. Dark is the film itself: a solid black
+    /// bar, square panes of white at 4% with hairline edges, white ink. Light is its light theme:
+    /// the warm light ground with black ink. Neither has blur, glass, rounded corners or a hue.
     static let all: [Palette] = [
-        Palette("Dark", bar: "#141518", 0.6, tile: "#25272C", 0.9, accent: "#FFFFFF", mono: true, radius: 26, border: 0.12),
-        Palette("Light", bar: "#F4F4F6", 0.62, tile: "#FFFFFF", 0.88, accent: "#1D1D1F", mono: true, radius: 26, border: 0.22),
+        Palette("Dark", bar: "#000000", 1, tile: "#FFFFFF", 0.04, accent: "#FFFFFF", mono: true, radius: 0, border: 0.14),
+        Palette("Light", bar: "#F4F3EF", 1, tile: "#000000", 0.04, accent: "#000000", mono: true, radius: 0, border: 0.14),
     ]
 
     /// A palette by name. Names of the palettes of earlier versions find the nearest of the two.
@@ -206,9 +208,9 @@ struct Palette: Identifiable {
         return light.contains(name) ? all[1] : all[0]
     }
 
-    /// A look built from a picture: a dark bar and tiles in the picture's overall color, and its
-    /// most vivid color as the accent. Dark tiles with a bright accent keep the text readable
-    /// whatever the picture is.
+    /// A look built from a picture, in greys only: a dark bar as light as the picture is overall,
+    /// tiles of white at a low opacity, and a light grey accent. No hue reaches the bar, the tiles
+    /// or the accent, whatever the picture is.
     static func matching(_ image: NSImage) -> Look? {
         let side = 24
         guard
@@ -241,14 +243,17 @@ struct Palette: Identifiable {
         func hex(_ r: Double, _ g: Double, _ b: Double) -> String {
             String(format: "#%02X%02X%02X", Int((min(max(r, 0), 1) * 255).rounded()), Int((min(max(g, 0), 1) * 255).rounded()), Int((min(max(b, 0), 1) * 255).rounded()))
         }
-        let mean = (r: sum.r / count, g: sum.g / count, b: sum.b / count)
-        // Lift the accent until its brightest channel is nearly full.
-        let lift = 0.95 / max(vivid.r, vivid.g, vivid.b, 0.05)
+        func level(_ r: Double, _ g: Double, _ b: Double) -> Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+        let mean = level(sum.r / count, sum.g / count, sum.b / count)
+        // The bar: a dark grey, from black for a dark picture to a deep grey for a bright one.
+        let bar = min(mean * 0.22, 0.16)
+        // The accent: the brightness of the picture's most vivid color, lifted to a light grey.
+        let accent = min(max(level(vivid.r, vivid.g, vivid.b) + 0.45, 0.8), 1)
         return Look(
             palette: "Wallpaper",
-            barHex: hex(mean.r * 0.3, mean.g * 0.3, mean.b * 0.3), barOpacity: 0.62, blur: true,
-            tileHex: hex(mean.r * 0.18 + 0.03, mean.g * 0.18 + 0.03, mean.b * 0.18 + 0.04), tileOpacity: 0.92,
-            accentHex: hex(vivid.r * lift, vivid.g * lift, vivid.b * lift), mono: true, radius: 28, border: 0.16
+            barHex: hex(bar, bar, bar), barOpacity: 1, blur: false,
+            tileHex: "#FFFFFF", tileOpacity: 0.05,
+            accentHex: hex(accent, accent, accent), mono: true, radius: 0, border: 0.14
         )
     }
 }
@@ -372,6 +377,7 @@ final class LayoutStore: ObservableObject {
                 var taken: Set<String> = [file.spaces[current].id]
                 displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
                 separateAppRows(original: data)
+                adoptFilmLooks()
                 return
             }
             // A file this version cannot read is kept beside the new one, never overwritten.
@@ -379,6 +385,44 @@ final class LayoutStore: ObservableObject {
         }
         spaces = [Self.firstSpace()]
         current = 0
+        // A new layout starts in the film's look: there is nothing to carry over.
+        UserDefaults.standard.set(true, forKey: Self.filmLookKey)
+    }
+
+    // MARK: The film look
+
+    private static let filmLookKey = "film.lookMigrated"
+
+    /// Once, for layouts saved before the film's look: every Space takes the film's Dark look, or
+    /// its Light look where the Space was light, and keeps its bar picture. The accent becomes the
+    /// film's ink (white on Dark). Saved a moment later, as with the app rows above, and marked
+    /// done only once it is saved.
+    private func adoptFilmLooks() {
+        guard !UserDefaults.standard.bool(forKey: Self.filmLookKey) else { return }
+        spaces = spaces.map { old in
+            var space = old
+            space.look = Self.filmLook(for: old.look)
+            return space
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated {
+                let store = LayoutStore.shared
+                guard store.persists else { return }
+                store.saveNow()
+                UserDefaults.standard.set(true, forKey: Self.filmLookKey)
+            }
+        }
+    }
+
+    /// The film look that takes the place of a saved one.
+    static func filmLook(for old: Look) -> Look {
+        let lightNames: Set<String> = ["Light", "Ice", "Vellum", "Mint Chrome", "Bubblegum", "Sunset"]
+        let light = lightNames.contains(old.palette) || (old.palette != "Dark" && TileStyle(look: old).isLight)
+        var look = (light ? Palette.all[1] : Palette.all[0]).look
+        look.barImage = old.barImage
+        // A bar picture shows under a veil of the bar's color, so it is not hidden by a solid bar.
+        if old.barImage != nil { look.barOpacity = 0.45 }
+        return look
     }
 
     /// The layout of a first launch: a plain dock, like the one macOS starts with. The apps of the

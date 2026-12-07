@@ -77,14 +77,10 @@ final class IntroFilm {
         veil.backgroundColor = CGColor(gray: 0, alpha: 0.35)
         root.addSublayer(veil)
 
+        // The plate stands on the dimmed screen with its hairline edge and no shadow.
         let holder = CALayer()
         holder.bounds = box
         holder.position = center
-        holder.shadowColor = CGColor(gray: 0, alpha: 1)
-        holder.shadowOpacity = 0.5
-        holder.shadowRadius = 30
-        holder.shadowOffset = CGSize(width: 0, height: -14)
-        holder.shadowPath = CGPath(roundedRect: box, cornerWidth: Self.corner, cornerHeight: Self.corner, transform: nil)
         root.addSublayer(holder)
 
         let plate = CALayer()

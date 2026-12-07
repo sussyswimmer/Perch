@@ -318,8 +318,10 @@ struct WeatherTile: View {
     private func degrees(_ value: Double) -> String { String(Int(value.rounded())) + "°" }
 
     private func icon(_ code: Int, day: Bool, size: CGFloat) -> some View {
+        // One ink, in layers of its opacity: never the system's colored weather symbols.
         Image(systemName: WeatherService.condition(code, day: day).symbol)
-            .symbolRenderingMode(t.look.mono ? .hierarchical : .multicolor)
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(t.fg)
             .font(.system(size: size * t.u))
     }
 
@@ -447,7 +449,7 @@ private struct SunArc: View {
                 let sun = CGPoint(x: center.x + CGFloat(cos(angle)) * radius, y: center.y - CGFloat(sin(angle)) * radius)
                 let d: CGFloat = 5 * t.u
                 canvas.fill(Path(ellipseIn: CGRect(x: sun.x - d / 2, y: sun.y - d / 2, width: d, height: d)),
-                            with: .color(t.look.mono ? t.accent : Color(hex: "#FFB13B")))
+                            with: .color(t.fg))
             }
         }
         .accessibilityLabel("Daylight")

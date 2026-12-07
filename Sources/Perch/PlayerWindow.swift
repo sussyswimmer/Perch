@@ -101,8 +101,9 @@ struct PlayerView: View {
     }
 
     private var style: PlayerStyle { fixedStyle ?? PlayerStyle(rawValue: prefs.playerStyle) ?? .vinyl }
-    private var tint: Color { media.tint ?? Color(hex: "#2B3550") }
-    private var vivid: Color { media.vivid ?? tint }
+    /// The song's colours are fed white: only the artwork itself carries colour.
+    private var tint: Color { .white }
+    private var vivid: Color { tint }
 
     var body: some View {
         GeometryReader { geometry in
@@ -122,17 +123,21 @@ struct PlayerView: View {
                             .transition(.opacity)
                     }
                 } else {
-                    VStack(spacing: 10) {
-                        DotGlyph(rows: DotGlyph.record, color: .white.opacity(0.6)).frame(width: 90, height: 90)
-                        Text("Nothing is playing").font(.system(size: 22, weight: .bold)).foregroundStyle(.white)
+                    // Nothing plays: the film's lines across the screen, lit where the pointer is,
+                    // and the words below them in clear black.
+                    VStack(spacing: 14) {
+                        LineField(shape: .rise, size: 0.42, x: 0.56, y: 0.72, lines: 6, light: .pointer)
+                            .frame(width: size.width, height: min(size.height * 0.22, 200))
+                        Text("Nothing is playing").filmHeading(22).foregroundStyle(Film.ink)
                         Button("Open the Player") { media.openPlayer() }
+                            .buttonStyle(FilmButtonStyle(kind: .secondary))
                     }
                 }
                 VStack {
                     Spacer()
                     if let note {
-                        Text(note).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 12).frame(height: 26).background(Color.black.opacity(0.6), in: Capsule())
+                        Text(note).font(.system(size: 12, weight: .semibold)).foregroundStyle(Film.ink)
+                            .padding(.horizontal, 12).frame(height: 26).filmPane()
                     }
                     bar.padding(.bottom, 34)
                 }
@@ -163,17 +168,16 @@ struct PlayerView: View {
     @ViewBuilder
     private func backdrop(_ size: CGSize) -> some View {
         switch style {
-        case .vinyl:
-            LinearGradient(colors: [vivid.blended(with: tint, by: 0.5), tint.blended(with: .black, by: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .vinyl, .glow:
+            Film.ground
         case .fullArt:
-            Color.black
+            // The artwork is content and fills the screen; a flat black veil keeps the bar readable.
+            Film.ground
             if let art = media.art { DriftingPicture(image: art).frame(width: size.width, height: size.height) }
-            LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0), .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+            Color.black.opacity(0.3)
         case .particles:
-            RadialGradient(colors: [tint.blended(with: .black, by: 0.55), .black], center: .center, startRadius: 0, endRadius: max(size.width, size.height) * 0.6)
-            ParticleField(playing: media.now?.playing == true, first: vivid, second: tint.blended(with: .white, by: 0.5))
-        case .glow:
-            Color.black
+            Film.ground
+            ParticleField(playing: media.now?.playing == true, first: vivid, second: tint)
         }
     }
 
@@ -184,23 +188,19 @@ struct PlayerView: View {
         case .vinyl:
             ZStack {
                 RecordView(playing: now.playing, tint: vivid).frame(width: side * 0.96, height: side * 0.96).offset(x: side * 0.52)
-                ArtView(side: side, radius: 6).shadow(color: .black.opacity(0.4), radius: 24, x: 8, y: 10)
+                ArtView(side: side, radius: 0)
             }
             .offset(x: -side * 0.22, y: -size.height * 0.03)
         case .fullArt:
             Color.clear
         case .particles:
-            ArtView(side: side * 0.56, radius: side * 0.06).shadow(color: vivid.opacity(0.7), radius: 30)
+            ArtView(side: side * 0.56, radius: 0)
                 .offset(y: -size.height * 0.03)
         case .glow:
+            // No glow in the film: the record and the cover on black.
             ZStack {
-                if let glow = media.glow {
-                    PulsingGlow(image: glow, playing: now.playing).frame(width: side * 2.2, height: side * 2.2)
-                } else {
-                    Circle().fill(vivid).frame(width: side * 1.4, height: side * 1.4).blur(radius: side * 0.3)
-                }
                 RecordView(playing: now.playing).frame(width: side * 0.92, height: side * 0.92).offset(x: side * 0.36)
-                ArtView(side: side, radius: side * 0.05)
+                ArtView(side: side, radius: 0)
             }
             .offset(x: -side * 0.12, y: -size.height * 0.03)
         }
@@ -214,10 +214,10 @@ struct PlayerView: View {
                 control("backward.fill", "Previous Track") { media.send(.previous) }
                 control(now.playing ? "pause.fill" : "play.fill", now.playing ? "Pause" : "Play", size: 17) { media.send(.playPause) }
                 control("forward.fill", "Next Track") { media.send(.next) }
-                ArtView(side: 34, radius: 6)
+                ArtView(side: 34, radius: 0)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(now.title).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                    Text(now.artist).font(.system(size: 11, weight: .medium)).opacity(0.7).lineLimit(1)
+                    Text(now.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(now.artist).font(.system(size: 11, weight: .medium)).foregroundStyle(Film.secondary).lineLimit(1)
                 }
                 .frame(width: 190, alignment: .leading)
                 TrackProgress(now: now, fontSize: 10, stacked: false).frame(width: 250)
@@ -245,17 +245,11 @@ struct PlayerView: View {
             control("photo", "Use the Artwork as the Wallpaper", action: setWallpaper)
             control("xmark", "Close (Esc)") { PlayerWindow.shared.close() }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Film.ink)
         .padding(.horizontal, 18)
         .frame(height: 54)
-        .background {
-            if Glass.usable {
-                Glass(radius: 27)
-            } else {
-                Capsule().fill(.ultraThinMaterial)
-            }
-        }
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        // The film's square pane: black, with a hairline edge. No glass.
+        .filmPane()
     }
 
     private func control(_ symbol: String, _ label: String, size: CGFloat = 13, on: Bool = false, action: @escaping () -> Void) -> some View {
@@ -263,7 +257,7 @@ struct PlayerView: View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .frame(width: 30, height: 30)
-                .background(Color.white.opacity(on ? 0.22 : 0), in: Circle())
+                .background(on ? Film.selected : Color.clear, in: Rectangle())
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -303,8 +297,8 @@ struct PlayerView: View {
     }
 }
 
-/// Dots that drift outward and swell on a steady beat. Perch does not listen to the sound, so
-/// the beat is a fixed tempo, running only while something plays.
+/// White dots that drift slowly outward while something plays. They swell with the real
+/// loudness while Perch listens to the sound; otherwise they do not pulse.
 private struct ParticleField: View {
     let playing: Bool
     let first: Color
@@ -321,7 +315,7 @@ private struct ParticleField: View {
             let time = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600)
             Canvas { canvas, size in
                 // The real loudness while Perch is listening, else a steady beat.
-                let beat = SoundLevel.shared.level.map { min(1, $0 * 1.5) } ?? pow(abs(sin(time * Double.pi * 2)), 8)
+                let beat = SoundLevel.shared.level.map { min(1, $0 * 1.5) } ?? 0
                 let reach = min(size.width, size.height) * 0.62
                 let center = CGPoint(x: size.width / 2, y: size.height * 0.47)
                 for index in 0..<170 {
@@ -422,27 +416,33 @@ private struct FloatingPlayerView: View {
     private var style: MusicCardStyle { MusicCardStyle(rawValue: prefs.floatStyle) ?? .vinyl }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         Group {
             if let now = media.now {
-                MusicCard(style: style, now: now, radius: 24)
+                MusicCard(style: style, now: now, radius: 0)
             } else {
-                VStack(spacing: 8) {
-                    DotGlyph(rows: DotGlyph.record, color: .white.opacity(0.6)).frame(width: 60, height: 60)
-                    Text("Not playing").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                    Button("Open the Player") { media.openPlayer() }.controlSize(.small)
+                // Nothing plays: a small field of the film's lines, lit where the pointer is, with
+                // the words below it in clear black.
+                VStack(spacing: 10) {
+                    LineField(shape: .rise, size: 0.5, x: 0.58, y: 0.74, lines: 5, light: .pointer)
+                        .frame(height: 150)
+                    Text("Not playing").font(.system(size: 14, weight: .semibold)).foregroundStyle(Film.ink)
+                    Button("Open the Player") { media.openPlayer() }
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
+                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(hex: "#121214"))
+                .background(Film.ground)
             }
         }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .clipShape(Rectangle())
+        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
         .overlay(alignment: .topTrailing) {
             if hovering {
                 Button { FloatingPlayer.shared.close() } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
-                        .frame(width: 20, height: 20).background(Color.black.opacity(0.6), in: Circle())
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(Film.ink)
+                        .frame(width: 20, height: 20)
+                        .filmPane(Film.ground, edge: Film.strong)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(8)

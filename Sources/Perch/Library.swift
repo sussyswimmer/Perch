@@ -18,10 +18,10 @@ final class Library: NSObject, NSWindowDelegate {
             window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
-            // The same dark glass as Settings, so the two windows read as one app.
+            // The film's black ground, as in Settings, so the two windows read as one app.
             window.appearance = NSAppearance(named: .darkAqua)
-            window.isOpaque = false
-            window.backgroundColor = .clear
+            window.isOpaque = true
+            window.backgroundColor = Film.groundNS
             window.isReleasedWhenClosed = false
             window.setContentSize(CGSize(width: 880, height: 580))
             window.center()
@@ -106,6 +106,7 @@ struct LibraryView: View {
     @ObservedObject private var store = LayoutStore.shared
     @State private var query = ""
     @State private var applied: String?
+    @FocusState private var searching: Bool
 
     private static let sidebarWidth: CGFloat = 196
     private static let contentWidth: CGFloat = 880 - 196 - 1 - 48
@@ -118,16 +119,14 @@ struct LibraryView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
+            Rectangle().fill(Film.hairline).frame(width: 1)
             detail
         }
         .frame(minWidth: 880, maxWidth: .infinity, minHeight: 580, maxHeight: .infinity)
-        .background {
-            ZStack {
-                VisualEffect(material: .hudWindow)
-                Color.black.opacity(0.2)
-            }
-        }
+        .background(Film.ground)
+        .buttonStyle(FilmButtonStyle())
+        .tint(.white)
+        .environment(\.colorScheme, .dark)
         .background(
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w", modifiers: .command)
@@ -143,14 +142,16 @@ struct LibraryView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Film.secondary)
                 TextField("Search", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
+                    .focused($searching)
             }
             .padding(.horizontal, 9)
             .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(SettingsTheme.field))
+            .overlay(Rectangle().strokeBorder(searching ? Film.secondary : Film.hairline, lineWidth: 1).allowsHitTesting(false))
+            .animation(Film.ease, value: searching)
             .padding(.bottom, 12)
             row(.presets, "Presets", "square.stack.3d.up")
             row(.all, "All Widgets", "square.grid.2x2")
@@ -159,7 +160,7 @@ struct LibraryView: View {
             }
             Spacer(minLength: 0)
             Button(DockUI.shared.editing ? "Done Editing" : "Edit Dock") { DockUI.shared.editing.toggle() }
-                .controlSize(.small)
+                .buttonStyle(FilmButtonStyle(height: 24))
                 .padding(.horizontal, 4)
         }
         .padding(.horizontal, 12)
@@ -180,10 +181,13 @@ struct LibraryView: View {
                 Text(title).font(.system(size: 13, weight: selected ? .semibold : .regular))
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .foregroundStyle(selected ? Film.ink : Film.secondary)
             .padding(.horizontal, 8)
             .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? SettingsTheme.selection : Color.clear))
+            .background(selected ? Film.selected : Color.clear)
+            .overlay(alignment: .leading) {
+                if selected { Rectangle().fill(Color.white).frame(width: 2) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -225,21 +229,32 @@ struct LibraryView: View {
         }
     }
 
+    /// The title under the film's lines, as in Settings: they come level from the left edge,
+    /// over the title, and fall away off the bottom at the right. The light follows the pointer.
     private var detail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .bottomLeading) {
+                LineField(shape: .rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .pointer, rest: 0.13, mirror: true)
+                Text(heading.title)
+                    .filmHeading(28)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
+            }
+            .frame(height: 118)
+            content
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(heading.title)
-                        .font(.system(size: 28, weight: .bold))
-                        .tracking(-0.6)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                .padding(.bottom, 20)
-
                 if kinds.isEmpty, presets.isEmpty {
                     Text("No results")
                         .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                 }
                 if !kinds.isEmpty {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 12) {
@@ -251,7 +266,7 @@ struct LibraryView: View {
                 }
                 if !presets.isEmpty {
                     if !kinds.isEmpty {
-                        Text("Presets with these").font(.system(size: 13, weight: .semibold)).padding(.bottom, 10)
+                        FilmLabel("Presets with these").padding(.bottom, 10)
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(presets) { preset in
@@ -264,7 +279,7 @@ struct LibraryView: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 48)
+            .padding(.top, 8)
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -280,29 +295,28 @@ private struct PresetCard: View {
     @ObservedObject private var store = LayoutStore.shared
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(preset.name).font(.system(size: 14, weight: .semibold))
-                Text(preset.palette).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(preset.palette).font(.system(size: 11)).foregroundStyle(Film.secondary)
                 Spacer(minLength: 8)
                 if applied {
                     Button("Undo") { store.undoPreset() }
-                        .controlSize(.small)
+                        .buttonStyle(FilmButtonStyle(height: 24))
                         .accessibilityLabel("Undo " + preset.name)
-                    Label("In the dock", systemImage: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    Label("In the dock", systemImage: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Film.secondary)
                 } else {
                     Button("Use Preset", action: apply)
-                        .controlSize(.small)
+                        .buttonStyle(FilmButtonStyle(height: 24))
                         .accessibilityLabel("Use the preset " + preset.name)
                 }
             }
             BarPreview(tiles: store.presetTiles(preset), look: Palette.named(preset.palette).look, pinned: [], h: 42, maxWidth: width - 28)
-            Text(preset.summary).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            Text(preset.summary).font(.system(size: 11)).foregroundStyle(Film.secondary).lineLimit(1)
         }
         .padding(14)
         .frame(width: width, alignment: .leading)
-        .background(shape.fill(SettingsTheme.card))
+        .filmPane()
     }
 }
 
@@ -313,11 +327,11 @@ private struct WidgetCard: View {
     @ObservedObject private var store = LayoutStore.shared
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         let taken = TileKind.single.contains(kind) && store.has(kind)
         VStack(alignment: .leading, spacing: 10) {
             ZStack {
-                BarSurface(look: look, radius: 9, preview: true, shadow: false)
+                // The bar in this Space's own look, with its own corners.
+                BarSurface(look: look, radius: CGFloat(look.radius) * 50 / 56, preview: true, shadow: false)
                 if kind == .apps {
                     Image(systemName: "square.grid.3x1.below.line.grid.1x2")
                         .font(.system(size: 22))
@@ -335,12 +349,12 @@ private struct WidgetCard: View {
             }
             HStack(spacing: 6) {
                 if taken {
-                    Label("In the dock", systemImage: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    Label("In the dock", systemImage: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Film.secondary)
                 } else if kind.sizes.count == 1 {
                     Button("Add to Dock") { add(kind.sizes[0]) }
                         .accessibilityLabel("Add " + kind.title + " to the dock")
                 } else {
-                    Text("Add").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Add").font(.system(size: 11)).foregroundStyle(Film.secondary)
                     ForEach(kind.sizes) { size in
                         Button(size.title) { add(size) }
                             .accessibilityLabel("Add " + kind.title + ", " + size.title.lowercased())
@@ -348,11 +362,11 @@ private struct WidgetCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            .controlSize(.small)
+            .buttonStyle(FilmButtonStyle(height: 22))
             .frame(height: 22)
         }
         .padding(12)
-        .background(shape.fill(SettingsTheme.card))
+        .filmPane()
     }
 
     private func add(_ size: TileSize) {

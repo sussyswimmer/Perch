@@ -96,8 +96,8 @@ struct AppGroupTile: View {
                 IconCluster(paths: paths)
             }
         }
-        .scaleEffect(targeted ? 1.08 : 1)
-        .animation(Motion.snappy, value: targeted)
+        // Apps held over it: a brighter square edge, nothing grows.
+        .overlay(dropEdge)
         .opensFolder(spec, .group(spec.id), anchor: anchor, radius: t.radius)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             loadURLs(providers) { url in
@@ -113,6 +113,14 @@ struct AppGroupTile: View {
         .accessibilityLabel((spec.label ?? "App group") + ", " + String(paths.count) + " apps")
         .accessibilityAddTraits(.isButton)
         .help(spec.label ?? "App Group")
+    }
+
+    private var dropEdge: some View {
+        Rectangle()
+            .strokeBorder(t.fg.opacity(0.6), lineWidth: 1)
+            .opacity(targeted ? 1 : 0)
+            .animation(Film.ease, value: targeted)
+            .allowsHitTesting(false)
     }
 }
 
@@ -178,14 +186,12 @@ struct FolderTile: View {
                     .resizable()
                     .interpolation(.high)
                     .padding(6 * t.u)
-                    .scaleEffect(hovering && !reduceMotion ? 1.06 : 1)
-                    .animation(Motion.release, value: hovering)
             }
         }
         .overlay(alignment: .topTrailing) {
             if watch.fresh > 0 {
                 Circle()
-                    .fill(t.look.mono ? t.accent : Color(hex: "#FF5A4F"))
+                    .fill(t.fg)
                     .frame(width: 7 * t.u, height: 7 * t.u)
                     .padding(5 * t.u)
                     .accessibilityLabel("New files")
@@ -235,7 +241,9 @@ struct FileCell: View {
         }
         .frame(width: 92)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(hovering ? 0.12 : 0)))
+        .background(Rectangle().fill(hovering ? Film.hover : Color.clear))
+        .foregroundStyle(hovering ? Film.ink : Film.secondary)
+        .animation(Film.ease, value: hovering)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture {

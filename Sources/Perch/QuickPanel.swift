@@ -134,7 +134,7 @@ final class QuickPanel: ObservableObject {
         let made = PanelWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         made.isOpaque = false
         made.backgroundColor = .clear
-        made.hasShadow = true
+        made.hasShadow = false
         made.level = .popUpMenu
         made.isReleasedWhenClosed = false
         made.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -208,12 +208,10 @@ struct QuickPanelView: View {
     }
 
     @ViewBuilder private func backdrop<S: InsettableShape>(_ shape: S) -> some View {
-        ZStack {
-            if plain { Color(white: 0.1) } else { VisualEffect(material: .hudWindow) }
-            Color.black.opacity(plain ? 0 : 0.42)
-        }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        // Solid black with a hairline edge, never glass.
+        Film.ground
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Film.hairline, lineWidth: 1))
     }
 
     private func grid(_ tools: [Tool]) -> some View {
@@ -232,14 +230,15 @@ struct QuickPanelView: View {
             }
         }
         .padding(10)
-        .background(backdrop(RoundedRectangle(cornerRadius: 18, style: .continuous)))
+        .background(backdrop(Rectangle()))
     }
 
     private func ring(_ tools: [Tool]) -> some View {
         let radius: CGFloat = 104
         return ZStack {
-            backdrop(Circle())
-            Circle().fill(Color.white.opacity(0.06)).frame(width: 118, height: 118)
+            // A square black pane, as the window ring has; the tools sit on a circle inside it.
+            backdrop(Rectangle())
+            Circle().strokeBorder(Film.hairline, lineWidth: 1).frame(width: 118, height: 118)
             VStack(spacing: 3) {
                 Text(tools.first { $0.id == model.hovered }?.title ?? "Tools")
                     .font(.system(size: 12, weight: .semibold))
@@ -255,7 +254,6 @@ struct QuickPanelView: View {
                     Image(systemName: tool.symbol).font(.system(size: 17, weight: .medium)).frame(width: 46, height: 46)
                 }
                 .buttonStyle(PanelButtonStyle(selected: model.hovered == tool.id))
-                .clipShape(Circle())
                 .onHover { inside in
                     if inside { model.hovered = tool.id } else if model.hovered == tool.id { model.hovered = nil }
                 }

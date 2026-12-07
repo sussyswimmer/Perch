@@ -418,14 +418,20 @@ struct MusicTile: View {
     @Environment(\.tile) private var t
     @State private var hovering = false
 
-    /// Text color over the tile's own background: the artwork's color, black, or the palette's tile.
+    /// Text color over the tile's own background: white on black or on the artwork's grey, else
+    /// the palette's ink.
     private var ink: Color {
         guard media.now != nil else { return t.fg }
         switch prefs.musicStyle {
-        case "dark": return Color(hex: "#F2F5F7")
-        case "tint": return media.tint.map { $0.luminance > 0.6 ? Color(hex: "#14161A") : Color(hex: "#F2F5F7") } ?? t.fg
+        case "dark": return Film.ink
+        case "tint": return media.tint == nil ? t.fg : Film.ink
         default: return t.fg
         }
+    }
+
+    /// The "tint" style in the film's look: a dark grey as light as the artwork, never its hue.
+    private func artGrey(_ tint: Color) -> Color {
+        Color(white: 0.06 + 0.24 * min(max(tint.luminance, 0), 1))
     }
 
     var body: some View {
@@ -455,9 +461,9 @@ struct MusicTile: View {
             .background {
                 if media.now != nil {
                     if prefs.musicStyle == "tint", let tint = media.tint {
-                        LinearGradient(colors: [tint, tint.opacity(0.55)], startPoint: .leading, endPoint: .trailing)
+                        artGrey(tint)
                     } else if prefs.musicStyle == "dark" {
-                        Color(hex: "#0B0B0D")
+                        Film.ground
                     }
                 }
             }
@@ -499,7 +505,7 @@ struct MusicTile: View {
                 ZStack {
                     artwork(side: t.h - 14 * t.u)
                     if hovering || !now.playing {
-                        RoundedRectangle(cornerRadius: 6 * t.u, style: .continuous).fill(Color.black.opacity(0.45))
+                        Rectangle().fill(Color.black.opacity(0.45))
                         Image(systemName: now.playing ? "pause.fill" : "play.fill")
                             .font(.system(size: 13 * t.u))
                             .foregroundStyle(.white)
@@ -548,7 +554,7 @@ struct MusicTile: View {
                     Image(systemName: "music.note")
                         .font(.system(size: 15 * t.u))
                         .frame(width: 40 * t.u, height: 40 * t.u)
-                        .background(t.faint, in: RoundedRectangle(cornerRadius: 7 * t.u, style: .continuous))
+                        .overlay(Rectangle().strokeBorder(t.faint, lineWidth: 1))
                     VStack(alignment: .leading, spacing: 2 * t.u) {
                         Text("Not playing").font(t.text(11, .semibold))
                         TileLabel("Spotify · Music")
@@ -573,7 +579,7 @@ struct MusicTile: View {
 
     @ViewBuilder
     private func artwork(side: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: side == t.h ? 0 : 6 * t.u, style: .continuous)
+        let shape = Rectangle()
         if let art = media.art {
             Image(nsImage: art)
                 .resizable()
@@ -603,9 +609,10 @@ struct MusicTile: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 9 * t.u, weight: .bold))
-                .foregroundStyle(active ? (ink == t.fg ? t.accent : ink) : ink)
+                .foregroundStyle(ink.opacity(active ? 1 : 0.8))
                 .frame(width: 21 * t.u, height: 19 * t.u)
-                .background(ink.opacity(active ? 0.28 : 0.13), in: Capsule())
+                .background(ink.opacity(active ? 0.2 : 0))
+                .overlay(Rectangle().strokeBorder(ink.opacity(active ? 0.5 : 0.18), lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -631,8 +638,8 @@ private struct ProgressLine: View {
                 Text(Fmt.clock(scrub.map { $0 * now.duration } ?? position))
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(ink.opacity(0.22))
-                        Capsule().fill(ink).frame(width: max(3 * t.u, geometry.size.width * fraction))
+                        Rectangle().fill(ink.opacity(0.22))
+                        Rectangle().fill(ink).frame(width: max(2 * t.u, geometry.size.width * fraction))
                     }
                     .frame(height: 3 * t.u)
                     .frame(maxHeight: .infinity)

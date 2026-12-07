@@ -113,6 +113,8 @@ final class TranslateWindow {
         panel?.close()
         let made = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 280), styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
         made.title = "Translate"
+        made.appearance = NSAppearance(named: .darkAqua)
+        made.backgroundColor = Film.groundNS
         made.isFloatingPanel = true
         made.isReleasedWhenClosed = false
         made.contentView = NSHostingView(rootView: TranslateView(text: text))
@@ -139,17 +141,23 @@ struct TranslateView: View {
             HStack {
                 if translated != nil {
                     Button("Show Original") { translated = nil }
+                        .buttonStyle(FilmButtonStyle(kind: .quiet))
                 }
                 Spacer()
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(translated ?? text, forType: .string)
                 }
-                Button("Translate") { asking = true }.keyboardShortcut(.defaultAction)
+                .buttonStyle(FilmButtonStyle())
+                Button("Translate") { asking = true }
+                    .buttonStyle(FilmButtonStyle(kind: .primary))
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
         .frame(minWidth: 360, minHeight: 200)
+        .background(Film.ground)
+        .environment(\.colorScheme, .dark)
         // "Replace with Translation" puts the translation in the window, where it can be copied.
         .translationPresentation(isPresented: $asking, text: text) { result in translated = result }
         .onAppear { asking = true }

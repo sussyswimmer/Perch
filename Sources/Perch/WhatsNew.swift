@@ -1,16 +1,15 @@
 import AppKit
-import CoreText
 import SwiftUI
 
 // What's New.
 //
-// After an update, the new copy of Perch opens on a page about what changed: a picture across the
-// top, the version in big numerals, then the story with its screenshots. The pages come with the
-// app, one folder per version, in Resources/WhatsNew:
+// After an update, the new copy of Perch opens on a page about what changed: the film's lines
+// across the top, the version in big numerals, then the story with its screenshots. The pages come
+// with the app, one folder per version, in Resources/WhatsNew:
 //
 //   WhatsNew/0.8.1/article.json   the words (WhatsNewArticle)
 //   WhatsNew/0.8.1/*.png          the pictures it names
-//   WhatsNew/fonts/               Perch's typefaces, the ones of its website (SIL Open Font License)
+//   WhatsNew/fonts/               the website's typefaces (SIL Open Font License); this page is in SF Pro
 //
 // A page opens by itself once, after an update to its version (switch "whatsNew"), and stays at
 // What's New in the menu bar menu and in Settings > General. Each page lists the others at its end.
@@ -95,70 +94,31 @@ enum WhatsNewLibrary {
 
 // MARK: Type and ink
 
-/// Perch's three typefaces, read from the app with the weight (and for Bricolage, the optical
-/// size) set on their variable axes. Without the files, the system's faces stand in.
-@MainActor
+/// The page's type: SF Pro, the film's face, with headings tracked in at large sizes.
 enum ArticleType {
-    private static let weightAxis: UInt32 = 0x7767_6874  // 'wght'
-    private static let opticalAxis: UInt32 = 0x6F70_737A  // 'opsz'
-    private static var descriptors: [String: CTFontDescriptor] = [:]
-    private static var fonts: [String: CTFont] = [:]
-
-    static func display(_ size: CGFloat, _ weight: CGFloat = 700) -> Font {
-        font("bricolage-grotesque", size, [weightAxis: weight, opticalAxis: min(max(size, 12), 96)])
-            .map(Font.init) ?? .system(size: size, weight: .bold)
+    static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
+        Film.heading(size, weight)
     }
 
-    static func body(_ size: CGFloat, _ weight: CGFloat = 400) -> Font {
-        bodyFont(size, weight).map(Font.init) ?? .system(size: size)
+    static func body(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
     }
 
-    static func mono(_ size: CGFloat, _ weight: CGFloat = 500) -> Font {
-        font("jetbrains-mono", size, [weightAxis: weight]).map(Font.init) ?? .system(size: size, design: .monospaced)
-    }
-
-    static func bodyFont(_ size: CGFloat, _ weight: CGFloat) -> CTFont? {
-        font("instrument-sans", size, [weightAxis: weight])
-    }
-
-    private static func font(_ file: String, _ size: CGFloat, _ axes: [UInt32: CGFloat]) -> CTFont? {
-        let key = file + "-" + String(describing: size) + "-" + axes.sorted { $0.key < $1.key }.map { String(describing: $0.value) }.joined(separator: ",")
-        if let font = fonts[key] { return font }
-        guard var descriptor = descriptor(file) else { return nil }
-        for (axis, value) in axes {
-            descriptor = CTFontDescriptorCreateCopyWithVariation(descriptor, NSNumber(value: axis) as CFNumber, value)
-        }
-        let font = CTFontCreateWithFontDescriptor(descriptor, size, nil)
-        fonts[key] = font
-        return font
-    }
-
-    private static func descriptor(_ file: String) -> CTFontDescriptor? {
-        if let descriptor = descriptors[file] { return descriptor }
-        let folders = [WhatsNewLibrary.root, Bundle.main.resourceURL?.appendingPathComponent("WhatsNew")].compactMap { $0 }
-        for folder in folders {
-            let url = folder.appendingPathComponent("fonts/" + file + ".woff2")
-            if let found = (CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor])?.first {
-                descriptors[file] = found
-                return found
-            }
-        }
-        return nil
+    static func mono(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
     }
 }
 
-/// The page's colors: Perch's night palette, the one of the dark bands on its website.
+/// The page's ink: the film's black ground, white type and hairlines.
 enum ArticleInk {
-    static let night = Color(red: 0x0B / 255, green: 0x0D / 255, blue: 0x13 / 255)
-    static let raised = Color(red: 0x14 / 255, green: 0x18 / 255, blue: 0x22 / 255)
-    static let pressed = Color(red: 0x1E / 255, green: 0x23 / 255, blue: 0x30 / 255)
-    static let line = Color(red: 0x24 / 255, green: 0x29 / 255, blue: 0x37 / 255)
-    static let edge = Color(red: 0x3A / 255, green: 0x41 / 255, blue: 0x52 / 255)
-    static let text = Color(red: 0xEE / 255, green: 0xF0 / 255, blue: 0xF5 / 255)
-    static let body = Color(red: 0xD3 / 255, green: 0xD8 / 255, blue: 0xE3 / 255)
-    static let quiet = Color(red: 0xA8 / 255, green: 0xB0 / 255, blue: 0xC2 / 255)
-    static let accent = Color(red: 0xA9 / 255, green: 0xBC / 255, blue: 0xFF / 255)
-    static let nightColor = NSColor(red: 0x0B / 255, green: 0x0D / 255, blue: 0x13 / 255, alpha: 1)
+    static let night = Film.ground
+    static let hover = Film.hover
+    static let line = Film.hairline
+    static let text = Film.ink
+    /// Paragraphs, a little under full white, so headings and bold words stand out.
+    static let body = Color.white.opacity(0.84)
+    static let quiet = Film.secondary
+    static let nightColor = Film.groundNS
 }
 
 private enum ArticleMetrics {
@@ -166,7 +126,8 @@ private enum ArticleMetrics {
     static let margin: CGFloat = 56
     static let column: CGFloat = width - 2 * margin
     static let measure: CGFloat = 580
-    static let hero: CGFloat = 400
+    /// The band of the film's lines across the top.
+    static let band: CGFloat = 176
 }
 
 // MARK: Window
@@ -285,6 +246,7 @@ struct WhatsNewView: View {
         .frame(width: ArticleMetrics.width)
         .background(ArticleInk.night)
         .environment(\.colorScheme, .dark)
+        .tint(ArticleInk.text)
         .onExitCommand { model.close() }
     }
 
@@ -304,16 +266,13 @@ struct WhatsNewView: View {
     private var ending: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !model.others.isEmpty {
-                Text(model.others.contains { PerchVersion.isNewer($0.version, than: model.current?.version ?? "") } ? "OTHER UPDATES" : "EARLIER UPDATES")
-                    .font(ArticleType.mono(11, 600))
-                    .tracking(1.6)
-                    .foregroundStyle(ArticleInk.quiet)
+                FilmLabel(model.others.contains { PerchVersion.isNewer($0.version, than: model.current?.version ?? "") } ? "Other updates" : "Earlier updates")
                     .padding(.bottom, 12)
                     .accessibilityAddTraits(.isHeader)
                 Rule()
                 ForEach(model.others) { other in
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) { model.current = other }
+                        withAnimation(Film.ease) { model.current = other }
                     } label: {
                         EarlierRow(article: other)
                     }
@@ -324,7 +283,7 @@ struct WhatsNewView: View {
             HStack {
                 Spacer()
                 Button("Done") { model.close() }
-                    .buttonStyle(SquareButtonStyle())
+                    .buttonStyle(FilmButtonStyle(kind: .primary, height: 36))
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 32)
@@ -340,15 +299,20 @@ struct ArticlePage: View {
     var animated = true
     @State private var shown = false
 
+    /// Pictures of the pages (--whats-new-shot) copy views without their Metal layers, so the lines
+    /// are a still picture then.
+    private static let shooting = CommandLine.arguments.contains("--whats-new-shot")
+
     private var still: Bool { !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var visible: Bool { shown || !animated }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            hero
+            band
             VStack(alignment: .leading, spacing: 0) {
                 head
-                Rule().padding(.top, 36).padding(.bottom, 12)
+                hero
+                Rule().padding(.top, article.hero == nil ? 36 : 8).padding(.bottom, 12)
                 ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
                     BlockView(block: block, article: article)
                 }
@@ -357,83 +321,65 @@ struct ArticlePage: View {
         }
         .onAppear {
             guard animated else { return }
-            if still { shown = true } else { withAnimation(.spring(response: 0.7, dampingFraction: 0.88)) { shown = true } }
+            if still { shown = true } else { withAnimation(Film.sweep) { shown = true } }
         }
     }
 
-    /// The picture across the top, faded into the page, with the version standing on its lower edge.
-    private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            Group {
-                if let name = article.hero, let image = article.picture(name) {
-                    Color.clear
-                        .overlay(Image(nsImage: image).resizable().interpolation(.high).scaledToFill())
-                        .clipped()
-                        .accessibilityElement()
-                        .accessibilityLabel(article.heroAlt ?? "")
-                        .accessibilityAddTraits(.isImage)
-                } else {
-                    ArticleInk.raised
-                }
-            }
+    /// The film's lines across the top, behind the window's buttons. The words start below them,
+    /// in clear black.
+    private var band: some View {
+        LineField(shape: .rise, size: 0.46, x: 0.64, y: 0.62, light: animated && !Self.shooting ? .pointer : .still)
+            .frame(width: ArticleMetrics.width, height: ArticleMetrics.band)
+            .overlay(alignment: .bottom) { FilmRule() }
             .opacity(visible ? 1 : 0)
-            // The traffic lights sit on the picture; a shade keeps them clear.
-            LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.22))
-                .accessibilityHidden(true)
-            LinearGradient(stops: [
-                .init(color: ArticleInk.night.opacity(0), location: 0.42),
-                .init(color: ArticleInk.night.opacity(0.82), location: 0.82),
-                .init(color: ArticleInk.night, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
-            .accessibilityHidden(true)
-            Text(article.version)
-                .font(ArticleType.display(136, 800))
-                .tracking(-5)
-                .foregroundStyle(ArticleInk.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .padding(.leading, ArticleMetrics.margin - 6)
-                .offset(y: visible || still ? 46 : 70)
-                .opacity(visible ? 1 : 0)
-                .accessibilityHidden(true)
-        }
-        .frame(width: ArticleMetrics.width, height: ArticleMetrics.hero)
     }
 
     private var head: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("WHAT'S NEW IN PERCH " + article.version)
-                    .foregroundStyle(ArticleInk.accent)
+                FilmLabel("What's New in Perch " + article.version)
                 Spacer()
                 if let date = article.shownDate {
-                    Text(date.uppercased()).foregroundStyle(ArticleInk.quiet)
+                    FilmLabel(date)
                 }
             }
-            .font(ArticleType.mono(11, 600))
-            .tracking(1.6)
-            .padding(.top, 72)
+            Text(article.version)
+                .filmHeading(112)
+                .foregroundStyle(ArticleInk.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(.top, 14)
+                .accessibilityHidden(true)
             Text(article.title)
-                .font(ArticleType.display(42, 720))
-                .tracking(-0.8)
+                .filmHeading(36)
                 .foregroundStyle(ArticleInk.text)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 16)
+                .padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
             if let dek = article.dek {
                 Text(dek)
-                    .font(ArticleType.body(19))
+                    .font(ArticleType.body(18))
                     .foregroundStyle(ArticleInk.quiet)
                     .lineSpacing(6)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: ArticleMetrics.measure, alignment: .leading)
-                    .padding(.top, 16)
+                    .padding(.top, 14)
             }
         }
         .opacity(visible ? 1 : 0)
         .offset(y: visible || still ? 0 : 12)
-        .animation(still ? nil : .spring(response: 0.7, dampingFraction: 0.9).delay(0.08), value: shown)
+        .animation(still ? nil : Film.sweep.delay(0.08), value: shown)
+    }
+
+    /// The release's picture, at the width of the column in a hairline frame.
+    @ViewBuilder private var hero: some View {
+        if let name = article.hero, let image = article.picture(name) {
+            Figure(images: [image], alt: article.heroAlt, caption: nil)
+                .padding(.top, 26)
+                .opacity(visible ? 1 : 0)
+                .animation(still ? nil : Film.sweep.delay(0.16), value: shown)
+        }
     }
 }
 
@@ -444,8 +390,7 @@ private struct BlockView: View {
     var body: some View {
         if let heading = block.heading {
             Text(heading)
-                .font(ArticleType.display(26, 660))
-                .tracking(-0.3)
+                .filmHeading(24)
                 .foregroundStyle(ArticleInk.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 26)
@@ -473,8 +418,8 @@ private struct BlockView: View {
                     if index > 0 { Rule() }
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
                         Rectangle()
-                            .fill(ArticleInk.accent)
-                            .frame(width: 6, height: 6)
+                            .fill(Film.label)
+                            .frame(width: 5, height: 5)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
                             .accessibilityHidden(true)
                         Text(Prose.styled(item, size: 16))
@@ -534,8 +479,7 @@ private struct EarlierRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 20) {
             Text(article.version)
-                .font(ArticleType.display(24, 760))
-                .tracking(-0.6)
+                .filmHeading(22)
                 .foregroundStyle(ArticleInk.text)
                 .frame(width: 92, alignment: .leading)
             Text(article.title)
@@ -545,16 +489,16 @@ private struct EarlierRow: View {
             Spacer(minLength: 12)
             Image(systemName: "arrow.right")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(hovering ? ArticleInk.accent : ArticleInk.quiet)
+                .foregroundStyle(hovering ? ArticleInk.text : ArticleInk.quiet)
                 .offset(x: hovering ? 3 : 0)
                 .accessibilityHidden(true)
         }
         .padding(.vertical, 16)
         .padding(.horizontal, 12)
-        .background(hovering ? ArticleInk.raised : .clear)
+        .background(hovering ? ArticleInk.hover : .clear)
         .padding(.horizontal, -12)
         .contentShape(Rectangle())
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
+        .onHover { inside in withAnimation(Film.ease) { hovering = inside } }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the page about Perch " + article.version)
     }
@@ -562,43 +506,25 @@ private struct EarlierRow: View {
 
 private struct Rule: View {
     var body: some View {
-        Rectangle().fill(ArticleInk.line).frame(height: 1).accessibilityHidden(true)
+        FilmRule()
     }
 }
 
-/// A square button with a hairline edge: filled on hover, darker while pressed.
+/// A square button with a hairline edge: the film's secondary button.
 struct SquareButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        SquareButton(configuration: configuration)
-    }
-
-    private struct SquareButton: View {
-        let configuration: ButtonStyleConfiguration
-        @State private var hovering = false
-        @Environment(\.isEnabled) private var enabled
-
-        var body: some View {
-            configuration.label
-                .font(ArticleType.body(14, 600))
-                .foregroundStyle(enabled ? ArticleInk.text : ArticleInk.quiet)
-                .padding(.horizontal, 26)
-                .frame(minHeight: 36)
-                .background(configuration.isPressed ? ArticleInk.pressed : hovering ? ArticleInk.raised : .clear)
-                .overlay(Rectangle().strokeBorder(hovering ? ArticleInk.quiet : ArticleInk.edge, lineWidth: 1))
-                .contentShape(Rectangle())
-                .onHover { hovering = $0 }
-        }
+        FilmButtonStyle(kind: .secondary, height: 36).makeBody(configuration: configuration)
     }
 }
 
-/// Markdown inside a line: bold in Instrument Sans's own bold, links in the accent, underlined.
+/// Markdown inside a line: bold in white semibold, links in white, underlined.
 @MainActor
 enum Prose {
     static func styled(_ text: String, size: CGFloat) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var string = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
         let regular = ArticleType.body(size)
-        let strong = ArticleType.body(size, 640)
+        let strong = ArticleType.body(size, .semibold)
         for run in string.runs {
             let range = run.range
             if run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
@@ -610,7 +536,7 @@ enum Prose {
                 string[range].font = regular
             }
             if run.link != nil {
-                string[range].foregroundColor = ArticleInk.accent
+                string[range].foregroundColor = ArticleInk.text
                 string[range].underlineStyle = .single
             }
         }

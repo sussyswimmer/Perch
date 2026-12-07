@@ -20,11 +20,12 @@ struct GlyphTile: View {
         .overlay(alignment: .topTrailing) {
             if badge > 0 {
                 Text("\(badge)")
-                    .font(.system(size: max(9, size * 0.2), weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(.system(size: max(9, size * 0.2), weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(t.isLight ? Color.white : Color.black)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Color.accentColor, in: Capsule())
+                    .background(t.fg)
                     .offset(x: 4, y: -4)
             }
         }
@@ -90,8 +91,11 @@ struct TrashTile: View {
         Image(nsImage: NSImage(named: full ? NSImage.trashFullName : NSImage.trashEmptyName) ?? NSImage())
             .resizable()
             .frame(width: size, height: size)
-            .scaleEffect(targeted ? 1.15 : 1, anchor: .bottom)
-            .animation(Motion.snappy, value: targeted)
+            // A file held over it: a square outline, nothing grows.
+            .overlay {
+                if targeted { Rectangle().strokeBorder(t.fg.opacity(0.6), lineWidth: 1).allowsHitTesting(false) }
+            }
+            .animation(Film.ease, value: targeted)
             .contentShape(Rectangle())
             .onTapGesture { NSWorkspace.shared.open(trashURL) }
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in

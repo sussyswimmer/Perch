@@ -33,7 +33,8 @@ final class SystemPrefs: ObservableObject {
     @AppStorage("ring.restoreOnDrag") var ringRestoreOnDrag: Bool = true
     /// Points of a stashed window left showing at the edge.
     @AppStorage("ring.stashPeek") var stashPeek: Double = 18
-    @AppStorage("ring.previewRadius") var previewRadius: Double = 12
+    /// Square as the standard, as everywhere in the film style. A radius set before is kept.
+    @AppStorage("ring.previewRadius") var previewRadius: Double = 0
     @AppStorage("tiling.drag") var tilingDrag: Bool = true
     @AppStorage("tiling.gap") var tilingGap: Double = 0
     /// Tiled windows stop above Perch's dock instead of running under it.
@@ -430,12 +431,13 @@ struct ShortcutRecorder: View {
         HStack(spacing: 4) {
             Button(action: toggle) {
                 Text(recording ? "Type the keys" : combo?.display ?? "Record")
-                    .font(.system(size: 12, weight: combo == nil || recording ? .regular : .semibold, design: recording || combo == nil ? .default : .rounded))
-                    .foregroundStyle(recording ? Color.accentColor : combo == nil ? Color.secondary : Color.primary)
+                    .font(.system(size: 12, weight: combo == nil || recording ? .regular : .semibold))
+                    .foregroundStyle(recording ? Film.ink : combo == nil ? Film.secondary : Film.ink)
                     .lineLimit(1)
                     .frame(width: width, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(recording ? 0.04 : 0.08)))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(recording ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: 1))
+                    .background(recording ? Film.selected : Color.clear)
+                    .overlay(Rectangle().strokeBorder(recording ? Film.ink : Film.hairline, lineWidth: 1))
+                    .animation(Film.ease, value: recording)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -444,7 +446,7 @@ struct ShortcutRecorder: View {
             .help(recording ? "Esc cancels. Delete removes the shortcut." : "Click, then type the new keys")
             if combo != nil, !recording {
                 Button { onChange(nil) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(Film.secondary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove the shortcut")

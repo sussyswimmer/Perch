@@ -175,40 +175,48 @@ struct MessageNotice: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Text(String(sender.first { $0.isLetter || $0.isNumber } ?? "?").uppercased())
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Film.ink)
                     .frame(width: 32, height: 32)
-                    .background(Color(hex: "#34C759"), in: Circle())
+                    .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(sender).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1).truncationMode(.middle)
-                    Text(text).font(.system(size: 12)).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
+                    Text(sender).font(.system(size: 13, weight: .semibold)).foregroundStyle(Film.ink).lineLimit(1).truncationMode(.middle)
+                    Text(text).font(.system(size: 12)).foregroundStyle(Film.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 4)
                 Button { NoticeCenter.shared.dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white.opacity(0.8))
-                        .frame(width: 20, height: 20).background(Color.white.opacity(0.14), in: Circle())
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(Film.secondary)
+                        .frame(width: 20, height: 20)
+                        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
             }
             HStack(spacing: 6) {
-                TextField("Reply", text: $answer, prompt: Text("Reply").foregroundColor(.white.opacity(0.45)))
+                TextField("Reply", text: $answer, prompt: Text("Reply").foregroundColor(Film.label))
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Film.ink)
                     .focused($typing)
                     .onSubmit(send)
                 Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(answer.isEmpty ? Color.white.opacity(0.3) : Color(hex: "#34C759"))
+                    // A white square with a black arrow once there is something to send.
+                    Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(answer.isEmpty ? Film.label : Color.black)
+                        .frame(width: 20, height: 20)
+                        .background(answer.isEmpty ? Color.clear : Color.white)
+                        .overlay(Rectangle().strokeBorder(answer.isEmpty ? Film.hairline : Color.white, lineWidth: 1))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(answer.trimmingCharacters(in: .whitespaces).isEmpty)
                 .accessibilityLabel("Send")
             }
             .padding(.leading, 11)
-            .padding(.trailing, 5)
+            .padding(.trailing, 4)
             .frame(height: 28)
-            .background(Color.white.opacity(0.12), in: Capsule())
+            .filmPane(Film.raised)
         }
         // A notice that is being read or answered stays until it is closed.
         .onHover { if $0 { NoticeCenter.shared.keep() } }

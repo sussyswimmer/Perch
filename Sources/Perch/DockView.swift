@@ -62,21 +62,17 @@ struct DockView: View {
         .padding(.horizontal, 8)
     }
 
+    /// The film's buttons, on the black ground so they read over any wallpaper: Done is the white
+    /// block, Add Widgets the hairline box.
     private func pill(_ title: String, symbol: String, filled: Bool, action: @escaping () -> Void) -> some View {
-        let accent = Color(hex: store.look.accentHex)
-        return Button(action: action) {
-            HStack(spacing: 4) {
+        Button(action: action) {
+            HStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 9, weight: .heavy))
                 Text(title).font(.system(size: 11, weight: .semibold))
             }
-            .foregroundStyle(filled ? (accent.luminance > 0.55 ? Color.black : Color.white) : Color.white)
-            .padding(.horizontal, 9)
-            .frame(height: 21)
-            .background(filled ? accent : Color.black.opacity(0.52), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(filled ? 0 : 0.18), lineWidth: 1))
-            .contentShape(Capsule())
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(FilmButtonStyle(kind: filled ? .primary : .secondary, height: 21))
+        .background(Film.ground)
         .transition(.opacity)
     }
 
@@ -100,7 +96,7 @@ struct DockView: View {
                     }
                 }
                 .modifier(TileEditing(spec: tile, h: size))
-                .transition(.scale(scale: 0.86).combined(with: .opacity))
+                .transition(.opacity)
                 // Open apps that are not in the dock follow the last app, as in the system Dock.
                 if tile.id == lastApp { openApps(size: size) }
             }
@@ -205,41 +201,32 @@ struct IconTint: ViewModifier {
     }
 }
 
-/// The bar's background: blur, tint and a hairline that is brighter along the top edge.
+/// The bar's background, in the film's look: a square pane of the bar's color (black, or the light
+/// ground) with a 1 px hairline edge. No blur, no glass, no shadow. A picture chosen for the bar
+/// sits under the color, which veils it at the bar's opacity.
 struct BarSurface: View {
     let look: Look
+    /// Kept for callers; the film's bar is square.
     var radius: CGFloat?
-    /// True where there is no desktop behind the bar to blur.
     var preview = false
+    /// Kept for callers; the film draws no shadows.
     var shadow = true
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius ?? CGFloat(look.radius), style: .continuous)
+        let ground = Color(hex: look.barHex).greyed
+        let light = ground.luminance > 0.5
         ZStack {
-            if look.blur {
-                if preview {
-                    shape.fill(Color.black.opacity(0.3))
-                } else if Glass.usable {
-                    Glass(radius: radius ?? CGFloat(look.radius))
-                } else {
-                    VisualEffect(material: .hudWindow).clipShape(shape)
-                }
-            }
             if let name = look.barImage, let image = BarPicture.image(name) {
                 Color.clear
                     .overlay { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
-                    .clipShape(shape)
+                    .clipped()
+                Rectangle().fill(ground.opacity(look.barOpacity))
+            } else {
+                // Without a picture the bar is solid, whatever an older layout saved.
+                Rectangle().fill(ground)
             }
-            shape.fill(Color(hex: look.barHex).opacity(look.barOpacity))
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [Color.white.opacity(min(1, look.border * 1.5)), Color.white.opacity(look.border * 0.45)],
-                    startPoint: .top, endPoint: .bottom
-                ),
-                lineWidth: 1
-            )
+            Rectangle().strokeBorder((light ? Color.black : Color.white).opacity(min(max(look.border, 0), 0.4)), lineWidth: 1)
         }
-        .shadow(color: .black.opacity(shadow && Prefs.shared.shadow ? 0.28 : 0), radius: 10, y: 3)
     }
 }
 
@@ -325,9 +312,9 @@ struct DockDivider: View {
     @EnvironmentObject var prefs: Prefs
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 1)
+        Rectangle()
             .fill(prefs.foreground.opacity(0.25))
-            .frame(width: 1.5, height: size * 0.72)
+            .frame(width: 1, height: size * 0.72)
             .padding(.horizontal, 2)
     }
 }
@@ -342,9 +329,9 @@ struct SpacerTile: View {
         ZStack {
             Color.clear
             if item.spacer == .line {
-                RoundedRectangle(cornerRadius: 1)
+                Rectangle()
                     .fill(prefs.foreground.opacity(0.25))
-                    .frame(width: 1.5, height: size * 0.72)
+                    .frame(width: 1, height: size * 0.72)
             }
         }
         .frame(width: item.spacer.width(iconSize: size), height: size)
@@ -386,26 +373,15 @@ struct DockDrag: ViewModifier {
     @State private var consumed: CGFloat = 0
     @State private var removing = false
 
-    static let settle = Animation.spring(response: 0.3, dampingFraction: 0.85)
+    /// Settles without overshoot.
+    static let settle = Animation.spring(response: 0.3, dampingFraction: 0.9)
 
     func body(content: Content) -> some View {
         let dragging = model.draggingID == item.id
         content
             .opacity(removing ? 0.4 : 1)
-            .scaleEffect(dragging ? 1.08 : 1)
             .overlay(alignment: .top) {
-                if removing {
-                    Text("Remove")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.78), in: Capsule())
-                        .fixedSize()
-                        .offset(y: -30)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+                if removing { NameBubble(text: "Remove").offset(y: -30) }
             }
             .offset(x: -consumed)
             .offset(x: pointer, y: dragging ? -6 : 0)
@@ -472,14 +448,13 @@ struct AppTile: View {
             .modifier(IconTint())
             .frame(width: size, height: size)
             .scaleEffect(scale, anchor: .bottom)
-            // With Reduce Motion on, a launching app fades in and out instead of bouncing.
-            .offset(y: bounce && !reduceMotion ? -size * 0.28 : 0)
-            .opacity(bounce && reduceMotion ? 0.45 : 1)
-            // A click answers with one quick hop: up fast, then a springy landing.
-            .phaseAnimator([false, true], trigger: hops) { icon, up in
-                icon.offset(y: up && !reduceMotion ? -size * 0.22 : 0)
-            } animation: { up in
-                up ? Motion.press : Motion.release
+            // A launching app rests dimmed until it is up: no bounce, no loop.
+            .opacity(bounce ? 0.45 : 1)
+            // A click answers with a short dim, in and out, with nothing moving.
+            .phaseAnimator([false, true], trigger: hops) { icon, down in
+                icon.opacity(down ? 0.6 : 1)
+            } animation: { down in
+                down ? Motion.press : Motion.release
             }
             .animation(reduceMotion ? nil : Motion.release, value: hovering)
             .frame(width: size, height: size)
@@ -491,16 +466,7 @@ struct AppTile: View {
             .onHoverAlways { hoverChanged($0) }
             .overlay(alignment: .top) {
                 if hovering && !(prefs.previews && running) {
-                    Text(model.name(for: item.path))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.78), in: Capsule())
-                        .fixedSize()
-                        .offset(y: -(size * (scale - 1)) - 30)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                    NameBubble(text: model.name(for: item.path)).offset(y: -(size * (scale - 1)) - 30)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -529,13 +495,7 @@ struct AppTile: View {
                 if hovering { PreviewController.shared.iconExited(id: item.id) }
             }
             .onChange(of: launching) { _, now in
-                if now {
-                    withAnimation(.easeInOut(duration: reduceMotion ? 0.6 : 0.34).repeatForever(autoreverses: true)) {
-                        bounce = true
-                    }
-                } else {
-                    withAnimation(.easeOut(duration: 0.2)) { bounce = false }
-                }
+                withAnimation(reduceMotion ? nil : Film.ease) { bounce = now }
             }
     }
 

@@ -71,7 +71,7 @@ struct LyricsPane: View {
                         Button("Later") { lyrics.nudge(by: -50) }
                         Text(Self.ms(lyrics.track.map { settings.songOffsetMs($0.key) } ?? 0))
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Film.secondary)
                             .frame(width: 64)
                         Button("Earlier") { lyrics.nudge(by: 50) }
                         Button("Reset") { lyrics.resetSong() }

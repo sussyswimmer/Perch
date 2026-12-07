@@ -21,14 +21,15 @@ final class Prefs: ObservableObject {
     // Appearance
     @AppStorage("iconSize") var iconSize: Double = 52
     @AppStorage("spacing") var spacing: Double = 8
+    /// Kept for older settings. The film's bar has no shadow, so it does nothing now.
     @AppStorage("shadow") var shadow: Bool = true
-    /// Draws blurred backgrounds as Liquid Glass where macOS has it (26 and later).
-    @AppStorage("liquidGlass") var liquidGlass: Bool = true
+    /// Kept for older settings. The film draws no glass or blur (Glass.swift), so it does nothing now.
+    @AppStorage("liquidGlass") var liquidGlass: Bool = false
     @AppStorage("magnify") var magnify: Bool = true
     @AppStorage("magnifyScale") var magnifyScale: Double = 1.3
     @AppStorage("bottomGap") var bottomGap: Double = 8
     @AppStorage("indicators") var indicators: Bool = true
-    /// Draws every app icon in the accent color.
+    /// Draws every app icon in the accent, which in the film is the ink: grey icons.
     @AppStorage("tintIcons") var tintIcons: Bool = false
 
     // Behavior
@@ -153,9 +154,11 @@ final class Prefs: ObservableObject {
         set { setLook { $0.tileOpacity = newValue } }
     }
 
+    /// The ink of the current Space: white on the film's dark bar, black on the light one. A color
+    /// chosen here is taken as its grey.
     var accent: Color {
-        get { Color(hex: look.accentHex) }
-        set { setLook { $0.accentHex = newValue.hexString } }
+        get { Color(hex: look.accentHex).greyed }
+        set { setLook { $0.accentHex = newValue.greyed.hexString } }
     }
 
     var monoGauges: Bool {

@@ -740,7 +740,11 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: UpdateView())
         let window = NSWindow(contentViewController: hosting)
         window.title = "Perch Update"
-        window.styleMask = [.titled, .closable]
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -772,83 +776,109 @@ struct UpdateView: View {
     @ObservedObject private var updater = Updater.shared
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 64, height: 64)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 10) {
-                content
+        VStack(spacing: 0) {
+            // The film's lines across the top. While Perch checks, downloads or installs, light
+            // drifts along them.
+            LineField(shape: .rise, size: 0.5, x: 0.66, y: 0.62, light: updater.busy ? .drift : .pointer)
+                .frame(height: 72)
+                .overlay(alignment: .bottom) { FilmRule() }
+            HStack(alignment: .top, spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 10) {
+                    content
+                }
+                .frame(width: 400, alignment: .leading)
             }
-            .frame(width: 400, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
+            .padding(.bottom, 20)
         }
-        .padding(20)
+        .background(Film.ground)
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
+        .tint(Film.ink)
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).filmHeading(18).foregroundStyle(Film.ink)
     }
 
     @ViewBuilder
     private var content: some View {
         switch updater.phase {
         case .idle, .checking:
-            Text("Checking for updates…").font(.headline)
-            ProgressView().progressViewStyle(.linear)
+            title("Checking for updates…")
             buttons {
-                Button("Cancel") { UpdateWindow.shared.close() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { UpdateWindow.shared.close() }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
+                    .keyboardShortcut(.cancelAction)
             }
         case .upToDate:
-            Text("Perch is up to date").font(.headline)
-            Text("Version " + Updater.current + " is the newest.").foregroundStyle(.secondary)
+            title("Perch is up to date")
+            Text("Version " + Updater.current + " is the newest.").foregroundStyle(Film.secondary)
             buttons {
-                Button("OK") { UpdateWindow.shared.close() }.keyboardShortcut(.defaultAction)
+                Button("OK") { UpdateWindow.shared.close() }
+                    .buttonStyle(FilmButtonStyle(kind: .primary))
+                    .keyboardShortcut(.defaultAction)
             }
         case .available(let release):
-            Text("Perch " + release.version + " is available").font(.headline)
-            Text("You have " + Updater.current + ".").foregroundStyle(.secondary)
+            title("Perch " + release.version + " is available")
+            Text("You have " + Updater.current + ".").foregroundStyle(Film.secondary)
             notes(release)
-            HStack {
+            HStack(spacing: 8) {
                 Button("Skip This Version") {
                     updater.skip(release)
                     UpdateWindow.shared.close()
                 }
+                .buttonStyle(FilmButtonStyle(kind: .quiet))
                 Spacer()
-                Button("Later") { UpdateWindow.shared.close() }.keyboardShortcut(.cancelAction)
+                Button("Later") { UpdateWindow.shared.close() }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
+                    .keyboardShortcut(.cancelAction)
                 Button(release.download == nil ? "Open Download Page" : "Install and Relaunch") { updater.install() }
+                    .buttonStyle(FilmButtonStyle(kind: .primary))
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 4)
         case .downloading(let release, let received, let total):
-            Text("Downloading Perch " + release.version + "…").font(.headline)
-            ProgressView(value: total > 0 ? min(Double(received) / Double(total), 1) : nil)
-                .progressViewStyle(.linear)
+            title("Downloading Perch " + release.version + "…")
+            UpdateBar(value: total > 0 ? min(Double(received) / Double(total), 1) : nil)
             Text(Self.bytes(received) + (total > 0 ? " of " + Self.bytes(total) : ""))
                 .font(.system(size: 11))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
             buttons {
-                Button("Cancel") { updater.cancel() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { updater.cancel() }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
+                    .keyboardShortcut(.cancelAction)
             }
         case .installing(let release):
-            Text("Installing Perch " + release.version + "…").font(.headline)
-            ProgressView().progressViewStyle(.linear)
-            Text("Perch quits and opens again.").foregroundStyle(.secondary)
+            title("Installing Perch " + release.version + "…")
+            Text("Perch quits and opens again.").foregroundStyle(Film.secondary)
         case .failed(let text, let release):
-            Text(release.map { "Perch " + $0.version + " was not installed" } ?? "Perch could not check for updates")
-                .font(.headline)
+            title(release.map { "Perch " + $0.version + " was not installed" } ?? "Perch could not check for updates")
             Label(text, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             buttons {
-                Button("Close") { UpdateWindow.shared.close() }.keyboardShortcut(.cancelAction)
+                Button("Close") { UpdateWindow.shared.close() }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
+                    .keyboardShortcut(.cancelAction)
                 Button("Open Download Page") {
                     NSWorkspace.shared.open(release?.page ?? UpdateSource.page)
                     UpdateWindow.shared.close()
                 }
+                .buttonStyle(FilmButtonStyle(kind: .primary))
                 .keyboardShortcut(.defaultAction)
             }
         }
     }
 
     private func buttons<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack {
+        HStack(spacing: 8) {
             Spacer()
             content()
         }
@@ -861,13 +891,13 @@ struct UpdateView: View {
         if !text.characters.isEmpty {
             ScrollView {
                 Text(text)
+                    .foregroundStyle(Film.secondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(12)
             }
             .frame(height: 170)
-            .background(Color(nsColor: .textBackgroundColor))
-            .overlay(Rectangle().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+            .filmPane()
         }
     }
 
@@ -895,6 +925,26 @@ struct UpdateView: View {
     }
 }
 
+/// How much of the download has come: a white line along a hairline. Without a size, the hairline
+/// alone; the lines above carry the motion.
+private struct UpdateBar: View {
+    let value: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Film.hairline)
+                Rectangle().fill(Film.ink).frame(width: geo.size.width * CGFloat(min(max(value ?? 0, 0), 1)))
+            }
+        }
+        .frame(height: 2)
+        .animation(Film.ease, value: value)
+        .accessibilityElement()
+        .accessibilityLabel("Downloaded")
+        .accessibilityValue(value.map { String(Int(($0 * 100).rounded())) + "%" } ?? "")
+    }
+}
+
 // MARK: Settings
 
 /// The Updates block of Settings > General.
@@ -907,12 +957,15 @@ struct UpdatesSection: View {
             SettingsRow("Perch " + Updater.current) {
                 if let release = updater.offered, release.download != nil {
                     Button("Install " + release.version + "…") { UpdateWindow.shared.show() }
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
                         .disabled(updater.busy)
                 }
                 Button("Check Now") { Task { await updater.check(asked: true, window: false) } }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
                     .disabled(updater.busy)
                 if WhatsNew.shared.hasPages {
                     Button("What's New") { WhatsNew.shared.show() }
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
                 }
             }
             let status = updater.status

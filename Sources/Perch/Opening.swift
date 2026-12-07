@@ -33,9 +33,9 @@ extension PerchMark {
     }
 }
 
-/// The animation when Perch opens. The icon's plate springs in where the Settings window will be,
+/// The animation when Perch opens. The icon's plate grows in where the Settings window will be,
 /// the branch draws across it and the bird drops onto it. Then the plate opens out to the size and
-/// corners of the window and darkens to its glass, the window fades in underneath, and the bird
+/// corners of the window and darkens to its black, the window fades in underneath, and the bird
 /// flies to the icon at the top of General and sets down on it. At login there is no window to
 /// open into: the card fades where it stands, with the name under it. All in Core Animation,
 /// click-through. With Reduce Motion on, the window only fades in, and the card only fades.
@@ -51,8 +51,10 @@ final class OpeningAnimation {
     nonisolated static let expandFor = 0.62
     /// The corner of a window of this kind on screen.
     static let windowCorner: CGFloat = 12
-    /// The dark of the window's glass, top to bottom, that the plate turns into.
-    private static let dusk: [UInt32] = [0x2C2D31, 0x242528, 0x1E1F22]
+    /// The black of the window, top to bottom, that the plate turns into.
+    private static let dusk: [UInt32] = [0x000000, 0x000000, 0x000000]
+    /// The calm ease-out of the film: no spring, nothing overshoots.
+    private static let settle = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
 
     private(set) var window: NSPanel?
 
@@ -68,7 +70,6 @@ final class OpeningAnimation {
     private struct Scene {
         let side: CGFloat
         let veil: CALayer
-        let plateShadow: CALayer
         let plate: CAGradientLayer
         let mark: CALayer
     }
@@ -150,25 +151,13 @@ final class OpeningAnimation {
         // A veil over the screen, so the card reads on any wallpaper.
         let veil = CALayer()
         veil.frame = CGRect(origin: .zero, size: size)
-        veil.backgroundColor = PerchMark.color(0x05070C, 0.3)
+        veil.backgroundColor = PerchMark.color(0x000000, 0.3)
         root.addSublayer(veil)
 
         // Everything of the card, so that at login it leaves as one.
         let stage = CALayer()
         stage.frame = CGRect(origin: .zero, size: size)
         root.addSublayer(stage)
-
-        let plateShadow = CALayer()
-        plateShadow.bounds = box
-        plateShadow.position = center
-        plateShadow.cornerRadius = corner
-        plateShadow.cornerCurve = .continuous
-        plateShadow.backgroundColor = PerchMark.color(PerchMark.plate)
-        plateShadow.shadowColor = PerchMark.color(0x000000)
-        plateShadow.shadowOpacity = 0.5
-        plateShadow.shadowRadius = 24
-        plateShadow.shadowOffset = CGSize(width: 0, height: -12)
-        stage.addSublayer(plateShadow)
 
         // The plate, with the shape and colors of the app icon. One layer, so that its size,
         // corners and colors can all move to the window's.
@@ -202,22 +191,20 @@ final class OpeningAnimation {
         var name: CATextLayer?
         if named {
             let label = CATextLayer()
-            label.string = "Perch"
-            label.font = NSFont.systemFont(ofSize: 30, weight: .semibold)
-            label.fontSize = 30
+            // SF Pro, tracked in as the film's headings are.
+            label.string = NSAttributedString(string: "Perch", attributes: [
+                .font: NSFont.systemFont(ofSize: 30, weight: .semibold),
+                .foregroundColor: NSColor.white,
+                .kern: -0.035 * 30,
+            ])
             label.alignmentMode = .center
-            label.foregroundColor = PerchMark.color(0xFFFFFF)
             label.contentsScale = scale
             label.bounds = CGRect(x: 0, y: 0, width: 240, height: 40)
             label.position = CGPoint(x: center.x, y: center.y - side / 2 - 40)
-            label.shadowColor = PerchMark.color(0x000000)
-            label.shadowOpacity = 0.4
-            label.shadowRadius = 8
-            label.shadowOffset = .zero
             stage.addSublayer(label)
             name = label
         }
-        let scene = Scene(side: side, veil: veil, plateShadow: plateShadow, plate: plate, mark: mark)
+        let scene = Scene(side: side, veil: veil, plate: plate, mark: mark)
 
         // MARK: Timing (seconds from the start)
 
@@ -228,22 +215,20 @@ final class OpeningAnimation {
         }
 
         if reduce {
-            for layer in [plateShadow, plate, mark] { fade(layer, from: 0, to: 1, at: start, duration: 0.3) }
+            for layer in [plate, mark] { fade(layer, from: 0, to: 1, at: start, duration: 0.3) }
             if let name { fade(name, from: 0, to: 1, at: start + 0.2, duration: 0.3) }
             return scene
         }
 
-        // The plate grows in on a spring.
-        for layer in [plateShadow, plate, mark] {
+        // The plate grows in and comes to rest without overshooting.
+        for layer in [plate, mark] {
             fade(layer, from: 0, to: 1, at: start, duration: 0.22)
-            let grow = CASpringAnimation(keyPath: "transform.scale")
+            let grow = CABasicAnimation(keyPath: "transform.scale")
             grow.fromValue = 0.7
             grow.toValue = 1
-            grow.mass = 1
-            grow.stiffness = 240
-            grow.damping = 26
-            grow.duration = grow.settlingDuration
+            grow.duration = 0.55
             grow.beginTime = start
+            grow.timingFunction = Self.settle
             grow.fillMode = .backwards
             layer.add(grow, forKey: "grow")
         }
@@ -258,16 +243,14 @@ final class OpeningAnimation {
         draw.fillMode = .backwards
         branch.add(draw, forKey: "draw")
 
-        // The bird drops onto it and settles.
+        // The bird drops onto it and settles, with no bounce.
         fade(flier, from: 0, to: 1, at: start + 0.42, duration: 0.14)
-        let drop = CASpringAnimation(keyPath: "transform.translation.y")
+        let drop = CABasicAnimation(keyPath: "transform.translation.y")
         drop.fromValue = side * 0.25
         drop.toValue = 0
-        drop.mass = 1
-        drop.stiffness = 300
-        drop.damping = 26
-        drop.duration = drop.settlingDuration
+        drop.duration = 0.45
         drop.beginTime = start + 0.42
+        drop.timingFunction = Self.settle
         drop.fillMode = .backwards
         flier.add(drop, forKey: "drop")
 
@@ -315,7 +298,7 @@ final class OpeningAnimation {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        // The plate becomes the window: its size, its corners, the dark of its glass.
+        // The plate becomes the window: its size, its corners, its black and its hairline edge.
         let plate = scene.plate
         let windowBox = CGRect(origin: .zero, size: frame.size)
         let middle = CGPoint(x: frame.midX, y: frame.midY)
@@ -324,10 +307,8 @@ final class OpeningAnimation {
         move(plate, "cornerRadius", from: plate.cornerRadius, to: Self.windowCorner, at: now, curve: curve) { plate.cornerRadius = Self.windowCorner }
         let glass = Self.dusk.map { PerchMark.color($0, 0.97) }
         move(plate, "colors", from: plate.colors ?? [], to: glass, at: now, curve: curve) { plate.colors = glass }
-        let edge = PerchMark.color(0xFFFFFF, 0.1)
+        let edge = PerchMark.color(0xFFFFFF, 0.14)
         move(plate, "borderColor", from: plate.borderColor ?? edge, to: edge, at: now, curve: curve) { plate.borderColor = edge }
-        // Its shadow would have to be drawn again at every size: the window brings its own.
-        fade(scene.plateShadow, from: 1, to: 0, at: now, duration: 0.18, hold: true)
 
         // The bird flies to the icon at the top of General and sets down on it, at its size.
         let mark = scene.mark

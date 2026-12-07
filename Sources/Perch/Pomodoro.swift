@@ -258,13 +258,12 @@ struct PomodoroTile: View {
     @ObservedObject private var ui = DockUI.shared
     @Environment(\.tile) private var t
 
+    /// The tile's own ink for focus, the quieter ink for a break: the label names the phase.
     private var color: Color {
-        if t.look.mono { return t.accent }
-        return Color(hex: timer.phase == .focus ? (t.isLight ? "#C25A00" : "#FF9F2E") : (t.isLight ? "#1B7F43" : "#7CF29A"))
+        timer.phase == .focus ? t.fg : t.dim
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
         TileShell(spec.size) {
             HStack(spacing: 8 * t.u) {
                 VStack(alignment: .leading, spacing: 1 * t.u) {
@@ -277,8 +276,8 @@ struct PomodoroTile: View {
                     // One dot for each session of the cycle.
                     HStack(spacing: 3 * t.u) {
                         ForEach(0..<max(timer.settings.cycle, 1), id: \.self) { index in
-                            Circle()
-                                .fill(index < timer.done % max(timer.settings.cycle, 1) ? color : t.faint)
+                            Rectangle()
+                                .fill(index < timer.done % max(timer.settings.cycle, 1) ? color : t.fg.opacity(0.3))
                                 .frame(width: 3.5 * t.u, height: 3.5 * t.u)
                         }
                     }
@@ -300,8 +299,10 @@ struct PomodoroTile: View {
             .padding(.horizontal, 9 * t.u)
         }
         .overlay {
+            // The edge of the tile lights up as the session runs.
             if !timer.isIdle {
-                shape.inset(by: 1).trim(from: 0, to: timer.progress).stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                Rectangle().inset(by: 0.5).trim(from: 0, to: timer.progress).stroke(color, style: StrokeStyle(lineWidth: 1))
+                    .allowsHitTesting(false)
             }
         }
         .tilePopover(spec.id) { PomodoroSettings() }
@@ -324,7 +325,7 @@ struct PomodoroTile: View {
             Image(systemName: symbol)
                 .font(.system(size: 9 * t.u, weight: .bold))
                 .frame(width: 21 * t.u, height: 19 * t.u)
-                .background(t.faint, in: Capsule())
+                .overlay(Rectangle().strokeBorder(t.fg.opacity(0.14), lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -338,21 +339,26 @@ struct PomodoroSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Pomodoro").font(.headline)
+            Text("Pomodoro").font(Film.heading(15))
             Stepper("Focus: \(timer.settings.focus) min", value: $timer.settings.focus, in: 1...120)
             Stepper("Short break: \(timer.settings.shortBreak) min", value: $timer.settings.shortBreak, in: 1...60)
             Stepper("Long break: \(timer.settings.longBreak) min", value: $timer.settings.longBreak, in: 1...90)
             Stepper("Sessions before a long break: \(timer.settings.cycle)", value: $timer.settings.cycle, in: 1...8)
             Divider()
             Toggle("Start breaks automatically", isOn: $timer.settings.autoBreak)
+                .toggleStyle(PerchSwitchStyle())
             Toggle("Start focus automatically", isOn: $timer.settings.autoFocus)
+                .toggleStyle(PerchSwitchStyle())
             HStack(spacing: 8) {
                 Picker("Sound", selection: $timer.settings.sound) {
                     ForEach(Chimes.all) { sound in
                         Text(sound.label).tag(sound.name)
                     }
                 }
+                .labelsHidden()
+                .filmMenu()
                 Button("Play") { Chimes.play(timer.settings.sound, volume: timer.settings.volume) }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
                     .accessibilityLabel("Play the sound")
             }
             HStack(spacing: 8) {
@@ -362,18 +368,24 @@ struct PomodoroSettings: View {
             Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Today").font(.system(size: 11, weight: .semibold))
+                    FilmLabel("Today")
                     Text("Sessions: \(timer.today.sessions)   Focus: \(Int(timer.today.focusSeconds / 60)) min")
                         .font(.system(size: 11))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                 }
                 Spacer()
                 Button("Reset Timer") { timer.reset() }
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
             }
         }
         .font(.system(size: 13))
+        .foregroundStyle(Film.ink)
+        // White controls on black: no blue accent in the steppers, slider and menus.
+        .tint(Film.ink)
         .padding(16)
         .frame(width: 320)
+        .background(Film.ground)
+        .environment(\.colorScheme, .dark)
     }
 }

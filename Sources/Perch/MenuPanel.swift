@@ -153,7 +153,7 @@ final class MenuPanel: NSObject, ObservableObject {
             let made = PanelWindow(contentRect: NSRect(x: 0, y: 0, width: PanelStyle.width, height: 400), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             made.isOpaque = false
             made.backgroundColor = .clear
-            made.hasShadow = true
+            made.hasShadow = false
             made.level = .popUpMenu
             made.isReleasedWhenClosed = false
             made.hidesOnDeactivate = false
@@ -283,23 +283,17 @@ struct PanelRoot: View {
         .padding(PanelStyle.pad)
         .frame(width: PanelStyle.width)
         .background(backdrop)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .clipped()
+        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
         .environment(\.colorScheme, .dark)
         .tint(PanelStyle.accent)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.tab)
+        .animation(reduceMotion ? nil : Film.ease, value: model.tab)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder private var backdrop: some View {
-        if model.plain {
-            Color(white: 0.1)
-        } else {
-            ZStack {
-                VisualEffect(material: .hudWindow)
-                Color.black.opacity(0.42)
-            }
-        }
+    /// Solid black, in a snapshot and on screen alike: no glass behind the panel.
+    private var backdrop: some View {
+        Film.ground
     }
 
     private var header: some View {
@@ -307,7 +301,7 @@ struct PanelRoot: View {
             HStack(spacing: 7) {
                 PerchMarkShape(wing: false).frame(width: 19, height: 15).accessibilityHidden(true)
                 // The name of the open tab: the strip below shows its tabs as symbols only.
-                Text(model.tab.title).font(.system(size: 15, weight: .semibold))
+                Text(model.tab.title).filmHeading(15)
             }
             .foregroundStyle(Color.white)
             .accessibilityElement(children: .combine)
@@ -349,7 +343,7 @@ struct PanelRoot: View {
             }
         }
         .padding(4)
-        .background(RoundedRectangle(cornerRadius: PanelStyle.radius, style: .continuous).fill(PanelStyle.card))
+        .filmPane(PanelStyle.card, edge: PanelStyle.edge)
     }
 
     private var footer: some View {

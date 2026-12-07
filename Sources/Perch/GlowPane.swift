@@ -33,6 +33,7 @@ private struct GlowStage: View {
     var body: some View {
         GlowPreviewView(model: model)
             .frame(width: 284, height: 160)
+            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
             .frame(maxWidth: .infinity)
             .padding(.bottom, 6)
     }
@@ -82,11 +83,9 @@ private struct GlowRows: View {
     @ViewBuilder
     private var look: some View {
         SettingsSection("Look") {
-            PickerRow("Edge", selection: $model.settings.edgeStyle) {
-                Text("Soft glow").tag("Glow")
-                Text("Bright line").tag("Line")
+            SegmentRow("Edge", selection: $model.settings.edgeStyle, options: ["Glow", "Line"]) {
+                $0 == "Line" ? "Bright line" : "Soft glow"
             }
-            .pickerStyle(.segmented)
             SliderRow(title: "Thickness", value: whole(\.coreThicknessDip), range: 0...40, display: Self.points)
                 .help(model.settings.edgeStyle == "Line" ? "How wide the bright line along the edges is." : "How wide the soft, bright part along the edges is. More keeps the light bright further in.")
             SliderRow(title: "Glow", value: $model.settings.glow, range: 0...1, display: Self.percent)
@@ -102,10 +101,14 @@ private struct GlowRows: View {
                 ForEach(model.presets) { preset in
                     Button { model.apply(preset: preset) } label: {
                         VStack(spacing: 4) {
-                            Circle()
-                                .fill(LinearGradient(colors: [preset.primary, preset.secondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 30, height: 30)
-                            Text(preset.name).font(.system(size: 11)).foregroundStyle(.secondary)
+                            // The preset's two colors side by side, as the glow uses them.
+                            HStack(spacing: 0) {
+                                Rectangle().fill(preset.primary)
+                                Rectangle().fill(preset.secondary)
+                            }
+                            .frame(width: 30, height: 30)
+                            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                            Text(preset.name).font(.system(size: 11)).foregroundStyle(Film.secondary)
                         }
                         .contentShape(Rectangle())
                     }
@@ -134,11 +137,9 @@ private struct GlowRows: View {
     @ViewBuilder
     private var colors: some View {
         SettingsSection("Colors") {
-            PickerRow("Colors", selection: fromAlbum) {
-                Text("From the album art").tag(true)
-                Text("My colors").tag(false)
+            SegmentRow("Colors", selection: fromAlbum, options: [true, false]) {
+                $0 ? "From the album art" : "My colors"
             }
-            .pickerStyle(.segmented)
             if model.usesAlbumColors { nowPlaying }
             ColorPicker("Primary", selection: color(\.primaryHex), supportsOpacity: false)
             ColorPicker("Secondary", selection: color(\.secondaryHex), supportsOpacity: false)
@@ -152,8 +153,8 @@ private struct GlowRows: View {
             LabeledContent {
                 if let pair = model.albumColors {
                     HStack(spacing: 6) {
-                        Circle().fill(pair.0).frame(width: 16, height: 16).accessibilityLabel("Primary album color")
-                        Circle().fill(pair.1).frame(width: 16, height: 16).accessibilityLabel("Secondary album color")
+                        Rectangle().fill(pair.0).frame(width: 16, height: 16).accessibilityLabel("Primary album color")
+                        Rectangle().fill(pair.1).frame(width: 16, height: 16).accessibilityLabel("Secondary album color")
                     }
                 }
             } label: {
@@ -183,11 +184,7 @@ private struct GlowRows: View {
                 default: return "Off"
                 }
             }
-            PickerRow("Movement", selection: $model.settings.movement) {
-                Text("Flow").tag("Flow")
-                Text("Pulse").tag("Pulse")
-            }
-            .pickerStyle(.segmented)
+            SegmentRow("Movement", selection: $model.settings.movement, options: ["Flow", "Pulse"]) { $0 }
             .disabled(!followsMusic)
             ChoiceRow(title: "When it is quiet", selection: $model.settings.whenSilent, options: ["IdleGlow", "Hide"]) {
                 $0 == "Hide" ? "Hide the glow" : "Keep a soft glow"
@@ -302,7 +299,7 @@ private struct GlowMeterRows: View {
     }
 }
 
-/// The loudness as a bar that brightens on each beat.
+/// The loudness as a square bar of white that brightens on each beat.
 private struct GlowLevelMeter: View {
     let level: Double
     let beat: Double
@@ -310,8 +307,8 @@ private struct GlowLevelMeter: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule().fill(.tint.opacity(0.55 + 0.45 * beat))
+                Rectangle().fill(Film.hairline)
+                Rectangle().fill(Color.white.opacity(0.55 + 0.45 * beat))
                     .frame(width: max(geometry.size.width * level, 0))
             }
         }
