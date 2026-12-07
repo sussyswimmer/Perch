@@ -28,7 +28,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus, .daylight]),
         SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
-        SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
         SidebarSection(title: "Extras", panes: [.panel, .tools, .wheel, .carrier, .portal, .wallpaper]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
