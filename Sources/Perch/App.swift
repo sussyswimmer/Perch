@@ -688,13 +688,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return AnyView(ShotHUDView())
         }))
         shots.append(("shot-picker", CGSize(width: 520, height: 150), { AnyView(ShotPickerView()) }))
-        shots.append(("shot-annotate", CGSize(width: 1100, height: 760), {
-            ShotHUD.shared.showDemo()
-            guard let shot = ShotHUD.shared.shot else { return AnyView(EmptyView()) }
+        ShotHUD.shared.showDemo()
+        if let shot = ShotHUD.shared.shot {
             let model = AnnotateModel(shot)
             model.showDemo()
-            return AnyView(AnnotateView(model: model, close: {}))
-        }))
+            let view = AnnotateView(model: model, close: {})
+            shots.append(("shot-annotate", CGSize(width: 1100, height: 760), { AnyView(view) }))
+            // The window at its narrowest: every toolbar button keeps its words.
+            let narrowest = Annotator.narrowest(NSHostingController(rootView: view))
+            shots.append(("shot-annotate-narrowest", CGSize(width: narrowest, height: 560), { AnyView(view) }))
+        }
         // The focus session last: it takes the place of the demo countdown.
         for hasNotch in [true, false] {
             let surface = NotchController.shared.previewSurface(hasNotch: hasNotch)

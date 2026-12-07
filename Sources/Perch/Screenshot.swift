@@ -941,6 +941,9 @@ struct ShotPillStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
+            // The words never give way: squeezed, a pill used to shrink to an empty circle.
+            .lineLimit(1)
+            .fixedSize()
             .foregroundStyle(filled ? Color.black : Color.white.opacity(0.92))
             .padding(.horizontal, 13)
             .frame(height: 28)

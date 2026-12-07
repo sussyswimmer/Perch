@@ -457,18 +457,29 @@ final class Annotator: NSObject, NSWindowDelegate {
     static let shared = Annotator()
     private var windows: [NSWindow] = []
 
+    /// The narrowest the window may get: the whole toolbar, plus room for the "Copied" note in it.
+    /// A window narrower than its toolbar squeezed Copy, Save and Pin down to empty circles.
+    static func narrowest(_ hosting: NSHostingController<AnnotateView>) -> CGFloat {
+        max(900, ceil(hosting.sizeThatFits(in: CGSize(width: 0, height: 10_000)).width) + 60)
+    }
+
     func open(_ shot: Shot) {
         let model = AnnotateModel(shot)
-        let screen = NSScreen.main ?? NSScreen.screens[0]
-        let room = CGSize(width: screen.visibleFrame.width * 0.82, height: screen.visibleFrame.height * 0.84)
-        let wanted = CGSize(width: shot.pointSize.width + 44, height: shot.pointSize.height + 44 + 59)
-        let size = CGSize(width: min(max(wanted.width, 900), room.width), height: min(max(wanted.height, 520), room.height))
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 520),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false
         )
         let hosting = NSHostingController(rootView: AnnotateView(model: model) { [weak window] in window?.close() })
         hosting.sizingOptions = []
+        let narrowest = Self.narrowest(hosting)
+        let screen = NSScreen.main ?? NSScreen.screens[0]
+        let room = CGSize(width: screen.visibleFrame.width * 0.82, height: screen.visibleFrame.height * 0.84)
+        let wanted = CGSize(width: shot.pointSize.width + 44, height: shot.pointSize.height + 44 + 59)
+        // On a small screen the toolbar still gets its whole width, past the usual share of the screen.
+        let size = CGSize(
+            width: min(max(wanted.width, narrowest), max(room.width, narrowest)),
+            height: min(max(wanted.height, 520), room.height)
+        )
         window.contentViewController = hosting
         window.title = "Annotate Screenshot"
         window.titlebarAppearsTransparent = true
@@ -476,7 +487,7 @@ final class Annotator: NSObject, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = .black
         window.isReleasedWhenClosed = false
-        window.minSize = CGSize(width: 900, height: 420)
+        window.minSize = CGSize(width: narrowest, height: 420)
         window.setContentSize(size)
         window.center()
         window.delegate = self
