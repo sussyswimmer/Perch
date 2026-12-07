@@ -32,9 +32,9 @@ enum FeatureEffects {
         ClipboardService.shared.apply()
     }
 
-    static func tiling(_ on: Bool) {
-        if on { PermissionAsk.accessibility("Tiling moves and sizes the windows of other apps, and macOS allows that only with Accessibility.") }
-        WindowTiler.shared.apply()
+    static func ring(_ on: Bool) {
+        if on { PermissionAsk.accessibility("The window ring moves and sizes the windows of other apps, and macOS allows that only with Accessibility.") }
+        WindowRing.shared.apply()
     }
 
     static func launcher(_ on: Bool) {
@@ -334,23 +334,23 @@ enum FeatureCatalog {
             }
         ),
         FeatureSwitch(
-            id: "tiling", title: "Window tiling",
-            isOn: { SystemPrefs.shared.tiling },
+            id: "ring", title: "Window ring",
+            isOn: { SystemPrefs.shared.windowRing },
             set: {
-                SystemPrefs.shared.tiling = $0
-                FeatureEffects.tiling($0)
+                SystemPrefs.shared.windowRing = $0
+                FeatureEffects.ring($0)
             }
         ),
         FeatureSwitch(
-            id: "tiling.drag", title: "Snap a window dragged to an edge", needs: "tiling",
+            id: "tiling.drag", title: "Snap a window dragged to an edge", needs: "ring",
             isOn: { SystemPrefs.shared.tilingDrag },
             set: {
                 SystemPrefs.shared.tilingDrag = $0
-                WindowTiler.shared.sync()
+                WindowDragSnap.shared.sync()
             }
         ),
         FeatureSwitch(
-            id: "tiling.animate", title: "Glide windows into place", needs: "tiling",
+            id: "tiling.animate", title: "Glide windows into place", needs: "ring",
             isOn: { SystemPrefs.shared.tilingAnimate },
             set: { SystemPrefs.shared.tilingAnimate = $0 }
         ),

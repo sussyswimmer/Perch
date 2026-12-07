@@ -126,7 +126,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .lyrics: return "The words of the song on the desktop, lit as they are sung."
         case .glow: return "Light round the edges of the screen that moves with the music."
         case .focus: return "The apps and sites a focus session keeps away."
-        case .windows: return "The window switcher on ⌘ Tab, and halves, quarters and thirds of the screen."
+        case .windows: return "The window switcher on ⌘ Tab, and the ring that moves windows to halves, quarters and thirds."
         case .launcher: return "Search, commands, snippets and AI answers on ⌘ Space, in place of Spotlight."
         case .screenshots: return "Capture, annotate, pin and read the screen, in place of ⌘⇧3, 4 and 5."
         case .finder: return "Cut and paste for files, and New File in the right-click menu."
@@ -161,7 +161,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .lyrics: return ["Lyrics on the desktop", "Style", "Text effects", "Pictures", "Karaoke dot", "Size", "Movement", "Glow", "Opacity", "Colors from the album art", "Show the lyrics", "Displays", "Sync", "Earlier", "Later"]
         case .glow: return ["Screen glow", "Edge light", "Music Sync", "Idle Glow", "Flow", "Pulse", "Thickness", "Brightness", "Corner radius", "Cover the menu bar and Dock", "Presets", "Colors from the album art", "Sensitivity", "Sound level", "Displays", "Frame rate limit", "Pause for full-screen videos and games", "On battery", "Hide the glow from screen recordings", "Show or hide the glow", "System Audio Recording"]
         case .focus: return ["Apps kept away", "Sites kept away"]
-        case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Tile windows", "Snap a window dragged to an edge", "Gap between tiled windows", "Halves", "Quarters", "Thirds", "Tiling keys"]
+        case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
         case .launcher: return ["Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets"]
         case .screenshots: return ["Screenshot tool", "Screenshot keys", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved"]
         case .finder: return ["Cut and paste files", "New File in Finder's menu"]
@@ -415,7 +415,7 @@ struct SettingsView: View {
         case .lyrics: LyricsPane()
         case .glow: GlowPane()
         case .focus: FocusPane()
-        case .windows: TilingPane()
+        case .windows: WindowsPane()
         case .launcher: LauncherPane()
         case .screenshots: ScreenshotsPane()
         case .finder: FinderPane()

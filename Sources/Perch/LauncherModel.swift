@@ -111,7 +111,7 @@ enum LauncherIcon {
 enum LauncherTarget {
     case open(String)
     case command(String)
-    case tile(TileAction)
+    case tile(WindowAction)
     case feature(String)
     case page(LauncherPage)
     /// A quicklink, with the words for its {query} when they were typed with it.

@@ -436,8 +436,8 @@ struct LayoutPage: View {
     var body: some View {
         PanelSection(title: "Move the window in front") {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                ForEach(TileAction.allCases) { action in
-                    Button { WindowTiler.shared.perform(action) } label: {
+                ForEach(WindowAction.allCases.filter(\.inPanel)) { action in
+                    Button { WindowMover.shared.perform(action) } label: {
                         VStack(spacing: 5) {
                             Image(systemName: action.symbol).font(.system(size: 16, weight: .medium)).frame(height: 20)
                             Text(action.title).font(.system(size: 10.5, weight: .medium)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
@@ -450,6 +450,6 @@ struct LayoutPage: View {
                 }
             }
         }
-        PanelRow(symbol: "keyboard", title: "Keys and edges for tiling") { MenuPanel.shared.openSettings(.windows) }
+        PanelRow(symbol: "keyboard", title: "Window ring and its keys") { MenuPanel.shared.openSettings(.windows) }
     }
 }

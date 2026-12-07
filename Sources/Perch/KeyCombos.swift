@@ -16,8 +16,24 @@ final class SystemPrefs: ObservableObject {
     /// Set by the snapshot development aid: the panes show all their sections, switches off or not.
     static var demo = false
 
-    // Window tiling
-    @AppStorage("tiling.enabled") var tiling: Bool = false
+    // Windows: the ring and its keys, dragging to an edge, stashing
+    @AppStorage("ring.enabled") var windowRing: Bool = true
+    /// A RingTrigger: the key held for the ring.
+    @AppStorage("ring.trigger") var ringTrigger: String = "rightOption"
+    /// Seconds the trigger is held before the ring shows. A quick press is let through untouched.
+    @AppStorage("ring.delay") var ringDelay: Double = 0.15
+    @AppStorage("ring.show") var ringShow: Bool = true
+    @AppStorage("ring.preview") var ringPreview: Bool = true
+    /// The WindowAction of the middle of the ring; empty for nothing.
+    @AppStorage("ring.center") var ringCenter: String = "maximize"
+    @AppStorage("ring.underPointer") var ringUnderPointer: Bool = false
+    @AppStorage("ring.pointerDisplay") var ringPointerDisplay: Bool = true
+    @AppStorage("ring.haptics") var ringHaptics: Bool = true
+    /// A window Perch placed takes its own size back when it is dragged away.
+    @AppStorage("ring.restoreOnDrag") var ringRestoreOnDrag: Bool = true
+    /// Points of a stashed window left showing at the edge.
+    @AppStorage("ring.stashPeek") var stashPeek: Double = 18
+    @AppStorage("ring.previewRadius") var previewRadius: Double = 12
     @AppStorage("tiling.drag") var tilingDrag: Bool = true
     @AppStorage("tiling.gap") var tilingGap: Double = 0
     /// Tiled windows stop above Perch's dock instead of running under it.

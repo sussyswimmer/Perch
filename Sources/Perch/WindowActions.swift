@@ -1,0 +1,438 @@
+import AppKit
+import ApplicationServices
+import SwiftUI
+
+// What can be done to a window, and the one place that does it. The window ring and its keys,
+// dragging to an edge, the launcher, the panel's Window Layout page and custom shortcuts all
+// end here. Windows of other apps are moved through Accessibility.
+
+enum WindowAction: String, CaseIterable, Identifiable, Codable {
+    case maximize, almostMaximize, fullScreen, center
+    case left, right, top, bottom
+    case topLeft, topRight, bottomLeft, bottomRight
+    case firstThird, centerThird, lastThird, firstTwoThirds, lastTwoThirds
+    case topThird, middleThird, bottomThird, topTwoThirds, bottomTwoThirds
+    case larger, smaller
+    case nextDisplay, previousDisplay
+    case stashLeft, stashRight
+    case minimize, hide
+    case undo, restore
+
+    var id: String { rawValue }
+
+    enum Group: String, CaseIterable, Identifiable {
+        case whole = "Whole Screen"
+        case halves = "Halves"
+        case quarters = "Quarters"
+        case across = "Thirds Across"
+        case down = "Thirds Down"
+        case size = "Size"
+        case displays = "Displays"
+        case stash = "Stash"
+        case more = "More"
+
+        var id: String { rawValue }
+    }
+
+    var group: Group {
+        switch self {
+        case .maximize, .almostMaximize, .fullScreen, .center: return .whole
+        case .left, .right, .top, .bottom: return .halves
+        case .topLeft, .topRight, .bottomLeft, .bottomRight: return .quarters
+        case .firstThird, .centerThird, .lastThird, .firstTwoThirds, .lastTwoThirds: return .across
+        case .topThird, .middleThird, .bottomThird, .topTwoThirds, .bottomTwoThirds: return .down
+        case .larger, .smaller: return .size
+        case .nextDisplay, .previousDisplay: return .displays
+        case .stashLeft, .stashRight: return .stash
+        case .minimize, .hide, .undo, .restore: return .more
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .maximize: return "Maximize"
+        case .almostMaximize: return "Almost Maximize"
+        case .fullScreen: return "Full Screen"
+        case .center: return "Center"
+        case .left: return "Left Half"
+        case .right: return "Right Half"
+        case .top: return "Top Half"
+        case .bottom: return "Bottom Half"
+        case .topLeft: return "Top Left Quarter"
+        case .topRight: return "Top Right Quarter"
+        case .bottomLeft: return "Bottom Left Quarter"
+        case .bottomRight: return "Bottom Right Quarter"
+        case .firstThird: return "Left Third"
+        case .centerThird: return "Center Third"
+        case .lastThird: return "Right Third"
+        case .firstTwoThirds: return "Left Two Thirds"
+        case .lastTwoThirds: return "Right Two Thirds"
+        case .topThird: return "Top Third"
+        case .middleThird: return "Middle Third"
+        case .bottomThird: return "Bottom Third"
+        case .topTwoThirds: return "Top Two Thirds"
+        case .bottomTwoThirds: return "Bottom Two Thirds"
+        case .larger: return "Larger"
+        case .smaller: return "Smaller"
+        case .nextDisplay: return "Next Display"
+        case .previousDisplay: return "Previous Display"
+        case .stashLeft: return "Stash at the Left Edge"
+        case .stashRight: return "Stash at the Right Edge"
+        case .minimize: return "Minimize"
+        case .hide: return "Hide the App"
+        case .undo: return "Undo"
+        case .restore: return "Size Before"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .maximize: return "rectangle.inset.filled"
+        case .almostMaximize: return "rectangle.center.inset.filled"
+        case .fullScreen: return "arrow.up.left.and.arrow.down.right"
+        case .center: return "square.dashed.inset.filled"
+        case .left: return "rectangle.lefthalf.filled"
+        case .right: return "rectangle.righthalf.filled"
+        case .top: return "rectangle.tophalf.filled"
+        case .bottom: return "rectangle.bottomhalf.filled"
+        case .topLeft: return "rectangle.inset.topleft.filled"
+        case .topRight: return "rectangle.inset.topright.filled"
+        case .bottomLeft: return "rectangle.inset.bottomleft.filled"
+        case .bottomRight: return "rectangle.inset.bottomright.filled"
+        case .firstThird: return "rectangle.leadingthird.inset.filled"
+        case .centerThird, .middleThird: return "rectangle.center.inset.filled"
+        case .lastThird: return "rectangle.trailingthird.inset.filled"
+        case .firstTwoThirds: return "rectangle.lefthalf.filled"
+        case .lastTwoThirds: return "rectangle.righthalf.filled"
+        case .topThird: return "rectangle.topthird.inset.filled"
+        case .bottomThird: return "rectangle.bottomthird.inset.filled"
+        case .topTwoThirds: return "rectangle.tophalf.filled"
+        case .bottomTwoThirds: return "rectangle.bottomhalf.filled"
+        case .larger: return "plus.square"
+        case .smaller: return "minus.square"
+        case .nextDisplay: return "rectangle.righthalf.inset.filled.arrow.right"
+        case .previousDisplay: return "rectangle.lefthalf.inset.filled.arrow.left"
+        case .stashLeft: return "arrow.left.to.line"
+        case .stashRight: return "arrow.right.to.line"
+        case .minimize: return "minus.rectangle"
+        case .hide: return "eye.slash"
+        case .undo: return "arrow.uturn.backward"
+        case .restore: return "arrow.counterclockwise"
+        }
+    }
+
+    /// The part of the screen the window takes, in fractions, measured from the top left.
+    var unit: CGRect? {
+        let third = 1.0 / 3
+        switch self {
+        case .maximize: return CGRect(x: 0, y: 0, width: 1, height: 1)
+        case .almostMaximize: return CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9)
+        case .left: return CGRect(x: 0, y: 0, width: 0.5, height: 1)
+        case .right: return CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        case .top: return CGRect(x: 0, y: 0, width: 1, height: 0.5)
+        case .bottom: return CGRect(x: 0, y: 0.5, width: 1, height: 0.5)
+        case .topLeft: return CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
+        case .topRight: return CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)
+        case .bottomLeft: return CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5)
+        case .bottomRight: return CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
+        case .firstThird: return CGRect(x: 0, y: 0, width: third, height: 1)
+        case .centerThird: return CGRect(x: third, y: 0, width: third, height: 1)
+        case .lastThird: return CGRect(x: 2 * third, y: 0, width: third, height: 1)
+        case .firstTwoThirds: return CGRect(x: 0, y: 0, width: 2 * third, height: 1)
+        case .lastTwoThirds: return CGRect(x: third, y: 0, width: 2 * third, height: 1)
+        case .topThird: return CGRect(x: 0, y: 0, width: 1, height: third)
+        case .middleThird: return CGRect(x: 0, y: third, width: 1, height: third)
+        case .bottomThird: return CGRect(x: 0, y: 2 * third, width: 1, height: third)
+        case .topTwoThirds: return CGRect(x: 0, y: 0, width: 1, height: 2 * third)
+        case .bottomTwoThirds: return CGRect(x: 0, y: third, width: 1, height: 2 * third)
+        default: return nil
+        }
+    }
+
+    /// What the small picture of the action shows: its part of the screen, or a window in the
+    /// middle for Center. Nil for an action that is not a place.
+    var glyphUnit: CGRect? {
+        if self == .center { return CGRect(x: 0.25, y: 0.22, width: 0.5, height: 0.56) }
+        return unit
+    }
+
+    /// The frame for this action inside an area, with the gap at the edges and between windows.
+    func frame(in area: CGRect, gap: CGFloat) -> CGRect? {
+        guard let unit else { return nil }
+        let inner = area.insetBy(dx: gap, dy: gap)
+        let half = gap / 2
+        let x0 = inner.minX + unit.minX * inner.width + (unit.minX > 0.001 ? half : 0)
+        let x1 = inner.minX + unit.maxX * inner.width - (unit.maxX < 0.999 ? half : 0)
+        let y0 = inner.minY + unit.minY * inner.height + (unit.minY > 0.001 ? half : 0)
+        let y1 = inner.minY + unit.maxY * inner.height - (unit.maxY < 0.999 ? half : 0)
+        return CGRect(x: x0.rounded(), y: y0.rounded(), width: (x1 - x0).rounded(), height: (y1 - y0).rounded())
+    }
+
+    /// The actions that a second press of the same key, or a click while the ring is open, goes round.
+    var cycle: [WindowAction] {
+        switch self {
+        case .left, .firstTwoThirds, .firstThird: return [.left, .firstTwoThirds, .firstThird]
+        case .right, .lastTwoThirds, .lastThird: return [.right, .lastTwoThirds, .lastThird]
+        case .top, .topTwoThirds, .topThird: return [.top, .topTwoThirds, .topThird]
+        case .bottom, .bottomTwoThirds, .bottomThird: return [.bottom, .bottomTwoThirds, .bottomThird]
+        case .maximize, .almostMaximize: return [.maximize, .almostMaximize]
+        case .centerThird, .middleThird: return [.centerThird, .middleThird]
+        default: return [self]
+        }
+    }
+
+    func cycled(backwards: Bool = false) -> WindowAction {
+        let list = cycle
+        guard list.count > 1, let index = list.firstIndex(of: self) else { return self }
+        return list[(index + (backwards ? list.count - 1 : 1)) % list.count]
+    }
+
+    /// The part of the ring that points at this action, counted from the right against the
+    /// clock, eight in all. Nil for the middle of the ring.
+    var sector: Int? {
+        switch self {
+        case .right, .lastTwoThirds, .lastThird, .stashRight: return 0
+        case .topRight: return 1
+        case .top, .topTwoThirds, .topThird: return 2
+        case .topLeft: return 3
+        case .left, .firstTwoThirds, .firstThird, .stashLeft: return 4
+        case .bottomLeft: return 5
+        case .bottom, .bottomTwoThirds, .bottomThird: return 6
+        case .bottomRight: return 7
+        default: return nil
+        }
+    }
+
+    /// The actions on the panel's Window Layout page, which has room for a few rows only.
+    var inPanel: Bool {
+        switch group {
+        case .whole, .halves, .quarters, .displays: return true
+        default: return self == .firstThird || self == .centerThird || self == .lastThird || self == .restore
+        }
+    }
+
+    /// What each part of the ring does, in the order of sector.
+    static let ring: [WindowAction] = [.right, .topRight, .top, .topLeft, .left, .bottomLeft, .bottom, .bottomRight]
+
+    /// The actions the middle of the ring can have.
+    static let middles: [WindowAction] = [.maximize, .almostMaximize, .center, .fullScreen]
+}
+
+/// Moves and sizes windows, and remembers enough to put them back.
+@MainActor
+final class WindowMover {
+    static let shared = WindowMover()
+
+    /// The frame each window had before Perch first gave it a place, for Size Before.
+    private var initial: [AXUIElement: CGRect] = [:]
+    /// The frames a window had before each move, newest last, for Undo.
+    private var history: [AXUIElement: [CGRect]] = [:]
+    /// The frame and the action each window was given last.
+    private var placed: [AXUIElement: (frame: CGRect, action: WindowAction)] = [:]
+    /// The window that is gliding now, and where to.
+    private var flight: (window: AXUIElement, target: CGRect)?
+
+    private init() {}
+
+    private var gap: CGFloat { CGFloat(SystemPrefs.shared.tilingGap) }
+
+    /// The part of a screen windows are placed in, in Accessibility coordinates.
+    func area(of screen: NSScreen) -> CGRect {
+        var frame = screen.visibleFrame
+        if SystemPrefs.shared.tilingAboveDock, screen == NSScreen.screens.first {
+            let top = screen.frame.minY + DockController.shared.reservedHeight
+            if top > frame.minY, top < frame.maxY - 200 {
+                frame = CGRect(x: frame.minX, y: top, width: frame.width, height: frame.maxY - top)
+            }
+        }
+        return AXWindow.flip(frame)
+    }
+
+    /// The screen that has the most of a frame given in Accessibility coordinates.
+    func screen(of frame: CGRect) -> NSScreen? {
+        let cocoa = AXWindow.flip(frame)
+        func shared(_ screen: NSScreen) -> CGFloat {
+            let common = screen.frame.intersection(cocoa)
+            return common.isNull ? 0 : common.width * common.height
+        }
+        return NSScreen.screens.max { shared($0) < shared($1) } ?? NSScreen.main
+    }
+
+    /// The screen under a point in AppKit coordinates.
+    static func screen(at point: CGPoint) -> NSScreen? {
+        NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(point) }
+    }
+
+    static func close(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3
+    }
+
+    // MARK: What a window remembers
+
+    /// True while a window is still where Perch put it.
+    func isPlaced(_ window: AXUIElement, at frame: CGRect) -> Bool {
+        placed[window].map { Self.close($0.frame, frame) } ?? false
+    }
+
+    func initialFrame(_ window: AXUIElement) -> CGRect? { initial[window] }
+
+    /// The person took the window somewhere else: it has no place of Perch's any more.
+    func forgetPlace(_ window: AXUIElement) {
+        placed[window] = nil
+        initial[window] = nil
+    }
+
+    private func trim() {
+        if initial.count > 80 { initial.removeAll() }
+        if history.count > 80 { history.removeAll() }
+        if placed.count > 80 { placed.removeAll() }
+    }
+
+    // MARK: Doing it
+
+    /// Does an action to the window in front.
+    func perform(_ action: WindowAction) {
+        guard AX.trusted else {
+            NoticeCenter.shared.post(.info(symbol: "macwindow.on.rectangle", title: "Moving windows needs Accessibility", detail: "Allow Perch in Settings, Windows"), hold: 5)
+            return
+        }
+        // Perch's own windows answer Accessibility on this thread, which would wait for itself.
+        let mine = ProcessInfo.processInfo.processIdentifier
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier != mine, let window = AXWindow.focused() else {
+            NSSound.beep()
+            return
+        }
+        perform(action, on: window)
+    }
+
+    /// Where an action takes a window, in Accessibility coordinates. Nil for an action that is
+    /// not a place, such as Minimize, or one that cannot be done now. `chosen` is the display to
+    /// use; nil means the one the window is on.
+    func target(_ action: WindowAction, for window: AXUIElement, from current: CGRect, on chosen: NSScreen? = nil) -> CGRect? {
+        guard let home = screen(of: current) else { return nil }
+        let place = chosen ?? home
+        let area = area(of: place)
+        switch action {
+        case .fullScreen, .minimize, .hide:
+            return nil
+        case .undo:
+            return history[window]?.last
+        case .restore:
+            return initial[window]
+        case .stashLeft, .stashRight:
+            return WindowStash.shared.hiddenFrame(for: current, side: action == .stashLeft ? .left : .right, on: home)
+        case .center:
+            let width = min(current.width, area.width)
+            let height = min(current.height, area.height)
+            return CGRect(x: (area.midX - width / 2).rounded(), y: (area.midY - height / 2).rounded(), width: width, height: height)
+        case .larger, .smaller:
+            let sign: CGFloat = action == .larger ? 1 : -1
+            var next = current.insetBy(dx: -sign * (area.width * 0.04).rounded(), dy: -sign * (area.height * 0.04).rounded())
+            next.size.width = min(max(next.width, 240), area.width)
+            next.size.height = min(max(next.height, 160), area.height)
+            // Grown from its middle, then kept inside the area.
+            next.origin.x = min(max(current.midX - next.width / 2, area.minX), area.maxX - next.width)
+            next.origin.y = min(max(current.midY - next.height / 2, area.minY), area.maxY - next.height)
+            return next.integral
+        case .nextDisplay, .previousDisplay:
+            let screens = NSScreen.screens.sorted { $0.frame.minX < $1.frame.minX }
+            guard screens.count > 1, let index = screens.firstIndex(of: home) else { return nil }
+            let other = screens[(index + (action == .nextDisplay ? 1 : screens.count - 1)) % screens.count]
+            let from = self.area(of: home)
+            let to = self.area(of: other)
+            if let last = placed[window], Self.close(last.frame, current), let same = last.action.frame(in: to, gap: gap) {
+                // A window with a place keeps that place on the other display.
+                return same
+            }
+            // A free window keeps its size where it fits, and its place in proportion.
+            let width = min(current.width, to.width)
+            let height = min(current.height, to.height)
+            let fx = from.width > current.width ? (current.minX - from.minX) / (from.width - current.width) : 0
+            let fy = from.height > current.height ? (current.minY - from.minY) / (from.height - current.height) : 0
+            return CGRect(
+                x: (to.minX + min(max(fx, 0), 1) * (to.width - width)).rounded(),
+                y: (to.minY + min(max(fy, 0), 1) * (to.height - height)).rounded(),
+                width: width, height: height
+            )
+        default:
+            return action.frame(in: area, gap: gap)
+        }
+    }
+
+    /// Does an action to a window. `chosen` is the display to place it on; nil keeps the one it is on.
+    func perform(_ action: WindowAction, on window: AXUIElement, screen chosen: NSScreen? = nil) {
+        switch action {
+        case .fullScreen:
+            let on = AXWindow.isFullScreen(window)
+            AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, on ? kCFBooleanFalse : kCFBooleanTrue)
+            return
+        case .minimize:
+            AppWindows.setMinimized(window, true)
+            return
+        case .hide:
+            var pid: pid_t = 0
+            AXUIElementGetPid(window, &pid)
+            NSRunningApplication(processIdentifier: pid)?.hide()
+            return
+        case .stashLeft, .stashRight:
+            WindowStash.shared.toggle(window, side: action == .stashLeft ? .left : .right)
+            return
+        default:
+            break
+        }
+        guard !AXWindow.isFullScreen(window), let seen = AXWindow.frame(window) else {
+            NSSound.beep()
+            return
+        }
+        // A stashed window that is given a place is stashed no longer.
+        WindowStash.shared.forget(window)
+        // A window still on its way counts as being where it is going.
+        let current = flight.flatMap { CFEqual($0.window, window) ? $0.target : nil } ?? seen
+        let stillPlaced = isPlaced(window, at: current)
+        let last = placed[window]
+        guard let target = target(action, for: window, from: current, on: chosen) else {
+            NSSound.beep()
+            return
+        }
+        switch action {
+        case .undo:
+            history[window]?.removeLast()
+            placed[window] = nil
+        case .restore:
+            initial[window] = nil
+            history[window] = nil
+            placed[window] = nil
+        default:
+            // Size Before goes back to the frame before the first move, not one in between.
+            if !stillPlaced { initial[window] = current }
+            history[window] = Array(((history[window] ?? []) + [current]).suffix(12))
+            let moved = action == .nextDisplay || action == .previousDisplay
+            placed[window] = (target, moved && stillPlaced ? (last?.action ?? action) : action)
+            trim()
+        }
+        move(window, from: seen, to: target) { landed in
+            // Some windows have a smallest size and end up larger than asked. What they took is kept.
+            let mover = WindowMover.shared
+            if let now = mover.placed[window], now.frame == target { mover.placed[window] = (landed, now.action) }
+        }
+    }
+
+    /// Takes a window to a frame: in a glide, or at once when the setting or Reduce Motion asks
+    /// for that. `landed` gets the frame the window took.
+    func move(_ window: AXUIElement, from: CGRect, to target: CGRect, landed: @escaping @MainActor (CGRect) -> Void = { _ in }) {
+        let animated = SystemPrefs.shared.tilingAnimate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !Self.close(from, target)
+        // Nothing gliding and nothing to animate: the frame is set here and now.
+        if !animated, flight == nil {
+            AXWindow.setFrame(window, target)
+            landed(AXWindow.frame(window) ?? target)
+            return
+        }
+        flight = (window, target)
+        let fps = (screen(of: target) ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
+        WindowGlide.shared.run(window, from: from, to: target, animated: animated, fps: fps) { end in
+            let mover = WindowMover.shared
+            if let now = mover.flight, CFEqual(now.window, window), now.target == target { mover.flight = nil }
+            landed(end ?? target)
+        }
+    }
+}

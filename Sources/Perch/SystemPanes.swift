@@ -85,36 +85,89 @@ private struct LiveForm<Content: View>: View {
     }
 }
 
-// MARK: Window tiling
+// MARK: Windows
 
-struct TilingPane: View {
+struct WindowsPane: View {
     @ObservedObject private var prefs = SystemPrefs.shared
-    @ObservedObject private var tiler = WindowTiler.shared
+    @ObservedObject private var keys = RingKeys.shared
+
+    private var trigger: RingTrigger { RingTrigger(rawValue: prefs.ringTrigger) ?? .rightOption }
 
     var body: some View {
         LiveForm {
             WindowSwitcherSettings()
-            SettingsSection("Tiling") {
+            SettingsSection("Window Ring") {
                 ToggleRow(
-                    title: "Tile windows",
-                    isOn: $prefs.tiling
+                    title: "Move windows with the ring",
+                    isOn: $prefs.windowRing
                 )
-                .onChange(of: prefs.tiling) { _, on in FeatureEffects.tiling(on) }
-                if prefs.tiling {
+                .onChange(of: prefs.windowRing) { _, on in FeatureEffects.ring(on) }
+                if prefs.windowRing {
                     AccessibilityLine(need: "Perch cannot move windows without the Accessibility permission.")
                 }
             }
-            if prefs.tiling || SystemPrefs.demo {
+            if prefs.windowRing || SystemPrefs.demo {
+                SettingsSection("Ring") {
+                    PickerRow("Hold", selection: $prefs.ringTrigger) {
+                        ForEach(RingTrigger.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .onChange(of: prefs.ringTrigger) { WindowRing.shared.updateGate() }
+                    if trigger == .function, RingTrigger.globeUse != 0 {
+                        HStack(alignment: .top, spacing: 12) {
+                            NoteLine(text: "Let go of 🌐 alone and macOS also " + RingTrigger.globeWords, warning: true)
+                            Spacer(minLength: 8)
+                            Button("Keyboard Settings…") { RingTrigger.openKeyboardSettings() }
+                        }
+                    }
+                    SliderRow(title: "Wait before showing", value: $prefs.ringDelay, range: 0...0.5, display: { String(Int(($0 * 1000).rounded())) + " ms" })
+                    PickerRow("Middle of the ring", selection: $prefs.ringCenter) {
+                        ForEach(WindowAction.middles) { Text($0.title).tag($0.rawValue) }
+                        Text("Nothing").tag("")
+                    }
+                    ToggleRow(title: "Show the ring", isOn: $prefs.ringShow)
+                    ToggleRow(title: "Show where the window will land", isOn: $prefs.ringPreview)
+                    ToggleRow(title: "Move the window under the pointer", isOn: $prefs.ringUnderPointer)
+                    ToggleRow(title: "Go to the display with the pointer", isOn: $prefs.ringPointerDisplay)
+                    ToggleRow(title: "Tick on the trackpad", isOn: $prefs.ringHaptics)
+                }
+                SettingsSection("Keys While " + trigger.short + " Is Held") {
+                    ForEach(WindowAction.Group.allCases) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(group.rawValue)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            ForEach(WindowAction.allCases.filter { $0.group == group }) { action in
+                                HStack(spacing: 10) {
+                                    ActionGlyph(action: action, color: .secondary)
+                                        .frame(width: 20, height: 14)
+                                    Text(action.title).font(.system(size: 13))
+                                    Spacer(minLength: 8)
+                                    RingKeyRecorder(key: keys.key(action)) { keys.set($0, for: action) }
+                                        .accessibilityElement(children: .contain)
+                                        .accessibilityLabel(action.title)
+                                }
+                            }
+                        }
+                    }
+                    Button("Restore the Standard Keys") { keys.reset() }
+                }
                 SettingsSection("Dragging") {
                     ToggleRow(
                         title: "Snap a window dragged to an edge",
                         isOn: $prefs.tilingDrag
                     )
-                    .onChange(of: prefs.tilingDrag) { WindowTiler.shared.sync() }
+                    .onChange(of: prefs.tilingDrag) { WindowDragSnap.shared.sync() }
                     systemTiling
+                    ToggleRow(
+                        title: "Back to its own size when dragged away",
+                        isOn: $prefs.ringRestoreOnDrag
+                    )
+                    .onChange(of: prefs.ringRestoreOnDrag) { WindowDragSnap.shared.sync() }
                 }
                 SettingsSection("Layout") {
                     SliderRow(title: "Gap", value: $prefs.tilingGap, range: 0...20, display: { String(Int($0.rounded())) + " pt" })
+                    SliderRow(title: "Corners of the preview", value: $prefs.previewRadius, range: 0...24, display: { String(Int($0.rounded())) + " pt" })
+                    SliderRow(title: "Stashed window showing", value: $prefs.stashPeek, range: 6...60, display: { String(Int($0.rounded())) + " pt" })
                     ToggleRow(
                         title: "Stop above Perch's dock",
                         isOn: $prefs.tilingAboveDock
@@ -123,21 +176,6 @@ struct TilingPane: View {
                         title: "Glide windows into place",
                         isOn: $prefs.tilingAnimate
                     )
-                }
-                SettingsSection("Keys") {
-                    ForEach(["Halves", "Quarters", "Thirds", "Whole window"], id: \.self) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(group)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            ForEach(TileAction.allCases.filter { $0.group == group }) { action in
-                                KeyRow(symbol: action.symbol, title: action.title, id: WindowTiler.hotkeyID(action), combo: tiler.combo(action)) {
-                                    tiler.setCombo($0, for: action)
-                                }
-                            }
-                        }
-                    }
-                    Button("Restore the Standard Keys") { tiler.resetKeys() }
                 }
             }
         }
@@ -155,7 +193,7 @@ struct TilingPane: View {
                         Button("Turn It Off for Me") {
                             SystemTiling.setEdgeDrag(false)
                             prefs.tilingTurnedOffSystem = true
-                            WindowTiler.shared.sync()
+                            WindowDragSnap.shared.sync()
                         }
                         Button("Show Me Where…") { tilingGuide() }
                     }
@@ -166,7 +204,7 @@ struct TilingPane: View {
                     Button("Turn It Back On") {
                         SystemTiling.setEdgeDrag(true)
                         prefs.tilingTurnedOffSystem = false
-                        WindowTiler.shared.sync()
+                        WindowDragSnap.shared.sync()
                     }
                 }
             }

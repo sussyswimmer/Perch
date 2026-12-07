@@ -710,9 +710,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             FloatingNotes.shared.showDemo()
             return AnyView(FloatingNotesView())
         }))
-        shots.append(("tiling-preview", CGSize(width: 1280, height: 800), {
-            WindowTiler.shared.showDemo(.left, in: CGSize(width: 1280, height: 800))
-            return AnyView(TilePreview())
+        let ringShots: [(String, WindowAction?, Double?)] = [
+            ("ring-middle", .maximize, nil), ("ring-left", .left, Double.pi * 0.98),
+            ("ring-top-right", .topRight, Double.pi / 4), ("ring-two-thirds", .firstTwoThirds, Double.pi * 1.03),
+        ]
+        for (name, action, angle) in ringShots {
+            shots.append((name, CGSize(width: WindowRing.side, height: WindowRing.side), {
+                WindowRing.shared.showDemo(action, angle: angle)
+                return AnyView(RingView())
+            }))
+        }
+        shots.append(("ring-preview", CGSize(width: 1280, height: 800), {
+            WindowPreview.shared.showDemo(WindowAction.left.frame(in: CGRect(x: 0, y: 0, width: 1280, height: 800), gap: 10) ?? .zero)
+            return AnyView(WindowPreviewView())
         }))
         shots.append(("shot-hud", ShotHUD.size, {
             ShotHUD.shared.showDemo()

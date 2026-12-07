@@ -244,7 +244,7 @@ final class GreenButton: @unchecked Sendable {
         } ?? NSScreen.main
         guard let screen else { return }
         // The room for windows on that screen, above Perch's dock, in Accessibility coordinates.
-        let area = WindowTiler.shared.area(of: screen)
+        let area = WindowMover.shared.area(of: screen)
         let key = CFHash(window)
         let filled = abs(frame.minX - area.minX) < 6 && abs(frame.minY - area.minY) < 6 && abs(frame.width - area.width) < 6 && abs(frame.height - area.height) < 6
         if filled {

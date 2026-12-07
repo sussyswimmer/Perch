@@ -33,8 +33,8 @@ enum Features {
             Feature(id: "shot.picker", title: "Screenshot: Choose a Mode", symbol: "camera.viewfinder", keywords: ["screenshot", "capture"]),
             Feature(id: "shot.pin", title: "Pin Last Screenshot", symbol: "pin.fill", keywords: ["pin", "screenshot"]),
         ]
-        for action in TileAction.allCases {
-            list.append(Feature(id: "tile." + action.rawValue, title: "Tile: " + action.title, symbol: action.symbol, keywords: ["tile", "window"]))
+        for action in WindowAction.allCases {
+            list.append(Feature(id: "tile." + action.rawValue, title: "Window: " + action.title, symbol: action.symbol, keywords: ["tile", "window"]))
         }
         return list
     }()
@@ -57,7 +57,6 @@ enum Features {
     /// would take its keys from every app and do nothing with them.
     static func available(_ id: String) -> Bool {
         let prefs = SystemPrefs.shared
-        if id.hasPrefix("tile.") { return prefs.tiling }
         if id.hasPrefix("shot.") { return prefs.shots }
         if id == "launcher" { return prefs.launcher }
         // The switch itself always works; moving the sync needs the lyrics on.
@@ -72,9 +71,8 @@ enum Features {
 
     static func run(_ id: String) {
         let prefs = SystemPrefs.shared
-        if id.hasPrefix("tile."), let action = TileAction(rawValue: String(id.dropFirst(5))) {
-            guard prefs.tiling else { return off("Window tiling", "Windows") }
-            WindowTiler.shared.perform(action)
+        if id.hasPrefix("tile."), let action = WindowAction(rawValue: String(id.dropFirst(5))) {
+            WindowMover.shared.perform(action)
             return
         }
         if id.hasPrefix("shot.") {
@@ -363,9 +361,6 @@ final class CustomShortcuts: ObservableObject {
 
     func exportJSON() {
         var file = ShortcutFile(shortcuts: bindings)
-        var tiling: [String: KeyCombo?] = [:]
-        for action in TileAction.allCases { tiling[action.rawValue] = .some(WindowTiler.shared.combo(action)) }
-        file.tiling = tiling
         var shots: [String: KeyCombo?] = [:]
         for key in ShotKey.allCases { shots[key.rawValue] = .some(Screenshotter.shared.combo(key)) }
         file.screenshots = shots
@@ -378,7 +373,7 @@ final class CustomShortcuts: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             try encoder.encode(file).write(to: url, options: .atomic)
-            note = "Saved " + String(bindings.count) + " shortcuts and the tiling and screenshot keys."
+            note = "Saved " + String(bindings.count) + " shortcuts and the screenshot keys."
         } catch {
             note = "Could not save: " + error.localizedDescription
         }
@@ -400,9 +395,9 @@ final class CustomShortcuts: ObservableObject {
             // Keys no hot key may take, such as a bare letter, are dropped. The action comes in without keys.
             if let combo = incoming[index].combo, !combo.usable { incoming[index].combo = nil }
         }
-        let tiling = (file.tiling ?? [:]).filter { $0.value?.usable ?? true }
+        // Files from before the window ring can carry tiling keys. The ring has keys of its own, so they are left out.
         let screenshots = (file.screenshots ?? [:]).filter { $0.value?.usable ?? true }
-        guard !incoming.isEmpty || !tiling.isEmpty || !screenshots.isEmpty else {
+        guard !incoming.isEmpty || !screenshots.isEmpty else {
             note = "That file has no shortcuts in it."
             return
         }
@@ -418,8 +413,8 @@ final class CustomShortcuts: ObservableObject {
             }
             return keys + "   " + binding.action.kind.title + ": " + (value.isEmpty ? "(nothing chosen)" : value)
         }.joined(separator: "\n\n")
-        if !tiling.isEmpty || !screenshots.isEmpty {
-            listing += (listing.isEmpty ? "" : "\n\n") + "Also sets " + String(tiling.count) + " tiling keys and " + String(screenshots.count) + " screenshot keys."
+        if !screenshots.isEmpty {
+            listing += (listing.isEmpty ? "" : "\n\n") + "Also sets " + String(screenshots.count) + " screenshot keys."
         }
         let alert = NSAlert()
         alert.alertStyle = scripts > 0 ? .warning : .informational
@@ -467,13 +462,10 @@ final class CustomShortcuts: ObservableObject {
             added += 1
         }
         bindings = all
-        for (name, combo) in tiling {
-            if let action = TileAction(rawValue: name) { WindowTiler.shared.setCombo(combo, for: action) }
-        }
         for (name, combo) in screenshots {
             if let key = ShotKey(rawValue: name) { Screenshotter.shared.setCombo(combo, for: key) }
         }
-        note = "Added " + String(added) + (changed > 0 ? ", changed the keys of " + String(changed) : "") + (tiling.isEmpty && screenshots.isEmpty ? "." : ", and set the tiling and screenshot keys.")
+        note = "Added " + String(added) + (changed > 0 ? ", changed the keys of " + String(changed) : "") + (screenshots.isEmpty ? "." : ", and set the screenshot keys.")
     }
 }
 
@@ -514,7 +506,7 @@ enum Phase13 {
         Launcher.shared.runFeature = { Features.run($0) }
         // Perch gave the edge tiling of macOS back when it last quit. It takes it again.
         let prefs = SystemPrefs.shared
-        if prefs.tiling, prefs.tilingTurnedOffSystem, SystemTiling.edgeDragOn { SystemTiling.setEdgeDrag(false) }
+        if prefs.windowRing, prefs.tilingTurnedOffSystem, SystemTiling.edgeDragOn { SystemTiling.setEdgeDrag(false) }
         applyAll()
         // Permissions and the system's own shortcuts can change while Perch runs.
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
@@ -524,7 +516,7 @@ enum Phase13 {
     }
 
     static func applyAll() {
-        WindowTiler.shared.apply()
+        WindowRing.shared.apply()
         Launcher.shared.apply()
         SnippetExpander.shared.apply()
         Screenshotter.shared.apply()
@@ -536,10 +528,10 @@ enum Phase13 {
     private static func sync() {
         let prefs = SystemPrefs.shared
         guard Power.shared.awake else { return }
-        guard prefs.tiling || prefs.launcher || prefs.snippets || prefs.shots || prefs.finderCut || prefs.shortcuts else { return }
+        guard prefs.windowRing || prefs.launcher || prefs.snippets || prefs.shots || prefs.finderCut || prefs.shortcuts else { return }
         HotkeyCenter.shared.refresh()
         Launcher.shared.apply()
-        WindowTiler.shared.sync()
+        WindowRing.shared.apply()
         SnippetExpander.shared.apply()
         FinderCut.shared.apply()
         CustomShortcuts.shared.syncAvailability()
@@ -552,6 +544,7 @@ enum Phase13 {
         HotkeyCenter.shared.enabled = false
         HotkeyCenter.shared.refresh()
         applyAll()
+        WindowRing.shared.shutdown()
         // What Perch switched off in macOS works again while Perch is not running.
         if SystemPrefs.shared.tilingTurnedOffSystem { SystemTiling.setEdgeDrag(true) }
     }

@@ -646,7 +646,7 @@ final class Launcher: ObservableObject {
                 out.append(Entry(id: "act.util." + tool.id, title: tool.title, kind: "Tool", icon: .tile(tool.symbol, Color(hex: "#12A594")), keywords: tool.keywords, target: .action("util." + tool.id)))
             }
         }
-        for action in TileAction.allCases {
+        for action in WindowAction.allCases {
             out.append(Entry(id: "tile." + action.rawValue, title: action.title, kind: "Window", icon: .tile(action.symbol, Color(hex: "#30A46C")), keywords: ["window", "tile", "resize", "move"], target: .tile(action)))
         }
         for feature in featureItems() {
@@ -1343,7 +1343,7 @@ final class Launcher: ObservableObject {
             hide()
             // A moment for the window that was in use to be the one in front again.
             after(0.12) {
-                if PermissionAsk.accessibility("To move and size the window in front, Perch asks its app through Accessibility.") { WindowTiler.shared.perform(action) }
+                if PermissionAsk.accessibility("To move and size the window in front, Perch asks its app through Accessibility.") { WindowMover.shared.perform(action) }
             }
         case .feature(let id):
             hide()
@@ -1874,7 +1874,7 @@ final class Launcher: ObservableObject {
             }
             hide()
             // A moment for the window that was in use to be the one in front again.
-            after(0.12) { WindowTiler.shared.perform(action) }
+            after(0.12) { WindowMover.shared.perform(action) }
         case .feature(let id):
             runFeature(id)
         case .action(let id):
