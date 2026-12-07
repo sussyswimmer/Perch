@@ -1,0 +1,55 @@
+{
+  "version": "0.11.0",
+  "date": "2026-12-07",
+  "title": "Perch in black and white",
+  "dek": "Every window now draws in the line style of the Perch film: a black ground, white type, square edges and the film's lines.",
+  "hero": "hero.png",
+  "heroAlt": "Perch Settings on its General page: a black window, white type, square hairline panes, and the film's lines running across the top of the page.",
+  "blocks": [
+    {
+      "heading": "One look everywhere"
+    },
+    {
+      "text": "Settings, the notch, the dock, the launcher, the panels, the window switcher and ring, the screenshot tools and the players now share one set of parts: square panes with a hairline edge, white type, and white dimmed for everything quieter. There is no glass, blur or shadow left, and no colour of Perch's own. Album art, wallpapers and your icons keep theirs."
+    },
+    {
+      "image": "launcher.png",
+      "alt": "The launcher: a black square window with a hairline edge, favorites, the next meeting, suggestions and commands in plain rows, and the actions in a strip at the bottom."
+    },
+    {
+      "heading": "The film's lines"
+    },
+    {
+      "text": "The lines from the opening film run across the top of Settings, the first-run steps, the update window and empty places. They are drawn live and catch the light where the pointer goes. With Reduce Motion on, they hold still."
+    },
+    {
+      "image": "lines.png",
+      "alt": "The last first-run step, Perch is ready, under a band of the film's lines falling away to the left."
+    },
+    {
+      "heading": "Controls"
+    },
+    {
+      "list": [
+        "**Switches** are a square track with a square knob.",
+        "**Choices** of two to four options are square segments, and the chosen one is white.",
+        "**Menus** sit in a hairline box instead of a rounded button.",
+        "**Buttons**: the main action is a white block, the others a hairline box."
+      ]
+    },
+    {
+      "image": "controls.png",
+      "alt": "The Tiles list in Settings, Widgets: each tile's size as square segments with the chosen size in white, and hairline buttons under the list."
+    },
+    {
+      "heading": "Your dock"
+    },
+    {
+      "text": "Saved looks move to the new palettes once. **Dark** is black with hairline tiles, **Light** is black ink on paper, and **Wallpaper** keeps to greys. Liquid Glass and the colour settings are no longer offered."
+    },
+    {
+      "image": "dock.png",
+      "alt": "The dock in the Dark palette: black square tiles with hairline edges for music, screen time, a dot clock, battery, apps and focus, then Downloads and the Trash."
+    }
+  ]
+}
