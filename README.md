@@ -8,7 +8,7 @@ The download is not notarized by Apple, so macOS stops it the first time you ope
 System Settings > Privacy & Security > Open Anyway, and open Perch again.
 
 - One bar of tiles: widgets and apps side by side. Every tile is one height; widgets come in compact, medium and wide
-- Widgets: dot-matrix, digital, analog and world clocks; date, month, days left, next events; system monitor, CPU, GPU,
+- Widgets: dot-matrix, digital, analog and world clocks; date, month, days left, Daylight, next events; system monitor, CPU, GPU,
   memory, temperature and fan, network, disk, battery, memory and CPU by app; now playing (Music and Spotify);
   Pomodoro; weather; background sound; a pixel bird; any GIF; a picture; your own words in dots; a wallpaper stepper
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
@@ -30,6 +30,28 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Apps, links and spacers as tiles of their own, placed anywhere among the widgets; a row of pinned apps is optional
 - A dock on every display, each showing a Space of its own
 - Liquid Glass on macOS 26 and later, for the bar, the panel's glass backgrounds, open folders and the player
+
+## Daylight
+
+The Daylight tile shows how much of your day is done or left. It follows ranges of hours you set: a workday, an
+evening of study, a night shift that ends after midnight. Compact shows a ring and the share. Medium and wide show
+one dot for every quarter hour (every five minutes when wide), lit up to now, with the start and the end under them.
+
+- Ranges: as many as you like, the same hours every day or other hours on each weekday. An end before the start runs
+  into the next day. When two ranges overlap, the one that started last is shown.
+- Menu bar: a readout in seven styles (pie, ring, dots, bar, thin bar, hours, battery) with the share, the time left
+  or the minutes. Between ranges it rests empty, or steps out until the next one starts.
+- Notch: a small ring with the time left beside the pill. It steps aside for a timer, a recording or a focus session.
+- When a range ends: a notice if you want one, a shortcut of your choice, and always the distributed notification
+  `dev.perch.Perch.daylightEnded` with the name and id of the range.
+- Links for Shortcuts and scripts: `perch://daylight/on?range=Workday`, `perch://daylight/off?range=Workday`,
+  `perch://daylight/set?range=Workday&days=mon,tue,wed&start=09:00&end=17:30` (or `days=all`), and
+  `perch://daylight/add?name=Study&start=19:00&end=21:00` (today only, or tomorrow once that time has passed).
+- `daylight.json` in Application Support/Perch holds the progress now (name, fraction, minutes left, start, end),
+  for Get File in Shortcuts.
+
+Daylight counts with the calendar of the Mac, so a day the clocks change is 23 or 25 hours long. It wakes once a
+minute while a range is going and not at all between ranges. Settings > Daylight holds the ranges and the rest.
 
 ## Build and run
 
@@ -225,6 +247,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Desktop Lyrics | Lyrics on the desktop: style, pictures, size, colors, displays, sync |
 | Screen Glow | The light round the screen: its switch and key, look, presets, colors, motion, displays, power |
 | Focus | Apps and sites kept away during a focus session |
+| Daylight | Ranges of hours, remaining or elapsed, the readout in the menu bar, the notice and the shortcut when a range ends |
 | Windows | The window switcher on Command-Tab, window tiling and its keys |
 | Launcher | Search, commands, snippets and AI answers, in place of Spotlight |
 | Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |

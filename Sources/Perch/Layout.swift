@@ -68,7 +68,7 @@ enum TileCategory: String, CaseIterable, Identifiable {
 
 enum TileKind: String, Codable, CaseIterable, Identifiable {
     case dotClock, digitalClock, analogClock, numeralClock, worldClock, timeConverter
-    case date, monthGrid, daysLeft, events
+    case date, monthGrid, daysLeft, daylight, events
     case monitor, cpu, gpu, ram, thermal, network, disk, battery, topMemory, topCPU
     case music, pomodoro, sounds, pet, gif, photo, quote, weather, wallpaper
     case toggles, habits, screenTime, listening, focus
@@ -87,6 +87,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .date: return ("Date", "Weekday and day number.", .calendar, [.compact, .medium])
         case .monthGrid: return ("Month", "This month as a grid, today lit.", .calendar, [.compact, .medium])
         case .daysLeft: return ("Days Left", "One dot per day of the month or year.", .calendar, [.compact, .medium, .wide])
+        case .daylight: return ("Daylight", "How much of your day or workday is done or left.", .calendar, [.compact, .medium, .wide])
         case .events: return ("Next Events", "The next events from Calendar.", .calendar, [.medium, .wide])
         case .monitor: return ("System Monitor", "CPU, GPU, memory, temperature and fan on one panel.", .system, [.wide])
         case .cpu: return ("CPU", "Processor load with a live graph.", .system, [.compact, .medium, .wide])
@@ -319,7 +320,7 @@ struct Preset: Identifiable {
         Preset(name: "Amber Watch", categories: [.system], palette: "Amber CRT",
                tiles: [TileSpec(.dotClock), TileSpec(.thermal), TileSpec(.gpu), TileSpec(.disk)] + tail),
         Preset(name: "Countdown", categories: [.calendar, .mindfulness], palette: "Infrared",
-               tiles: [TileSpec(.daysLeft, .wide), TileSpec(.date), TileSpec(.pomodoro)] + tail),
+               tiles: [TileSpec(.daysLeft, .wide), TileSpec(.daylight), TileSpec(.date), TileSpec(.pomodoro)] + tail),
         Preset(name: "Backdrop", categories: [.wallpaper, .weather], palette: "Blueprint",
                tiles: [TileSpec(.wallpaper), TileSpec(.dotClock), TileSpec(.weather, .compact)] + tail),
         Preset(name: "Bare Minimum", categories: [.clock], palette: "Clear",

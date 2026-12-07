@@ -1,0 +1,48 @@
+{
+  "version": "0.9.0",
+  "date": "2026-12-07",
+  "title": "How much of your day is left",
+  "dek": "Daylight is a new tile that counts down your workday, or any hours you choose. It can sit in the menu bar and beside the notch too.",
+  "hero": "hero.png",
+  "heroAlt": "Three Daylight tiles in the dock: a ring at 37 percent, a medium tile with 3h 9m left of a workday from 9:00 AM to 5:30 PM, and a wide tile that also says Next: Gym 6:30 PM.",
+  "blocks": [
+    {
+      "heading": "Hours you choose"
+    },
+    {
+      "text": "Set your ranges in **Settings > Daylight**: the same hours every day, or other hours on each weekday. An end before the start runs into the next day, so a night shift works. When two ranges overlap, the one that started last is shown."
+    },
+    {
+      "image": "ranges.png",
+      "alt": "Daylight settings: a range named Day from 8:00 AM to 10:00 PM every day, with its name, its hours and a shortcut to run when it ends.",
+      "caption": "Each range can run a shortcut when it ends."
+    },
+    {
+      "heading": "Three sizes"
+    },
+    {
+      "text": "Compact is a ring with the share in the middle. Medium lights one dot for every quarter hour, Wide one for every five minutes, and Wide also names what comes next. Right-click the tile to pin it to one range."
+    },
+    {
+      "heading": "In the menu bar"
+    },
+    {
+      "text": "Turn on **Readout in the menu bar** and pick one of seven drawings, with the share, the time left or the minutes beside it. Click it for the details. Between ranges it rests empty, or steps out until the next one starts."
+    },
+    {
+      "image": "menubar.png",
+      "alt": "The seven menu bar styles at 63 percent: pie, ring, dots, bar, thin bar, hours and battery."
+    },
+    {
+      "heading": "When a range ends"
+    },
+    {
+      "list": [
+        "A notice, if you turn on **Notice when a range ends**.",
+        "The shortcut you chose for that range.",
+        "Links like `perch://daylight/on?range=Workday` turn ranges on and off, change their hours, or add one for today. **Settings > Daylight** lists them with a copy button.",
+        "A small ring with the time left can sit beside the notch: switch on **Daylight** in **Settings > Panel**."
+      ]
+    }
+  ]
+}

@@ -15,7 +15,7 @@ struct SidebarSection: Hashable {
 enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
     case dock, appearance, layout, icons, widgets, spaces
-    case notch, notices, clipboard, music, lyrics, glow, focus
+    case notch, notices, clipboard, music, lyrics, glow, focus, daylight
     case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal, wallpaper
     case panel, tools, input, sound, appsSystem
     case permissions
@@ -26,7 +26,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     static let sections: [SidebarSection] = [
         SidebarSection(title: nil, panes: [.general, .features]),
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
-        SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus]),
+        SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus, .daylight]),
         SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
@@ -54,6 +54,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .lyrics: return "Desktop Lyrics"
         case .glow: return "Screen Glow"
         case .focus: return "Focus"
+        case .daylight: return "Daylight"
         case .windows: return "Windows"
         case .launcher: return "Launcher"
         case .screenshots: return "Screenshots"
@@ -89,6 +90,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .lyrics: return "music.mic"
         case .glow: return "light.max"
         case .focus: return "moon.fill"
+        case .daylight: return "sun.horizon.fill"
         case .windows: return "macwindow.on.rectangle"
         case .launcher: return "magnifyingglass"
         case .screenshots: return "camera.viewfinder"
@@ -129,6 +131,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .lyrics: return "The words of the song on the desktop, lit as they are sung."
         case .glow: return "Light round the edges of the screen that moves with the music."
         case .focus: return "The apps and sites a focus session keeps away."
+        case .daylight: return "How much of your day or workday is done or left."
         case .windows: return "The window switcher on ⌘ Tab, and the ring that moves windows to halves, quarters and thirds."
         case .launcher: return "Search, commands, snippets and AI answers on ⌘ Space, in place of Spotlight."
         case .screenshots: return "Capture, annotate, pin and read the screen, in place of ⌘⇧3, 4 and 5."
@@ -165,6 +168,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .lyrics: return ["Lyrics on the desktop", "Style", "Text effects", "Pictures", "Karaoke dot", "Size", "Movement", "Glow", "Opacity", "Colors from the album art", "Show the lyrics", "Displays", "Sync", "Earlier", "Later"]
         case .glow: return ["Screen glow", "Edge light", "Music Sync", "Idle Glow", "Flow", "Pulse", "Thickness", "Brightness", "Corner radius", "Cover the menu bar and Dock", "Presets", "Colors from the album art", "Sensitivity", "Sound level", "Displays", "Frame rate limit", "Pause for full-screen videos and games", "On battery", "Hide the glow from screen recordings", "Show or hide the glow", "System Audio Recording"]
         case .focus: return ["Apps kept away", "Sites kept away"]
+        case .daylight: return ["Ranges", "Workday", "Remaining", "Elapsed", "Menu bar", "Shortcut", "Automation"]
         case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
         case .launcher: return ["Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets"]
         case .screenshots: return ["Screenshot tool", "Screenshot keys", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved", "Open editor after capture", "Pointer in screenshots", "Old screenshots", "Open latest screenshot"]
@@ -420,6 +424,7 @@ struct SettingsView: View {
         case .lyrics: LyricsPane()
         case .glow: GlowPane()
         case .focus: FocusPane()
+        case .daylight: DaylightPane()
         case .windows: WindowsPane()
         case .launcher: LauncherPane()
         case .screenshots: ScreenshotsPane()

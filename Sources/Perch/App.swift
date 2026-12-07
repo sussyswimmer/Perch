@@ -111,6 +111,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Wheel.shared.check()
             return
         }
+        // Runs the Daylight engine on fixed dates and prints PASS or FAIL for each case.
+        if args.contains("--daylight-check") {
+            DaylightCheck.run()
+        }
 
         // Shows a pane of glass over stripes and saves a picture of that window, to see whether
         // this macOS draws Liquid Glass for Perch.
@@ -196,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ClipboardService.shared.apply()
         FolderOverlay.shared.warm()
         Phase12.start()
+        Daylight.shared.start()
         WindowSwitcher.shared.apply()
         Phase13.start()
         Tools.start()
@@ -531,6 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ClipboardService.shared.showDemo()
             Lyrics.shared.showDemo()
             Countdown.shared.showDemo()
+            Daylight.shared.showDemo()
             Monitor.shared.showDemo()
             AppVolumes.shared.showDemo()
             ProcessTools.shared.showDemo()

@@ -30,7 +30,7 @@ final class LiveStatus: ObservableObject {
     }
 
     var rightWidth: CGFloat {
-        (ScreenRecorder.shared.recording ? 84 : 0) + (FocusSession.shared.active ? 70 : 0) + (SleepTimer.shared.active ? 58 : 0)
+        (ScreenRecorder.shared.recording ? 84 : 0) + (FocusSession.shared.active ? 70 : 0) + (SleepTimer.shared.active ? 58 : 0) + DaylightChip.width
     }
 }
 
@@ -453,6 +453,7 @@ struct LiveChipsRight: View {
             Image(systemName: "moon.fill").font(.system(size: 9)).foregroundStyle(Color(hex: "#C58CFF"))
             Text(sleep.label).font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(Color(hex: "#C58CFF")).fixedSize()
         }
+        DaylightChip(side: side)
     }
 }
 

@@ -270,9 +270,13 @@ final class SpotifyQueue: NSObject, ObservableObject {
     }
 
     @objc private func opened(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
-              let parts = URLComponents(string: text), text.hasPrefix(Self.redirect)
-        else { return }
+        guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue else { return }
+        // Perch has this one handler for perch:// links. Daylight's go to Daylight, the rest are Spotify's.
+        if let url = URL(string: text), url.host?.lowercased() == "daylight" {
+            Daylight.shared.handle(url: url)
+            return
+        }
+        guard let parts = URLComponents(string: text), text.hasPrefix(Self.redirect) else { return }
         let items = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).compactMap { item in item.value.map { (item.name, $0) } })
         // The answer must carry the state this sign-in started with.
         guard let code = items["code"], items["state"] == state, !state.isEmpty else {

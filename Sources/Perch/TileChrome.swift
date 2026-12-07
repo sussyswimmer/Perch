@@ -439,6 +439,7 @@ struct TileContent: View {
         case .date: DateTile(spec: spec)
         case .monthGrid: MonthGridTile(spec: spec)
         case .daysLeft: DaysLeftTile(spec: spec)
+        case .daylight: DaylightTile(spec: spec)
         case .events: EventsTile(spec: spec)
         case .monitor: MonitorTile(spec: spec)
         case .cpu: CPUTile(spec: spec)

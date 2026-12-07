@@ -62,7 +62,7 @@ enum FeatureEffects {
 
 @MainActor
 enum FeatureCatalog {
-    static let groups: [FeatureGroup] = [dock, notch, notices, clipboard, music, windows, launcher, system, phone, perch] + ToolCatalog.groups
+    static let groups: [FeatureGroup] = [dock, notch, daylight, notices, clipboard, music, windows, launcher, system, phone, perch] + ToolCatalog.groups
 
     private static let index: [String: FeatureSwitch] = {
         var out: [String: FeatureSwitch] = [:]
@@ -226,6 +226,31 @@ enum FeatureCatalog {
                 NotchPrefs.shared.showClaude = $0
                 NotchController.shared.rebuild()
             }
+        ),
+    ])
+
+    // MARK: Daylight
+
+    private static let daylight = FeatureGroup(id: "daylight", title: "Daylight", switches: [
+        FeatureSwitch(
+            id: "daylight", title: "Daylight",
+            isOn: { Daylight.shared.settings.enabled },
+            set: { Daylight.shared.settings.enabled = $0 }
+        ),
+        FeatureSwitch(
+            id: "daylight.menuBar", title: "Readout in the menu bar", needs: "daylight",
+            isOn: { Daylight.shared.settings.menuBar },
+            set: { Daylight.shared.settings.menuBar = $0 }
+        ),
+        FeatureSwitch(
+            id: "daylight.notch", title: "Chip beside the notch", needs: "daylight",
+            isOn: { NotchPrefs.shared.showDaylight },
+            set: { NotchPrefs.shared.showDaylight = $0 }
+        ),
+        FeatureSwitch(
+            id: "daylight.notice", title: "Notice when a range ends", needs: "daylight",
+            isOn: { Daylight.shared.settings.noticeAtEnd },
+            set: { Daylight.shared.settings.noticeAtEnd = $0 }
         ),
     ])
 
@@ -549,6 +574,7 @@ struct FeatureToggle: View {
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var icons = IconStudio.shared
+    @ObservedObject private var daylight = Daylight.shared
     @AppStorage("music.songTheme") private var songTheme = false
 
     init(_ id: String) {
@@ -579,6 +605,7 @@ struct FeaturesPane: View {
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var icons = IconStudio.shared
+    @ObservedObject private var daylight = Daylight.shared
     @AppStorage("music.songTheme") private var songTheme = false
 
     var body: some View {

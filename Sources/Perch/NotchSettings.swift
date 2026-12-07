@@ -88,6 +88,7 @@ struct NotchPane: View {
             SettingsSection("Live activities") {
                 ToggleRow(title: "Music", isOn: $prefs.showMusic)
                 ToggleRow(title: "Timer and Pomodoro", isOn: $prefs.showTimer)
+                ToggleRow(title: "Daylight", isOn: $prefs.showDaylight)
                 FeatureToggle("notch.capture")
                 FeatureToggle("notch.claude")
             }

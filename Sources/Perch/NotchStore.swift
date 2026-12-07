@@ -52,6 +52,7 @@ final class NotchPrefs: ObservableObject {
 
     @AppStorage("notch.showMusic") var showMusic: Bool = true
     @AppStorage("notch.showTimer") var showTimer: Bool = true
+    @AppStorage("notch.showDaylight") var showDaylight: Bool = false
     /// The dots beside the pill while the camera or the microphone is in use.
     @AppStorage("notch.showCapture") var showCapture: Bool = true
     /// The mark beside the pill for running Claude Code sessions.

@@ -22,6 +22,8 @@ enum Features {
             Feature(id: "clipboard", title: "Clipboard History", symbol: "doc.on.clipboard.fill", keywords: ["clipboard", "paste", "history"]),
             Feature(id: "focus", title: "Start Focus Session", symbol: "moon.fill", keywords: ["focus", "session", "block"]),
             Feature(id: "pomodoro", title: "Start or Pause Pomodoro", symbol: "timer", keywords: ["pomodoro", "timer", "tomato"]),
+            Feature(id: "daylight.menuBar", title: "Show or Hide Daylight in the Menu Bar", symbol: "sun.horizon", keywords: ["daylight", "day", "progress", "workday"]),
+            Feature(id: "daylight.settings", title: "Daylight Settings", symbol: "sun.horizon", keywords: ["daylight", "day", "progress", "workday"]),
             Feature(id: "lyrics.toggle", title: "Show or Hide Desktop Lyrics", symbol: "music.mic", keywords: ["lyrics", "desktop", "song", "words"]),
             Feature(id: "lyrics.earlier", title: "Lyrics Earlier for This Song", symbol: "forward.frame", keywords: ["lyrics", "sync", "earlier"]),
             Feature(id: "lyrics.later", title: "Lyrics Later for This Song", symbol: "backward.frame", keywords: ["lyrics", "sync", "later"]),
@@ -99,6 +101,11 @@ enum Features {
             FocusSession.shared.start()
         case "pomodoro":
             Pomodoro.shared.toggle()
+        case "daylight.menuBar":
+            guard Daylight.shared.settings.enabled else { return off("Daylight", "Daylight") }
+            Daylight.shared.settings.menuBar.toggle()
+        case "daylight.settings":
+            AppDelegate.shared?.showSettings(pane: .daylight)
         case "lyrics.toggle":
             DesktopLyrics.shared.setEnabled(!DesktopLyrics.shared.enabled)
         case "glow":

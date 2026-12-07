@@ -14,6 +14,7 @@ struct NotchRoot: View {
     @ObservedObject private var pomodoro = Pomodoro.shared
     @ObservedObject private var layout = LayoutStore.shared
     @ObservedObject private var live = LiveStatus.shared
+    @ObservedObject private var daylight = Daylight.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
