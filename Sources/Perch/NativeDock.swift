@@ -146,6 +146,8 @@ enum NativeDock {
     /// The values to put back, kept in a file while the Dock is hidden. If Perch dies without
     /// quitting (a crash, a force quit), a small helper process reads the file and puts the
     /// Dock back. A normal quit removes the file first, and the helper then does nothing.
+    /// The file ends with the pid of the copy that wrote it: after an update, the new copy
+    /// writes its own, and the helper of the copy it replaced then leaves the Dock alone.
     private static var ticket: URL { LayoutStore.directory.appendingPathComponent("dock-restore") }
     private static var watchdogRunning = false
 
@@ -156,7 +158,8 @@ enum NativeDock {
     ticket="$2"
     while kill -0 "$pid" 2>/dev/null; do sleep 2; done
     [ -f "$ticket" ] || exit 0
-    { IFS= read -r orientation; IFS= read -r autohide; IFS= read -r delay; IFS= read -r foreign; } < "$ticket"
+    { IFS= read -r orientation; IFS= read -r autohide; IFS= read -r delay; IFS= read -r foreign; IFS= read -r owner; } < "$ticket"
+    [ -z "$owner" ] || [ "$owner" = "$pid" ] || exit 0
     rm -f "$ticket"
     changed=0
     if [ "$(defaults read com.apple.dock orientation 2>/dev/null)" = "right" ] && [ "$orientation" != "right" ]; then
@@ -195,6 +198,7 @@ enum NativeDock {
             store.string(forKey: "nativeDock.autohide") ?? "",
             store.string(forKey: "nativeDock.delay") ?? "",
             store.bool(forKey: "nativeDock.foreign") ? "1" : "0",
+            String(getpid()),
         ]
         try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
         try? (lines.joined(separator: "\n") + "\n").write(to: ticket, atomically: true, encoding: .utf8)

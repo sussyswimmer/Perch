@@ -271,10 +271,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Quits for an update whose new copy is already open and waiting for this one to go
-    /// (Updates.swift). The new copy hides the system Dock again at once, so it stays hidden.
+    /// (Updates.swift). The system Dock stays hidden: the new copy hides it again at once and
+    /// takes over the watchdog's ticket. If it never gets that far, this copy's watchdog puts
+    /// the Dock back.
     func quitForUpdate() {
         relaunching = true
-        NativeDock.disarmWatchdog()
         NSApp.terminate(nil)
     }
 

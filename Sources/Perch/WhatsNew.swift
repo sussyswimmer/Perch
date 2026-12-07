@@ -180,10 +180,11 @@ final class WhatsNew: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var articles: [WhatsNewArticle] = []
     private(set) var window: NSWindow?
 
+    /// The pages come with the app and do not change while it runs, so they are counted once.
+    private static let bundled = !WhatsNewLibrary.articles().isEmpty
+
     /// Read without publishing anything, so a view or a menu can ask while it is drawn.
-    var hasPages: Bool {
-        !articles.isEmpty || !WhatsNewLibrary.articles().isEmpty
-    }
+    var hasPages: Bool { Self.bundled }
 
     var others: [WhatsNewArticle] { articles.filter { $0.version != current?.version } }
 
@@ -269,7 +270,7 @@ struct WhatsNewView: View {
                         page.id("top")
                     }
                     .scrollIndicators(.automatic)
-                    .onChange(of: model.current?.version) { _ in
+                    .onChange(of: model.current?.version) {
                         reader.scrollTo("top", anchor: .top)
                     }
                 }

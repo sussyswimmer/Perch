@@ -519,6 +519,7 @@ final class Updater: ObservableObject {
 @MainActor
 enum AfterUpdate {
     static let flag = "--after-update"
+    private static var previousPid: pid_t = 0
     private static var watch: DispatchSourceProcess?
     private static var then: (@MainActor () -> Void)?
 
@@ -550,13 +551,15 @@ enum AfterUpdate {
             let opened = running != nil && error == nil
             DispatchQueue.main.async { MainActor.assumeIsolated { answer(opened) } }
         }
-        // macOS answers in well under a second. Without an answer, the caller falls back.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { answer(false) } }
+        // macOS answers in well under a second. Without an answer, a new copy that is running
+        // all the same counts; otherwise the caller falls back.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { answer(otherCopy(than: 0)) } }
     }
 
     /// Runs go once the copy with this pid has quit.
     static func wait(for pid: pid_t, then go: @escaping @MainActor () -> Void) {
         then = go
+        previousPid = pid
         guard isPerch(pid) else { return proceed() }
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
         source.setEventHandler { MainActor.assumeIsolated { proceed() } }
@@ -564,13 +567,13 @@ enum AfterUpdate {
         source.resume()
         // It may have quit between the first look and the watch.
         guard isPerch(pid) else { return proceed() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
             MainActor.assumeIsolated { if then != nil, isPerch(pid) { kill(pid, SIGTERM) } }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             MainActor.assumeIsolated { if then != nil, isPerch(pid) { kill(pid, SIGKILL) } }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 11) { MainActor.assumeIsolated { proceed() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 16) { MainActor.assumeIsolated { proceed() } }
     }
 
     private static func proceed() {
@@ -578,7 +581,18 @@ enum AfterUpdate {
         watch = nil
         guard let go = then else { return }
         then = nil
+        // Another copy got there first (the fallback of an update that waited too long for
+        // macOS): it runs Perch, so this one leaves.
+        if otherCopy(than: previousPid) { exit(0) }
         go()
+    }
+
+    /// True while a copy of Perch other than this one (and other than skip) is running.
+    static func otherCopy(than skip: pid_t) -> Bool {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).contains {
+            $0.processIdentifier != getpid() && $0.processIdentifier != skip && !$0.isTerminated
+        }
     }
 
     /// True while pid is a process of this app's name that has not quit.
