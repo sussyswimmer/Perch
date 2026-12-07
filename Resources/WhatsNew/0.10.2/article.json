@@ -1,0 +1,33 @@
+{
+  "version": "0.10.2",
+  "date": "2026-12-07",
+  "title": "Throw the screenshot card away",
+  "dek": "The card under the notch now goes when you drag it off, and every screenshot button shows its whole word.",
+  "hero": "hero.png",
+  "heroAlt": "The screenshot card under the notch, thrown off to the right and tilted, with an empty outline where it sat.",
+  "blocks": [
+    {
+      "heading": "Drag it off"
+    },
+    {
+      "text": "After a screenshot, the card under the notch used to stay until its time ran out. Now you can grab it anywhere but on a button and throw it away in any direction."
+    },
+    {
+      "list": [
+        "Drag it a little way, or flick it, and it flies off and is gone.",
+        "A short drag puts it back under the notch.",
+        "**Copy**, **Save**, **Annotate**, **Pin** and **OCR** still work with one click."
+      ]
+    },
+    {
+      "heading": "Every word fits"
+    },
+    {
+      "text": "The annotate toolbar cut **Highlight** short, and the card broke **Annotate** over two lines. Each button is now as wide as its word."
+    },
+    {
+      "image": "toolbar.png",
+      "alt": "The annotate toolbar: Arrow, Box, Highlight, Text, Pixelate, Steps and Crop, each word whole, then six colors and Undo."
+    }
+  ]
+}
