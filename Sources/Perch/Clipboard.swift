@@ -119,6 +119,8 @@ final class ClipboardService: ObservableObject {
     private var missingPictures = Set<String>()
     private var highlights: [String: AttributedString] = [:]
     private var demo = false
+    /// The clip whose card shows its buttons in the demo, as if the pointer were on it.
+    private(set) var demoHover: String?
     /// When an app on the exclude list was last in front.
     private var excludedSeen = Date.distantPast
     private var deactivation: NSObjectProtocol?
@@ -727,7 +729,13 @@ final class ClipboardService: ObservableObject {
     func showDemo() {
         demo = true
         let now = Date()
+        // Two drawn pictures, one wide and one tall, so the picture cards can be checked.
+        let wide = Clip(kind: .screenshot, paths: [Self.demoPicture("perch-demo-wide.png", width: 1600, height: 1000)], date: now.addingTimeInterval(-20))
+        let tall = Clip(kind: .screenshot, paths: [Self.demoPicture("perch-demo-tall.png", width: 390, height: 844)], date: now.addingTimeInterval(-25))
+        demoHover = tall.id
         clips = [
+            wide,
+            tall,
             Clip(kind: .text, text: "Pick up the swim bag before practice, and ask about the relay order.", date: now.addingTimeInterval(-40)),
             Clip(kind: .code, text: "func perch(on branch: Branch) -> Bird {\n    let bird = Bird(name: \"wren\")\n    return bird.land(branch) // steady\n}", date: now.addingTimeInterval(-300)),
             Clip(kind: .color, text: "#5EE6FF", date: now.addingTimeInterval(-900), pinned: true),
@@ -736,6 +744,25 @@ final class ClipboardService: ObservableObject {
             Clip(kind: .file, paths: ["/System/Applications/Notes.app"], date: now.addingTimeInterval(-90000)),
         ]
         folders = ["Robotics"]
+    }
+
+    /// Draws a plain picture into a temporary file for the demo's picture cards.
+    private static func demoPicture(_ name: String, width: Int, height: Int) -> String {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep)
+        else { return url.path }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        NSGradient(colors: [NSColor(srgbRed: 0.16, green: 0.2, blue: 0.3, alpha: 1), NSColor(srgbRed: 0.36, green: 0.62, blue: 0.86, alpha: 1)])?
+            .draw(in: NSRect(x: 0, y: 0, width: width, height: height), angle: 90)
+        NSColor.white.withAlphaComponent(0.85).setFill()
+        for row in 0..<6 {
+            NSRect(x: width / 10, y: height * (row + 2) / 10, width: width * (row % 2 == 0 ? 6 : 4) / 10, height: max(4, height / 40)).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        return url.path
     }
 }
 
@@ -896,8 +923,13 @@ private struct ClipCard: View {
     let clip: Clip
     @ObservedObject private var service = ClipboardService.shared
     @Environment(\.tile) private var t
-    @State private var hovering = false
+    @State private var hovering: Bool
     @State private var copied = false
+
+    init(clip: Clip) {
+        self.clip = clip
+        _hovering = State(initialValue: ClipboardService.shared.demoHover == clip.id)
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -965,7 +997,7 @@ private struct ClipCard: View {
         case .link:
             ZStack(alignment: .topLeading) {
                 if let image = service.picture(clip.preview) {
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 164).clipped()
+                    FillPicture(image: image)
                     LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.1)], startPoint: .top, endPoint: .bottom)
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -988,7 +1020,7 @@ private struct ClipCard: View {
             .padding(9)
         case .image:
             if let image = service.picture(clip.image) {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 164).clipped()
+                FillPicture(image: image)
             }
         case .screenshot:
             ClipThumbnail(path: clip.paths?.first ?? "")
@@ -1070,6 +1102,20 @@ private struct ClipCard: View {
     }
 }
 
+/// A picture that fills the size its card gives it and is cut to that size. Its own size never
+/// counts, so a tall or wide picture cannot make the card taller than the row.
+private struct FillPicture: View {
+    let image: NSImage
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).allowsHitTesting(false)
+            }
+            .clipped()
+    }
+}
+
 /// A small picture of a file on disk, read in the background.
 private struct ClipThumbnail: View {
     let path: String
@@ -1078,7 +1124,7 @@ private struct ClipThumbnail: View {
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 164).clipped()
+                FillPicture(image: image)
             } else {
                 Image(systemName: "camera.viewfinder").font(.system(size: 22)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

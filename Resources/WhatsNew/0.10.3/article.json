@@ -1,0 +1,26 @@
+{
+  "version": "0.10.3",
+  "date": "2026-12-07",
+  "title": "Picture clips fit their cards",
+  "dek": "In the notch's Clipboard tab, a screenshot or picture no longer pushes its card past the row, so its buttons show when you point at it.",
+  "hero": "hero.png",
+  "heroAlt": "The Clipboard tab of the notch panel. The pointer is on a tall screenshot, and its Star, Copy Text, Preview, Copy and Delete buttons show along the top of its card.",
+  "blocks": [
+    {
+      "heading": "Buttons you can reach"
+    },
+    {
+      "text": "A picture took its own height instead of the row's. A phone screenshot made its card several times taller than the row, and the card sat centered, so its top and bottom were cut off: the buttons and the time went with them."
+    },
+    {
+      "text": "Each picture now fills its card and is cropped to it. Point at a card and the buttons show along its top."
+    },
+    {
+      "list": [
+        "**Star** keeps the clip when you clear the history.",
+        "**Copy Text** copies the words in the picture.",
+        "**Preview**, **Copy** and **Delete** work as before."
+      ]
+    }
+  ]
+}
