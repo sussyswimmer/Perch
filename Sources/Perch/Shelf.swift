@@ -62,17 +62,17 @@ struct ShelfList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Shelf").font(.headline)
+                Text("Shelf").font(Film.heading(15))
                 Spacer()
                 if !shelf.paths.isEmpty {
                     Button("Clear") { shelf.clear() }
-                        .controlSize(.small)
+                        .buttonStyle(FilmButtonStyle(kind: .quiet, height: 22))
                 }
             }
             if shelf.paths.isEmpty {
                 Text("Drop files here")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollView {
@@ -85,6 +85,9 @@ struct ShelfList: View {
         }
         .padding(12)
         .frame(width: 300)
+        .foregroundStyle(Film.ink)
+        .background(Film.ground)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -107,7 +110,7 @@ struct ShelfRow: View {
                     .truncationMode(.middle)
                 Text(url.deletingLastPathComponent().lastPathComponent)
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -126,7 +129,7 @@ struct ShelfRow: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hover ? 0.08 : 0)))
+        .background(hover ? Film.hover : Color.clear)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }

@@ -50,7 +50,7 @@ struct DotClockTile: View {
                 DotDisplay(
                     text: wide ? p.hour + ":" + p.minute + ":" + p.second : p.hour + ":" + p.minute,
                     // Quieter than the apps and what is playing: a clock should not be the loudest tile.
-                    lit: (t.look.mono ? t.accent : t.fg).opacity(0.72),
+                    lit: t.fg.opacity(0.72),
                     unlit: t.fg.opacity(0.05)
                 )
                 .padding(3 * t.u)
@@ -133,7 +133,7 @@ struct AnalogClockTile: View {
                     hand(hours / 12, radius * 0.52, 2.6 * t.u, t.fg)
                     hand(minutes / 60, radius * 0.8, 1.8 * t.u, t.fg)
                     if prefs.analogSeconds {
-                        hand(seconds / 60, radius * 0.86, 1 * t.u, t.look.mono ? t.accent : Color(hex: "#FF5A4F"))
+                        hand(seconds / 60, radius * 0.86, 1 * t.u, t.dim)
                     }
                     let hub: CGFloat = 3.4 * t.u
                     canvas.fill(Path(ellipseIn: CGRect(x: center.x - hub / 2, y: center.y - hub / 2, width: hub, height: hub)), with: .color(t.fg))
@@ -205,9 +205,9 @@ private func hourly() -> PeriodicTimelineSchedule {
     .periodic(from: Calendar.current.startOfDay(for: Date()), by: 3600)
 }
 
-/// The color of a weekday name: the accent in single-colored palettes, calendar red otherwise.
+/// The color of a weekday name and of today: the ink at full strength, never calendar red.
 private func dayColor(_ t: TileStyle) -> Color {
-    t.look.mono ? t.accent : Color(hex: t.isLight ? "#D4281C" : "#FF5A4F")
+    t.fg
 }
 
 struct DateTile: View {
@@ -299,7 +299,7 @@ struct MonthGridTile: View {
                                 width: side, height: side
                             )
                             let color = number == day ? dayColor(t) : number < day ? t.fg.opacity(0.5) : t.faint
-                            canvas.fill(Path(roundedRect: rect, cornerRadius: side * 0.28), with: .color(color))
+                            canvas.fill(Path(rect), with: .color(color))
                         }
                     }
                     .padding(.vertical, compact ? 0 : 7 * t.u)
@@ -564,9 +564,10 @@ struct EventsTile: View {
                 VStack(alignment: .leading, spacing: 3 * t.u) {
                     ForEach(service.items) { item in
                         HStack(spacing: 5 * t.u) {
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(item.color)
-                                .frame(width: 2.5 * t.u, height: 11 * t.u)
+                            // Events in the ink, not in their calendar's color.
+                            Rectangle()
+                                .fill(t.dim)
+                                .frame(width: 2 * t.u, height: 11 * t.u)
                             Text(item.title).font(t.text(10, .semibold)).lineLimit(1)
                             Spacer(minLength: 2)
                             Text(when(item))

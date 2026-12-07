@@ -1,7 +1,8 @@
 import SwiftUI
 
 // The dot-matrix renderer. One component draws every LED-style thing in the dock: the clock,
-// the day grids and the dot glyphs.
+// the day grids and the dot glyphs. Dots are drawn in the ink only (white, black or a grey), and
+// never glow.
 
 enum DotFont {
     /// 5-by-7 glyphs, one string per row. Narrow glyphs use fewer columns.
@@ -80,11 +81,15 @@ struct DotDisplay: View {
     let text: String
     var lit: Color
     var unlit: Color
-    var glow = true
+    /// Kept for callers. The film draws no glow, so it does nothing.
+    var glow = false
     /// False draws only the lit dots, for small labels on a plain background.
     var field = true
+    @Environment(\.tile) private var t
 
     var body: some View {
+        let lit = self.lit.unhued(t.fg)
+        let unlit = self.unlit.unhued(t.fg)
         Canvas { context, size in
             let cells = DotFont.cells(text)
             let columns = cells.first?.count ?? 0
@@ -117,11 +122,6 @@ struct DotDisplay: View {
                 }
             }
             context.fill(off, with: .color(unlit))
-            if glow {
-                var halo = context
-                halo.addFilter(.blur(radius: pitch * 0.55))
-                halo.fill(on, with: .color(lit.opacity(0.55)))
-            }
             context.fill(on, with: .color(lit))
         }
         .accessibilityLabel(text)
@@ -143,8 +143,12 @@ struct DotField: View {
     var mark: Color = .white
     /// True fills column by column, for a year laid out in weeks.
     var byColumn = false
+    @Environment(\.tile) private var t
 
     var body: some View {
+        let lit = self.lit.unhued(t.fg)
+        let unlit = self.unlit.unhued(t.fg)
+        let mark = self.mark.unhued(t.fg)
         Canvas { context, size in
             guard columns > 0, rows > 0 else { return }
             let pitch = min(size.width / CGFloat(columns), size.height / CGFloat(rows))
@@ -181,8 +185,10 @@ struct DotField: View {
 struct DotGlyph: View {
     let rows: [String]
     var color: Color
+    @Environment(\.tile) private var t
 
     var body: some View {
+        let color = self.color.unhued(t.fg)
         Canvas { context, size in
             let columns = rows.map(\.count).max() ?? 0
             guard columns > 0, !rows.isEmpty else { return }

@@ -57,7 +57,8 @@ private struct AppLine: View {
             }
             Text(AppNames.name(id))
             Spacer(minLength: 8)
-            Button(action: remove) { Image(systemName: "minus") }
+            Button(action: remove) { Image(systemName: "minus").font(.system(size: 12, weight: .medium)) }
+                .buttonStyle(PaneIconStyle(side: 24))
                 .accessibilityLabel("Remove " + AppNames.name(id))
         }
     }
@@ -269,7 +270,8 @@ struct InputTweakSettings: View {
                         Button {
                             combos.removeAll { $0 == combo }
                             KeyExtras.soundCombos = combos
-                        } label: { Image(systemName: "minus") }
+                        } label: { Image(systemName: "minus").font(.system(size: 12, weight: .medium)) }
+                        .buttonStyle(PaneIconStyle(side: 24))
                         .accessibilityLabel("Remove " + combo.display)
                     }
                 }
@@ -377,7 +379,7 @@ struct FileTweakSettings: View {
             if prefs.airdropTarget {
                 SettingsRow("Device name") {
                     TextField("", text: $prefs.airdropDevice)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(PaneFieldStyle())
                         .frame(width: 180)
                         .onSubmit { Tools.applyAll() }
                         .accessibilityLabel("AirDrop device name")
@@ -441,7 +443,8 @@ struct AppsSystemPane: View {
                                 Text(String(Int(rule.minutes)) + " min").monospacedDigit()
                             }
                             .fixedSize()
-                            Button { rules.removeAll { $0.id == rule.id } } label: { Image(systemName: "minus") }
+                            Button { rules.removeAll { $0.id == rule.id } } label: { Image(systemName: "minus").font(.system(size: 12, weight: .medium)) }
+                                .buttonStyle(PaneIconStyle(side: 24))
                                 .accessibilityLabel("Remove " + rule.name)
                         }
                     }

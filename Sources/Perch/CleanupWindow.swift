@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// The Clean Up window. Dark glass like Settings, one list of what can go grouped by kind, and a
+// The Clean Up window. Solid black like Settings, one list of what can go grouped by kind, and a
 // bar at the bottom with what is ticked and the button that shows every path before anything
 // moves. Space Lens and the app tools join the sidebar as they are built; until there is more
 // than one section the window shows the cleanup alone, without a sidebar.
@@ -81,8 +81,8 @@ final class CleanupWindow {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.isOpaque = true
+        window.backgroundColor = Film.groundNS
         let toolbar = NSToolbar(identifier: "PerchCleanUp")
         toolbar.showsBaselineSeparator = false
         window.toolbar = toolbar
@@ -97,7 +97,7 @@ final class CleanupWindow {
 }
 
 struct CleanupWindowView: View {
-    /// For pictures: a flat backdrop, as the window server is not there to draw the glass.
+    /// For pictures. The backdrop is solid black either way now; kept so callers need not change.
     var plain = false
     @ObservedObject private var router = CleanupRouter.shared
 
@@ -114,6 +114,7 @@ struct CleanupWindowView: View {
         .background(shortcuts)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
+        .tint(Film.ink)
         .sheet(item: $router.review) { review in
             CleanupReviewSheet(rows: review.rows, context: review.context) {
                 router.review = nil
@@ -124,15 +125,9 @@ struct CleanupWindowView: View {
         }
     }
 
-    @ViewBuilder private var backdrop: some View {
-        if plain {
-            Color(white: 0.11)
-        } else {
-            ZStack {
-                VisualEffect(material: .hudWindow)
-                Color.black.opacity(0.2)
-            }
-        }
+    /// Solid black, never glass.
+    private var backdrop: some View {
+        Film.ground
     }
 
     private var sidebar: some View {
@@ -155,7 +150,7 @@ struct CleanupWindowView: View {
         .padding(.top, SettingsMetrics.titleBar)
         .frame(width: 210)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.black.opacity(0.16))
+        .background(Film.ground)
     }
 
     /// Perch has no menu bar of its own, so the window's key commands live here, as in Settings.
@@ -204,15 +199,30 @@ struct CleanupPane: View {
         }
     }
 
+    /// The film's lines in a band across the top, light following the pointer; the title row sits
+    /// under them in clear black.
+    private var band: some View {
+        LineField(shape: .rise, size: 0.5, x: 0.72, y: 0.5, lines: 5, light: .pointer)
+            .frame(maxWidth: .infinity)
+            .frame(height: SettingsMetrics.titleBar + 22)
+            .overlay(alignment: .bottom) { FilmRule() }
+    }
+
     private var header: some View {
+        VStack(spacing: 0) {
+            band
+            titleRow
+        }
+    }
+
+    private var titleRow: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "trash")
                 .font(.system(size: 22, weight: .regular))
                 .frame(width: 30, height: 30)
                 .accessibilityHidden(true)
             Text("Cleanup")
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.4)
+                .filmHeading(26)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 12)
             status
@@ -222,9 +232,9 @@ struct CleanupPane: View {
             .buttonStyle(CleanupButtonStyle())
             .disabled(cleaner.moving)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Film.ink)
         .padding(.horizontal, 24)
-        .padding(.top, SettingsMetrics.titleBar - 6)
+        .padding(.top, 14)
         .padding(.bottom, 14)
     }
 
@@ -329,7 +339,7 @@ private struct CleanupGroupHeader: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text(category.title).font(.system(size: 13, weight: .semibold))
+                    FilmLabel(category.title)
                     Text(String(rows.count)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.tertiary)
                     Spacer(minLength: 8)
                     let total = rows.reduce(Int64(0)) { $0 + $1.bytes }
@@ -454,7 +464,7 @@ struct CleanupReviewSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(CleanupConfirm.title(rows)).font(.system(size: 15, weight: .semibold))
+            Text(CleanupConfirm.title(rows)).filmHeading(15)
             Text(CleanupConfirm.total(rows)).font(.system(size: 12)).foregroundStyle(.secondary)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -489,26 +499,17 @@ struct CleanupReviewSheet: View {
         }
         .padding(20)
         .frame(width: 580)
+        .background(Film.ground)
         .environment(\.colorScheme, .dark)
     }
 }
 
-/// The window's buttons: white on the one that acts, a faint fill on the rest. Corners stay small.
+/// The window's buttons, as the film's: a white block with black words on the one that acts, a
+/// hairline box on the rest. Square corners.
 struct CleanupButtonStyle: ButtonStyle {
     var prominent = false
-    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(prominent ? Color.black : Color.white)
-            .padding(.horizontal, 12)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(prominent ? Color.white.opacity(configuration.isPressed ? 0.75 : 0.92) : Color.white.opacity(configuration.isPressed ? 0.16 : 0.09))
-            )
-            .opacity(enabled ? 1 : 0.4)
-            .contentShape(Rectangle())
+        FilmButtonStyle(kind: prominent ? .primary : .secondary, height: 26).makeBody(configuration: configuration)
     }
 }

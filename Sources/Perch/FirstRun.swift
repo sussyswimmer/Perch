@@ -33,8 +33,7 @@ final class FirstRun: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.setContentSize(FirstRunView.size)
@@ -44,7 +43,7 @@ final class FirstRun: NSObject, NSWindowDelegate {
 }
 
 struct FirstRunView: View {
-    static let size = CGSize(width: 620, height: 470)
+    static let size = CGSize(width: 620, height: 540)
     let finish: () -> Void
 
     @ObservedObject private var prefs = Prefs.shared
@@ -74,39 +73,44 @@ struct FirstRunView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Step " + String(step + 1) + " of 3")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 6)
-            Group {
-                switch step {
-                case 0: startStep
-                case 1: hideStep
-                default: doneStep
+            hero
+            VStack(alignment: .leading, spacing: 0) {
+                FilmLabel("Step " + String(step + 1) + " of 3")
+                    .padding(.bottom, 10)
+                Group {
+                    switch step {
+                    case 0: startStep
+                    case 1: hideStep
+                    default: doneStep
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                buttons
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            buttons
+            .padding(.horizontal, 32)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .padding(.horizontal, 32)
-        .padding(.top, 44)
-        .padding(.bottom, 24)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background {
-            ZStack {
-                VisualEffect(material: .hudWindow)
-                Color.black.opacity(0.2)
-            }
-            .ignoresSafeArea()
-        }
-        .animation(.easeOut(duration: 0.15), value: step)
+        .background(Film.ground)
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
+        .animation(Film.ease, value: step)
+    }
+
+    /// The film's lines across the top, seen from a different place at each step. The words sit
+    /// below them in clear black.
+    private var hero: some View {
+        LineField(shape: .rise, size: 0.5, x: [0.64, 0.42, 0.74][min(step, 2)], y: 0.6, light: .drift, mirror: step == 1)
+            .frame(width: Self.size.width, height: 112)
+            .overlay(alignment: .bottom) { FilmRule() }
     }
 
     // MARK: Steps
 
     private var startStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Choose a starting point").font(.system(size: 22, weight: .bold))
+            Text("Choose a starting point").filmHeading(22).foregroundStyle(Film.ink)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
                 ForEach(starts, id: \.id) { start in
                     StartCard(name: start.name, tiles: start.tiles, look: start.look, selected: choice == start.id) {
@@ -119,53 +123,36 @@ struct FirstRunView: View {
 
     private var hideStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Should the dock hide?").font(.system(size: 22, weight: .bold))
+            Text("Should the dock hide?").filmHeading(22).foregroundStyle(Film.ink)
             VStack(spacing: 0) {
-                option("Always show the dock", selected: !prefs.autohide) { prefs.autohide = false }
-                Rectangle().fill(SettingsTheme.rule).frame(height: 1).padding(.horizontal, 14)
-                option("Hide it until the pointer reaches the bottom edge", selected: prefs.autohide) { prefs.autohide = true }
+                FirstRunOption(title: "Always show the dock", selected: !prefs.autohide) { prefs.autohide = false }
+                FilmRule()
+                FirstRunOption(title: "Hide it until the pointer reaches the bottom edge", selected: prefs.autohide) { prefs.autohide = true }
             }
-            .background(RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous).fill(SettingsTheme.card))
+            .filmPane()
         }
     }
 
     private var doneStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Perch is ready").font(.system(size: 22, weight: .bold))
+            Text("Perch is ready").filmHeading(22).foregroundStyle(Film.ink)
             VStack(spacing: 0) {
                 fact("dock.rectangle", "The dock", "At the bottom of the screen")
-                Rectangle().fill(SettingsTheme.rule).frame(height: 1).padding(.horizontal, 14)
+                FilmRule()
                 fact("rectangle.topthird.inset.filled", "The notch panel", NotchKey.shared.combo.map { "Point at the top of the screen, or press " + $0.display } ?? "Point at the top of the screen")
-                Rectangle().fill(SettingsTheme.rule).frame(height: 1).padding(.horizontal, 14)
+                FilmRule()
                 fact("gearshape", "Settings", "In the menu bar icon")
             }
-            .background(RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous).fill(SettingsTheme.card))
+            .filmPane()
         }
-    }
-
-    private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 15))
-                    .foregroundStyle(selected ? Color(nsColor: .controlAccentColor) : Color.secondary)
-                Text(title).font(.system(size: 13.5))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 46)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func fact(_ symbol: String, _ title: String, _ detail: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(.secondary).frame(width: 22)
-            Text(title).font(.system(size: 13.5, weight: .medium))
+            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(Film.secondary).frame(width: 22)
+            Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Film.ink)
             Spacer(minLength: 12)
-            Text(detail).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            Text(detail).font(.system(size: 13)).foregroundStyle(Film.secondary).lineLimit(1)
         }
         .padding(.horizontal, 14)
         .frame(height: 46)
@@ -177,7 +164,7 @@ struct FirstRunView: View {
         HStack(spacing: 10) {
             if step > 0 {
                 Button("Back") { step -= 1 }
-                    .controlSize(.large)
+                    .buttonStyle(FilmButtonStyle(kind: .secondary, height: 32))
             }
             Spacer()
             if step == 2 {
@@ -185,11 +172,10 @@ struct FirstRunView: View {
                     finish()
                     AppDelegate.shared?.showSettings()
                 }
-                .controlSize(.large)
+                .buttonStyle(FilmButtonStyle(kind: .secondary, height: 32))
             }
             Button(step == 2 ? "Done" : "Continue", action: next)
-                .controlSize(.large)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(FilmButtonStyle(kind: .primary, height: 32))
                 .keyboardShortcut(.defaultAction)
         }
     }
@@ -207,6 +193,40 @@ struct FirstRunView: View {
     }
 }
 
+/// One answer of a step: a square mark, filled when chosen, and the row lit under the pointer.
+private struct FirstRunOption: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Rectangle().strokeBorder(selected ? Film.ink : Film.strong, lineWidth: 1)
+                    if selected { Rectangle().fill(Film.ink).padding(3) }
+                }
+                .frame(width: 12, height: 12)
+                .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(selected ? Film.ink : Film.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .background(selected ? Film.selected : hovering ? Film.hover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Film.ease, value: hovering)
+        .animation(Film.ease, value: selected)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 /// A starting point: its bar on the wallpaper, and its name.
 private struct StartCard: View {
     let name: String
@@ -216,7 +236,6 @@ private struct StartCard: View {
     let action: () -> Void
 
     var body: some View {
-        let frame = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 7) {
                 GeometryReader { proxy in
@@ -227,11 +246,11 @@ private struct StartCard: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
                 .frame(height: 96)
-                .clipShape(frame)
-                .overlay { if selected { frame.strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 2) } }
+                .clipShape(Rectangle())
+                .overlay { Rectangle().strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: selected ? 2 : 1) }
                 Text(name)
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .foregroundStyle(selected ? Film.ink : Film.secondary)
             }
             .contentShape(Rectangle())
         }

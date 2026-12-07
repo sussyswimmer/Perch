@@ -32,7 +32,14 @@ final class SongTheme {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
-    /// Takes the bar, tile and accent colors from the artwork, or gives the Space its own back.
+    /// A colour of the artwork as a grey just as light, so the film keeps its black and white.
+    private static func grey(_ hex: String) -> String {
+        Color(white: min(max(Color(hex: hex).luminance, 0), 1)).hexString
+    }
+
+    /// Takes the bar and tile colors from the artwork, or gives the Space its own back. In the
+    /// film's look the song gives only lightness: the bar and the tiles become greys as light as
+    /// its colours, and the accent is fed white.
     func update() {
         let store = LayoutStore.shared
         var next: Look?
@@ -40,8 +47,11 @@ final class SongTheme {
             look.radius = store.space.look.radius
             look.border = store.space.look.border
             look.barImage = store.space.look.barImage
+            look.barHex = Self.grey(look.barHex)
+            look.tileHex = Self.grey(look.tileHex)
+            look.mono = true
             // The accent is lifted toward white until it reads on the tile at 4.5 to 1 or better.
-            var accent = Color(hex: look.accentHex)
+            var accent = Color.white
             var steps = 0
             while Self.contrast(accent, Color(hex: look.tileHex)) < 4.5, steps < 12 {
                 accent = accent.blended(with: .white, by: 0.15)
@@ -51,7 +61,7 @@ final class SongTheme {
             next = look
         }
         guard next != store.songLook else { return }
-        withAnimation(.easeInOut(duration: 0.6)) {
+        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.6)) {
             store.songLook = next
             Prefs.shared.objectWillChange.send()
         }
@@ -353,13 +363,13 @@ struct QueueList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Up next").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            if queue.tracks.isEmpty { Text("Nothing queued").font(.system(size: 12)).foregroundStyle(.secondary) }
+            FilmLabel("Up next")
+            if queue.tracks.isEmpty { Text("Nothing queued").font(.system(size: 12)).foregroundStyle(Film.secondary) }
             ForEach(queue.tracks) { track in
                 Button { queue.play(track) } label: {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(track.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                        Text(track.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(track.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Film.ink).lineLimit(1)
+                        Text(track.artist).font(.system(size: 11)).foregroundStyle(Film.secondary).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -530,12 +540,8 @@ struct PlayerSidePanel: View {
                 } else {
                     let week = log.week(back: last ? 1 : 0)
                     VStack(alignment: .leading, spacing: 6) {
-                        Picker("Week", selection: $last) {
-                            Text("This week").tag(false)
-                            Text("Last week").tag(true)
-                        }
-                        .pickerStyle(.segmented).labelsHidden()
-                        Text(ScreenTime.span(week.total) + " listened").font(.system(size: 22, weight: .bold))
+                        FilmSegments("Week", selection: $last, options: [false, true]) { $0 ? "Last week" : "This week" }
+                        Text(ScreenTime.span(week.total) + " listened").filmHeading(22).monospacedDigit()
                         list("Top artists", week.artists)
                         list("Top tracks", week.tracks)
                     }
@@ -543,9 +549,9 @@ struct PlayerSidePanel: View {
             }
             .padding(18)
             .frame(width: 320, alignment: .leading)
-            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
-            .foregroundStyle(.white)
+            .filmPane()
+            .foregroundStyle(Film.ink)
+            .environment(\.colorScheme, .dark)
             .padding(.trailing, 40)
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
@@ -553,13 +559,13 @@ struct PlayerSidePanel: View {
 
     private func list(_ title: String, _ rows: [(name: String, seconds: Double)]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6)).padding(.top, 4)
-            if rows.isEmpty { Text("Nothing yet").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)) }
+            FilmLabel(title).padding(.top, 4)
+            if rows.isEmpty { Text("Nothing yet").font(.system(size: 12)).foregroundStyle(Film.secondary) }
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 HStack {
                     Text(String(index + 1) + "  " + row.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                     Spacer(minLength: 6)
-                    Text(ScreenTime.span(row.seconds)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+                    Text(ScreenTime.span(row.seconds)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Film.secondary)
                 }
             }
         }

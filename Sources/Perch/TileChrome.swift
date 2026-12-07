@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 
-// What every tile shares: its colors and metrics, its rounded shell, the small gauges, and the
-// edit mode (wiggle, remove button, drag to reorder).
+// What every tile shares: its colors and metrics, its square shell, the small gauges, and the
+// edit mode (outline, remove button, drag to reorder). Tiles wear the film's look: square panes
+// with a hairline edge, and every gauge in the one ink, white on black or black on light.
 
-/// A measurement with its own color in the palettes that are not single-colored.
+/// A measurement. The film draws them all in the ink; only the second line of a two-line graph
+/// is dimmer.
 enum Signal {
     case cpu, gpu, ram, temp, down, up, battery, disk
 }
@@ -19,6 +21,16 @@ struct TileStyle {
     /// True in the notch panel: one plain face for numbers and names, as on the system's widgets.
     var refined = false
 
+    init(h: CGFloat = 56, look: Look = Palette.all[0].look, preview: Bool = false, refined: Bool = false) {
+        self.h = h
+        // Every gauge in one ink, whatever an older layout saved.
+        var single = look
+        single.mono = true
+        self.look = single
+        self.preview = preview
+        self.refined = refined
+    }
+
     /// Scale of everything inside a tile. Tiles are designed at a height of 56 points.
     var u: CGFloat { h / 56 }
 
@@ -30,26 +42,20 @@ struct TileStyle {
         Color(hex: look.tileHex).luminance * look.tileOpacity + barLuminance * (1 - look.tileOpacity) > 0.55
     }
 
-    var fill: Color { Color(hex: look.tileHex).opacity(look.tileOpacity) }
-    var fg: Color { isLight ? Color(hex: "#14161A") : Color(hex: "#F2F5F7") }
+    /// The pane of a tile: the ink at a low opacity over the bar, never a hue.
+    var fill: Color { Color(hex: look.tileHex).greyed.opacity(look.tileOpacity) }
+    /// The ink: white on the dark bar, black on the light one.
+    var fg: Color { isLight ? Color.black : Color.white }
     var dim: Color { fg.opacity(0.64) }
     var faint: Color { fg.opacity(0.13) }
-    var accent: Color { Color(hex: look.accentHex) }
-    var radius: CGFloat { max(6, min(h * 0.3, CGFloat(look.radius) - 7)) }
+    /// The 1 px edge of a tile.
+    var edge: Color { fg.opacity(min(max(look.border, 0), 0.4)) }
+    var accent: Color { Color(hex: look.accentHex).unhued(fg) }
+    /// Square: the film has no rounded panes.
+    var radius: CGFloat { 0 }
 
     func signal(_ signal: Signal) -> Color {
-        if look.mono { return accent }
-        let dark = isLight
-        switch signal {
-        case .cpu: return Color(hex: dark ? "#0A7DB8" : "#5EE6FF")
-        case .gpu: return Color(hex: dark ? "#BC1A76" : "#FF6BB5")
-        case .ram: return Color(hex: dark ? "#B26100" : "#FFB13B")
-        case .temp: return Color(hex: dark ? "#1B7F43" : "#7CF29A")
-        case .down: return Color(hex: dark ? "#2456D6" : "#6FA8FF")
-        case .up: return Color(hex: dark ? "#7A35C9" : "#C58CFF")
-        case .battery: return Color(hex: dark ? "#1B7F43" : "#7CF29A")
-        case .disk: return Color(hex: dark ? "#8F6A00" : "#FFD75E")
-        }
+        signal == .up ? fg.opacity(0.5) : fg
     }
 
     /// The data face: the system face with digits of one width, so readings do not jiggle.
@@ -82,8 +88,26 @@ extension TileSpec {
     }
 }
 
-/// The rounded box of a tile. No outline: tiles stand apart by their fill and the space between
-/// them, and only the bar itself has an edge.
+extension Color {
+    /// The same lightness without a hue: a grey stays as it is, a color becomes the grey of its
+    /// brightness, at its own opacity.
+    var greyed: Color {
+        guard let c = NSColor(self).usingColorSpace(.sRGB) else { return self }
+        let spread = max(c.redComponent, c.greenComponent, c.blueComponent) - min(c.redComponent, c.greenComponent, c.blueComponent)
+        guard spread >= 0.04 else { return self }
+        let level = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+        return Color(white: Double(level)).opacity(Double(c.alphaComponent))
+    }
+
+    /// This color when it is black, white or a grey; otherwise the ink given, at this color's opacity.
+    func unhued(_ ink: Color) -> Color {
+        guard let c = NSColor(self).usingColorSpace(.sRGB) else { return ink }
+        let spread = max(c.redComponent, c.greenComponent, c.blueComponent) - min(c.redComponent, c.greenComponent, c.blueComponent)
+        return spread < 0.04 ? self : ink.opacity(Double(c.alphaComponent))
+    }
+}
+
+/// The square pane of a tile: its fill and a 1 px hairline edge.
 struct TileShell<Content: View>: View {
     let size: TileSize
     /// True for content with a clear background of its own, such as a sticker: no box behind it.
@@ -98,13 +122,15 @@ struct TileShell<Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
         content
             .foregroundStyle(t.fg)
             .frame(width: (t.h * size.units).rounded(), height: t.h)
             .background(bare ? Color.clear : t.fill)
-            .clipShape(shape)
-            .contentShape(shape)
+            .overlay {
+                if !bare { Rectangle().strokeBorder(t.edge, lineWidth: 1).allowsHitTesting(false) }
+            }
+            .clipShape(Rectangle())
+            .contentShape(Rectangle())
     }
 }
 
@@ -139,7 +165,7 @@ struct RingGauge: View {
             Circle().stroke(t.faint, lineWidth: width)
             Circle()
                 .trim(from: 0, to: min(1, max(0.004, value)))
-                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .stroke(color.unhued(t.fg), style: StrokeStyle(lineWidth: width, lineCap: .butt))
                 .rotationEffect(.degrees(-90))
         }
         .padding(width / 2)
@@ -160,8 +186,8 @@ struct Sparkline: View {
     var body: some View {
         Canvas { context, size in
             let top = max(ceiling ?? max(values.max() ?? 0, second.max() ?? 0), 0.0001)
-            draw(second, top: top, color: secondColor, filled: false, in: &context, size: size)
-            draw(values, top: top, color: color, filled: true, in: &context, size: size)
+            draw(second, top: top, color: secondColor.unhued(t.fg), filled: false, in: &context, size: size)
+            draw(values, top: top, color: color.unhued(t.fg), filled: true, in: &context, size: size)
         }
     }
 
@@ -182,13 +208,13 @@ struct Sparkline: View {
             area.addLine(to: CGPoint(x: size.width, y: size.height))
             area.addLine(to: CGPoint(x: start, y: size.height))
             area.closeSubpath()
-            context.fill(area, with: .color(color.opacity(0.16)))
+            context.fill(area, with: .color(color.opacity(0.1)))
         }
         context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
     }
 }
 
-/// A level shown as lit segments, like the meter of a tape deck.
+/// A level shown as lit square segments, like the meter of a tape deck.
 struct SegMeter: View {
     let value: Double
     var color: Color
@@ -208,10 +234,7 @@ struct SegMeter: View {
                 let rect = vertical
                     ? CGRect(x: 0, y: size.height - offset - length, width: size.width, height: length)
                     : CGRect(x: offset, y: 0, width: length, height: size.height)
-                context.fill(
-                    Path(roundedRect: rect, cornerRadius: min(length, 2) / 2),
-                    with: .color(index < lit ? color : t.faint)
-                )
+                context.fill(Path(rect), with: .color(index < lit ? color.unhued(t.fg) : t.faint))
             }
         }
     }
@@ -316,7 +339,7 @@ struct TileMenu: View {
     }
 }
 
-/// Edit-mode behavior of one tile: it gets an outline and a remove button and can be dragged to
+/// Edit-mode behavior of one tile: it gets a square outline and a remove button and can be dragged to
 /// a new place. It does not wiggle: that is the phone's gesture, and the Mac's widgets stay still. Outside edit mode only apps and gaps move: like the icons of a dock they can be
 /// dragged at any time, and dragged up and off the bar to remove them.
 struct TileEditing: ViewModifier {
@@ -327,6 +350,7 @@ struct TileEditing: ViewModifier {
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var model = DockModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tile) private var t
     @State private var pointer: CGFloat = 0
     @State private var consumed: CGFloat = 0
     @State private var removing = false
@@ -342,8 +366,8 @@ struct TileEditing: ViewModifier {
             .allowsHitTesting(!ui.editing)
             .overlay {
                 if ui.editing {
-                    RoundedRectangle(cornerRadius: LayoutStore.shared.look.radius > 0 ? max(6, min(h * 0.3, CGFloat(LayoutStore.shared.look.radius) - 7)) : 6, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.45), lineWidth: 1)
+                    Rectangle()
+                        .strokeBorder(t.fg.opacity(0.45), lineWidth: 1)
                         .contentShape(Rectangle())
                 }
             }
@@ -354,21 +378,20 @@ struct TileEditing: ViewModifier {
                             .font(.system(size: 9, weight: .heavy))
                             .foregroundStyle(.black)
                             .frame(width: 17, height: 17)
-                            .background(Color.white, in: Circle())
-                            .overlay(Circle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5))
-                            .contentShape(Circle().inset(by: -4))
+                            .background(Color.white)
+                            .overlay(Rectangle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5))
+                            .contentShape(Rectangle().inset(by: -4))
                     }
                     .buttonStyle(.plain)
                     .offset(x: -5, y: -5)
                     .accessibilityLabel("Remove " + spec.kind.title)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.opacity)
                 }
             }
             .opacity(removing ? 0.4 : 1)
             .overlay(alignment: .top) {
                 if removing { NameBubble(text: "Remove").offset(y: -30) }
             }
-            .scaleEffect(dragging ? 1.05 : 1)
             .offset(x: pointer - consumed, y: dragging ? -5 : 0)
             .zIndex(dragging ? 3 : 0)
             .animation(.easeOut(duration: 0.14), value: dragging)

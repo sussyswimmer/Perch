@@ -53,7 +53,8 @@ class MotionView: NSView {
 
 // MARK: Bars
 
-/// Bars that move while music plays. A stand-in for the sound: Perch does not listen to it.
+/// Square bars that move slowly while music plays. A stand-in for the sound: Perch does not
+/// listen to it.
 struct WaveBars: NSViewRepresentable {
     let playing: Bool
     var color: Color = .white
@@ -96,7 +97,7 @@ final class WaveBarsView: MotionView {
         for (index, bar) in bars.enumerated() {
             bar.bounds = CGRect(x: 0, y: 0, width: width, height: bounds.height)
             bar.position = CGPoint(x: CGFloat(index) * (width + gap) + width / 2, y: bounds.midY)
-            bar.cornerRadius = width / 2
+            bar.cornerRadius = 0
         }
     }
 
@@ -112,10 +113,11 @@ final class WaveBarsView: MotionView {
             // Each bar has its own pattern and pace, so together they never look like a loop.
             let patterns: [[Double]] = [[0.3, 1, 0.5, 0.8, 0.3], [0.7, 0.35, 1, 0.45, 0.7], [0.45, 0.9, 0.3, 1, 0.45]]
             wave.values = patterns[index % patterns.count]
-            wave.duration = 0.82 + 0.19 * Double(index % 4)
+            // Calm: about two seconds a pass, so the bars breathe instead of flicker.
+            wave.duration = 1.9 + 0.35 * Double(index % 4)
             wave.repeatCount = .infinity
             wave.calculationMode = .cubic
-            wave.timeOffset = Double(index) * 0.23
+            wave.timeOffset = Double(index) * 0.5
             bar.add(wave, forKey: "wave")
         }
     }
@@ -174,7 +176,8 @@ final class SpinningDiscView: MotionView {
         let turn = CABasicAnimation(keyPath: "transform.rotation.z")
         turn.fromValue = 0
         turn.toValue = -2 * Double.pi
-        turn.duration = 1.8
+        // A slow turn, not a fast loop.
+        turn.duration = 6
         turn.repeatCount = .infinity
         disc.add(turn, forKey: "turn")
         Self.setRunning(turning, disc)
@@ -244,7 +247,8 @@ final class DriftingPictureView: MotionView {
     }
 }
 
-/// A soft light that swells on a steady beat while music plays. The picture fades out to its edge.
+/// The light behind the artwork. The film does not pulse, so it holds still; the picture fades
+/// out to its edge.
 struct PulsingGlow: NSViewRepresentable {
     let image: NSImage
     let playing: Bool
@@ -280,7 +284,7 @@ final class PulsingGlowView: MotionView {
         CATransaction.setDisableActions(true)
         glow.contents = image
         CATransaction.commit()
-        if beating != self.beating || beating && glow.animation(forKey: "beat") == nil {
+        if beating != self.beating {
             self.beating = beating
             restart()
         }
@@ -292,15 +296,7 @@ final class PulsingGlowView: MotionView {
     }
 
     override func restart() {
+        // No beat: nothing in the film pulses.
         glow.removeAnimation(forKey: "beat")
-        guard beating else { return }
-        let beat = CABasicAnimation(keyPath: "transform.scale")
-        beat.fromValue = 1
-        beat.toValue = 1.08
-        beat.duration = 0.5
-        beat.autoreverses = true
-        beat.repeatCount = .infinity
-        beat.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        glow.add(beat, forKey: "beat")
     }
 }

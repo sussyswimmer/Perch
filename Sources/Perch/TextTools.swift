@@ -188,7 +188,7 @@ private struct GrabView: View {
                     .frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY)
             } else {
                 Text(TextGrab.shared.hint).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.7), in: Capsule())
+                    .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.85)).overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -377,7 +377,7 @@ struct AnswerRow: View {
         // Asked again here, so an answer that waited for the rates appears when they arrive.
         let shown = Calculator.answer(for: search.query) ?? answer
         HStack(spacing: 10) {
-            Image(systemName: "equal.circle.fill").font(.system(size: 20)).foregroundStyle(t.accent)
+            Image(systemName: "equal").font(.system(size: 16, weight: .semibold)).foregroundStyle(t.fg)
             Text(shown.text).font(.system(size: 20, weight: .bold)).monospacedDigit()
             Text(shown.detail).font(.system(size: 11)).foregroundStyle(t.dim).lineLimit(1)
             Spacer(minLength: 4)
@@ -385,6 +385,7 @@ struct AnswerRow: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
-        .background(t.fg.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(t.fg.opacity(0.06))
+        .overlay(Rectangle().strokeBorder(t.fg.opacity(0.14), lineWidth: 1))
     }
 }

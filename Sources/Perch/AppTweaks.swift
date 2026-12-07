@@ -455,6 +455,8 @@ final class ShortcutInspector: ObservableObject {
             let made = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 300), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             made.title = "Shortcut Inspector"
             made.titlebarAppearsTransparent = true
+            made.appearance = NSAppearance(named: .darkAqua)
+            made.backgroundColor = Film.groundNS
             made.isReleasedWhenClosed = false
             made.contentView = NSHostingView(rootView: ShortcutInspectorView())
             made.center()
@@ -509,13 +511,13 @@ struct ShortcutInspectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(inspector.combo?.display ?? "Press a key combination")
-                .font(.system(size: 26, weight: .semibold, design: .rounded))
+                .filmHeading(26)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 18)
-            Divider()
+            FilmRule()
             if inspector.combo != nil {
                 if inspector.users.isEmpty && !inspector.searching {
-                    Text("Nothing open uses it").foregroundStyle(.secondary)
+                    Text("Nothing open uses it").foregroundStyle(Film.secondary)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
@@ -525,7 +527,7 @@ struct ShortcutInspectorView: View {
                         if inspector.searching {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
-                                Text("Reading the menus of open apps").foregroundStyle(.secondary)
+                                Text("Reading the menus of open apps").foregroundStyle(Film.secondary)
                             }
                         }
                     }
@@ -537,5 +539,7 @@ struct ShortcutInspectorView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 16)
         .frame(width: 420, height: 300)
+        .background(Film.ground)
+        .environment(\.colorScheme, .dark)
     }
 }

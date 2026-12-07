@@ -564,7 +564,7 @@ private final class SelectionView: NSView {
         if mode == .window {
             if let hovered {
                 let cocoa = AXWindow.flip(hovered.frame).offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
-                let path = NSBezierPath(roundedRect: cocoa.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
+                let path = NSBezierPath(rect: cocoa.insetBy(dx: 1, dy: 1))
                 NSColor.clear.setFill()
                 cocoa.fill(using: .copy)
                 NSColor.white.withAlphaComponent(0.1).setFill()
@@ -590,7 +590,7 @@ private final class SelectionView: NSView {
         label(String(Int(rect.width)) + " × " + String(Int(rect.height)), at: CGPoint(x: rect.maxX, y: below ? rect.minY - 8 : rect.minY + 30), centered: false)
     }
 
-    /// A small black plate with white words. With centered false its right edge is at the point.
+    /// A small square black plate with white words. With centered false its right edge is at the point.
     private func label(_ text: String, at point: CGPoint, centered: Bool) {
         let words = NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
@@ -602,8 +602,12 @@ private final class SelectionView: NSView {
             x: (centered ? point.x - size.width / 2 : point.x - size.width) - 10, y: point.y - size.height - 8,
             width: size.width + 20, height: size.height + 8
         )
-        NSColor.black.withAlphaComponent(0.82).setFill()
-        NSBezierPath(roundedRect: plate, xRadius: plate.height / 2, yRadius: plate.height / 2).fill()
+        NSColor.black.withAlphaComponent(0.88).setFill()
+        NSBezierPath(rect: plate).fill()
+        Film.hairlineNS.setStroke()
+        let edge = NSBezierPath(rect: plate.insetBy(dx: 0.5, dy: 0.5))
+        edge.lineWidth = 1
+        edge.stroke()
         words.draw(at: CGPoint(x: plate.minX + 10, y: plate.minY + 4))
     }
 }
@@ -810,7 +814,7 @@ final class ScrollCapture: ObservableObject {
         outline.hasShadow = false
         outline.ignoresMouseEvents = true
         outline.hidesOnDeactivate = false
-        let outlineHost = NSHostingView(rootView: RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.95), lineWidth: 2).padding(1))
+        let outlineHost = NSHostingView(rootView: Rectangle().strokeBorder(Color.white.opacity(0.95), lineWidth: 2).padding(1))
         outlineHost.sizingOptions = []
         outline.contentView = outlineHost
         outline.orderFrontRegardless()
@@ -822,7 +826,7 @@ final class ScrollCapture: ObservableObject {
         controls.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         controls.backgroundColor = .clear
         controls.isOpaque = false
-        controls.hasShadow = true
+        controls.hasShadow = false
         controls.hidesOnDeactivate = false
         let host = NSHostingView(rootView: ScrollBarView(capture: self).frame(width: size.width, height: size.height))
         host.sizingOptions = []
@@ -898,21 +902,20 @@ private struct ScrollBarView: View {
     @ObservedObject var capture: ScrollCapture
 
     var body: some View {
-        let shape = Capsule()
         HStack(spacing: 10) {
             Image(systemName: capture.warning ? "exclamationmark.triangle.fill" : "scroll")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(capture.warning ? Color(hex: "#FFB13B") : Color.white.opacity(0.85))
+                .foregroundStyle(capture.warning ? Film.ink : Film.secondary)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(capture.status)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.95))
+                    .foregroundStyle(Film.ink)
                     .lineLimit(1)
                 Text(String(capture.pixels) + " PX TALL")
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
                     .tracking(1)
-                    .foregroundStyle(Color.white.opacity(0.55))
+                    .foregroundStyle(Film.label)
             }
             Spacer(minLength: 6)
             Button("Cancel") { capture.cancel() }
@@ -923,35 +926,43 @@ private struct ScrollBarView: View {
         .padding(.leading, 16)
         .padding(.trailing, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            shape.fill(Color.black.opacity(Glass.usable ? 0.6 : 0.78))
-                .background {
-                    if Glass.usable { Glass(radius: 26) } else { VisualEffect(material: .hudWindow).clipShape(shape) }
-                }
-        }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        // Square black chrome with a hairline edge: no glass.
+        .filmPane(Film.ground)
         .padding(4)
         .environment(\.colorScheme, .dark)
     }
 }
 
+/// The buttons of the capture bars, as the film's square buttons: filled is a white block with
+/// black words, the rest are hairline boxes.
 struct ShotPillStyle: ButtonStyle {
     let filled: Bool
 
     func makeBody(configuration: Configuration) -> some View {
+        ShotButtonFace(configuration: configuration, filled: filled)
+    }
+}
+
+private struct ShotButtonFace: View {
+    let configuration: ButtonStyleConfiguration
+    let filled: Bool
+    @State private var hover = false
+
+    var body: some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
-            // The words never give way: squeezed, a pill used to shrink to an empty circle.
+            // The words never give way when the bar is squeezed.
             .lineLimit(1)
             .fixedSize()
-            .foregroundStyle(filled ? Color.black : Color.white.opacity(0.92))
+            .foregroundStyle(filled ? Color.black : Film.ink)
             .padding(.horizontal, 13)
             .frame(height: 28)
-            .background(filled ? Color.white : Color.white.opacity(0.14), in: Capsule())
+            .background(Rectangle().fill(filled ? Color.white.opacity(hover ? 0.92 : 1) : (hover ? Film.hover : Color.clear)))
+            .overlay { if !filled { Rectangle().strokeBorder(hover ? Film.strong : Film.hairline, lineWidth: 1) } }
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .animation(Film.ease, value: hover)
     }
 }
 
@@ -963,7 +974,6 @@ struct ShotPickerView: View {
     @State private var appeared = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         HStack(spacing: 8) {
             ForEach(Array(ShotMode.allCases.enumerated()), id: \.element.id) { index, mode in
                 Button { Screenshotter.shared.start(mode) } label: {
@@ -974,11 +984,12 @@ struct ShotPickerView: View {
                         Text(mode.title).font(.system(size: 12, weight: .semibold))
                         Text(String(index + 1))
                             .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.5))
+                            .foregroundStyle(Film.label)
                     }
-                    .foregroundStyle(Color.white.opacity(0.94))
+                    .foregroundStyle(Film.ink)
                     .frame(width: 106, height: 92)
-                    .background(Color.white.opacity(hovered == mode ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(hovered == mode ? Film.hover : Color.clear)
+                    .overlay(Rectangle().strokeBorder(hovered == mode ? Film.strong : Color.clear, lineWidth: 1))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
@@ -987,18 +998,10 @@ struct ShotPickerView: View {
             }
         }
         .padding(10)
-        .background {
-            shape.fill(Color.black.opacity(Glass.usable ? 0.56 : 0.5))
-                .background {
-                    if Glass.usable { Glass(radius: 26) } else { VisualEffect(material: .hudWindow).clipShape(shape) }
-                }
-        }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
-        .scaleEffect(appeared || reduceMotion ? 1 : 0.94)
+        // Square black chrome with a hairline edge: no glass, no shadow.
+        .filmPane(Film.ground)
         .opacity(appeared ? 1 : 0)
-        .animation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.26, dampingFraction: 0.8), value: appeared)
+        .animation(reduceMotion ? .easeOut(duration: 0.1) : Film.ease, value: appeared)
         .onAppear { appeared = true }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
@@ -1113,15 +1116,13 @@ struct ShotHUDView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // The top corners are small, so the card reads as a part of the notch above it.
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 26, bottomTrailingRadius: 26, topTrailingRadius: 10, style: .continuous)
+        // A square black card with a hairline edge under the notch.
         VStack(spacing: 12) {
             if let shot = hud.shot {
                 Image(decorative: shot.image, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                    .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
                     .frame(maxWidth: 284, maxHeight: 150)
                     .frame(height: 150)
                     .accessibilityLabel("Screenshot")
@@ -1129,7 +1130,7 @@ struct ShotHUDView: View {
                     Text(note.uppercased())
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .tracking(1.2)
-                        .foregroundStyle(Color.white.opacity(0.9))
+                        .foregroundStyle(Film.ink)
                         .frame(height: 52)
                 } else {
                     HStack(spacing: 4) {
@@ -1161,13 +1162,11 @@ struct ShotHUDView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .frame(width: 316)
-        .background(Color.black, in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.4), radius: 14, y: 8)
+        .filmPane(Film.ground)
         .onHover { hud.hover($0) }
-        .offset(y: hud.shown ? 0 : -ShotHUD.size.height)
+        .offset(y: hud.shown || reduceMotion ? 0 : -ShotHUD.size.height)
         .opacity(hud.shown ? 1 : 0)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.76), value: hud.shown)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.smooth, value: hud.shown)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
     }
@@ -1182,10 +1181,10 @@ struct ShotHUDView: View {
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
                     .tracking(0.8)
             }
-            .foregroundStyle(Color.white.opacity(0.92))
+            .foregroundStyle(Film.ink)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .filmPane(Film.raised)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -1268,11 +1267,10 @@ final class PinBoard: NSObject, NSWindowDelegate {
         view.wantsLayer = true
         view.layer?.contents = shot.image
         view.layer?.contentsGravity = .resizeAspect
-        view.layer?.cornerRadius = 8
-        view.layer?.cornerCurve = .continuous
+        view.layer?.cornerRadius = 0
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 1
-        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        view.layer?.borderColor = Film.strongNS.cgColor
         view.toolTip = "Esc or a double click closes the pin. Drag an edge to resize."
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.image)

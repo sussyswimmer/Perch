@@ -516,8 +516,8 @@ struct AIChatView: View {
     var body: some View {
         if chat.turns.isEmpty {
             Text("Ask Anything")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(Color.white.opacity(0.92))
+                .filmHeading(26)
+                .foregroundStyle(Film.ink)
                 .padding(.bottom, bottomRoom)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -528,7 +528,7 @@ struct AIChatView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(turn.question)
                                     .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(Color.white.opacity(0.55))
+                                    .foregroundStyle(Film.label)
                                     .lineLimit(2)
                                 answer(turn)
                             }
@@ -552,19 +552,24 @@ struct AIChatView: View {
         if !turn.steps.isEmpty { steps(turn.steps) }
         switch turn.state {
         case .waiting:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(turn.steps.isEmpty ? "Asking " + turn.provider.title + "…" : "Finishing…").font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.6))
+            // The film's lines with light drifting along them while the answer is on its way; the
+            // status sits below them in clear black.
+            VStack(alignment: .leading, spacing: 8) {
+                LineField(shape: .rise, size: 0.55, x: 0.3, y: 0.6, lines: 4, gap: 14, light: .drift)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .padding(.horizontal, -20)
+                Text(turn.steps.isEmpty ? "Asking " + turn.provider.title + "…" : "Finishing…").font(.system(size: 13)).foregroundStyle(Film.secondary)
             }
         case .failed(let why):
             VStack(alignment: .leading, spacing: 8) {
                 if !turn.answer.isEmpty { text(turn.answer) }
                 Label(why, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12.5))
-                    .foregroundStyle(Color(hex: "#FFB13B"))
+                    .foregroundStyle(Film.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if why.contains("Settings") {
-                    Button("Open Launcher Settings", action: openSettings).controlSize(.small)
+                    Button("Open Launcher Settings", action: openSettings).buttonStyle(FilmButtonStyle(kind: .secondary))
                 }
             }
         case .streaming, .done:
@@ -577,8 +582,8 @@ struct AIChatView: View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                 HStack(spacing: 7) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Color(hex: "#7CF29A"))
-                    Text(step).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Color.white.opacity(0.84)).lineLimit(1)
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Film.ink)
+                    Text(step).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Film.ink.opacity(0.84)).lineLimit(1)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Done: " + step)
@@ -586,7 +591,7 @@ struct AIChatView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .filmPane(Film.raised)
     }
 
     private func text(_ raw: String) -> some View {
@@ -600,7 +605,8 @@ struct AIChatView: View {
         return Text(styled)
             .font(.system(size: 14))
             .lineSpacing(3)
-            .foregroundStyle(Color.white.opacity(0.94))
+            .foregroundStyle(Film.ink.opacity(0.94))
+            .tint(Film.ink)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }

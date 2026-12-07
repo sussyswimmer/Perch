@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // A clock face of four large numerals that run off the edges, with broad hands over them and the
-// date in a small tag under the hub. Round or rounded square.
+// date in a small tag under the hub. Round or square. Black and white only.
 
 struct NumeralClockTile: View {
     let spec: TileSpec
@@ -14,7 +14,7 @@ struct NumeralClockTile: View {
 
     var body: some View {
         let side = t.h
-        let shape = round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: t.radius, style: .continuous))
+        let shape = round ? AnyShape(Circle()) : AnyShape(Rectangle())
         TimelineView(ClockText.schedule(seconds: prefs.analogSeconds)) { context in
             NumeralFace(date: context.date, seconds: prefs.analogSeconds, light: t.isLight, round: round, hand: handColor)
         }
@@ -44,15 +44,14 @@ struct NumeralClockTile: View {
 
     @ViewBuilder private var rim: some View {
         if round {
-            Circle().strokeBorder(t.fg.opacity(0.1), lineWidth: 1)
+            Circle().strokeBorder(t.edge, lineWidth: 1)
         } else {
-            // A square tile needs no edge: tiles stand apart by their fill.
-            Color.clear
+            Rectangle().strokeBorder(t.edge, lineWidth: 1)
         }
     }
 
-    /// Red, as on a watch, unless the palette draws everything in its accent.
-    private var handColor: Color { t.look.mono && t.accent.luminance < 0.9 ? t.accent : Color(hex: "#FF453A") }
+    /// A grey between the face and the ink, in place of a watch's red.
+    private var handColor: Color { t.isLight ? Color(white: 0.45) : Color(white: 0.6) }
 }
 
 /// The face itself, drawn for any square size.
@@ -62,17 +61,18 @@ struct NumeralFace: View {
     var light = false
     /// A round face loses its corners, so the numerals sit a little further in.
     var round = false
-    var hand = Color(hex: "#FF453A")
+    /// The second hand and the slot of the hour hand: a grey, never a hue.
+    var hand = Color(white: 0.55)
 
     var body: some View {
         Canvas { canvas, size in
             let s = min(size.width, size.height)
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let ink = light ? Color(hex: "#111214") : Color.white
+            let ink = light ? Color.black : Color.white
             let face = light ? Color.white : Color.black
 
             // The numerals, large enough that each one is cut by the edge it stands at.
-            let font = Font.system(size: s * (round ? 0.36 : 0.41), weight: .bold, design: .rounded)
+            let font = Font.system(size: s * (round ? 0.36 : 0.41), weight: .bold)
             let reach = s * (round ? 0.33 : 0.37)
             let numerals: [(String, CGPoint)] = [
                 ("12", CGPoint(x: center.x, y: center.y - reach)),
@@ -105,8 +105,8 @@ struct NumeralFace: View {
                 let label = canvas.resolve(Text(Self.day.string(from: date)).font(.system(size: max(8, s * 0.062), weight: .semibold)).foregroundColor(ink.opacity(0.85)))
                 let measured = label.measure(in: CGSize(width: s, height: s))
                 let tag = CGRect(x: center.x - measured.width / 2 - s * 0.03, y: center.y + s * 0.1, width: measured.width + s * 0.06, height: measured.height + s * 0.022)
-                canvas.fill(Path(roundedRect: tag, cornerRadius: tag.height / 2), with: .color(face.opacity(0.72)))
-                canvas.fill(Path(roundedRect: tag, cornerRadius: tag.height / 2), with: .color(ink.opacity(0.12)))
+                canvas.fill(Path(tag), with: .color(face.opacity(0.72)))
+                canvas.fill(Path(tag), with: .color(ink.opacity(0.12)))
                 canvas.draw(label, at: CGPoint(x: tag.midX, y: tag.midY), anchor: .center)
             }
 

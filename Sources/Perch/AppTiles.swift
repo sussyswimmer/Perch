@@ -281,20 +281,21 @@ struct SoloAppTile: View {
         let running = model.isRunning(item)
         let launching = model.launching.contains(path)
         let inDock = t.h < 100 && !t.preview
-        let scale = hovering && !reduceMotion ? (inDock && prefs.magnify ? prefs.magnifyScale : 1.06) : 1
+        // Only the dock's own magnification, where it is turned on. Nothing else grows.
+        let scale = hovering && !reduceMotion && inDock && prefs.magnify ? prefs.magnifyScale : 1
         return Image(nsImage: model.icon(for: path))
             .resizable()
             .interpolation(.high)
             .modifier(IconTint())
             .frame(width: t.h, height: t.h)
             .scaleEffect(scale, anchor: .bottom)
-            // With Reduce Motion on, a launching app fades in and out instead of bouncing.
-            .offset(y: bounce && !reduceMotion ? -t.h * 0.28 : 0)
-            .opacity(bounce && reduceMotion ? 0.45 : 1)
-            .phaseAnimator([false, true], trigger: hops) { icon, up in
-                icon.offset(y: up && !reduceMotion ? -t.h * 0.22 : 0)
-            } animation: { up in
-                up ? Motion.press : Motion.release
+            // A launching app rests dimmed until it is up: no bounce, no loop.
+            .opacity(bounce ? 0.45 : 1)
+            // A click answers with a short dim, in and out, with nothing moving.
+            .phaseAnimator([false, true], trigger: hops) { icon, down in
+                icon.opacity(down ? 0.6 : 1)
+            } animation: { down in
+                down ? Motion.press : Motion.release
             }
             .animation(reduceMotion ? nil : Motion.release, value: hovering)
             .background(GeometryReader { g in
@@ -309,7 +310,7 @@ struct SoloAppTile: View {
             }
             .overlay(alignment: .bottom) {
                 if prefs.indicators && running {
-                    Circle().fill(Color.white.opacity(model.isFrontmost(item) ? 0.95 : 0.55)).frame(width: 4, height: 4).offset(y: 7)
+                    Circle().fill(t.fg.opacity(model.isFrontmost(item) ? 0.95 : 0.55)).frame(width: 4, height: 4).offset(y: 7)
                 }
             }
             .contentShape(Rectangle())
@@ -334,11 +335,8 @@ struct SoloAppTile: View {
     }
 
     private func setBounce(_ on: Bool) {
-        if on {
-            withAnimation(.easeInOut(duration: reduceMotion ? 0.6 : 0.34).repeatForever(autoreverses: true)) { bounce = true }
-        } else if bounce {
-            withAnimation(.easeOut(duration: 0.2)) { bounce = false }
-        }
+        guard on != bounce else { return }
+        withAnimation(reduceMotion ? nil : Film.ease) { bounce = on }
     }
 
     @ViewBuilder
@@ -400,17 +398,18 @@ struct SoloAppTile: View {
     }
 }
 
-/// The name that floats over an icon while the pointer is on it.
+/// The name that floats over an icon while the pointer is on it: white type in a square black
+/// pane with a hairline edge.
 struct NameBubble: View {
     let text: String
 
     var body: some View {
         Text(text)
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(Film.ink)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(Color.black.opacity(0.78), in: Capsule())
+            .filmPane()
             .fixedSize()
             .allowsHitTesting(false)
             .transition(.opacity)
@@ -430,12 +429,12 @@ struct SpacerBlock: View {
         ZStack {
             Color.clear
             if spec.label == "line" {
-                RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.28)).frame(width: 1.5, height: t.h * 0.72)
+                Rectangle().fill(t.fg.opacity(0.28)).frame(width: 1, height: t.h * 0.72)
             }
             if editing {
                 // A gap cannot be seen, so while the bar is being arranged it gets an outline.
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                Rectangle()
+                    .strokeBorder(t.fg.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
         }
         .frame(width: spec.width(t.h), height: t.h)
@@ -518,6 +517,7 @@ final class LinkIcons: ObservableObject {
 struct LinkTile: View {
     let spec: TileSpec
     @ObservedObject private var icons = LinkIcons.shared
+    @ObservedObject private var prefs = Prefs.shared
     @Environment(\.tile) private var t
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
@@ -531,7 +531,7 @@ struct LinkTile: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.h * 0.225, style: .continuous)
+        let shape = Rectangle()
         let picture = url.flatMap { icons.image(for: $0) }
         let inDock = t.h < 100 && !t.preview
         ZStack {
@@ -550,28 +550,30 @@ struct LinkTile: View {
                 } else {
                     Text(String(name.first { $0.isLetter || $0.isNumber } ?? "#").uppercased())
                         .font(.system(size: t.h * 0.44, weight: .bold))
-                        .foregroundStyle(t.accent)
+                        .foregroundStyle(t.fg)
                 }
             }
         }
         .frame(width: t.h * 0.84, height: t.h * 0.84)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .overlay(shape.strokeBorder(t.edge, lineWidth: 1))
         .overlay(alignment: .bottomTrailing) {
             // The mark of a link, so it is not taken for an app.
             Image(systemName: "arrow.up.right")
                 .font(.system(size: t.h * 0.13, weight: .heavy))
-                .foregroundStyle(.white)
+                .foregroundStyle(Film.ink)
                 .frame(width: t.h * 0.26, height: t.h * 0.26)
-                .background(Color.black.opacity(0.7), in: Circle())
+                .filmPane()
                 .offset(x: t.h * 0.05, y: t.h * 0.05)
         }
         .frame(width: t.h, height: t.h)
-        .scaleEffect(hovering && !reduceMotion ? 1.08 : 1, anchor: .bottom)
-        .phaseAnimator([false, true], trigger: hops) { icon, up in
-            icon.offset(y: up && !reduceMotion ? -t.h * 0.2 : 0)
-        } animation: { up in
-            up ? Motion.press : Motion.release
+        // Only the dock's own magnification, where it is turned on.
+        .scaleEffect(hovering && !reduceMotion && inDock && prefs.magnify ? prefs.magnifyScale : 1, anchor: .bottom)
+        // A click answers with a short dim, in and out, with nothing moving.
+        .phaseAnimator([false, true], trigger: hops) { icon, down in
+            icon.opacity(down ? 0.6 : 1)
+        } animation: { down in
+            down ? Motion.press : Motion.release
         }
         .animation(reduceMotion ? nil : Motion.release, value: hovering)
         .overlay(alignment: .top) {

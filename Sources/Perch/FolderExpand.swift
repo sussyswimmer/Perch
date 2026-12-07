@@ -3,9 +3,9 @@ import CoreImage
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Opening a folder: the tile grows into a large glass panel over the blurred, dimmed wallpaper,
-// and its small icons fly to their places in a grid. Closing plays the same in reverse. One
-// component for the dock and the notch panel: Active Apps, app groups and Finder folders.
+// Opening a folder: the tile grows into a large square pane over a black veil, and its small
+// icons move to their places in a grid. Closing plays the same in reverse. One component for the
+// dock and the notch panel: Active Apps, app groups and Finder folders.
 
 /// Tells where a view is on the screen, for the start of the animation.
 final class ScreenAnchor {
@@ -171,42 +171,13 @@ final class FolderOverlay: ObservableObject {
 
     // MARK: Backdrop
 
-    /// Blurs the desktop picture ahead of time, so opening a folder is instant.
-    func warm() {
-        if let screen = NSScreen.main { prepareBackdrop(for: screen) }
-    }
+    /// The film puts a black veil behind an open folder, not the blurred wallpaper, so there is
+    /// nothing to prepare. Kept for the callers that warm it up ahead of time.
+    func warm() {}
 
     private func prepareBackdrop(for screen: NSScreen) {
-        guard let url = NSWorkspace.shared.desktopImageURL(for: screen) else {
-            backdropURL = nil
-            backdrop = nil
-            return
-        }
-        guard url != backdropURL else { return }
-        backdropURL = url
+        backdropURL = nil
         backdrop = nil
-        Task.detached(priority: .userInitiated) {
-            let image = Self.blurred(url)
-            await MainActor.run {
-                if self.backdropURL == url { self.backdrop = image }
-            }
-        }
-    }
-
-    nonisolated private static func blurred(_ url: URL) -> NSImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1100,
-        ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        else { return nil }
-        let image = CIImage(cgImage: small)
-        // About 30 points on the display, at the size of this copy.
-        let soft = image.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 22]).cropped(to: image.extent)
-        guard let out = CIContext().createCGImage(soft, from: image.extent) else { return nil }
-        return NSImage(cgImage: out, size: .zero)
     }
 }
 
@@ -245,18 +216,9 @@ struct FolderOverlayView: View {
         )
     }
 
-    @ViewBuilder
+    /// A black veil over the desktop. No blur.
     private var backdrop: some View {
-        ZStack {
-            if let image = overlay.backdrop {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                // A wallpaper that cannot be read as a picture (a video one): blur what is behind instead.
-                VisualEffect(material: .fullScreenUI)
-            }
-            Color.black.opacity(0.25)
-        }
-        .clipped()
+        Film.ground.opacity(0.85)
     }
 }
 
@@ -322,21 +284,13 @@ private struct FolderSheet: View {
         let origin = overlay.local(request.origin)
         let target = targetRect(size, from: origin)
         let rect = open || reduceMotion ? target : origin
-        let shape = RoundedRectangle(cornerRadius: open || reduceMotion ? 30 : request.radius, style: .continuous)
+        let shape = Rectangle()
 
         ZStack(alignment: .topLeading) {
-            // The glass panel. The wallpaper behind it is already blurred, so a tint is enough.
+            // The pane: black, square, a hairline edge that brightens while apps are held over it.
             shape
-                .fill(Color.black.opacity(Glass.usable ? 0.2 : 0.34))
-                .background {
-                    if Glass.usable {
-                        Glass(radius: open || reduceMotion ? 30 : request.radius)
-                    } else {
-                        shape.fill(Color.white.opacity(0.1))
-                    }
-                }
-                .overlay(shape.strokeBorder(Color.white.opacity(targeted ? 0.6 : 0.2), lineWidth: targeted ? 2 : 1))
-                .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+                .fill(Film.ground)
+                .overlay(shape.strokeBorder(targeted ? Film.strong : Film.hairline, lineWidth: 1))
                 .frame(width: rect.width, height: rect.height)
                 .contentShape(shape)
                 .onTapGesture {}
@@ -354,11 +308,10 @@ private struct FolderSheet: View {
                     .frame(width: target.width - Self.inset * 2, height: CGFloat(rows) * Self.cell, alignment: .topLeading)
                     .position(x: target.midX, y: target.minY + Self.header + CGFloat(rows) * Self.cell / 2)
                     .opacity(open ? 1 : 0)
-                    .scaleEffect(open || reduceMotion ? 1 : 0.86)
             } else if apps.isEmpty {
                 Text(emptyText)
                     .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Film.secondary)
                     .multilineTextAlignment(.center)
                     .frame(width: target.width - Self.inset * 2, height: Self.cell)
                     .position(x: target.midX, y: target.minY + Self.header + Self.cell / 2)
@@ -458,21 +411,21 @@ private struct FolderSheet: View {
         if case .group = request.source {
             TextField("Group name", text: $name)
                 .textFieldStyle(.plain)
-                .font(.system(size: 20, weight: .bold))
+                .filmHeading(20)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white)
+                .foregroundStyle(Film.ink)
                 .onSubmit(commitName)
                 .help("Click to rename the group")
         } else {
             HStack {
-                Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Text(title).filmHeading(20).foregroundStyle(Film.ink).lineLimit(1)
                 if let folderURL {
                     Spacer(minLength: 8)
                     Button("Open in Finder") {
                         overlay.close()
                         NSWorkspace.shared.open(folderURL)
                     }
-                    .controlSize(.small)
+                    .buttonStyle(FilmButtonStyle(kind: .secondary))
                 }
             }
             .frame(maxWidth: .infinity, alignment: folderURL == nil ? .center : .leading)
@@ -507,11 +460,19 @@ private struct FolderSheet: View {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if unreadable {
             Text("No access to this folder")
-                .font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
+                .font(.system(size: 13)).foregroundStyle(Film.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if files.isEmpty {
-            Text("This folder is empty.").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The empty state: the film's rise line with light drifting along it, run out to both
+            // edges of the pane, and the one line of status below it in clear black.
+            VStack(spacing: 18) {
+                LineField(shape: .rise, size: 0.42, x: 0.56, y: 0.6, lines: 5, light: .drift)
+                    .padding(.horizontal, -Self.inset)
+                    .frame(maxHeight: .infinity)
+                Text("This folder is empty.").font(.system(size: 13)).foregroundStyle(Film.secondary)
+                    .padding(.bottom, 28)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.cell), spacing: 0), count: 6), spacing: 0) {
                 ForEach(files.dropFirst(page * Self.perPage).prefix(Self.perPage), id: \.self) { file in
@@ -573,15 +534,18 @@ private struct OverlayAppCell: View {
                 .interpolation(.high)
                 .modifier(IconTint())
                 .frame(width: side, height: side)
-                .scaleEffect(hovering && labeled ? 1.08 : 1)
-                .animation(Motion.release, value: hovering)
             Text(model.name(for: path))
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(hovering && labeled ? Film.ink : Film.secondary)
                 .lineLimit(1)
                 .frame(width: 96, height: 14)
                 .opacity(labeled ? 1 : 0)
         }
+        // Under the pointer: a square fill, nothing grows.
+        .background {
+            if labeled { Film.hover.opacity(hovering ? 1 : 0).padding(-6) }
+        }
+        .animation(Film.ease, value: hovering)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture {

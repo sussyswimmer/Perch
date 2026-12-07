@@ -257,28 +257,27 @@ enum SettingsMetrics {
     static let titleBar: CGFloat = 52
     /// Width of a pane between its margins.
     static let content: CGFloat = window.width - sidebar - 1 - margin * 2
-    /// Corner of a card of rows.
-    static let card: CGFloat = 16
+    /// Corner of a card of rows: none, as everywhere in the film style.
+    static let card: CGFloat = 0
     /// Space between the edge of a card and the text in it.
     static let inset: CGFloat = 16
     /// The least height of a row.
     static let row: CGFloat = 50
 }
 
-/// The fills of the settings window. White in steps of opacity over the dark glass, no hue.
+/// The fills of the settings window: the film's black ground, white in steps of opacity, no hue.
 enum SettingsTheme {
-    static let card = Color.white.opacity(0.055)
-    static let cardEdge = Color.white.opacity(0.085)
-    static let rule = Color.white.opacity(0.08)
-    static let selection = Color.white.opacity(0.11)
-    static let hover = Color.white.opacity(0.05)
-    static let tileTop = Color.white.opacity(0.11)
-    static let tileBottom = Color.white.opacity(0.04)
-    static let tileEdge = Color.white.opacity(0.15)
-    /// A switch that is on takes the system accent, so its state reads without looking at the knob.
-    static let switchOn = Color(nsColor: .controlAccentColor)
-    static let switchOff = Color.white.opacity(0.14)
-    static let field = Color.white.opacity(0.07)
+    static let card = Film.ground
+    static let cardEdge = Film.hairline
+    static let rule = Color.white.opacity(0.09)
+    static let selection = Film.selected
+    static let hover = Film.hover
+    static let tileTop = Color.clear
+    static let tileBottom = Color.clear
+    static let tileEdge = Film.hairline
+    static let switchOn = Color.white
+    static let switchOff = Film.strong
+    static let field = Color.clear
 }
 
 struct SettingsView: View {
@@ -291,7 +290,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             sidebar
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(Film.hairline)
                 .frame(width: 1)
             detail
         }
@@ -299,10 +298,11 @@ struct SettingsView: View {
             minWidth: SettingsMetrics.window.width, maxWidth: .infinity,
             minHeight: SettingsMetrics.minHeight, maxHeight: .infinity
         )
-        .background { SettingsBackdrop(picture: prefs.wallpaperBackdrop) }
+        .background { SettingsBackdrop() }
         .background(shortcuts)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
+        .tint(.white)
     }
 
     private var hits: [SettingsHit] { SettingsHit.all(for: router.query) }
@@ -322,7 +322,6 @@ struct SettingsView: View {
         }
         .frame(width: SettingsMetrics.sidebar)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.black.opacity(0.16))
     }
 
     private var paneList: some View {
@@ -331,12 +330,10 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(SettingsPane.sections, id: \.self) { section in
                         if let title = section.title {
-                            Text(title)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                            FilmLabel(title)
                                 .padding(.leading, 10)
-                                .padding(.top, 16)
-                                .padding(.bottom, 4)
+                                .padding(.top, 18)
+                                .padding(.bottom, 6)
                                 .accessibilityAddTraits(.isHeader)
                         }
                         ForEach(section.panes) { pane in
@@ -377,7 +374,7 @@ struct SettingsView: View {
                 if hits.isEmpty {
                     Text("No results")
                         .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Film.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8)
                         .padding(.top, 8)
@@ -395,12 +392,17 @@ struct SettingsView: View {
 
     // MARK: Pane
 
+    /// The pane's name under the film's lines: they come level from the left edge, over the
+    /// title, and fall away off the bottom at the right. The light follows the pointer.
     private var detail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PaneTitle(pane: router.pane)
-                .padding(.horizontal, SettingsMetrics.margin)
-                .padding(.top, SettingsMetrics.titleBar - 6)
-                .padding(.bottom, 18)
+            ZStack(alignment: .bottomLeading) {
+                LineField(shape: .rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .pointer, rest: 0.13, mirror: true)
+                PaneTitle(pane: router.pane)
+                    .padding(.horizontal, SettingsMetrics.margin)
+                    .padding(.bottom, 18)
+            }
+            .frame(height: SettingsMetrics.titleBar + 66)
             paneBody
                 .id(router.pane)
         }
@@ -473,13 +475,12 @@ struct PaneBadge: View {
     var size: CGFloat = 26
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-        shape
-            .fill(SettingsTheme.tileTop)
+        Rectangle()
+            .strokeBorder(SettingsTheme.tileEdge, lineWidth: 1)
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: pane.symbol)
-                    .font(.system(size: size * 0.46, weight: .medium))
+                    .font(.system(size: size * 0.46, weight: .regular))
                     .foregroundStyle(.white)
             }
             .accessibilityHidden(true)
@@ -499,16 +500,18 @@ private struct SidebarRow: View {
                 PaneBadge(pane: pane)
                 Text(pane.title)
                     .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(selected ? Film.ink : Film.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 7)
             .frame(height: 38)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
-            )
+            .background(selected ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
+            .overlay(alignment: .leading) {
+                if selected { Rectangle().fill(Color.white).frame(width: 2) }
+            }
             .contentShape(Rectangle())
+            .animation(Film.ease, value: hovering)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -530,17 +533,17 @@ private struct ResultRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(hit.title).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
                     if hit.title != hit.pane.title {
-                        Text(hit.pane.title).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text(hit.pane.title).font(.system(size: 11.5)).foregroundStyle(Film.secondary)
                     }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 7)
             .frame(minHeight: 40)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(current ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
-            )
+            .background(current ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
+            .overlay(alignment: .leading) {
+                if current { Rectangle().fill(Color.white).frame(width: 2) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -560,8 +563,7 @@ struct PaneTitle: View {
                 .font(.system(size: 22, weight: .regular))
                 .frame(width: 30, height: 30)
             Text(pane.title)
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.4)
+                .filmHeading(26, .semibold)
                 .lineLimit(1)
         }
         .foregroundStyle(.white)
@@ -570,23 +572,10 @@ struct PaneTitle: View {
     }
 }
 
-/// Behind the whole window: the desktop through dark glass. With "Wallpaper behind Settings" on,
-/// the desktop picture itself, blurred until no shape is left, so the color is there even when
-/// other windows are behind this one.
+/// Behind the whole window: the film's black ground. No glass and no desktop picture.
 private struct SettingsBackdrop: View {
-    let picture: Bool
-
     var body: some View {
-        ZStack {
-            VisualEffect(material: .hudWindow)
-            if picture {
-                WallpaperFill().blur(radius: 70).opacity(0.55).accessibilityHidden(true)
-                Color.black.opacity(0.5)
-            } else {
-                Color.black.opacity(0.2)
-            }
-        }
-        .clipped()
+        Film.ground
     }
 }
 
@@ -606,12 +595,11 @@ struct PerchIdentity: View {
                 .background { SettingsLanding.Reporter() }
                 .padding(.bottom, 4)
             Text("Perch")
-                .font(.system(size: 22, weight: .bold))
-                .tracking(-0.3)
+                .filmHeading(22, .semibold)
             Text(line)
                 .font(.system(size: 13, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Film.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 2)
@@ -675,12 +663,12 @@ private struct SearchField: View {
     @State private var editing = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         SearchBox(text: $text, editing: $editing, handle: handle, onSubmit: onSubmit)
             .padding(.horizontal, 6)
             .frame(height: 32)
-            .background(shape.fill(SettingsTheme.field))
-            .overlay { if editing { shape.strokeBorder(Color(nsColor: .controlAccentColor).opacity(0.7), lineWidth: 1.5) } }
+            .background(SettingsTheme.field)
+            .overlay { Rectangle().strokeBorder(editing ? Film.secondary : Film.hairline, lineWidth: 1) }
+            .animation(Film.ease, value: editing)
     }
 }
 
@@ -758,15 +746,12 @@ extension NSView {
     }
 }
 
-/// Press feedback for custom buttons: a slight squeeze, or only a dim with Reduce Motion on.
+/// Press feedback for custom buttons: a dim while held, with no squeeze.
 struct PressableStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(Film.ease, value: configuration.isPressed)
     }
 }
 
@@ -815,7 +800,8 @@ struct SettingsForm<Content: View>: View {
         }
         .toggleStyle(PerchSwitchStyle())
         .labeledContentStyle(PerchRowStyle())
-        .tint(Color(white: 0.8))
+        .buttonStyle(FilmButtonStyle())
+        .tint(.white)
     }
 }
 
@@ -832,9 +818,11 @@ private struct SettingsCard: View {
         VStack(alignment: .leading, spacing: 8) {
             if !header.isEmpty {
                 header
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, SettingsMetrics.inset)
+                    .font(Film.labelFont)
+                    .tracking(Film.labelTracking)
+                    .textCase(.uppercase)
+                    .foregroundStyle(Film.label)
+                    .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
             }
             if !rows.isEmpty {
@@ -853,7 +841,7 @@ private struct SettingsCard: View {
                     }
                 }
                 .font(.system(size: 13.5))
-                .background(RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous).fill(SettingsTheme.card))
+                .filmPane(SettingsTheme.card, edge: SettingsTheme.cardEdge)
             }
             if !footer.isEmpty {
                 footer.padding(.horizontal, SettingsMetrics.inset)
@@ -909,22 +897,7 @@ struct PerchSwitch: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button { isOn.toggle() } label: {
-            Capsule()
-                .fill(isOn ? SettingsTheme.switchOn : SettingsTheme.switchOff)
-                .frame(width: 46, height: 24)
-                .overlay(alignment: isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(Color.white)
-                        .frame(width: 28, height: 20)
-                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
-                        .padding(2)
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.4)
-        .animation(reduceMotion ? nil : Motion.snappy, value: isOn)
+        FilmSwitch(isOn: $isOn)
     }
 }
 
@@ -989,7 +962,7 @@ extension View {
     /// Small secondary text under a control or a group.
     func settingsCaption() -> some View {
         font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Film.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -1036,7 +1009,7 @@ struct SettingsStatus: View {
     var body: some View {
         Label(text, systemImage: symbol)
             .font(.system(size: 12.5))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Film.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -1066,7 +1039,7 @@ struct SliderRow: View {
                     .accessibilityValue(display(value))
                 Text(display(value))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Film.secondary)
                     .frame(width: 52, alignment: .trailing)
                     .accessibilityHidden(true)
             }
@@ -1092,7 +1065,7 @@ struct ChoiceRow<Value: Hashable>: View {
     }
 }
 
-/// A picker with its name on the left of the row and the menu, or the segments, on the right.
+/// A picker with its name on the left of the row and its menu on the right.
 struct PickerRow<Value: Hashable, Options: View>: View {
     let title: String
     @Binding var selection: Value
@@ -1108,6 +1081,30 @@ struct PickerRow<Value: Hashable, Options: View>: View {
         LabeledContent {
             Picker(title, selection: $selection) { options }
                 .labelsHidden()
+                .filmMenu()
+        } label: {
+            Text(title)
+        }
+    }
+}
+
+/// Two to four choices side by side, as square segments on the right of the row.
+struct SegmentRow<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [Value]
+    let label: (Value) -> String
+
+    init(_ title: String, selection: Binding<Value>, options: [Value], label: @escaping (Value) -> String) {
+        self.title = title
+        _selection = selection
+        self.options = options
+        self.label = label
+    }
+
+    var body: some View {
+        LabeledContent {
+            FilmSegments(title, selection: $selection, options: options, label: label)
                 .fixedSize()
         } label: {
             Text(title)
@@ -1179,7 +1176,6 @@ struct DockStage: View {
     @ObservedObject private var media = MediaController.shared
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: SettingsMetrics.card, style: .continuous)
         ZStack(alignment: .bottom) {
             WallpaperFill()
             BarPreview(
@@ -1189,7 +1185,8 @@ struct DockStage: View {
             .padding(.bottom, 14)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .clipShape(shape)
+        .clipped()
+        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
         .padding(.horizontal, SettingsMetrics.margin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview of the dock with the current settings")

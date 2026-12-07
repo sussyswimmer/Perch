@@ -17,10 +17,12 @@ import WebKit
 /// (Undertone/contract/contract.ts). Some fields are not read by the page any more; they stay so
 /// the page gets the whole set.
 struct LyricSettings: Codable, Equatable {
+    /// The film's whites as the standard: the sung words full white, the line a softer white,
+    /// the other lines grey. Colours a user picked are kept.
     struct Colors: Codable, Equatable {
-        var lyric = "#f1ece3"
-        var highlight = "#f2a65a"
-        var dim = "#8d93a0"
+        var lyric = "#dcdcdc"
+        var highlight = "#ffffff"
+        var dim = "#8c8c8c"
     }
 
     struct Face: Codable, Equatable {
@@ -47,13 +49,15 @@ struct LyricSettings: Codable, Equatable {
 
     var version = 1
     var mode = "arc"
-    var autoColor = true
+    /// Off as the standard: the words do not take the colours of the album art.
+    var autoColor = false
     var colors = Colors()
     var font = Face()
     var size = 58.0
     var curve = 38.0
     var yPos = 46.0
-    var glow = 40.0
+    /// No glow as the standard: the film has none.
+    var glow = 0.0
     var opacity = 100.0
     var showWhen = "playing"
     var displays = "primary"
@@ -1030,7 +1034,7 @@ enum LyricsCheck {
         ), let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
-        NSColor(srgbRed: 0.11, green: 0.13, blue: 0.16, alpha: 1).setFill()
+        NSColor.black.setFill()
         NSRect(x: 0, y: 0, width: width, height: height).fill()
         image.draw(in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .sourceOver, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()

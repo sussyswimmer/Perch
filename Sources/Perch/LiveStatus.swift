@@ -402,23 +402,18 @@ struct LiveChipsLeft: View {
     @ObservedObject private var claude = ClaudeSessions.shared
     @ObservedObject private var capture = CaptureWatch.shared
     @ObservedObject private var prefs = NotchPrefs.shared
-    @State private var pulse = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // White marks only: the glyph tells the state, and a finished session is the quieter white.
         if let state = claude.headline {
             Image(systemName: state == .done ? "checkmark.circle.fill" : state == .permission ? "exclamationmark.circle.fill" : "asterisk.circle.fill")
                 .font(.system(size: side * 0.78, weight: .semibold))
-                .foregroundStyle(state == .done ? Color(hex: "#34D15A") : state == .permission ? Color(hex: "#FF9F2E") : Color.white)
-                .opacity(state == .permission && pulse ? 0.35 : 1)
-                .onAppear {
-                    guard !reduceMotion else { return }
-                    withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { pulse = true }
-                }
+                .foregroundStyle(state == .done ? Film.secondary : Film.ink)
                 .accessibilityLabel("Claude Code: " + state.rawValue)
         }
-        if prefs.showCapture, capture.camera { Circle().fill(Color(hex: "#34D15A")).frame(width: 7, height: 7).accessibilityLabel("Camera in use") }
-        if prefs.showCapture, capture.mic { Circle().fill(Color(hex: "#FF9F2E")).frame(width: 7, height: 7).accessibilityLabel("Microphone in use") }
+        // The camera is a filled dot, the microphone a ring.
+        if prefs.showCapture, capture.camera { Circle().fill(Film.ink).frame(width: 7, height: 7).accessibilityLabel("Camera in use") }
+        if prefs.showCapture, capture.mic { Circle().strokeBorder(Film.ink, lineWidth: 1.5).frame(width: 7, height: 7).accessibilityLabel("Microphone in use") }
     }
 }
 
@@ -431,27 +426,27 @@ struct LiveChipsRight: View {
 
     var body: some View {
         if recorder.recording {
-            Circle().fill(Color(hex: "#FF453A")).frame(width: 8, height: 8)
+            Circle().fill(Film.ink).frame(width: 8, height: 8)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(Fmt.clock(context.date.timeIntervalSince(recorder.startedAt)))
-                    .font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(.white).fixedSize()
+                    .font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Film.ink).fixedSize()
             }
             Button { recorder.stop() } label: {
-                Image(systemName: "stop.fill").font(.system(size: 7, weight: .heavy)).foregroundStyle(.white)
-                    .frame(width: 16, height: 16).background(Color(hex: "#FF453A"), in: Circle())
+                Image(systemName: "stop.fill").font(.system(size: 7, weight: .heavy)).foregroundStyle(.black)
+                    .frame(width: 16, height: 16).background(Color.white, in: Rectangle())
             }
             .buttonStyle(.plain)
             .help("Stop the recording")
             .accessibilityLabel("Stop the recording")
         }
         if focus.active {
-            RingGauge(value: focus.progress, color: Color(hex: "#7CF29A"), width: 2.5, animated: false).frame(width: side, height: side)
-            Text(Fmt.clock(focus.remaining.rounded(.up))).font(.system(size: 11, weight: .bold)).monospacedDigit()
-                .foregroundStyle(Color(hex: "#7CF29A")).fixedSize()
+            RingGauge(value: focus.progress, color: Film.ink, width: 2.5, animated: false).frame(width: side, height: side)
+            Text(Fmt.clock(focus.remaining.rounded(.up))).font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(Film.ink).fixedSize()
         }
         if sleep.active {
-            Image(systemName: "moon.fill").font(.system(size: 9)).foregroundStyle(Color(hex: "#C58CFF"))
-            Text(sleep.label).font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(Color(hex: "#C58CFF")).fixedSize()
+            Image(systemName: "moon.fill").font(.system(size: 9)).foregroundStyle(Film.secondary)
+            Text(sleep.label).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Film.secondary).fixedSize()
         }
         DaylightChip(side: side)
     }
@@ -471,18 +466,18 @@ struct LiveTab: View {
             card { sessions }
             card { captureCard }.frame(width: 226)
         }
-        .foregroundStyle(t.fg)
+        .foregroundStyle(Film.ink)
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(t.fill, in: RoundedRectangle(cornerRadius: t.radius, style: .continuous))
+            .filmPane()
     }
 
     private func heading(_ text: String) -> some View {
-        Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
+        FilmLabel(text)
     }
 
     private var sessions: some View {
@@ -490,7 +485,7 @@ struct LiveTab: View {
             heading("Claude Code")
             if claude.shown.isEmpty {
                 Text(!NotchPrefs.shared.showClaude ? "Off" : claude.hooksInstalled ? "No sessions" : "Hooks not added")
-                    .font(.system(size: 11.5)).foregroundStyle(t.dim).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 11.5)).foregroundStyle(Film.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 3) {
@@ -504,7 +499,7 @@ struct LiveTab: View {
                                         .font(.system(size: 11, weight: .medium)).foregroundStyle(color(session.state))
                                 }
                                 .padding(.horizontal, 8).frame(height: 26)
-                                .background(t.faint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .filmPane(Film.raised)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -516,19 +511,20 @@ struct LiveTab: View {
         }
     }
 
+    /// A session that needs you is full white; a finished one is the quieter white.
     private func color(_ state: ClaudeSession.State) -> Color {
-        state == .done ? Color(hex: "#34D15A") : state == .permission ? Color(hex: "#FF9F2E") : t.fg
+        state == .done ? Film.secondary : Film.ink
     }
 
     private var captureCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             heading("Camera and microphone")
             HStack(spacing: 6) {
-                Circle().fill(capture.camera ? Color(hex: "#34D15A") : t.faint).frame(width: 8, height: 8)
+                Circle().fill(capture.camera ? Film.ink : Film.strong).frame(width: 8, height: 8)
                 Text(capture.camera ? "Camera in use" : "Camera off").font(.system(size: 12, weight: .medium))
             }
             HStack(spacing: 6) {
-                Circle().fill(capture.mic ? Color(hex: "#FF9F2E") : t.faint).frame(width: 8, height: 8)
+                Circle().fill(capture.mic ? Film.ink : Film.strong).frame(width: 8, height: 8)
                 Text(capture.mic ? (capture.micApps.isEmpty ? "Microphone in use" : "Mic: " + capture.micApps.joined(separator: ", ")) : "Microphone off")
                     .font(.system(size: 12, weight: .medium)).lineLimit(1)
             }
@@ -544,16 +540,18 @@ struct LiveTab: View {
                     }
                 }
             }
-            if let note = recorder.note { Text(note).font(.system(size: 10)).foregroundStyle(t.dim).lineLimit(2) }
+            if let note = recorder.note { Text(note).font(.system(size: 10)).foregroundStyle(Film.secondary).lineLimit(2) }
         }
     }
 
     private func pill(_ title: String, _ symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
+            // On is the film's white block; off is a hairline box.
             Label(title, systemImage: symbol).font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(on ? Color.black : t.fg)
+                .foregroundStyle(on ? Color.black : Film.ink)
                 .padding(.horizontal, 10).frame(height: 26)
-                .background(on ? Color.white : t.faint, in: Capsule())
+                .filmPane(on ? Color.white : Film.ground, edge: on ? Color.white : Film.hairline)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
     }

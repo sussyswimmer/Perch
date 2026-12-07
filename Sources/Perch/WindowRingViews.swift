@@ -4,13 +4,9 @@ import SwiftUI
 // What the window ring looks like: the ring at the pointer, the pane where the window will land,
 // the small picture of each action, and the button that records the keys of an action.
 
-/// The color that marks the chosen part: the accent, or white when the accent is too dark to
-/// read on the dark glass.
+/// The color that marks the chosen part: white, as everywhere in the film's look.
 @MainActor
-private var ringMark: Color {
-    let accent = Prefs.shared.accent
-    return accent.luminance < 0.3 ? .white : accent
-}
+private var ringMark: Color { Film.ink }
 
 /// One of the eight parts of the ring, as a line along the circle. Counted from the right
 /// against the clock, as the pointer's angle is.
@@ -44,15 +40,14 @@ struct RingView: View {
         let sector = ring.selection?.sector
         let middle = ring.selection != nil && sector == nil
         ZStack {
-            Circle()
-                .fill(Color.black.opacity(0.44))
-                .background(VisualEffect(material: .hudWindow).clipShape(Circle()))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.13), lineWidth: 1))
+            // A square black pane with a hairline edge; the ring of eight parts sits inside it.
+            Rectangle()
+                .fill(Film.ground)
+                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
                 .frame(width: 152, height: 152)
-                .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
             ForEach(0..<8, id: \.self) { index in
                 RingArc(sector: index)
-                    .stroke(index == sector ? mark : Color.white.opacity(0.15), style: StrokeStyle(lineWidth: index == sector ? 16 : 11, lineCap: .butt))
+                    .stroke(index == sector ? mark : Film.hairline, style: StrokeStyle(lineWidth: index == sector ? 16 : 11, lineCap: .butt))
                     .frame(width: 112, height: 112)
             }
             // Where the pointer is heading, a dot outside the ring.
@@ -62,28 +57,28 @@ struct RingView: View {
                     .frame(width: 5, height: 5)
                     .offset(x: CGFloat(cos(angle)) * 68, y: -CGFloat(sin(angle)) * 68)
             }
-            Circle()
-                .fill(middle ? mark : Color.white.opacity(0.07))
+            Rectangle()
+                .fill(middle ? mark : Film.raised)
+                .overlay(Rectangle().strokeBorder(middle ? mark : Film.hairline, lineWidth: 1))
                 .frame(width: 50, height: 50)
             ActionGlyph(action: ring.selection, color: middle ? .black : .white)
                 .frame(width: 26, height: 18)
             Text(ring.selection?.title.uppercased() ?? " ")
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                 .tracking(1.1)
-                .foregroundStyle(.white)
+                .foregroundStyle(Film.ink)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.black.opacity(0.62)))
+                .filmPane(Film.ground)
                 .offset(y: 98)
                 .opacity(ring.selection == nil ? 0 : 1)
         }
         .frame(width: WindowRing.side, height: WindowRing.side)
-        .scaleEffect(ring.shown || reduceMotion ? 1 : 0.84)
         .opacity(ring.shown ? 1 : 0)
-        .animation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.22, dampingFraction: 0.78), value: ring.shown)
-        .animation(.easeOut(duration: 0.12), value: ring.selection)
+        .animation(reduceMotion ? .easeOut(duration: 0.1) : Film.ease, value: ring.shown)
+        .animation(reduceMotion ? nil : Film.ease, value: ring.selection)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -102,9 +97,9 @@ struct ActionGlyph: View {
                 let width = geo.size.width - inset * 2
                 let height = geo.size.height - inset * 2
                 ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                        .strokeBorder(color.opacity(0.8), lineWidth: 1.3)
-                    RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                    Rectangle()
+                        .strokeBorder(color.opacity(0.8), lineWidth: 1)
+                    Rectangle()
                         .fill(color)
                         .frame(width: max(unit.width * width - 1, 2), height: max(unit.height * height - 1, 2))
                         .offset(x: inset + unit.minX * width + 0.5, y: inset + unit.minY * height + 0.5)
@@ -135,24 +130,18 @@ struct WindowPreviewView: View {
         let mark = ringMark
         ZStack(alignment: .topLeading) {
             Color.clear
+            // Dimmed black, no glass: a 2 px white edge marks where the window will land. Its
+            // corners follow the setting for them (0 is square).
             shape
-                .fill(Color.black.opacity(Glass.usable ? 0.26 : 0.2))
-                .background {
-                    if Glass.usable {
-                        Glass(radius: radius)
-                    } else {
-                        VisualEffect(material: .hudWindow).clipShape(shape)
-                    }
-                }
-                .overlay(shape.strokeBorder(mark.opacity(0.9), lineWidth: 2))
-                .overlay(shape.inset(by: 2).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                .fill(Color.black.opacity(0.32))
+                .overlay(shape.strokeBorder(mark, lineWidth: 2))
+                .overlay(shape.inset(by: 2).strokeBorder(Film.hairline, lineWidth: 1))
                 .frame(width: max(rect.width - 12, 0), height: max(rect.height - 12, 0))
                 .offset(x: rect.minX + 6, y: rect.minY + 6)
                 .opacity(preview.rect == nil ? 0 : 1)
-                .scaleEffect(preview.rect == nil && !reduceMotion ? 0.97 : 1, anchor: .center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.82), value: preview.rect)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : Motion.smooth, value: preview.rect)
         .onChange(of: preview.rect) { _, new in
             if let new { last = new }
         }
@@ -176,12 +165,12 @@ struct RingKeyRecorder: View {
         HStack(spacing: 4) {
             Button(action: { recording ? stop() : start() }) {
                 Text(label)
-                    .font(.system(size: 12, weight: key == nil || recording ? .regular : .semibold, design: recording || key == nil ? .default : .rounded))
-                    .foregroundStyle(recording ? Color.accentColor : key == nil ? Color.secondary : Color.primary)
+                    .font(.system(size: 12, weight: key == nil || recording ? .regular : .semibold))
+                    .foregroundStyle(key == nil && !recording ? Film.secondary : Film.ink)
                     .lineLimit(1)
                     .frame(width: 84, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(recording ? 0.04 : 0.08)))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(recording ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: 1))
+                    .background(Rectangle().fill(recording ? Film.selected : Film.hover))
+                    .overlay(Rectangle().strokeBorder(recording ? Film.ink : Film.strong, lineWidth: 1))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -189,7 +178,7 @@ struct RingKeyRecorder: View {
             .accessibilityHint("Press to record new keys")
             .help(recording ? "Esc cancels" : "Click, then press one key or two together")
             Button { onChange(nil) } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(.secondary)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Film.secondary)
             }
             .buttonStyle(.plain)
             .opacity(key != nil && !recording ? 1 : 0)

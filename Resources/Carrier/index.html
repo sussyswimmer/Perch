@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Carrier</title>
-<meta name="theme-color" content="#0B0D13">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,64 +12,55 @@
 <link rel="manifest" href="manifest.webmanifest?k=__KEY__">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
-<link rel="preload" href="bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<script src="line-field.js" defer></script>
 <style>
-@font-face{font-family:"Bricolage Grotesque";src:url("bricolage-grotesque.woff2") format("woff2");font-weight:400 800;font-display:swap}
 @font-face{font-family:"JetBrains Mono";src:url("jetbrains-mono.woff2") format("woff2");font-weight:400 700;font-display:swap}
 :root{
-  --night:#0B0D13;--line:#2A2F3D;--on:#EEF0F5;--on-2:#A8B0C2;
-  --sky:#56C2FF;--deep:#2F8FCC;--amber:#FFB13B;--amber-up:#FFC062;--amber-down:#EFA02B;--ink:#14161A;--warn:#FF9C8A;--focus:#A9BCFF;
+  --ground:#000;--ink:#fff;--ink-2:rgba(255,255,255,.64);--label:rgba(255,255,255,.5);--hair:rgba(255,255,255,.14);--strong:rgba(255,255,255,.3);
   --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
-  --r1:2px;--r2:12px;--r3:22px;
-  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
-  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
-  --t-label:.75rem;--t-body:1.0625rem;--t-button:1.1875rem;--t-title:clamp(2.25rem,11.5vw,3.5rem);
-  --ease:cubic-bezier(.2,.8,.2,1);
-  --cell:8px;--card:min(44vw,184px);--gate:min(150vw,640px);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
+  --t-label:12px;--t-body:1.0625rem;--t-button:1.0625rem;--t-title:clamp(2.25rem,11vw,3.25rem);
+  --ease:cubic-bezier(.2,0,0,1);
+  --cell:8px;--card:min(44vw,184px);
 }
 *,*::before,*::after{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;background:var(--night);color:var(--on);font:400 var(--t-body)/1.45 var(--display);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;touch-action:manipulation;overflow:hidden;overscroll-behavior:none}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 var(--t-body)/1.45 var(--sans);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;touch-action:manipulation;overflow:hidden;overscroll-behavior:none}
 h1,p{margin:0}
 
-/* One screen: the Mac it talks to, the bird, what is happening, the one button. */
-.app{position:relative;display:grid;grid-template-rows:auto minmax(220px,1fr) auto auto;gap:var(--s4);height:100vh;height:100dvh;
-  padding:calc(env(safe-area-inset-top) + var(--s4)) calc(env(safe-area-inset-right) + var(--s5)) calc(env(safe-area-inset-bottom) + var(--s5)) calc(env(safe-area-inset-left) + var(--s5));
-  background-image:radial-gradient(rgba(238,240,245,.075) 1px,transparent 1.6px);background-size:16px 16px}
+/* One screen: the Mac it talks to, the film's lines, the bird, what is happening, the one button. */
+.app{position:relative;display:grid;grid-template-rows:auto auto minmax(200px,1fr) auto auto;gap:var(--s4);height:100vh;height:100dvh;
+  padding:calc(env(safe-area-inset-top) + var(--s4)) calc(env(safe-area-inset-right) + var(--s5)) calc(env(safe-area-inset-bottom) + var(--s5)) calc(env(safe-area-inset-left) + var(--s5))}
 
-.bar{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:var(--s3);font:500 var(--t-label)/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--on-2)}
+.bar{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:var(--s3);font:500 var(--t-label)/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--label)}
 .bar p{display:flex;align-items:center;gap:var(--s2);min-width:0}
-#mac{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lamp{flex:none;width:var(--s2);height:var(--s2);border-radius:50%;background:var(--amber)}
-[data-state=ready] .lamp,[data-state=sending] .lamp,[data-state=delivered] .lamp{background:var(--sky)}
-[data-state=offline] .lamp,[data-state=oldcode] .lamp,[data-state=failed] .lamp{background:var(--warn)}
-[data-state=checking] .lamp{animation:blink 1s step-end infinite}
+#mac{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.lamp{flex:none;width:var(--s2);height:var(--s2);border-radius:50%;background:var(--strong);transition:background-color .16s var(--ease)}
+[data-state=ready] .lamp,[data-state=sending] .lamp,[data-state=delivered] .lamp{background:var(--ink)}
+[data-state=offline] .lamp,[data-state=oldcode] .lamp,[data-state=failed] .lamp{background:transparent;border:1px solid var(--ink)}
 
-/* The gate the bird leaves through: rings of dots round the middle of the top edge. */
-.gate{position:fixed;z-index:0;left:50%;top:0;width:var(--gate);height:var(--gate);margin:calc(var(--gate) / -2) 0 0 calc(var(--gate) / -2);pointer-events:none}
-.gate svg{display:block;width:100%;height:100%;opacity:.2;transform:scale(.8)}
-.gate circle{fill:none;stroke-linecap:round;transform-box:fill-box;transform-origin:center}
-[data-state=sending] .gate circle,.launching .gate circle{animation:turn 16s linear infinite}
-[data-state=sending] .gate circle:nth-child(even),.launching .gate circle:nth-child(even){animation-direction:reverse}
+/* The gate the pictures leave through: the film's lines, coming in off the side of the screen and
+   coming down onto a base line. */
+.gate{display:block;z-index:0;height:88px;border-bottom:1px solid var(--hair);margin:0 calc(-1 * (env(safe-area-inset-right) + var(--s5))) 0 calc(-1 * (env(safe-area-inset-left) + var(--s5)));pointer-events:none;opacity:.8}
 .trail{position:fixed;z-index:1;inset:0;pointer-events:none}
 .trail i{position:absolute;display:block;opacity:0}
 
 .stage{position:relative;z-index:1;min-height:0;container-type:size}
 .launching .stage{z-index:3}
-.roost{position:absolute;left:50%;top:max(36%,96px);width:0;height:0}
-.perch{position:absolute;left:calc(var(--cell) * -7);top:0;width:calc(var(--cell) * 14);height:calc(var(--cell) * .75);border-radius:var(--r1);background:var(--amber)}
+.roost{position:absolute;left:50%;top:max(34%,88px);width:0;height:0}
+.perch{position:absolute;left:calc(var(--cell) * -7);top:0;width:calc(var(--cell) * 14);height:calc(var(--cell) * .75);background:var(--ink)}
 .bird{position:absolute;display:block}
-.bird svg{display:block;width:100%;height:100%}
-.sit{left:calc(var(--cell) * -6);top:calc(var(--cell) * -11);width:calc(var(--cell) * 12);height:calc(var(--cell) * 11)}
-.sit svg{transform:scaleX(-1)}
+.bird svg{display:block;width:100%;height:100%;overflow:visible}
+.sit{left:calc(var(--cell) * -5);top:calc(var(--cell) * -5.5);width:calc(var(--cell) * 10);height:calc(var(--cell) * 5.5)}
 .load{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden}
 .loaded .load{visibility:visible}
-.fly{left:calc(var(--cell) * -8);top:calc(var(--cell) * -11);width:calc(var(--cell) * 16);height:calc(var(--cell) * 11);opacity:0}
+.fly{left:calc(var(--cell) * -5);top:calc(var(--cell) * -5.5);width:calc(var(--cell) * 10);height:calc(var(--cell) * 5.5);opacity:0}
 .fly .b{opacity:0}
-.cord{position:absolute;left:-1px;top:calc(var(--cell) * .75);width:2px;height:var(--s5);background:rgba(244,247,250,.85)}
-.card{position:absolute;left:calc(var(--card) / -2);top:calc(var(--cell) * .75 + var(--s5));width:var(--card);padding:5px;border-radius:var(--r2);background:#F4F7FA;box-shadow:0 14px 30px rgba(0,0,0,.5);transform-origin:50% 0}
-.card img{display:block;width:100%;height:auto;min-height:72px;max-height:calc(58cqh - 60px);object-fit:cover;border-radius:8px;background:var(--line)}
-.more{position:absolute;right:calc(var(--s2) * -1);top:calc(var(--s2) * -1);min-width:30px;height:30px;padding:0 var(--s2);border-radius:999px;background:var(--amber);color:var(--ink);font:700 .8125rem/30px var(--mono);text-align:center}
+.cord{position:absolute;left:-.5px;top:calc(var(--cell) * .75);width:1px;height:var(--s5);background:var(--ink-2)}
+.card{position:absolute;left:calc(var(--card) / -2);top:calc(var(--cell) * .75 + var(--s5));width:var(--card);padding:5px;background:#fff;transform-origin:50% 0}
+.card img{display:block;width:100%;height:auto;min-height:72px;max-height:calc(58cqh - 60px);object-fit:cover;background:var(--hair)}
+.more{position:absolute;right:calc(var(--s2) * -1);top:calc(var(--s2) * -1);min-width:28px;height:28px;padding:0 var(--s2);border:1px solid var(--ink);background:var(--ground);color:var(--ink);font:500 var(--t-label)/26px var(--mono);letter-spacing:.08em;text-align:center}
 .more:empty{display:none}
 .launching .sit{opacity:0}
 .launching .fly{opacity:1}
@@ -82,32 +73,28 @@ h1,p{margin:0}
 .away .cord{opacity:0}
 .away .stage,.floating .stage{z-index:3}
 .away .trail{z-index:4}
-.away .gate circle,.floating .gate circle{animation:turn 16s linear infinite}
-.away .gate circle:nth-child(even),.floating .gate circle:nth-child(even){animation-direction:reverse}
 .trail i.bit{opacity:1}
 .lift{position:absolute;left:calc(var(--cell) * -8);top:calc(var(--cell) * -21);width:calc(var(--cell) * 16);height:calc(var(--cell) * 21);opacity:0;transform-origin:50% 100%;pointer-events:none}
 .lift svg{display:block;width:100%;height:100%;overflow:visible}
 .floating .card{animation:swing .9s ease-in-out infinite alternate}
 
 .say{position:relative;z-index:2}
-h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spacing:-.02em;text-wrap:balance}
-#detail{max-width:34ch;min-height:2.9em;color:var(--on-2)}
-.meter{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;height:10px;margin-top:var(--s4);visibility:hidden}
+h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:-.04em;text-wrap:balance}
+#detail{max-width:34ch;min-height:2.9em;color:var(--ink-2)}
+.meter{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;height:6px;margin-top:var(--s4);visibility:hidden}
 [data-state=sending] .meter{visibility:visible}
-.meter i{border-radius:var(--r1);background:var(--line)}
-.meter i.on{background:var(--amber)}
+.meter i{background:var(--hair)}
+.meter i.on{background:var(--ink)}
 
-.act{position:relative;z-index:2;min-height:60px}
+.act{position:relative;z-index:2;min-height:56px}
 .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:60px;padding:var(--s3) var(--s5);border:0;border-radius:var(--r3);background:var(--amber);color:var(--ink);font:700 var(--t-button)/1.1 var(--display);text-align:center;cursor:pointer;-webkit-user-select:none;user-select:none;transition:transform .12s var(--ease),background-color .12s linear,opacity .12s linear}
-.btn:hover{background:var(--amber-up)}
-.btn:active{transform:scale(.97);background:var(--amber-down)}
-.btn:focus-visible,.hide:focus-visible + .btn{outline:3px solid var(--focus);outline-offset:3px}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;padding:var(--s3) var(--s5);border:0;border-radius:0;background:var(--ink);color:#000;font:600 var(--t-button)/1.1 var(--sans);text-align:center;cursor:pointer;-webkit-user-select:none;user-select:none;transition:background-color .16s var(--ease),opacity .16s var(--ease)}
+.btn:hover{background:rgba(255,255,255,.92)}
+.btn:active{background:rgba(255,255,255,.8)}
+.btn:focus-visible,.hide:focus-visible + .btn{outline:2px solid var(--ink);outline-offset:3px}
 .btn[hidden]{display:none}
 .hide:disabled + .btn{opacity:.4;pointer-events:none;cursor:default}
 
-@keyframes blink{50%{opacity:.25}}
-@keyframes turn{to{transform:rotate(360deg)}}
 @keyframes flap{0%{opacity:1}50%,100%{opacity:0}}
 @keyframes swing{from{transform:rotate(-5deg)}to{transform:rotate(5deg)}}
 
@@ -116,8 +103,8 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
   .app{height:auto;min-height:100dvh}
 }
 @media (prefers-reduced-motion:reduce){
-  .lamp,.gate circle,.fly g,.card{animation:none !important}
-  .btn{transition:none}
+  .fly g,.card{animation:none !important}
+  .btn,.lamp{transition:none}
 }
 </style>
 </head>
@@ -128,7 +115,7 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
     <p id="link">Looking</p>
   </header>
 
-  <div class="gate" aria-hidden="true"><svg id="gate" viewBox="-200 -200 400 400"></svg></div>
+  <line-field class="gate" id="gate" shape="rise" size="0.5" x="0.62" y="0.6" light="pointer" aria-hidden="true"></line-field>
   <div class="trail" id="trail" aria-hidden="true"></div>
 
   <div class="stage" id="stage" aria-hidden="true">
@@ -177,39 +164,22 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
   // Which way the picture leaves. The Mac names it (Perch Settings, Portal), so both screens match.
   var look = 'courier';
 
-  // The bird, from the same character maps Perch draws it from. b body, d wing, w belly, k eye, o beak and feet.
-  var MAPS = {
-    rest: ['............', '....bbbb....', '...bbbbbb...', '..bbbbkbboo.', '..bbbbbbbo..', '.bbbwwwbbb..', '.bbwwwwwbb..', '.bbwwwwwbb..', '..bbwwwbb...', '...bbbbb....', '....o..o....'],
-    up: ['........dd......', '.......dddd.....', '......ddddd.....', '...bbbbdddd.....', '..bkbbbbdddbb...', 'oobbbbbbbbbbbbb.', '.obbbbbbbbbbbbbb', '..bbwwwwwwbbb...', '...bwwwwwwb.....', '....bbbbbb......', '......o..o......'],
-    down: ['................', '................', '................', '...bbbb.........', '..bkbbbbbbbbb...', 'oobbbbbbbbbbbbb.', '.obbbbddddbbbbbb', '..bbwwddddbbb...', '...bwwwddddb....', '....bbbbdddd....', '......o..odd....']
-  };
-  var INK = { b: '#56C2FF', d: '#2F8FCC', w: '#F4F7FA', k: '#14161A', o: '#FFB13B' };
-  function cells(rows, ink) {
-    ink = ink || INK;
-    var out = '';
-    rows.forEach(function (line, r) {
-      for (var c = 0; c < line.length; c++) {
-        if (line[c] !== '.') out += '<rect x="' + c + '" y="' + r + '" width="1.03" height="1.03" fill="' + ink[line[c]] + '"/>';
-      }
-    });
-    return out;
+  // The bird of Perch's mark, as the Mac draws it: an ellipse, a circle, two wedges and the eye,
+  // facing left the way it flies. tilt tips it for each beat of the wings.
+  var VIEW = '-23 -24 47 26';
+  function bird(tilt) {
+    return '<g transform="rotate(' + tilt + ' 1 -11)"><g transform="scale(-1,-1)"><g fill="#fff">' +
+      '<ellipse rx="12.6" ry="7.4" transform="translate(0 7.4) rotate(19.48)"/>' +
+      '<circle cx="9.4" cy="16.4" r="5.9"/>' +
+      '<path d="M13.6 18.9 20.2 16.6 14 14.2z"/>' +
+      '<path d="M-7 9.4-22 13.6-19.6 9.2-9.6 2z"/></g>' +
+      '<circle cx="10.9" cy="17.6" r="1.4" fill="#000"/></g></g>';
   }
-  function sprite(el, frames) {
-    el.innerHTML = '<svg viewBox="0 0 ' + frames[0][0].length + ' ' + frames[0].length + '" shape-rendering="crispEdges">' +
-      frames.map(function (rows, i) { return '<g class="' + (i ? 'b' : 'a') + '">' + cells(rows) + '</g>'; }).join('') + '</svg>';
-  }
-  sprite(sit, [MAPS.rest]);
-  sprite($('fly'), [MAPS.up, MAPS.down]);
-  // The balloon, tied to both ends of the perch. a body, h shine, d shade, o knot.
-  var BALLOON = ['...aaaaa...', '..aaaaaaa..', '.aahaaaaaa.', '.ahhaaaaad.', 'aahaaaaaadd', 'aaaaaaaaadd', 'aaaaaaaaadd', '.aaaaaaadd.', '.aaaaaaadd.', '..aaaaadd..', '...aaadd...', '....add....', '....ooo....'];
-  lift.innerHTML = '<svg viewBox="0 0 16 21"><path d="M8 9 1.2 21M8 9 14.8 21" fill="none" stroke="rgba(244,247,250,.85)" stroke-width=".25"/><g transform="translate(4.15 0) scale(.7)" shape-rendering="crispEdges">' +
-    cells(BALLOON, { a: '#FFB13B', h: '#FFE3AE', d: '#E08A1C', o: '#F4F7FA' }) + '</g></svg>';
-
-  // The gate: five rings, each a dotted circle.
-  gate.innerHTML = [['#FFB13B', 70, 9], ['#F4F7FA', 100, 8], ['#56C2FF', 130, 7], ['#FFB13B', 160, 6], ['#2F8FCC', 190, 5]].map(function (ring) {
-    var round = 2 * Math.PI * ring[1], dots = Math.round(round / (ring[2] * 2.7));
-    return '<circle r="' + ring[1] + '" stroke="' + ring[0] + '" stroke-width="' + ring[2] + '" stroke-dasharray="0.01 ' + (round / dots).toFixed(3) + '"/>';
-  }).join('');
+  sit.innerHTML = '<svg viewBox="' + VIEW + '">' + bird(0) + '</svg>';
+  $('fly').innerHTML = '<svg viewBox="' + VIEW + '"><g class="a">' + bird(8) + '</g><g class="b">' + bird(-3.4) + '</g></svg>';
+  // The balloon, tied to both ends of the perch.
+  lift.innerHTML = '<svg viewBox="0 0 16 21"><path d="M8 9.4 1.2 21M8 9.4 14.8 21" fill="none" stroke="rgba(255,255,255,.64)" stroke-width=".25"/>' +
+    '<ellipse cx="8" cy="4.6" rx="3.7" ry="4.4" fill="#fff"/><path d="M7.3 9.4h1.4L8 8.6z" fill="#fff"/></svg>';
 
   for (var i = 0; i < 16; i++) meter.appendChild(document.createElement('i'));
 
@@ -245,6 +215,9 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
     for (var n = 0; n < 16; n++) meter.children[n].className = n < lit ? 'on' : '';
     meter.setAttribute('aria-valuenow', String(Math.round(done * 100)));
     meter.setAttribute('aria-hidden', state === 'sending' ? 'false' : 'true');
+    // Light drifts along the lines while pictures are on their way; otherwise it follows a finger.
+    var light = state === 'sending' ? 'drift' : 'pointer';
+    if (gate.getAttribute('light') !== light) gate.setAttribute('light', light);
   }
   function set(next) { state = next; paint(); }
 
@@ -321,13 +294,14 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
 
   // The first picture is on the Mac: it leaves this page the way the Mac says it arrives there,
   // and the Mac shows that arrival at the same moment.
-  var DOTS = ['#FFB13B', '#F4F7FA', '#56C2FF'];
+  var DOTS = ['#FFFFFF', 'rgba(255,255,255,.64)', 'rgba(255,255,255,.4)'];
+  // The lines brighten while a picture goes through them.
   function pulse(ms) {
     return gate.animate([
-      { opacity: 0.2, transform: 'scale(.8)' },
-      { opacity: 1, transform: 'scale(1.05)', offset: 0.3 },
-      { opacity: 1, transform: 'scale(1)', offset: 0.75 },
-      { opacity: 0.2, transform: 'scale(.8)' }
+      { opacity: 0.8 },
+      { opacity: 1, offset: 0.3 },
+      { opacity: 1, offset: 0.75 },
+      { opacity: 0.8 }
     ], { duration: ms, easing: 'ease-out' });
   }
   // Dots that stay behind on the way up from the perch.
@@ -337,7 +311,7 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
       var size = 5 + (n % 3) * 3;
       dot.style.cssText = 'width:' + size + 'px;height:' + size + 'px;left:' + (at.left + ((n * 37) % 23 - 11) * 2.4 - size / 2) + 'px;top:' + (at.top - (n + 1) * (at.top / (count + 1))) + 'px;background:' + DOTS[n % 3];
       trail.appendChild(dot);
-      dot.animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.3)', offset: 0.2 }, { opacity: 1, transform: 'scale(1)', offset: 0.55 }, { opacity: 0, transform: 'scale(1)' }],
+      dot.animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1)', offset: 0.2 }, { opacity: 1, transform: 'scale(1)', offset: 0.55 }, { opacity: 0, transform: 'scale(1)' }],
         { duration: 700, delay: wait + n * gap, fill: 'backwards' });
     }
   }
@@ -415,17 +389,17 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
       sit.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-4px)' }, { transform: 'translateY(0)' }], { duration: 190, delay: 220, iterations: 5 });
       return feed.finished.then(function () { unhang(); feed.cancel(); return ring.finished; }).then(sweep);
     },
-    // The gate draws it in: it turns and shrinks into the middle of the rings.
+    // The gate draws it in: it turns and shrinks up into the lines.
     tunnel: function () {
       app.classList.add('away');
       var box = card.getBoundingClientRect();
       var dx = window.innerWidth / 2 - (box.left + box.width / 2), dy = -(box.top + box.height / 2);
       card.style.transformOrigin = '50% 50%';
       var ring = gate.animate([
-        { opacity: 0.2, transform: 'scale(.8) rotate(0deg)' },
-        { opacity: 1, transform: 'scale(1.5) rotate(50deg)', offset: 0.28 },
-        { opacity: 1, transform: 'scale(.3) rotate(230deg)', offset: 0.8 },
-        { opacity: 0.2, transform: 'scale(.8) rotate(270deg)' }
+        { opacity: 0.8 },
+        { opacity: 1, offset: 0.28 },
+        { opacity: 1, offset: 0.8 },
+        { opacity: 0.8 }
       ], { duration: 1350, easing: 'ease-in-out' });
       var flight = card.animate([
         { transform: 'translate(0,0) rotate(0deg) scale(1)', easing: 'ease-out' },
@@ -438,7 +412,7 @@ h1{margin-bottom:var(--s2);font:800 var(--t-title)/.95 var(--display);letter-spa
     balloon: function (at) {
       app.classList.add('floating');
       var ring = pulse(2100);
-      var blow = lift.animate([{ opacity: 0, transform: 'scale(.2)' }, { opacity: 1, transform: 'scale(1.12)', offset: 0.7 }, { opacity: 1, transform: 'scale(1)' }], { duration: 340, fill: 'forwards', easing: 'ease-out' });
+      var blow = lift.animate([{ opacity: 0, transform: 'scale(.2)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 340, fill: 'forwards', easing: 'cubic-bezier(.2,0,0,1)' });
       var up = -(at.top + card.getBoundingClientRect().height + 90);
       var flight = roost.animate([
         { transform: 'translate(0,0) rotate(0deg)', easing: 'ease-in-out' },

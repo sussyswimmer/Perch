@@ -739,18 +739,19 @@ final class ClipboardService: ObservableObject {
     }
 }
 
-/// Colors a piece of code a little: comments, strings, numbers and common keywords.
+/// Shades a piece of code a little, in white only: keywords brightest, then numbers and
+/// strings, comments quietest.
 enum CodeColors {
     private static let rules: [(pattern: String, color: NSColor)] = [
-        (#"\b(func|def|class|struct|enum|import|from|const|let|var|return|if|else|for|while|switch|case|public|private|static|async|await|fn|new|in|guard|try|catch|throw|nil|null|true|false|self|this)\b"#, NSColor(srgbRed: 1, green: 0.48, blue: 0.7, alpha: 1)),
-        (#"\b\d+(\.\d+)?\b"#, NSColor(srgbRed: 1, green: 0.76, blue: 0.36, alpha: 1)),
-        (#""([^"\\\n]|\\.)*"|'([^'\\\n]|\\.)*'"#, NSColor(srgbRed: 0.55, green: 0.92, blue: 0.62, alpha: 1)),
-        (#"//[^\n]*|#[^\n{]*$|/\*[\s\S]*?\*/"#, NSColor(white: 0.55, alpha: 1)),
+        (#"\b(func|def|class|struct|enum|import|from|const|let|var|return|if|else|for|while|switch|case|public|private|static|async|await|fn|new|in|guard|try|catch|throw|nil|null|true|false|self|this)\b"#, NSColor(white: 1, alpha: 1)),
+        (#"\b\d+(\.\d+)?\b"#, NSColor(white: 0.86, alpha: 1)),
+        (#""([^"\\\n]|\\.)*"|'([^'\\\n]|\\.)*'"#, NSColor(white: 0.72, alpha: 1)),
+        (#"//[^\n]*|#[^\n{]*$|/\*[\s\S]*?\*/"#, NSColor(white: 0.5, alpha: 1)),
     ]
 
     static func highlight(_ code: String) -> AttributedString {
         let shown = String(code.prefix(600))
-        let text = NSMutableAttributedString(string: shown, attributes: [.foregroundColor: NSColor(white: 0.92, alpha: 1)])
+        let text = NSMutableAttributedString(string: shown, attributes: [.foregroundColor: NSColor(white: 0.64, alpha: 1)])
         let whole = NSRange(shown.startIndex..., in: shown)
         for rule in rules {
             guard let regex = try? NSRegularExpression(pattern: rule.pattern, options: [.anchorsMatchLines]) else { continue }
@@ -782,30 +783,22 @@ struct ClipsTab: View {
     }
 
     private var intro: some View {
-        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
-        return HStack(spacing: 18) {
-            Image(systemName: "doc.on.clipboard").font(.system(size: 30)).foregroundStyle(t.accent)
+        HStack(spacing: 18) {
+            Image(systemName: "doc.on.clipboard").font(.system(size: 30, weight: .light)).foregroundStyle(Film.ink)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Clipboard history is off").font(.system(size: 14, weight: .bold))
+                Text("Clipboard history is off").filmHeading(18)
             }
             Spacer(minLength: 8)
-            Button {
+            Button("Keep Clipboard History") {
                 prefs.clipsEnabled = true
                 service.apply()
-            } label: {
-                Text("Keep Clipboard History")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(t.accent.luminance > 0.55 ? Color.black : Color.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 30)
-                    .background(t.accent, in: Capsule())
             }
-            .buttonStyle(PressableStyle())
+            .buttonStyle(FilmButtonStyle(kind: .primary, height: 30))
         }
-        .foregroundStyle(t.fg)
+        .foregroundStyle(Film.ink)
         .padding(.horizontal, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(t.fill, in: shape)
+        .filmPane()
     }
 
     private var filters: some View {
@@ -834,7 +827,7 @@ struct ClipsTab: View {
                 }
             }
             chip("Add Folder", symbol: "folder.badge.plus", active: false, action: addFolder)
-            chip("Clear all", symbol: "trash", active: false, color: Color(hex: "#FF5A4F")) { service.clear() }
+            chip("Clear all", symbol: "trash", active: false) { service.clear() }
                 .help("Removes everything that is not starred or in a folder")
         }
     }
@@ -845,11 +838,12 @@ struct ClipsTab: View {
                 if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
                 Text(title).font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
             }
-            .foregroundStyle(active ? Color.black : (color ?? t.fg))
+            .foregroundStyle(active ? Film.ink : (color ?? Film.secondary))
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(active ? Color.white : t.fg.opacity(0.12), in: Capsule())
-            .contentShape(Capsule())
+            // The chosen filter has the film's selected fill; the others are hairline boxes.
+            .filmPane(active ? Film.selected : Film.ground, edge: active ? Film.strong : Film.hairline)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -861,11 +855,17 @@ struct ClipsTab: View {
         let ordered = shown.filter(\.pinned) + shown.filter { !$0.pinned }
         return Group {
             if ordered.isEmpty {
-                Text(filter == .recent ? "Nothing copied yet. Copy something, and it shows up here." : "Nothing here yet.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(t.dim)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(t.fill, in: RoundedRectangle(cornerRadius: t.radius, style: .continuous))
+                // The empty state: the film's level lines, still, in a band above the words.
+                VStack(spacing: 6) {
+                    LineField(shape: .level, size: 0.6, y: 0.86, lines: 4, gap: 14, light: .still, rest: 0.18)
+                        .frame(height: 34)
+                    Text(filter == .recent ? "Nothing copied yet" : "Nothing here yet")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Film.secondary)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .filmPane()
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
@@ -900,23 +900,23 @@ private struct ClipCard: View {
     @State private var copied = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         ZStack(alignment: .bottomLeading) {
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             footer
             if copied {
-                Color.black.opacity(0.55)
-                Label("Copied", systemImage: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                Color.black.opacity(0.7)
+                Label("Copied", systemImage: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Film.ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(width: clip.kind == .color ? 104 : 164)
         .frame(maxHeight: .infinity)
-        .background(t.fill)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(t.fg.opacity(hovering ? 0.3 : 0), lineWidth: 1))
+        .background(Film.ground)
+        .clipShape(Rectangle())
+        .overlay(Rectangle().strokeBorder(hovering ? Film.strong : Film.hairline, lineWidth: 1).allowsHitTesting(false))
         .overlay(alignment: .topTrailing) { if hovering { actions } }
-        .contentShape(shape)
+        .animation(Film.ease, value: hovering)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: copy)
         .onDrag(provider)
@@ -949,11 +949,11 @@ private struct ClipCard: View {
     private var content: some View {
         switch clip.kind {
         case .text:
-            Text(clip.text ?? "").font(.system(size: 11)).foregroundStyle(t.fg).lineLimit(4).padding(9)
+            Text(clip.text ?? "").font(.system(size: 11)).foregroundStyle(Film.ink).lineLimit(4).padding(9)
         case .code:
             Text(service.highlighted(clip)).font(.system(size: 9, design: .monospaced)).lineLimit(5).padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(Color(hex: "#15171C"))
+                .background(Film.raised)
         case .color:
             let color = Color(hex: clip.text ?? "")
             color.overlay(alignment: .topLeading) {
@@ -966,15 +966,16 @@ private struct ClipCard: View {
             ZStack(alignment: .topLeading) {
                 if let image = service.picture(clip.preview) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 164).clipped()
-                    LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.1)], startPoint: .top, endPoint: .bottom)
+                    // A flat black veil keeps the words readable over the preview.
+                    Color.black.opacity(0.6)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Label(URL(string: clip.text ?? "")?.host ?? "Link", systemImage: "link")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color(hex: "#6FA8FF"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Film.secondary)
                         .lineLimit(1)
                     Text(clip.title ?? clip.text ?? "").font(.system(size: 11, weight: .medium)).lineLimit(3)
-                        .foregroundStyle(service.picture(clip.preview) == nil ? t.fg : .white)
+                        .foregroundStyle(Film.ink)
                 }
                 .padding(9)
             }
@@ -983,7 +984,7 @@ private struct ClipCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: paths.first ?? "")).resizable().frame(width: 34, height: 34)
                 Text(paths.count > 1 ? String(paths.count) + " files" : ((paths.first ?? "") as NSString).lastPathComponent)
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(t.fg).lineLimit(2).truncationMode(.middle)
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Film.ink).lineLimit(2).truncationMode(.middle)
             }
             .padding(9)
         case .image:
@@ -997,7 +998,7 @@ private struct ClipCard: View {
 
     private var footer: some View {
         HStack(spacing: 4) {
-            if clip.pinned { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(Color(hex: "#FFD75E")) }
+            if clip.pinned { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(Film.ink) }
             if clip.kind == .screenshot {
                 Image(systemName: "camera").font(.system(size: 8, weight: .bold))
             } else if let app = clip.app {
@@ -1005,10 +1006,10 @@ private struct ClipCard: View {
             }
             Text(Self.ago(clip.date)).font(.system(size: 9, weight: .semibold))
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Film.ink)
         .padding(.horizontal, 6)
         .frame(height: 17)
-        .background(Color.black.opacity(0.55), in: Capsule())
+        .background(Color.black.opacity(0.7))
         .padding(6)
     }
 
@@ -1025,7 +1026,7 @@ private struct ClipCard: View {
             action("trash", "Delete") { service.delete(clip) }
         }
         .padding(4)
-        .background(Color.black.opacity(0.7), in: Capsule())
+        .filmPane(Film.ground, edge: Film.strong)
         .padding(5)
     }
 
@@ -1080,7 +1081,7 @@ private struct ClipThumbnail: View {
             if let image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 164).clipped()
             } else {
-                Image(systemName: "camera.viewfinder").font(.system(size: 22)).foregroundStyle(.secondary)
+                Image(systemName: "camera.viewfinder").font(.system(size: 22)).foregroundStyle(Film.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

@@ -283,13 +283,13 @@ struct AnnotateView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+            FilmRule()
             canvas
                 .padding(22)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(white: 0.07))
+                .background(Film.raised)
         }
-        .background(Color.black)
+        .background(Film.ground)
         .environment(\.colorScheme, .dark)
         .onExitCommand {
             if model.editing != nil { model.commitText() } else { close() }
@@ -315,9 +315,10 @@ struct AnnotateView: View {
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                                 .tracking(0.6)
                         }
-                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.86))
+                        .foregroundStyle(active ? Film.ink : Film.secondary)
                         .frame(width: 58, height: 40)
-                        .background(active ? Color.white : Color.white.opacity(0.001), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(active ? Film.selected : Color.white.opacity(0.001))
+                        .overlay(Rectangle().strokeBorder(active ? Film.strong : Color.clear, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressableStyle())
@@ -326,19 +327,20 @@ struct AnnotateView: View {
                 }
             }
             .padding(3)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .filmPane(Film.ground)
 
             HStack(spacing: 7) {
                 ForEach(Array(AnnotateModel.palette.enumerated()), id: \.offset) { _, color in
                     let active = model.color == color
                     Button { model.color = color } label: {
-                        Circle()
+                        // The pen's colour stays: choosing it is this swatch's job. The swatch is square.
+                        Rectangle()
                             .fill(color)
                             .frame(width: 16, height: 16)
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                            .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
                             .padding(3)
-                            .overlay(Circle().strokeBorder(Color.white.opacity(active ? 0.95 : 0), lineWidth: 1.5))
-                            .contentShape(Circle())
+                            .overlay(Rectangle().strokeBorder(Color.white.opacity(active ? 0.95 : 0), lineWidth: 1.5))
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Color")
@@ -362,7 +364,7 @@ struct AnnotateView: View {
                 Text(note.uppercased())
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
                     .tracking(1)
-                    .foregroundStyle(Color.white.opacity(0.7))
+                    .foregroundStyle(Film.secondary)
             }
             Button("Copy") { finish { Screenshotter.shared.copy($0); say("Copied") } }
                 .buttonStyle(ShotPillStyle(filled: false))
@@ -431,8 +433,8 @@ struct AnnotateView: View {
                 }
             }
             .frame(width: shown.width, height: shown.height)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
+            .clipped()
+            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)

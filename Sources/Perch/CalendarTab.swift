@@ -31,9 +31,9 @@ struct CalendarTab: View {
     private static let hourWidth: CGFloat = 104
     private var calendar: Calendar { Calendar.current }
     private var isToday: Bool { calendar.isDateInToday(service.dayShown) }
-    /// Red, as in Calendar, unless the palette draws in a dark accent. A white accent would hide
-    /// the white number of today.
-    private var red: Color { t.look.mono && t.accent.luminance < 0.9 ? t.accent : Color(hex: "#FF453A") }
+    /// Today and the line of now: full white. Events are drawn in white and grey, not in the
+    /// colours of their calendars.
+    private var now: Color { Film.ink }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -41,17 +41,17 @@ struct CalendarTab: View {
             Group {
                 switch service.access {
                 case .granted: dayCard
-                case .notAsked: ask("Your calendar is not connected", "Perch reads your events to show the day here. It never changes them.", "Show My Calendar") { service.request() }
+                case .notAsked: ask("Your calendar is not connected", nil, "Show My Calendar") { service.request() }
                 case .denied: ask("No calendar access", "Allow Perch under Privacy & Security, Calendars.", "Open Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") { NSWorkspace.shared.open(url) }
                 }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(t.fill, in: RoundedRectangle(cornerRadius: t.radius, style: .continuous))
+            .filmPane()
             monthCard.frame(width: 186)
         }
-        .foregroundStyle(t.fg)
+        .foregroundStyle(Film.ink)
         .onAppear {
             service.start()
             service.loadDay(service.dayShown)
@@ -61,16 +61,13 @@ struct CalendarTab: View {
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in service.loadDay(service.dayShown) }
     }
 
-    private func ask(_ title: String, _ detail: String, _ button: String, action: @escaping () -> Void) -> some View {
+    private func ask(_ title: String, _ detail: String?, _ button: String, action: @escaping () -> Void) -> some View {
         VStack(spacing: 6) {
-            Text(title).font(.system(size: 13, weight: .bold))
-            Text(detail).font(.system(size: 11)).foregroundStyle(t.dim)
-            Button(action: action) {
-                Text(button).font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(t.accent.luminance > 0.55 ? Color.black : Color.white)
-                    .padding(.horizontal, 12).frame(height: 26).background(t.accent, in: Capsule())
-            }
-            .buttonStyle(PressableStyle())
+            Text(title).font(.system(size: 13, weight: .semibold))
+            if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Film.secondary) }
+            Button(button, action: action)
+                .buttonStyle(FilmButtonStyle(kind: .primary, height: 26))
+                .padding(.top, 2)
         }
     }
 
@@ -79,19 +76,21 @@ struct CalendarTab: View {
     private var dateCard: some View {
         let day = service.dayShown
         return VStack(alignment: .leading, spacing: 0) {
+            // The weekday is the small label of the card, full white on today.
             Text(day.formatted(.dateTime.weekday(.wide)).uppercased())
-                .font(.system(size: 10, weight: .bold).monospacedDigit()).tracking(1)
-                .foregroundStyle(isToday ? red : t.dim).lineLimit(1).minimumScaleFactor(0.7)
+                .font(Film.labelFont).tracking(Film.labelTracking)
+                .foregroundStyle(isToday ? now : Film.label).lineLimit(1).minimumScaleFactor(0.7)
             Text(day.formatted(.dateTime.day()))
-                .font(.system(size: 46, weight: .bold)).monospacedDigit()
+                .filmHeading(46).monospacedDigit()
             Text(day.formatted(.dateTime.month(.wide).year()))
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(t.dim).lineLimit(1).minimumScaleFactor(0.7)
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(Film.secondary).lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 2)
             HStack(spacing: 5) {
                 step("chevron.left", "The day before") { move(-1) }
                 Button { show(Date()) } label: {
                     Text("Today").font(.system(size: 11, weight: .semibold)).padding(.horizontal, 9).frame(height: 22)
-                        .background(t.faint, in: Capsule())
+                        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
                 .disabled(isToday)
@@ -100,12 +99,14 @@ struct CalendarTab: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(t.fill, in: RoundedRectangle(cornerRadius: t.radius, style: .continuous))
+        .filmPane()
     }
 
     private func step(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).frame(width: 22, height: 22).background(t.faint, in: Circle())
+            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).frame(width: 22, height: 22)
+                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .help(label)
@@ -130,19 +131,18 @@ struct CalendarTab: View {
         let rows = max((lanes.values.max() ?? 0) + 1, 1)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-                Text("All day").font(.system(size: 11, weight: .semibold)).foregroundStyle(t.dim)
+                FilmLabel("All day")
                 if whole.isEmpty {
-                    Text(service.day.isEmpty ? "Nothing on this day" : "None").font(.system(size: 11)).foregroundStyle(t.dim)
+                    Text(service.day.isEmpty ? "Nothing on this day" : "None").font(.system(size: 11)).foregroundStyle(Film.secondary)
                 }
                 ForEach(whole.prefix(4)) { event in
                     Text(event.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                         .padding(.horizontal, 7).frame(height: 18)
-                        .background(event.color.opacity(0.32), in: Capsule())
-                        .overlay(Capsule().strokeBorder(event.color.opacity(0.7), lineWidth: 1))
+                        .filmPane(Film.selected, edge: Film.strong)
                 }
-                if whole.count > 4 { Text("+" + String(whole.count - 4)).font(.system(size: 10, weight: .semibold)).foregroundStyle(t.dim) }
+                if whole.count > 4 { Text("+" + String(whole.count - 4)).font(.system(size: 10, weight: .semibold)).foregroundStyle(Film.secondary) }
                 Spacer(minLength: 0)
-                Button("Open Calendar") { openCalendar() }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(t.accent)
+                Button("Open Calendar") { openCalendar() }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Film.ink)
             }
             .frame(height: 18)
             ScrollViewReader { reader in
@@ -180,8 +180,8 @@ struct CalendarTab: View {
                 HStack(spacing: 0) {
                     ForEach(0..<24, id: \.self) { hour in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(hourLabel(hour)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(t.dim).frame(height: 10)
-                            Rectangle().fill(t.faint).frame(width: 1).frame(maxHeight: .infinity)
+                            Text(hourLabel(hour)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(Film.label).frame(height: 10)
+                            Rectangle().fill(Film.hairline).frame(width: 1).frame(maxHeight: .infinity)
                         }
                         .frame(width: width, alignment: .leading)
                         .id(hour)
@@ -197,8 +197,8 @@ struct CalendarTab: View {
                 }
                 if isToday {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
-                        Rectangle().fill(red).frame(width: 1.5)
-                            .overlay(alignment: .top) { Circle().fill(red).frame(width: 6, height: 6).offset(y: 8) }
+                        Rectangle().fill(now).frame(width: 1)
+                            .overlay(alignment: .top) { Rectangle().fill(now).frame(width: 5, height: 5).offset(y: 8) }
                             .frame(maxHeight: .infinity)
                             .offset(x: hours(context.date) * width)
                     }
@@ -210,25 +210,23 @@ struct CalendarTab: View {
     }
 
     private func block(_ event: CalendarService.DayEvent, height: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         let times = event.start.formatted(date: .omitted, time: .shortened) + " – " + event.end.formatted(date: .omitted, time: .shortened)
         return Button(action: openCalendar) {
             HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 1.5).fill(event.color).frame(width: 3)
+                Rectangle().fill(Film.ink).frame(width: 2)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(event.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                     if height > 25 {
-                        Text(event.place.isEmpty ? times : times + " · " + event.place).font(.system(size: 11)).foregroundStyle(t.dim).lineLimit(1)
+                        Text(event.place.isEmpty ? times : times + " · " + event.place).font(.system(size: 11)).foregroundStyle(Film.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 3)
             .padding(.trailing, 5)
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(event.color.opacity(0.26), in: shape)
-            .contentShape(shape)
+            .filmPane(Film.selected, edge: Film.hairline)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(event.title + ", " + times + (event.place.isEmpty ? "" : ", " + event.place))
@@ -262,7 +260,7 @@ struct CalendarTab: View {
             }
             HStack(spacing: 0) {
                 ForEach(Array(names.enumerated()), id: \.offset) { _, name in
-                    Text(name).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(t.dim).frame(maxWidth: .infinity)
+                    Text(name).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(Film.label).frame(maxWidth: .infinity)
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 1) {
@@ -276,10 +274,10 @@ struct CalendarTab: View {
                         Button { show(date) } label: {
                             Text(String(cell - lead + 1))
                                 .font(.system(size: 11, weight: today || chosen ? .bold : .medium)).monospacedDigit()
-                                .foregroundStyle(today ? Color.white : t.fg)
+                                .foregroundStyle(today ? Color.black : Film.ink)
                                 .frame(maxWidth: .infinity).frame(height: 13)
                                 .background {
-                                    if today { Capsule().fill(red) } else if chosen { Capsule().fill(t.faint) }
+                                    if today { Rectangle().fill(now) } else if chosen { Rectangle().fill(Film.selected) }
                                 }
                                 .contentShape(Rectangle())
                         }
@@ -293,7 +291,7 @@ struct CalendarTab: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(t.fill, in: RoundedRectangle(cornerRadius: t.radius, style: .continuous))
+        .filmPane()
     }
 
     private func shiftMonth(_ months: Int) {
