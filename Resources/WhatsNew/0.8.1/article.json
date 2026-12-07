@@ -1,0 +1,33 @@
+{
+  "version": "0.8.1",
+  "date": "2026-12-07",
+  "title": "Your time, next to theirs",
+  "dek": "The new Time Converter tile puts your clock beside two or three cities. Drag across it to see what time it will be there.",
+  "hero": "hero.png",
+  "heroAlt": "The Time Converter tile in the dock, showing three cities.",
+  "blocks": [
+    {
+      "heading": "Drag to plan"
+    },
+    {
+      "text": "Drag or scroll across the tile to move the time in quarter hours, the way a time zone converter works. Click it to come back to now."
+    },
+    {
+      "image": "wide.png",
+      "alt": "The Time Converter tile at Wide size with three cities.",
+      "caption": "Wide shows three cities, Medium shows two."
+    },
+    {
+      "heading": "Day or night at a glance"
+    },
+    {
+      "text": "Each city shows a sun or a moon, and the weekday when it is already another day there. Right-click the tile to choose the cities."
+    },
+    {
+      "list": [
+        "Add it from the Widget Library, under clocks.",
+        "The World Clock list gains Honolulu, Bangkok, Ho Chi Minh City, Shanghai and Seoul."
+      ]
+    }
+  ]
+}

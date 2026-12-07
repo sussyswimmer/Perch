@@ -40,6 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        // Opened by an update: the copy it replaces is still quitting. Start once it is gone.
+        if let previous = AfterUpdate.previous {
+            AfterUpdate.wait(for: previous) { [weak self] in
+                if AfterUpdate.probe() { return }
+                self?.launch()
+            }
+            return
+        }
+        launch()
+    }
+
+    private func launch() {
         // Without it ⌘V and the other editing keys do nothing in any text field (License.swift).
         EditMenu.install()
         // The license comes before everything else, the development aids included (License.swift).
@@ -92,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if IconCheck.run() { return }
         // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
         if UpdateCheck.run() { return }
+        // Pictures of the What's New pages.
+        if WhatsNewCheck.run() { return }
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
         if args.contains("--wheel-check") {
             Wheel.shared.check()
@@ -211,7 +225,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let firstRun = !UserDefaults.standard.bool(forKey: "didFirstRun")
         UserDefaults.standard.set(true, forKey: "didFirstRun")
-        if firstRun || !LaunchContext.atLogin {
+        let updated = Updater.shared.justUpdated || AfterUpdate.previous != nil
+        if WhatsNew.shared.launched(updated: updated && !firstRun) {
+            // An update opened this copy: the page about it comes up instead of Settings.
+        } else if updated && !firstRun {
+            // An update with no page: back to work without a window.
+        } else if firstRun || !LaunchContext.atLogin {
             // Opening Perch opens Settings, the icon growing into the window. The first thing a
             // new user sees is every part of Perch, each with its switch.
             showSettings(pane: firstRun ? .features : nil, opening: prefs.openingAnimation)
@@ -247,6 +266,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         relaunching = true
         // The Dock stays hidden across the restart, so the crash helper must not put it back.
+        NativeDock.disarmWatchdog()
+        NSApp.terminate(nil)
+    }
+
+    /// Quits for an update whose new copy is already open and waiting for this one to go
+    /// (Updates.swift). The new copy hides the system Dock again at once, so it stays hidden.
+    func quitForUpdate() {
+        relaunching = true
         NativeDock.disarmWatchdog()
         NSApp.terminate(nil)
     }
@@ -317,6 +344,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         menu.addItem(ActionItem("Settings…") { [weak self] in self?.showSettings() })
         menu.addItem(ActionItem(Updater.shared.menuTitle) { Updater.shared.menuAction() })
+        if WhatsNew.shared.hasPages {
+            menu.addItem(ActionItem("What's New in Perch") { WhatsNew.shared.show() })
+        }
         menu.addItem(ActionItem("Widget Library…") { Library.shared.show() })
         menu.addItem(ActionItem("Edit Dock", checked: DockUI.shared.editing) { DockUI.shared.editing.toggle() })
         menu.addItem(.separator())

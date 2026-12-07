@@ -44,6 +44,10 @@ fi
 if [ -d Resources/IconPacks ]; then
   cp -R Resources/IconPacks "$APP/Contents/Resources/IconPacks"
 fi
+# The What's New pages, one folder per version, and the typefaces they are set in (OFL).
+if [ -d Resources/WhatsNew ]; then
+  cp -R Resources/WhatsNew "$APP/Contents/Resources/WhatsNew"
+fi
 # The stickers the GIF tile offers (Noto Emoji Animation, CC BY 4.0; see their CREDITS.txt).
 if [ -d Resources/Stickers ]; then
   cp -R Resources/Stickers "$APP/Contents/Resources/Stickers"

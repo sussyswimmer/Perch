@@ -1,0 +1,44 @@
+{
+  "version": "0.8.3",
+  "date": "2026-12-07",
+  "title": "Updates put Perch straight back",
+  "dek": "Click Install and Relaunch and the new Perch takes over the moment the old one quits. And from now on, every update opens a page like this one, with pictures of what changed.",
+  "hero": "hero.png",
+  "heroAlt": "Two Perch docks, the old one fading out and the new one in its place.",
+  "blocks": [
+    {
+      "heading": "No gap in between"
+    },
+    {
+      "text": "Until now, Perch quit first and only then asked macOS to open the new copy. In between, the system Dock came back for a moment, and Perch opened into Settings."
+    },
+    {
+      "text": "Now the new copy starts before the old one leaves. It waits, takes over the moment the old one has quit, and your dock stays where it was. No Settings window, no flash of the system Dock."
+    },
+    {
+      "image": "handover.png",
+      "alt": "Timeline. Before: Perch quits, the system Dock comes back, Perch opens into Settings. Now: the new Perch is already open and takes over as the old one quits.",
+      "caption": "Measured on a test copy: macOS opened the new Perch in 0.11 to 0.15 seconds, and it took over 0.05 to 0.07 seconds after the old one quit."
+    },
+    {
+      "text": "If macOS ever refuses to open the new copy, Perch falls back to the old way, so an update never leaves you without it."
+    },
+    {
+      "heading": "A page for every update"
+    },
+    {
+      "text": "After each update, this page opens on its own and tells you what changed, with screenshots. The updates before it are listed at the bottom."
+    },
+    {
+      "image": "page.png",
+      "alt": "The What's New window showing the page about Perch 0.8.0.",
+      "caption": "The page for 0.8.0, one of the earlier updates listed below."
+    },
+    {
+      "list": [
+        "To read it again, choose **What's New in Perch** from the menu bar icon, or open **Settings > General > Updates**.",
+        "To stop it opening by itself, switch off **What's New after updates** in **Settings > Features**."
+      ]
+    }
+  ]
+}

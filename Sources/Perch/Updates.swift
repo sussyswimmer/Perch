@@ -87,6 +87,8 @@ final class Updater: ObservableObject {
     @AppStorage("updates.checkedAt") private var checkedAt: Double = 0
     @AppStorage("updates.skipped") private var skipped = ""
     @Published private(set) var phase: Phase = .idle
+    /// True when an update to this version opened this copy (the What's New page opens then).
+    private(set) var justUpdated = false
     private var timer: Timer?
     private var download: UpdateDownload?
 
@@ -125,6 +127,7 @@ final class Updater: ObservableObject {
         if let installed = defaults.string(forKey: "updates.installed") {
             defaults.removeObject(forKey: "updates.installed")
             if installed == Self.current {
+                justUpdated = true
                 NoticeCenter.shared.post(.info(symbol: "arrow.down.circle", title: "Perch " + installed, detail: "Updated"), hold: 4)
                 // The new copy opened, so the previous one, kept until now, can go.
                 if let leftover = defaults.string(forKey: "updates.leftover"), leftover.contains("/TemporaryItems/") {
@@ -435,8 +438,22 @@ final class Updater: ObservableObject {
         }
     }
 
-    /// Quits the normal way, so the system Dock comes back, and opens the new copy.
+    /// Opens the new copy, then quits. macOS starts the new copy as an app of its own, so nothing
+    /// this copy does on its way out can stop it. It waits until this copy is gone (AfterUpdate)
+    /// and takes over at once, and the system Dock stays hidden in between.
     private func restart(at app: URL, version: String) {
+        AfterUpdate.open(app, extra: []) { [weak self] opened in
+            if opened {
+                AppDelegate.shared?.quitForUpdate()
+            } else {
+                self?.reopenAfterQuit(app, version: version)
+            }
+        }
+    }
+
+    /// When macOS would not open the new copy: quit the normal way, so the system Dock comes
+    /// back, and open the new copy once this one is gone.
+    private func reopenAfterQuit(_ app: URL, version: String) {
         let reopen = Process()
         reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
         // open starts the new copy only once this one is gone; before that it would bring this one forward.
@@ -487,6 +504,108 @@ final class Updater: ObservableObject {
             return ("Installing Perch " + release.version + "…", "arrow.down.circle")
         case .failed(let text, _):
             return (text, "exclamationmark.triangle")
+        }
+    }
+}
+
+// MARK: Hand-over
+
+/// How an update hands over from the copy it replaced to the new one.
+///
+/// The old copy asks macOS to open a second copy of the app, with "--after-update <its pid>".
+/// The new copy finishes launching, waits until the old one has quit, and only then starts the
+/// dock, the notch and the rest, so the two never write the same files at once. An old copy that
+/// has not quit after six seconds is asked again, and stopped after ten.
+@MainActor
+enum AfterUpdate {
+    static let flag = "--after-update"
+    private static var watch: DispatchSourceProcess?
+    private static var then: (@MainActor () -> Void)?
+
+    /// The copy this one takes over from, when an update opened it.
+    static var previous: pid_t? {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1),
+              let pid = pid_t(args[index + 1]), pid > 1, pid != getpid()
+        else { return nil }
+        return pid
+    }
+
+    /// Opens app as a new copy that takes over from this one. done(true) once macOS has started it.
+    static func open(_ app: URL, extra: [String], done: @escaping @MainActor (Bool) -> Void) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        // This copy is in front (its Install button was just clicked), so the new one may come
+        // forward with the What's New page.
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        configuration.arguments = [flag, String(getpid())] + extra
+        var answered = false
+        let answer: @MainActor (Bool) -> Void = { opened in
+            guard !answered else { return }
+            answered = true
+            done(opened)
+        }
+        NSWorkspace.shared.openApplication(at: app, configuration: configuration) { running, error in
+            let opened = running != nil && error == nil
+            DispatchQueue.main.async { MainActor.assumeIsolated { answer(opened) } }
+        }
+        // macOS answers in well under a second. Without an answer, the caller falls back.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { answer(false) } }
+    }
+
+    /// Runs go once the copy with this pid has quit.
+    static func wait(for pid: pid_t, then go: @escaping @MainActor () -> Void) {
+        then = go
+        guard isPerch(pid) else { return proceed() }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { proceed() } }
+        watch = source
+        source.resume()
+        // It may have quit between the first look and the watch.
+        guard isPerch(pid) else { return proceed() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            MainActor.assumeIsolated { if then != nil, isPerch(pid) { kill(pid, SIGTERM) } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+            MainActor.assumeIsolated { if then != nil, isPerch(pid) { kill(pid, SIGKILL) } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 11) { MainActor.assumeIsolated { proceed() } }
+    }
+
+    private static func proceed() {
+        watch?.cancel()
+        watch = nil
+        guard let go = then else { return }
+        then = nil
+        go()
+    }
+
+    /// True while pid is a process of this app's name that has not quit.
+    private static func isPerch(_ pid: pid_t) -> Bool {
+        guard kill(pid, 0) == 0 else { return false }
+        var name = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return false }
+        return String(cString: name) == ProcessInfo.processInfo.processName
+    }
+
+    /// --relaunch-probe <file>: the copy that --relaunch-test opened notes that it took over, and quits.
+    static func probe() -> Bool {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--relaunch-probe"), args.indices.contains(index + 1) else { return false }
+        note("took over", to: args[index + 1])
+        exit(0)
+    }
+
+    /// One line in a --relaunch-test file: the time, this process, what happened.
+    static func note(_ text: String, to path: String) {
+        let line = String(format: "%.3f pid %d %@\n", Date().timeIntervalSince1970, getpid(), text)
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? line.write(toFile: path, atomically: true, encoding: .utf8)
         }
     }
 }
@@ -778,6 +897,9 @@ struct UpdatesSection: View {
                 }
                 Button("Check Now") { Task { await updater.check(asked: true, window: false) } }
                     .disabled(updater.busy)
+                if WhatsNew.shared.hasPages {
+                    Button("What's New") { WhatsNew.shared.show() }
+                }
             }
             let status = updater.status
             SettingsStatus(text: status.text, symbol: status.symbol)
@@ -837,6 +959,16 @@ enum UpdateCheck {
                 let problem = await Updater.shared.install(release, from: link, into: Bundle.main.bundleURL, reopen: false)
                 print(problem.map { "not installed: " + $0 } ?? "installed " + release.version + " at " + Bundle.main.bundlePath)
                 exit(problem == nil ? 0 : 1)
+            }
+            return true
+        }
+        if let path = value(after: "--relaunch-test") {
+            // Opens a second copy of this Perch the way an update does, and quits. The second copy
+            // notes when it takes over (AfterUpdate.probe) and quits too. Times go to <file>.
+            AfterUpdate.note("asked", to: path)
+            AfterUpdate.open(Bundle.main.bundleURL, extra: ["--relaunch-probe", path]) { opened in
+                AfterUpdate.note(opened ? "opened" : "not opened", to: path)
+                exit(opened ? 0 : 1)
             }
             return true
         }

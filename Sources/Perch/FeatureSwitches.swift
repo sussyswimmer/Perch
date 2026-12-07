@@ -523,6 +523,11 @@ enum FeatureCatalog {
                 Updater.shared.apply()
             }
         ),
+        FeatureSwitch(
+            id: "whatsNew", title: "What's New after updates",
+            isOn: { WhatsNew.shared.automatic },
+            set: { WhatsNew.shared.automatic = $0 }
+        ),
     ])
 }
 
