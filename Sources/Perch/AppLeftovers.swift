@@ -188,9 +188,23 @@ enum AppLeftovers {
 
     /// A name for an app that is gone: the last part of its identifier, with a capital.
     static func guessName(_ id: String) -> String {
-        let last = String(plain(id).split(separator: ".").last ?? Substring(id))
-        return last.prefix(1).uppercased() + last.dropFirst()
+        let parts = plain(id).split(separator: ".").map(String.init)
+        guard !parts.isEmpty else { return id }
+        // com.spotify.client is Spotify and us.zoom.xos is Zoom: a last part that names no app
+        // gives way to the one before it.
+        var at = parts.count - 1
+        while at > 1, generic.contains(parts[at].lowercased()) { at -= 1 }
+        var word = parts[at]
+        for suffix in ["macgap", "macos", "desktop", "mac"] where word.lowercased().hasSuffix(suffix) && word.count - suffix.count >= 3 {
+            word = String(word.dropLast(suffix.count))
+            break
+        }
+        return word.prefix(1).uppercased() + word.dropFirst()
     }
+
+    private static let generic: Set<String> = [
+        "client", "mac", "macos", "osx", "app", "desktop", "application", "launcher", "helper", "agent", "main", "xos", "electron", "beta", "nightly",
+    ]
 
     /// The bundle identifier a Library entry is named after, when it is named like one and no
     /// installed app has it. Nil for everything else.

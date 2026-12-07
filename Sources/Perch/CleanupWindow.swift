@@ -2,11 +2,11 @@ import AppKit
 import CoreImage
 import SwiftUI
 
-// Perch Cleaner: a window of its own, opened from Settings > Cleaner and from the panel. It is
-// drawn in the line style of the Perch film: a black ground, white type, white hairlines, square
-// edges, and the film's lines over Perch's mark at the top. Space Lens and the app tools join the
-// sidebar as they are built; until there is more than one section the window shows the cleanup
-// alone, without a sidebar.
+// Perch Cleaner: a window of its own, opened from Settings > Cleaner, the panel, the launcher and
+// the menu bar. It is laid out like CleanMyMac (a sidebar of modules, each with a first screen,
+// a summary and the lists behind it; CleanerModules.swift) and drawn in the line style of the
+// Perch film: a black ground, white type, white hairlines, square edges, and the film's lines
+// over each module's own shape.
 
 // MARK: Style
 
@@ -28,6 +28,12 @@ enum CleanerStyle {
     /// The film's lines over Perch's mark, drawn once with line-field.js into Resources/Cleaner.
     static let header = art("header")
     static let plate = art("plate")
+    private static let heroes: [CleanupSection: NSImage] = Dictionary(uniqueKeysWithValues: CleanupSection.allCases.compactMap { section in
+        art("hero-" + section.rawValue).map { (section, $0) }
+    })
+
+    /// The film's lines over a module's own shape, with the shape at the bottom edge.
+    static func hero(_ section: CleanupSection) -> NSImage? { heroes[section] }
 
     private static func art(_ name: String) -> NSImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Cleaner") else { return nil }
@@ -59,21 +65,24 @@ struct CleanerLabel: View {
 struct CleanerArt: View {
     let image: NSImage?
     let height: CGFloat
+    /// Which part stays when the picture is cut to fit: the module pictures keep their bottom edge.
+    var anchor: Alignment = .center
 
     var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-            } else {
-                Color.black
+        // The picture hangs over a frame that asks for no width of its own, so it never widens
+        // what holds it; what spills over is cut off.
+        Color.black
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            .overlay(alignment: anchor) {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                }
             }
-        }
-        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-        .clipped()
-        .accessibilityHidden(true)
+            .clipped()
+            .accessibilityHidden(true)
     }
 }
 
@@ -236,7 +245,7 @@ enum CleanupSection: String, CaseIterable, Identifiable {
     }
 
     /// True for the sections that are built.
-    var ready: Bool { self == .cleanup }
+    var ready: Bool { self == .cleanup || self == .applications }
 
     static var shown: [CleanupSection] { allCases.filter(\.ready) }
 }
@@ -246,6 +255,8 @@ struct CleanupReview: Identifiable {
     let id = UUID()
     let rows: [CleanupItem]
     let context: CleanupContext
+    /// What "Move to Trash" does. Without one, the cleanup moves the rows and measures again.
+    var perform: (@MainActor (CleanupReview) -> Void)?
 }
 
 @MainActor
@@ -255,6 +266,10 @@ final class CleanupRouter: ObservableObject {
     @Published var review: CleanupReview?
     /// Groups the user opened or closed. A group with more rows than `CleanupPane.long` starts closed.
     @Published var open: [CleanupCategory: Bool] = [:]
+    /// The cleanup's list, after its summary.
+    @Published var cleanupReviewing = false
+    /// The group the list scrolls to when it opens from a line of the summary.
+    @Published var focus: CleanupCategory?
 
     private init() {}
 }
@@ -272,8 +287,6 @@ final class CleanupWindow {
         let window = self.window ?? make()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        // The rows of an earlier scan stay; with none yet, the scan starts now.
-        if CleanupScanner.shared.items.isEmpty, !CleanupScanner.shared.scanning { Cleaner.shared.scan() }
     }
 
     private func make() -> NSWindow {
@@ -289,8 +302,8 @@ final class CleanupWindow {
         window.isOpaque = true
         window.backgroundColor = .black
         window.isReleasedWhenClosed = false
-        window.setContentSize(CGSize(width: 880, height: 700))
-        window.contentMinSize = CGSize(width: 720, height: 520)
+        window.setContentSize(CGSize(width: 1040, height: 720))
+        window.contentMinSize = CGSize(width: 900, height: 600)
         window.center()
         self.window = window
         return window
@@ -300,54 +313,45 @@ final class CleanupWindow {
 struct CleanupWindowView: View {
     /// For pictures. The window is plain black either way, so pictures and the window match.
     var plain = false
+    /// For pictures: each module's first screen.
+    var start = false
     @ObservedObject private var router = CleanupRouter.shared
 
     var body: some View {
         HStack(spacing: 0) {
-            if CleanupSection.shown.count > 1 {
-                sidebar
-                Rectangle().fill(CleanerStyle.hair).frame(width: 1)
+            CleanerSidebar()
+            Rectangle().fill(CleanerStyle.hair).frame(width: 1)
+            Group {
+                switch router.section {
+                case .applications: AppsModule(start: start)
+                default: CleanupModule(start: start)
+                }
             }
-            CleanupPane()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 720, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
+        .frame(minWidth: 900, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
         .background(Color.black)
         .background(shortcuts)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
+        // An app dropped anywhere on the window opens the uninstaller on it.
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let app = urls.first(where: { $0.pathExtension == "app" }) else { return false }
+            AppCenter.shared.open(app)
+            return true
+        }
         .sheet(item: $router.review) { review in
             CleanupReviewSheet(rows: review.rows, context: review.context) {
                 router.review = nil
             } move: {
                 router.review = nil
-                Cleaner.shared.move(review.rows, context: review.context)
-            }
-        }
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(CleanupSection.shown) { section in
-                Button { router.section = section } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: section.symbol).frame(width: 18).accessibilityHidden(true)
-                        Text(section.title)
-                    }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(router.section == section ? CleanerStyle.ink : CleanerStyle.ink2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .background(router.section == section ? Color.white.opacity(0.08) : .clear)
-                    .contentShape(Rectangle())
+                if let perform = review.perform {
+                    perform(review)
+                } else {
+                    Cleaner.shared.move(review.rows, context: review.context)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(router.section == section ? .isSelected : [])
             }
         }
-        .padding(.top, 60)
-        .frame(width: 210)
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     /// Perch has no menu bar of its own, so the window's key commands live here, as in Settings.
@@ -355,8 +359,13 @@ struct CleanupWindowView: View {
         Group {
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w", modifiers: .command)
-            Button("Scan Again") { Cleaner.shared.scan() }
-                .keyboardShortcut("r", modifiers: .command)
+            Button("Scan Again") {
+                switch router.section {
+                case .applications: AppCenter.shared.scan()
+                default: Cleaner.shared.scan()
+                }
+            }
+            .keyboardShortcut("r", modifiers: .command)
             ForEach(Array(CleanupSection.shown.prefix(9).enumerated()), id: \.element) { index, section in
                 Button(section.title) { router.section = section }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
@@ -396,10 +405,11 @@ struct CleanupPane: View {
         }
     }
 
-    /// The film's lines over the mark, and under their base line the name of the window.
+    /// The module's lines, and under their base line its name.
     private var header: some View {
         HStack(alignment: .center, spacing: 16) {
-            Text(CleanupWindow.title)
+            CleanerBackButton { router.cleanupReviewing = false }
+            Text(CleanupSection.cleanup.title)
                 .font(.system(size: 26, weight: .semibold))
                 .tracking(-1.0)
                 .foregroundStyle(CleanerStyle.ink)
@@ -420,7 +430,7 @@ struct CleanupPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .frame(height: 200)
         // In the background, the picture takes the width it is given and adds none of its own.
-        .background(alignment: .top) { CleanerArt(image: CleanerStyle.header, height: 168) }
+        .background(alignment: .top) { CleanerArt(image: CleanerStyle.hero(.cleanup), height: 140, anchor: .bottom) }
     }
 
     private var found: String? {
@@ -442,7 +452,7 @@ struct CleanupPane: View {
     }
 
     /// "Measured 2 minutes ago", or "just now" in the first minute.
-    private static func measured(_ date: Date, now: Date) -> String {
+    static func measured(_ date: Date, now: Date) -> String {
         guard now.timeIntervalSince(date) >= 60 else { return "Measured just now" }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
@@ -457,6 +467,7 @@ struct CleanupPane: View {
     }
 
     private var list: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(groups.enumerated()), id: \.element) { index, category in
@@ -466,6 +477,7 @@ struct CleanupPane: View {
                     CleanupGroupHeader(category: category, rows: rows, open: open) {
                         router.open[category] = !open
                     }
+                    .id(category)
                     if open {
                         ForEach(rows) { item in CleanupRowView(item: item) }
                     }
@@ -474,6 +486,12 @@ struct CleanupPane: View {
             .padding(.vertical, 6)
         }
         .scrollIndicators(.automatic)
+        .onAppear {
+            guard let focus = router.focus else { return }
+            router.focus = nil
+            proxy.scrollTo(focus, anchor: .top)
+        }
+        }
     }
 
     private var footer: some View {
@@ -496,7 +514,7 @@ struct CleanupPane: View {
 }
 
 /// The hairline under the header. While Perch measures or moves, light drifts along it.
-private struct CleanerScanLine: View {
+struct CleanerScanLine: View {
     let running: Bool
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -570,90 +588,19 @@ private struct CleanupGroupHeader: View {
     }
 }
 
-/// One row: its box, the app's icon, the name and path, why it is not ticked, and its size.
-/// A row that is a button (Empty Trash and the like) has the button where the box would act.
+/// One row of the cleanup, with its rule's button (Empty Trash and the like) where it has one.
 private struct CleanupRowView: View {
     let item: CleanupItem
     @ObservedObject private var scanner = CleanupScanner.shared
     @ObservedObject private var cleaner = Cleaner.shared
-    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 14) {
-            if item.action == nil {
-                Toggle(isOn: chosen) { Text(item.title) }
-                    .toggleStyle(CleanerCheckbox())
-                    .disabled(!item.selectable)
-            } else {
-                Color.clear.frame(width: 15, height: 15)
-            }
-            icon
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.system(size: 13)).foregroundStyle(CleanerStyle.ink).lineLimit(1)
-                Text(item.detail)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(CleanerStyle.ink3)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            Spacer(minLength: 12)
-            note
-            Text(item.bytes > 0 ? DiskSize.text(item.bytes) : "–")
-                .font(CleanerStyle.number)
-                .foregroundStyle(CleanerStyle.ink2)
-                .frame(width: 78, alignment: .trailing)
-            trailing
-        }
-        .padding(.horizontal, 28)
-        .frame(minHeight: 50)
-        .background(hovering ? CleanerStyle.hover : Color.clear)
-        .contentShape(Rectangle())
-        .onHover { inside in withAnimation(CleanerStyle.fade) { hovering = inside } }
-        .onTapGesture { if item.selectable, item.action == nil { scanner.set([item.id], chosen: !item.chosen) } }
-        .contextMenu {
-            Button("Always Skip This") { scanner.skip(item) }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
-            Button("Copy Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(item.url.path, forType: .string)
-            }
-        }
-        .accessibilityElement(children: .contain)
+        CleanerItemRow(item: item, chosen: chosen, skip: { scanner.skip(item) }) { trailing }
     }
 
     private var chosen: Binding<Bool> {
         Binding(get: { scanner.items.first { $0.id == item.id }?.chosen ?? item.chosen },
                 set: { scanner.set([item.id], chosen: $0) })
-    }
-
-    /// The app's own icon, in grey like everything else here, or a white symbol for the kind.
-    @ViewBuilder private var icon: some View {
-        if let app = item.ownerURL, FileManager.default.fileExists(atPath: app.path) {
-            Image(nsImage: GreyIcons.icon(app.path))
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
-        } else {
-            Image(systemName: item.category.symbol)
-                .font(.system(size: 13, weight: .light))
-                .foregroundStyle(CleanerStyle.ink3)
-                .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
-        }
-    }
-
-    @ViewBuilder private var note: some View {
-        if let locked = item.locked {
-            HStack(spacing: 6) {
-                Image(systemName: "lock").font(.system(size: 10)).accessibilityHidden(true)
-                Text(locked).lineLimit(1)
-            }
-            .font(.system(size: 11.5))
-            .foregroundStyle(CleanerStyle.ink2)
-        } else if !item.chosen, item.action == nil, let reason = item.reason {
-            Text(reason).font(.system(size: 11.5)).foregroundStyle(CleanerStyle.ink3).lineLimit(1)
-        }
     }
 
     @ViewBuilder private var trailing: some View {

@@ -563,6 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             CleanupScanner.shared.showDemo()
             Cleaner.shared.showDemo()
             Uninstaller.shared.showDemo()
+            AppCenter.shared.showDemo()
             Brew.shared.showDemo()
             MediaTools.shared.showDemo()
         }
@@ -814,7 +815,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return AnyView(PanelRoot().padding(.top, 20).frame(maxHeight: .infinity, alignment: .top))
             }))
         }
-        shots.append(("cleanup-window", CGSize(width: 880, height: 1240), { AnyView(CleanupWindowView(plain: true)) }))
+        // Perch Cleaner: each module's first screen, its summary and its lists.
+        func cleaner(_ name: String, _ section: CleanupSection, height: CGFloat = 720, start: Bool = false, set: @escaping () -> Void = {}) {
+            shots.append(("cleanup-" + name, CGSize(width: 1040, height: height), {
+                CleanupRouter.shared.section = section
+                set()
+                return AnyView(CleanupWindowView(plain: true, start: start))
+            }))
+        }
+        cleaner("start", .cleanup, start: true)
+        cleaner("summary", .cleanup) { CleanupRouter.shared.cleanupReviewing = false }
+        cleaner("window", .cleanup, height: 1240) { CleanupRouter.shared.cleanupReviewing = true }
+        cleaner("apps-start", .applications, start: true)
+        cleaner("apps-summary", .applications) { AppCenter.shared.reviewing = false }
+        cleaner("apps", .applications, height: 820) {
+            AppCenter.shared.reviewing = true
+            AppCenter.shared.tab = .apps
+        }
+        cleaner("apps-leftovers", .applications) {
+            AppCenter.shared.reviewing = true
+            AppCenter.shared.tab = .leftovers
+        }
         shots.append(("cleanup-review", CGSize(width: 580, height: 420), {
             let rows = CleanupScanner.shared.items.filter { $0.chosen && $0.selectable }
             let context = CleanupContext.fake(home: URL(fileURLWithPath: "/Users/you"), root: URL(fileURLWithPath: "/"))

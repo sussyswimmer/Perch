@@ -430,6 +430,35 @@ enum CleanupCheck {
             note(String(rows.count) + " rows, " + DiskSize.text(ticked) + " ticked, " + String(format: "%.1f s", Date().timeIntervalSince(started)) + (context.real ? "" : ", made-up home " + context.home.path))
             exit(0)
         }
+        if args.contains("--apps-check") {
+            // The Applications module's list of this Mac (or of --home), sizes measured; nothing moves.
+            let context = self.context()
+            let started = Date()
+            let casks = context.real ? AppInventory.casks() : [:]
+            var apps = AppInventory.list(context, casks: casks)
+            for at in apps.indices { apps[at].bytes = DiskSize.of(apps[at].url) }
+            let orphans = AppLeftovers.orphans(CleanupPass(context: context, apps: AppIndex.build(context), run: CleanupRun()))
+            let stamp = ISO8601DateFormatter()
+            for app in apps.sorted(by: { ($0.bytes ?? 0) > ($1.bytes ?? 0) }) {
+                print([app.name, app.version, app.source.title, app.kind.title, app.lastOpened.map { stamp.string(from: $0) } ?? "never", DiskSize.text(app.bytes ?? 0), app.cask ?? ""].joined(separator: "\t"))
+            }
+            let counts: [String] = [
+                String(apps.count) + " apps",
+                String(apps.filter { $0.unused() }.count) + " not opened in 90 days",
+                String(apps.filter { $0.kind == .intel }.count) + " Intel only",
+                String(apps.filter { $0.source == .homebrew }.count) + " from Homebrew",
+                String(apps.filter { $0.source == .appStore }.count) + " from the App Store",
+                String(orphans.count) + " leftovers of removed apps",
+                String(format: "%.1f s", Date().timeIntervalSince(started)),
+            ]
+            note(counts.joined(separator: ", "))
+            // The Mach-O reader on made-up headers: a universal file, and a thin Intel one.
+            let universal = Data([0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2, 0x01, 0, 0, 0x07] + [UInt8](repeating: 0, count: 16) + [0x01, 0, 0, 0x0C] + [UInt8](repeating: 0, count: 16))
+            let intel = Data([0xCF, 0xFA, 0xED, 0xFE, 0x07, 0, 0, 0x01])
+            let read = AppInventory.kind(header: universal) == .universal && AppInventory.kind(header: intel) == .intel
+            note(read ? "PASS: the Mach-O reader" : "FAIL: the Mach-O reader")
+            exit(read ? 0 : 1)
+        }
         if let id = value(after: "--leftovers-test") {
             let context = self.context()
             let pass = CleanupPass(context: context, apps: AppIndex.build(context), run: CleanupRun())
