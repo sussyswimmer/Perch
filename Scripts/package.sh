@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds a copy of Perch for download: dist/Perch.app and dist/Perch.zip.
+# Builds a copy of Perch for download: dist/Perch.app, dist/Perch.zip (for the updater) and
+# dist/Perch.dmg (for the download page, Scripts/make-dmg.sh).
 # It leaves /Applications/Perch.app and build/ alone, so the copy you run keeps its permissions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,5 +26,8 @@ ditto -c -k --keepParent dist/Perch.app dist/Perch.zip
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 echo "Packed dist/Perch.zip (Perch $VERSION, $(du -h dist/Perch.zip | cut -f1 | tr -d ' '))"
 shasum -a 256 dist/Perch.zip
+# The disk image the download page links to. The updater keeps using Perch.zip.
+Scripts/make-dmg.sh dist/Perch.app dist/Perch.dmg
 # Installed copies compare the tag with their own version, so the tag is v + CFBundleShortVersionString.
-echo "Publish: gh release create v$VERSION dist/Perch.zip --title \"Perch $VERSION\" --notes-file <notes.md>"
+# Both assets go up: the page links releases/latest/download/Perch.dmg.
+echo "Publish: gh release create v$VERSION dist/Perch.zip dist/Perch.dmg --title \"Perch $VERSION\" --notes-file <notes.md>"
