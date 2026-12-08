@@ -37,23 +37,6 @@ extension Color {
     }
 }
 
-/// Behind-window blur.
-struct VisualEffect: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .hudWindow
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = .behindWindow
-        v.state = .active
-        return v
-    }
-
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {
-        v.material = material
-    }
-}
-
 /// Hover tracking that also works while the app is in the background.
 struct HoverTracker: NSViewRepresentable {
     let onChange: (Bool) -> Void

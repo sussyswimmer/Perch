@@ -40,7 +40,6 @@ enum Film {
     static let selected = Color.white.opacity(0.14)
 
     static let groundNS = NSColor(srgbRed: 0.11, green: 0.11, blue: 0.11, alpha: 1)
-    static let raisedNS = NSColor(srgbRed: 0.15, green: 0.15, blue: 0.15, alpha: 1)
     static let inkNS = NSColor(srgbRed: 0.957, green: 0.953, blue: 0.937, alpha: 1)
     static let hairlineNS = NSColor(white: 1, alpha: 0.12)
     static let strongNS = NSColor(white: 1, alpha: 0.26)

@@ -239,13 +239,6 @@ enum DefaultsKeeper {
         if let restart = entry.restart { runProcess("/usr/bin/killall", [restart]) }
     }
 
-    /// Notes a shell line that undoes a change, for the helper to run if Perch dies.
-    static func noteUndo(_ id: String, _ line: String?) {
-        undo[id] = line
-        UserDefaults.standard.set(undo, forKey: "tweaks.undo")
-        save()
-    }
-
     private static func save() {
         try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
         if entries.isEmpty {

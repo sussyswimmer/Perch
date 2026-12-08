@@ -11,3 +11,7 @@ vendor/Perch Wheel.app/
 .playwright-mcp/
 .impeccable/
 .DS_Store
+
+# Local audit runs and build logs
+.audit-shots/
+*.log

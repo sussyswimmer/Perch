@@ -77,7 +77,6 @@ final class Prefs: ObservableObject {
     @AppStorage("weatherUnits") var weatherUnits: String = "auto"
     /// Off until asked for: macOS then asks whether Perch may know where the Mac is.
     @AppStorage("weatherUseLocation") var weatherUseLocation: Bool = false
-    @AppStorage("wallpaperBackdrop") var wallpaperBackdrop: Bool = false
 
     // Clean up
     /// Paths the cleanup always skips, with everything below them, one on a line.
@@ -142,11 +141,6 @@ final class Prefs: ObservableObject {
     var borderOpacity: Double {
         get { look.border }
         set { setLook { $0.border = newValue } }
-    }
-
-    var tileColor: Color {
-        get { Color(hex: look.tileHex) }
-        set { setLook { $0.tileHex = newValue.hexString } }
     }
 
     var tileOpacity: Double {

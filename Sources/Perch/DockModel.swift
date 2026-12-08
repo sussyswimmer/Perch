@@ -120,10 +120,6 @@ final class DockModel: ObservableObject {
         return out
     }
 
-    func reimportSystemDock() {
-        pinned = DockModel.importSystemDock()
-    }
-
     // MARK: State
 
     func refreshRunning(force: Bool = false) {

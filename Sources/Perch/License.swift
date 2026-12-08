@@ -315,8 +315,6 @@ final class LicenseGate: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private var whenUnlocked: (() -> Void)?
 
-    var isShowing: Bool { window != nil }
-
     func show(key: String? = nil, message: String? = nil, whenUnlocked: @escaping () -> Void) {
         self.whenUnlocked = whenUnlocked
         if let window {

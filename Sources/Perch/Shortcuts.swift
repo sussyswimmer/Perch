@@ -165,12 +165,11 @@ struct ShortcutBinding: Codable, Identifiable, Hashable {
     var action: ShortcutAction
 }
 
-/// Everything "Export" writes and "Import" reads: the custom shortcuts and the keys of tiling
-/// and of the screenshot tool. A key that is null was removed on purpose.
+/// Everything "Export" writes and "Import" reads: the custom shortcuts and the keys of the
+/// screenshot tool. A key that is null was removed on purpose.
 private struct ShortcutFile: Codable {
     var version = 1
     var shortcuts: [ShortcutBinding] = []
-    var tiling: [String: KeyCombo?]?
     var screenshots: [String: KeyCombo?]?
 }
 

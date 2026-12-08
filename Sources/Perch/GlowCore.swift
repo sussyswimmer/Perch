@@ -18,17 +18,6 @@ enum GlowCore {
     /// The app's version, from src/Directory.Build.props.
     static let version: String = readString { rl_version($0, $1) } ?? "0.0.0"
 
-    /// The settings in `directory`'s settings.json, validated by Core, as JSON with the file's field names; the
-    /// defaults when there is no file. Nil only if the library fails.
-    static func loadSettings(directory: String) -> String? {
-        directory.withCString { dir in readString { rl_settings_load(dir, $0, $1) } }
-    }
-
-    /// Validates `json` and writes it to `directory`'s settings.json. Returns RL_OK or a negative status.
-    static func saveSettings(directory: String, json: String) -> Int32 {
-        directory.withCString { dir in json.withCString { rl_settings_save(dir, $0) } }
-    }
-
     /// Calls a string-returning function with a buffer, and once more with a larger one if the string didn't fit.
     static func readString(_ call: (UnsafeMutablePointer<CChar>?, Int32) -> Int32) -> String? {
         var capacity: Int32 = 1024

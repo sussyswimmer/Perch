@@ -511,13 +511,6 @@ private struct Rule: View {
     }
 }
 
-/// A rounded button with a hairline edge: the film's secondary button.
-struct SquareButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        FilmButtonStyle(kind: .secondary, height: 36).makeBody(configuration: configuration)
-    }
-}
-
 /// Markdown inside a line: bold in white semibold, links in white, underlined.
 @MainActor
 enum Prose {

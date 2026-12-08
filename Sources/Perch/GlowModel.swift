@@ -80,11 +80,6 @@ final class GlowModel: ObservableObject {
             ? (Color(linear: primary), Color(linear: secondary)) : nil
     }
 
-    /// The window's visibility, from its occlusion state: the meter runs only while it is on screen.
-    func setWindowVisible(_ visible: Bool) {
-        meter.windowVisible = visible
-    }
-
     /// Applies a preset's look (doc 06 §1: its appearance fields only).
     func apply(preset: GlowPreset) {
         guard let json = settings.encoded() else { return }

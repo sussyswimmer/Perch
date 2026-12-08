@@ -59,7 +59,6 @@ final class Launcher: ObservableObject {
     /// The corner of the window: a floating panel's.
     static let radius: CGFloat = Film.Radius.xl
     static let rowHeight: CGFloat = 38
-    static let headerHeight: CGFloat = 30
     static let listWidth: CGFloat = 280
     static let gridColumns = 8
 
@@ -841,11 +840,7 @@ final class Launcher: ObservableObject {
     /// used most, then the core commands.
     /// The commands ⌘ 1 to ⌘ 6 open, in this order, as far as each is switched on.
     private static let quickIDs = ["page.clipboard", "page.files", "page.emoji", "act.chat", "page.schedule", "act.notes.toggle", "page.windows", "page.quicklinks"]
-    private static let quickLabels = ["page.clipboard": "Clipboard", "page.files": "Files", "page.emoji": "Emoji", "act.chat": "AI Chat", "page.schedule": "Schedule", "act.notes.toggle": "Notes", "page.windows": "Windows", "page.quicklinks": "Quicklinks"]
     private static let digitKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6]
-
-    /// The short name of a quick command.
-    static func quickLabel(_ item: Item) -> String { quickLabels[item.id] ?? item.title }
 
     /// The digit after ⌘ that opens this row, while nothing is typed.
     func quickNumber(_ item: Item) -> Int? {
@@ -1393,10 +1388,6 @@ final class Launcher: ObservableObject {
     func run(_ action: LauncherAction) {
         closeActions()
         action.run()
-    }
-
-    func selectAction(_ index: Int) {
-        if filteredActions.indices.contains(index) { actionSelection = index }
     }
 
     /// Return, or a click: the first action of the row.

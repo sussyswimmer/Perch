@@ -281,11 +281,7 @@ enum SettingsTheme {
     static let rule = Color.white.opacity(0.09)
     static let selection = Film.selected
     static let hover = Film.hover
-    static let tileTop = Color.clear
-    static let tileBottom = Color.clear
     static let tileEdge = Film.hairline
-    static let switchOn = Film.ink
-    static let switchOff = Film.strong
     static let field = Film.well
 }
 

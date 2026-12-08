@@ -6,15 +6,6 @@ import SwiftUI
 // finding is done by the cleanup engine (CleanupRules.swift, AppLeftovers.swift); this file holds
 // the panel's front for it, the sizes, and Homebrew.
 
-struct SizedItem: Identifiable, Equatable {
-    var id: String { url.path }
-    let url: URL
-    let title: String
-    let detail: String
-    var bytes: Int64
-    var chosen: Bool
-}
-
 enum DiskSize {
     /// The room a file or a folder with everything in it takes on disk. A file with several hard
     /// links is counted once. Links to other places are not followed. With stop, the walk asks now
