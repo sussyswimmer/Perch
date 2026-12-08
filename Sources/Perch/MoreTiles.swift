@@ -80,19 +80,17 @@ struct PhotoTile: View {
             return
         }
         let url = URL(fileURLWithPath: path)
-        let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
+        let small = await Task.detached(priority: .utility) { () -> CGImage? in
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 900,
             ]
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            else { return nil }
-            return NSImage(cgImage: small, size: .zero)
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         }.value
-        image = loaded
-        failed = loaded == nil
+        image = small.map { NSImage(cgImage: $0, size: .zero) }
+        failed = small == nil
     }
 
     private func choose() {

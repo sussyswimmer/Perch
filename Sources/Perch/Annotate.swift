@@ -142,9 +142,9 @@ final class AnnotateModel: ObservableObject {
         size = CGSize(width: shot.image.width, height: shot.image.height)
         unit = min(max(max(size.width, size.height) / 420, 2), 10)
         let image = shot.image
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let made = AnnotateModel.pixelate(image)
-            await MainActor.run { self?.pixelated = made }
+        Task { @MainActor [weak self] in
+            let made = await Task.detached(priority: .userInitiated) { AnnotateModel.pixelate(image) }.value
+            self?.pixelated = made
         }
     }
 

@@ -25,15 +25,22 @@ enum AudioHW {
     static func get<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ start: Value) -> Value? {
         var where_ = address(selector, scope)
         var value = start
-        var size = UInt32(MemoryLayout<Value>.size)
-        return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, &value) == noErr ? value : nil
+        let ok = withUnsafeMutableBytes(of: &value) { bytes -> Bool in
+            guard let base = bytes.baseAddress else { return false }
+            var size = UInt32(bytes.count)
+            return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, base) == noErr
+        }
+        return ok ? value : nil
     }
 
     @discardableResult
     static func set<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ value: Value) -> Bool {
         var where_ = address(selector, scope)
         var copy = value
-        return AudioObjectSetPropertyData(object, &where_, 0, nil, UInt32(MemoryLayout<Value>.size), &copy) == noErr
+        return withUnsafeMutableBytes(of: &copy) { bytes -> Bool in
+            guard let base = bytes.baseAddress else { return false }
+            return AudioObjectSetPropertyData(object, &where_, 0, nil, UInt32(bytes.count), base) == noErr
+        }
     }
 
     static func string(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {

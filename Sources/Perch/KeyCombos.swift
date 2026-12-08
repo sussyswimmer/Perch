@@ -621,6 +621,7 @@ enum PermissionAsk {
     /// System Audio Recording has no way to ask macOS whether it is granted, so this one only
     /// explains. True when the user chose to go on; macOS then asks by itself, the first time
     /// Perch listens.
+    @discardableResult
     static func systemAudio(_ why: String) -> Bool {
         explain("System Audio Recording", why)
     }
