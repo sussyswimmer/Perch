@@ -107,16 +107,24 @@ enum TallyRefs {
     }
 
     /// The token a reference draws: the answer on a small rounded chip, a step lighter than the sheet.
-    static func token(_ shown: String) -> NSImage {
+    /// A solid one has a ground of its own, for the picture that follows the pointer over other windows.
+    static func token(_ shown: String, solid: Bool = false) -> NSImage {
         let missing = shown == TallyReferenceAttachment.missing
         let font = TallyPalette.answer
-        let colour = missing ? TallyPalette.dim : TallyPalette.fg
+        let colour = missing ? TallyPalette.secondary : TallyPalette.fg
         let text = NSAttributedString(string: shown, attributes: [.font: font, .foregroundColor: colour])
         let size = tokenSize(shown)
         return NSImage(size: size, flipped: false) { rect in
             let box = rect.insetBy(dx: 1, dy: 0)
-            (missing ? TallyPalette.control : TallyPalette.selected).setFill()
-            NSBezierPath(roundedRect: box, xRadius: Film.Radius.xs, yRadius: Film.Radius.xs).fill()
+            if solid {
+                TallyPalette.lifted.setFill()
+                NSBezierPath(roundedRect: box, xRadius: Film.Radius.xs, yRadius: Film.Radius.xs).fill()
+                TallyPalette.faint.setStroke()
+                NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: Film.Radius.xs - 0.5, yRadius: Film.Radius.xs - 0.5).stroke()
+            } else {
+                (missing ? TallyPalette.control : TallyPalette.selected).setFill()
+                NSBezierPath(roundedRect: box, xRadius: Film.Radius.xs, yRadius: Film.Radius.xs).fill()
+            }
             // The image's bottom stands one point below the descender, so the baseline is here.
             let baseline = 1 - floor(font.descender)
             text.draw(with: NSRect(x: box.minX + tokenPadding, y: baseline, width: box.width, height: 0), options: [], context: nil)

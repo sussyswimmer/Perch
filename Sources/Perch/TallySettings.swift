@@ -57,7 +57,7 @@ struct TallyPane: View {
                 SettingsSection("Sheets") {
                     FeatureToggle("tally.total")
                     FeatureToggle("tally.dividers")
-                    Picker("Definition sheet", selection: Binding(
+                    PickerRow("Definition sheet", selection: Binding(
                         get: { store.sheets.first(where: \.defines)?.id },
                         set: { id in
                             if let id {
@@ -70,7 +70,7 @@ struct TallyPane: View {
                         Text("None").tag(UUID?.none)
                         ForEach(store.ordered.filter { !$0.isBlank || $0.defines }) { sheet in Text(sheet.title).tag(UUID?.some(sheet.id)) }
                     }
-                    Picker("Sheet on the Dock tile", selection: Binding(
+                    PickerRow("Sheet on the Dock tile", selection: Binding(
                         get: { store.sheets.first(where: \.pinned)?.id },
                         set: { id in
                             if let id {

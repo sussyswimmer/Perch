@@ -43,6 +43,15 @@ enum TallyPalette {
         return style
     }()
 
+    /// A divider stays on one row however many dashes it has: its rule is drawn on the first row.
+    static let dividerParagraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        style.paragraphSpacing = 8
+        style.lineBreakMode = .byClipping
+        return style
+    }()
+
     static let headingParagraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
@@ -67,7 +76,7 @@ enum TallyPalette {
         case .label: return [.font: label]
         case .heading: return headingBase
         // The dashes of a divider give way to the rule drawn in their place.
-        case .divider: return [.foregroundColor: NSColor.clear]
+        case .divider: return [.foregroundColor: NSColor.clear, .paragraphStyle: dividerParagraph]
         case .tag: return [.foregroundColor: secondary]
         // A reference draws itself.
         case .reference: return [:]
@@ -947,9 +956,8 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
 
     /// Colours the lines whose text or reading changed since they were last coloured. Colouring
     /// the whole sheet would lay all of it out again after every pause in typing.
-    private func restyle(all: Bool = false) {
+    private func restyle() {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
-        if all { styled = [:] }
         let length = storage.length
         let text = storage.string as NSString
         var began = false
@@ -1112,6 +1120,20 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         }
         for view in answers[shown...] { view.isHidden = true }
         for view in rules[drawn...] { view.isHidden = true }
+        syncHover()
+    }
+
+    /// Sets the wash of each answer from where the pointer rests. A row that scrolls, or that takes
+    /// another line, moves under a pointer at rest, and no event tells it so.
+    private func syncHover() {
+        var point: NSPoint?
+        if let window, !window.ignoresMouseEvents,
+           NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber {
+            point = window.mouseLocationOutsideOfEventStream
+        }
+        for view in answers where !view.isHidden {
+            view.setHover(point.map { view.visibleRect.contains(view.convert($0, from: nil)) } ?? false)
+        }
     }
 
     private func answerView(_ index: Int) -> TallyAnswerView {
@@ -1236,7 +1258,7 @@ final class TallyAnswerView: NSView, NSDraggingSource {
         label.frame = NSRect(x: 10, y: 0, width: max(0, bounds.width - 10 - TallyEditorView.rightInset), height: height)
         label.frame.origin.y = (baseline - label.firstBaselineOffsetFromTop).rounded()
         // A little inside the column and a little taller than the row, so it reads as a row of a list.
-        wash.frame = NSRect(x: 4, y: -2, width: max(0, bounds.width - 10), height: bounds.height + 4)
+        wash.frame = NSRect(x: 4, y: -2, width: max(0, bounds.width - 12), height: bounds.height + 4)
     }
 
     override func updateTrackingAreas() {
@@ -1250,9 +1272,18 @@ final class TallyAnswerView: NSView, NSDraggingSource {
     override func mouseEntered(with event: NSEvent) { setHover(true) }
     override func mouseExited(with event: NSEvent) { setHover(false) }
 
-    private func setHover(_ on: Bool) {
+    func setHover(_ on: Bool) {
+        guard on != hovering else { return }
         hovering = on
-        wash.fill = on ? TallyPalette.hover : nil
+        if downAt == nil { wash.fill = on ? TallyPalette.hover : nil }
+    }
+
+    // A row put away and taken out again for another line starts without a wash.
+    override func viewDidHide() {
+        super.viewDidHide()
+        hovering = false
+        downAt = nil
+        wash.fill = nil
     }
 
     // A click puts the caret on this line, once no second click follows; a double click puts a
@@ -1267,13 +1298,16 @@ final class TallyAnswerView: NSView, NSDraggingSource {
             return
         }
         downAt = event.locationInWindow
+        wash.fill = TallyPalette.selected
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = downAt, hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 3,
               let editor, let item = editor.dragItem(forLine: line) else { return }
         downAt = nil
-        let image = TallyRefs.token(shown)
+        wash.fill = hovering ? TallyPalette.hover : nil
+        // The picture that follows the pointer has a ground of its own: it passes over other windows.
+        let image = TallyRefs.token(shown, solid: true)
         let point = convert(event.locationInWindow, from: nil)
         let dragging = NSDraggingItem(pasteboardWriter: item)
         dragging.setDraggingFrame(NSRect(x: point.x - image.size.width / 2, y: point.y - image.size.height / 2, width: image.size.width, height: image.size.height), contents: image)
@@ -1281,6 +1315,7 @@ final class TallyAnswerView: NSView, NSDraggingSource {
     }
 
     override func mouseUp(with event: NSEvent) {
+        wash.fill = hovering ? TallyPalette.hover : nil
         guard downAt != nil, event.clickCount == 1 else {
             downAt = nil
             return
@@ -1452,6 +1487,11 @@ final class TallyFootView: NSView {
 
     override func mouseEntered(with event: NSEvent) { wash.fill = TallyPalette.hover }
     override func mouseExited(with event: NSEvent) { wash.fill = nil }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        wash.fill = nil
+    }
 
     override func mouseDown(with event: NSEvent) {
         wash.fill = TallyPalette.selected

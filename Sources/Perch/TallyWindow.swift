@@ -7,7 +7,7 @@ import SwiftUI
 // front and gives the keys back when it closes.
 //
 // The same window has a compact form that took Scratchpad's place: Scratchpad's size, always
-// above other windows, the sheets as numbered squares along the top. Scratchpad's key, its tool
+// above other windows, the sheets as numbered chips along the top. Scratchpad's key, its tool
 // in the Quick Panel and the Launcher open it (ScreenTools.swift).
 
 enum TallyMetrics {
@@ -537,7 +537,8 @@ struct TallyView: View {
 }
 
 /// The top row of the compact window: a numbered chip for each sheet, oldest first, as
-/// Scratchpad numbered its pads; a new sheet; and the full window.
+/// Scratchpad numbered its pads; then a new sheet, deleting the open one, the sheet's menu and
+/// the full window.
 struct TallyNumberRow: View {
     @ObservedObject var store: TallyStore
 
@@ -566,7 +567,7 @@ struct TallyNumberRow: View {
             TallyIconButton(symbol: "ellipsis", label: "Sheet Options") { TallySheetMenu.popUp(for: store.shown) }
             TallyIconButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Open in Full Window") { TallyWindow.shared.show(compact: false) }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
         .frame(height: TallyMetrics.header)
         .background(TallyDragArea())
         .overlay(alignment: .bottom) { TallyRule() }

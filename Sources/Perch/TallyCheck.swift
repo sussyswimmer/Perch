@@ -11,7 +11,7 @@ enum TallyCheck {
 
     enum Expect {
         case answer(String)
-        /// Starts with this. Rate-dependent rows of the brief check the currency only.
+        /// Starts with this. Rows that depend on a rate check the currency only.
         case prefix(String)
         /// Any answer at all: a random number, today's date.
         case some
@@ -36,7 +36,8 @@ enum TallyCheck {
             self.phase = phase
             self.launcher = launcher
             rows = table.split(separator: "\n").compactMap { line in
-                let parts = line.components(separatedBy: " | ")
+                // A row with no answer ends at its bar.
+                let parts = line.hasSuffix(" |") ? [String(line.dropLast(2)), ""] : line.components(separatedBy: " | ")
                 guard parts.count == 2 else { return nil }
                 let input = parts[0].trimmingCharacters(in: .whitespaces)
                 let expected = parts[1].trimmingCharacters(in: .whitespaces)
@@ -52,7 +53,7 @@ enum TallyCheck {
     static let rates: [String: Double] = ["USD": 1, "EUR": 0.92, "GBP": 0.79, "JPY": 150, "VND": 25_400, "AUD": 1.52, "CAD": 1.37]
 
     static let groups: [Group] = [
-        Group("4.1 Operators", phase: 1, """
+        Group("Operators", phase: 1, """
         30 + 20 | 50
         30 plus 20 | 50
         3,000 - 12 | 2,988
@@ -71,7 +72,7 @@ enum TallyCheck {
         21 mod 5 | 1
         remainder of 21 divided by 5 | 1
         """),
-        Group("4.2 Percentages, fractions, multipliers", phase: 1, """
+        Group("Percentages, fractions, multipliers", phase: 1, """
         200 + 10% | 220
         10% on 200 | 220
         200 - 10% | 180
@@ -102,9 +103,9 @@ enum TallyCheck {
         20% as dec | 0.2
         $100 as number | 100
         """),
-        // The brief gives "149 mi" for 240 km in miles, but 45.36 kg for 100 pounds; one rule of two
-        // decimal places gives 149.13 mi, so that is the row here.
-        Group("4.3 Units, conversions, rates", phase: 1, """
+        // 240 km in miles is 149.13 mi here, not 149 mi: one rule of two decimal places, the same
+        // that gives 45.36 kg for 100 pounds.
+        Group("Units, conversions, rates", phase: 1, """
         10 km in m | 10,000 m
         days in 3 weeks | 21 days
         100 pounds in kg | 45.36 kg
@@ -121,7 +122,7 @@ enum TallyCheck {
         90 degrees in hours | 6h 0m 0s
         240 km in miles | 149.13 mi
         """),
-        Group("4.4 Currencies", phase: 1, """
+        Group("Currencies", phase: 1, """
         $200 + €200 | ~€
         $100 in EUR | ~€
         $100 in EUR | €92.00
@@ -144,7 +145,7 @@ enum TallyCheck {
         21 % 5 | 1
         0.5 as % | 50%
         1/3 | 0.33
-        1 / 0 | 
+        1 / 0 |
         """),
         Group("Launcher and notch search", phase: 1, launcher: true, """
         lunch was $55 + 25% tip | $68.75
@@ -165,34 +166,34 @@ enum TallyCheck {
         45 usd to vnd | ₫1,143,000
         usd to vnd | $1.00 = ₫25,400
         km m | 1 km = 1,000 m
-        safari | 
-        iphone 15 | 
-        5 km | 
-        $100 | 
-        1password | 
-        I won 5 games | 
-        time in tokyo | 
-        5pm london in sf | 
-        17:30 tokyo to nyc | 
-        in 10 days | 
-        3 weeks from now | 
-        days until dec 25 | 
-        monday in 3 weeks | 
-        top 10 of 2024 | 
-        windows 11 | 
-        define 3d | 
+        safari |
+        iphone 15 |
+        5 km |
+        $100 |
+        1password |
+        I won 5 games |
+        time in tokyo |
+        5pm london in sf |
+        17:30 tokyo to nyc |
+        in 10 days |
+        3 weeks from now |
+        days until dec 25 |
+        monday in 3 weeks |
+        top 10 of 2024 |
+        windows 11 |
+        define 3d |
         """),
-        Group("4.5 Variables", phase: 3, """
+        Group("Variables", phase: 3, """
         discount = 10% | 10%
         monthly rent = $1,900 // 2018 | $1,900.00
         monthly rent = $2,150 // 2019 | $2,150.00
         monthly rent / 4 people | $537.50
         """),
-        Group("4.7 Comments and formatting", phase: 3, """
-        # This is a heading | 
-        --- | 
+        Group("Comments and formatting", phase: 3, """
+        # This is a heading |
+        --- |
         Cost of iPhone: $999 | $999.00
-        // 1 + 2 | 
+        // 1 + 2 |
         $128 + $45 // on 10-02-2019 | $173.00
         $999 (for iPhone 16) | $999.00
         Boeing "747" is $386.8M | $386.8M
@@ -207,26 +208,26 @@ enum TallyCheck {
         items x price | $72.00
         my_rent = $500 | $500.00
         my rent / 2 | $250.00
-        --- | 
-        price | 
+        --- |
+        price |
         """),
-        Group("4.6 Subtotals and totals", phase: 3, """
-        subtotal | 
-        # Trip | 
+        Group("Subtotals and totals", phase: 3, """
+        subtotal |
+        # Trip |
         Flights: $1,240 | $1,240.00
         hotel 4 nights x $180 | $720.00
         subtotal | $1,960.00
         + 8% tax | $2,116.80
         food $60 x 5 | $300.00
         total | $2,416.80
-        # A subtotal stops at a heading | 
+        # A subtotal stops at a heading |
         $100 | $100.00
-        # Heading | 
+        # Heading |
         $20 | $20.00
         $30 | $30.00
         subtotal | $50.00
         $5 | $5.00
-        --- | 
+        --- |
         $7 | $7.00
         subtotal | $7.00
         $10 | $10.00
@@ -234,7 +235,7 @@ enum TallyCheck {
         snacks = subtotal | $6.00
         snacks x 2 | $12.00
         Food: total | $25.00
-        Subtotal: | 
+        Subtotal: |
         - eggs 12 | 12
         - milk 3 | 3
         * bread 2 | 2
@@ -243,18 +244,18 @@ enum TallyCheck {
         -5 | *
         $100 | $100.00
         / $50 | 2
-        # A count among money is left out | 
+        # A count among money is left out |
         nights = 3 | 3
         $10 x nights | $30.00
         subtotal | $30.00
-        # A name used below is not added up | 
+        # A name used below is not added up |
         rate = $50 | $50.00
         crew = 8 | 8
-        subtotal | 
+        subtotal |
         rate x crew | $400.00
         fee = $25 | $25.00
         subtotal | $425.00
-        # Mixed kinds add up the kind most share | 
+        # Mixed kinds add up the kind most share |
         $12 lunch | $12.00
         5 km walk | 5 km
         $8 coffee | $8.00
@@ -263,18 +264,18 @@ enum TallyCheck {
         $120 per 4 | $30.00
         """),
         Group("Launcher and notch search, sheet lines", phase: 3, launcher: true, """
-        rent = $5 + $3 | 
-        subtotal | 
-        total | 
+        rent = $5 + $3 |
+        subtotal |
+        total |
         5 + 5 = 10 | 10
         """),
-        Group("4.6 Tags", phase: 6, """
+        Group("Tags", phase: 6, """
         $20 lunch #food | $20.00
         $30 dinner #food | $30.00
         total of #food | $50.00
         average of #food | $25.00
         """),
-        Group("4.8 Functions", phase: 6, """
+        Group("Functions", phase: 6, """
         larger of 100 and 200 | 200
         smaller of 5 and 10 | 5
         half of 175 | 87.5
@@ -287,7 +288,7 @@ enum TallyCheck {
         clamp 26 between 5 and 25 | 25
         6 is to 60 as 8 is to what | 80
         """),
-        Group("4.9 Dates and time", phase: 6, """
+        Group("Dates and time", phase: 6, """
         June 20 + 3 weeks | 11 July
         3 weeks from today | *
         20 June + 3 weeks | 11 July
@@ -311,7 +312,7 @@ enum TallyCheck {
         noon + 1 hour | 1:00 PM
         2030-06-20 as iso | 2030-06-20
         86400 as date | *
-        June 20 x 2 | 
+        June 20 x 2 |
         maybe 5 | 5
         I may need 3 more | 3
         """),
@@ -323,7 +324,7 @@ enum TallyCheck {
         count of #food | 2
         median of #food | $21.00
         total of #treat | $12.00
-        total of #nothing | 
+        total of #nothing |
         total | $50.00
         larger of 5 km and 3000 m | 5 km
         smaller of $5 and $3 | $3.00

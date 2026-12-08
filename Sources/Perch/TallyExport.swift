@@ -231,11 +231,19 @@ struct TallyPaper {
 
     /// The foot of a sheet: a rule, the name of the figure and the figure.
     func drawFoot(_ name: String, _ figure: String, at origin: CGPoint) {
-        ink.withAlphaComponent(0.5).setFill()
+        (window ? rule : ink.withAlphaComponent(0.5)).setFill()
         NSRect(x: origin.x, y: origin.y + rowGap, width: width, height: hairline).fill()
         let top = origin.y + rowGap + hairline + rowGap
-        NSAttributedString(string: name, attributes: [.font: body, .foregroundColor: dim])
-            .draw(with: NSRect(x: origin.x, y: top, width: textWidth, height: lineHeight + 4), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        if window {
+            // As the foot of the window names its figure: small capitals of the mono face, on the figure's baseline.
+            let caption = TallyPalette.caption
+            NSAttributedString(string: name.uppercased(), attributes: [.font: caption, .foregroundColor: dim, .kern: Film.labelTracking])
+                .draw(with: NSRect(x: origin.x, y: top + (strong.ascender - caption.ascender).rounded(), width: textWidth, height: lineHeight + 4),
+                      options: [.usesLineFragmentOrigin, .usesFontLeading])
+        } else {
+            NSAttributedString(string: name, attributes: [.font: body, .foregroundColor: dim])
+                .draw(with: NSRect(x: origin.x, y: top, width: textWidth, height: lineHeight + 4), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        }
         NSAttributedString(string: figure, attributes: [.font: strong, .foregroundColor: ink, .paragraphStyle: Self.right])
             .draw(with: NSRect(x: origin.x + width - answerWidth, y: top, width: answerWidth, height: lineHeight + 4), options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
     }
