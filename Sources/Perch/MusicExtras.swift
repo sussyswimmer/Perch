@@ -549,7 +549,7 @@ struct PlayerSidePanel: View {
             }
             .padding(18)
             .frame(width: 320, alignment: .leading)
-            .filmPane()
+            .filmPane(radius: Film.Radius.xl)
             .foregroundStyle(Film.ink)
             .environment(\.colorScheme, .dark)
             .padding(.trailing, 40)

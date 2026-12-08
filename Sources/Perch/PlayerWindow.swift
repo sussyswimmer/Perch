@@ -40,7 +40,7 @@ final class PlayerWindow {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
         let window = PlayerScreenWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
-        window.backgroundColor = .black
+        window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
         window.contentView = NSHostingView(rootView: PlayerView())
@@ -137,7 +137,7 @@ struct PlayerView: View {
                     Spacer()
                     if let note {
                         Text(note).font(.system(size: 12, weight: .semibold)).foregroundStyle(Film.ink)
-                            .padding(.horizontal, 12).frame(height: 26).filmPane()
+                            .padding(.horizontal, 12).frame(height: 26).filmPane(radius: Film.Radius.m)
                     }
                     bar.padding(.bottom, 34)
                 }
@@ -188,19 +188,19 @@ struct PlayerView: View {
         case .vinyl:
             ZStack {
                 RecordView(playing: now.playing, tint: vivid).frame(width: side * 0.96, height: side * 0.96).offset(x: side * 0.52)
-                ArtView(side: side, radius: 0)
+                ArtView(side: side, radius: ArtView.corner(side))
             }
             .offset(x: -side * 0.22, y: -size.height * 0.03)
         case .fullArt:
             Color.clear
         case .particles:
-            ArtView(side: side * 0.56, radius: 0)
+            ArtView(side: side * 0.56, radius: ArtView.corner(side * 0.56))
                 .offset(y: -size.height * 0.03)
         case .glow:
-            // No glow in the film: the record and the cover on black.
+            // No glow in the film: the record and the cover on the plain ground.
             ZStack {
                 RecordView(playing: now.playing).frame(width: side * 0.92, height: side * 0.92).offset(x: side * 0.36)
-                ArtView(side: side, radius: 0)
+                ArtView(side: side, radius: ArtView.corner(side))
             }
             .offset(x: -side * 0.12, y: -size.height * 0.03)
         }
@@ -214,7 +214,7 @@ struct PlayerView: View {
                 control("backward.fill", "Previous Track") { media.send(.previous) }
                 control(now.playing ? "pause.fill" : "play.fill", now.playing ? "Pause" : "Play", size: 17) { media.send(.playPause) }
                 control("forward.fill", "Next Track") { media.send(.next) }
-                ArtView(side: 34, radius: 0)
+                ArtView(side: 34, radius: ArtView.corner(34))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(now.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(now.artist).font(.system(size: 11, weight: .medium)).foregroundStyle(Film.secondary).lineLimit(1)
@@ -248,8 +248,8 @@ struct PlayerView: View {
         .foregroundStyle(Film.ink)
         .padding(.horizontal, 18)
         .frame(height: 54)
-        // The film's square pane: black, with a hairline edge. No glass.
-        .filmPane()
+        // The film's pane: a raised card with rounded corners and a hairline edge. No glass.
+        .filmPane(radius: Film.Radius.xl)
     }
 
     private func control(_ symbol: String, _ label: String, size: CGFloat = 13, on: Bool = false, action: @escaping () -> Void) -> some View {
@@ -257,7 +257,7 @@ struct PlayerView: View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .frame(width: 30, height: 30)
-                .background(on ? Film.selected : Color.clear, in: Rectangle())
+                .background(on ? Film.selected : Color.clear, in: Circle())
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -418,10 +418,10 @@ private struct FloatingPlayerView: View {
     var body: some View {
         Group {
             if let now = media.now {
-                MusicCard(style: style, now: now, radius: 0)
+                MusicCard(style: style, now: now, radius: Film.Radius.xl)
             } else {
                 // Nothing plays: a small field of the film's lines, lit where the pointer is, with
-                // the words below it in clear black.
+                // the words below it on the plain ground.
                 VStack(spacing: 10) {
                     LineField(shape: .rise, size: 0.5, x: 0.58, y: 0.74, lines: 5, light: .pointer)
                         .frame(height: 150)
@@ -434,15 +434,16 @@ private struct FloatingPlayerView: View {
                 .background(Film.ground)
             }
         }
-        .clipShape(Rectangle())
-        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+        .clipShape(Film.shape(Film.Radius.xl))
+        .overlay(Film.shape(Film.Radius.xl).strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
         .overlay(alignment: .topTrailing) {
             if hovering {
                 Button { FloatingPlayer.shared.close() } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(Film.ink)
                         .frame(width: 20, height: 20)
-                        .filmPane(Film.ground, edge: Film.strong)
-                        .contentShape(Rectangle())
+                        .background(Film.lifted, in: Circle())
+                        .overlay(Circle().strokeBorder(Film.strong, lineWidth: 1))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .padding(8)

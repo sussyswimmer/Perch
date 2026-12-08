@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Carrier</title>
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#1c1c1c">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,13 +16,13 @@
 <style>
 @font-face{font-family:"JetBrains Mono";src:url("jetbrains-mono.woff2") format("woff2");font-weight:400 700;font-display:swap}
 :root{
-  --ground:#000;--ink:#fff;--ink-2:rgba(255,255,255,.64);--label:rgba(255,255,255,.5);--hair:rgba(255,255,255,.14);--strong:rgba(255,255,255,.3);
+  --ground:#1c1c1c;--raised:#262626;--ink:#F4F3EF;--on-ink:#171717;--ink-2:rgba(255,255,255,.64);--label:rgba(255,255,255,.5);--hair:rgba(255,255,255,.14);--strong:rgba(255,255,255,.3);
   --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
   --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
   --t-label:12px;--t-body:1.0625rem;--t-button:1.0625rem;--t-title:clamp(2.25rem,11vw,3.25rem);
   --ease:cubic-bezier(.2,0,0,1);
-  --cell:8px;--card:min(44vw,184px);
+  --cell:8px;--card:min(44vw,184px);--r:12px;
 }
 *,*::before,*::after{box-sizing:border-box}
 html,body{height:100%}
@@ -58,9 +58,9 @@ h1,p{margin:0}
 .fly{left:calc(var(--cell) * -5);top:calc(var(--cell) * -5.5);width:calc(var(--cell) * 10);height:calc(var(--cell) * 5.5);opacity:0}
 .fly .b{opacity:0}
 .cord{position:absolute;left:-.5px;top:calc(var(--cell) * .75);width:1px;height:var(--s5);background:var(--ink-2)}
-.card{position:absolute;left:calc(var(--card) / -2);top:calc(var(--cell) * .75 + var(--s5));width:var(--card);padding:5px;background:#fff;transform-origin:50% 0}
-.card img{display:block;width:100%;height:auto;min-height:72px;max-height:calc(58cqh - 60px);object-fit:cover;background:var(--hair)}
-.more{position:absolute;right:calc(var(--s2) * -1);top:calc(var(--s2) * -1);min-width:28px;height:28px;padding:0 var(--s2);border:1px solid var(--ink);background:var(--ground);color:var(--ink);font:500 var(--t-label)/26px var(--mono);letter-spacing:.08em;text-align:center}
+.card{position:absolute;left:calc(var(--card) / -2);top:calc(var(--cell) * .75 + var(--s5));width:var(--card);padding:5px;border-radius:var(--r);background:#fff;transform-origin:50% 0}
+.card img{display:block;width:100%;height:auto;min-height:72px;max-height:calc(58cqh - 60px);object-fit:cover;border-radius:calc(var(--r) - 5px);background:var(--hair)}
+.more{position:absolute;right:calc(var(--s2) * -1);top:calc(var(--s2) * -1);min-width:28px;height:28px;padding:0 var(--s2);border:1px solid var(--ink);border-radius:8px;background:var(--raised);color:var(--ink);font:500 var(--t-label)/26px var(--mono);letter-spacing:.08em;text-align:center}
 .more:empty{display:none}
 .launching .sit{opacity:0}
 .launching .fly{opacity:1}
@@ -83,15 +83,15 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
 #detail{max-width:34ch;min-height:2.9em;color:var(--ink-2)}
 .meter{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;height:6px;margin-top:var(--s4);visibility:hidden}
 [data-state=sending] .meter{visibility:visible}
-.meter i{background:var(--hair)}
+.meter i{border-radius:3px;background:var(--hair)}
 .meter i.on{background:var(--ink)}
 
 .act{position:relative;z-index:2;min-height:56px}
 .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;padding:var(--s3) var(--s5);border:0;border-radius:0;background:var(--ink);color:#000;font:600 var(--t-button)/1.1 var(--sans);text-align:center;cursor:pointer;-webkit-user-select:none;user-select:none;transition:background-color .16s var(--ease),opacity .16s var(--ease)}
-.btn:hover{background:rgba(255,255,255,.92)}
-.btn:active{background:rgba(255,255,255,.8)}
-.btn:focus-visible,.hide:focus-visible + .btn{outline:2px solid var(--ink);outline-offset:3px}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;padding:var(--s3) var(--s5);border:0;border-radius:var(--r);background:var(--ink);color:var(--on-ink);font:600 var(--t-button)/1.1 var(--sans);text-align:center;cursor:pointer;-webkit-user-select:none;user-select:none;transition:background-color .16s var(--ease),opacity .16s var(--ease)}
+.btn:hover{background:rgba(244,243,239,.92)}
+.btn:active{background:rgba(244,243,239,.8)}
+.btn:focus-visible,.hide:focus-visible + .btn{outline:2px solid var(--ink);outline-offset:3px;border-radius:var(--r)}
 .btn[hidden]{display:none}
 .hide:disabled + .btn{opacity:.4;pointer-events:none;cursor:default}
 

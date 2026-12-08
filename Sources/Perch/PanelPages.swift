@@ -61,7 +61,7 @@ private struct PageField: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 32)
-        .filmPane(PanelStyle.card, edge: PanelStyle.edge)
+        .filmPane(Film.well, edge: PanelStyle.edge, radius: PanelStyle.inner)
     }
 }
 
@@ -510,9 +510,9 @@ struct ColorsPage: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
                         ForEach(colors.recent, id: \.self) { hex in
                             Button { colors.copy(hex) } label: {
-                                Rectangle()
+                                Film.shape(Film.Radius.s)
                                     .fill(Color(hex: hex))
-                                    .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+                                    .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.strong, lineWidth: 1))
                                     .frame(height: 34)
                             }
                             .buttonStyle(.plain)

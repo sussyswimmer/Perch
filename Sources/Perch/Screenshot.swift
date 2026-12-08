@@ -590,7 +590,7 @@ private final class SelectionView: NSView {
         label(String(Int(rect.width)) + " × " + String(Int(rect.height)), at: CGPoint(x: rect.maxX, y: below ? rect.minY - 8 : rect.minY + 30), centered: false)
     }
 
-    /// A small square black plate with white words. With centered false its right edge is at the point.
+    /// A small rounded plate with white words. With centered false its right edge is at the point.
     private func label(_ text: String, at point: CGPoint, centered: Bool) {
         let words = NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
@@ -602,10 +602,10 @@ private final class SelectionView: NSView {
             x: (centered ? point.x - size.width / 2 : point.x - size.width) - 10, y: point.y - size.height - 8,
             width: size.width + 20, height: size.height + 8
         )
-        NSColor.black.withAlphaComponent(0.88).setFill()
-        NSBezierPath(rect: plate).fill()
+        Film.groundNS.withAlphaComponent(0.92).setFill()
+        NSBezierPath(roundedRect: plate, xRadius: Film.Radius.s, yRadius: Film.Radius.s).fill()
         Film.hairlineNS.setStroke()
-        let edge = NSBezierPath(rect: plate.insetBy(dx: 0.5, dy: 0.5))
+        let edge = NSBezierPath(roundedRect: plate.insetBy(dx: 0.5, dy: 0.5), xRadius: Film.Radius.s - 0.5, yRadius: Film.Radius.s - 0.5)
         edge.lineWidth = 1
         edge.stroke()
         words.draw(at: CGPoint(x: plate.minX + 10, y: plate.minY + 4))
@@ -826,7 +826,7 @@ final class ScrollCapture: ObservableObject {
         controls.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         controls.backgroundColor = .clear
         controls.isOpaque = false
-        controls.hasShadow = false
+        controls.hasShadow = true
         controls.hidesOnDeactivate = false
         let host = NSHostingView(rootView: ScrollBarView(capture: self).frame(width: size.width, height: size.height))
         host.sizingOptions = []
@@ -926,15 +926,16 @@ private struct ScrollBarView: View {
         .padding(.leading, 16)
         .padding(.trailing, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Square black chrome with a hairline edge: no glass.
-        .filmPane(Film.ground)
+        // A rounded graphite bar with a hairline edge: no glass. Its corner is the buttons' corner
+        // plus the space around them.
+        .filmPane(Film.ground, radius: Film.Radius.xl)
         .padding(4)
         .environment(\.colorScheme, .dark)
     }
 }
 
-/// The buttons of the capture bars, as the film's square buttons: filled is a white block with
-/// black words, the rest are hairline boxes.
+/// The buttons of the capture bars, as the film's buttons: filled is a block of the ink with
+/// dark words, the rest are quiet rounded boxes with a hairline edge.
 struct ShotPillStyle: ButtonStyle {
     let filled: Bool
 
@@ -949,18 +950,19 @@ private struct ShotButtonFace: View {
     @State private var hover = false
 
     var body: some View {
+        let shape = Film.shape(Film.Radius.m)
         configuration.label
             .font(.system(size: 12, weight: .semibold))
             // The words never give way when the bar is squeezed.
             .lineLimit(1)
             .fixedSize()
-            .foregroundStyle(filled ? Color.black : Film.ink)
+            .foregroundStyle(filled ? Film.onInk : Film.ink)
             .padding(.horizontal, 13)
             .frame(height: 28)
-            .background(Rectangle().fill(filled ? Color.white.opacity(hover ? 0.92 : 1) : (hover ? Film.hover : Color.clear)))
-            .overlay { if !filled { Rectangle().strokeBorder(hover ? Film.strong : Film.hairline, lineWidth: 1) } }
+            .background(filled ? Film.ink.opacity(hover ? 0.92 : 1) : (hover ? Film.hover : Film.control), in: shape)
+            .overlay { if !filled { shape.strokeBorder(hover ? Film.strong : Film.hairline, lineWidth: 1) } }
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .contentShape(Rectangle())
+            .contentShape(shape)
             .onHover { hover = $0 }
             .animation(Film.ease, value: hover)
     }
@@ -974,6 +976,8 @@ struct ShotPickerView: View {
     @State private var appeared = false
 
     var body: some View {
+        // A tile's corner is the panel's corner less the space between them.
+        let tile = Film.shape(Film.Radius.xl - 10)
         HStack(spacing: 8) {
             ForEach(Array(ShotMode.allCases.enumerated()), id: \.element.id) { index, mode in
                 Button { Screenshotter.shared.start(mode) } label: {
@@ -988,9 +992,9 @@ struct ShotPickerView: View {
                     }
                     .foregroundStyle(Film.ink)
                     .frame(width: 106, height: 92)
-                    .background(hovered == mode ? Film.hover : Color.clear)
-                    .overlay(Rectangle().strokeBorder(hovered == mode ? Film.strong : Color.clear, lineWidth: 1))
-                    .contentShape(Rectangle())
+                    .background(hovered == mode ? Film.hover : Color.clear, in: tile)
+                    .overlay(tile.strokeBorder(hovered == mode ? Film.strong : Color.clear, lineWidth: 1))
+                    .contentShape(tile)
                 }
                 .buttonStyle(PressableStyle())
                 .onHover { hovered = $0 ? mode : (hovered == mode ? nil : hovered) }
@@ -998,8 +1002,8 @@ struct ShotPickerView: View {
             }
         }
         .padding(10)
-        // Square black chrome with a hairline edge: no glass, no shadow.
-        .filmPane(Film.ground)
+        // A rounded graphite panel with a hairline edge: no glass, no shadow.
+        .filmPane(Film.ground, radius: Film.Radius.xl)
         .opacity(appeared ? 1 : 0)
         .animation(reduceMotion ? .easeOut(duration: 0.1) : Film.ease, value: appeared)
         .onAppear { appeared = true }
@@ -1216,13 +1220,14 @@ struct ShotHUDView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // A square black card with a hairline edge under the notch.
+        // A rounded graphite card with a hairline edge under the notch.
         VStack(spacing: 12) {
             if let shot = hud.shot {
                 Image(decorative: shot.image, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                    .clipShape(Film.shape(Film.Radius.s))
+                    .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
                     .frame(maxWidth: 284, maxHeight: 150)
                     .frame(height: 150)
                     .accessibilityLabel("Screenshot")
@@ -1261,9 +1266,9 @@ struct ShotHUDView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .frame(width: 316)
-        .filmPane(Film.ground)
+        .filmPane(Film.ground, radius: Film.Radius.xl)
         // Drag it anywhere but on a button to throw it away before its time is up.
-        .contentShape(Rectangle())
+        .contentShape(Film.shape(Film.Radius.xl))
         .gesture(
             DragGesture(minimumDistance: 3)
                 .onChanged { _ in hud.dragChanged() }
@@ -1292,8 +1297,8 @@ struct ShotHUDView: View {
             .foregroundStyle(Film.ink)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .filmPane(Film.raised)
-            .contentShape(Rectangle())
+            .filmPane(Film.raised, radius: Film.Radius.m)
+            .contentShape(Film.shape(Film.Radius.m))
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel(title == "OCR" ? "Copy the text in the screenshot" : title)
@@ -1375,7 +1380,8 @@ final class PinBoard: NSObject, NSWindowDelegate {
         view.wantsLayer = true
         view.layer?.contents = shot.image
         view.layer?.contentsGravity = .resizeAspect
-        view.layer?.cornerRadius = 0
+        view.layer?.cornerRadius = Film.Radius.m
+        view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 1
         view.layer?.borderColor = Film.strongNS.cgColor

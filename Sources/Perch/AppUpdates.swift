@@ -432,9 +432,10 @@ private struct UpdateRow: View {
             .buttonStyle(CleanerLineButton(height: 30))
             .disabled(updater.busy)
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 12)
         .frame(minHeight: 56)
-        .background(hovering ? CleanerStyle.hover : Color.clear)
+        .background(hovering ? CleanerStyle.hover : Color.clear, in: Film.shape(Film.Radius.m))
+        .padding(.horizontal, 16)
         .onHover { inside in withAnimation(CleanerStyle.fade) { hovering = inside } }
         .contextMenu {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([update.url]) }

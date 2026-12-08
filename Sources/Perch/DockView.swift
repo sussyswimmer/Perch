@@ -62,7 +62,7 @@ struct DockView: View {
         .padding(.horizontal, 8)
     }
 
-    /// The film's buttons, on the black ground so they read over any wallpaper: Done is the white
+    /// The film's buttons, on the graphite ground so they read over any wallpaper: Done is the ink
     /// block, Add Widgets the hairline box.
     private func pill(_ title: String, symbol: String, filled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -72,7 +72,7 @@ struct DockView: View {
             }
         }
         .buttonStyle(FilmButtonStyle(kind: filled ? .primary : .secondary, height: 21))
-        .background(Film.ground)
+        .background(Film.ground, in: Film.shape(Film.Radius.s))
         .transition(.opacity)
     }
 
@@ -102,7 +102,7 @@ struct DockView: View {
             }
             if lastApp == nil { openApps(size: size) }
         }
-        .dockSurface()
+        .dockSurface(size)
         .contextMenu {
             Button(ui.editing ? "Done Editing" : "Edit Dock") { ui.editing.toggle() }
             Button("Add Widgets…") { Library.shared.show(section: .all) }
@@ -179,12 +179,13 @@ struct DockView: View {
 }
 
 extension View {
-    /// The padded dock background.
-    func dockSurface() -> some View {
-        padding(.horizontal, 10)
+    /// The padded dock background, for tiles of a given height.
+    func dockSurface(_ h: CGFloat) -> some View {
+        let look = LayoutStore.shared.look
+        return padding(.horizontal, 10)
             .padding(.top, 8)
             .padding(.bottom, 11)
-            .background(BarSurface(look: LayoutStore.shared.look))
+            .background(BarSurface(look: look, radius: CGFloat(look.radius) * h / 56))
     }
 }
 
@@ -201,12 +202,12 @@ struct IconTint: ViewModifier {
     }
 }
 
-/// The bar's background, in the film's look: a square pane of the bar's color (black, or the light
-/// ground) with a 1 px hairline edge. No blur, no glass, no shadow. A picture chosen for the bar
-/// sits under the color, which veils it at the bar's opacity.
+/// The bar's background, in the film's look: a rounded pane of the bar's color (graphite, or the
+/// light ground) with a 1 px hairline edge. No blur, no glass, no shadow. A picture chosen for the
+/// bar sits under the color, which veils it at the bar's opacity.
 struct BarSurface: View {
     let look: Look
-    /// Kept for callers; the film's bar is square.
+    /// The corner of the bar. Nil takes the look's own, which is drawn for tiles 56 pt tall.
     var radius: CGFloat?
     var preview = false
     /// Kept for callers; the film draws no shadows.
@@ -215,17 +216,18 @@ struct BarSurface: View {
     var body: some View {
         let ground = Color(hex: look.barHex).greyed
         let light = ground.luminance > 0.5
+        let shape = RoundedRectangle(cornerRadius: max(0, radius ?? CGFloat(look.radius)), style: .continuous)
         ZStack {
             if let name = look.barImage, let image = BarPicture.image(name) {
                 Color.clear
                     .overlay { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
-                    .clipped()
-                Rectangle().fill(ground.opacity(look.barOpacity))
+                    .clipShape(shape)
+                shape.fill(ground.opacity(look.barOpacity))
             } else {
                 // Without a picture the bar is solid, whatever an older layout saved.
-                Rectangle().fill(ground)
+                shape.fill(ground)
             }
-            Rectangle().strokeBorder((light ? Color.black : Color.white).opacity(min(max(look.border, 0), 0.4)), lineWidth: 1)
+            shape.strokeBorder((light ? Color.black : Color.white).opacity(min(max(look.border, 0), 0.4)), lineWidth: 1)
         }
     }
 }

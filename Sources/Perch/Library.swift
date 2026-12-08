@@ -18,7 +18,7 @@ final class Library: NSObject, NSWindowDelegate {
             window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
-            // The film's black ground, as in Settings, so the two windows read as one app.
+            // The film's graphite ground, as in Settings, so the two windows read as one app.
             window.appearance = NSAppearance(named: .darkAqua)
             window.isOpaque = true
             window.backgroundColor = Film.groundNS
@@ -150,7 +150,8 @@ struct LibraryView: View {
             }
             .padding(.horizontal, 9)
             .frame(height: 30)
-            .overlay(Rectangle().strokeBorder(searching ? Film.secondary : Film.hairline, lineWidth: 1).allowsHitTesting(false))
+            .background(Film.well, in: Film.shape(Film.Radius.m))
+            .overlay(Film.shape(Film.Radius.m).strokeBorder(searching ? Film.secondary : Film.hairline, lineWidth: 1).allowsHitTesting(false))
             .animation(Film.ease, value: searching)
             .padding(.bottom, 12)
             row(.presets, "Presets", "square.stack.3d.up")
@@ -184,11 +185,8 @@ struct LibraryView: View {
             .foregroundStyle(selected ? Film.ink : Film.secondary)
             .padding(.horizontal, 8)
             .frame(height: 30)
-            .background(selected ? Film.selected : Color.clear)
-            .overlay(alignment: .leading) {
-                if selected { Rectangle().fill(Color.white).frame(width: 2) }
-            }
-            .contentShape(Rectangle())
+            .background(selected ? Film.selected : Color.clear, in: Film.shape(Film.Radius.m))
+            .contentShape(Film.shape(Film.Radius.m))
         }
         .buttonStyle(PressableStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])

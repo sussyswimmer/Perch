@@ -438,7 +438,7 @@ struct AppsSystemPane: View {
                                 Text("Hide").tag(true)
                             }
                             .labelsHidden()
-                            .fixedSize()
+                            .filmMenu(height: 24)
                             Stepper(value: $rule.minutes, in: 5...480, step: 5) {
                                 Text(String(Int(rule.minutes)) + " min").monospacedDigit()
                             }

@@ -178,7 +178,7 @@ struct MessageNotice: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Film.ink)
                     .frame(width: 32, height: 32)
-                    .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+                    .overlay(Circle().strokeBorder(Film.strong, lineWidth: 1))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(sender).font(.system(size: 13, weight: .semibold)).foregroundStyle(Film.ink).lineLimit(1).truncationMode(.middle)
                     Text(text).font(.system(size: 12)).foregroundStyle(Film.secondary).lineLimit(2)
@@ -187,8 +187,8 @@ struct MessageNotice: View {
                 Button { NoticeCenter.shared.dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(Film.secondary)
                         .frame(width: 20, height: 20)
-                        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
-                        .contentShape(Rectangle())
+                        .overlay(Circle().strokeBorder(Film.hairline, lineWidth: 1))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
@@ -201,13 +201,14 @@ struct MessageNotice: View {
                     .focused($typing)
                     .onSubmit(send)
                 Button(action: send) {
-                    // A white square with a black arrow once there is something to send.
+                    // A white block with a dark arrow once there is something to send. Its corner
+                    // is the field's less the space between them.
                     Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(answer.isEmpty ? Film.label : Color.black)
+                        .foregroundStyle(answer.isEmpty ? Film.label : Film.onInk)
                         .frame(width: 20, height: 20)
-                        .background(answer.isEmpty ? Color.clear : Color.white)
-                        .overlay(Rectangle().strokeBorder(answer.isEmpty ? Film.hairline : Color.white, lineWidth: 1))
-                        .contentShape(Rectangle())
+                        .background(answer.isEmpty ? Color.clear : Film.ink, in: Film.shape(Film.Radius.xs))
+                        .overlay(Film.shape(Film.Radius.xs).strokeBorder(answer.isEmpty ? Film.hairline : Film.ink, lineWidth: 1))
+                        .contentShape(Film.shape(Film.Radius.xs))
                 }
                 .buttonStyle(.plain)
                 .disabled(answer.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -216,7 +217,7 @@ struct MessageNotice: View {
             .padding(.leading, 11)
             .padding(.trailing, 4)
             .frame(height: 28)
-            .filmPane(Film.raised)
+            .filmPane(Film.well, radius: Film.Radius.m)
         }
         // A notice that is being read or answered stays until it is closed.
         .onHover { if $0 { NoticeCenter.shared.keep() } }

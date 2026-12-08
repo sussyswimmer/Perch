@@ -125,7 +125,7 @@ private struct StartupList: View {
         }
         .padding(.horizontal, 28)
         .frame(height: 44)
-        .background(Color.black)
+        .background(Film.ground)
         .overlay(alignment: .bottom) { Rectangle().fill(CleanerStyle.hair).frame(height: 1) }
     }
 

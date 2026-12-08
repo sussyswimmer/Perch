@@ -432,8 +432,8 @@ struct LiveChipsRight: View {
                     .font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Film.ink).fixedSize()
             }
             Button { recorder.stop() } label: {
-                Image(systemName: "stop.fill").font(.system(size: 7, weight: .heavy)).foregroundStyle(.black)
-                    .frame(width: 16, height: 16).background(Color.white, in: Rectangle())
+                Image(systemName: "stop.fill").font(.system(size: 7, weight: .heavy)).foregroundStyle(Film.onInk)
+                    .frame(width: 16, height: 16).background(Film.ink, in: Circle())
             }
             .buttonStyle(.plain)
             .help("Stop the recording")
@@ -473,7 +473,7 @@ struct LiveTab: View {
         content()
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .filmPane()
+            .filmPane(radius: t.radius)
     }
 
     private func heading(_ text: String) -> some View {
@@ -499,8 +499,8 @@ struct LiveTab: View {
                                         .font(.system(size: 11, weight: .medium)).foregroundStyle(color(session.state))
                                 }
                                 .padding(.horizontal, 8).frame(height: 26)
-                                .filmPane(Film.raised)
-                                .contentShape(Rectangle())
+                                .filmPane(Film.lifted, radius: Film.Radius.m)
+                                .contentShape(Film.shape(Film.Radius.m))
                             }
                             .buttonStyle(.plain)
                             .help("Bring its terminal to the front")
@@ -548,10 +548,10 @@ struct LiveTab: View {
         Button(action: action) {
             // On is the film's white block; off is a hairline box.
             Label(title, systemImage: symbol).font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(on ? Color.black : Film.ink)
+                .foregroundStyle(on ? Film.onInk : Film.ink)
                 .padding(.horizontal, 10).frame(height: 26)
-                .filmPane(on ? Color.white : Film.ground, edge: on ? Color.white : Film.hairline)
-                .contentShape(Rectangle())
+                .filmPane(on ? Film.ink : Film.control, edge: on ? Film.ink : Film.hairline, radius: Film.Radius.m)
+                .contentShape(Film.shape(Film.Radius.m))
         }
         .buttonStyle(PressableStyle())
     }

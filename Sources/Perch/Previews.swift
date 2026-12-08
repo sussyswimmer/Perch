@@ -286,8 +286,8 @@ final class PreviewController: ObservableObject {
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
         p.backgroundColor = .clear
         p.isOpaque = false
-        // A square black pane with a hairline edge: no shadow, as everywhere in the film style.
-        p.hasShadow = false
+        // The system's shadow follows the rounded pane, so it stands off the windows under it.
+        p.hasShadow = true
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         let root = PreviewView()
@@ -370,7 +370,7 @@ struct PreviewView: View {
             }
         }
         .padding(12)
-        .filmPane()
+        .filmPane(Film.ground, radius: Film.Radius.xl)
         .onHoverAlways { controller.panelHover($0) }
         .environment(\.colorScheme, .dark)
     }
@@ -384,11 +384,13 @@ struct ThumbView: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                Rectangle().fill(hover ? Film.hover : Color.clear)
+                Film.shape(Film.Radius.m).fill(Film.well)
+                Film.shape(Film.Radius.m).fill(hover ? Film.hover : Color.clear)
                 if let image = thumb.image {
                     Image(decorative: image, scale: 2)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
+                        .clipShape(Film.shape(Film.Radius.xs))
                         .padding(5)
                 } else if thumb.failed {
                     Image(systemName: "macwindow").font(.system(size: 30)).foregroundStyle(Film.secondary)
@@ -397,7 +399,7 @@ struct ThumbView: View {
                 }
             }
             .frame(width: 200, height: 125)
-            .overlay(Rectangle().strokeBorder(hover ? Film.ink : Film.hairline, lineWidth: 1))
+            .overlay(Film.shape(Film.Radius.m).strokeBorder(hover ? Film.ink : Film.hairline, lineWidth: 1))
             .animation(Film.ease, value: hover)
             .overlay(alignment: .topLeading) {
                 if hover && controller.canControlWindows {
@@ -406,7 +408,9 @@ struct ThumbView: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Film.ink)
                             .frame(width: 20, height: 20)
-                            .filmPane(Color.black, edge: Film.strong)
+                            .background(Film.lifted, in: Circle())
+                            .overlay(Circle().strokeBorder(Film.strong, lineWidth: 1))
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .padding(6)

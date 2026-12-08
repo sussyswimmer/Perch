@@ -276,7 +276,7 @@ struct PomodoroTile: View {
                     // One dot for each session of the cycle.
                     HStack(spacing: 3 * t.u) {
                         ForEach(0..<max(timer.settings.cycle, 1), id: \.self) { index in
-                            Rectangle()
+                            Circle()
                                 .fill(index < timer.done % max(timer.settings.cycle, 1) ? color : t.fg.opacity(0.3))
                                 .frame(width: 3.5 * t.u, height: 3.5 * t.u)
                         }
@@ -301,7 +301,7 @@ struct PomodoroTile: View {
         .overlay {
             // The edge of the tile lights up as the session runs.
             if !timer.isIdle {
-                Rectangle().inset(by: 0.5).trim(from: 0, to: timer.progress).stroke(color, style: StrokeStyle(lineWidth: 1))
+                Film.shape(t.radius).inset(by: 0.5).trim(from: 0, to: timer.progress).stroke(color, style: StrokeStyle(lineWidth: 1))
                     .allowsHitTesting(false)
             }
         }
@@ -325,7 +325,7 @@ struct PomodoroTile: View {
             Image(systemName: symbol)
                 .font(.system(size: 9 * t.u, weight: .bold))
                 .frame(width: 21 * t.u, height: 19 * t.u)
-                .overlay(Rectangle().strokeBorder(t.fg.opacity(0.14), lineWidth: 1))
+                .overlay(Film.shape(Film.Radius.s * t.u).strokeBorder(t.fg.opacity(0.14), lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -381,7 +381,7 @@ struct PomodoroSettings: View {
         }
         .font(.system(size: 13))
         .foregroundStyle(Film.ink)
-        // White controls on black: no blue accent in the steppers, slider and menus.
+        // White controls on the dark ground: no blue accent in the steppers, slider and menus.
         .tint(Film.ink)
         .padding(16)
         .frame(width: 320)

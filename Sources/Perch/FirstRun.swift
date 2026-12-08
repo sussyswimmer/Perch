@@ -99,7 +99,7 @@ struct FirstRunView: View {
     }
 
     /// The film's lines across the top, seen from a different place at each step. The words sit
-    /// below them in clear black.
+    /// below them on the clear ground.
     private var hero: some View {
         LineField(shape: .rise, size: 0.5, x: [0.64, 0.42, 0.74][min(step, 2)], y: 0.6, light: .drift, mirror: step == 1)
             .frame(width: Self.size.width, height: 112)
@@ -193,7 +193,7 @@ struct FirstRunView: View {
     }
 }
 
-/// One answer of a step: a square mark, filled when chosen, and the row lit under the pointer.
+/// One answer of a step: a round mark, filled when chosen, and the row lit under the pointer.
 private struct FirstRunOption: View {
     let title: String
     let selected: Bool
@@ -204,8 +204,8 @@ private struct FirstRunOption: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 ZStack {
-                    Rectangle().strokeBorder(selected ? Film.ink : Film.strong, lineWidth: 1)
-                    if selected { Rectangle().fill(Film.ink).padding(3) }
+                    Circle().strokeBorder(selected ? Film.ink : Film.strong, lineWidth: 1)
+                    if selected { Circle().fill(Film.ink).padding(3) }
                 }
                 .frame(width: 12, height: 12)
                 .accessibilityHidden(true)
@@ -216,7 +216,8 @@ private struct FirstRunOption: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 46)
-            .background(selected ? Film.selected : hovering ? Film.hover : Color.clear)
+            // The light sits 4 pt inside the pane, so its corner is the pane's less 4.
+            .background { Film.shape(Film.Radius.l - 4).fill(selected ? Film.selected : hovering ? Film.hover : Color.clear).padding(4) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -246,8 +247,8 @@ private struct StartCard: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
                 .frame(height: 96)
-                .clipShape(Rectangle())
-                .overlay { Rectangle().strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: selected ? 2 : 1) }
+                .clipShape(Film.shape(Film.Radius.l))
+                .overlay { Film.shape(Film.Radius.l).strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: selected ? 2 : 1) }
                 Text(name)
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Film.ink : Film.secondary)

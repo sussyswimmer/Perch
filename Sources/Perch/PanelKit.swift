@@ -8,12 +8,12 @@ enum PanelStyle {
     static let width: CGFloat = 360
     static let pad: CGFloat = 12
     static let gap: CGFloat = 8
-    /// Square corners everywhere: the film's panes are never rounded.
-    static let radius: CGFloat = 0
-    static let inner: CGFloat = 0
+    /// A card's corner, and the corner of what sits inside a card.
+    static let radius: CGFloat = Film.Radius.l
+    static let inner: CGFloat = Film.Radius.m
 
-    /// A card is black with a hairline edge (PanelCard and the buttons draw the edge).
-    static let card = Film.ground
+    /// A card is a step lighter than the ground, with a hairline edge (PanelCard and the buttons draw the edge).
+    static let card = Film.raised
     static let cardHover = Film.hover
     static let cardPressed = Film.selected
     static let edge = Film.hairline
@@ -22,9 +22,9 @@ enum PanelStyle {
     static let dim = Film.secondary
     static let faint = Film.label
     /// The film has no accent colour: what is on, or chosen, is white.
-    static let accent = Color.white
-    /// What sits on white is black.
-    static let onAccent = Color.black
+    static let accent = Film.ink
+    /// What sits on the ink is dark.
+    static let onAccent = Film.onInk
     /// Levels as brightness instead of green, orange and red.
     static let good = Color.white.opacity(0.64)
     static let warn = Color.white.opacity(0.86)
@@ -50,7 +50,7 @@ struct PanelCard<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .filmPane(PanelStyle.card, edge: PanelStyle.edge)
+            .filmPane(PanelStyle.card, edge: PanelStyle.edge, radius: PanelStyle.radius)
     }
 }
 
@@ -83,7 +83,7 @@ struct PanelSection<Content: View>: View {
     }
 }
 
-/// How every button in the panel answers the pointer: a square that is lighter under it, lighter
+/// How every button in the panel answers the pointer: a rounded box that is lighter under it, lighter
 /// still when pressed, edged when chosen, dim when it cannot be used. A tint no longer colours it.
 struct PanelButtonStyle: ButtonStyle {
     var selected = false
@@ -104,17 +104,18 @@ struct PanelButtonStyle: ButtonStyle {
 
         var body: some View {
             let fill: Color = selected ? Film.selected : configuration.isPressed ? PanelStyle.cardPressed : hover ? PanelStyle.cardHover : compact ? Color.clear : PanelStyle.card
+            let shape = PanelButtonShape(compact: compact)
             configuration.label
                 .foregroundStyle(PanelStyle.text)
-                .background(Rectangle().fill(fill))
+                .background(shape.fill(fill))
                 .overlay {
                     if selected {
-                        Rectangle().strokeBorder(Film.strong, lineWidth: 1).allowsHitTesting(false)
+                        shape.strokeBorder(Film.strong, lineWidth: 1).allowsHitTesting(false)
                     } else if !compact {
-                        Rectangle().strokeBorder(hover ? Film.strong : PanelStyle.edge, lineWidth: 1).allowsHitTesting(false)
+                        shape.strokeBorder(hover ? Film.strong : PanelStyle.edge, lineWidth: 1).allowsHitTesting(false)
                     }
                 }
-                .contentShape(Rectangle())
+                .contentShape(shape)
                 .opacity(enabled ? 1 : 0.4)
                 .onHover { hover = $0 }
                 .animation(Film.ease, value: hover)
@@ -122,27 +123,36 @@ struct PanelButtonStyle: ButtonStyle {
     }
 }
 
-/// The switch of the panel, drawn as the film's square switch: a hairline box when off, solid white
-/// with a black knob when on. It looks the same while another app is in front.
+/// The box of a panel button. Its corner follows its height: a row as tall as a card takes the
+/// card's corner, a button the inner corner, a chip or a compact button the small one, so nothing
+/// short turns into a pill.
+private struct PanelButtonShape: InsettableShape {
+    var compact: Bool
+    /// How far the edge is drawn inside the box, for a border.
+    var margin: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let radius: CGFloat = compact || rect.height < 26 ? Film.Radius.s : rect.height < 40 ? PanelStyle.inner : PanelStyle.radius
+        return Film.shape(max(0, radius - margin)).path(in: rect.insetBy(dx: margin, dy: margin))
+    }
+
+    func inset(by amount: CGFloat) -> PanelButtonShape {
+        var copy = self
+        copy.margin += amount
+        return copy
+    }
+}
+
+/// The switch of the panel, drawn as the film's switch: a grey capsule when off, the ink with a
+/// dark knob when on. It looks the same while another app is in front.
 struct PanelSwitchStyle: ToggleStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 8) {
                 configuration.label
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Rectangle()
-                        .fill(configuration.isOn ? Color.white : Color.clear)
-                        .overlay(Rectangle().strokeBorder(configuration.isOn ? Color.white : Film.strong, lineWidth: 1))
-                    Rectangle()
-                        .fill(configuration.isOn ? Color.black : Film.secondary)
-                        .frame(width: 12, height: 12)
-                        .padding(3)
-                }
-                .frame(width: 36, height: 18)
-                .animation(reduceMotion ? nil : Film.ease, value: configuration.isOn)
+                FilmSwitchFace(isOn: configuration.isOn)
             }
             .contentShape(Rectangle())
         }
@@ -153,7 +163,7 @@ struct PanelSwitchStyle: ToggleStyle {
     }
 }
 
-/// A square that holds the symbol of a row.
+/// A rounded square that holds the symbol of a row.
 struct PanelGlyph: View {
     let symbol: String
     var on = false
@@ -164,8 +174,8 @@ struct PanelGlyph: View {
             .font(.system(size: size * 0.46, weight: .medium))
             .foregroundStyle(on ? PanelStyle.onAccent : PanelStyle.dim)
             .frame(width: size, height: size)
-            .background(Rectangle().fill(on ? PanelStyle.accent : Film.raised))
-            .overlay { if !on { Rectangle().strokeBorder(PanelStyle.edge, lineWidth: 1) } }
+            .background(Film.shape(Film.corner(size)).fill(on ? PanelStyle.accent : Film.lifted))
+            .overlay { if !on { Film.shape(Film.corner(size)).strokeBorder(PanelStyle.edge, lineWidth: 1) } }
             .accessibilityHidden(true)
     }
 }
@@ -234,7 +244,7 @@ struct PanelRow: View {
                         .foregroundStyle(PanelStyle.dim)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+                        .overlay(Film.shape(Film.Radius.xs).strokeBorder(Film.strong, lineWidth: 1))
                 }
                 if chevron {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(PanelStyle.faint).accessibilityHidden(true)
@@ -257,8 +267,8 @@ struct PanelMeter: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle().fill(Film.hairline)
-                Rectangle().fill(color ?? PanelStyle.level(value)).frame(width: max(height, geo.size.width * min(1, max(0, value))))
+                Capsule().fill(Film.hairline)
+                Capsule().fill(color ?? PanelStyle.level(value)).frame(width: max(height, geo.size.width * min(1, max(0, value))))
             }
         }
         .frame(height: height)
@@ -293,7 +303,7 @@ struct PanelSpark: View {
                         path.move(to: points[0])
                         points.dropFirst().forEach { path.addLine(to: $0) }
                     }
-                    .stroke(color, style: StrokeStyle(lineWidth: 1, lineCap: .butt, lineJoin: .miter))
+                    .stroke(color, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
                 }
             }
         }
@@ -318,7 +328,7 @@ struct PanelStat: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .filmPane(PanelStyle.card, edge: PanelStyle.edge)
+        .filmPane(PanelStyle.card, edge: PanelStyle.edge, radius: PanelStyle.radius)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(value)

@@ -178,7 +178,7 @@ struct TimerTab: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .filmPane()
+        .filmPane(radius: t.radius)
     }
 
     /// The film's buttons: the white block for the one main action, hairline boxes for the rest.
@@ -204,8 +204,9 @@ struct TimerTab: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     Button { DockUI.shared.toggle("notch.pomodoro") } label: {
                         Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).frame(width: 26, height: 22)
-                            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
-                            .contentShape(Rectangle())
+                            .background(Film.control, in: Film.shape(Film.Radius.s))
+                            .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
+                            .contentShape(Film.shape(Film.Radius.s))
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityLabel("Pomodoro settings")
@@ -215,7 +216,7 @@ struct TimerTab: View {
                         .foregroundStyle(Film.secondary)
                     HStack(spacing: 5) {
                         ForEach(0..<cycle, id: \.self) { index in
-                            Rectangle().fill(index < pomodoro.done % cycle ? Film.ink : Film.strong).frame(width: 6, height: 6)
+                            Circle().fill(index < pomodoro.done % cycle ? Film.ink : Film.strong).frame(width: 6, height: 6)
                         }
                     }
                 }
@@ -231,11 +232,11 @@ struct TimerTab: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .filmPane()
+        .filmPane(radius: t.radius)
         .overlay {
             // The edge of the pane lights up in white as the session runs.
             if !pomodoro.isIdle {
-                Rectangle().inset(by: 0.5).trim(from: 0, to: pomodoro.progress).stroke(color, style: StrokeStyle(lineWidth: 1))
+                Film.shape(t.radius).inset(by: 0.5).trim(from: 0, to: pomodoro.progress).stroke(color, style: StrokeStyle(lineWidth: 1))
                     .allowsHitTesting(false)
             }
         }
@@ -381,7 +382,7 @@ struct ShelfTab: View {
         Group {
             if shelf.paths.isEmpty {
                 // The empty shelf: the film's level lines, still, in a band of their own, and the
-                // words below them in clear black.
+                // words below them on the plain fill.
                 VStack(spacing: 8) {
                     LineField(shape: .level, size: 0.6, y: 0.86, lines: 4, gap: 14, light: .still, rest: 0.18)
                         .frame(height: 40)
@@ -407,7 +408,7 @@ struct ShelfTab: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .filmPane(Film.ground, edge: targeted ? Film.ink : Film.hairline)
+        .filmPane(edge: targeted ? Film.ink : Film.hairline, radius: t.radius)
         .animation(Film.ease, value: targeted)
         .overlay(alignment: .bottomTrailing) {
             if let message {
@@ -415,7 +416,7 @@ struct ShelfTab: View {
                     .font(.system(size: 11, weight: .semibold))
                     .padding(.horizontal, 9)
                     .frame(height: 22)
-                    .filmPane(Film.ground, edge: Film.strong)
+                    .filmPane(Film.lifted, edge: Film.strong, radius: Film.Radius.s)
                     .foregroundStyle(Film.ink)
                     .padding(8)
                     .transition(.opacity)
@@ -521,8 +522,8 @@ private struct ShelfActionTile: View {
             .foregroundStyle(Film.ink)
             .frame(width: side + 14, height: side)
             .background(hovering ? Film.hover : Color.clear)
-            .filmPane(Film.ground, edge: targeted ? Film.ink : hovering ? Film.strong : Film.hairline)
-            .contentShape(Rectangle())
+            .filmPane(edge: targeted ? Film.ink : hovering ? Film.strong : Film.hairline)
+            .contentShape(Film.shape())
             .onHover { hovering = $0 }
             .animation(Film.ease, value: hovering)
             .animation(Film.ease, value: targeted)
@@ -578,9 +579,9 @@ private struct ShelfThumb: View {
             .resizable()
             .aspectRatio(contentMode: thumbnail == nil ? .fit : .fill)
             .frame(width: 58, height: 58)
-            .clipShape(Rectangle())
-            .overlay(Rectangle().strokeBorder(selected ? Film.ink : hovering ? Film.strong : Film.hairline, lineWidth: selected ? 2 : 1))
-            .contentShape(Rectangle())
+            .clipShape(Film.shape(Film.Radius.m))
+            .overlay(Film.shape(Film.Radius.m).strokeBorder(selected ? Film.ink : hovering ? Film.strong : Film.hairline, lineWidth: selected ? 2 : 1))
+            .contentShape(Film.shape(Film.Radius.m))
             .onHover { hovering = $0 }
             .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
             .onTapGesture(perform: toggle)
@@ -753,7 +754,7 @@ struct SearchResults: View {
         .foregroundStyle(Film.ink)
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .filmPane()
+        .filmPane(radius: t.radius)
     }
 
     private func column(_ title: String, _ hits: [NotchSearch.Hit], empty: String) -> some View {
@@ -791,9 +792,9 @@ private struct SearchRow: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 30)
-            .background(top ? Film.selected : hovering ? Film.hover : Color.clear)
+            .background(top ? Film.selected : hovering ? Film.hover : Color.clear, in: Film.shape(Film.Radius.m))
             .animation(Film.ease, value: hovering)
-            .contentShape(Rectangle())
+            .contentShape(Film.shape(Film.Radius.m))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

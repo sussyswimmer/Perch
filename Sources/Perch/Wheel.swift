@@ -366,7 +366,7 @@ struct WheelPane: View {
             Text(key)
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 26, height: 22)
-                .filmPane(Color.clear)
+                .filmPane(Film.control, radius: Film.Radius.xs)
                 .accessibilityHidden(true)
             SettingsLabel(title: title, caption: caption)
         }

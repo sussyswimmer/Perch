@@ -553,7 +553,7 @@ struct AIChatView: View {
         switch turn.state {
         case .waiting:
             // The film's lines with light drifting along them while the answer is on its way; the
-            // status sits below them in clear black.
+            // status sits below them on clear ground.
             VStack(alignment: .leading, spacing: 8) {
                 LineField(shape: .rise, size: 0.55, x: 0.3, y: 0.6, lines: 4, gap: 14, light: .drift)
                     .frame(maxWidth: .infinity)
@@ -591,7 +591,7 @@ struct AIChatView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .filmPane(Film.raised)
+        .filmPane(Film.raised, radius: Film.Radius.m)
     }
 
     private func text(_ raw: String) -> some View {

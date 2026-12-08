@@ -179,10 +179,11 @@ struct AppearancePane: View {
                 }
                 .padding(.vertical, 4)
             }
-            // In the film the bar, tiles and accent are greys of the palette, the bar has square
-            // corners and no shadow, and there is no glass. So the tint, tile and accent colors,
-            // corner radius, shadow, blur and Liquid Glass rows are not shown; their settings stay
-            // saved. The strength of the tint is the veil over a bar picture, so it shows with one.
+            // In the film the bar, tiles and accent are greys of the palette, the bar has no shadow,
+            // and there is no glass. So the tint, tile and accent colors, shadow, blur and Liquid
+            // Glass rows are not shown; their settings stay saved. The bar's corner is the radius of
+            // the Look, which has no row here. The strength of the tint is the veil over a bar
+            // picture, so it shows with one.
             SettingsSection("Bar") {
                 SettingsRow("Picture") {
                     if let name = store.look.barImage {
@@ -243,8 +244,8 @@ private struct PaletteSwatch: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
                 .frame(height: 84)
-                .clipped()
-                .overlay(Rectangle().strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: 1))
+                .clipShape(Film.shape(Film.Radius.m))
+                .overlay(Film.shape(Film.Radius.m).strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: 1))
                 HStack(spacing: 4) {
                     Text(name)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))

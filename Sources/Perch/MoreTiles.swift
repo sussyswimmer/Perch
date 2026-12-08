@@ -53,7 +53,7 @@ struct PhotoTile: View {
             }
         }
         .overlay {
-            if targeted { Rectangle().strokeBorder(t.fg.opacity(0.6), lineWidth: 1) }
+            if targeted { Film.shape(t.radius).strokeBorder(t.fg.opacity(0.6), lineWidth: 1) }
         }
         .task(id: spec.path) { await load() }
         .onTapGesture { if image == nil { choose() } }

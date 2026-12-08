@@ -48,7 +48,7 @@ struct CalendarTab: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .filmPane()
+            .filmPane(radius: t.radius)
             monthCard.frame(width: 186)
         }
         .foregroundStyle(Film.ink)
@@ -89,8 +89,9 @@ struct CalendarTab: View {
                 step("chevron.left", "The day before") { move(-1) }
                 Button { show(Date()) } label: {
                     Text("Today").font(.system(size: 11, weight: .semibold)).padding(.horizontal, 9).frame(height: 22)
-                        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
-                        .contentShape(Rectangle())
+                        .background(Film.control, in: Film.shape(Film.Radius.s))
+                        .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
+                        .contentShape(Film.shape(Film.Radius.s))
                 }
                 .buttonStyle(PressableStyle())
                 .disabled(isToday)
@@ -99,14 +100,15 @@ struct CalendarTab: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .filmPane()
+        .filmPane(radius: t.radius)
     }
 
     private func step(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 10, weight: .bold)).frame(width: 22, height: 22)
-                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
-                .contentShape(Rectangle())
+                .background(Film.control, in: Film.shape(Film.Radius.s))
+                .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
+                .contentShape(Film.shape(Film.Radius.s))
         }
         .buttonStyle(PressableStyle())
         .help(label)
@@ -138,7 +140,7 @@ struct CalendarTab: View {
                 ForEach(whole.prefix(4)) { event in
                     Text(event.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                         .padding(.horizontal, 7).frame(height: 18)
-                        .filmPane(Film.selected, edge: Film.strong)
+                        .filmPane(Film.selected, edge: Film.strong, radius: Film.Radius.xs)
                 }
                 if whole.count > 4 { Text("+" + String(whole.count - 4)).font(.system(size: 10, weight: .semibold)).foregroundStyle(Film.secondary) }
                 Spacer(minLength: 0)
@@ -198,7 +200,7 @@ struct CalendarTab: View {
                 if isToday {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         Rectangle().fill(now).frame(width: 1)
-                            .overlay(alignment: .top) { Rectangle().fill(now).frame(width: 5, height: 5).offset(y: 8) }
+                            .overlay(alignment: .top) { Circle().fill(now).frame(width: 5, height: 5).offset(y: 8) }
                             .frame(maxHeight: .infinity)
                             .offset(x: hours(context.date) * width)
                     }
@@ -211,6 +213,8 @@ struct CalendarTab: View {
 
     private func block(_ event: CalendarService.DayEvent, height: CGFloat) -> some View {
         let times = event.start.formatted(date: .omitted, time: .shortened) + " – " + event.end.formatted(date: .omitted, time: .shortened)
+        // A low block gets the smaller corner, so it does not turn into a pill.
+        let radius = height < 20 ? Film.Radius.xs : Film.Radius.s
         return Button(action: openCalendar) {
             HStack(spacing: 5) {
                 Rectangle().fill(Film.ink).frame(width: 2)
@@ -225,8 +229,8 @@ struct CalendarTab: View {
             .padding(.trailing, 5)
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .filmPane(Film.selected, edge: Film.hairline)
-            .contentShape(Rectangle())
+            .filmPane(Film.selected, edge: Film.hairline, radius: radius)
+            .contentShape(Film.shape(radius))
         }
         .buttonStyle(.plain)
         .help(event.title + ", " + times + (event.place.isEmpty ? "" : ", " + event.place))
@@ -274,10 +278,10 @@ struct CalendarTab: View {
                         Button { show(date) } label: {
                             Text(String(cell - lead + 1))
                                 .font(.system(size: 11, weight: today || chosen ? .bold : .medium)).monospacedDigit()
-                                .foregroundStyle(today ? Color.black : Film.ink)
+                                .foregroundStyle(today ? Film.onInk : Film.ink)
                                 .frame(maxWidth: .infinity).frame(height: 13)
                                 .background {
-                                    if today { Rectangle().fill(now) } else if chosen { Rectangle().fill(Film.selected) }
+                                    if today { Film.shape(Film.Radius.xs).fill(now) } else if chosen { Film.shape(Film.Radius.xs).fill(Film.selected) }
                                 }
                                 .contentShape(Rectangle())
                         }
@@ -291,7 +295,7 @@ struct CalendarTab: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .filmPane()
+        .filmPane(radius: t.radius)
     }
 
     private func shiftMonth(_ months: Int) {

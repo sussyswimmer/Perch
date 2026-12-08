@@ -3,37 +3,80 @@ import Metal
 import QuartzCore
 import SwiftUI
 
-// The Perch line style, the look of the Perch film carried into the whole app: a black ground,
-// white type, square panes with hairline edges, and a few thin lines that follow one line and run
-// out of the frame, with light like a reflection in chrome travelling along them. No colour, no
-// glass, no shadows, no rounded cards. Everything here is the one place those values live.
+// The Perch line style, softened. The look of the Perch film carried into the whole app: white
+// type and hairlines on a dark ground, and a few thin lines that follow one line and run out of the
+// frame, with light like a reflection in chrome travelling along them. Still no colour, no glass
+// and no glow. What changed from the first pass: the ground is graphite instead of pure black,
+// panes step up from it in brightness so a screen has a near and a far, the white is the warm
+// white of the mark, and every pane and control has continuous rounded corners from one scale.
+// Everything here is the one place those values live.
 
 enum Film {
     // MARK: Colour
 
-    static let ground = Color.black
-    static let ink = Color.white
-    /// Secondary text, about 8:1 on black.
-    static let secondary = Color.white.opacity(0.64)
-    /// Small labels, about 5:1 on black.
-    static let label = Color.white.opacity(0.5)
-    static let hairline = Color.white.opacity(0.14)
-    static let strong = Color.white.opacity(0.3)
+    /// The ground of a window: graphite. Panes sit lighter than it, wells darker.
+    static let ground = Color(white: 0.11)
+    /// A card on the ground.
+    static let raised = Color(white: 0.15)
+    /// A pane on a card, a popover, a menu.
+    static let lifted = Color(white: 0.19)
+    /// A field or an inset that takes typing or holds a picture.
+    static let well = Color(white: 0.075)
+    /// The white of the mark (#F4F3EF): type, and the block of a main button.
+    static let ink = Color(red: 0.957, green: 0.953, blue: 0.937)
+    /// Type on an ink block.
+    static let onInk = Color(white: 0.09)
+    /// Secondary text, about 7:1 on the ground.
+    static let secondary = Color.white.opacity(0.68)
+    /// Small labels, about 5:1 on a card.
+    static let label = Color.white.opacity(0.56)
+    static let hairline = Color.white.opacity(0.12)
+    static let strong = Color.white.opacity(0.26)
+    /// The resting fill of a control that is not the main one.
+    static let control = Color.white.opacity(0.06)
     /// Under the pointer.
-    static let hover = Color.white.opacity(0.06)
+    static let hover = Color.white.opacity(0.09)
     /// A chosen row, or a control held down.
-    static let selected = Color.white.opacity(0.11)
-    /// A pane that sits on a pane.
-    static let raised = Color(white: 0.04)
+    static let selected = Color.white.opacity(0.14)
 
-    static let groundNS = NSColor.black
-    static let hairlineNS = NSColor(white: 1, alpha: 0.14)
-    static let strongNS = NSColor(white: 1, alpha: 0.3)
+    static let groundNS = NSColor(srgbRed: 0.11, green: 0.11, blue: 0.11, alpha: 1)
+    static let raisedNS = NSColor(srgbRed: 0.15, green: 0.15, blue: 0.15, alpha: 1)
+    static let inkNS = NSColor(srgbRed: 0.957, green: 0.953, blue: 0.937, alpha: 1)
+    static let hairlineNS = NSColor(white: 1, alpha: 0.12)
+    static let strongNS = NSColor(white: 1, alpha: 0.26)
 
     /// A level as brightness instead of colour: quiet while there is room, full white when it is
     /// nearly gone.
     static func level(_ value: Double) -> Color {
         Color.white.opacity(value >= 0.9 ? 1 : value >= 0.75 ? 0.86 : 0.64)
+    }
+
+    // MARK: Shape
+
+    /// The corner radii. Every rounded corner in Perch takes one of these, or a tile's own radius.
+    /// A shape inside another takes the outer radius less the space between them, so corners stay
+    /// concentric.
+    enum Radius {
+        /// Check boxes, key caps, the smallest chips.
+        static let xs: CGFloat = 4
+        /// Controls up to 24 pt tall, the chosen segment, thumbnails in a row.
+        static let s: CGFloat = 6
+        /// Buttons, fields, menus, rows of a list.
+        static let m: CGFloat = 8
+        /// Cards and panes.
+        static let l: CGFloat = 12
+        /// Floating panels and windows without a title bar.
+        static let xl: CGFloat = 16
+    }
+
+    /// A continuous rounded rectangle, the one shape of panes and controls.
+    static func shape(_ radius: CGFloat = Radius.l) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+    }
+
+    /// The corner of a square picture or tile of a given side, as on an app icon.
+    static func corner(_ side: CGFloat) -> CGFloat {
+        (side * 0.225).rounded()
     }
 
     // MARK: Type
@@ -60,9 +103,13 @@ enum Film {
 }
 
 extension View {
-    /// A square pane: its fill and a 1 px hairline edge. Never a shadow, never a rounded corner.
-    func filmPane(_ fill: Color = Film.ground, edge: Color = Film.hairline) -> some View {
-        background(fill).overlay(Rectangle().strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
+    /// A pane: its fill in a rounded shape with a 1 px hairline edge, and its content cut to the
+    /// same shape. Never a shadow. Pass the radius that fits the pane's size (Film.Radius).
+    func filmPane(_ fill: Color = Film.raised, edge: Color = Film.hairline, radius: CGFloat = Film.Radius.l) -> some View {
+        let shape = Film.shape(radius)
+        return background(fill, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
     }
 
     /// A heading in the film's type: SF Pro, tracked in at large sizes.
@@ -99,8 +146,8 @@ struct FilmRule: View {
 
 // MARK: Buttons
 
-/// The film's buttons. Primary is a white block with black type. Secondary is a hairline box with
-/// a short light that slides along its top edge under the pointer. Quiet is type only.
+/// The film's buttons. Primary is a block of the ink with dark type. Secondary is a quiet rounded
+/// box with a short light that slides along its top edge under the pointer. Quiet is type only.
 struct FilmButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, quiet }
     var kind: Kind = .secondary
@@ -120,22 +167,23 @@ private struct FilmButtonBody: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let shape = Film.shape(height < 26 ? Film.Radius.s : Film.Radius.m)
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .lineLimit(1)
             .padding(.horizontal, kind == .quiet ? 6 : 14)
             .frame(minHeight: height)
-            .foregroundStyle(kind == .primary ? Color.black : (kind == .quiet && !hover ? Film.secondary : Film.ink))
-            .background(fill)
+            .foregroundStyle(kind == .primary ? Film.onInk : (kind == .quiet && !hover ? Film.secondary : Film.ink))
+            .background(fill, in: shape)
             .overlay {
                 if kind == .secondary {
-                    Rectangle().strokeBorder(hover ? Film.strong : Film.hairline, lineWidth: 1)
+                    shape.strokeBorder(hover ? Film.strong : Film.hairline, lineWidth: 1)
                 }
             }
             .overlay(alignment: .top) {
-                if kind == .secondary { EdgeLight(on: hover && enabled && !reduceMotion) }
+                if kind == .secondary { EdgeLight(on: hover && enabled && !reduceMotion).padding(.horizontal, Film.Radius.m) }
             }
-            .contentShape(Rectangle())
+            .contentShape(shape)
             .opacity(enabled ? 1 : 0.4)
             .onHover { hover = $0 }
             .animation(Film.ease, value: hover)
@@ -144,9 +192,9 @@ private struct FilmButtonBody: View {
 
     private var fill: Color {
         switch kind {
-        case .primary: return Color.white.opacity(configuration.isPressed ? 0.8 : hover ? 0.92 : 1)
-        case .secondary: return configuration.isPressed ? Film.selected : hover ? Film.hover : .clear
-        case .quiet: return configuration.isPressed ? Film.hover : .clear
+        case .primary: return Film.ink.opacity(configuration.isPressed ? 0.8 : hover ? 0.92 : 1)
+        case .secondary: return configuration.isPressed ? Film.selected : hover ? Film.hover : Film.control
+        case .quiet: return configuration.isPressed ? Film.selected : hover ? Film.hover : .clear
         }
     }
 }
@@ -158,7 +206,7 @@ struct EdgeLight: View {
     var body: some View {
         GeometryReader { geo in
             Rectangle()
-                .fill(Color.white)
+                .fill(Film.ink)
                 .frame(width: geo.size.width * 0.32, height: 1)
                 .offset(x: on ? geo.size.width * 0.68 : 0)
                 .opacity(on ? 1 : 0)
@@ -171,37 +219,44 @@ struct EdgeLight: View {
     }
 }
 
-/// The film's switch: a square track with a square knob. Off is a hairline box, on is solid white
-/// with a black knob. It slides with an ease-out and never bounces.
-struct FilmSwitch: View {
-    @Binding var isOn: Bool
-    @Environment(\.isEnabled) private var enabled
+/// The drawing of a switch, shared by every switch in Perch: a capsule track with a round knob.
+/// Off is a quiet grey track, on is the ink with a dark knob. It slides with an ease-out and never
+/// bounces.
+struct FilmSwitchFace: View {
+    let isOn: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule().fill(isOn ? Film.ink : Color.white.opacity(0.16))
+            Circle()
+                .fill(isOn ? Film.onInk : Color.white.opacity(0.82))
+                .frame(width: 16, height: 16)
+                .padding(2)
+        }
+        .frame(width: 34, height: 20)
+        .animation(reduceMotion ? nil : Film.ease, value: isOn)
+    }
+}
+
+/// The film's switch.
+struct FilmSwitch: View {
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
         Button { isOn.toggle() } label: {
-            ZStack(alignment: isOn ? .trailing : .leading) {
-                Rectangle()
-                    .fill(isOn ? Color.white : Color.clear)
-                    .overlay(Rectangle().strokeBorder(isOn ? Color.white : Film.strong, lineWidth: 1))
-                Rectangle()
-                    .fill(isOn ? Color.black : Color.white.opacity(0.64))
-                    .frame(width: 12, height: 12)
-                    .padding(3)
-            }
-            .frame(width: 36, height: 18)
-            .contentShape(Rectangle())
+            FilmSwitchFace(isOn: isOn).contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.4)
-        .animation(reduceMotion ? nil : Film.ease, value: isOn)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
     }
 }
 
-/// Square segments: the chosen one is a white block with black text, the others are grey text in
-/// one hairline box. Stands in for the system's rounded segmented control.
+/// Segments: one rounded track, and the chosen one is a block of the ink with dark text. Stands in
+/// for the system's segmented control, which takes the accent colour.
 struct FilmSegments<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
@@ -220,16 +275,18 @@ struct FilmSegments<Value: Hashable>: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                if index > 0 { Rectangle().fill(Film.hairline).frame(width: 1) }
-                FilmSegment(text: label(option), on: option == selection, height: height) {
+        let outer = height < 26 ? Film.Radius.s : Film.Radius.m
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                FilmSegment(text: label(option), on: option == selection, height: height - 4, radius: outer - 2) {
                     if reduceMotion { selection = option } else { withAnimation(Film.ease) { selection = option } }
                 }
             }
         }
+        .padding(2)
         .frame(height: height)
-        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+        .background(Film.control, in: Film.shape(outer))
+        .overlay(Film.shape(outer).strokeBorder(Film.hairline, lineWidth: 1))
         .opacity(enabled ? 1 : 0.4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
@@ -240,19 +297,20 @@ private struct FilmSegment: View {
     let text: String
     let on: Bool
     let height: CGFloat
+    let radius: CGFloat
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Text(text)
-                .font(.system(size: height < 26 ? 11 : 13, weight: .medium))
+                .font(.system(size: height < 22 ? 11 : 13, weight: .medium))
                 .lineLimit(1)
-                .foregroundStyle(on ? Color.black : hovering ? Film.ink : Film.secondary)
-                .padding(.horizontal, height < 26 ? 8 : 12)
+                .foregroundStyle(on ? Film.onInk : hovering ? Film.ink : Film.secondary)
+                .padding(.horizontal, height < 22 ? 7 : 11)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-                .background(on ? Color.white : hovering ? Film.hover : Color.clear)
-                .contentShape(Rectangle())
+                .background(on ? Film.ink : hovering ? Film.hover : Color.clear, in: Film.shape(radius))
+                .contentShape(Film.shape(radius))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -262,15 +320,17 @@ private struct FilmSegment: View {
 }
 
 extension View {
-    /// A pop-up menu without the system's rounded bezel: its text and arrows in a square hairline box.
+    /// A pop-up menu without the system's bezel: its text and arrows in the film's rounded box.
     func filmMenu(height: CGFloat = 28) -> some View {
-        self
+        let shape = Film.shape(height < 26 ? Film.Radius.s : Film.Radius.m)
+        return self
             .buttonStyle(.borderless)
             .fixedSize()
             .padding(.leading, 10)
             .padding(.trailing, 6)
             .frame(height: height)
-            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+            .background(Film.control, in: shape)
+            .overlay(shape.strokeBorder(Film.hairline, lineWidth: 1))
     }
 }
 

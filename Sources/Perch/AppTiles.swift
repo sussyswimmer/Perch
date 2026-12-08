@@ -398,7 +398,7 @@ struct SoloAppTile: View {
     }
 }
 
-/// The name that floats over an icon while the pointer is on it: white type in a square black
+/// The name that floats over an icon while the pointer is on it: white type in a small rounded
 /// pane with a hairline edge.
 struct NameBubble: View {
     let text: String
@@ -409,7 +409,7 @@ struct NameBubble: View {
             .foregroundStyle(Film.ink)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .filmPane()
+            .filmPane(Film.lifted, radius: Film.Radius.s)
             .fixedSize()
             .allowsHitTesting(false)
             .transition(.opacity)
@@ -433,7 +433,7 @@ struct SpacerBlock: View {
             }
             if editing {
                 // A gap cannot be seen, so while the bar is being arranged it gets an outline.
-                Rectangle()
+                Film.shape(min(t.radius, Film.Radius.s))
                     .strokeBorder(t.fg.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
         }
@@ -531,7 +531,7 @@ struct LinkTile: View {
     }
 
     var body: some View {
-        let shape = Rectangle()
+        let shape = Film.shape(Film.corner(t.h * 0.84))
         let picture = url.flatMap { icons.image(for: $0) }
         let inDock = t.h < 100 && !t.preview
         ZStack {
@@ -563,7 +563,8 @@ struct LinkTile: View {
                 .font(.system(size: t.h * 0.13, weight: .heavy))
                 .foregroundStyle(Film.ink)
                 .frame(width: t.h * 0.26, height: t.h * 0.26)
-                .filmPane()
+                .background(Film.lifted, in: Circle())
+                .overlay(Circle().strokeBorder(Film.hairline, lineWidth: 1))
                 .offset(x: t.h * 0.05, y: t.h * 0.05)
         }
         .frame(width: t.h, height: t.h)

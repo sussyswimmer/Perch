@@ -572,15 +572,16 @@ struct HoldHUDView: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Rectangle().fill(Film.hairline)
-                    Rectangle().fill(Color.white).frame(width: filled ? geometry.size.width : 0)
+                    Rectangle().fill(Film.ink).frame(width: filled ? geometry.size.width : 0)
                 }
             }
             .frame(height: 2)
+            .clipShape(Capsule())
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
         .frame(width: 360)
-        .filmPane()
+        .filmPane(Film.ground, radius: Film.Radius.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: hud.run) { _, _ in restart() }
         .onAppear(perform: restart)

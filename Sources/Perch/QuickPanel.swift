@@ -141,7 +141,8 @@ final class QuickPanel: ObservableObject {
         let made = PanelWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         made.isOpaque = false
         made.backgroundColor = .clear
-        made.hasShadow = false
+        // The system's shadow follows the rounded pane the view draws.
+        made.hasShadow = true
         made.level = .popUpMenu
         made.isReleasedWhenClosed = false
         made.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -215,7 +216,7 @@ struct QuickPanelView: View {
     }
 
     @ViewBuilder private func backdrop<S: InsettableShape>(_ shape: S) -> some View {
-        // Solid black with a hairline edge, never glass.
+        // Solid graphite with a hairline edge, never glass.
         Film.ground
             .clipShape(shape)
             .overlay(shape.strokeBorder(Film.hairline, lineWidth: 1))
@@ -237,14 +238,14 @@ struct QuickPanelView: View {
             }
         }
         .padding(10)
-        .background(backdrop(Rectangle()))
+        .background(backdrop(Film.shape(Film.Radius.xl)))
     }
 
     private func ring(_ tools: [Tool]) -> some View {
         let radius: CGFloat = 104
         return ZStack {
-            // A square black pane, as the window ring has; the tools sit on a circle inside it.
-            backdrop(Rectangle())
+            // A round pane, as the window ring has; the tools sit on a circle inside it.
+            backdrop(Circle())
             Circle().strokeBorder(Film.hairline, lineWidth: 1).frame(width: 118, height: 118)
             VStack(spacing: 3) {
                 Text(tools.first { $0.id == model.hovered }?.title ?? "Tools")

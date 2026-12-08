@@ -137,14 +137,17 @@ struct NotchOutline: Shape {
     }
 }
 
-/// The film's ground: black at rest and open, so the panel reads as part of the hardware. The
-/// material setting (glass, tinted, clear, picture) no longer changes it; its storage is kept.
+/// The ground of the panel. Hanging from the top edge it is black, at rest and open, so it reads
+/// as part of the hardware; as a window of its own it is the film's graphite. The material setting
+/// (glass, tinted, clear, picture) no longer changes it; its storage is kept.
 struct NotchBackground: View {
     let look: Look
     var plain = false
+    /// True in the detached window.
+    var detached = false
 
     var body: some View {
-        Film.ground
+        detached ? Film.ground : Color.black
     }
 }
 
@@ -171,7 +174,7 @@ struct CompactNotch: View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
                 LiveChipsLeft(side: side)
-                if activity.music { ArtView(side: side, radius: 0) }
+                if activity.music { ArtView(side: side, radius: ArtView.corner(side)) }
                 if activity.timer {
                     RingGauge(value: timerValue.progress, color: ink, width: 2.5, animated: false).frame(width: side, height: side)
                 }
@@ -221,15 +224,15 @@ struct CompactNotch: View {
 }
 
 extension CompactNotch {
-    /// A small square button on the closed pill: a hairline box.
+    /// A small round button on the closed pill: a hairline ring.
     func mini(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 7.5, weight: .heavy))
                 .foregroundStyle(Film.ink)
                 .frame(width: 16, height: 16)
-                .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
-                .contentShape(Rectangle().inset(by: -2))
+                .overlay(Circle().strokeBorder(Film.strong, lineWidth: 1))
+                .contentShape(Circle().inset(by: -2))
         }
         .buttonStyle(.plain)
         .help(label)
@@ -284,6 +287,8 @@ struct NotchToolbar: View {
 
     /// The band beside the housing is as low as the menu bar, so the buttons are smaller there.
     private var side: CGFloat { housing == nil ? 26 : 22 }
+    /// The corner of a key and of the search field, for their height.
+    private var corner: CGFloat { side < 26 ? Film.Radius.s : Film.Radius.m }
 
     var body: some View {
         if let housing {
@@ -358,7 +363,7 @@ struct NotchToolbar: View {
         }
         .padding(.horizontal, 8)
         .frame(width: width, height: side)
-        .filmPane()
+        .filmPane(Film.well, radius: corner)
     }
 
     private func round(_ symbol: String, _ label: String, active: Bool, named: Bool = false, action: @escaping () -> Void) -> some View {
@@ -371,33 +376,35 @@ struct NotchToolbar: View {
             .padding(.horizontal, named ? 9 : 0)
             .frame(minWidth: (side * 1.18).rounded(), minHeight: side, maxHeight: side)
         }
-        .buttonStyle(NotchKeyStyle(active: active))
+        .buttonStyle(NotchKeyStyle(active: active, radius: corner))
         .help(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
-/// A square key of the toolbar. Plain type at rest, a faint square under the pointer, and the
+/// A key of the toolbar. Plain type at rest, a faint rounded fill under the pointer, and the
 /// film's selected fill with white type for the open tab.
 private struct NotchKeyStyle: ButtonStyle {
     let active: Bool
+    let radius: CGFloat
 
     func makeBody(configuration: Configuration) -> some View {
-        NotchKeyBody(configuration: configuration, active: active)
+        NotchKeyBody(configuration: configuration, active: active, radius: radius)
     }
 }
 
 private struct NotchKeyBody: View {
     let configuration: ButtonStyleConfiguration
     let active: Bool
+    let radius: CGFloat
     @State private var hover = false
 
     var body: some View {
         configuration.label
             .foregroundStyle(active || hover ? Film.ink : Film.secondary)
-            .background(active || configuration.isPressed ? Film.selected : hover ? Film.hover : Color.clear)
-            .contentShape(Rectangle())
+            .background(active || configuration.isPressed ? Film.selected : hover ? Film.hover : Color.clear, in: Film.shape(radius))
+            .contentShape(Film.shape(radius))
             .onHover { hover = $0 }
             .animation(Film.ease, value: hover)
             .animation(Film.ease, value: configuration.isPressed)
@@ -425,8 +432,8 @@ struct HomeTab: View {
                 HStack(spacing: 8) {
                     ForEach(store.tiles) { tile in
                         TileContent(spec: tile)
-                            // Black tiles on the black panel: each stands apart by its hairline edge.
-                            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+                            // Every tile, whatever draws it, gets the same hairline edge.
+                            .overlay(Film.shape(t.radius).strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
                             .contextMenu { TileMenu(spec: tile) }
                             .modifier(PanelTileEditing(spec: tile))
                     }
@@ -495,7 +502,7 @@ struct HomeTab: View {
     }
 }
 
-/// The add button of the Widgets tab: a square hairline pane, brighter under the pointer.
+/// The add button of the Widgets tab: a pane with a tile's corner, brighter under the pointer.
 private struct NotchAddStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         NotchAddBody(configuration: configuration)
@@ -505,15 +512,17 @@ private struct NotchAddStyle: ButtonStyle {
 private struct NotchAddBody: View {
     let configuration: ButtonStyleConfiguration
     @State private var hover = false
+    @Environment(\.tile) private var t
 
     var body: some View {
+        let shape = Film.shape(t.radius)
         configuration.label
             .foregroundStyle(hover ? Film.ink : Film.secondary)
-            // Black under the fill, so the lines of the empty state never show through.
-            .background(configuration.isPressed ? Film.selected : hover ? Film.hover : Color.clear)
-            .background(Film.ground)
-            .overlay(Rectangle().strokeBorder(hover ? Film.strong : Film.hairline, lineWidth: 1))
-            .contentShape(Rectangle())
+            // A solid card under the fill, so the lines of the empty state never show through.
+            .background(configuration.isPressed ? Film.selected : hover ? Film.hover : Color.clear, in: shape)
+            .background(Film.raised, in: shape)
+            .overlay(shape.strokeBorder(hover ? Film.strong : Film.hairline, lineWidth: 1))
+            .contentShape(shape)
             .onHover { hover = $0 }
             .animation(Film.ease, value: hover)
             .animation(Film.ease, value: configuration.isPressed)
@@ -537,9 +546,9 @@ struct PanelTileEditing: ViewModifier {
             .allowsHitTesting(!editing)
             .overlay {
                 if editing {
-                    Rectangle()
+                    Film.shape(t.radius)
                         .strokeBorder(dragging ? Film.ink : Film.strong, lineWidth: 1)
-                        .contentShape(Rectangle())
+                        .contentShape(Film.shape(t.radius))
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -577,10 +586,10 @@ struct PanelTileEditing: ViewModifier {
                     Text(text ?? "").font(.system(size: 11, weight: .bold))
                 }
             }
-            .foregroundStyle(.black)
+            .foregroundStyle(Film.onInk)
             .frame(width: 22, height: 22)
-            .background(Color.white, in: Rectangle())
-            .contentShape(Rectangle().inset(by: -3))
+            .background(Film.ink, in: Circle())
+            .contentShape(Circle().inset(by: -3))
         }
         .buttonStyle(PressableStyle())
         .help(label)
@@ -636,13 +645,14 @@ struct DetachedNotch: View {
 
     var body: some View {
         let look = NotchStore.shared.look
+        let shape = Film.shape(Film.Radius.xl)
         NotchPanelContent(surface: nil)
             .padding(.horizontal, NotchLayout.inset)
             .padding(.top, 4)
             .padding(.bottom, NotchLayout.inset)
-            .background(NotchBackground(look: look))
-            .clipShape(Rectangle())
-            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+            .background(NotchBackground(look: look, detached: true))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
             .environment(\.tile, TileStyle(h: NotchStore.tileHeight, look: look, refined: true))
     }
 }

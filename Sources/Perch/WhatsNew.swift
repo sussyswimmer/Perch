@@ -109,7 +109,7 @@ enum ArticleType {
     }
 }
 
-/// The page's ink: the film's black ground, white type and hairlines.
+/// The page's ink: the film's graphite ground, white type and hairlines.
 enum ArticleInk {
     static let night = Film.ground
     static let hover = Film.hover
@@ -326,7 +326,7 @@ struct ArticlePage: View {
     }
 
     /// The film's lines across the top, behind the window's buttons. The words start below them,
-    /// in clear black.
+    /// on the clear ground.
     private var band: some View {
         LineField(shape: .rise, size: 0.46, x: 0.64, y: 0.62, light: animated && !Self.shooting ? .pointer : .still)
             .frame(width: ArticleMetrics.width, height: ArticleMetrics.band)
@@ -417,7 +417,7 @@ private struct BlockView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     if index > 0 { Rule() }
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
-                        Rectangle()
+                        Circle()
                             .fill(Film.label)
                             .frame(width: 5, height: 5)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
@@ -436,7 +436,7 @@ private struct BlockView: View {
     }
 }
 
-/// Pictures at the width of the column, with square edges and a hairline around each.
+/// Pictures at the width of the column, with rounded corners and a hairline around each.
 private struct Figure: View {
     let images: [NSImage]
     let alt: String?
@@ -450,7 +450,8 @@ private struct Figure: View {
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
-                        .overlay(Rectangle().strokeBorder(ArticleInk.line, lineWidth: 1))
+                        .clipShape(Film.shape(Film.Radius.l))
+                        .overlay(Film.shape(Film.Radius.l).strokeBorder(ArticleInk.line, lineWidth: 1))
                 }
             }
             .frame(width: ArticleMetrics.column, alignment: .leading)
@@ -495,7 +496,7 @@ private struct EarlierRow: View {
         }
         .padding(.vertical, 16)
         .padding(.horizontal, 12)
-        .background(hovering ? ArticleInk.hover : .clear)
+        .background(hovering ? ArticleInk.hover : .clear, in: Film.shape(Film.Radius.m))
         .padding(.horizontal, -12)
         .contentShape(Rectangle())
         .onHover { inside in withAnimation(Film.ease) { hovering = inside } }
@@ -510,7 +511,7 @@ private struct Rule: View {
     }
 }
 
-/// A square button with a hairline edge: the film's secondary button.
+/// A rounded button with a hairline edge: the film's secondary button.
 struct SquareButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         FilmButtonStyle(kind: .secondary, height: 36).makeBody(configuration: configuration)

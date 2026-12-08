@@ -5,21 +5,25 @@ import SwiftUI
 // Perch Cleaner: a window of its own, opened from Settings > Cleaner, the panel, the launcher and
 // the menu bar. It is laid out like CleanMyMac (a sidebar of modules, each with a first screen,
 // a summary and the lists behind it; CleanerModules.swift) and drawn in the line style of the
-// Perch film: a black ground, white type, white hairlines, square edges, and the film's lines
+// Perch film: a graphite ground, white type, white hairlines, rounded controls, and the film's lines
 // over each module's own shape.
 
 // MARK: Style
 
-/// The tokens of the Perch line style: black, white, and white dimmed. No colour.
+/// The tokens of the Perch line style, by the names the Cleaner uses: the film's ink, its greys and
+/// its hairlines. No colour.
 enum CleanerStyle {
-    static let ink = Color.white
+    static let ink = Film.ink
     /// Secondary text.
-    static let ink2 = Color.white.opacity(0.64)
+    static let ink2 = Film.secondary
     /// Labels and quiet text.
-    static let ink3 = Color.white.opacity(0.5)
-    static let hair = Color.white.opacity(0.14)
-    static let hair2 = Color.white.opacity(0.3)
-    static let hover = Color.white.opacity(0.04)
+    static let ink3 = Film.label
+    static let hair = Film.hairline
+    static let hair2 = Film.strong
+    /// A row under the pointer.
+    static let hover = Film.hover
+    /// A chosen row.
+    static let selected = Film.selected
     static let fade = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.16)
     static let sweep = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.7)
     static let mono = Font.system(size: 11, weight: .regular, design: .monospaced)
@@ -61,17 +65,20 @@ struct CleanerLabel: View {
 }
 
 /// The film's lines, cut to the space they are given. Lines run off both edges, so any crop of
-/// the middle reads the same.
+/// the middle reads the same. The pictures are white lines on black, so they are screened onto
+/// the surface under them: the black adds nothing and only the lines show.
 struct CleanerArt: View {
     let image: NSImage?
     let height: CGFloat
     /// Which part stays when the picture is cut to fit: the module pictures keep their bottom edge.
     var anchor: Alignment = .center
+    /// The surface the lines are on.
+    var ground: Color = Film.ground
 
     var body: some View {
         // The picture hangs over a frame that asks for no width of its own, so it never widens
         // what holds it; what spills over is cut off.
-        Color.black
+        ground
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
             .overlay(alignment: anchor) {
                 if let image {
@@ -79,6 +86,7 @@ struct CleanerArt: View {
                         .resizable()
                         .interpolation(.high)
                         .scaledToFill()
+                        .blendMode(.screen)
                 }
             }
             .clipped()
@@ -86,7 +94,7 @@ struct CleanerArt: View {
     }
 }
 
-/// The white block: the button that acts.
+/// The ink block with dark type: the button that acts.
 struct CleanerSolidButton: ButtonStyle {
     var height: CGFloat = 40
 
@@ -102,19 +110,20 @@ private struct SolidButtonBody: View {
     @State private var hovering = false
 
     var body: some View {
+        let shape = Film.shape(Film.Radius.m)
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Color.black)
+            .foregroundStyle(Film.onInk)
             .padding(.horizontal, 18)
             .frame(minHeight: height)
-            .background(configuration.isPressed ? Color(white: 0.74) : hovering ? Color(white: 0.86) : Color.white)
+            .background(Film.ink.opacity(configuration.isPressed ? 0.8 : hovering ? 0.92 : 1), in: shape)
             .opacity(enabled ? 1 : 0.3)
-            .contentShape(Rectangle())
+            .contentShape(shape)
             .onHover { inside in withAnimation(CleanerStyle.fade) { hovering = inside } }
     }
 }
 
-/// A hairline box. On hover a line of light slides once along its top edge.
+/// A quiet rounded box with a hairline edge. On hover a line of light slides once along its top edge.
 struct CleanerLineButton: ButtonStyle {
     var height: CGFloat = 36
 
@@ -132,17 +141,18 @@ private struct LineButtonBody: View {
     @State private var swept = false
 
     var body: some View {
+        let shape = Film.shape(height < 26 ? Film.Radius.s : Film.Radius.m)
         configuration.label
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(CleanerStyle.ink)
             .padding(.horizontal, 14)
             .frame(minHeight: height)
-            .background(configuration.isPressed ? Color.white.opacity(0.06) : Color.clear)
-            .overlay(Rectangle().strokeBorder(hovering ? Color.white.opacity(0.5) : CleanerStyle.hair2, lineWidth: 1))
-            .overlay(alignment: .top) { light }
-            .clipped()
+            .background(configuration.isPressed ? CleanerStyle.selected : hovering ? CleanerStyle.hover : Film.control, in: shape)
+            .overlay(shape.strokeBorder(hovering ? CleanerStyle.hair2 : CleanerStyle.hair, lineWidth: 1))
+            // The light keeps to the straight part of the top edge, clear of the corners.
+            .overlay(alignment: .top) { light.padding(.horizontal, Film.Radius.m) }
             .opacity(enabled ? 1 : 0.3)
-            .contentShape(Rectangle())
+            .contentShape(shape)
             .onHover { inside in
                 withAnimation(CleanerStyle.fade) { hovering = inside }
                 if inside, enabled, !still {
@@ -162,6 +172,7 @@ private struct LineButtonBody: View {
                 .offset(x: swept ? box.size.width : -box.size.width)
         }
         .frame(height: 1)
+        .clipped()
         .allowsHitTesting(false)
     }
 }
@@ -178,8 +189,8 @@ private struct CleanerSweep: View {
     }
 }
 
-/// A square box: a hairline when empty, white with a black tick when on, a black bar when some
-/// of what it stands for is on.
+/// A small rounded box: a hairline when empty, the ink with a dark tick when on, a dark bar when
+/// some of what it stands for is on.
 struct CleanerCheckbox: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         CheckboxBody(configuration: configuration)
@@ -192,22 +203,23 @@ private struct CheckboxBody: View {
 
     var body: some View {
         let filled = configuration.isOn || configuration.isMixed
+        let shape = Film.shape(Film.Radius.xs)
         Button {
             configuration.isOn = configuration.isMixed ? true : !configuration.isOn
         } label: {
             ZStack {
-                Rectangle().fill(filled ? Color.white : Color.clear)
-                Rectangle().strokeBorder(filled ? Color.white : CleanerStyle.hair2, lineWidth: 1)
+                shape.fill(filled ? Film.ink : Color.clear)
+                shape.strokeBorder(filled ? Film.ink : CleanerStyle.hair2, lineWidth: 1)
                 if configuration.isMixed {
-                    Rectangle().fill(Color.black).frame(width: 7, height: 1.5)
+                    Capsule().fill(Film.onInk).frame(width: 7, height: 1.5)
                 } else if configuration.isOn {
                     Image(systemName: "checkmark")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Color.black)
+                        .foregroundStyle(Film.onInk)
                 }
             }
             .frame(width: 15, height: 15)
-            .contentShape(Rectangle())
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.5)
@@ -302,7 +314,7 @@ final class CleanupWindow {
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
         window.isOpaque = true
-        window.backgroundColor = .black
+        window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
         window.setContentSize(CGSize(width: 1040, height: 720))
         window.contentMinSize = CGSize(width: 900, height: 600)
@@ -313,7 +325,7 @@ final class CleanupWindow {
 }
 
 struct CleanupWindowView: View {
-    /// For pictures. The window is plain black either way, so pictures and the window match.
+    /// For pictures. The window is plain graphite either way, so pictures and the window match.
     var plain = false
     /// For pictures: each module's first screen.
     var start = false
@@ -335,7 +347,7 @@ struct CleanupWindowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 900, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
-        .background(Color.black)
+        .background(Film.ground)
         .background(shortcuts)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
@@ -699,7 +711,7 @@ struct CleanupReviewSheet: View {
                 .padding(.vertical, 8)
             }
             .frame(height: 260)
-            .overlay(Rectangle().strokeBorder(CleanerStyle.hair, lineWidth: 1))
+            .filmPane(Film.well, edge: CleanerStyle.hair, radius: Film.Radius.m)
             .padding(.top, 20)
             HStack(spacing: 12) {
                 Spacer()
@@ -714,7 +726,7 @@ struct CleanupReviewSheet: View {
         }
         .padding(28)
         .frame(width: 600)
-        .background(Color.black)
+        .background(Film.ground)
         .environment(\.colorScheme, .dark)
     }
 }
@@ -735,7 +747,8 @@ struct CleanerPane: View {
                     .font(.system(size: 12, design: .monospaced))
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .background(SettingsTheme.field)
+                    .background(SettingsTheme.field, in: Film.shape(Film.Radius.m))
+                    .overlay(Film.shape(Film.Radius.m).strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
                     .frame(height: 90)
                     .accessibilityLabel("Places Perch Cleaner skips")
             }
@@ -754,7 +767,7 @@ struct CleanerPane: View {
     }
 }
 
-/// A black plate in the Settings pane: the film's lines over the mark, the name under their base
+/// A raised plate in the Settings pane: the film's lines over the mark, the name under their base
 /// line, what the last measure found, and the button that opens the window.
 struct CleanerPlate: View {
     @ObservedObject private var scanner = CleanupScanner.shared
@@ -769,7 +782,7 @@ struct CleanerPlate: View {
                 .padding(.bottom, 2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .frame(height: 150)
-                .background(alignment: .top) { CleanerArt(image: CleanerStyle.plate, height: 150) }
+                .background(alignment: .top) { CleanerArt(image: CleanerStyle.plate, height: 150, ground: Film.raised) }
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 16) {
                 Text(summary)
@@ -782,8 +795,7 @@ struct CleanerPlate: View {
             }
             .padding(20)
         }
-        .background(Color.black)
-        .overlay(Rectangle().strokeBorder(CleanerStyle.hair, lineWidth: 1))
+        .filmPane(Film.raised, edge: CleanerStyle.hair)
         .environment(\.colorScheme, .dark)
     }
 

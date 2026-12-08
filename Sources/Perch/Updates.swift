@@ -933,8 +933,8 @@ private struct UpdateBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle().fill(Film.hairline)
-                Rectangle().fill(Film.ink).frame(width: geo.size.width * CGFloat(min(max(value ?? 0, 0), 1)))
+                Capsule().fill(Film.hairline)
+                Capsule().fill(Film.ink).frame(width: geo.size.width * CGFloat(min(max(value ?? 0, 0), 1)))
             }
         }
         .frame(height: 2)

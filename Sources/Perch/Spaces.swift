@@ -42,14 +42,14 @@ struct SpaceSwitcher: View {
         }
     }
 
-    /// A square key on the black ground, so it reads over any wallpaper. The current Space has the
+    /// A small rounded key on the graphite ground, so it reads over any wallpaper. The current Space has the
     /// selected fill, white type and a stronger edge.
     private func chip<Label: View>(active: Bool, @ViewBuilder label: () -> Label) -> some View {
         label()
             .foregroundStyle(active ? Film.ink : Film.secondary)
             .frame(width: 21, height: 21)
             .background(active ? Film.selected : Color.clear)
-            .filmPane(Film.ground, edge: active ? Film.strong : Film.hairline)
+            .filmPane(Film.ground, edge: active ? Film.strong : Film.hairline, radius: Film.Radius.s)
             .contentShape(Rectangle())
     }
 

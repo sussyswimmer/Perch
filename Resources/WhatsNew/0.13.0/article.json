@@ -1,0 +1,61 @@
+{
+  "version": "0.13.0",
+  "date": "2026-12-08",
+  "title": "Perch, softened",
+  "dek": "Round corners are back and the black lifts to graphite. The film's lines, the white type and the hairlines stay.",
+  "hero": "hero.png",
+  "heroAlt": "Perch Settings on its General page: a graphite window with a rounded highlight on the General row, rounded cards with capsule switches, and the film's lines running across the top of the page.",
+  "blocks": [
+    {
+      "heading": "Round again"
+    },
+    {
+      "text": "Every pane, tile, button and field has round corners again, with the same curve macOS uses. Settings, the dock, the notch, the launcher, the panel under the menu bar icon, the window switcher, the screenshot tools, the players and Perch Cleaner all changed together."
+    },
+    {
+      "image": "launcher.png",
+      "alt": "The launcher: a rounded graphite window with favorites, the next meeting, suggestions and commands in rows, a rounded highlight on the first row, and the actions in a rounded strip at the bottom."
+    },
+    {
+      "heading": "Easier to read"
+    },
+    {
+      "text": "The ground is graphite instead of pure black. Cards sit one step brighter and fields one step darker, so a page falls into parts you can find at a glance. The row you are on is a filled, rounded bar."
+    },
+    {
+      "image": "cleaner.png",
+      "alt": "Perch Cleaner on Space Lens: the sidebar with a rounded highlight on Space Lens, the list of folders with capsule meters, the ring map, and rounded buttons along the bottom."
+    },
+    {
+      "heading": "Controls"
+    },
+    {
+      "list": [
+        "**Switches** are a capsule with a round knob.",
+        "**Choices** of two to four options sit in a rounded track, and the chosen one is white.",
+        "**Menus** and **buttons** are rounded boxes. The main action is still a white block.",
+        "**Meters** and progress bars have round ends."
+      ]
+    },
+    {
+      "image": "controls.png",
+      "alt": "The Tiles list in Settings, Widgets: each tile's size in a rounded track with the chosen size in white, and rounded buttons under the list."
+    },
+    {
+      "heading": "What stayed"
+    },
+    {
+      "text": "Perch is still black, white and grey, with hairline edges and small capital labels. The lines from the opening film still run across Settings, the first-run steps and empty places, and still catch the light where the pointer goes. Album art, wallpapers and your icons keep their colour."
+    },
+    {
+      "heading": "Your dock"
+    },
+    {
+      "text": "Saved looks move over once. **Dark** becomes graphite with rounded tiles, **Light** stays paper with black ink, and **Wallpaper** keeps its greys. A border or tile strength you set yourself is kept."
+    },
+    {
+      "image": "dock.png",
+      "alt": "The dock in the Dark palette over a wallpaper: a rounded graphite bar with rounded tiles for music, screen time, a dot clock, battery, apps and focus, then Downloads and the Trash."
+    }
+  ]
+}

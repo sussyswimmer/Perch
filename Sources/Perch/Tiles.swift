@@ -25,7 +25,7 @@ struct GlyphTile: View {
                     .foregroundStyle(t.isLight ? Color.white : Color.black)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(t.fg)
+                    .background(t.fg, in: Capsule())
                     .offset(x: 4, y: -4)
             }
         }
@@ -91,9 +91,9 @@ struct TrashTile: View {
         Image(nsImage: NSImage(named: full ? NSImage.trashFullName : NSImage.trashEmptyName) ?? NSImage())
             .resizable()
             .frame(width: size, height: size)
-            // A file held over it: a square outline, nothing grows.
+            // A file held over it: an outline with a tile's corners, nothing grows.
             .overlay {
-                if targeted { Rectangle().strokeBorder(t.fg.opacity(0.6), lineWidth: 1).allowsHitTesting(false) }
+                if targeted { Film.shape(t.radius).strokeBorder(t.fg.opacity(0.6), lineWidth: 1).allowsHitTesting(false) }
             }
             .animation(Film.ease, value: targeted)
             .contentShape(Rectangle())

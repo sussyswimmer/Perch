@@ -480,7 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The settings window: dark glass from edge to edge, whatever the system's appearance, so it
+    /// The settings window: dark from edge to edge, whatever the system's appearance, so it
     /// reads as one piece with the notch and the dock.
     private func makeSettingsWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsView())
@@ -495,9 +495,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
-        // The film's black ground, solid: no glass shows the desktop through it.
+        // The film's graphite ground, solid: nothing shows the desktop through it.
         window.isOpaque = true
-        window.backgroundColor = .black
+        window.backgroundColor = Film.groundNS
         // An empty toolbar makes the title bar as tall as the one of System Settings.
         let toolbar = NSToolbar(identifier: "PerchSettings")
         toolbar.showsBaselineSeparator = false
@@ -639,7 +639,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // screen, so it is drawn without the desktop under it.
             if let window = self.settingsWindow {
                 let path = directory + "/settings-\(pane.rawValue).png"
-                if CommandLine.arguments.contains("--tall") {
+                if CommandLine.arguments.contains("--drawn") {
+                    // Drawn by the window itself, for when the window server gives no picture.
+                    Self.writePNG(window.contentView, to: path)
+                } else if CommandLine.arguments.contains("--tall") {
                     Self.captureWindow(window, to: path)
                 } else {
                     Self.captureWithBackdrop(window, to: path)

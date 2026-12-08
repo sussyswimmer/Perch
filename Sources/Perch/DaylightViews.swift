@@ -433,15 +433,15 @@ enum DaylightGlyph {
             }
         case .bar:
             let body = NSRect(x: 1, y: middle - 5, width: 28, height: 10)
-            let outline = NSBezierPath(rect: body.insetBy(dx: 0.5, dy: 0.5))
+            let outline = NSBezierPath(roundedRect: body.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
             outline.lineWidth = 1
             solid.setStroke()
             outline.stroke()
             let inner = body.insetBy(dx: 2, dy: 2)
-            fillPart(NSBezierPath(rect: inner), of: inner, fill)
+            fillPart(NSBezierPath(roundedRect: inner, xRadius: 1.5, yRadius: 1.5), of: inner, fill)
         case .thinBar:
             let track = NSRect(x: 1, y: middle - 1.5, width: 36, height: 3)
-            let shape = NSBezierPath(rect: track)
+            let shape = NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5)
             faint.setFill()
             shape.fill()
             fillPart(shape, of: track, fill)
@@ -451,21 +451,21 @@ enum DaylightGlyph {
             let width = (38 - gap * CGFloat(segments - 1)) / CGFloat(segments)
             for index in 0..<segments {
                 let rect = NSRect(x: 1 + CGFloat(index) * (width + gap), y: middle - 4, width: width, height: 8)
-                let shape = NSBezierPath(rect: rect)
+                let shape = NSBezierPath(roundedRect: rect, xRadius: min(1.5, width / 2), yRadius: min(1.5, width / 2))
                 faint.setFill()
                 shape.fill()
                 fillPart(shape, of: rect, fill * CGFloat(segments) - CGFloat(index))
             }
         case .battery:
             let body = NSRect(x: 1, y: middle - 5.5, width: 24, height: 11)
-            let outline = NSBezierPath(rect: body.insetBy(dx: 0.5, dy: 0.5))
+            let outline = NSBezierPath(roundedRect: body.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
             outline.lineWidth = 1
             solid.setStroke()
             outline.stroke()
             solid.setFill()
-            NSBezierPath(rect: NSRect(x: body.maxX + 1, y: middle - 2.5, width: 2, height: 5)).fill()
+            NSBezierPath(roundedRect: NSRect(x: body.maxX + 1, y: middle - 2.5, width: 2, height: 5), xRadius: 1, yRadius: 1).fill()
             let inner = body.insetBy(dx: 2, dy: 2)
-            fillPart(NSBezierPath(rect: inner), of: inner, fill)
+            fillPart(NSBezierPath(roundedRect: inner, xRadius: 1.5, yRadius: 1.5), of: inner, fill)
         }
     }
 }

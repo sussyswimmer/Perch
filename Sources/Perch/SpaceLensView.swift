@@ -4,7 +4,7 @@ import SwiftUI
 
 // Space Lens in the Cleaner window: a first screen that picks the place to map, then the map
 // itself, with the current folder's list on the left, the rings in the middle and the basket of
-// ticked items along the bottom. Black and white like the rest of the window; the rings are
+// ticked items along the bottom. Graphite and white like the rest of the window; the rings are
 // shades of grey, so a light ring is a big folder's, not a colour code.
 
 struct LensModule: View {
@@ -224,7 +224,8 @@ private struct LensRow: View {
         let inBasket = lens.inBasket(node)
         let held = !inBasket && lens.basket.contains { $0.holds(node) }
         let opens = node.isFolder && !node.children.isEmpty
-        let lit = hovered === node || lens.selected === node
+        let chosen = lens.selected === node
+        let lit = hovered === node
         HStack(spacing: 10) {
             Toggle(isOn: Binding(get: { inBasket || held }, set: { lens.tick(node, $0) })) { Text(node.name) }
                 .toggleStyle(CleanerCheckbox())
@@ -258,9 +259,10 @@ private struct LensRow: View {
                 .opacity(opens ? 1 : 0)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 12)
         .frame(minHeight: 46)
-        .background(lit ? Color.white.opacity(0.07) : Color.clear)
+        .background(chosen ? CleanerStyle.selected : lit ? CleanerStyle.hover : Color.clear, in: Film.shape(Film.Radius.m))
+        .padding(.horizontal, 8)
         .contentShape(Rectangle())
         .onHover { inside in
             if inside { hovered = node } else if hovered === node { hovered = nil }
@@ -304,10 +306,10 @@ private struct LensRow: View {
     private var bar: some View {
         let share = top > 0 ? CGFloat(node.bytes) / CGFloat(top) : 0
         return ZStack(alignment: .leading) {
-            Rectangle().fill(CleanerStyle.hair)
-            Rectangle().fill(Color.white.opacity(0.7)).frame(width: max(1, 44 * share))
+            Capsule().fill(CleanerStyle.hair)
+            Capsule().fill(Color.white.opacity(0.7)).frame(width: max(4, 44 * share))
         }
-        .frame(width: 44, height: 2)
+        .frame(width: 44, height: 4)
         .accessibilityHidden(true)
     }
 }
@@ -369,7 +371,8 @@ private struct LensRings: View {
             let lit = hovered.map { $0.holds(segment.node) } ?? false
             let chosen = lens.selected.map { $0 === segment.node } ?? false
             context.fill(path, with: .color(Color.white.opacity(lit ? 0.92 : chosen ? 0.72 : segment.shade)))
-            context.stroke(path, with: .color(.black), lineWidth: 1.5)
+            // The gap between two segments is a line of the ground.
+            context.stroke(path, with: .color(Film.ground), lineWidth: 1.5)
             if ticked.contains(where: { $0.holds(segment.node) }) {
                 context.stroke(path, with: .color(Color.white), lineWidth: 1)
                 var cross = Path()
@@ -378,7 +381,7 @@ private struct LensRings: View {
                 let point = CGPoint(x: shape.center.x + radius * CGFloat(cos(middle)), y: shape.center.y + radius * CGFloat(sin(middle)))
                 if (segment.end - segment.start) * Double(radius) > 10 {
                     cross.addEllipse(in: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5))
-                    context.fill(cross, with: .color(Color.black))
+                    context.fill(cross, with: .color(Film.onInk))
                 }
             }
         }

@@ -187,18 +187,18 @@ struct Palette: Identifiable {
     var name: String { look.palette }
 
     private init(_ name: String, bar: String, _ barOpacity: Double, blur: Bool = false, tile: String, _ tileOpacity: Double,
-                 accent: String, mono: Bool, radius: Double = 0, border: Double = 0.14) {
+                 accent: String, mono: Bool, radius: Double = 24, border: Double = 0.12) {
         look = Look(palette: name, barHex: bar, barOpacity: barOpacity, blur: blur, tileHex: tile, tileOpacity: tileOpacity,
                     accentHex: accent, mono: mono, radius: radius, border: border)
     }
 
     /// The film's two looks and the wallpaper's greys (Palette.matching) are all there is: a dock
-    /// should sit quietly on the desktop, not wear a theme. Dark is the film itself: a solid black
-    /// bar, square panes of white at 4% with hairline edges, white ink. Light is its light theme:
-    /// the warm light ground with black ink. Neither has blur, glass, rounded corners or a hue.
+    /// should sit quietly on the desktop, not wear a theme. Dark is the film, softened: a solid
+    /// graphite bar, rounded panes of white at 6% with hairline edges, white ink. Light is its
+    /// light theme: the warm light ground with black ink. Neither has blur, glass or a hue.
     static let all: [Palette] = [
-        Palette("Dark", bar: "#000000", 1, tile: "#FFFFFF", 0.04, accent: "#FFFFFF", mono: true, radius: 0, border: 0.14),
-        Palette("Light", bar: "#F4F3EF", 1, tile: "#000000", 0.04, accent: "#000000", mono: true, radius: 0, border: 0.14),
+        Palette("Dark", bar: "#1C1C1C", 1, tile: "#FFFFFF", 0.06, accent: "#FFFFFF", mono: true, radius: 24, border: 0.12),
+        Palette("Light", bar: "#F4F3EF", 1, tile: "#000000", 0.05, accent: "#000000", mono: true, radius: 24, border: 0.12),
     ]
 
     /// A palette by name. Names of the palettes of earlier versions find the nearest of the two.
@@ -245,15 +245,15 @@ struct Palette: Identifiable {
         }
         func level(_ r: Double, _ g: Double, _ b: Double) -> Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
         let mean = level(sum.r / count, sum.g / count, sum.b / count)
-        // The bar: a dark grey, from black for a dark picture to a deep grey for a bright one.
-        let bar = min(mean * 0.22, 0.16)
+        // The bar: a dark grey, from graphite for a dark picture to a deep grey for a bright one.
+        let bar = 0.09 + min(mean * 0.2, 0.09)
         // The accent: the brightness of the picture's most vivid color, lifted to a light grey.
         let accent = min(max(level(vivid.r, vivid.g, vivid.b) + 0.45, 0.8), 1)
         return Look(
             palette: "Wallpaper",
             barHex: hex(bar, bar, bar), barOpacity: 1, blur: false,
-            tileHex: "#FFFFFF", tileOpacity: 0.05,
-            accentHex: hex(accent, accent, accent), mono: true, radius: 0, border: 0.14
+            tileHex: "#FFFFFF", tileOpacity: 0.06,
+            accentHex: hex(accent, accent, accent), mono: true, radius: 24, border: 0.12
         )
     }
 }
@@ -378,6 +378,7 @@ final class LayoutStore: ObservableObject {
                 displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
                 separateAppRows(original: data)
                 adoptFilmLooks()
+                adoptSoftLooks()
                 return
             }
             // A file this version cannot read is kept beside the new one, never overwritten.
@@ -387,6 +388,55 @@ final class LayoutStore: ObservableObject {
         current = 0
         // A new layout starts in the film's look: there is nothing to carry over.
         UserDefaults.standard.set(true, forKey: Self.filmLookKey)
+        UserDefaults.standard.set(true, forKey: Self.softLookKey)
+    }
+
+    // MARK: The softened look
+
+    private static let softLookKey = "soft.lookMigrated"
+
+    /// Once, for layouts saved with the first film look (a black bar and square tiles): every Space
+    /// takes the softened look of the same kind, graphite or light, with rounded corners, and keeps
+    /// its bar picture. A wallpaper look keeps its own greys, lifted off black. Saved a moment
+    /// later and marked done only once it is saved, as with the film look below.
+    private func adoptSoftLooks() {
+        guard !UserDefaults.standard.bool(forKey: Self.softLookKey) else { return }
+        spaces = spaces.map { old in
+            var space = old
+            space.look = Self.softLook(for: old.look)
+            return space
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+            MainActor.assumeIsolated {
+                let store = LayoutStore.shared
+                guard store.persists else { return }
+                store.saveNow()
+                UserDefaults.standard.set(true, forKey: Self.softLookKey)
+            }
+        }
+    }
+
+    /// The softened look that takes the place of a saved film look. A border or a tile strength
+    /// moved off the film's own value in Settings stays as it was set.
+    static func softLook(for old: Look) -> Look {
+        let filmBorder = 0.14
+        func moved(_ value: Double, from start: Double) -> Bool { abs(value - start) > 0.0005 }
+        if old.palette == "Wallpaper" {
+            var look = old
+            look.radius = Palette.all[0].look.radius
+            if !moved(old.border, from: filmBorder) { look.border = Palette.all[0].look.border }
+            if !moved(old.tileOpacity, from: 0.05) { look.tileOpacity = 0.06 }
+            if Color(hex: old.barHex).luminance < 0.008 { look.barHex = Palette.all[0].look.barHex }
+            return look
+        }
+        // A Space saved as Dark stays dark, however strong its tiles were set.
+        let light = old.palette == "Light" || (old.palette != "Dark" && TileStyle(look: old).isLight)
+        var look = (light ? Palette.all[1] : Palette.all[0]).look
+        if moved(old.border, from: filmBorder) { look.border = old.border }
+        if moved(old.tileOpacity, from: 0.04) { look.tileOpacity = old.tileOpacity }
+        look.barImage = old.barImage
+        look.barOpacity = old.barImage != nil ? min(old.barOpacity, 0.45) : 1
+        return look
     }
 
     // MARK: The film look

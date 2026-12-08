@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // A clock face of four large numerals that run off the edges, with broad hands over them and the
-// date in a small tag under the hub. Round or square. Black and white only.
+// date in a small tag under the hub. Round, or square with a tile's corners. Black and white only.
 
 struct NumeralClockTile: View {
     let spec: TileSpec
@@ -14,7 +14,7 @@ struct NumeralClockTile: View {
 
     var body: some View {
         let side = t.h
-        let shape = round ? AnyShape(Circle()) : AnyShape(Rectangle())
+        let shape = round ? AnyShape(Circle()) : AnyShape(Film.shape(t.radius))
         TimelineView(ClockText.schedule(seconds: prefs.analogSeconds)) { context in
             NumeralFace(date: context.date, seconds: prefs.analogSeconds, light: t.isLight, round: round, hand: handColor)
         }
@@ -46,7 +46,7 @@ struct NumeralClockTile: View {
         if round {
             Circle().strokeBorder(t.edge, lineWidth: 1)
         } else {
-            Rectangle().strokeBorder(t.edge, lineWidth: 1)
+            Film.shape(t.radius).strokeBorder(t.edge, lineWidth: 1)
         }
     }
 
@@ -105,8 +105,9 @@ struct NumeralFace: View {
                 let label = canvas.resolve(Text(Self.day.string(from: date)).font(.system(size: max(8, s * 0.062), weight: .semibold)).foregroundColor(ink.opacity(0.85)))
                 let measured = label.measure(in: CGSize(width: s, height: s))
                 let tag = CGRect(x: center.x - measured.width / 2 - s * 0.03, y: center.y + s * 0.1, width: measured.width + s * 0.06, height: measured.height + s * 0.022)
-                canvas.fill(Path(tag), with: .color(face.opacity(0.72)))
-                canvas.fill(Path(tag), with: .color(ink.opacity(0.12)))
+                let plate = Path(roundedRect: tag, cornerRadius: min(Film.Radius.xs, tag.height / 2), style: .continuous)
+                canvas.fill(plate, with: .color(face.opacity(0.72)))
+                canvas.fill(plate, with: .color(ink.opacity(0.12)))
                 canvas.draw(label, at: CGPoint(x: tag.midX, y: tag.midY), anchor: .center)
             }
 

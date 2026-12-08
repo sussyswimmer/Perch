@@ -153,7 +153,7 @@ final class MenuPanel: NSObject, ObservableObject {
             let made = PanelWindow(contentRect: NSRect(x: 0, y: 0, width: PanelStyle.width, height: 400), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             made.isOpaque = false
             made.backgroundColor = .clear
-            made.hasShadow = false
+            made.hasShadow = true
             made.level = .popUpMenu
             made.isReleasedWhenClosed = false
             made.hidesOnDeactivate = false
@@ -283,15 +283,16 @@ struct PanelRoot: View {
         .padding(PanelStyle.pad)
         .frame(width: PanelStyle.width)
         .background(backdrop)
-        .clipped()
-        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+        .clipShape(Film.shape(Film.Radius.xl))
+        .overlay(Film.shape(Film.Radius.xl).strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
         .environment(\.colorScheme, .dark)
         .tint(PanelStyle.accent)
         .animation(reduceMotion ? nil : Film.ease, value: model.tab)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Solid black, in a snapshot and on screen alike: no glass behind the panel.
+    /// The solid graphite ground, in a snapshot and on screen alike: no glass behind the panel. The
+    /// root cuts it to the panel's rounded shape.
     private var backdrop: some View {
         Film.ground
     }

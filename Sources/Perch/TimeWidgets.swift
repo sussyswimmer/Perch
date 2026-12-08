@@ -299,7 +299,7 @@ struct MonthGridTile: View {
                                 width: side, height: side
                             )
                             let color = number == day ? dayColor(t) : number < day ? t.fg.opacity(0.5) : t.faint
-                            canvas.fill(Path(rect), with: .color(color))
+                            canvas.fill(Path(roundedRect: rect, cornerRadius: side * 0.28), with: .color(color))
                         }
                     }
                     .padding(.vertical, compact ? 0 : 7 * t.u)
@@ -565,7 +565,7 @@ struct EventsTile: View {
                     ForEach(service.items) { item in
                         HStack(spacing: 5 * t.u) {
                             // Events in the ink, not in their calendar's color.
-                            Rectangle()
+                            Capsule()
                                 .fill(t.dim)
                                 .frame(width: 2 * t.u, height: 11 * t.u)
                             Text(item.title).font(t.text(10, .semibold)).lineLimit(1)

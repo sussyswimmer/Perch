@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 // The settings window: a sidebar of panes with a search field on the left, and one pane of
-// grouped rows on the right. One look throughout, the notch's: white type on dark glass, no hue.
-// Icons are white symbols on dark tiles, switches are grey and white, and the only color left
-// is Perch's own mark.
+// grouped rows on the right. One look throughout, the film's: white type on a graphite ground,
+// rounded cards a step lighter, no hue. Icons are white symbols on rounded tiles, switches are
+// grey and white, and the only color left is Perch's own mark.
 
 /// One group of the sidebar, with the name above it.
 struct SidebarSection: Hashable {
@@ -261,17 +261,18 @@ enum SettingsMetrics {
     static let titleBar: CGFloat = 52
     /// Width of a pane between its margins.
     static let content: CGFloat = window.width - sidebar - 1 - margin * 2
-    /// Corner of a card of rows: none, as everywhere in the film style.
-    static let card: CGFloat = 0
+    /// Corner of a card of rows.
+    static let card: CGFloat = Film.Radius.l
     /// Space between the edge of a card and the text in it.
     static let inset: CGFloat = 16
     /// The least height of a row.
     static let row: CGFloat = 50
 }
 
-/// The fills of the settings window: the film's black ground, white in steps of opacity, no hue.
+/// The fills of the settings window: cards a step lighter than the graphite ground, fields a step
+/// darker, white in steps of opacity, no hue.
 enum SettingsTheme {
-    static let card = Film.ground
+    static let card = Film.raised
     static let cardEdge = Film.hairline
     static let rule = Color.white.opacity(0.09)
     static let selection = Film.selected
@@ -279,9 +280,9 @@ enum SettingsTheme {
     static let tileTop = Color.clear
     static let tileBottom = Color.clear
     static let tileEdge = Film.hairline
-    static let switchOn = Color.white
+    static let switchOn = Film.ink
     static let switchOff = Film.strong
-    static let field = Color.clear
+    static let field = Film.well
 }
 
 struct SettingsView: View {
@@ -474,13 +475,13 @@ struct SettingsView: View {
     }
 }
 
-/// The tile that marks a pane: a white symbol on a quiet dark tile.
+/// The tile that marks a pane: a white symbol in a quiet rounded tile.
 struct PaneBadge: View {
     let pane: SettingsPane
     var size: CGFloat = 26
 
     var body: some View {
-        Rectangle()
+        Film.shape(Film.corner(size))
             .strokeBorder(SettingsTheme.tileEdge, lineWidth: 1)
             .frame(width: size, height: size)
             .overlay {
@@ -511,11 +512,8 @@ private struct SidebarRow: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 38)
-            .background(selected ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
-            .overlay(alignment: .leading) {
-                if selected { Rectangle().fill(Color.white).frame(width: 2) }
-            }
-            .contentShape(Rectangle())
+            .background(selected ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear, in: Film.shape(Film.Radius.m))
+            .contentShape(Film.shape(Film.Radius.m))
             .animation(Film.ease, value: hovering)
         }
         .buttonStyle(.plain)
@@ -545,11 +543,8 @@ private struct ResultRow: View {
             }
             .padding(.horizontal, 7)
             .frame(minHeight: 40)
-            .background(current ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear)
-            .overlay(alignment: .leading) {
-                if current { Rectangle().fill(Color.white).frame(width: 2) }
-            }
-            .contentShape(Rectangle())
+            .background(current ? SettingsTheme.selection : hovering ? SettingsTheme.hover : .clear, in: Film.shape(Film.Radius.m))
+            .contentShape(Film.shape(Film.Radius.m))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -577,7 +572,7 @@ struct PaneTitle: View {
     }
 }
 
-/// Behind the whole window: the film's black ground. No glass and no desktop picture.
+/// Behind the whole window: the film's graphite ground. No glass and no desktop picture.
 private struct SettingsBackdrop: View {
     var body: some View {
         Film.ground
@@ -659,7 +654,7 @@ final class SearchHandle {
     }
 }
 
-/// The search field of the sidebar: the system's own field, without its frame, on a dark tile.
+/// The search field of the sidebar: the system's own field, without its frame, in a rounded well.
 /// Return opens the first result, Esc empties the field.
 private struct SearchField: View {
     @Binding var text: String
@@ -671,8 +666,8 @@ private struct SearchField: View {
         SearchBox(text: $text, editing: $editing, handle: handle, onSubmit: onSubmit)
             .padding(.horizontal, 6)
             .frame(height: 32)
-            .background(SettingsTheme.field)
-            .overlay { Rectangle().strokeBorder(editing ? Film.secondary : Film.hairline, lineWidth: 1) }
+            .background(SettingsTheme.field, in: Film.shape(Film.Radius.m))
+            .overlay { Film.shape(Film.Radius.m).strokeBorder(editing ? Film.secondary : Film.hairline, lineWidth: 1) }
             .animation(Film.ease, value: editing)
     }
 }
@@ -846,7 +841,7 @@ private struct SettingsCard: View {
                     }
                 }
                 .font(.system(size: 13.5))
-                .filmPane(SettingsTheme.card, edge: SettingsTheme.cardEdge)
+                .filmPane(SettingsTheme.card, edge: SettingsTheme.cardEdge, radius: SettingsMetrics.card)
             }
             if !footer.isEmpty {
                 footer.padding(.horizontal, SettingsMetrics.inset)
@@ -855,7 +850,8 @@ private struct SettingsCard: View {
     }
 }
 
-/// A switch in the look of the window: a white knob on a grey track that fills with the accent when on.
+/// A switch in the look of the window: the film's switch, a round knob on a capsule track that
+/// turns to the ink when on.
 struct PerchSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         if #available(macOS 15, *) {
@@ -1093,7 +1089,7 @@ struct PickerRow<Value: Hashable, Options: View>: View {
     }
 }
 
-/// Two to four choices side by side, as square segments on the right of the row.
+/// Two to four choices side by side, as segments in one rounded track on the right of the row.
 struct SegmentRow<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
@@ -1190,8 +1186,8 @@ struct DockStage: View {
             .padding(.bottom, 14)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .clipped()
-        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+        .clipShape(Film.shape(SettingsMetrics.card))
+        .overlay(Film.shape(SettingsMetrics.card).strokeBorder(Film.hairline, lineWidth: 1))
         .padding(.horizontal, SettingsMetrics.margin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview of the dock with the current settings")

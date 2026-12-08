@@ -1430,10 +1430,17 @@ final class PortalScreen: NSView {
     private var built = CGSize.zero
     private var turn = 0
 
+    /// The corner of the small screen, to fit the frame it is shown in.
+    var corner: CGFloat = Film.Radius.xs {
+        didSet { layer?.cornerRadius = corner }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
+        layer?.cornerRadius = corner
+        layer?.cornerCurve = .continuous
         layer?.backgroundColor = CarrierBird.color(CarrierBird.standIn)
         notch.backgroundColor = NSColor.black.cgColor
         notch.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
@@ -1503,6 +1510,7 @@ struct PortalScreenView: NSViewRepresentable {
     let style: PortalStyle
     /// Goes up by one each time the arrival is to be played through.
     var plays = 0
+    var corner: CGFloat = Film.Radius.xs
 
     final class Coordinator {
         var plays = 0
@@ -1513,12 +1521,14 @@ struct PortalScreenView: NSViewRepresentable {
     func makeNSView(context: Context) -> PortalScreen {
         let view = PortalScreen()
         view.style = style
+        view.corner = corner
         context.coordinator.plays = plays
         return view
     }
 
     func updateNSView(_ view: PortalScreen, context: Context) {
         view.style = style
+        view.corner = corner
         if context.coordinator.plays != plays {
             context.coordinator.plays = plays
             view.play()
@@ -1586,11 +1596,11 @@ struct PortalPane: View {
             Button {
                 plays += 1
             } label: {
-                PortalScreenView(style: style, plays: plays)
+                PortalScreenView(style: style, plays: plays, corner: Film.Radius.m)
                     .allowsHitTesting(false)
                     .frame(width: 352, height: 220)
-                    .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
-                    .contentShape(Rectangle())
+                    .overlay(Film.shape(Film.Radius.m).strokeBorder(Film.hairline, lineWidth: 1))
+                    .contentShape(Film.shape(Film.Radius.m))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Play " + style.title + " in the preview")
@@ -1617,8 +1627,9 @@ private struct PortalCard: View {
                     .allowsHitTesting(false)
                     .aspectRatio(1.6, contentMode: .fit)
                     .padding(4)
+                    // The edge sits 4 pt outside the small screen, so its corner is 4 more.
                     .overlay {
-                        Rectangle()
+                        Film.shape(Film.Radius.xs + 4)
                             .strokeBorder(selected ? Film.ink : hovering ? Film.strong : Film.hairline, lineWidth: selected ? 2 : 1)
                     }
                 Text(style.title)

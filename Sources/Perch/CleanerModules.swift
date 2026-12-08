@@ -75,12 +75,10 @@ private struct CleanerSidebarRow: View {
                 Spacer(minLength: 6)
                 if let trailing { CleanerLabel(trailing) }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 12)
             .frame(height: 38)
-            .background(selected ? Color.white.opacity(0.07) : hovering ? CleanerStyle.hover : Color.clear)
-            .overlay(alignment: .leading) {
-                if selected { Rectangle().fill(Color.white).frame(width: 2) }
-            }
+            .background(selected ? CleanerStyle.selected : hovering ? CleanerStyle.hover : Color.clear, in: Film.shape(Film.Radius.m))
+            .padding(.horizontal, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -89,7 +87,7 @@ private struct CleanerSidebarRow: View {
     }
 }
 
-/// The startup disk: its name, a hairline filled as far as the disk is, and the room left.
+/// The startup disk: its name, a thin bar filled as far as the disk is, and the room left.
 struct CleanerDiskMeter: View {
     @State private var space = CleanerDiskMeter.read()
     private static let tick = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
@@ -99,11 +97,11 @@ struct CleanerDiskMeter: View {
             CleanerLabel(space?.name ?? "Startup disk")
             GeometryReader { box in
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(CleanerStyle.hair)
-                    Rectangle().fill(Color.white.opacity(0.72)).frame(width: box.size.width * used)
+                    Capsule().fill(CleanerStyle.hair)
+                    Capsule().fill(Color.white.opacity(0.72)).frame(width: max(4, box.size.width * used))
                 }
             }
-            .frame(height: 2)
+            .frame(height: 4)
             if let space {
                 Text(DiskSize.text(space.free) + " free of " + DiskSize.text(space.total))
                     .font(.system(size: 12))
@@ -203,8 +201,8 @@ struct CleanerSummaryLine: Identifiable {
     let open: () -> Void
 }
 
-/// What a scan found: the module's lines, one big number, a line for each kind of thing found
-/// that opens the list at that kind, and the buttons.
+/// What a scan found: the module's lines, one big number, a card with a line for each kind of
+/// thing found that opens the list at that kind, and the buttons.
 struct CleanerSummary<Buttons: View>: View {
     let section: CleanupSection
     let number: String
@@ -246,10 +244,14 @@ struct CleanerSummary<Buttons: View>: View {
                     .padding(.horizontal, 36)
                     .padding(.bottom, 14)
             }
-            Rectangle().fill(CleanerStyle.hair).frame(height: 1).padding(.horizontal, 36)
             ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(lines) { line in CleanerSummaryRow(line: line) }
+                if !lines.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(lines) { line in CleanerSummaryRow(line: line, last: line.id == lines.last?.id) }
+                    }
+                    .filmPane(Film.raised, edge: CleanerStyle.hair)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 20)
                 }
             }
             .scrollIndicators(.automatic)
@@ -266,6 +268,8 @@ struct CleanerSummary<Buttons: View>: View {
 
 private struct CleanerSummaryRow: View {
     let line: CleanerSummaryLine
+    /// The last line of the card has no rule under it.
+    var last = false
     @State private var hovering = false
 
     var body: some View {
@@ -282,11 +286,11 @@ private struct CleanerSummaryRow: View {
                     .foregroundStyle(hovering ? CleanerStyle.ink : CleanerStyle.ink3)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 36)
+            .padding(.horizontal, 12)
             .frame(height: 46)
             .background(hovering ? CleanerStyle.hover : Color.clear)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(CleanerStyle.hair).frame(height: 1).padding(.horizontal, 36)
+                if !last { Rectangle().fill(CleanerStyle.hair).frame(height: 1).padding(.horizontal, 12) }
             }
             .contentShape(Rectangle())
         }
@@ -346,9 +350,10 @@ struct CleanerItemRow<Trailing: View>: View {
                 .frame(width: 78, alignment: .trailing)
             trailing()
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 12)
         .frame(minHeight: 50)
-        .background(hovering ? CleanerStyle.hover : Color.clear)
+        .background(hovering ? CleanerStyle.hover : Color.clear, in: Film.shape(Film.Radius.m))
+        .padding(.horizontal, 16)
         .contentShape(Rectangle())
         .onHover { inside in withAnimation(CleanerStyle.fade) { hovering = inside } }
         .onTapGesture { if item.selectable, item.action == nil { chosen.toggle() } }
@@ -400,7 +405,7 @@ extension CleanerItemRow where Trailing == EmptyView {
     }
 }
 
-/// The square button with a chevron that goes back to the summary.
+/// The small button with a chevron that goes back to the summary.
 struct CleanerBackButton: View {
     let action: () -> Void
 
@@ -655,7 +660,8 @@ private struct AppList: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 30)
-                .overlay(Rectangle().strokeBorder(CleanerStyle.hair2, lineWidth: 1))
+                .background(Film.well, in: Film.shape(Film.Radius.m))
+                .overlay(Film.shape(Film.Radius.m).strokeBorder(CleanerStyle.hair, lineWidth: 1))
                 Menu {
                     Picker("Show", selection: $center.filter) {
                         ForEach(AppFilter.allCases) { filter in Text(filter.title).tag(filter) }
@@ -669,7 +675,8 @@ private struct AppList: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .frame(width: 30, height: 30)
-                .overlay(Rectangle().strokeBorder(CleanerStyle.hair2, lineWidth: 1))
+                .background(Film.control, in: Film.shape(Film.Radius.m))
+                .overlay(Film.shape(Film.Radius.m).strokeBorder(CleanerStyle.hair, lineWidth: 1))
                 .accessibilityLabel("Show")
             }
             .padding(14)
@@ -724,12 +731,10 @@ private struct AppRow: View {
                     .font(CleanerStyle.number)
                     .foregroundStyle(CleanerStyle.ink2)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 10)
             .frame(height: 50)
-            .background(selected ? Color.white.opacity(0.08) : hovering ? CleanerStyle.hover : Color.clear)
-            .overlay(alignment: .leading) {
-                if selected { Rectangle().fill(Color.white).frame(width: 2) }
-            }
+            .background(selected ? CleanerStyle.selected : hovering ? CleanerStyle.hover : Color.clear, in: Film.shape(Film.Radius.m))
+            .padding(.horizontal, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

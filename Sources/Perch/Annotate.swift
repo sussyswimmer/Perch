@@ -287,7 +287,7 @@ struct AnnotateView: View {
             canvas
                 .padding(22)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Film.raised)
+                .background(Film.well)
         }
         .background(Film.ground)
         .environment(\.colorScheme, .dark)
@@ -299,7 +299,9 @@ struct AnnotateView: View {
     // MARK: Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 14) {
+        // The chosen tool's block sits 3 pt inside the group, so its corner is 3 less.
+        let chosen = Film.shape(Film.Radius.l - 3)
+        return HStack(spacing: 14) {
             HStack(spacing: 2) {
                 ForEach(MarkTool.allCases) { tool in
                     let active = model.tool == tool
@@ -317,12 +319,12 @@ struct AnnotateView: View {
                                 .lineLimit(1)
                                 .fixedSize()
                         }
-                        .foregroundStyle(active ? Color.black : Film.secondary)
+                        .foregroundStyle(active ? Film.onInk : Film.secondary)
                         .padding(.horizontal, 8)
                         .frame(minWidth: 58)
                         .frame(height: 40)
-                        .background(active ? Color.white : Color.white.opacity(0.001))
-                        .contentShape(Rectangle())
+                        .background(active ? Film.ink : Color.white.opacity(0.001), in: chosen)
+                        .contentShape(chosen)
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityLabel(tool.title)
@@ -330,20 +332,20 @@ struct AnnotateView: View {
                 }
             }
             .padding(3)
-            .filmPane(Film.ground)
+            .filmPane(Film.raised, radius: Film.Radius.l)
 
             HStack(spacing: 7) {
                 ForEach(Array(AnnotateModel.palette.enumerated()), id: \.offset) { _, color in
                     let active = model.color == color
                     Button { model.color = color } label: {
-                        // The pen's colour stays: choosing it is this swatch's job. The swatch is square.
-                        Rectangle()
+                        // The pen's colour stays: choosing it is this swatch's job. The swatch is a dot.
+                        Circle()
                             .fill(color)
                             .frame(width: 16, height: 16)
-                            .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+                            .overlay(Circle().strokeBorder(Film.strong, lineWidth: 1))
                             .padding(3)
-                            .overlay(Rectangle().strokeBorder(Color.white.opacity(active ? 0.95 : 0), lineWidth: 1.5))
-                            .contentShape(Rectangle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(active ? 0.95 : 0), lineWidth: 1.5))
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Color")
@@ -489,7 +491,7 @@ final class Annotator: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = .black
+        window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
         window.minSize = CGSize(width: narrowest, height: 420)
         window.setContentSize(size)

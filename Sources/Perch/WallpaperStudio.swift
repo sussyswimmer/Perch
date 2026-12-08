@@ -396,19 +396,20 @@ struct WallpaperPane: View {
                         Spacer(minLength: 0)
                     }
                 }
-                // Settings stands on the film's black now, so "Show the wallpaper behind Settings"
+                // Settings stands on the film's own ground, so "Show the wallpaper behind Settings"
                 // is not shown. The saved choice stays.
             }
         }
     }
 
     private var stage: some View {
-        ZStack {
-            Color.black
+        let shape = Film.shape(Film.Radius.l)
+        return ZStack {
+            Film.well
             if let preview = studio.preview {
                 Image(nsImage: preview).resizable().aspectRatio(contentMode: .fill)
             } else {
-                // The empty stage: the film's lines, still, with the words below them in clear black.
+                // The empty stage: the film's lines, still, with the words below them in the clear.
                 LineField(shape: .level, size: 0.36, y: 0.36, lines: 4, gap: 14, light: .still, rest: 0.14)
                 VStack(spacing: 8) {
                     Spacer(minLength: 0)
@@ -420,10 +421,10 @@ struct WallpaperPane: View {
             }
         }
         .frame(width: SettingsMetrics.content, height: 190)
-        .clipped()
-        .overlay(Rectangle().strokeBorder(targeted ? Film.ink : Film.hairline, lineWidth: 1))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(targeted ? Film.ink : Film.hairline, lineWidth: 1))
         .animation(Film.ease, value: targeted)
-        .contentShape(Rectangle())
+        .contentShape(shape)
         .onTapGesture { if studio.mode == .rings { studio.chooseImage() } }
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             loadURLs(providers) { studio.load($0) }
@@ -442,6 +443,7 @@ private struct RecipeSwatch: View {
     @State private var image: NSImage?
 
     var body: some View {
+        let frame = Film.shape(Film.Radius.m)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
@@ -449,8 +451,8 @@ private struct RecipeSwatch: View {
                     if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
                 }
                 .frame(height: 52)
-                .clipped()
-                .overlay(Rectangle().strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: 1))
+                .clipShape(frame)
+                .overlay(frame.strokeBorder(selected ? Film.ink : Film.hairline, lineWidth: 1))
                 Text(recipe.name)
                     .font(.system(size: 12, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Film.ink : Film.secondary)
@@ -479,14 +481,14 @@ struct WallpaperTile: View {
         TileShell(spec.size) {
             HStack(spacing: 5 * t.u) {
                 ZStack {
-                    Color.black
+                    t.faint
                     if let preview = studio.preview {
                         Image(nsImage: preview).resizable().aspectRatio(contentMode: .fill)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: t.h - 12 * t.u)
-                .clipShape(RoundedRectangle(cornerRadius: max(0, t.radius - 6 * t.u), style: .continuous))
+                .clipShape(Film.shape(max(4, t.radius - 6 * t.u)))
                 .accessibilityLabel("Wallpaper: " + studio.title)
                 VStack(spacing: 3 * t.u) {
                     HStack(spacing: 3 * t.u) {
@@ -509,7 +511,7 @@ struct WallpaperTile: View {
             Image(systemName: symbol)
                 .font(.system(size: 8.5 * t.u, weight: .bold))
                 .frame(width: 20 * t.u, height: 19 * t.u)
-                .background(t.faint, in: Rectangle())
+                .background(t.faint, in: Film.shape(Film.Radius.s * t.u))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())

@@ -675,7 +675,8 @@ final class WindowSwitcher: ObservableObject {
         made.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         made.backgroundColor = .clear
         made.isOpaque = false
-        made.hasShadow = false
+        // The system's shadow follows the rounded pane the view draws.
+        made.hasShadow = true
         made.hidesOnDeactivate = false
         made.isMovable = false
         let host = SizingHostingView(rootView: SwitcherView())
@@ -942,18 +943,20 @@ struct SwitcherView: View {
 
     var body: some View {
         let layout = switcher.layout
+        let shape = Film.shape(Film.Radius.xl)
         ZStack(alignment: .topLeading) {
-            // A square black pane with a hairline edge: no glass, no rounded corners.
-            Rectangle()
+            // A rounded graphite pane with a hairline edge: no glass.
+            shape
                 .fill(Film.ground)
-                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                .overlay(shape.strokeBorder(Film.hairline, lineWidth: 1))
 
             if layout.cards.indices.contains(switcher.selection) {
                 let card = layout.cards[switcher.selection]
-                // The chosen card: a square with a 2 px white edge.
-                Rectangle()
+                // The chosen card: a rounded plate with a 2 px white edge.
+                let plate = Film.shape(Film.Radius.l)
+                plate
                     .fill(Film.selected)
-                    .overlay(Rectangle().strokeBorder(mark, lineWidth: 2))
+                    .overlay(plate.strokeBorder(mark, lineWidth: 2))
                     .frame(width: card.width + 16, height: card.height + 16)
                     .offset(x: card.minX - 8, y: card.minY - 8)
                     .animation(reduceMotion ? nil : Motion.snappy, value: switcher.selection)
@@ -1028,17 +1031,20 @@ private struct SwitcherCard: View {
     let picture: CGFloat
 
     var body: some View {
+        // The picture of a window: a thumbnail's corner, inside the plate of the chosen card.
+        let corner = Film.shape(Film.Radius.s)
         VStack(spacing: 8) {
             ZStack {
                 if let image = entry.image {
                     Image(decorative: image, scale: 2)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                        .clipShape(corner)
+                        .overlay(corner.strokeBorder(Film.hairline, lineWidth: 1))
                 } else {
                     if entry.isWindow {
-                        Rectangle().fill(Film.raised)
-                        Rectangle().strokeBorder(Film.hairline, lineWidth: 1)
+                        corner.fill(Film.raised)
+                        corner.strokeBorder(Film.hairline, lineWidth: 1)
                     }
                     Image(nsImage: entry.icon)
                         .resizable()

@@ -865,7 +865,7 @@ struct IconPickerView: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 88, height: 88)
-                .overlay(Rectangle().strokeBorder(dropping ? Film.ink : Color.clear, lineWidth: 1).padding(-4))
+                .overlay(Film.shape(Film.corner(96)).strokeBorder(dropping ? Film.ink : Color.clear, lineWidth: 1).padding(-4))
                 .animation(Film.ease, value: dropping)
                 .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
                     loadURLs(providers) { url in studio.apply(url: url, to: target, source: "file") }
@@ -1028,11 +1028,11 @@ struct IconPickerView: View {
                     ForEach(FolderColor.allCases) { color in
                         Button { folder.color = color } label: {
                             // The colors here are what the folder is painted with, so they stay.
-                            Rectangle()
+                            Film.shape(Film.Radius.s)
                                 .fill(color.swatch)
                                 .frame(width: 22, height: 22)
-                                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
-                                .overlay(Rectangle().strokeBorder(Color.white, lineWidth: folder.color == color ? 1 : 0).padding(-3))
+                                .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
+                                .overlay(Film.shape(Film.Radius.s + 3).strokeBorder(Film.ink, lineWidth: folder.color == color ? 1 : 0).padding(-3))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(color.title)
@@ -1117,9 +1117,9 @@ private struct IconChoice<Picture: View>: View {
                     .lineLimit(1)
             }
             .padding(8)
-            .background(chosen ? Film.selected : hovering ? Film.hover : Color.clear)
-            .overlay(Rectangle().strokeBorder(chosen ? Film.strong : Color.clear, lineWidth: 1))
-            .contentShape(Rectangle())
+            .background(chosen ? Film.selected : hovering ? Film.hover : Color.clear, in: Film.shape(Film.Radius.l))
+            .overlay(Film.shape(Film.Radius.l).strokeBorder(chosen ? Film.strong : Color.clear, lineWidth: 1))
+            .contentShape(Film.shape(Film.Radius.l))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -1144,9 +1144,9 @@ private struct SymbolChoice: View {
                 }
             }
             .frame(width: 30, height: 30)
-            .background(chosen ? Film.selected : Color.clear)
-            .overlay(Rectangle().strokeBorder(chosen ? Film.ink : Film.hairline, lineWidth: 1))
-            .contentShape(Rectangle())
+            .background(chosen ? Film.selected : Color.clear, in: Film.shape(Film.Radius.s))
+            .overlay(Film.shape(Film.Radius.s).strokeBorder(chosen ? Film.ink : Film.hairline, lineWidth: 1))
+            .contentShape(Film.shape(Film.Radius.s))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name ?? "No symbol")

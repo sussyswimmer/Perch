@@ -33,7 +33,7 @@ private struct GlowStage: View {
     var body: some View {
         GlowPreviewView(model: model)
             .frame(width: 284, height: 160)
-            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+            .overlay(Film.shape(Film.Radius.l).strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
             .frame(maxWidth: .infinity)
             .padding(.bottom, 6)
     }
@@ -107,7 +107,8 @@ private struct GlowRows: View {
                                 Rectangle().fill(preset.secondary)
                             }
                             .frame(width: 30, height: 30)
-                            .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                            .clipShape(Film.shape(Film.Radius.s))
+                            .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
                             Text(preset.name).font(.system(size: 11)).foregroundStyle(Film.secondary)
                         }
                         .contentShape(Rectangle())
@@ -153,8 +154,8 @@ private struct GlowRows: View {
             LabeledContent {
                 if let pair = model.albumColors {
                     HStack(spacing: 6) {
-                        Rectangle().fill(pair.0).frame(width: 16, height: 16).accessibilityLabel("Primary album color")
-                        Rectangle().fill(pair.1).frame(width: 16, height: 16).accessibilityLabel("Secondary album color")
+                        Film.shape(Film.Radius.xs).fill(pair.0).frame(width: 16, height: 16).accessibilityLabel("Primary album color")
+                        Film.shape(Film.Radius.xs).fill(pair.1).frame(width: 16, height: 16).accessibilityLabel("Secondary album color")
                     }
                 }
             } label: {
@@ -299,7 +300,7 @@ private struct GlowMeterRows: View {
     }
 }
 
-/// The loudness as a square bar of white that brightens on each beat.
+/// The loudness as a bar of white with round ends that brightens on each beat.
 private struct GlowLevelMeter: View {
     let level: Double
     let beat: Double
@@ -311,6 +312,7 @@ private struct GlowLevelMeter: View {
                 Rectangle().fill(Color.white.opacity(0.55 + 0.45 * beat))
                     .frame(width: max(geometry.size.width * level, 0))
             }
+            .clipShape(Capsule())
         }
     }
 }

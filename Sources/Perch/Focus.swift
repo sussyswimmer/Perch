@@ -181,16 +181,16 @@ struct FocusCard: View {
         .foregroundStyle(Film.ink)
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .filmPane()
+        .filmPane(radius: t.radius)
     }
 
-    /// Filled is the film's white block with black type; the others are hairline boxes.
-    private func chip(_ title: String, filled: Bool, color: Color = .white, action: @escaping () -> Void) -> some View {
+    /// Filled is the film's ink block with dark type; the others are quiet rounded boxes.
+    private func chip(_ title: String, filled: Bool, color: Color = Film.ink, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(filled ? Color.black : Film.ink)
+                .foregroundStyle(filled ? Film.onInk : Film.ink)
                 .padding(.horizontal, 9).frame(height: 24)
-                .filmPane(filled ? color : Film.ground, edge: filled ? color : Film.hairline)
+                .filmPane(filled ? color : Film.control, edge: filled ? color : Film.hairline, radius: Film.Radius.s)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -246,7 +246,7 @@ struct FocusTile: View {
         .overlay {
             // The edge of the tile lights up as the session runs.
             if focus.active {
-                Rectangle().inset(by: 0.5).trim(from: 0, to: focus.progress).stroke(green, style: StrokeStyle(lineWidth: 1))
+                Film.shape(t.radius).inset(by: 0.5).trim(from: 0, to: focus.progress).stroke(green, style: StrokeStyle(lineWidth: 1))
                     .allowsHitTesting(false)
             }
         }
@@ -270,12 +270,12 @@ struct FocusTile: View {
     private var lever: some View {
         let height = 18 * t.u
         return Button { focus.start() } label: {
-            // The film's switch: a square track, solid when on, with a square knob that carries the lock.
+            // The film's switch in the tile's ink: a capsule track, solid when on, with a round knob that carries the lock.
             ZStack(alignment: focus.active ? .trailing : .leading) {
-                Rectangle()
+                Capsule()
                     .fill(focus.active ? green : Color.clear)
-                    .overlay(Rectangle().strokeBorder(focus.active ? green : t.fg.opacity(0.3), lineWidth: 1))
-                Rectangle()
+                    .overlay(Capsule().strokeBorder(focus.active ? green : t.fg.opacity(0.3), lineWidth: 1))
+                Circle()
                     .fill(focus.active ? (t.isLight ? Color.white : Color.black) : t.fg.opacity(0.64))
                     .overlay {
                         if focus.active {
@@ -286,7 +286,7 @@ struct FocusTile: View {
                     .padding(3 * t.u)
             }
             .frame(width: 31 * t.u, height: height)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
             .animation(Film.ease, value: focus.active)
         }
         .buttonStyle(PressableStyle())
@@ -385,12 +385,12 @@ struct TogglesTile: View {
         let on = id == "dnd" ? dnd : id == "dark" ? dark : id == "awake" ? awake.on : id == "icons" ? !icons : id == "mic" ? capture.muted : system.on(id)
         let symbol = ["dnd": "moon.fill", "dark": "circle.lefthalf.filled", "awake": "cup.and.saucer.fill", "icons": "eye.slash.fill", "mic": "mic.slash.fill"][id] ?? SystemToggles.symbol(id)
         return Button { flip(id) } label: {
-            // On is a solid block in the tile's ink; off is a hairline box.
+            // On is a solid rounded block in the tile's ink; off is a hairline box.
             Image(systemName: symbol).font(.system(size: 13 * t.u, weight: .semibold))
                 .foregroundStyle(on ? (t.isLight ? Color.white : Color.black) : t.fg)
                 .frame(width: 34 * t.u, height: 34 * t.u)
-                .background(on ? t.fg : Color.clear)
-                .overlay(Rectangle().strokeBorder(on ? t.fg : t.fg.opacity(0.14), lineWidth: 1))
+                .background(on ? t.fg : Color.clear, in: Film.shape(Film.Radius.m * t.u))
+                .overlay(Film.shape(Film.Radius.m * t.u).strokeBorder(on ? t.fg : t.fg.opacity(0.14), lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -513,9 +513,9 @@ struct HabitsTile: View {
                     Text(String(habit?.streak ?? 0) + " in a row").font(t.mono(7, .semibold)).foregroundStyle(t.dim).lineLimit(1)
                     HStack(spacing: 3 * t.u) {
                         ForEach(Array(store.habits.prefix(4).enumerated()), id: \.element.id) { at, other in
-                            // One square per habit, solid for the one shown. Habits are drawn in the
+                            // One dot per habit, solid for the one shown. Habits are drawn in the
                             // tile's ink; their colour setting is kept but not drawn.
-                            Rectangle().fill(at == index ? t.fg : t.fg.opacity(0.3)).frame(width: 7 * t.u, height: 7 * t.u)
+                            Circle().fill(at == index ? t.fg : t.fg.opacity(0.3)).frame(width: 7 * t.u, height: 7 * t.u)
                                 .onTapGesture { picked = at }
                                 .help(other.name)
                         }
@@ -563,7 +563,7 @@ struct HabitsTile: View {
                     let back = (weeks - 1 - column) * 7 + (weekday - row)
                     guard back >= 0, let date = calendar.date(byAdding: .day, value: -back, to: today) else { continue }
                     let rect = CGRect(x: originX + CGFloat(column) * pitch + 0.8, y: CGFloat(row) * pitch + 0.8, width: pitch - 1.6, height: pitch - 1.6)
-                    let path = Path(rect)
+                    let path = Path(roundedRect: rect, cornerRadius: pitch * 0.22)
                     canvas.fill(path, with: .color(done.contains(dayKey(date)) ? color : t.faint))
                     if back == 0 { canvas.stroke(path, with: .color(t.fg.opacity(0.7)), lineWidth: 1) }
                 }
@@ -669,7 +669,7 @@ struct ScreenTimeTile: View {
                         HStack(spacing: 3 * t.u) {
                             Image(nsImage: DockModel.shared.icon(for: entry.path)).resizable().frame(width: 11 * t.u, height: 11 * t.u)
                             GeometryReader { geometry in
-                                Rectangle().fill(t.fg.opacity(0.72)).frame(width: max(3, geometry.size.width * CGFloat(entry.seconds / most)))
+                                Capsule().fill(t.fg.opacity(0.72)).frame(width: max(3, geometry.size.width * CGFloat(entry.seconds / most)))
                                     .frame(maxHeight: .infinity, alignment: .center)
                             }
                             .frame(height: 5 * t.u)
@@ -695,7 +695,7 @@ struct ScreenTimeTile: View {
         return VStack(spacing: 2 * t.u) {
             HStack(alignment: .bottom, spacing: 2 * t.u) {
                 ForEach(Array(totals.enumerated()), id: \.offset) { index, value in
-                    Rectangle().fill(index == 6 ? t.fg : t.fg.opacity(0.35))
+                    Film.shape(1.5).fill(index == 6 ? t.fg : t.fg.opacity(0.35))
                         .frame(height: max(2, 30 * t.u * CGFloat(value / most)))
                 }
             }

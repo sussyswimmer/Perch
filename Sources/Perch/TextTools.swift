@@ -188,7 +188,7 @@ private struct GrabView: View {
                     .frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY)
             } else {
                 Text(TextGrab.shared.hint).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.85)).overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                    .padding(.horizontal, 14).frame(height: 32).background(Film.ground, in: Film.shape(Film.Radius.m)).overlay(Film.shape(Film.Radius.m).strokeBorder(Film.hairline, lineWidth: 1))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -385,7 +385,7 @@ struct AnswerRow: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
-        .background(t.fg.opacity(0.06))
-        .overlay(Rectangle().strokeBorder(t.fg.opacity(0.14), lineWidth: 1))
+        .background(t.fg.opacity(0.06), in: Film.shape(Film.Radius.m))
+        .overlay(Film.shape(Film.Radius.m).strokeBorder(t.fg.opacity(0.14), lineWidth: 1))
     }
 }

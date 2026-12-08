@@ -181,7 +181,7 @@ struct SecondaryDockView: View {
             .padding(.horizontal, 10)
             .padding(.top, 8)
             .padding(.bottom, 11)
-            .background(BarSurface(look: look))
+            .background(BarSurface(look: look, radius: CGFloat(look.radius) * size / 56))
             .environment(\.tile, TileStyle(h: size, look: look))
             .foregroundStyle(Prefs.foreground(tint: Color(hex: look.barHex), opacity: look.barOpacity, blur: look.blur))
             .contextMenu { menu(space) }

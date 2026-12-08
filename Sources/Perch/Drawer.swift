@@ -205,7 +205,7 @@ struct DrawerButton: View {
                 .rotationEffect(.degrees(drawer.open ? 180 : 0))
                 .foregroundStyle(t.fg.opacity(0.8))
                 .frame(width: (size * 0.52).rounded(), height: size)
-                .filmPane(t.fill, edge: t.edge)
+                .filmPane(t.fill, edge: t.edge, radius: min(t.radius, Film.Radius.l))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -225,8 +225,11 @@ struct DockDrawer: View {
     @State private var targeted = false
 
     private var row: CGFloat { max(30, (h * 0.62).rounded()) }
-    /// The square of a key.
-    private var key: Rectangle { Rectangle() }
+    /// The corner of the drawer: the bar's corner, for a row this high.
+    private var barRadius: CGFloat { t.barRadius * row / max(t.h, 1) }
+    /// The corner of a key: the drawer's corner less the space around the keys.
+    private var keyRadius: CGFloat { max(Film.Radius.xs, barRadius - 7) }
+    private var key: RoundedRectangle { Film.shape(keyRadius) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -244,10 +247,10 @@ struct DockDrawer: View {
         .frame(height: row)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(BarSurface(look: LayoutStore.shared.look))
+        .background(BarSurface(look: LayoutStore.shared.look, radius: barRadius))
         .overlay {
             if targeted {
-                Rectangle().strokeBorder(t.fg.opacity(0.6), lineWidth: 1)
+                Film.shape(barRadius).strokeBorder(t.fg.opacity(0.6), lineWidth: 1)
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
@@ -268,7 +271,7 @@ struct DockDrawer: View {
                 .font(.system(size: row * 0.36, weight: .semibold))
                 .foregroundStyle(active ? (t.isLight ? Color.white : Color.black) : t.fg.opacity(0.75))
                 .frame(width: (row * 1.35).rounded(), height: row)
-                .filmPane(active ? t.fg : t.fill, edge: active ? t.fg : t.edge)
+                .filmPane(active ? t.fg : t.fill, edge: active ? t.fg : t.edge, radius: keyRadius)
                 .contentShape(key)
         }
         .buttonStyle(PressableStyle())
@@ -319,7 +322,7 @@ struct DockDrawer: View {
                     .font(.system(size: row * 0.38, weight: .semibold))
                     .foregroundStyle(t.fg.opacity(0.9))
                     .frame(width: (row * 1.35).rounded(), height: row)
-                    .filmPane(t.fill, edge: t.edge)
+                    .filmPane(t.fill, edge: t.edge, radius: keyRadius)
                     .contentShape(key)
             }
             .buttonStyle(PressableStyle())
@@ -367,7 +370,7 @@ struct DockDrawer: View {
                 .foregroundStyle(t.fg.opacity(0.7))
                 .padding(.horizontal, 12)
                 .frame(height: row)
-                .filmPane(t.fill, edge: t.edge)
+                .filmPane(t.fill, edge: t.edge, radius: keyRadius)
         }
         ForEach(prefs.shortcutNames, id: \.self) { name in
             Button { ShortcutsRunner.run(name) } label: {
@@ -378,7 +381,7 @@ struct DockDrawer: View {
                 .foregroundStyle(t.fg)
                 .padding(.horizontal, 12)
                 .frame(height: row)
-                .filmPane(t.fill, edge: t.edge)
+                .filmPane(t.fill, edge: t.edge, radius: keyRadius)
                 .contentShape(key)
             }
             .buttonStyle(PressableStyle())
@@ -396,9 +399,9 @@ struct DockDrawer: View {
     }
 }
 
-/// A key with no box until the pointer is over it: then a square fill, nothing grows.
+/// A key with no box until the pointer is over it: then a rounded fill, nothing grows.
 struct HoverKeyStyle: ButtonStyle {
-    let shape: Rectangle
+    let shape: RoundedRectangle
     @Environment(\.tile) private var t
 
     func makeBody(configuration: Configuration) -> some View {
@@ -407,7 +410,7 @@ struct HoverKeyStyle: ButtonStyle {
 
     private struct HoverKey: View {
         let configuration: ButtonStyleConfiguration
-        let shape: Rectangle
+        let shape: RoundedRectangle
         let fill: Color
         let pressed: Color
         @State private var hovering = false
@@ -438,7 +441,7 @@ struct DrawerSettings: View {
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
                     .frame(width: 240, height: 28)
-                    .filmPane()
+                    .filmPane(Film.well, radius: Film.Radius.m)
                 Button("Reset") { drawer.emoji = DrawerStore.standardEmoji }
                     .buttonStyle(FilmButtonStyle(kind: .secondary))
             }

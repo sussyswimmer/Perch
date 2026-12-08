@@ -96,7 +96,7 @@ struct AppGroupTile: View {
                 IconCluster(paths: paths)
             }
         }
-        // Apps held over it: a brighter square edge, nothing grows.
+        // Apps held over it: a brighter edge, nothing grows.
         .overlay(dropEdge)
         .opensFolder(spec, .group(spec.id), anchor: anchor, radius: t.radius)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
@@ -116,7 +116,7 @@ struct AppGroupTile: View {
     }
 
     private var dropEdge: some View {
-        Rectangle()
+        Film.shape(t.radius)
             .strokeBorder(t.fg.opacity(0.6), lineWidth: 1)
             .opacity(targeted ? 1 : 0)
             .animation(Film.ease, value: targeted)
@@ -241,7 +241,7 @@ struct FileCell: View {
         }
         .frame(width: 92)
         .padding(.vertical, 4)
-        .background(Rectangle().fill(hovering ? Film.hover : Color.clear))
+        .background(hovering ? Film.hover : Color.clear, in: Film.shape(Film.Radius.m))
         .foregroundStyle(hovering ? Film.ink : Film.secondary)
         .animation(Film.ease, value: hovering)
         .contentShape(Rectangle())

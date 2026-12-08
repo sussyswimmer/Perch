@@ -825,7 +825,7 @@ struct ClipsTab: View {
         .foregroundStyle(Film.ink)
         .padding(.horizontal, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .filmPane()
+        .filmPane(radius: t.radius)
     }
 
     private var filters: some View {
@@ -868,9 +868,9 @@ struct ClipsTab: View {
             .foregroundStyle(active ? Film.ink : (color ?? Film.secondary))
             .padding(.horizontal, 10)
             .frame(height: 26)
-            // The chosen filter has the film's selected fill; the others are hairline boxes.
-            .filmPane(active ? Film.selected : Film.ground, edge: active ? Film.strong : Film.hairline)
-            .contentShape(Rectangle())
+            // The chosen filter has the film's selected fill; the others are quiet hairline boxes.
+            .filmPane(active ? Film.selected : Film.control, edge: active ? Film.strong : Film.hairline, radius: Film.Radius.m)
+            .contentShape(Film.shape(Film.Radius.m))
         }
         .buttonStyle(PressableStyle())
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -892,7 +892,7 @@ struct ClipsTab: View {
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .filmPane()
+                .filmPane(radius: t.radius)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
@@ -943,12 +943,12 @@ private struct ClipCard: View {
         }
         .frame(width: clip.kind == .color ? 104 : 164)
         .frame(maxHeight: .infinity)
-        .background(Film.ground)
-        .clipShape(Rectangle())
-        .overlay(Rectangle().strokeBorder(hovering ? Film.strong : Film.hairline, lineWidth: 1).allowsHitTesting(false))
+        .background(Film.raised)
+        .clipShape(Film.shape())
+        .overlay(Film.shape().strokeBorder(hovering ? Film.strong : Film.hairline, lineWidth: 1).allowsHitTesting(false))
         .overlay(alignment: .topTrailing) { if hovering { actions } }
         .animation(Film.ease, value: hovering)
-        .contentShape(Rectangle())
+        .contentShape(Film.shape())
         .onHover { hovering = $0 }
         .onTapGesture(perform: copy)
         .onDrag(provider)
@@ -985,7 +985,7 @@ private struct ClipCard: View {
         case .code:
             Text(service.highlighted(clip)).font(.system(size: 9, design: .monospaced)).lineLimit(5).padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(Film.raised)
+                .background(Film.well)
         case .color:
             let color = Color(hex: clip.text ?? "")
             color.overlay(alignment: .topLeading) {
@@ -1041,7 +1041,7 @@ private struct ClipCard: View {
         .foregroundStyle(Film.ink)
         .padding(.horizontal, 6)
         .frame(height: 17)
-        .background(Color.black.opacity(0.7))
+        .background(Color.black.opacity(0.7), in: Film.shape(Film.Radius.xs))
         .padding(6)
     }
 
@@ -1058,7 +1058,7 @@ private struct ClipCard: View {
             action("trash", "Delete") { service.delete(clip) }
         }
         .padding(4)
-        .filmPane(Film.ground, edge: Film.strong)
+        .filmPane(Film.lifted, edge: Film.strong, radius: Film.Radius.m)
         .padding(5)
     }
 

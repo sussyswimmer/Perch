@@ -33,8 +33,8 @@ final class SystemPrefs: ObservableObject {
     @AppStorage("ring.restoreOnDrag") var ringRestoreOnDrag: Bool = true
     /// Points of a stashed window left showing at the edge.
     @AppStorage("ring.stashPeek") var stashPeek: Double = 18
-    /// Square as the standard, as everywhere in the film style. A radius set before is kept.
-    @AppStorage("ring.previewRadius") var previewRadius: Double = 0
+    /// The corner of the pane that shows where a window will land: a pane's, unless another is set.
+    @AppStorage("ring.previewRadius") var previewRadius: Double = 12
     @AppStorage("tiling.drag") var tilingDrag: Bool = true
     @AppStorage("tiling.gap") var tilingGap: Double = 0
     /// Tiled windows stop above Perch's dock instead of running under it.
@@ -435,10 +435,10 @@ struct ShortcutRecorder: View {
                     .foregroundStyle(recording ? Film.ink : combo == nil ? Film.secondary : Film.ink)
                     .lineLimit(1)
                     .frame(width: width, height: 22)
-                    .background(recording ? Film.selected : Color.clear)
-                    .overlay(Rectangle().strokeBorder(recording ? Film.ink : Film.hairline, lineWidth: 1))
+                    .background(recording ? Film.selected : Film.control, in: Film.shape(Film.Radius.s))
+                    .overlay(Film.shape(Film.Radius.s).strokeBorder(recording ? Film.ink : Film.hairline, lineWidth: 1))
                     .animation(Film.ease, value: recording)
-                    .contentShape(Rectangle())
+                    .contentShape(Film.shape(Film.Radius.s))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(combo.map { "Shortcut " + $0.display } ?? "No shortcut")

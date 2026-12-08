@@ -67,12 +67,18 @@ enum DemoArt {
 
 // MARK: Parts
 
-/// The artwork of the current track, square, or a square hairline pane with a note when there is
-/// none. The radius is kept for the callers but no longer rounds anything: the film is square.
+/// The artwork of the current track with rounded corners, or a hairline pane with a note when
+/// there is none. Callers pass the corner that fits the side (ArtView.corner).
 struct ArtView: View {
     let side: CGFloat
     var radius: CGFloat = 8
     @ObservedObject private var media = MediaController.shared
+
+    /// The corner for artwork of a given side: an app icon's proportion while it is small, and
+    /// never more than the largest radius of the scale, so a big cover stays a cover.
+    static func corner(_ side: CGFloat) -> CGFloat {
+        min(Film.corner(side), Film.Radius.xl)
+    }
 
     var body: some View {
         Group {
@@ -83,11 +89,11 @@ struct ArtView: View {
                     .font(.system(size: max(side * 0.34, 6), weight: .regular))
                     .foregroundStyle(Film.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .filmPane(Film.raised)
+                    .filmPane(Film.raised, radius: radius)
             }
         }
         .frame(width: side, height: side)
-        .clipShape(Rectangle())
+        .clipShape(Film.shape(radius))
         .accessibilityHidden(true)
     }
 }
@@ -195,12 +201,12 @@ struct TrackProgress: View {
         }
     }
 
-    /// A square bar: a hairline track and a solid white part, two points high.
+    /// A thin bar: a quiet track and a solid white part, two points high.
     private func bar(_ fraction: Double) -> some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Rectangle().fill(ink.opacity(0.22))
-                Rectangle().fill(ink).frame(width: max(2, geometry.size.width * CGFloat(min(max(fraction, 0), 1))))
+                Capsule().fill(ink.opacity(0.22))
+                Capsule().fill(ink).frame(width: max(2, geometry.size.width * CGFloat(min(max(fraction, 0), 1))))
             }
             .frame(height: 2)
             .frame(maxHeight: .infinity)
@@ -231,7 +237,7 @@ struct RecordView: View {
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height)
             ZStack {
-                Circle().fill(Film.ground)
+                Circle().fill(Color.black)
                 ForEach(1..<7) { ring in
                     Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6).padding(side * (0.04 + 0.042 * CGFloat(ring)))
                 }
@@ -501,7 +507,7 @@ struct MusicControls: View {
         if now.player == "com.spotify.client", SpotifyQueue.shared.connected {
             button("list.bullet", "Up Next", small: true) { DockUI.shared.toggle("music.queue") }
                 .tilePopover("music.queue") {
-                    QueueList().frame(width: 280).padding(12).background(Film.ground).environment(\.colorScheme, .dark)
+                    QueueList().frame(width: 280).padding(12).background(Film.lifted).environment(\.colorScheme, .dark)
                 }
         }
     }
@@ -538,8 +544,8 @@ struct MusicControls: View {
                 .font(.system(size: large ? size * 1.35 : small ? size * 0.8 : size, weight: .semibold))
                 .opacity(small && !on ? 0.7 : 1)
                 .frame(width: size * 1.7, height: size * 1.7)
-                // A switched-on button has the film's square selected fill.
-                .background(ink.opacity(on ? 0.12 : 0), in: Rectangle())
+                // A switched-on button has the film's selected fill, in a circle.
+                .background(ink.opacity(on ? 0.12 : 0), in: Circle())
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -565,7 +571,7 @@ private struct VolumePopover: View {
             Image(systemName: "speaker.wave.3.fill").foregroundStyle(Film.secondary)
         }
         .padding(12)
-        .background(Film.ground)
+        .background(Film.lifted)
         .environment(\.colorScheme, .dark)
         .onAppear { level = media.now?.volume ?? 50 }
     }
@@ -578,6 +584,8 @@ struct MusicCard: View {
     let style: MusicCardStyle
     let now: MediaController.Now
     var radius: CGFloat = 20
+    /// The fill of the card where no picture covers it: a window's ground, or a tile's own fill.
+    var ground: Color = Film.ground
     @ObservedObject private var media = MediaController.shared
     @State private var lyrics = false
     @State private var hovering = false
@@ -587,9 +595,9 @@ struct MusicCard: View {
     private var tint: Color { .white }
     private var vivid: Color { tint }
 
-    /// Black ink on the light card, white on the others.
+    /// Dark ink on the light card, white on the others.
     private var ink: Color {
-        style == .light ? Color.black : .white
+        style == .light ? Film.onInk : .white
     }
 
     var body: some View {
@@ -609,7 +617,7 @@ struct MusicCard: View {
                 }
             }
             .frame(width: w, height: h)
-            .clipShape(Rectangle())
+            .clipShape(Film.shape(radius))
         }
         .onHover { hovering = $0 }
     }
@@ -619,17 +627,17 @@ struct MusicCard: View {
         switch style {
         case .fullArt:
             // The artwork is content and fills the card; a flat black veil keeps the words readable.
-            Film.ground
+            ground
             if let art = media.art {
                 Image(nsImage: art).resizable().aspectRatio(contentMode: .fill).frame(width: w, height: h).clipped()
                 Color.black.opacity(0.55)
             }
         case .light:
-            // The film's light variant: black ink on a white ground, still without colour.
-            tint.blended(with: .white, by: 0.78)
+            // The film's light variant: dark ink on the warm white, still without colour.
+            Film.ink
         case .artSide, .vinyl, .sleeve, .glow:
-            // Black, like the rest of the film. The glow style no longer glows.
-            Film.ground
+            // The card's own grey, like the rest of the film. The glow style no longer glows.
+            ground
         }
     }
 
@@ -642,11 +650,11 @@ struct MusicCard: View {
         case .sleeve:
             ZStack(alignment: .leading) {
                 RecordView(playing: now.playing, tint: vivid).frame(width: side * 0.94, height: side * 0.94).offset(x: side * 0.42)
-                ArtView(side: side, radius: 0)
+                ArtView(side: side, radius: ArtView.corner(side))
             }
             .frame(width: side * 1.38, height: side, alignment: .leading)
         default:
-            ArtView(side: side, radius: 0)
+            ArtView(side: side, radius: ArtView.corner(side))
         }
     }
 
@@ -672,7 +680,7 @@ struct MusicCard: View {
 
     private func chip(s: CGFloat) -> some View {
         HStack(spacing: 6 * s) {
-            ArtView(side: 24 * s, radius: 0)
+            ArtView(side: 24 * s, radius: ArtView.corner(24 * s))
             VStack(alignment: .leading, spacing: 0) {
                 Text(now.artist).font(.system(size: 10.5 * s, weight: .bold)).lineLimit(1)
                 if !now.album.isEmpty { Text(now.album).font(.system(size: 9 * s, weight: .medium)).opacity(0.7).lineLimit(1) }
@@ -736,7 +744,7 @@ struct MusicCard: View {
                 let side = min(w * 0.62, room / 1.45)
                 ZStack(alignment: .bottom) {
                     RecordView(playing: now.playing, tint: vivid).frame(width: side, height: side).offset(y: -side * 0.39)
-                    ArtView(side: side, radius: 0)
+                    ArtView(side: side, radius: ArtView.corner(side))
                 }
                 .frame(height: side * 1.45, alignment: .bottom)
                 Spacer(minLength: 0)
@@ -781,7 +789,7 @@ struct FloatOnDrag: ViewModifier {
                         .foregroundStyle(Film.ink)
                         .padding(.horizontal, 9)
                         .frame(height: 22)
-                        .filmPane(Film.ground, edge: Film.strong)
+                        .filmPane(Film.lifted, edge: Film.strong, radius: Film.Radius.s)
                         .fixedSize()
                         .offset(x: pull.width * 0.4, y: pull.height + (upward ? -28 : 28))
                         .allowsHitTesting(false)
@@ -820,11 +828,11 @@ struct MusicCardTile: View {
     var body: some View {
         Group {
             if let now = media.now {
-                MusicCard(style: style, now: now, radius: 0)
+                MusicCard(style: style, now: now, radius: t.radius, ground: t.fill)
             } else {
                 Button(action: media.openPlayer) {
                     // The empty state: the film's lines, still, in a band at the top, and the
-                    // words below them in clear black.
+                    // words below them on the plain fill.
                     VStack(spacing: 0) {
                         LineField(shape: .rise, size: 0.62, x: 0.6, y: 0.8, lines: 5, light: .still)
                             .frame(height: t.h * 0.46)
@@ -840,8 +848,8 @@ struct MusicCardTile: View {
             }
         }
         .frame(width: (t.h * spec.size.units).rounded(), height: t.h)
-        .clipShape(Rectangle())
-        .contentShape(Rectangle())
+        .clipShape(Film.shape(t.radius))
+        .contentShape(Film.shape(t.radius))
         .modifier(FloatOnDrag(upward: false))
         .contextMenu {
             Picker("Style", selection: Binding(

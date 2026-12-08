@@ -699,7 +699,7 @@ struct CarrierTryView: View {
                     .resizable()
                     .frame(width: 240, height: 240)
                     .padding(12)
-                    .background(Color.white)
+                    .background(Color.white, in: Film.shape(Film.Radius.l))
                 Text(link)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(Film.secondary)

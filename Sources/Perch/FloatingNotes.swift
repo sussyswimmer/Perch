@@ -237,7 +237,7 @@ struct FloatingNotesView: View {
                 .accessibilityLabel("Note")
             footer
         }
-        // Solid black, never glass.
+        // Solid graphite, never glass.
         .background {
             Film.ground.ignoresSafeArea()
         }

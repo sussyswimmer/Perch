@@ -305,19 +305,20 @@ private struct LockScreenCard: View {
     private var style: MusicCardStyle { MusicCardStyle(rawValue: lock.style) ?? .artSide }
 
     var body: some View {
-        // The film's square pane: the card on black with a hairline edge.
+        // The film's pane: the card on its own ground, with rounded corners and a hairline edge.
+        let shape = Film.shape(Film.Radius.xl)
         ZStack {
             if let now = media.now {
-                MusicCard(style: style, now: now, radius: 0)
+                MusicCard(style: style, now: now, radius: Film.Radius.xl)
                     .environment(\.lockScreenCard, true)
-                    .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+                    .overlay(shape.strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
                     .transition(.opacity)
             } else if lock.previewing {
                 Text("Nothing playing")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Film.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .filmPane()
+                    .filmPane(Film.ground, radius: Film.Radius.xl)
             }
         }
         .frame(width: size.width, height: size.height)

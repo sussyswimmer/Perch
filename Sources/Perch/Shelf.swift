@@ -129,7 +129,7 @@ struct ShelfRow: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(hover ? Film.hover : Color.clear)
+        .background(hover ? Film.hover : Color.clear, in: Film.shape(Film.Radius.m))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }

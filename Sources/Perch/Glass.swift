@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 
 // What used to be Liquid Glass. The Perch film has no glass, no blur and no tint: every surface
-// that asked for glass now gets the film's solid black ground, whatever the old setting says. The
+// that asked for glass now gets the film's solid graphite ground, whatever the old setting says. The
 // type keeps its name and its parameters so the views that use it do not change.
 
 struct Glass: NSViewRepresentable {
-    /// Kept for callers; the ground is square.
+    /// Kept for callers. The ground has no corners of its own: a view that uses it cuts it to its shape.
     var radius: CGFloat = 0
     /// Kept for callers; the ground takes no tint.
     var tint: Color?
@@ -27,7 +27,7 @@ struct Glass: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {}
 
-    /// A plain layer of the film's black.
+    /// A plain layer of the film's ground.
     private final class GroundView: NSView {
         override init(frame: NSRect) {
             super.init(frame: frame)

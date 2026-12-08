@@ -389,7 +389,7 @@ final class CarrierServer: @unchecked Sendable {
             guard allowed else { return respond(exchange, 403, error: "This code is old.") }
             let manifest: [String: Any] = [
                 "name": "Perch Carrier", "short_name": "Carrier", "start_url": "/?k=" + key, "scope": "/",
-                "display": "standalone", "background_color": "#000000", "theme_color": "#000000",
+                "display": "standalone", "background_color": "#1c1c1c", "theme_color": "#1c1c1c",
                 "icons": [["src": "/icon.png", "sizes": "512x512", "type": "image/png"]],
             ]
             respond(exchange, 200, type: "application/manifest+json", body: (try? JSONSerialization.data(withJSONObject: manifest)) ?? Data())
@@ -544,7 +544,7 @@ final class CarrierServer: @unchecked Sendable {
 
     private static let refusal = """
     <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\
-    <title>Carrier</title><body style="margin:0;padding:32px 24px;background:#000;color:#fff;font:17px/1.5 -apple-system,system-ui,sans-serif">\
+    <title>Carrier</title><body style="margin:0;padding:32px 24px;background:#1c1c1c;color:#F4F3EF;font:17px/1.5 -apple-system,system-ui,sans-serif">\
     <h1 style="font-size:28px;font-weight:600;letter-spacing:-.035em;margin:0 0 12px">This code is old</h1>\
     <p style="margin:0;color:rgba(255,255,255,.64)">On the Mac, open Perch Settings, then Carrier, and scan the code again.</p></body></html>
     """
@@ -647,7 +647,7 @@ struct CarrierSettings: View {
                         .resizable()
                         .frame(width: 124, height: 124)
                         .padding(8)
-                        .background(Color.white)
+                        .background(Color.white, in: Film.shape(Film.Radius.m))
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Scan with the phone’s camera")

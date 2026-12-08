@@ -61,7 +61,7 @@ struct KeyCaps: View {
                     .foregroundStyle(Film.secondary)
                     .padding(.horizontal, key.count > 1 ? 4 : 0)
                     .frame(minWidth: 17, minHeight: 17)
-                    .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+                    .overlay(Film.shape(Film.Radius.xs).strokeBorder(Film.strong, lineWidth: 1))
             }
         }
         .fixedSize()
@@ -73,6 +73,8 @@ struct KeyCaps: View {
 struct LauncherIconView: View {
     let icon: LauncherIcon
     var size: CGFloat = 22
+    /// The fill of a symbol's tile: one step lighter than what the icon sits on.
+    var plate: Color = Film.raised
     @ObservedObject private var icons = IconStudio.shared
 
     var body: some View {
@@ -84,22 +86,22 @@ struct LauncherIconView: View {
                 .font(.system(size: size * 0.52, weight: .semibold))
                 .foregroundStyle(Film.ink.opacity(0.9))
                 .frame(width: size, height: size)
-                .filmPane(Film.raised)
+                .filmPane(plate, radius: Film.corner(size))
         case .tile(let name, _):
-            // A command's own mark: white on black in a square, never a coloured tile.
+            // A command's own mark: white on a raised tile with an icon's corners, never a coloured tile.
             Image(systemName: name)
                 .font(.system(size: size * 0.5, weight: .semibold))
                 .foregroundStyle(Film.ink)
                 .frame(width: size, height: size)
-                .filmPane(Film.raised, edge: Film.strong)
+                .filmPane(plate, edge: Film.strong, radius: Film.corner(size))
         case .image(let image):
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: size, height: size)
-                .clipped()
+                .clipShape(Film.shape(Film.corner(size)))
         case .glyph(let text):
             Text(text).font(.system(size: size * 0.86)).frame(width: size, height: size)
         case .swatch(let color):
-            Rectangle().fill(color).frame(width: size, height: size)
-                .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+            Film.shape(Film.corner(size)).fill(color).frame(width: size, height: size)
+                .overlay(Film.shape(Film.corner(size)).strokeBorder(Film.strong, lineWidth: 1))
         }
     }
 }
@@ -116,6 +118,7 @@ struct LauncherView: View {
     @State private var copied = false
 
     var body: some View {
+        let shape = Film.shape(Launcher.radius)
         VStack(spacing: 0) {
             fieldRow
             FilmRule()
@@ -134,10 +137,12 @@ struct LauncherView: View {
                     .transition(.opacity)
             }
         }
-        // A square black window with a hairline edge: no glass, no shadow, no rounded corners.
-        .background(Film.ground)
-        .clipped()
-        .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+        // A rounded graphite window with a hairline edge and no glass. The soft shadow lifts it off
+        // the desktop the way the system one lifts the menu panel and the switcher.
+        .background(Film.ground, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.4), radius: 28, y: 14)
         .padding(.top, 30)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .opacity(launcher.shown ? 1 : 0)
@@ -175,7 +180,7 @@ struct LauncherView: View {
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(height: 24)
-                    .filmPane(Film.selected, edge: Film.strong)
+                    .filmPane(Film.selected, edge: Film.strong, radius: Film.Radius.s)
                     .fixedSize()
             }
             // The field stays in the window while a form shows, so it can take the keys back.
@@ -262,7 +267,7 @@ struct LauncherView: View {
     private var emptyState: some View {
         let note = launcher.emptyNote
         return VStack(spacing: 12) {
-            // A small still field from the rise line over the empty list, text in clear black below it.
+            // A small still field from the rise line over the empty list, text on clear ground below it.
             LineField(shape: .rise, size: 0.42, y: 0.62, lines: 5, light: launcher.loading ? .drift : .still)
                 .frame(maxWidth: .infinity)
                 .frame(height: 96)
@@ -386,9 +391,9 @@ struct LauncherView: View {
         return LauncherIconView(icon: item.icon, size: 38)
             .frame(maxWidth: .infinity)
             .frame(height: 80)
-            .filmPane(selected ? Film.selected : Film.raised)
-            .overlay { if selected { Rectangle().strokeBorder(Film.ink, lineWidth: 2) } }
-            .contentShape(Rectangle())
+            .filmPane(selected ? Film.selected : Film.raised, radius: Film.Radius.l)
+            .overlay { if selected { Film.shape(Film.Radius.l).strokeBorder(Film.ink, lineWidth: 2) } }
+            .contentShape(Film.shape(Film.Radius.l))
             .onTapGesture { launcher.activate(index) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.title)
@@ -417,7 +422,7 @@ struct LauncherView: View {
 
     // MARK: The buttons at the bottom
 
-    /// Two square buttons in a bar under a hairline: where you are on the left, what Return does
+    /// Two rounded buttons in a bar under a hairline: where you are on the left, what Return does
     /// and the actions on the right.
     private var footer: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -446,7 +451,7 @@ struct LauncherView: View {
         } else if launcher.chatting {
             pill {
                 HStack(spacing: 8) {
-                    LauncherIconView(icon: .symbol("sparkles"), size: 18)
+                    LauncherIconView(icon: .symbol("sparkles"), size: 18, plate: Film.lifted)
                     Text("AI Chat").font(.system(size: 13)).foregroundStyle(Film.ink.opacity(0.85))
                     Text(chatSource).font(.system(size: 13)).foregroundStyle(Film.label).lineLimit(1)
                 }
@@ -456,7 +461,7 @@ struct LauncherView: View {
         } else if let form = launcher.form {
             pill {
                 HStack(spacing: 8) {
-                    LauncherIconView(icon: .symbol(form.symbol), size: 18)
+                    LauncherIconView(icon: .symbol(form.symbol), size: 18, plate: Film.lifted)
                     Text(form.title).font(.system(size: 13)).foregroundStyle(Film.ink.opacity(0.85)).lineLimit(1)
                 }
                 .padding(.leading, 9)
@@ -466,7 +471,7 @@ struct LauncherView: View {
             let title = page == .emoji ? page.title + (launcher.selected.map { " – " + $0.title } ?? "") : page.title
             pill {
                 HStack(spacing: 8) {
-                    LauncherIconView(icon: .symbol(page.symbol), size: 18)
+                    LauncherIconView(icon: .symbol(page.symbol), size: 18, plate: Film.lifted)
                     Text(title).font(.system(size: 13)).foregroundStyle(Film.ink.opacity(0.85)).lineLimit(1)
                 }
                 .padding(.leading, 9)
@@ -478,8 +483,8 @@ struct LauncherView: View {
                     .fill(Film.secondary)
                     .frame(width: 17, height: 14)
                     .frame(width: Launcher.pillHeight, height: Launcher.pillHeight)
-                    .filmPane(Film.ground)
-                    .contentShape(Rectangle())
+                    .filmPane(Film.raised, radius: Film.Radius.m)
+                    .contentShape(Film.shape(Film.Radius.m))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Launcher Settings")
@@ -590,11 +595,12 @@ struct LauncherView: View {
         .buttonStyle(.plain)
     }
 
-    /// A square button box in the bar at the bottom: black, with a hairline edge.
+    /// A button box in the bar at the bottom: raised and rounded, with a hairline edge. Its corner
+    /// is the window's less the space around it.
     private func pill<Inside: View>(@ViewBuilder _ inside: () -> Inside) -> some View {
         inside()
             .frame(height: Launcher.pillHeight)
-            .filmPane(Film.ground)
+            .filmPane(Film.raised, radius: Film.Radius.m)
             .fixedSize()
     }
 }
@@ -635,7 +641,7 @@ private struct LauncherRow: View {
                     .foregroundStyle(Film.secondary)
                     .padding(.horizontal, 5)
                     .frame(height: 18)
-                    .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+                    .overlay(Film.shape(Film.Radius.xs).strokeBorder(Film.strong, lineWidth: 1))
                     .accessibilityLabel("Alias " + alias)
             }
             Spacer(minLength: 6)
@@ -648,7 +654,7 @@ private struct LauncherRow: View {
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
-        .background(selected ? Film.selected : Color.clear)
+        .background(selected ? Film.selected : Color.clear, in: Film.shape(Film.Radius.m))
         .padding(.horizontal, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title + (item.kind.isEmpty ? "" : ", " + item.kind) + (item.detail.isEmpty ? "" : ", " + item.detail))
@@ -675,7 +681,7 @@ private struct LauncherAnswerRow: View {
             side(answer.text, answer.detail)
         }
         .frame(height: 118)
-        .filmPane(selected ? Film.selected : Film.raised, edge: selected ? Film.strong : Film.hairline)
+        .filmPane(selected ? Film.selected : Film.raised, edge: selected ? Film.strong : Film.hairline, radius: Film.Radius.l)
         .padding(.horizontal, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(typed + " is " + answer.text)
@@ -696,7 +702,7 @@ private struct LauncherAnswerRow: View {
                 .lineLimit(1)
                 .padding(.horizontal, 8)
                 .frame(height: 20)
-                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
@@ -737,7 +743,7 @@ struct LauncherActionPanel: View {
                             .foregroundStyle(Film.ink)
                             .padding(.horizontal, 8)
                             .frame(height: 36)
-                            .background(selected ? Film.selected : Color.clear)
+                            .background(selected ? Film.selected : Color.clear, in: Film.shape(Film.Radius.m))
                             .contentShape(Rectangle())
                             .onTapGesture { launcher.run(action) }
                             .accessibilityElement(children: .ignore)
@@ -770,7 +776,7 @@ struct LauncherActionPanel: View {
             .frame(height: 44)
         }
         .frame(width: 350)
-        .filmPane(Film.ground, edge: Film.strong)
+        .filmPane(Film.lifted, edge: Film.strong, radius: Film.Radius.l)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Actions")
     }
@@ -803,7 +809,7 @@ struct LauncherFormView: View {
                                     .foregroundStyle(Film.ink)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 9)
-                                    .filmPane(Film.raised, edge: focus == field.id ? Film.ink.opacity(0.6) : Film.hairline)
+                                    .filmPane(Film.well, edge: focus == field.id ? Film.ink.opacity(0.6) : Film.hairline, radius: Film.Radius.m)
                                     .focused($focus, equals: field.id)
                                     .accessibilityLabel(field.label)
                                 if !field.note.isEmpty {
@@ -909,8 +915,7 @@ private struct TextDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
-            .filmPane(Film.raised)
-            .clipped()
+            .filmPane(Film.well, radius: Film.Radius.l)
             .padding([.horizontal, .top], 10)
             FactList(facts: facts)
         }
@@ -944,7 +949,7 @@ private struct ClipDetail: View {
                     if let title = clip.title, !title.isEmpty { Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Film.ink) }
                     Text(clip.text ?? "").font(.system(size: 13)).foregroundStyle(Film.secondary).underline(color: Film.strong).textSelection(.enabled)
                     if let picture = ClipboardService.shared.picture(clip.preview) {
-                        Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit).frame(maxHeight: 150)
+                        Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit).clipShape(Film.shape(Film.Radius.m)).frame(maxHeight: 150)
                     }
                 }
                 .padding(16)
@@ -954,8 +959,8 @@ private struct ClipDetail: View {
         case .color:
             VStack(spacing: 0) {
                 VStack(spacing: 12) {
-                    Rectangle().fill(Color(hex: clip.text ?? "")).frame(width: 150, height: 150)
-                        .overlay(Rectangle().strokeBorder(Film.strong, lineWidth: 1))
+                    Film.shape(Film.Radius.l).fill(Color(hex: clip.text ?? "")).frame(width: 150, height: 150)
+                        .overlay(Film.shape(Film.Radius.l).strokeBorder(Film.strong, lineWidth: 1))
                     Text(clip.text ?? "").font(.system(size: 15, weight: .semibold, design: .monospaced)).foregroundStyle(Film.ink).textSelection(.enabled)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -964,7 +969,7 @@ private struct ClipDetail: View {
         case .image, .screenshot, .file:
             VStack(spacing: 0) {
                 picture.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .filmPane(Film.raised)
+                    .filmPane(Film.well, radius: Film.Radius.l)
                     .padding([.horizontal, .top], 10)
                 FactList(facts: facts + [("Name", (clip.paths?.first as NSString?)?.lastPathComponent ?? "")])
             }
@@ -974,7 +979,7 @@ private struct ClipDetail: View {
     @ViewBuilder
     private var picture: some View {
         if let image = ClipboardService.shared.picture(clip.image) {
-            Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+            Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).clipShape(Film.shape(Film.Radius.m))
         } else if let path = clip.paths?.first {
             FilePicture(path: path)
         } else {
@@ -991,7 +996,7 @@ private struct FilePicture: View {
     var body: some View {
         Group {
             if let made {
-                Image(nsImage: made).resizable().aspectRatio(contentMode: .fit)
+                Image(nsImage: made).resizable().aspectRatio(contentMode: .fit).clipShape(Film.shape(Film.Radius.s))
             } else {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(maxWidth: 120, maxHeight: 120)
             }
@@ -1021,7 +1026,7 @@ private struct FileDetail: View {
     var body: some View {
         VStack(spacing: 0) {
             FilePicture(path: path).padding(18).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .filmPane(Film.raised)
+                .filmPane(Film.well, radius: Film.Radius.l)
                 .padding([.horizontal, .top], 10)
             FactList(facts: facts)
         }

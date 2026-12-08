@@ -216,10 +216,11 @@ final class NotchStore: ObservableObject {
     }
 
     /// The colors of the panel: the film's black and white, whatever the material setting says
-    /// (its storage is kept). Black panel, black tiles with hairline edges, white as the accent
-    /// and every gauge in it, and the smallest corner the tiles allow.
+    /// (its storage is kept). Black panel, tiles in the grey of a raised card, white as the accent
+    /// and every gauge in it. The radius gives a tile 16 pt corners and stands for the 30 pt corner
+    /// of the open panel. The tiles' hairline edge is drawn by the Widgets tab, so there is none here.
     var look: Look {
-        Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#000000",
-             tileOpacity: 1, accentHex: "#FFFFFF", mono: true, radius: 0, border: 0)
+        Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#262626",
+             tileOpacity: 1, accentHex: "#FFFFFF", mono: true, radius: 15, border: 0)
     }
 }

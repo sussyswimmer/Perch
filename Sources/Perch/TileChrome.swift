@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-// What every tile shares: its colors and metrics, its square shell, the small gauges, and the
-// edit mode (outline, remove button, drag to reorder). Tiles wear the film's look: square panes
-// with a hairline edge, and every gauge in the one ink, white on black or black on light.
+// What every tile shares: its colors and metrics, its rounded shell, the small gauges, and the
+// edit mode (outline, remove button, drag to reorder). Tiles wear the film's look, softened:
+// rounded panes with a hairline edge, and every gauge in the one ink, white on dark or black on light.
 
 /// A measurement. The film draws them all in the ink; only the second line of a two-line graph
 /// is dimmer.
@@ -51,8 +51,11 @@ struct TileStyle {
     /// The 1 px edge of a tile.
     var edge: Color { fg.opacity(min(max(look.border, 0), 0.4)) }
     var accent: Color { Color(hex: look.accentHex).unhued(fg) }
-    /// Square: the film has no rounded panes.
-    var radius: CGFloat { 0 }
+    /// The corner of a tile: the bar's corner less the space between them, never more than a
+    /// third of the tile.
+    var radius: CGFloat { max(4, min(h * 0.3, (CGFloat(look.radius) - 7) * u)) }
+    /// The corner of the bar these tiles sit in.
+    var barRadius: CGFloat { CGFloat(look.radius) * u }
 
     func signal(_ signal: Signal) -> Color {
         signal == .up ? fg.opacity(0.5) : fg
@@ -107,7 +110,7 @@ extension Color {
     }
 }
 
-/// The square pane of a tile: its fill and a 1 px hairline edge.
+/// The rounded pane of a tile: its fill and a 1 px hairline edge.
 struct TileShell<Content: View>: View {
     let size: TileSize
     /// True for content with a clear background of its own, such as a sticker: no box behind it.
@@ -122,15 +125,16 @@ struct TileShell<Content: View>: View {
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: t.radius, style: .continuous)
         content
             .foregroundStyle(t.fg)
             .frame(width: (t.h * size.units).rounded(), height: t.h)
             .background(bare ? Color.clear : t.fill)
+            .clipShape(shape)
             .overlay {
-                if !bare { Rectangle().strokeBorder(t.edge, lineWidth: 1).allowsHitTesting(false) }
+                if !bare { shape.strokeBorder(t.edge, lineWidth: 1).allowsHitTesting(false) }
             }
-            .clipShape(Rectangle())
-            .contentShape(Rectangle())
+            .contentShape(shape)
     }
 }
 
@@ -339,7 +343,7 @@ struct TileMenu: View {
     }
 }
 
-/// Edit-mode behavior of one tile: it gets a square outline and a remove button and can be dragged to
+/// Edit-mode behavior of one tile: it gets an outline with the tile's corners and a round remove button and can be dragged to
 /// a new place. It does not wiggle: that is the phone's gesture, and the Mac's widgets stay still. Outside edit mode only apps and gaps move: like the icons of a dock they can be
 /// dragged at any time, and dragged up and off the bar to remove them.
 struct TileEditing: ViewModifier {
@@ -366,7 +370,7 @@ struct TileEditing: ViewModifier {
             .allowsHitTesting(!ui.editing)
             .overlay {
                 if ui.editing {
-                    Rectangle()
+                    Film.shape(t.radius)
                         .strokeBorder(t.fg.opacity(0.45), lineWidth: 1)
                         .contentShape(Rectangle())
                 }
@@ -376,11 +380,11 @@ struct TileEditing: ViewModifier {
                     Button { store.remove(spec.id) } label: {
                         Image(systemName: "minus")
                             .font(.system(size: 9, weight: .heavy))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Film.onInk)
                             .frame(width: 17, height: 17)
-                            .background(Color.white)
-                            .overlay(Rectangle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5))
-                            .contentShape(Rectangle().inset(by: -4))
+                            .background(Film.ink, in: Circle())
+                            .overlay(Circle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5))
+                            .contentShape(Circle().inset(by: -4))
                     }
                     .buttonStyle(.plain)
                     .offset(x: -5, y: -5)

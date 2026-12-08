@@ -235,9 +235,9 @@ struct CleaningView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(pressing ? Film.ink : Film.secondary)
                     .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(Rectangle().fill(pressing ? Film.selected : Color.clear))
-                    .overlay(Rectangle().strokeBorder(pressing ? Film.strong : Film.hairline, lineWidth: 1))
-                    .contentShape(Rectangle())
+                    .background(pressing ? Film.selected : Color.clear, in: Film.shape(Film.Radius.m))
+                    .overlay(Film.shape(Film.Radius.m).strokeBorder(pressing ? Film.strong : Film.hairline, lineWidth: 1))
+                    .contentShape(Film.shape(Film.Radius.m))
                     .onLongPressGesture(minimumDuration: 1.5, perform: { CleaningMode.shared.stop() }, onPressingChanged: { pressing = $0 })
                     .padding(.top, 10)
                     .accessibilityLabel("Unlock the keyboard")
@@ -342,8 +342,9 @@ final class CameraMirror: ObservableObject {
         guard let panel, let layer = panel.contentView?.layer else { return }
         let origin = panel.frame.origin
         panel.setFrame(NSRect(x: origin.x, y: origin.y, width: side, height: side), display: true)
-        // Round when chosen in its menu (a round mirror), otherwise square.
-        layer.cornerRadius = round ? side / 2 : 0
+        // Round when chosen in its menu (a round mirror), otherwise a rounded square.
+        layer.cornerRadius = round ? side / 2 : Film.Radius.xl
+        layer.cornerCurve = round ? .circular : .continuous
         layer.masksToBounds = true
         panel.invalidateShadow()
     }
@@ -455,7 +456,7 @@ final class Scratchpad: NSObject, ObservableObject, NSWindowDelegate {
 
     func show() {
         if panel == nil {
-            // A plain black utility window, not the see-through HUD kind.
+            // A plain graphite utility window, not the see-through HUD kind.
             let made = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 300), styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
             made.title = "Scratchpad"
             made.appearance = NSAppearance(named: .darkAqua)
@@ -499,9 +500,9 @@ struct ScratchpadView: View {
                                 Text(String(index + 1))
                                     .font(.system(size: 11, weight: .semibold))
                                     .frame(width: 24, height: 20)
-                                    .background(Rectangle().fill(pad.id == store.current ? Film.selected : Color.clear))
-                                    .overlay(Rectangle().strokeBorder(pad.id == store.current ? Film.strong : Film.hairline, lineWidth: 1))
-                                    .contentShape(Rectangle())
+                                    .background(pad.id == store.current ? Film.selected : Film.control, in: Film.shape(Film.Radius.s))
+                                    .overlay(Film.shape(Film.Radius.s).strokeBorder(pad.id == store.current ? Film.strong : Film.hairline, lineWidth: 1))
+                                    .contentShape(Film.shape(Film.Radius.s))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Pad " + String(index + 1))

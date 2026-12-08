@@ -35,7 +35,7 @@ extension PerchMark {
 
 /// The animation when Perch opens. The icon's plate grows in where the Settings window will be,
 /// the branch draws across it and the bird drops onto it. Then the plate opens out to the size and
-/// corners of the window and darkens to its black, the window fades in underneath, and the bird
+/// corners of the window and darkens to its graphite, the window fades in underneath, and the bird
 /// flies to the icon at the top of General and sets down on it. At login there is no window to
 /// open into: the card fades where it stands, with the name under it. All in Core Animation,
 /// click-through. With Reduce Motion on, the window only fades in, and the card only fades.
@@ -51,8 +51,8 @@ final class OpeningAnimation {
     nonisolated static let expandFor = 0.62
     /// The corner of a window of this kind on screen.
     static let windowCorner: CGFloat = 12
-    /// The black of the window, top to bottom, that the plate turns into.
-    private static let dusk: [UInt32] = [0x000000, 0x000000, 0x000000]
+    /// The graphite of the window's ground (Film.ground), top to bottom, that the plate turns into.
+    private static let dusk: [UInt32] = [0x1C1C1C, 0x1C1C1C, 0x1C1C1C]
     /// The calm ease-out of the film: no spring, nothing overshoots.
     private static let settle = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
 
@@ -298,7 +298,7 @@ final class OpeningAnimation {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        // The plate becomes the window: its size, its corners, its black and its hairline edge.
+        // The plate becomes the window: its size, its corners, its graphite and its hairline edge.
         let plate = scene.plate
         let windowBox = CGRect(origin: .zero, size: frame.size)
         let middle = CGPoint(x: frame.midX, y: frame.midY)

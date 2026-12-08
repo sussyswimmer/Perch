@@ -3,7 +3,7 @@ import CoreImage
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Opening a folder: the tile grows into a large square pane over a black veil, and its small
+// Opening a folder: the tile grows into a large rounded pane over a graphite veil, and its small
 // icons move to their places in a grid. Closing plays the same in reverse. One component for the
 // dock and the notch panel: Active Apps, app groups and Finder folders.
 
@@ -171,7 +171,7 @@ final class FolderOverlay: ObservableObject {
 
     // MARK: Backdrop
 
-    /// The film puts a black veil behind an open folder, not the blurred wallpaper, so there is
+    /// The film puts a graphite veil behind an open folder, not the blurred wallpaper, so there is
     /// nothing to prepare. Kept for the callers that warm it up ahead of time.
     func warm() {}
 
@@ -216,7 +216,7 @@ struct FolderOverlayView: View {
         )
     }
 
-    /// A black veil over the desktop. No blur.
+    /// A graphite veil over the desktop. No blur.
     private var backdrop: some View {
         Film.ground.opacity(0.85)
     }
@@ -284,12 +284,13 @@ private struct FolderSheet: View {
         let origin = overlay.local(request.origin)
         let target = targetRect(size, from: origin)
         let rect = open || reduceMotion ? target : origin
-        let shape = Rectangle()
+        // The tile's corner grows into the corner of a floating panel.
+        let shape = Film.shape(open || reduceMotion ? Film.Radius.xl : request.radius)
 
         ZStack(alignment: .topLeading) {
-            // The pane: black, square, a hairline edge that brightens while apps are held over it.
+            // The pane: a card on the veil, a hairline edge that brightens while apps are held over it.
             shape
-                .fill(Film.ground)
+                .fill(Film.raised)
                 .overlay(shape.strokeBorder(targeted ? Film.strong : Film.hairline, lineWidth: 1))
                 .frame(width: rect.width, height: rect.height)
                 .contentShape(shape)
@@ -464,7 +465,7 @@ private struct FolderSheet: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if files.isEmpty {
             // The empty state: the film's rise line with light drifting along it, run out to both
-            // edges of the pane, and the one line of status below it in clear black.
+            // edges of the pane, and the one line of status below it in the clear.
             VStack(spacing: 18) {
                 LineField(shape: .rise, size: 0.42, x: 0.56, y: 0.6, lines: 5, light: .drift)
                     .padding(.horizontal, -Self.inset)
@@ -541,9 +542,9 @@ private struct OverlayAppCell: View {
                 .frame(width: 96, height: 14)
                 .opacity(labeled ? 1 : 0)
         }
-        // Under the pointer: a square fill, nothing grows.
+        // Under the pointer: a rounded fill, nothing grows.
         .background {
-            if labeled { Film.hover.opacity(hovering ? 1 : 0).padding(-6) }
+            if labeled { Film.shape(Film.Radius.m).fill(Film.hover).opacity(hovering ? 1 : 0).padding(-6) }
         }
         .animation(Film.ease, value: hovering)
         .contentShape(Rectangle())

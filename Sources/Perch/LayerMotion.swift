@@ -53,7 +53,7 @@ class MotionView: NSView {
 
 // MARK: Bars
 
-/// Square bars that move slowly while music plays. A stand-in for the sound: Perch does not
+/// Round-ended bars that move slowly while music plays. A stand-in for the sound: Perch does not
 /// listen to it.
 struct WaveBars: NSViewRepresentable {
     let playing: Bool
@@ -97,7 +97,7 @@ final class WaveBarsView: MotionView {
         for (index, bar) in bars.enumerated() {
             bar.bounds = CGRect(x: 0, y: 0, width: width, height: bounds.height)
             bar.position = CGPoint(x: CGFloat(index) * (width + gap) + width / 2, y: bounds.midY)
-            bar.cornerRadius = 0
+            bar.cornerRadius = width / 2
         }
     }
 

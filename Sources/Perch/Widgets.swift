@@ -418,7 +418,7 @@ struct MusicTile: View {
     @Environment(\.tile) private var t
     @State private var hovering = false
 
-    /// Text color over the tile's own background: white on black or on the artwork's grey, else
+    /// Text color over the tile's own background: white on the dark well or on the artwork's grey, else
     /// the palette's ink.
     private var ink: Color {
         guard media.now != nil else { return t.fg }
@@ -463,7 +463,7 @@ struct MusicTile: View {
                     if prefs.musicStyle == "tint", let tint = media.tint {
                         artGrey(tint)
                     } else if prefs.musicStyle == "dark" {
-                        Film.ground
+                        Film.well
                     }
                 }
             }
@@ -505,7 +505,7 @@ struct MusicTile: View {
                 ZStack {
                     artwork(side: t.h - 14 * t.u)
                     if hovering || !now.playing {
-                        Rectangle().fill(Color.black.opacity(0.45))
+                        Film.shape(inner).fill(Color.black.opacity(0.45))
                         Image(systemName: now.playing ? "pause.fill" : "play.fill")
                             .font(.system(size: 13 * t.u))
                             .foregroundStyle(.white)
@@ -554,7 +554,7 @@ struct MusicTile: View {
                     Image(systemName: "music.note")
                         .font(.system(size: 15 * t.u))
                         .frame(width: 40 * t.u, height: 40 * t.u)
-                        .overlay(Rectangle().strokeBorder(t.faint, lineWidth: 1))
+                        .overlay(Film.shape(inner).strokeBorder(t.faint, lineWidth: 1))
                     VStack(alignment: .leading, spacing: 2 * t.u) {
                         Text("Not playing").font(t.text(11, .semibold))
                         TileLabel("Spotify · Music")
@@ -577,9 +577,13 @@ struct MusicTile: View {
             .accessibilityLabel("Open the full-screen player")
     }
 
+    /// The corner of a picture inside the tile: the tile's corner less the space around the picture.
+    private var inner: CGFloat { max(4, t.radius - 7 * t.u) }
+
     @ViewBuilder
     private func artwork(side: CGFloat) -> some View {
-        let shape = Rectangle()
+        // Artwork that fills the tile is cut by the tile itself.
+        let shape = Film.shape(side == t.h ? 0 : inner)
         if let art = media.art {
             Image(nsImage: art)
                 .resizable()
@@ -606,13 +610,14 @@ struct MusicTile: View {
     }
 
     private func control(_ symbol: String, _ label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let shape = Film.shape(Film.Radius.s * t.u)
+        return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 9 * t.u, weight: .bold))
                 .foregroundStyle(ink.opacity(active ? 1 : 0.8))
                 .frame(width: 21 * t.u, height: 19 * t.u)
-                .background(ink.opacity(active ? 0.2 : 0))
-                .overlay(Rectangle().strokeBorder(ink.opacity(active ? 0.5 : 0.18), lineWidth: 1))
+                .background(ink.opacity(active ? 0.2 : 0), in: shape)
+                .overlay(shape.strokeBorder(ink.opacity(active ? 0.5 : 0.18), lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -638,8 +643,8 @@ private struct ProgressLine: View {
                 Text(Fmt.clock(scrub.map { $0 * now.duration } ?? position))
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        Rectangle().fill(ink.opacity(0.22))
-                        Rectangle().fill(ink).frame(width: max(2 * t.u, geometry.size.width * fraction))
+                        Capsule().fill(ink.opacity(0.22))
+                        Capsule().fill(ink).frame(width: max(3 * t.u, geometry.size.width * fraction))
                     }
                     .frame(height: 3 * t.u)
                     .frame(maxHeight: .infinity)

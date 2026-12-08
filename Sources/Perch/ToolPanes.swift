@@ -50,7 +50,6 @@ struct PanelPane: View {
                     Toggle(isOn: listBinding(tab.rawValue, in: \.panelHidden, inverted: true)) {
                         Label(tab.title, systemImage: tab.symbol)
                     }
-                    .toggleStyle(.switch)
                     .disabled(MenuPanel.shared.tabs == [tab])
                 }
             }
@@ -58,7 +57,7 @@ struct PanelPane: View {
                 FeatureToggle("tool.readouts")
                 if prefs.readouts {
                     ForEach(Self.readings, id: \.id) { reading in
-                        Toggle(reading.title, isOn: listBinding(reading.id, in: \.readoutKinds)).toggleStyle(.switch)
+                        Toggle(reading.title, isOn: listBinding(reading.id, in: \.readoutKinds))
                     }
                 }
             }
@@ -189,7 +188,7 @@ struct SoundPane: View {
                                     Button(device.name) { sound.outputOrder = sound.outputOrder + [device.uid] }
                                 }
                             }
-                            .fixedSize()
+                            .filmMenu()
                         }
                     }
                 }
@@ -235,7 +234,8 @@ struct ToolsPane: View {
                     .font(.system(size: 12, design: .monospaced))
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .background(SettingsTheme.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(SettingsTheme.field, in: Film.shape(Film.Radius.m))
+                    .overlay(Film.shape(Film.Radius.m).strokeBorder(Film.hairline, lineWidth: 1).allowsHitTesting(false))
                     .frame(height: 70)
                     .onChange(of: prefs.leaveAlone) { _, _ in Tools.applyAll() }
                     .accessibilityLabel("Apps to leave alone")
@@ -272,7 +272,6 @@ struct ToolsPane: View {
                     Toggle(isOn: Binding(get: { ToolPrefs.list(prefs.favorites).contains(tool.id) }, set: { ToolBox.setFavorite(tool.id, $0) })) {
                         Label(tool.title, systemImage: tool.symbol)
                     }
-                    .toggleStyle(.switch)
                 }
             }
             SettingsSection("Energy") {

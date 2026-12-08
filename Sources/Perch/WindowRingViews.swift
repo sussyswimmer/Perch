@@ -40,10 +40,10 @@ struct RingView: View {
         let sector = ring.selection?.sector
         let middle = ring.selection != nil && sector == nil
         ZStack {
-            // A square black pane with a hairline edge; the ring of eight parts sits inside it.
-            Rectangle()
+            // A round graphite pane with a hairline edge; the ring of eight parts sits inside it.
+            Circle()
                 .fill(Film.ground)
-                .overlay(Rectangle().strokeBorder(Film.hairline, lineWidth: 1))
+                .overlay(Circle().strokeBorder(Film.hairline, lineWidth: 1))
                 .frame(width: 152, height: 152)
             ForEach(0..<8, id: \.self) { index in
                 RingArc(sector: index)
@@ -57,11 +57,11 @@ struct RingView: View {
                     .frame(width: 5, height: 5)
                     .offset(x: CGFloat(cos(angle)) * 68, y: -CGFloat(sin(angle)) * 68)
             }
-            Rectangle()
+            Circle()
                 .fill(middle ? mark : Film.raised)
-                .overlay(Rectangle().strokeBorder(middle ? mark : Film.hairline, lineWidth: 1))
+                .overlay(Circle().strokeBorder(middle ? mark : Film.hairline, lineWidth: 1))
                 .frame(width: 50, height: 50)
-            ActionGlyph(action: ring.selection, color: middle ? .black : .white)
+            ActionGlyph(action: ring.selection, color: middle ? Film.onInk : .white)
                 .frame(width: 26, height: 18)
             Text(ring.selection?.title.uppercased() ?? " ")
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -71,7 +71,7 @@ struct RingView: View {
                 .fixedSize()
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .filmPane(Film.ground)
+                .filmPane(Film.ground, radius: Film.Radius.xs)
                 .offset(y: 98)
                 .opacity(ring.selection == nil ? 0 : 1)
         }
@@ -169,9 +169,9 @@ struct RingKeyRecorder: View {
                     .foregroundStyle(key == nil && !recording ? Film.secondary : Film.ink)
                     .lineLimit(1)
                     .frame(width: 84, height: 22)
-                    .background(Rectangle().fill(recording ? Film.selected : Film.hover))
-                    .overlay(Rectangle().strokeBorder(recording ? Film.ink : Film.strong, lineWidth: 1))
-                    .contentShape(Rectangle())
+                    .background(recording ? Film.selected : Film.hover, in: Film.shape(Film.Radius.s))
+                    .overlay(Film.shape(Film.Radius.s).strokeBorder(recording ? Film.ink : Film.strong, lineWidth: 1))
+                    .contentShape(Film.shape(Film.Radius.s))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(key.map { "Keys " + $0.display } ?? "No keys")

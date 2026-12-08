@@ -161,8 +161,8 @@ func loadURLs(_ providers: [NSItemProvider], _ each: @escaping @MainActor (URL) 
 
 // MARK: Film pieces for the settings panes
 
-/// A text field in the film's look: no bezel, a square hairline edge that brightens while the
-/// field has the keyboard.
+/// A text field in the film's look: no bezel, a rounded well with a hairline edge that brightens
+/// while the field has the keyboard.
 struct PaneFieldStyle: TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View {
         PaneFieldFrame { configuration }
@@ -179,13 +179,14 @@ private struct PaneFieldFrame<Content: View>: View {
             .focused($focused)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .overlay(Rectangle().strokeBorder(focused ? Film.secondary : Film.hairline, lineWidth: 1).allowsHitTesting(false))
+            .background(Film.well, in: Film.shape(Film.Radius.s))
+            .overlay(Film.shape(Film.Radius.s).strokeBorder(focused ? Film.secondary : Film.hairline, lineWidth: 1).allowsHitTesting(false))
             .animation(Film.ease, value: focused)
     }
 }
 
-/// An icon-only button in the film's look: the bare symbol, with a square of light under the
-/// pointer and a brighter one while it is held.
+/// An icon-only button in the film's look: the bare symbol, with a rounded patch of light under
+/// the pointer and a brighter one while it is held.
 struct PaneIconStyle: ButtonStyle {
     var side: CGFloat = 22
 
@@ -201,11 +202,12 @@ private struct PaneIconBody: View {
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
+        let shape = Film.shape(side < 26 ? Film.Radius.s : Film.Radius.m)
         configuration.label
             .foregroundStyle(hover && enabled ? Film.ink : Film.secondary)
             .frame(minWidth: side, minHeight: side)
-            .background(configuration.isPressed ? Film.selected : hover && enabled ? Film.hover : Color.clear)
-            .contentShape(Rectangle())
+            .background(configuration.isPressed ? Film.selected : hover && enabled ? Film.hover : Color.clear, in: shape)
+            .contentShape(shape)
             .opacity(enabled ? 1 : 0.4)
             .onHover { hover = $0 }
             .animation(Film.ease, value: hover)
@@ -213,7 +215,7 @@ private struct PaneIconBody: View {
     }
 }
 
-/// A checkbox in the film's look: a square hairline box, solid white with a black tick when on.
+/// A checkbox in the film's look: a small rounded hairline box, solid ink with a dark tick when on.
 struct PaneCheckStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         PaneCheckBody(configuration: configuration)
@@ -228,12 +230,12 @@ private struct PaneCheckBody: View {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 7) {
                 ZStack {
-                    Rectangle().fill(configuration.isOn ? Color.white : Color.clear)
-                    Rectangle().strokeBorder(configuration.isOn ? Color.white : Film.strong, lineWidth: 1)
+                    Film.shape(Film.Radius.xs).fill(configuration.isOn ? Film.ink : Color.clear)
+                    Film.shape(Film.Radius.xs).strokeBorder(configuration.isOn ? Film.ink : Film.strong, lineWidth: 1)
                     if configuration.isOn {
                         Image(systemName: "checkmark")
                             .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Color.black)
+                            .foregroundStyle(Film.onInk)
                     }
                 }
                 .frame(width: 14, height: 14)
