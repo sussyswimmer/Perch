@@ -395,6 +395,9 @@ final class Scratchpad: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var open = false
     private var panel: NSPanel?
     private var pendingSave = false
+    /// True once a pad was changed. Until then the file is left alone, so a file Tally renamed
+    /// is not written again when Perch quits.
+    private var changed = false
 
     private static let file: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
@@ -409,7 +412,14 @@ final class Scratchpad: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func apply() {
-        Tools.bind("scratch", title: "Scratchpad", on: ToolPrefs.shared.scratchKey) { Scratchpad.shared.toggle() }
+        Tools.bind("scratch", title: "Scratchpad", on: ToolPrefs.shared.scratchKey) { Scratchpad.open() }
+    }
+
+    /// Scratchpad's key, its tool in the Quick Panel and the Launcher: Tally's compact window while
+    /// Tally is on, which took Scratchpad's place and its pads (TallyWindow.swift, TallyStore.swift);
+    /// this window while Tally is off.
+    static func open() {
+        if TallyWindow.enabled { TallyWindow.shared.toggleCompact() } else { shared.toggle() }
     }
 
     var text: String {
@@ -418,6 +428,7 @@ final class Scratchpad: NSObject, ObservableObject, NSWindowDelegate {
             guard let index = pads.firstIndex(where: { $0.id == current }), pads[index].text != newValue else { return }
             pads[index].text = newValue
             pads[index].edited = Date()
+            changed = true
             saveSoon()
         }
     }
@@ -426,6 +437,7 @@ final class Scratchpad: NSObject, ObservableObject, NSWindowDelegate {
         let pad = ScratchPad()
         pads.append(pad)
         current = pad.id
+        changed = true
         saveSoon()
     }
 
@@ -433,6 +445,7 @@ final class Scratchpad: NSObject, ObservableObject, NSWindowDelegate {
         pads.removeAll { $0.id == current }
         if pads.isEmpty { pads = [ScratchPad()] }
         current = pads[pads.count - 1].id
+        changed = true
         saveSoon()
     }
 
@@ -446,8 +459,17 @@ final class Scratchpad: NSObject, ObservableObject, NSWindowDelegate {
 
     func saveNow() {
         pendingSave = false
+        guard changed else { return }
         try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(pads) { try? data.write(to: Self.file, options: .atomic) }
+        guard let data = try? JSONEncoder().encode(pads), (try? data.write(to: Self.file, options: .atomic)) != nil else { return }
+        changed = false
+    }
+
+    /// Tally takes Scratchpad's place: an open Scratchpad window closes and saves first, so Tally
+    /// takes in the pads as they are now.
+    func handOver() {
+        if let panel, panel.isVisible { panel.close() }
+        if pendingSave { saveNow() }
     }
 
     func toggle() {

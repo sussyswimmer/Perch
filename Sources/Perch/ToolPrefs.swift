@@ -216,6 +216,13 @@ final class ToolPrefs: ObservableObject {
     @AppStorage("tools.colorKey") var colorKey: Bool = false
     @AppStorage("tools.scratchKey") var scratchKey: Bool = false
     @AppStorage("tools.cameraKey") var cameraKey: Bool = false
+    @AppStorage("tools.tallyKey") var tallyKey: Bool = false
+
+    // Tally
+    @AppStorage("tally.enabled") var tally: Bool = true
+    @AppStorage("tally.floating") var tallyFloating: Bool = false
+    @AppStorage("tally.total") var tallyTotal: Bool = true
+    @AppStorage("tally.dividers") var tallyDividers: Bool = true
     /// Tool ids in the quick panel and on the radial menu, with commas.
     @AppStorage("tools.favorites") var favorites: String = "color,grab,shot,scratch,awake,camera,clean,processes"
 
@@ -257,6 +264,7 @@ enum ToolKeys {
         "radial": KeyCombo(kVK_ANSI_R, KeyCombo.control | KeyCombo.option),
         "color": KeyCombo(kVK_ANSI_C, KeyCombo.control | KeyCombo.option | KeyCombo.command),
         "scratch": KeyCombo(kVK_ANSI_N, KeyCombo.control | KeyCombo.option | KeyCombo.command),
+        "tally": KeyCombo(kVK_ANSI_K, KeyCombo.control | KeyCombo.option | KeyCombo.command),
         "finderVisor": KeyCombo(kVK_ANSI_F, KeyCombo.control | KeyCombo.option | KeyCombo.command),
         "terminalVisor": KeyCombo(kVK_ANSI_Grave, KeyCombo.control | KeyCombo.option | KeyCombo.command),
         "invert": KeyCombo(kVK_ANSI_A, KeyCombo.control | KeyCombo.option | KeyCombo.command),

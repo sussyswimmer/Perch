@@ -295,7 +295,7 @@ enum LauncherMath {
         if let sum = Calculator.answer(for: typed) { return sum }
         let query = typed.lowercased().trimmingCharacters(in: .whitespaces)
         guard query.count >= 4, query.count < 80 else { return nil }
-        return time(query) ?? date(query) ?? define(query)
+        return time(query) ?? date(query) ?? define(query) ?? Calculator.dateAnswer(for: typed)
     }
 
     private static func match(_ text: String, _ pattern: String) -> [String]? {
@@ -347,7 +347,8 @@ enum LauncherMath {
         return place(zone) + ", " + date.formatted(style) + ", " + gap
     }
 
-    private static func time(_ query: String) -> Calculator.Answer? {
+    /// Also asked by Tally's sheets (TallyDates.swift), so the clock of a place reads the same in both.
+    static func time(_ query: String) -> Calculator.Answer? {
         // "time in tokyo", "tokyo time"
         if let parts = match(query, #"^(?:what(?:'s| is) the )?time (?:in |at )?(.+)$"#) ?? match(query, #"^(.+) time$"#), let zone = zone(parts[0]) {
             let now = Date()

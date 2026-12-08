@@ -1,0 +1,76 @@
+{
+  "version": "0.14.0",
+  "date": "2026-12-08",
+  "title": "A notepad that works out each line",
+  "dek": "Tally is new. Write a line the way you would on paper, and its answer stands beside it. Each sheet keeps names, subtotals and a total at its foot.",
+  "hero": "hero.png",
+  "heroAlt": "Tally with a sheet named Trip to Da Nang: flights of $1,240.00, four nights of hotel at $720.00, food at $240.00, a subtotal of $2,200.00 and $2,376.00 after 8% tax.",
+  "blocks": [
+    {
+      "heading": "Write a line"
+    },
+    {
+      "text": "Open **Settings**, choose **Tally** and click **Open Tally**. With the launcher on, **Tally** is there too. Write `hotel 4 nights x $180` and $720.00 stands beside the line. Tally reads money, percentages, units, currencies, dates and clock times. Words it cannot use stay on the line as notes."
+    },
+    {
+      "image": "sheet.png",
+      "alt": "The Tally window: three sheets in a sidebar, and the lines of Trip to Da Nang with their answers in a column on the right. The foot reads Total $2,817.91.",
+      "caption": "The total of the sheet stands at its foot."
+    },
+    {
+      "heading": "Names and subtotals"
+    },
+    {
+      "text": "`nights = 4` gives a name that the lines below can use, as far as the next `---`. A line that starts with `+` goes on from the answer above it. Write `subtotal` to add the lines above it, back to the last subtotal, total, heading or `---`. **⌘T** writes it for you. Click the foot to show the average, the count or the median instead of the total."
+    },
+    {
+      "heading": "Answers you can reuse"
+    },
+    {
+      "text": "Double-click an answer to put it in a line below, where you are writing. It stays linked, so the line changes when that answer does. Hold **⌥** and double-click to copy an answer instead."
+    },
+    {
+      "heading": "A small window"
+    },
+    {
+      "text": "The Scratchpad is now a small Tally window that floats above your work. Each number is a sheet, and **⌘1** to **⌘9** switch between them. The pads you had are sheets now."
+    },
+    {
+      "image": "small.png",
+      "alt": "The small Tally window: the numbers 1, 2 and 3 above the first lines of Trip to Da Nang, and Total $2,817.91 at the foot."
+    },
+    {
+      "heading": "On the dock"
+    },
+    {
+      "text": "Add the **Tally** tile to keep one sheet in view. Compact shows its total, Medium its last three lines, and Wide shows both. Click the tile to open the sheet."
+    },
+    {
+      "image": "tile.png",
+      "alt": "The Tally tile in three sizes: $2,817.91 over Trip to Da Nang, the last three lines with $280.00, 3.11 mi and $88.00, and both side by side."
+    },
+    {
+      "heading": "Copy and export"
+    },
+    {
+      "text": "The menu of a sheet has **Copy with Answers**, **Copy as Image** and **Export** to plain text, PDF or HTML. **⇧⌘C** copies the lines with their answers."
+    },
+    {
+      "image": "picture.png",
+      "alt": "A sheet copied as an image: the lines of Trip to Da Nang with their answers, and Total $2,817.91 under a rule.",
+      "caption": "Copy as Image makes a picture like this one."
+    },
+    {
+      "heading": "Loose ends"
+    },
+    {
+      "list": [
+        "Mark a sheet as **Definition Sheet** and every other sheet can use its names. So can the launcher.",
+        "**Search Sheets** in the launcher finds a sheet by any line in it.",
+        "Rest the pointer on a name to see what it stands for.",
+        "Currency rates come from open.er-api.com and are kept for twelve hours. Nothing you write is sent.",
+        "**Settings > Tally** has the switch and two keys. Both keys are off until you turn them on."
+      ]
+    }
+  ]
+}

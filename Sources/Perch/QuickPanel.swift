@@ -33,7 +33,7 @@ enum ToolBox {
         Tool(id: "camera", title: "Camera Mirror", symbol: "web.camera.fill", group: "Capture", keywords: ["camera", "mirror", "webcam"]) { CameraMirror.shared.toggle() },
         Tool(id: "media", title: "Compress Media", symbol: "arrow.down.right.and.arrow.up.left", group: "Capture", page: .media, keywords: ["compress", "video", "image", "smaller"]),
 
-        Tool(id: "scratch", title: "Scratchpad", symbol: "note.text", group: "Write and Paste", key: "scratch", keywords: ["note", "pad"]) { Scratchpad.shared.toggle() },
+        Tool(id: "scratch", title: "Scratchpad", symbol: "note.text", group: "Write and Paste", key: "scratch", keywords: ["note", "pad", "tally", "sheet", "calculator"]) { Scratchpad.open() },
         Tool(id: "clipboard", title: "Clipboard History", symbol: "doc.on.clipboard.fill", group: "Write and Paste", keywords: ["clipboard", "paste"]) { Features.run("clipboard") },
         Tool(id: "pastePlain", title: "Paste as Plain Text", symbol: "doc.plaintext.fill", group: "Write and Paste", key: "pastePlain", keywords: ["paste", "plain"]) { FileTools.shared.pastePlain() },
         Tool(id: "cleanURL", title: "Clean the Copied Link", symbol: "link", group: "Write and Paste", keywords: ["url", "link", "tracking", "utm"]) {

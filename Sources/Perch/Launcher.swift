@@ -574,6 +574,8 @@ final class Launcher: ObservableObject {
             return ("text.quote", "No snippets yet", "Press ⌘N to write the first one.")
         case .notes where FloatingNotes.shared.notes.isEmpty:
             return ("note.text", "No notes yet", "Press ⌘N to start one.")
+        case .sheets where TallyLauncher.sheets(matching: "").isEmpty:
+            return ("plus.forwardslash.minus", "No sheets yet", "Press ⌘N to start one.")
         case .schedule:
             return ("calendar", "Nothing in the next two weeks", "")
         default:
@@ -652,11 +654,16 @@ final class Launcher: ObservableObject {
         for page in LauncherPage.listed {
             if page == .clipboard, !prefs.launcherClipboard { continue }
             if page == .notes, !FloatingNotes.enabled { continue }
+            if page == .sheets, !TallyWindow.enabled { continue }
             out.append(Entry(id: "page." + page.rawValue, title: page.title, kind: "Command", icon: .tile(page.symbol, page.tint), keywords: page.keywords, target: .page(page)))
         }
         if FloatingNotes.enabled {
             out.append(Entry(id: "act.notes.toggle", title: "Floating Notes", kind: "Command", icon: .tile("note.text", Color(hex: "#F5A524")), keywords: ["notes", "note", "floating", "write"], target: .action("notes.toggle")))
             out.append(Entry(id: "act.notes.new", title: "Create Note", kind: "Command", icon: .tile("square.and.pencil", Color(hex: "#F5A524")), keywords: ["new", "note", "notes", "write"], target: .action("notes.new")))
+        }
+        if TallyWindow.enabled {
+            out.append(Entry(id: "act.tally.open", title: "Tally", kind: "Command", icon: .tile("plus.forwardslash.minus", Color(hex: "#12A594")), keywords: ["tally", "calculator", "sheet", "sheets", "sums"], target: .action("tally.open")))
+            out.append(Entry(id: "act.tally.new", title: "New Sheet", kind: "Command", icon: .tile("square.and.pencil", Color(hex: "#12A594")), keywords: ["new", "sheet", "tally", "calculator"], target: .action("tally.new")))
         }
         out.append(Entry(id: "act.quicklink.new", title: "Create Quicklink", kind: "Command", icon: .tile("link.badge.plus", Color(hex: "#0090FF")), keywords: ["new", "quicklink", "link", "bookmark"], target: .action("quicklink.new")))
         out.append(Entry(id: "act.color", title: "Pick Color", kind: "Command", icon: .tile("eyedropper.halffull", Color(hex: "#12A594")), keywords: ["color", "colour", "picker", "hex", "eyedropper"], target: .action("color")))
@@ -724,6 +731,7 @@ final class Launcher: ObservableObject {
         if id.hasPrefix("act.util.") { return "Utilities" }
         if id.hasPrefix("ai.") || id == "act.chat" || id == "act.ai.undo" { return "AI" }
         if id.hasPrefix("act.notes") || id == "page.notes" { return "Floating Notes" }
+        if id.hasPrefix("act.tally") || id == "page.sheets" { return "Tally" }
         if id.hasPrefix("link.") || id == "act.quicklink.new" || id == "page.quicklinks" { return "Quicklinks" }
         if id.hasPrefix("cmd.") { return "System" }
         switch id {
@@ -928,6 +936,10 @@ final class Launcher: ObservableObject {
         case .notes:
             items = FloatingNotes.shared.notes.filter { text.isEmpty || $0.text.localizedCaseInsensitiveContains(text) }.map { note in
                 Item(id: "note." + note.id, section: "Notes", title: note.title, detail: note.date.formatted(date: .abbreviated, time: .omitted), icon: .tile("note.text", Color(hex: "#F5A524")), target: .note(note.id))
+            }
+        case .sheets:
+            items = TallyLauncher.sheets(matching: text).map { sheet in
+                Item(id: "sheet." + sheet.id.uuidString, section: "Sheets", title: sheet.title, detail: sheet.detail, icon: .tile("plus.forwardslash.minus", Color(hex: "#12A594")), target: .action("tally.sheet." + sheet.id.uuidString))
             }
         case .quicklinks:
             items = WebShortcuts.shared.items.filter { text.isEmpty || $0.name.localizedCaseInsensitiveContains(text) || $0.url.localizedCaseInsensitiveContains(text) || $0.keyword.localizedCaseInsensitiveContains(text) }.map { link in
@@ -1328,6 +1340,11 @@ final class Launcher: ObservableObject {
                 self.hide()
                 FloatingNotes.shared.showNew()
             }]
+        case .sheets:
+            return [act("new", "New Sheet", "plus", newKey) {
+                self.hide()
+                TallyWindow.shared.newSheet()
+            }]
         case .schedule:
             switch LauncherSchedule.shared.access {
             case .notAsked:
@@ -1477,7 +1494,18 @@ final class Launcher: ObservableObject {
             stopPort(String(id.dropFirst(5)))
             return
         }
+        if id.hasPrefix("tally.sheet."), let sheet = UUID(uuidString: String(id.dropFirst(12))) {
+            hide()
+            TallyWindow.shared.open(sheet)
+            return
+        }
         switch id {
+        case "tally.open":
+            hide()
+            TallyWindow.shared.show(compact: false)
+        case "tally.new":
+            hide()
+            TallyWindow.shared.newSheet()
         case "notes.toggle":
             hide()
             FloatingNotes.shared.toggle()
@@ -1902,7 +1930,7 @@ final class Launcher: ObservableObject {
         return entries.filter { entry in
             switch entry.target {
             case .command, .tile, .feature: return true
-            case .action(let id): return ["notes.toggle", "notes.new", "color", "confetti", "settings"].contains(id)
+            case .action(let id): return ["notes.toggle", "notes.new", "tally.open", "tally.new", "color", "confetti", "settings"].contains(id)
             case .quicklink(let link, _): return !link.url.contains("{")
             default: return false
             }

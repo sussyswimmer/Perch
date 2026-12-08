@@ -476,6 +476,7 @@ struct TileContent: View {
         case .toggles: TogglesTile(spec: spec)
         case .habits: HabitsTile(spec: spec)
         case .screenTime: ScreenTimeTile(spec: spec)
+        case .tally: TallyTile(spec: spec)
         case .listening: ListeningTile(spec: spec)
         case .weather: WeatherTile(spec: spec)
         case .wallpaper: WallpaperTile(spec: spec)

@@ -17,7 +17,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case dock, appearance, layout, icons, widgets, spaces
     case notch, notices, clipboard, music, lyrics, glow, focus, daylight
     case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal, wallpaper
-    case panel, tools, input, sound, appsSystem
+    case panel, tools, tally, input, sound, appsSystem
     case permissions
     case cleaner
 
@@ -30,7 +30,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus, .daylight]),
         SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
-        SidebarSection(title: "Extras", panes: [.panel, .tools, .wheel, .carrier, .portal, .wallpaper]),
+        SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .wheel, .carrier, .portal, .wallpaper]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
     ]
 
@@ -67,6 +67,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .wallpaper: return "Wallpaper"
         case .panel: return "Menu Bar"
         case .tools: return "Tools"
+        case .tally: return "Tally"
         case .input: return "Mouse & Keyboard"
         case .sound: return "Sound"
         case .appsSystem: return "Apps & System"
@@ -104,6 +105,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .wallpaper: return "photo.fill"
         case .panel: return "menubar.arrow.down.rectangle"
         case .tools: return "wrench.and.screwdriver.fill"
+        case .tally: return "plus.forwardslash.minus"
         case .input: return "computermouse.fill"
         case .sound: return "speaker.wave.2.fill"
         case .appsSystem: return "macwindow.badge.plus"
@@ -146,6 +148,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .wallpaper: return "Desktop pictures Perch draws: gradients, and any picture as rings."
         case .panel: return "What opens under Perch's icon in the menu bar, the readings beside it and the alerts."
         case .tools: return "Window fixes, clipboard and file tools, and the keys of the tools in the panel."
+        case .tally: return "A notepad that works out each line as you type it."
         case .input: return "The mouse wheel, the extra buttons and keys that are held back."
         case .sound: return "A volume for each app, the order of outputs and a key for the microphone."
         case .appsSystem: return "Apps that quit when left alone, notifications, hidden system settings and Apple's apps."
@@ -184,6 +187,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .wallpaper: return ["Gradients", "Rings", "Ring size", "Definition", "Set as wallpaper", "Wallpaper behind Settings"]
         case .panel: return ["Menu Bar Panel", "Menu bar panel", "Tabs of the menu bar panel", "Readings in the menu bar", "CPU in the menu bar", "Alerts", "Temperature alert", "Disk full alert"]
         case .tools: return ["Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text", "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Quick panel", "Tool ring", "Radial menu", "Color picker", "Scratchpad", "Camera mirror", "Bluetooth on sleep", "Keep awake", "Yellow button hides", "Red button hides", "Red button blocked", "Puff of smoke", "Move windows with keys", "Resize windows with keys", "Unminimize", "Mission Control keys", "Universal Clipboard", "Clear on lock", "AirDrop", "Old downloads", "Lowercase endings", "Calendar invites", "Capture and Translate", "QR code"]
+        case .tally: return ["Tally", "Calculator", "Sheets", "Keep Tally above other windows", "Key for Tally", "Open Tally", "Show in Finder", "Show the total", "Dividers reset variables", "Definition sheet", "Sheet on the Dock tile", "Subtotal", "Variables", "Scratchpad", "Key for the scratchpad"]
         case .input: return ["Reverse scrolling", "Invert scroll", "Smooth scrolling", "Linear scrolling", "Scroll sideways", "Side buttons", "Mouse buttons", "Double click filter", "Key debounce", "Hyper key", "Caps Lock", "Hold to quit", "Hold to close", "Press twice to quit", "Shift to quit", "Caps Lock delay", "Key sounds", "Fine volume steps", "Keyboard light", "Center pointer", "Hide pointer", "Three finger middle click", "Trackpad edges"]
         case .sound: return ["Volume mixer", "Volume for each app", "Output switcher", "Preferred devices", "Device priority", "Mute microphone", "Music app"]
         case .appsSystem: return ["Quit apps left unused", "Hide apps left unused", "Quit all apps", "Disk image licenses", "Shortcuts banners", "Hidden accent colors", "Text clippings", "Safari Delete key", "TextEdit blank document", "Maps language"]
@@ -445,6 +449,7 @@ struct SettingsView: View {
         case .wallpaper: WallpaperPane()
         case .panel: PanelPane()
         case .tools: ToolsPane()
+        case .tally: TallyPane()
         case .input: InputPane()
         case .sound: SoundPane()
         case .appsSystem: AppsSystemPane()

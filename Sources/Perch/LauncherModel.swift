@@ -7,7 +7,7 @@ import SwiftUI
 
 /// A command of the launcher that has a list of its own.
 enum LauncherPage: String, CaseIterable, Identifiable {
-    case clipboard, snippets, emoji, files, schedule, menu, windows, notes, quicklinks
+    case clipboard, snippets, emoji, files, schedule, menu, windows, notes, quicklinks, sheets
 
     /// The pages the launcher offers. Snippets keep their case for old settings but are not shown.
     static let listed: [LauncherPage] = allCases.filter { $0 != .snippets }
@@ -25,6 +25,7 @@ enum LauncherPage: String, CaseIterable, Identifiable {
         case .windows: return "Switch Windows"
         case .notes: return "Search Notes"
         case .quicklinks: return "Search Quicklinks"
+        case .sheets: return "Search Sheets"
         }
     }
 
@@ -39,6 +40,7 @@ enum LauncherPage: String, CaseIterable, Identifiable {
         case .windows: return "macwindow.on.rectangle"
         case .notes: return "note.text"
         case .quicklinks: return "link"
+        case .sheets: return "plus.forwardslash.minus"
         }
     }
 
@@ -53,6 +55,7 @@ enum LauncherPage: String, CaseIterable, Identifiable {
         case .windows: return Color(hex: "#30A46C")
         case .notes: return Color(hex: "#F5A524")
         case .quicklinks: return Color(hex: "#0090FF")
+        case .sheets: return Color(hex: "#12A594")
         }
     }
 
@@ -67,6 +70,7 @@ enum LauncherPage: String, CaseIterable, Identifiable {
         case .windows: return "Search open windows"
         case .notes: return "Search notes"
         case .quicklinks: return "Search quicklinks"
+        case .sheets: return "Search sheets"
         }
     }
 
@@ -81,6 +85,7 @@ enum LauncherPage: String, CaseIterable, Identifiable {
         case .windows: return ["windows", "switch", "open"]
         case .notes: return ["notes", "floating"]
         case .quicklinks: return ["quicklinks", "links", "bookmarks", "web"]
+        case .sheets: return ["tally", "sheets", "calculator", "sums"]
         }
     }
 
@@ -88,7 +93,7 @@ enum LauncherPage: String, CaseIterable, Identifiable {
     var split: Bool {
         switch self {
         case .clipboard, .snippets, .files, .schedule, .notes: return true
-        case .emoji, .menu, .windows, .quicklinks: return false
+        case .emoji, .menu, .windows, .quicklinks, .sheets: return false
         }
     }
 

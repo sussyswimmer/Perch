@@ -211,17 +211,31 @@ final class CurrencyRates: ObservableObject {
     static let shared = CurrencyRates()
     @Published private(set) var rates: [String: Double]
     @Published private(set) var time: Date
-    private var loading = false
+    private(set) var loading = false
+    /// When Perch last got rates, and when it last asked. `time` is the service's own stamp, which
+    /// can be a day old, so it cannot say whether it is time to ask again.
+    private var fetched: Date
+    private var asked = Date.distantPast
 
     private init() {
         rates = UserDefaults.standard.dictionary(forKey: "rates.values") as? [String: Double] ?? [:]
         time = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: "rates.time"))
+        fetched = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: "rates.fetched"))
     }
 
-    /// Fetches when there are no rates or they are older than twelve hours. Sends nothing but the request.
+    /// Whether to ask now: never twice within a minute, and with rates in hand only once they were
+    /// fetched more than twelve hours ago.
+    nonisolated static func due(now: Date, asked: Date, fetched: Date, empty: Bool) -> Bool {
+        guard abs(now.timeIntervalSince(asked)) > 60 else { return false }
+        return empty || abs(now.timeIntervalSince(fetched)) > 43_200
+    }
+
+    /// Fetches when there are no rates or they were fetched more than twelve hours ago. Sends nothing but the request.
     func refreshIfOld() {
-        guard !loading, rates.isEmpty || Date().timeIntervalSince(time) > 43_200, let url = URL(string: "https://open.er-api.com/v6/latest/USD") else { return }
+        let now = Date()
+        guard !loading, Self.due(now: now, asked: asked, fetched: fetched, empty: rates.isEmpty), let url = URL(string: "https://open.er-api.com/v6/latest/USD") else { return }
         loading = true
+        asked = now
         Task {
             defer { loading = false }
             var request = URLRequest(url: url)
@@ -234,8 +248,10 @@ final class CurrencyRates: ObservableObject {
             guard !numbers.isEmpty else { return }
             rates = numbers
             time = Date(timeIntervalSince1970: (root["time_last_update_unix"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970)
+            fetched = Date()
             UserDefaults.standard.set(numbers, forKey: "rates.values")
             UserDefaults.standard.set(time.timeIntervalSince1970, forKey: "rates.time")
+            UserDefaults.standard.set(fetched.timeIntervalSince1970, forKey: "rates.fetched")
         }
     }
 }
@@ -248,20 +264,6 @@ enum Calculator {
         let copy: String
     }
 
-    private static let units: [String: Dimension] = [
-        "km": UnitLength.kilometers, "m": UnitLength.meters, "cm": UnitLength.centimeters, "mm": UnitLength.millimeters,
-        "mi": UnitLength.miles, "mile": UnitLength.miles, "miles": UnitLength.miles, "ft": UnitLength.feet, "feet": UnitLength.feet, "foot": UnitLength.feet,
-        "in": UnitLength.inches, "inch": UnitLength.inches, "inches": UnitLength.inches, "yd": UnitLength.yards,
-        "kg": UnitMass.kilograms, "g": UnitMass.grams, "lb": UnitMass.pounds, "lbs": UnitMass.pounds, "pound": UnitMass.pounds, "pounds": UnitMass.pounds, "oz": UnitMass.ounces,
-        "c": UnitTemperature.celsius, "°c": UnitTemperature.celsius, "celsius": UnitTemperature.celsius,
-        "f": UnitTemperature.fahrenheit, "°f": UnitTemperature.fahrenheit, "fahrenheit": UnitTemperature.fahrenheit, "k": UnitTemperature.kelvin,
-        "l": UnitVolume.liters, "ml": UnitVolume.milliliters, "gal": UnitVolume.gallons, "cup": UnitVolume.cups, "cups": UnitVolume.cups,
-        "kmh": UnitSpeed.kilometersPerHour, "km/h": UnitSpeed.kilometersPerHour, "mph": UnitSpeed.milesPerHour, "m/s": UnitSpeed.metersPerSecond,
-        "kb": UnitInformationStorage.kilobytes, "mb": UnitInformationStorage.megabytes, "gb": UnitInformationStorage.gigabytes, "tb": UnitInformationStorage.terabytes,
-        "h": UnitDuration.hours, "hr": UnitDuration.hours, "hour": UnitDuration.hours, "hours": UnitDuration.hours,
-        "min": UnitDuration.minutes, "s": UnitDuration.seconds, "sec": UnitDuration.seconds,
-    ]
-
     static func show(_ value: Double) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -270,99 +272,32 @@ enum Calculator {
         return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 
-    private static func number(_ text: String) -> Double? { Double(text.replacingOccurrences(of: ",", with: "")) }
-
+    /// Sums, percentages, units and currencies, worked out by Tally's engine (TallyEngine.swift).
+    /// Nil unless something was worked out, so an app name with a number in it gets no answer.
     @MainActor
     static func answer(for typed: String) -> Answer? {
-        let query = typed.lowercased().trimmingCharacters(in: .whitespaces)
-        guard query.contains(where: \.isNumber), query.count < 80 else { return nil }
-        // "15% of 230"
-        if let parts = match(query, #"^([\d.,]+)\s*%\s*of\s*([\d.,]+)$"#), let share = number(parts[0]), let whole = number(parts[1]) {
-            let value = share / 100 * whole
-            return Answer(text: show(value), detail: typed, copy: show(value))
+        let money = CurrencyRates.shared
+        var engine = TallyEngine.shared
+        // Whole numbers here, as always: "₫1,143,000", not "₫1.14M".
+        engine.notation = false
+        guard let result = engine.answer(for: typed) else { return nil }
+        if result.usesRates || result.waitsForRates { money.refreshIfOld() }
+        guard let text = result.answer else {
+            guard result.waitsForRates && money.rates.isEmpty else { return nil }
+            // After a request that failed Perch waits a minute before it asks again.
+            return money.loading ? Answer(text: "Loading rates…", detail: "Type again in a moment", copy: "")
+                : Answer(text: "No exchange rate yet", detail: "Type again in a minute", copy: "")
         }
-        // "5 km to mi", "45 usd to vnd"
-        if let parts = match(query, #"^([\d.,]+)\s*([a-z°/]+)\s+(?:to|in)\s+([a-z°/]+)$"#), let amount = number(parts[0]) {
-            if let from = units[parts[1]], let to = units[parts[2]], type(of: from) == type(of: to) {
-                let value = to.converter.value(fromBaseUnitValue: from.converter.baseUnitValue(fromValue: amount))
-                return Answer(text: show(value) + " " + parts[2], detail: show(amount) + " " + parts[1], copy: show(value))
-            }
-            let codes = (parts[1].uppercased(), parts[2].uppercased())
-            if codes.0.count == 3, codes.1.count == 3 {
-                let money = CurrencyRates.shared
-                money.refreshIfOld()
-                if let from = money.rates[codes.0], let to = money.rates[codes.1] {
-                    let value = amount / from * to
-                    let when = money.time.formatted(date: .abbreviated, time: .shortened)
-                    return Answer(text: show(value) + " " + codes.1, detail: show(amount) + " " + codes.0 + ", rate as of " + when, copy: show(value))
-                }
-                if money.rates.isEmpty { return Answer(text: "Loading rates…", detail: "Type again in a moment", copy: "") }
-            }
-            return nil
-        }
-        // A sum: only digits, operators and brackets, and at least one operator.
-        let allowed = Set("0123456789.,+-*/x^()% ")
-        guard query.allSatisfy(allowed.contains), query.contains(where: { "+-*/x^".contains($0) }) else { return nil }
-        var parser = Sum(Array(query.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ",", with: "")))
-        guard let value = parser.expression(), parser.atEnd, value.isFinite else { return nil }
-        return Answer(text: show(value), detail: typed + " =", copy: show(value))
+        let detail = result.usesRates ? typed + ", rate as of " + money.time.formatted(date: .abbreviated, time: .shortened) : typed + " ="
+        return Answer(text: text, detail: detail, copy: result.copy ?? text)
     }
 
-    private static func match(_ text: String, _ pattern: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern), let found = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
-        return (1..<found.numberOfRanges).compactMap { Range(found.range(at: $0), in: text).map { String(text[$0]) } }
-    }
-
-    /// A small parser for sums. It reads the characters itself; nothing typed is ever run as code.
-    private struct Sum {
-        let chars: [Character]
-        var at = 0
-        init(_ chars: [Character]) { self.chars = chars }
-        var atEnd: Bool { at == chars.count }
-
-        private mutating func take(_ options: String) -> Character? {
-            guard at < chars.count, options.contains(chars[at]) else { return nil }
-            at += 1
-            return chars[at - 1]
-        }
-
-        mutating func expression() -> Double? {
-            guard var value = term() else { return nil }
-            while let sign = take("+-") {
-                guard let next = term() else { return nil }
-                value = sign == "+" ? value + next : value - next
-            }
-            return value
-        }
-
-        private mutating func term() -> Double? {
-            guard var value = power() else { return nil }
-            while let sign = take("*/x") {
-                guard let next = power() else { return nil }
-                value = sign == "/" ? value / next : value * next
-            }
-            return value
-        }
-
-        private mutating func power() -> Double? {
-            guard let base = unary() else { return nil }
-            guard take("^") != nil else { return base }
-            guard let exponent = power() else { return nil }
-            return pow(base, exponent)
-        }
-
-        private mutating func unary() -> Double? {
-            if take("-") != nil { return unary().map { -$0 } }
-            if take("(") != nil {
-                guard let inner = expression(), take(")") != nil else { return nil }
-                return inner
-            }
-            let start = at
-            while at < chars.count, chars[at].isNumber || chars[at] == "." { at += 1 }
-            guard at > start, var value = Double(String(chars[start..<at])) else { return nil }
-            if take("%") != nil { value /= 100 }
-            return value
-        }
+    /// A sum with a date or a time in it ("June 20 + 3 weeks", "9:30am + 2h 45m"), worked out by
+    /// Tally's engine. The Launcher asks for it once its own dates have nothing to say.
+    @MainActor
+    static func dateAnswer(for typed: String) -> Answer? {
+        guard let result = TallyEngine.shared.dateAnswer(for: typed), let text = result.answer else { return nil }
+        return Answer(text: text, detail: typed + " =", copy: result.copy ?? text)
     }
 }
 

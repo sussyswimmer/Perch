@@ -71,7 +71,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
     case date, monthGrid, daysLeft, daylight, events
     case monitor, cpu, gpu, ram, thermal, network, disk, battery, topMemory, topCPU
     case music, pomodoro, sounds, pet, gif, photo, quote, weather, wallpaper
-    case toggles, habits, screenTime, listening, focus
+    case toggles, habits, screenTime, listening, focus, tally
     case apps, app, link, spacer, activeApps, appGroup, folder, downloads, shelf, shortcuts, trash
 
     var id: String { rawValue }
@@ -110,6 +110,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .toggles: return ("Quick Toggles", "Round switches: Focus, dark mode, keep awake, desktop icons, microphone.", .system, [.medium, .wide])
         case .habits: return ("Habits", "A square a day for up to four habits, with the streak.", .mindfulness, [.medium, .wide])
         case .screenTime: return ("Screen Time", "The apps you had in front today, as bars.", .system, [.medium, .wide])
+        case .tally: return ("Tally", "The total of a sheet, or its last lines with their answers.", .system, [.compact, .medium, .wide])
         case .listening: return ("Listening", "This week's top artists and tracks, and the time you listened.", .music, [.medium, .wide])
         case .weather: return ("Weather", "Conditions now and for the next hours.", .weather, [.compact, .medium, .wide])
         case .wallpaper: return ("Wallpaper", "Step through generated wallpapers and apply one.", .wallpaper, [.medium])

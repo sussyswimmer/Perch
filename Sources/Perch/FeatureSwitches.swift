@@ -62,7 +62,7 @@ enum FeatureEffects {
 
 @MainActor
 enum FeatureCatalog {
-    static let groups: [FeatureGroup] = [dock, notch, daylight, notices, clipboard, music, windows, launcher, system, phone, perch] + ToolCatalog.groups
+    static let groups: [FeatureGroup] = [dock, notch, daylight, notices, clipboard, music, windows, launcher, tally, system, phone, perch] + ToolCatalog.groups
 
     private static let index: [String: FeatureSwitch] = {
         var out: [String: FeatureSwitch] = [:]

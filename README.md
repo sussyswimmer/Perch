@@ -10,7 +10,8 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - One bar of tiles: widgets and apps side by side. Every tile is one height; widgets come in compact, medium and wide
 - Widgets: dot-matrix, digital, analog and world clocks; date, month, days left, Daylight, next events; system monitor, CPU, GPU,
   memory, temperature and fan, network, disk, battery, memory and CPU by app; now playing (Music and Spotify);
-  Pomodoro; weather; background sound; a pixel bird; any GIF; a picture; your own words in dots; a wallpaper stepper
+  Pomodoro; weather; background sound; a pixel bird; any GIF; a picture; your own words in dots; a wallpaper stepper;
+  the total of a Tally sheet
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
@@ -26,6 +27,8 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
   ([Rimlight](https://github.com/sussyswimmer/bordervisualizer), built in)
 - Lyrics on the desktop: the words of the song that is playing, above the wallpaper and under your windows, lit word
   by word in eleven styles
+- Tally: a notepad that works out each line as you write it, with names, units, currencies, dates, subtotals and a
+  total at the foot of each sheet
 - Folders open over the blurred wallpaper: the tile grows into a glass panel and its icons fly into a grid
 - Apps, links and spacers as tiles of their own, placed anywhere among the widgets; a row of pinned apps is optional
 - A dock on every display, each showing a Space of its own
@@ -52,6 +55,42 @@ one dot for every quarter hour (every five minutes when wide), lit up to now, wi
 
 Daylight counts with the calendar of the Mac, so a day the clocks change is 23 or 25 hours long. It wakes once a
 minute while a range is going and not at all between ranges. Settings > Daylight holds the ranges and the rest.
+
+## Tally
+
+Tally is a notepad that works out each line as you write it. Write `hotel 4 nights x $180` and $720.00 stands beside
+the line. Words it cannot use are left alone as notes, so a sheet reads like a list and adds up like a table. Each
+sheet has its lines, an answer beside every line that has one, and a total at its foot.
+
+- Lines: sums and percentages (`lunch was $55 + 25% tip`, `10% off 200`, `20 is 10% of what`), units
+  (`100 pounds in kg`, `$30 × 4 days`), currencies (`$100 in EUR`), dates and clock times (`June 20 + 3 weeks`,
+  `days between June 1 and June 20`, `9:30am + 2h 45m`, `3pm London in Tokyo`).
+- Names: `nights = 4` gives a name that the lines below can use, as far as the next divider (`---`). Rest the pointer
+  on a name to see what it stands for. Escape finishes a name you have begun to write.
+- Going on: a line that starts with an operator goes on from the answer above it (`+ 8% tax`). A line that says
+  `subtotal` adds the lines above it back to the last subtotal, total, heading or divider, and `total` adds the lines
+  back to the last divider or total. Command-T puts a subtotal in.
+- Tags: `$20 lunch #food`, then `total of #food` or `average of #food`.
+- Answers: double-click an answer to use it in a line below. It stays a reference, so it changes when that answer
+  does. Command-\ refers to the nearest answer above. Option-double-click copies an answer, and a right-click sets
+  the decimal places of its line.
+- The foot: the total of the sheet, or its average, count or median. A click on it chooses which.
+- The sheet's menu: Copy with Answers (Shift-Command-C), Copy as Image, and Export as plain text, PDF or HTML.
+  Shorten Large Numbers writes 1.2M for 1,200,000. A Definition Sheet lends its names, and units of your own such
+  as `1 sprint = 2 weeks`, to every other sheet and to the launcher.
+- Two sizes: the window is either full, with the sheets in a sidebar, or small, floating above other windows with a
+  number for each sheet (Command-1 to Command-9). The small one takes the place of the Scratchpad. The
+  Scratchpad's pads become sheets the first time, and its file is kept as `scratch-migrated.json` in Application
+  Support/Perch.
+- Dock tile: the total of one sheet, its last three lines with their answers, or both. A click opens the sheet.
+- Launcher: Tally, New Sheet, and Search Sheets, which finds a sheet by any line in it. The launcher answers a single
+  line the same way. So does the search of the notch panel, except for dates and clock times.
+
+The sheets are one file, `tally/sheets.json` in Application Support/Perch. A file Tally cannot read is moved aside
+and never written over. Currency rates come from open.er-api.com and are kept twelve hours; nothing you write is
+sent. Settings > Tally holds the switch, the definition sheet, the sheet of the Dock tile and the keys:
+Control-Option-Command-K opens Tally once you turn its key on. `Perch --calc '$100 in EUR'` prints one answer in a
+terminal.
 
 ## Build and run
 
@@ -259,6 +298,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking, Quick Look kept silent |
 | Apps & System | Apps that quit or hide when left unused, apps Quit All leaves open, disk image licenses, the banners of running shortcuts, hidden accent colors, text clippings, Delete in Safari, TextEdit and Maps |
 | Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
+| Tally | The switch for Tally, its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the keys |
 | Carrier | Pictures from a phone to this Mac |
 | Wallpaper | Light and abstract gradients, rings from any picture, set as wallpaper, put the earlier one back |
 | Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Full Disk Access, Calendar |
@@ -266,9 +306,9 @@ Command-9 open the first nine panes. The window can be made taller.
 Every part of Perch can be switched off. The Features pane lists all the switches in one place: the dock and its
 extras, the notch panel and each of its tabs, the search field, the live activities, each notice, the clipboard
 history, the listening log, the window switcher, tiling, the launcher and its AI answers, snippets, the screenshot
-tool, the Finder additions, Carrier, the menu bar icon and the screen time count. The other panes show the same
-switches beside the rest of each part's settings. A new user sees the Features pane first. With the menu bar icon
-off, open Perch again (from Applications or Spotlight) to bring up Settings.
+tool, the Finder additions, Tally, Carrier, the menu bar icon and the screen time count. The other panes show the
+same switches beside the rest of each part's settings. A new user sees the Features pane first. With the menu bar
+icon off, open Perch again (from Applications or Spotlight) to bring up Settings.
 
 The keys that switch Spaces are Control-Command-Left and Right by default. They are registered only while there is
 more than one Space. Command-Left and Right can be chosen too, but they then stop moving the cursor in text in every app.
@@ -344,6 +384,9 @@ Perch keeps everything on the Mac, with these exceptions:
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 - Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
+- A sum that turns one currency into another or adds two of them, in the search, the launcher or Tally, asks
+  open.er-api.com for the rates and, once it has them, not again for twelve hours. The request is the same every time
+  and holds nothing you wrote.
 
 Temperature and fan speed are read from the SMC, graphics load from the IORegistry. A Mac that does not report one
 of them shows its thermal state, or "--", instead.
@@ -422,6 +465,10 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
   the pointer and the trackpad (the multitouch library is looked up by name, like Hardware.swift does)
 - `Sources/Perch/SystemTweaks.swift`: Notification Center, AirDrop and Downloads, the system's switches, Apple's apps
 - `Sources/Perch/TweakPanes.swift`: their settings, in the panes they belong to, and the Apps & System pane
+- `Sources/Perch/Tally*.swift`: Tally. `TallyEngine.swift` reads a line (with `TallyUnits`, `TallyDates`,
+  `TallyFunctions` and `TallyFormat`), `TallyStore.swift` keeps the sheets, `TallyEditor.swift` and
+  `TallyWindow.swift` are the sheet and its two windows, `TallyReferences.swift` the answers used in other lines,
+  `TallyExport.swift` copying and saving, `TallyTile.swift` the Dock tile, `TallyCheck.swift` the checks
 - `Scripts/make-icon.sh`: regenerates the app icon
 
 ## Checking the interface without launching it
@@ -481,6 +528,15 @@ most six requests at a time, and keeps the answer for 12 hours. Homebrew apps ar
 downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at the app, and Homebrew
 updates casks after a question that shows the command.
 
+`--calc-check` works every example of Tally's language, with fixed rates and in US English, then checks the foot, the
+sheet file, the pads taken over from the Scratchpad, the definition sheet, copying and saving, and references. It
+prints each row that fails and the time a sheet of 300 lines takes, and exits 1 if any row failed.
+`--calc '20% off $350'` prints one answer. With nothing to work out it prints `No answer.`, or
+`No exchange rate yet.` for a currency it holds no rate for, and exits 1. `--tally-shot /some/folder` opens Tally on
+made-up sheets with fixed rates, never your own, and writes pictures of the window, of a copied picture and of the
+Dock tile. The pictures are drawn from the window itself, so nothing of the desktop is in them. With `--press` it
+takes fewer pictures of the window, the ones the website and the What's New page are made from.
+
 ## Live status, focus and more
 
 - Now tab of the panel, and marks beside the notch: Claude Code sessions (working, done, needs permission; a click
@@ -500,8 +556,8 @@ updates casks after a question that shows the command.
   itself, paused while idle or locked), Listening (this week's artists and tracks, from Perch's own log).
 - Text from pictures: Copy Text on the Shelf tab and on picture clips, and Control-Option-Command-T to drag a box
   on the screen (English, Vietnamese, Chinese where macOS reads them).
-- Search answers sums ("12*8.5", "15% of 230"), units ("5 km to mi") and currencies ("45 usd to vnd", rates from
-  open.er-api.com, kept twelve hours, with their time shown). Return copies the answer.
+- Search answers a line as Tally does: sums ("12*8.5", "15% of 230"), units ("5 km to mi") and currencies ("45 usd to
+  vnd", rates from open.er-api.com, kept twelve hours, with their time shown). Return copies the answer.
 - Music: colors from the album art (optional), a menu of sound outputs, a sleep timer that fades the volume, and
   Spotify's Up Next. The queue needs an app of your own at developer.spotify.com with the redirect address
   `perch://spotify`; its Client ID goes in Settings, and the token is kept in the Keychain.

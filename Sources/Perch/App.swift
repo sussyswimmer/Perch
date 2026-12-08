@@ -108,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if UpdateCheck.run() { return }
         // Pictures of the What's New pages.
         if WhatsNewCheck.run() { return }
+        // Tally's engine against its examples, then quits (TallyCheck.swift).
+        if TallyCheck.run() { return }
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
         if args.contains("--wheel-check") {
             Wheel.shared.check()
