@@ -194,6 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
+        // What features Perch no longer has changed outside it is put back, once (Migrations.swift).
+        Migrations.healOnce()
         installSignalHandlers()
         License.shared.startChecks()
         Updater.shared.start()

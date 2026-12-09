@@ -1,8 +1,11 @@
-import Foundation
+import AppKit
+import Carbon.HIToolbox
+import Security
 
 // Saved layouts outlive the tiles in them. layout.json and notch.json read through here: a tile of
 // a kind Perch no longer has becomes the kept tile nearest to it or is left out, and a kind no
-// Perch ever had is left out. One tile never costs the rest of a layout.
+// Perch ever had is left out. One tile never costs the rest of a layout. At the end of the file,
+// the heal that runs once at launch puts back what features that left Perch changed outside it.
 
 /// What a saved tile of a retired kind becomes.
 struct LegacyTile {
@@ -329,5 +332,314 @@ enum LayoutCheck {
           {"id": "space-2", "pinned": [], "look": \(look), "tiles": \(secondTiles)}
         ]}
         """
+    }
+}
+
+
+// MARK: - Once, after the trim
+
+// Some features left Perch when it became a productivity app. What they changed outside Perch is
+// put back, and what the user set up for a feature that merged into another moves there. It runs
+// once at launch, before any feature starts, and reads and writes the saved settings itself, so it
+// needs none of the code that went. Each part can run again and changes nothing the second time.
+extension Migrations {
+    /// Raised when a part is added below, so that part runs once on every Mac.
+    static let healVersion = 1
+    static let healKey = "migrations.heal"
+
+    /// Puts back and moves everything below, once. Not in the checks and snapshots, which return
+    /// before features start.
+    @MainActor
+    static func healOnce(defaults: UserDefaults = .standard) {
+        guard defaults.integer(forKey: healKey) < healVersion else { return }
+        healFinderIcons(defaults)
+        healSidebarSpacers(defaults, folder: LayoutStore.directory.appendingPathComponent("Spacers", isDirectory: true))
+        forgetIconSiteKey()
+        healSettings(defaults, directory: LayoutStore.directory)
+        defaults.set(healVersion, forKey: healKey)
+    }
+
+    /// The parts that only move settings: the launcher's rows, the quick panel's tools, the
+    /// scratchpad's key and the saved shortcuts. Nothing outside the defaults and shortcuts.json
+    /// in the folder given is read or written.
+    static func healSettings(_ defaults: UserDefaults, directory: URL) {
+        moveLauncherRow(from: "act.color", to: "feature.tool.color", defaults)
+        moveQuickPanel(defaults)
+        foldScratchKey(defaults)
+        dropRetiredKeys(defaults, shortcuts: directory.appendingPathComponent("shortcuts.json"))
+    }
+
+    // MARK: Finder icons
+
+    /// Custom icons are for the dock only now. Every icon Perch wrote into an app or folder for
+    /// Finder, the Fur and Clay packs' among them, comes off again, so Finder, Launchpad and Open
+    /// panels show the app's or folder's own icon. The dock keeps the icon the user chose. Only the
+    /// hidden icon file Perch wrote goes, nothing of the user's. An icon macOS will not let Perch
+    /// take off stays on the list, and Finder keeps showing it.
+    @MainActor
+    static func healFinderIcons(_ defaults: UserDefaults) {
+        if defaults.object(forKey: "icons.finder") as? Bool != false { defaults.set(false, forKey: "icons.finder") }
+        let written = defaults.stringArray(forKey: "icons.inFinder") ?? []
+        guard !written.isEmpty else { return }
+        var undone = 0
+        var left: [String] = []
+        for path in written {
+            // Gone, or taken off already: by the user, or by an app update that replaced the app.
+            guard FileManager.default.fileExists(atPath: path), hasFinderIcon(path) else { continue }
+            if NSWorkspace.shared.setIcon(nil, forFile: path, options: []) || !hasFinderIcon(path) {
+                NSWorkspace.shared.noteFileSystemChanged(path)
+                undone += 1
+            } else {
+                left.append(path)
+            }
+        }
+        defaults.set(left, forKey: "icons.inFinder")
+        let versions = defaults.dictionary(forKey: "icons.finderVersions") ?? [:]
+        defaults.set(versions.filter { left.contains($0.key) }, forKey: "icons.finderVersions")
+        NSLog("Perch: %d Finder icons Perch wrote were taken off, %d could not be.", undone, left.count)
+    }
+
+    /// True when an app or folder has a custom icon in Finder: macOS keeps it in a hidden file
+    /// named Icon and a return inside it.
+    static func hasFinderIcon(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("Icon\r"))
+    }
+
+    // MARK: Sidebar spacers
+
+    /// The blank-named folders Perch added to Finder's sidebar favorites leave it, and the empty
+    /// folders behind them go. A folder with anything in it but Finder's own .DS_Store stays.
+    @MainActor
+    static func healSidebarSpacers(_ defaults: UserDefaults, folder: URL) {
+        if defaults.bool(forKey: "finder.sidebarSpacers") { defaults.set(false, forKey: "finder.sidebarSpacers") }
+        let added = defaults.integer(forKey: "finder.spacersAdded")
+        guard added > 0 || FileManager.default.fileExists(atPath: folder.path) else { return }
+        let removed = SidebarFavorites.remove(inside: folder)
+        defaults.set(0, forKey: "finder.spacersAdded")
+        let made = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        var deleted = 0
+        for url in made where url.lastPathComponent.allSatisfy({ $0 == "\u{00A0}" }) && isEmptyFolder(url) {
+            if (try? FileManager.default.removeItem(at: url)) != nil { deleted += 1 }
+        }
+        if isEmptyFolder(folder) { try? FileManager.default.removeItem(at: folder) }
+        NSLog("Perch: %d sidebar spacers left Finder's sidebar and %d of their empty folders were deleted.", removed, deleted)
+    }
+
+    /// True for a folder that holds nothing, or only the .DS_Store Finder leaves in it.
+    static func isEmptyFolder(_ url: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return false }
+        return names.allSatisfy { $0 == ".DS_Store" }
+    }
+
+    // MARK: The macOSicons.com key
+
+    /// The macOSicons.com search is gone, and the key the user saved for it leaves the login
+    /// Keychain. Spotify's item stays: Up Next still uses it.
+    static func forgetIconSiteKey() {
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "dev.perch.Perch.icons",
+            kSecAttrAccount as String: "macosicons",
+        ]
+        if SecItemDelete(item as CFDictionary) == errSecSuccess { NSLog("Perch: the macOSicons.com key was taken out of the Keychain.") }
+    }
+
+    // MARK: Launcher rows
+
+    /// Moves the launcher's favorite, alias and hot key of a row to the row that took its place.
+    /// What the new row has of its own stays.
+    static func moveLauncherRow(from old: String, to new: String, _ defaults: UserDefaults) {
+        var moved: [String] = []
+        if let favorites = defaults.stringArray(forKey: "launcher.favorites"), let index = favorites.firstIndex(of: old) {
+            var list = favorites
+            list[index] = new
+            var seen = Set<String>()
+            list = list.filter { seen.insert($0).inserted }
+            defaults.set(list, forKey: "launcher.favorites")
+            moved.append("favorite")
+        }
+        if var aliases = defaults.dictionary(forKey: "launcher.aliases"), let alias = aliases.removeValue(forKey: old) {
+            if aliases[new] == nil { aliases[new] = alias }
+            defaults.set(aliases, forKey: "launcher.aliases")
+            moved.append("alias")
+        }
+        if var keys = launcherHotkeys(defaults), let combo = keys.removeValue(forKey: old) {
+            if keys[new] == nil { keys[new] = combo }
+            setLauncherHotkeys(keys, defaults)
+            moved.append("hot key")
+        }
+        if !moved.isEmpty { NSLog("Perch: the launcher's %@ for %@ moved to %@.", moved.joined(separator: ", "), old, new) }
+    }
+
+    /// The launcher's hot keys by row, as saved. Nil when they cannot be read, so they are left alone.
+    private static func launcherHotkeys(_ defaults: UserDefaults) -> [String: Any]? {
+        guard let data = defaults.data(forKey: "launcher.hotkeys") else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private static func setLauncherHotkeys(_ keys: [String: Any], _ defaults: UserDefaults) {
+        guard let data = try? JSONSerialization.data(withJSONObject: keys, options: [.sortedKeys]) else { return }
+        defaults.set(data, forKey: "launcher.hotkeys")
+    }
+
+    // MARK: The quick panel
+
+    /// Every tool the quick panel could show, in its order, as Perch had them before the trim.
+    /// With none picked, the panel showed the first eight.
+    static let panelTools = [
+        "shot", "grab", "color", "colors", "record", "camera", "media", "scratch", "clipboard", "pastePlain", "cleanURL",
+        "layout", "launcher", "quick", "ring", "cleanup", "scanEverything", "spaceLens", "appUpdates", "startupItems",
+        "cleaner", "uninstaller", "brew", "images", "clean", "processes", "ports", "awake", "mic", "output",
+    ]
+    /// The panel's tools when the user never picked any.
+    static let standardPanelFavorites = "color,grab,shot,scratch,awake,camera,clean,processes"
+
+    /// A tool of the quick panel as a row of the launcher. Nil for a tool that is gone, and for the
+    /// launcher itself. Scratchpad's pads live in Tally now.
+    static func launcherRow(forTool tool: String) -> String? {
+        switch tool {
+        case "quick", "ring", "clean", "launcher": return nil
+        case "scratch": return "act.tally.open"
+        default: return "feature.tool." + tool
+        }
+    }
+
+    /// The quick panel (⌃⌘V) and the tool ring showed the same favorite tools. For anyone who had
+    /// either on, those tools join the launcher's favorites in the same order, after the ones there
+    /// already. Then both are off, and their keys are given back.
+    static func moveQuickPanel(_ defaults: UserDefaults) {
+        if defaults.bool(forKey: "tools.quickPanel") || defaults.bool(forKey: "tools.radial") {
+            let saved = defaults.string(forKey: "tools.favorites") ?? standardPanelFavorites
+            let picked = saved.split(whereSeparator: { $0 == "\n" || $0 == "," })
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { panelTools.contains($0) }
+            var favorites = defaults.stringArray(forKey: "launcher.favorites") ?? []
+            var added = 0
+            for tool in picked.isEmpty ? Array(panelTools.prefix(8)) : picked {
+                guard let row = launcherRow(forTool: tool), !favorites.contains(row) else { continue }
+                favorites.append(row)
+                added += 1
+            }
+            if added > 0 {
+                defaults.set(favorites, forKey: "launcher.favorites")
+                NSLog("Perch: %d tools of the quick panel joined the launcher's favorites.", added)
+            }
+        }
+        for key in ["tools.quickPanel", "tools.radial"] where defaults.bool(forKey: key) { defaults.set(false, forKey: key) }
+        editToolKeys(defaults) { keys, cleared in
+            for id in ["quickPanel", "radial"] {
+                keys[id] = nil
+                cleared.removeAll { $0 == id }
+            }
+        }
+    }
+
+    // MARK: The scratchpad's key
+
+    /// The scratchpad's key as Perch set it when the user never changed it: ⌃⌥⌘N.
+    static let standardScratchKey: [String: Any] = ["code": kVK_ANSI_N, "mods": controlKey | optionKey | cmdKey]
+
+    /// The scratchpad's key becomes Tally's. Anyone who had it on, and Tally's key off, gets Tally's
+    /// key on the keys the scratchpad had, so the same keys still open the pads, which live in
+    /// Tally now. Tally itself stays as the user left it.
+    static func foldScratchKey(_ defaults: UserDefaults) {
+        let on = defaults.bool(forKey: "tools.scratchKey")
+        editToolKeys(defaults) { keys, cleared in
+            let combo: Any? = keys["scratch"] ?? (cleared.contains("scratch") ? nil : standardScratchKey)
+            if on, !defaults.bool(forKey: "tools.tallyKey"), let combo {
+                keys["tally"] = combo
+                cleared.removeAll { $0 == "tally" }
+                defaults.set(true, forKey: "tools.tallyKey")
+                NSLog("Perch: the scratchpad's key now opens Tally.")
+            }
+            keys["scratch"] = nil
+            cleared.removeAll { $0 == "scratch" }
+        }
+        if on { defaults.set(false, forKey: "tools.scratchKey") }
+    }
+
+    /// Changes the saved keys of the tools, and writes them back only when something changed.
+    /// Keys that cannot be read count as none, as they do for the tools themselves (ToolPrefs.swift).
+    private static func editToolKeys(_ defaults: UserDefaults, _ change: (inout [String: Any], inout [String]) -> Void) {
+        let saved = defaults.data(forKey: "tools.keys").flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+        var keys = saved["keys"] as? [String: Any] ?? [:]
+        var cleared = saved["cleared"] as? [String] ?? []
+        let before = try? JSONSerialization.data(withJSONObject: ["keys": keys, "cleared": cleared], options: [.sortedKeys])
+        change(&keys, &cleared)
+        guard let after = try? JSONSerialization.data(withJSONObject: ["keys": keys, "cleared": cleared], options: [.sortedKeys]), after != before else { return }
+        defaults.set(after, forKey: "tools.keys")
+    }
+
+    // MARK: Keys of features that are gone
+
+    /// Launcher rows that are gone. Pick Color's row moved to the Pick a Color tool first.
+    static let retiredLauncherRows: Set<String> = [
+        "act.color", "act.confetti", "feature.tweak.catMode", "feature.tool.clean", "feature.tool.quick", "feature.tool.ring",
+        "page.snippets", "feature.glow", "feature.lyrics.toggle", "feature.lyrics.earlier", "feature.lyrics.later",
+    ]
+    /// Perch features a saved shortcut could start that are gone. Wallpaper Studio, the drawer, the
+    /// opening animation and the stickers never had a shortcut or a launcher row.
+    static let retiredFeatures: Set<String> = ["tweak.catMode", "glow", "lyrics.toggle", "lyrics.earlier", "lyrics.later"]
+
+    /// The launcher's hot keys and the custom shortcuts of features that are gone are taken away,
+    /// so no key is held for something that is not there.
+    static func dropRetiredKeys(_ defaults: UserDefaults, shortcuts file: URL) {
+        if var keys = launcherHotkeys(defaults) {
+            let gone = keys.keys.filter { retiredLauncherRows.contains($0) }
+            if !gone.isEmpty {
+                for id in gone { keys[id] = nil }
+                setLauncherHotkeys(keys, defaults)
+                NSLog("Perch: the launcher's hot keys for %@ were taken away.", gone.sorted().joined(separator: ", "))
+            }
+        }
+        guard let data = try? Data(contentsOf: file),
+              let bindings = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return }
+        let kept = bindings.filter { binding in
+            guard let action = binding["action"] as? [String: Any], action["kind"] as? String == "feature",
+                  let value = action["value"] as? String else { return true }
+            return !retiredFeatures.contains(value)
+        }
+        guard kept.count < bindings.count,
+              let out = try? JSONSerialization.data(withJSONObject: kept, options: [.prettyPrinted, .sortedKeys]),
+              (try? out.write(to: file, options: .atomic)) != nil else { return }
+        // A script in this file runs when its keys are pressed. Only the user may change it.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        NSLog("Perch: %d shortcuts of features that are gone were taken away.", bindings.count - kept.count)
+    }
+}
+
+/// Finder's sidebar favorites, through the old LaunchServices list that is only looked up by name.
+@MainActor
+private enum SidebarFavorites {
+    private typealias Create = @convention(c) (CFAllocator?, CFString, CFTypeRef?) -> Unmanaged<CFTypeRef>?
+    private typealias Snapshot = @convention(c) (CFTypeRef, UnsafeMutablePointer<UInt32>?) -> Unmanaged<CFArray>?
+    private typealias Resolve = @convention(c) (CFTypeRef, UInt32, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
+    private typealias Remove = @convention(c) (CFTypeRef, CFTypeRef) -> Int32
+
+    private static let handle = dlopen("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices", RTLD_NOW)
+
+    private static func symbol<T>(_ name: String, _ type: T.Type) -> T? {
+        guard let handle, let found = dlsym(handle, name) else { return nil }
+        return unsafeBitCast(found, to: type)
+    }
+
+    /// Takes every favorite that is inside a folder out of the sidebar, and says how many.
+    static func remove(inside folder: URL) -> Int {
+        guard let handle, let create = symbol("LSSharedFileListCreate", Create.self), let kind = dlsym(handle, "kLSSharedFileListFavoriteItems"),
+              let snapshot = symbol("LSSharedFileListCopySnapshot", Snapshot.self), let resolve = symbol("LSSharedFileListItemCopyResolvedURL", Resolve.self),
+              let remove = symbol("LSSharedFileListItemRemove", Remove.self) else { return 0 }
+        let name = UnsafeRawPointer(kind).load(as: CFString.self)
+        guard let list = create(nil, name, nil)?.takeRetainedValue(), let items = snapshot(list, nil)?.takeRetainedValue() as? [CFTypeRef] else { return 0 }
+        let inside = folder.standardizedFileURL.path
+        var removed = 0
+        for item in items {
+            guard let url = resolve(item, 0x3, nil)?.takeRetainedValue() as URL? else { continue }
+            let path = url.standardizedFileURL.path
+            guard path == inside || path.hasPrefix(inside + "/") else { continue }
+            if remove(list, item) == 0 { removed += 1 }
+        }
+        return removed
     }
 }
