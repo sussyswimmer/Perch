@@ -801,22 +801,16 @@ struct LauncherFormView: View {
                                 .foregroundStyle(Film.secondary)
                                 .frame(width: 120, alignment: .trailing)
                                 .padding(.top, 8)
-                            VStack(alignment: .leading, spacing: 5) {
-                                TextField(field.placeholder, text: value(index), axis: field.tall ? .vertical : .horizontal)
-                                    .lineLimit(field.tall ? 4...7 : 1...1)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Film.ink)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 9)
-                                    .filmPane(Film.well, edge: focus == field.id ? Film.ink.opacity(0.6) : Film.hairline, radius: Film.Radius.m)
-                                    .focused($focus, equals: field.id)
-                                    .accessibilityLabel(field.label)
-                                if !field.note.isEmpty {
-                                    Text(field.note).font(.system(size: 11.5)).foregroundStyle(Film.label).fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            .frame(width: 400, alignment: .leading)
+                            TextField(field.placeholder, text: value(index))
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 14))
+                                .foregroundStyle(Film.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .filmPane(Film.well, edge: focus == field.id ? Film.ink.opacity(0.6) : Film.hairline, radius: Film.Radius.m)
+                                .focused($focus, equals: field.id)
+                                .accessibilityLabel(field.label)
+                                .frame(width: 400, alignment: .leading)
                         }
                     }
                     if let error = form.error {

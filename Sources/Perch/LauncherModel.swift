@@ -203,8 +203,6 @@ struct LauncherForm {
         let label: String
         var placeholder = ""
         var value = ""
-        var tall = false
-        var note = ""
     }
 
     let title: String

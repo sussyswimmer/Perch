@@ -403,9 +403,9 @@ final class LayoutStore: ObservableObject {
     private static let softLookKey = "soft.lookMigrated"
 
     /// Once, for layouts saved with the first film look (a black bar and square tiles): every Space
-    /// takes the softened look of the same kind, graphite or light, with rounded corners, and keeps
-    /// its bar picture. A wallpaper look keeps its own greys, lifted off black. Saved a moment
-    /// later and marked done only once it is saved, as with the film look below.
+    /// takes the softened look of the same kind, graphite or light, with rounded corners. A
+    /// wallpaper look keeps its own greys, lifted off black. Saved a moment later and marked done
+    /// only once it is saved, as with the film look below.
     private func adoptSoftLooks() {
         guard !UserDefaults.standard.bool(forKey: Self.softLookKey) else { return }
         spaces = spaces.map { old in
