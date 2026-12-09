@@ -36,10 +36,6 @@ fi
 if [ -d Resources/WhatsNew ]; then
   cp -R Resources/WhatsNew "$APP/Contents/Resources/WhatsNew"
 fi
-# The stickers the GIF tile offers (Noto Emoji Animation, CC BY 4.0; see their CREDITS.txt).
-if [ -d Resources/Stickers ]; then
-  cp -R Resources/Stickers "$APP/Contents/Resources/Stickers"
-fi
 # The film of Perch and its last frame (Scripts/make-intro.sh draws them, IntroFilm.swift plays them).
 if [ -d Resources/Intro ]; then
   cp -R Resources/Intro "$APP/Contents/Resources/Intro"

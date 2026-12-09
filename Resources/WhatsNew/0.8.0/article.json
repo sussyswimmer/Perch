@@ -2,7 +2,7 @@
   "version": "0.8.0",
   "date": "2026-12-07",
   "title": "A drawer above the dock",
-  "dek": "A chevron at the left end of the dock opens a row of emoji, system controls, apps and Shortcuts. Also new: a clock in big numerals, and animated stickers.",
+  "dek": "A chevron at the left end of the dock opens a row of emoji, system controls, apps and Shortcuts. Also new: a clock in big numerals.",
   "hero": "hero.png",
   "heroAlt": "The Perch dock with its drawer open above it.",
   "blocks": [
@@ -28,21 +28,10 @@
       "alt": "The Numerals clock tile, round and square."
     },
     {
-      "heading": "Stickers"
-    },
-    {
-      "text": "Thirteen animated stickers come with Perch for the GIF tile. They stand on the dock with no box behind them. They are Noto Emoji Animation, under CC BY 4.0."
-    },
-    {
-      "image": "stickers.png",
-      "alt": "Animated emoji stickers standing on the dock."
-    },
-    {
       "heading": "Also in 0.8.0"
     },
     {
       "list": [
-        "Eight new dock presets built on the stickers and the new clock, listed first.",
         "Five presets for the notch panel, in its **+** menu.",
         "The notch panel fits smaller tiles in one denser row, with square toolbar keys and square Month and Days Left tiles."
       ]

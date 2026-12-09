@@ -509,7 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let tiles: [TileSpec] = list.split(separator: ",").compactMap { entry in
                 let parts = entry.split(separator: ":").map(String.init)
                 guard let kind = parts.first.flatMap({ TileKind(rawValue: $0) }) else { return nil }
-                return TileSpec(kind, parts.count > 1 ? TileSize(rawValue: parts[1]) : nil, path: parts.count > 2 ? (kind == .gif ? Stickers.path(parts[2]) : parts[2]) : nil)
+                return TileSpec(kind, parts.count > 1 ? TileSize(rawValue: parts[1]) : nil, path: parts.count > 2 ? parts[2] : nil)
             }
             store.update { $0.tiles = tiles }
         }
@@ -518,8 +518,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let parts = entry.split(separator: ":").map(String.init)
                 guard let kind = parts.first.flatMap({ TileKind(rawValue: $0) }) else { return nil }
                 let size = parts.count > 1 ? TileSize(rawValue: parts[1]) : nil
-                // A GIF tile named by one of the stickers: gif:compact:cat.
-                if kind == .gif, parts.count > 2 { return TileSpec(kind, size, path: Stickers.path(parts[2])) }
                 return TileSpec(kind, size, label: parts.count > 2 ? parts[2] : nil)
             })
         }

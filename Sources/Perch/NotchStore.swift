@@ -226,20 +226,19 @@ struct PanelPreset: Identifiable {
     static let all: [PanelPreset] = [
         PanelPreset(name: "Everyday", tiles: [
             TileSpec(.music, .medium), TileSpec(.weather, .compact), TileSpec(.daysLeft, .compact),
-            TileSpec(.gif, .compact, path: Stickers.path("cat")), TileSpec(.numeralClock, .compact, label: "round"),
+            TileSpec(.numeralClock, .compact, label: "round"),
         ]),
         PanelPreset(name: "Listening", tiles: [
-            TileSpec(.music, .wide), TileSpec(.gif, .compact, path: Stickers.path("party")), TileSpec(.numeralClock, .compact),
+            TileSpec(.music, .wide), TileSpec(.numeralClock, .compact),
         ]),
         PanelPreset(name: "Desk", tiles: [
             TileSpec(.numeralClock, .compact), TileSpec(.monthGrid, .compact), TileSpec(.events, .medium),
-            TileSpec(.gif, .compact, path: Stickers.path("coffee")),
         ]),
         PanelPreset(name: "Weather Watch", tiles: [
-            TileSpec(.weather, .wide), TileSpec(.monthGrid, .compact), TileSpec(.gif, .compact, path: Stickers.path("snowman")),
+            TileSpec(.weather, .wide), TileSpec(.monthGrid, .compact),
         ]),
         PanelPreset(name: "Machine Room", tiles: [
-            TileSpec(.monitor, .wide), TileSpec(.network, .compact), TileSpec(.gif, .compact, path: Stickers.path("robot")),
+            TileSpec(.monitor, .wide), TileSpec(.network, .compact), TileSpec(.disk, .compact),
         ]),
     ]
 

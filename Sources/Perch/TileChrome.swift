@@ -113,7 +113,7 @@ extension Color {
 /// The rounded pane of a tile: its fill and a 1 px hairline edge.
 struct TileShell<Content: View>: View {
     let size: TileSize
-    /// True for content with a clear background of its own, such as a sticker: no box behind it.
+    /// True for content with a clear background of its own, such as the Downloads icon: no box behind it.
     var bare = false
     let content: Content
     @Environment(\.tile) private var t
@@ -446,10 +446,8 @@ struct TileContent: View {
         switch spec.kind {
         case .dotClock: DotClockTile(spec: spec)
         case .digitalClock: DigitalClockTile(spec: spec)
-        case .analogClock: AnalogClockTile(spec: spec)
         case .numeralClock: NumeralClockTile(spec: spec)
         case .timeConverter: TimeConverterTile(spec: spec)
-        case .worldClock: WorldClockTile(spec: spec)
         case .date: DateTile(spec: spec)
         case .monthGrid: MonthGridTile(spec: spec)
         case .daysLeft: DaysLeftTile(spec: spec)
@@ -457,9 +455,7 @@ struct TileContent: View {
         case .events: EventsTile(spec: spec)
         case .monitor: MonitorTile(spec: spec)
         case .cpu: CPUTile(spec: spec)
-        case .gpu: GPUTile(spec: spec)
         case .ram: MemoryTile(spec: spec)
-        case .thermal: ThermalTile(spec: spec)
         case .network: NetworkTile(spec: spec)
         case .disk: DiskTile(spec: spec)
         case .battery: BatteryTile(spec: spec)
@@ -468,13 +464,8 @@ struct TileContent: View {
         case .music: MusicTile(spec: spec)
         case .pomodoro: PomodoroTile(spec: spec)
         case .sounds: SoundsTile(spec: spec)
-        case .pet: PetTile(spec: spec)
-        case .gif: GifTile(spec: spec)
-        case .photo: PhotoTile(spec: spec)
-        case .quote: QuoteTile(spec: spec)
         case .focus: FocusTile(spec: spec)
         case .toggles: TogglesTile(spec: spec)
-        case .habits: HabitsTile(spec: spec)
         case .screenTime: ScreenTimeTile(spec: spec)
         case .tally: TallyTile(spec: spec)
         case .listening: ListeningTile(spec: spec)

@@ -8,10 +8,10 @@ The download is not notarized by Apple, so macOS stops it the first time you ope
 System Settings > Privacy & Security > Open Anyway, and open Perch again.
 
 - One bar of tiles: widgets and apps side by side. Every tile is one height; widgets come in compact, medium and wide
-- Widgets: dot-matrix, digital, analog and world clocks; date, month, days left, Daylight, next events; system monitor, CPU, GPU,
-  memory, temperature and fan, network, disk, battery, memory and CPU by app; now playing (Music and Spotify);
-  Pomodoro; weather; background sound; a pixel bird; any GIF; a picture; your own words in dots; a wallpaper stepper;
-  the total of a Tally sheet
+- Widgets: dot-matrix, digital and Numerals clocks and a time converter; date, month, days left, Daylight, next events;
+  a system monitor (CPU, GPU, memory, temperature and fan); CPU, memory, network, disk, battery, memory and CPU by app;
+  now playing (Music and Spotify); Pomodoro, Focus and background sound; weather; a wallpaper stepper; the total of a
+  Tally sheet
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
@@ -141,9 +141,8 @@ made are in the same folder.
 
 The chevron at the left end of the bar opens the drawer, a row above the dock with emoji (typed into the app in
 front, or copied without Accessibility), system controls, chosen apps and Shortcuts. Settings > Behavior > Drawer picks
-the sections, the emoji, the controls and the apps; right-click anything in the drawer to remove it. A GIF tile starts
-with one of thirteen animated stickers that come with Perch (right-click > Stickers); they are Noto Emoji Animation by
-Google, CC BY 4.0, see `Resources/Stickers/CREDITS.txt`. The notch panel's + menu has Presets for the panel.
+the sections, the emoji, the controls and the apps; right-click anything in the drawer to remove it. The notch
+panel's + menu has Presets for the panel.
 
 ## Apps, links and spacers
 
@@ -390,14 +389,14 @@ the Dock as it found it on quit.
 - `Sources/Perch/DockView.swift`: the bar. `TileChrome.swift`: what every tile shares (colors, shell, gauges, edit mode)
 - `Sources/Perch/DotMatrix.swift`: the dot renderer behind the clock, the day grids and the dot glyphs
 - `Sources/Perch/SystemStats.swift`, `StatsWidgets.swift`: sensors and the system tiles
-- `Sources/Perch/TimeWidgets.swift`, `Widgets.swift` (music), `Pomodoro.swift`, `Weather.swift`, `Extras.swift` (bird, GIF, sounds)
+- `Sources/Perch/TimeWidgets.swift`, `Widgets.swift` (music), `Pomodoro.swift`, `Weather.swift`, `Extras.swift` (background sound)
 - `Sources/Perch/FolderTiles.swift`, `Tiles.swift`, `Shelf.swift`: apps, folders and utility tiles
 - `Sources/Perch/Spaces.swift`, `Library.swift`, `WallpaperStudio.swift`: Space switcher and keys, widget library, wallpapers
 - `Sources/Perch/Notch.swift`, `NotchView.swift`, `NotchStore.swift`: the notch panel (windows and pointer, views, settings and tiles)
 - `Sources/Perch/Notices.swift`, `NotchTools.swift`, `Clipboard.swift`: notices; countdown and shelf actions; clipboard history
 - `Sources/Perch/MusicStyles.swift`, `PlayerWindow.swift`, `LayerMotion.swift`: music cards and lyrics, the full-screen and
   floating players, and the Core Animation views for motion that never stops
-- `Sources/Perch/FolderExpand.swift`, `MoreTiles.swift`, `NotchSettings.swift`: the folder animation, the picture and words tiles, the settings pane
+- `Sources/Perch/FolderExpand.swift`, `NotchSettings.swift`: the folder animation, the settings pane
 - `Sources/Perch/AppTiles.swift`, `Displays.swift`, `CalendarTab.swift`: app, link and spacer tiles; docks on other displays; the Calendar tab
 - `Sources/Perch/Hardware.swift`: headphone battery, the keyboard light, the special keys and loudness. It looks the
   keyboard light up by name while the app runs, because macOS has no public way to read it, and does nothing where
@@ -509,10 +508,10 @@ takes fewer pictures of the window, the ones the website and the What's New page
   or Chrome on a blocked site. An app or site that is already in front when the session starts is treated the same.
   A session stays on until the time is up: nothing in Perch ends it early, short of quitting Perch. It cannot run
   beside the Pomodoro or the countdown. A click on the pill during a session opens the Now tab.
-- Focus tile (library, Mindfulness; medium or wide; dock or panel): a switch that turns a session on, the time left,
+- Focus tile (library, Focus; medium or wide; dock or panel): a switch that turns a session on, the time left,
   and how much is kept away. A click on the time steps through 25, 50 and 90 minutes; the menu has more lengths.
 - Tiles: Quick Toggles (Focus through a shortcut you name "Perch Focus", dark mode, keep awake, desktop icons,
-  microphone), Habits (a square a day, up to four habits), Screen Time (apps in front today, counted by Perch
+  microphone), Screen Time (apps in front today, counted by Perch
   itself, paused while idle or locked), Listening (this week's artists and tracks, from Perch's own log).
 - Text from pictures: Copy Text on the Shelf tab and on picture clips, and Control-Option-Command-T to drag a box
   on the screen (English, Vietnamese, Chinese where macOS reads them).

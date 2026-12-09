@@ -2,8 +2,8 @@ import AppKit
 import IOKit.pwr_mgt
 import SwiftUI
 
-// A focus session that keeps chosen apps and sites away, and three tiles: quick toggles, a habit
-// grid, and the time spent in each app today. All of it is kept on this Mac.
+// A focus session that keeps chosen apps and sites away, and two tiles: quick toggles and the time
+// spent in each app today. All of it is kept on this Mac.
 
 private func perchFile(_ name: String) -> URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
@@ -440,140 +440,7 @@ struct TogglesTile: View {
     }
 }
 
-// MARK: 6. Habits
-
-struct Habit: Codable, Identifiable, Equatable {
-    var id = UUID().uuidString
-    var name: String
-    var color: String
-    var days: [String] = []
-
-    /// Days in a row up to today (or yesterday, if today is not marked yet).
-    var streak: Int {
-        let done = Set(days)
-        var count = 0
-        var day = Date()
-        if !done.contains(dayKey(day)) { day = Calendar.current.date(byAdding: .day, value: -1, to: day) ?? day }
-        while done.contains(dayKey(day)) {
-            count += 1
-            day = Calendar.current.date(byAdding: .day, value: -1, to: day) ?? day.addingTimeInterval(-86_400)
-        }
-        return count
-    }
-}
-
-@MainActor
-final class HabitStore: ObservableObject {
-    static let shared = HabitStore()
-    static let colors = ["#7CF29A", "#5EE6FF", "#FFB13B", "#FF6BB5", "#C58CFF", "#FF5A4F"]
-    @Published var habits: [Habit] { didSet { if let data = try? JSONEncoder().encode(habits) { try? data.write(to: perchFile("habits.json"), options: .atomic) } } }
-
-    private init() {
-        habits = (try? Data(contentsOf: perchFile("habits.json"))).flatMap { try? JSONDecoder().decode([Habit].self, from: $0) }
-            ?? [Habit(name: "Read", color: Self.colors[0]), Habit(name: "Move", color: Self.colors[1])]
-    }
-
-    func toggleToday(_ id: String) {
-        guard let index = habits.firstIndex(where: { $0.id == id }) else { return }
-        let today = dayKey()
-        if let at = habits[index].days.firstIndex(of: today) { habits[index].days.remove(at: at) } else { habits[index].days.append(today) }
-    }
-
-    static func ask(_ title: String, _ value: String) -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-        field.stringValue = value
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        NotchController.shared.collapseAll()
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? nil : name
-    }
-}
-
-struct HabitsTile: View {
-    let spec: TileSpec
-    @ObservedObject private var store = HabitStore.shared
-    @Environment(\.tile) private var t
-    @State private var picked = 0
-
-    var body: some View {
-        let index = min(picked, max(store.habits.count - 1, 0))
-        let habit = store.habits.indices.contains(index) ? store.habits[index] : nil
-        let weeks = spec.size == .wide ? 20 : 12
-        TileShell(spec.size) {
-            HStack(spacing: 6 * t.u) {
-                VStack(alignment: .leading, spacing: 1 * t.u) {
-                    Text(habit?.name ?? "No habit").font(t.text(9.5, .bold)).lineLimit(1)
-                    Text(String(habit?.streak ?? 0) + " in a row").font(t.mono(7, .semibold)).foregroundStyle(t.dim).lineLimit(1)
-                    HStack(spacing: 3 * t.u) {
-                        ForEach(Array(store.habits.prefix(4).enumerated()), id: \.element.id) { at, other in
-                            // One dot per habit, solid for the one shown. Habits are drawn in the
-                            // tile's ink; their colour setting is kept but not drawn.
-                            Circle().fill(at == index ? t.fg : t.fg.opacity(0.3)).frame(width: 7 * t.u, height: 7 * t.u)
-                                .onTapGesture { picked = at }
-                                .help(other.name)
-                        }
-                    }
-                }
-                .frame(width: 54 * t.u, alignment: .leading)
-                if let habit { grid(habit, weeks: weeks) }
-            }
-            .padding(.horizontal, 7 * t.u)
-            .padding(.vertical, 6 * t.u)
-        }
-        .onTapGesture { if let habit { store.toggleToday(habit.id) } }
-        .help("Click to mark today")
-        .contextMenu {
-            if let habit {
-                Button(habit.days.contains(dayKey()) ? "Unmark Today" : "Mark Today Done") { store.toggleToday(habit.id) }
-                Button("Rename…") { if let name = HabitStore.ask("Name of the habit", habit.name) { store.habits[index].name = name } }
-                Menu("Color") {
-                    ForEach(HabitStore.colors, id: \.self) { hex in Button(hex) { store.habits[index].color = hex } }
-                }
-                Button("Delete " + habit.name) { store.habits.remove(at: index); picked = 0 }
-            }
-            if store.habits.count < 4 {
-                Button("New Habit…") {
-                    if let name = HabitStore.ask("Name of the new habit", "") { store.habits.append(Habit(name: name, color: HabitStore.colors[store.habits.count % HabitStore.colors.count])) }
-                }
-            }
-            Divider()
-            TileMenu(spec: spec)
-        }
-    }
-
-    private func grid(_ habit: Habit, weeks: Int) -> some View {
-        let done = Set(habit.days)
-        let color = t.fg
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        // The last column is this week; rows run from the first weekday down.
-        let weekday = (calendar.component(.weekday, from: today) - calendar.firstWeekday + 7) % 7
-        return Canvas { canvas, size in
-            let pitch = min(size.width / CGFloat(weeks), size.height / 7)
-            let originX = size.width - pitch * CGFloat(weeks)
-            for column in 0..<weeks {
-                for row in 0..<7 {
-                    let back = (weeks - 1 - column) * 7 + (weekday - row)
-                    guard back >= 0, let date = calendar.date(byAdding: .day, value: -back, to: today) else { continue }
-                    let rect = CGRect(x: originX + CGFloat(column) * pitch + 0.8, y: CGFloat(row) * pitch + 0.8, width: pitch - 1.6, height: pitch - 1.6)
-                    let path = Path(roundedRect: rect, cornerRadius: pitch * 0.22)
-                    canvas.fill(path, with: .color(done.contains(dayKey(date)) ? color : t.faint))
-                    if back == 0 { canvas.stroke(path, with: .color(t.fg.opacity(0.7)), lineWidth: 1) }
-                }
-            }
-        }
-        .accessibilityLabel(habit.name + ", " + String(habit.streak) + " day streak")
-    }
-}
-
-// MARK: 7. Screen time
+// MARK: 6. Screen time
 
 /// Adds up how long each app is in front. Stops while nobody touches the Mac or it is locked.
 @MainActor

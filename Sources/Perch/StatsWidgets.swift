@@ -122,24 +122,6 @@ struct CPUTile: View {
     }
 }
 
-struct GPUTile: View {
-    let spec: TileSpec
-    @ObservedObject private var stats = SystemStats.shared
-    @Environment(\.tile) private var t
-
-    var body: some View {
-        let text = stats.now.gpu.map(Fmt.percent) ?? "--"
-        TileShell(spec.size) {
-            if spec.size == .compact {
-                RingStat(label: "GPU", value: stats.now.gpu ?? 0, text: text, color: t.signal(.gpu))
-            } else {
-                GraphStat(label: "GPU", text: text, values: stats.gpuHistory, color: t.signal(.gpu))
-            }
-        }
-        .help(stats.now.gpu == nil ? "This Mac does not report graphics load" : "Graphics load")
-    }
-}
-
 struct MemoryTile: View {
     let spec: TileSpec
     @ObservedObject private var stats = SystemStats.shared
@@ -167,55 +149,6 @@ struct MemoryTile: View {
             }
         }
         .help("Memory in use")
-    }
-}
-
-struct ThermalTile: View {
-    let spec: TileSpec
-    @ObservedObject private var stats = SystemStats.shared
-    @Environment(\.tile) private var t
-
-    var body: some View {
-        let now = stats.now
-        let color = t.signal(.temp)
-        TileShell(spec.size) {
-            if spec.size == .compact {
-                if let temp = now.temp {
-                    RingStat(label: "Temp", value: temp / 110, text: degrees(temp), color: color)
-                } else {
-                    RingStat(label: "Heat", value: thermalLevel(now.thermal), text: thermalWord(now.thermal), color: color)
-                }
-            } else {
-                HStack(spacing: 0) {
-                    half("Temp", now.temp.map { degrees($0) + "C" } ?? thermalWord(now.thermal)) {
-                        if now.temp != nil {
-                            Sparkline(values: stats.tempHistory, ceiling: 110, color: color)
-                        } else {
-                            SegMeter(value: thermalLevel(now.thermal), color: color, segments: 8)
-                        }
-                    }
-                    Rectangle().fill(t.faint).frame(width: 1).padding(.vertical, 9 * t.u)
-                    half("Fan", now.fan.map { String(Int($0.rounded())) } ?? "NONE") {
-                        if let fan = now.fan {
-                            SegMeter(value: now.fanMax > 0 ? fan / now.fanMax : 0, color: color, segments: 8)
-                        } else {
-                            SegMeter(value: 0, color: color, segments: 8)
-                        }
-                    }
-                }
-            }
-        }
-        .help(now.temp == nil ? "This Mac does not report a CPU temperature; showing its thermal state" : "CPU temperature and fan speed")
-    }
-
-    private func half<Gauge: View>(_ label: String, _ text: String, @ViewBuilder gauge: () -> Gauge) -> some View {
-        VStack(alignment: .leading, spacing: 2 * t.u) {
-            TileLabel(label)
-            Text(text).font(t.mono(13, .bold)).lineLimit(1).minimumScaleFactor(0.7)
-            gauge().frame(height: 11 * t.u)
-        }
-        .padding(.horizontal, 8 * t.u)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

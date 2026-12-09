@@ -30,9 +30,6 @@ enum TilePrompt {
         case .link:
             guard let link = askLink(name: "", address: "") else { return [] }
             return [(link.address, link.name)]
-        case .gif:
-            // A new GIF tile starts with one of the stickers, so it shows what it does at once.
-            return [(Stickers.random(), nil)]
         default:
             return [(nil, nil)]
         }

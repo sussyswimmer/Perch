@@ -514,7 +514,7 @@ struct WidgetsPane: View {
             }
             SettingsSection("Clocks") {
                 ChoiceRow(title: "Time", selection: $prefs.clockFormat, options: ClockFormat.allCases, label: { $0.title })
-                ToggleRow(title: "Second hand on the analog clock", isOn: $prefs.analogSeconds)
+                ToggleRow(title: "Second hand on Numerals", isOn: $prefs.analogSeconds)
             }
             SettingsSection("Weather") {
                 ToggleRow(

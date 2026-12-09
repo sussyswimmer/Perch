@@ -36,7 +36,7 @@ enum TileSize: String, Codable, CaseIterable, Identifiable {
 }
 
 enum TileCategory: String, CaseIterable, Identifiable {
-    case clock, calendar, system, music, mindfulness, weather, wallpaper, apps
+    case clock, calendar, system, music, focus, weather, wallpaper, apps
     var id: String { rawValue }
 
     var title: String {
@@ -45,7 +45,7 @@ enum TileCategory: String, CaseIterable, Identifiable {
         case .calendar: return "Calendar"
         case .system: return "System"
         case .music: return "Music"
-        case .mindfulness: return "Mindfulness"
+        case .focus: return "Focus"
         case .weather: return "Weather"
         case .wallpaper: return "Wallpaper"
         case .apps: return "Apps & Folders"
@@ -58,7 +58,7 @@ enum TileCategory: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .system: return "cpu"
         case .music: return "music.note"
-        case .mindfulness: return "leaf"
+        case .focus: return "moon"
         case .weather: return "cloud.sun"
         case .wallpaper: return "photo"
         case .apps: return "square.grid.2x2"
@@ -68,11 +68,11 @@ enum TileCategory: String, CaseIterable, Identifiable {
 
 /// A kind leaves this list only once Migrations.legacyTiles says what a saved tile of it becomes.
 enum TileKind: String, Codable, CaseIterable, Identifiable {
-    case dotClock, digitalClock, analogClock, numeralClock, worldClock, timeConverter
+    case dotClock, digitalClock, numeralClock, timeConverter
     case date, monthGrid, daysLeft, daylight, events
-    case monitor, cpu, gpu, ram, thermal, network, disk, battery, topMemory, topCPU
-    case music, pomodoro, sounds, pet, gif, photo, quote, weather, wallpaper
-    case toggles, habits, screenTime, listening, focus, tally
+    case monitor, cpu, ram, network, disk, battery, topMemory, topCPU
+    case music, pomodoro, sounds, weather, wallpaper
+    case toggles, screenTime, listening, focus, tally
     case apps, app, link, spacer, activeApps, appGroup, folder, downloads, shelf, shortcuts, trash
 
     var id: String { rawValue }
@@ -81,9 +81,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .dotClock: return ("Dot Clock", "The time on an LED dot matrix.", .clock, [.medium, .wide])
         case .digitalClock: return ("Digital Clock", "Plain numerals, 12 or 24 hour.", .clock, [.compact, .medium])
-        case .analogClock: return ("Analog Clock", "A small face with a second hand.", .clock, [.compact])
         case .numeralClock: return ("Numerals", "Four big numerals and broad hands, round or square.", .clock, [.compact])
-        case .worldClock: return ("World Clock", "The time in another city.", .clock, [.medium])
         case .timeConverter: return ("Time Converter", "Your time in other cities. Drag across it to try another time.", .clock, [.medium, .wide])
         case .date: return ("Date", "Weekday and day number.", .calendar, [.compact, .medium])
         case .monthGrid: return ("Month", "This month as a grid, today lit.", .calendar, [.compact, .medium])
@@ -92,24 +90,17 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .events: return ("Next Events", "The next events from Calendar.", .calendar, [.medium, .wide])
         case .monitor: return ("System Monitor", "CPU, GPU, memory, temperature and fan on one panel.", .system, [.wide])
         case .cpu: return ("CPU", "Processor load with a live graph.", .system, [.compact, .medium, .wide])
-        case .gpu: return ("GPU", "Graphics load with a live graph.", .system, [.compact, .medium])
         case .ram: return ("Memory", "Memory in use.", .system, [.compact, .medium])
-        case .thermal: return ("Temperature & Fan", "CPU temperature and fan speed, where the Mac reports them.", .system, [.compact, .medium])
         case .network: return ("Network", "Download and upload speed.", .system, [.compact, .medium])
         case .disk: return ("Disk", "Free space on the startup disk.", .system, [.compact, .medium])
         case .battery: return ("Battery", "Charge level and charging state.", .system, [.compact, .medium])
         case .topMemory: return ("Memory by App", "The three apps using the most memory.", .system, [.medium])
         case .topCPU: return ("CPU by App", "The three apps using the most processor time.", .system, [.medium])
         case .music: return ("Now Playing", "Spotify and Music: artwork, progress and controls.", .music, [.compact, .medium, .wide])
-        case .pomodoro: return ("Pomodoro", "Focus and break timer with a daily count.", .mindfulness, [.medium, .wide])
-        case .focus: return ("Focus", "One switch locks in for a set time and keeps chosen apps and sites away.", .mindfulness, [.medium, .wide])
-        case .sounds: return ("Background Sound", "Rain, waves, fire or wind, made as it plays.", .mindfulness, [.medium])
-        case .pet: return ("Bird", "Perch's bird on its bar. It blinks, hops and pecks.", .mindfulness, [.compact])
-        case .gif: return ("GIF", "Any animated GIF, in three sizes.", .mindfulness, [.compact, .medium, .wide])
-        case .photo: return ("Picture", "Any picture, with plain corners or a scalloped edge.", .mindfulness, [.compact, .medium, .wide])
-        case .quote: return ("Words", "A line of your own, drawn in dots.", .mindfulness, [.medium, .wide])
+        case .pomodoro: return ("Pomodoro", "Focus and break timer with a daily count.", .focus, [.medium, .wide])
+        case .focus: return ("Focus", "One switch locks in for a set time and keeps chosen apps and sites away.", .focus, [.medium, .wide])
+        case .sounds: return ("Background Sound", "Rain, waves, fire or wind, made as it plays.", .focus, [.medium])
         case .toggles: return ("Quick Toggles", "Round switches: Focus, dark mode, keep awake, desktop icons, microphone.", .system, [.medium, .wide])
-        case .habits: return ("Habits", "A square a day for up to four habits, with the streak.", .mindfulness, [.medium, .wide])
         case .screenTime: return ("Screen Time", "The apps you had in front today, as bars.", .system, [.medium, .wide])
         case .tally: return ("Tally", "The total of a sheet, or its last lines with their answers.", .system, [.compact, .medium, .wide])
         case .listening: return ("Listening", "This week's top artists and tracks, and the time you listened.", .music, [.medium, .wide])
@@ -136,7 +127,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
     var defaultSize: TileSize { sizes.contains(.medium) ? .medium : sizes[0] }
 
     /// Kinds that keep the system sampler running while they are in the dock.
-    static let stats: Set<TileKind> = [.monitor, .cpu, .gpu, .ram, .thermal, .network, .disk, .battery, .topMemory, .topCPU]
+    static let stats: Set<TileKind> = [.monitor, .cpu, .ram, .network, .disk, .battery, .topMemory, .topCPU]
     /// Kinds that may appear once per Space.
     static let single: Set<TileKind> = [.apps, .activeApps, .downloads, .shelf, .shortcuts, .trash]
     /// Apps and the gaps between them. They are added and arranged in Settings, Apps, not in the
@@ -156,7 +147,7 @@ struct TileSpec: Codable, Identifiable, Hashable {
     var path: String?
     /// The apps of an app group.
     var paths: [String]?
-    /// A name or a setting of the tile: the time zone of a world clock, the name of a group.
+    /// A name or a setting of the tile: the cities of a time converter, the name of a group.
     var label: String?
 
     init(_ kind: TileKind, _ size: TileSize? = nil, path: String? = nil, paths: [String]? = nil, label: String? = nil) {
@@ -287,49 +278,23 @@ struct Preset: Identifiable {
     private static let tail: [TileSpec] = [TileSpec(.activeApps), TileSpec(.downloads), TileSpec(.trash)]
 
     static let all: [Preset] = [
-        Preset(name: "Sticker Book", categories: [.mindfulness, .clock], palette: "Dark",
-               tiles: [TileSpec(.numeralClock), TileSpec(.gif, .compact, path: Stickers.path("unicorn")), TileSpec(.music),
-                       TileSpec(.gif, .compact, path: Stickers.path("heart")), TileSpec(.weather, .compact)] + tail),
-        Preset(name: "Night Owl", categories: [.clock, .weather, .music], palette: "Dark",
-               tiles: [TileSpec(.numeralClock), TileSpec(.weather), TileSpec(.music, .wide), TileSpec(.daysLeft),
-                       TileSpec(.gif, .compact, path: Stickers.path("ghost"))] + tail),
-        Preset(name: "Snow Day", categories: [.weather, .calendar], palette: "Light",
-               tiles: [TileSpec(.gif, .compact, path: Stickers.path("snowman")), TileSpec(.weather, .wide), TileSpec(.monthGrid),
-                       TileSpec(.numeralClock)] + tail),
-        Preset(name: "Launch Pad", categories: [.system, .clock], palette: "Dark",
-               tiles: [TileSpec(.gif, .compact, path: Stickers.path("rocket")), TileSpec(.monitor), TileSpec(.network),
-                       TileSpec(.numeralClock)] + tail),
-        Preset(name: "Corner Café", categories: [.mindfulness, .music], palette: "Light",
-               tiles: [TileSpec(.gif, .compact, path: Stickers.path("coffee")), TileSpec(.sounds), TileSpec(.pomodoro),
-                       TileSpec(.music)] + tail),
-        Preset(name: "Cat Nap", categories: [.mindfulness, .clock], palette: "Light",
-               tiles: [TileSpec(.gif, .compact, path: Stickers.path("cat")), TileSpec(.numeralClock), TileSpec(.habits),
-                       TileSpec(.focus)] + tail),
-        Preset(name: "Hype Mode", categories: [.music], palette: "Dark",
-               tiles: [TileSpec(.gif, .compact, path: Stickers.path("fire")), TileSpec(.music, .wide), TileSpec(.listening),
-                       TileSpec(.gif, .compact, path: Stickers.path("party"))] + tail),
-        Preset(name: "Robot Lab", categories: [.system], palette: "Dark",
-               tiles: [TileSpec(.gif, .compact, path: Stickers.path("robot")), TileSpec(.cpu), TileSpec(.gpu), TileSpec(.ram),
-                       TileSpec(.topCPU)] + tail),
         Preset(name: "Control Room", categories: [.system, .clock], palette: "Dark",
                tiles: [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.network)] + tail),
         Preset(name: "Activity", categories: [.system, .clock], palette: "Dark",
                tiles: [TileSpec(.dotClock, .wide), TileSpec(.cpu), TileSpec(.ram), TileSpec(.topCPU)] + tail),
-        Preset(name: "Deep Work", categories: [.mindfulness, .calendar], palette: "Dark",
+        Preset(name: "Deep Work", categories: [.focus, .calendar], palette: "Dark",
                tiles: [TileSpec(.digitalClock), TileSpec(.pomodoro, .wide), TileSpec(.events, .wide)] + tail),
         Preset(name: "Daybreak", categories: [.weather, .calendar, .music], palette: "Light",
                tiles: [TileSpec(.weather, .wide), TileSpec(.date, .compact), TileSpec(.monthGrid), TileSpec(.music)] + tail),
         Preset(name: "Listening Room", categories: [.music, .clock], palette: "Dark",
-               tiles: [TileSpec(.analogClock), TileSpec(.music, .wide), TileSpec(.daysLeft)] + tail),
+               tiles: [TileSpec(.numeralClock, label: "round"), TileSpec(.music, .wide), TileSpec(.daysLeft)] + tail),
         Preset(name: "Millennium", categories: [.clock, .system, .music], palette: "Light",
                tiles: [TileSpec(.digitalClock), TileSpec(.date, .compact), TileSpec(.cpu, .compact), TileSpec(.ram, .compact),
                        TileSpec(.battery, .compact), TileSpec(.music)] + tail),
         Preset(name: "Thermals", categories: [.system], palette: "Dark",
-               tiles: [TileSpec(.dotClock), TileSpec(.thermal), TileSpec(.gpu), TileSpec(.disk)] + tail),
-        Preset(name: "Countdown", categories: [.calendar, .mindfulness], palette: "Dark",
+               tiles: [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.topCPU), TileSpec(.disk)] + tail),
+        Preset(name: "Countdown", categories: [.calendar, .focus], palette: "Dark",
                tiles: [TileSpec(.daysLeft, .wide), TileSpec(.daylight), TileSpec(.date), TileSpec(.pomodoro)] + tail),
-        Preset(name: "Backdrop", categories: [.wallpaper, .weather], palette: "Dark",
-               tiles: [TileSpec(.wallpaper), TileSpec(.dotClock), TileSpec(.weather, .compact)] + tail),
         Preset(name: "Bare Minimum", categories: [.clock], palette: "Dark",
                tiles: [TileSpec(.dotClock), TileSpec(.activeApps), TileSpec(.trash)]),
     ]
