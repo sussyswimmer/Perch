@@ -155,9 +155,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     NotchController.shared.pinnedOpen = true
                     NotchController.shared.expand(surface, tab: tab)
                 }
-                let start = Self.cpuSeconds()
-                self.after(seconds) {
-                    print(String(format: "cpu %.2f%% of one core over %.0f s", (Self.cpuSeconds() - start) / seconds * 100, seconds))
+                let start = processCPUSeconds()
+                after(seconds) {
+                    print(String(format: "cpu %.2f%% of one core over %.0f s", (processCPUSeconds() - start) / seconds * 100, seconds))
                     exit(0)
                 }
             }
@@ -175,9 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             SystemStats.shared.start()
             DockController.shared.show()
             after(4) {
-                let start = Self.cpuSeconds()
-                self.after(seconds) {
-                    print(String(format: "idle cpu %.2f%% of one core over %.0f s", (Self.cpuSeconds() - start) / seconds * 100, seconds))
+                let start = processCPUSeconds()
+                after(seconds) {
+                    print(String(format: "idle cpu %.2f%% of one core over %.0f s", (processCPUSeconds() - start) / seconds * 100, seconds))
                     exit(0)
                 }
             }
@@ -604,10 +604,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Self.writePNG(DockController.shared.panel.contentView, to: directory + "/dock.png")
             if CommandLine.arguments.contains("--dock-only") { exit(0) }
             Library.shared.show(section: .presets)
-            self.after(1.2) {
+            after(1.2) {
                 Self.writePNG(Library.shared.window?.contentView, to: directory + "/library-presets.png")
                 LibraryRouter.shared.section = .all
-                self.after(1.0) {
+                after(1.0) {
                     Self.writePNG(Library.shared.window?.contentView, to: directory + "/library-all.png")
                     Library.shared.window?.close()
                     self.showSettings()
@@ -945,13 +945,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         print("wrote " + path)
     }
 
-    private static func cpuSeconds() -> Double {
-        var usage = rusage()
-        getrusage(RUSAGE_SELF, &usage)
-        return Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1_000_000
-            + Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1_000_000
-    }
-
     /// Prints what the sensors read on this Mac, then exits.
     private func runProbe() {
         let s = SystemStats.shared.probe()
@@ -966,12 +959,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         print("top memory " + s.topMemory.map { $0.name + " " + Fmt.bytes($0.value) }.joined(separator: ", "))
         print("top cpu " + s.topCPU.map { $0.name + " " + Fmt.percent($0.value) }.joined(separator: ", "))
         exit(0)
-    }
-
-    private func after(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-            MainActor.assumeIsolated { work() }
-        }
     }
 
     private static func writePNG(_ view: NSView?, to path: String) {

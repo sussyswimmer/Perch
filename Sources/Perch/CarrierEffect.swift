@@ -570,19 +570,13 @@ enum CarrierCheck {
     private static var window: NSWindow?
     private static var seen: Set<String> = []
 
-    private static func value(_ flag: String) -> String? {
-        let args = CommandLine.arguments
-        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
-        return args[index + 1]
-    }
-
     /// True when one of the checks was asked for and now runs.
     static func run() -> Bool {
-        if let directory = value("--carrier-frames") {
-            let style = value("--style").flatMap { PortalStyle(rawValue: $0) } ?? .courier
+        if let directory = CommandLine.value(after: "--carrier-frames") {
+            let style = CommandLine.value(after: "--style").flatMap { PortalStyle(rawValue: $0) } ?? .courier
             CarrierOverlay.shared.play(
-                file: value("--picture").map { URL(fileURLWithPath: $0) },
-                count: value("--count").flatMap { Int($0) } ?? 1, backdrop: true,
+                file: CommandLine.value(after: "--picture").map { URL(fileURLWithPath: $0) },
+                count: CommandLine.value(after: "--count").flatMap { Int($0) } ?? 1, backdrop: true,
                 style: style
             )
             let times = style == .courier
@@ -635,16 +629,16 @@ enum CarrierCheck {
             self.window = window
             return true
         }
-        if let directory = value("--carrier-serve") {
-            let port = value("--port").flatMap { Int($0) } ?? Carrier.port + 1
+        if let directory = CommandLine.value(after: "--carrier-serve") {
+            let port = CommandLine.value(after: "--port").flatMap { Int($0) } ?? Carrier.port + 1
             let effect = CommandLine.arguments.contains("--effect")
             // A key for this run only, so no copy of Perch ever listens with a key that is written down.
             let key = Carrier.newKey()
             print("key " + key)
             let server = CarrierServer(
                 key: key, folder: URL(fileURLWithPath: directory, isDirectory: true),
-                pages: value("--pages").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Carrier.pages,
-                macName: "Check Mac", look: value("--style") ?? PortalStyle.courier.rawValue,
+                pages: CommandLine.value(after: "--pages").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Carrier.pages,
+                macName: "Check Mac", look: CommandLine.value(after: "--style") ?? PortalStyle.courier.rawValue,
                 onState: { ok, problem in
                     print(ok ? "listening on " + String(port) : "not listening: " + (problem ?? "stopped"))
                     fflush(stdout)

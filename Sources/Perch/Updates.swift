@@ -985,10 +985,6 @@ struct UpdatesSection: View {
 enum UpdateCheck {
     static func run() -> Bool {
         let args = CommandLine.arguments
-        func value(after flag: String) -> String? {
-            guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
-            return args[index + 1]
-        }
         if args.contains("--update-check") {
             Task {
                 print("this copy: " + Updater.current + " at " + Bundle.main.bundlePath)
@@ -1007,11 +1003,11 @@ enum UpdateCheck {
             }
             return true
         }
-        if let path = value(after: "--update-verify") {
+        if let path = CommandLine.value(after: "--update-verify") {
             print(Updater.verify(app: URL(fileURLWithPath: path), newerThan: nil) ?? "passes: valid signature, same signer, same bundle identifier")
             exit(0)
         }
-        if let path = value(after: "--update-test") {
+        if let path = CommandLine.value(after: "--update-test") {
             guard let data = FileManager.default.contents(atPath: path),
                   let release = Updater.parse(data, allowFile: true), let link = release.download
             else {
@@ -1029,7 +1025,7 @@ enum UpdateCheck {
             }
             return true
         }
-        if let path = value(after: "--relaunch-test") {
+        if let path = CommandLine.value(after: "--relaunch-test") {
             // Opens a second copy of this Perch the way an update does, and quits. The second copy
             // notes when it takes over (AfterUpdate.probe) and quits too. Times go to <file>.
             AfterUpdate.note("asked", to: path)
@@ -1039,7 +1035,7 @@ enum UpdateCheck {
             }
             return true
         }
-        if let directory = value(after: "--update-shot") {
+        if let directory = CommandLine.value(after: "--update-shot") {
             shots(to: directory)
             return true
         }

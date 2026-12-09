@@ -40,7 +40,7 @@ final class Pomodoro: ObservableObject {
     @Published var settings: Settings {
         didSet {
             guard settings != oldValue else { return }
-            Self.save(settings, key: "pomodoro.settings")
+            StoredJSON.save(settings, key: "pomodoro.settings")
             // A timer that has not started yet takes the new length; a started one keeps its own.
             if !started { length = minutes(phase) * 60; remaining = length }
         }
@@ -60,20 +60,12 @@ final class Pomodoro: ObservableObject {
     private var timer: Timer?
 
     private init() {
-        let loaded: Settings = Self.load("pomodoro.settings") ?? Settings()
+        let loaded: Settings = StoredJSON.load("pomodoro.settings") ?? Settings()
         settings = loaded
-        today = Self.load("pomodoro.today") ?? Today()
+        today = StoredJSON.load("pomodoro.today") ?? Today()
         length = Double(loaded.focus) * 60
         remaining = Double(loaded.focus) * 60
         rollDay()
-    }
-
-    private static func load<Value: Decodable>(_ key: String) -> Value? {
-        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
-    }
-
-    private static func save<Value: Encodable>(_ value: Value, key: String) {
-        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: key) }
     }
 
     private func minutes(_ phase: Phase) -> Double {
@@ -124,7 +116,7 @@ final class Pomodoro: ObservableObject {
         timer = nil
         if let endsAt { remaining = max(0, endsAt.timeIntervalSinceNow) }
         endsAt = nil
-        Self.save(today, key: "pomodoro.today")
+        StoredJSON.save(today, key: "pomodoro.today")
     }
 
     private func tick() {
@@ -148,7 +140,7 @@ final class Pomodoro: ObservableObject {
             done += 1
             next = done % max(settings.cycle, 1) == 0 ? .longBreak : .shortBreak
         }
-        Self.save(today, key: "pomodoro.today")
+        StoredJSON.save(today, key: "pomodoro.today")
         begin(next, start: next == .focus ? settings.autoFocus : settings.autoBreak)
     }
 

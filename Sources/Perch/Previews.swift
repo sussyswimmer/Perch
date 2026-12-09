@@ -20,12 +20,6 @@ enum AX {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success else { return nil }
-        return ref as? String
-    }
-
     private static func position(_ element: AXUIElement) -> CGPoint? {
         var ref: CFTypeRef?
         guard
@@ -49,7 +43,7 @@ enum AX {
             return abs(p.x - frame.minX) < 4 && abs(p.y - frame.minY) < 4
         }
         func sameTitle(_ element: AXUIElement) -> Bool {
-            string(element, kAXTitleAttribute as String) == title
+            axString(element, kAXTitleAttribute as String) == title
         }
         return windows.first { sameTitle($0) && near($0) }
             ?? windows.first(where: near)

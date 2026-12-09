@@ -283,14 +283,9 @@ final class GlowAudioTap: @unchecked Sendable {
         if status != noErr { throw CoreAudioError(call: call, status: status) }
     }
 
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-                                   mElement: kAudioObjectPropertyElementMain)
-    }
-
     private static func get<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
                                _ value: inout T) throws {
-        var address = Self.address(selector)
+        var address = AudioObjectPropertyAddress(selector)
         var size = UInt32(MemoryLayout<T>.size)
         let status = withUnsafeMutablePointer(to: &value) {
             AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0)
@@ -325,7 +320,7 @@ final class GlowAudioTap: @unchecked Sendable {
     }
 
     private static func processObject(for pid: pid_t) throws -> AudioObjectID {
-        var address = Self.address(kAudioHardwarePropertyTranslatePIDToProcessObject)
+        var address = AudioObjectPropertyAddress(kAudioHardwarePropertyTranslatePIDToProcessObject)
         var pid = pid
         var object = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
@@ -340,7 +335,7 @@ final class GlowAudioTap: @unchecked Sendable {
     /// Whether any process but this one is playing sound (kAudioProcessPropertyIsRunningOutput, macOS 14.2). The
     /// device-wide "running somewhere" isn't used: browsers and call apps keep the output open while silent.
     private static func anotherProcessPlays() -> Bool {
-        var address = Self.address(kAudioHardwarePropertyProcessObjectList)
+        var address = AudioObjectPropertyAddress(kAudioHardwarePropertyProcessObjectList)
         let system = AudioObjectID(kAudioObjectSystemObject)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }

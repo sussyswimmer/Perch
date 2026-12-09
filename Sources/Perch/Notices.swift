@@ -159,10 +159,6 @@ final class NoticeCenter: ObservableObject {
 
     // MARK: Audio
 
-    private static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-    }
-
     /// The four-character code of the volume the keyboard changes ('vmvc').
     private static let mainVolume = AudioObjectPropertySelector(0x766D_7663)
     private var audioOn = false
@@ -179,7 +175,7 @@ final class NoticeCenter: ObservableObject {
         // Added once for the life of the app; the handler checks the settings itself.
         guard !deviceListenerAdded else { return }
         deviceListenerAdded = true
-        var device = Self.address(kAudioHardwarePropertyDefaultOutputDevice)
+        var device = AudioObjectPropertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &device, DispatchQueue.main) { _, _ in
             MainActor.assumeIsolated { NoticeCenter.shared.outputChanged() }
         }
@@ -188,7 +184,7 @@ final class NoticeCenter: ObservableObject {
     private static func defaultOutput() -> AudioDeviceID {
         var device = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var address = address(kAudioHardwarePropertyDefaultOutputDevice)
+        var address = AudioObjectPropertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
         return device
     }
@@ -203,12 +199,12 @@ final class NoticeCenter: ObservableObject {
         guard NotchPrefs.shared.noticeAudio else { return }
         var transport = UInt32(0)
         var size = UInt32(MemoryLayout<UInt32>.size)
-        var transportAddress = Self.address(kAudioDevicePropertyTransportType)
+        var transportAddress = AudioObjectPropertyAddress(kAudioDevicePropertyTransportType)
         AudioObjectGetPropertyData(device, &transportAddress, 0, nil, &size, &transport)
         guard transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE else { return }
         var name: Unmanaged<CFString>?
         var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        var nameAddress = Self.address(kAudioObjectPropertyName)
+        var nameAddress = AudioObjectPropertyAddress(kAudioObjectPropertyName)
         AudioObjectGetPropertyData(device, &nameAddress, 0, nil, &nameSize, &name)
         let title = name.map { $0.takeRetainedValue() as String } ?? "Headphones"
         post(.device(title, nil))
@@ -221,7 +217,7 @@ final class NoticeCenter: ObservableObject {
 
     private func watchVolume() {
         guard outputDevice != 0 else { return }
-        var address = Self.address(Self.mainVolume, kAudioDevicePropertyScopeOutput)
+        var address = AudioObjectPropertyAddress(Self.mainVolume, kAudioDevicePropertyScopeOutput)
         guard AudioObjectHasProperty(outputDevice, &address) else { return }
         let block: AudioObjectPropertyListenerBlock = { _, _ in
             MainActor.assumeIsolated { NoticeCenter.shared.volumeChanged() }
@@ -231,7 +227,7 @@ final class NoticeCenter: ObservableObject {
 
     private func unwatchVolume() {
         guard let block = volumeListener, outputDevice != 0 else { return }
-        var address = Self.address(Self.mainVolume, kAudioDevicePropertyScopeOutput)
+        var address = AudioObjectPropertyAddress(Self.mainVolume, kAudioDevicePropertyScopeOutput)
         AudioObjectRemovePropertyListenerBlock(outputDevice, &address, DispatchQueue.main, block)
         volumeListener = nil
     }
@@ -240,7 +236,7 @@ final class NoticeCenter: ObservableObject {
         guard audioOn, NotchPrefs.shared.noticeVolume else { return }
         var volume = Float32(0)
         var size = UInt32(MemoryLayout<Float32>.size)
-        var address = Self.address(Self.mainVolume, kAudioDevicePropertyScopeOutput)
+        var address = AudioObjectPropertyAddress(Self.mainVolume, kAudioDevicePropertyScopeOutput)
         guard AudioObjectGetPropertyData(outputDevice, &address, 0, nil, &size, &volume) == noErr else { return }
         post(.volume(Double(volume)), hold: 1.4)
     }

@@ -71,21 +71,17 @@ final class SongTheme {
 // MARK: 11. Sound outputs
 
 enum AudioOutputs {
-    private static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-    }
-
     static var current: AudioDeviceID {
         var device = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var where_ = address(kAudioHardwarePropertyDefaultOutputDevice)
+        var where_ = AudioObjectPropertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &where_, 0, nil, &size, &device)
         return device
     }
 
     /// Every device that can play sound, with its name.
     static func devices() -> [(id: AudioDeviceID, name: String)] {
-        var list = address(kAudioHardwarePropertyDevices)
+        var list = AudioObjectPropertyAddress(kAudioHardwarePropertyDevices)
         var size = UInt32(0)
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr, size > 0 else { return [] }
@@ -93,12 +89,12 @@ enum AudioOutputs {
         guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &ids) == noErr else { return [] }
         var out: [(id: AudioDeviceID, name: String)] = []
         for id in ids {
-            var streams = address(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput)
+            var streams = AudioObjectPropertyAddress(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput)
             var streamSize = UInt32(0)
             guard AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &streamSize) == noErr, streamSize > 0 else { continue }
             var name: Unmanaged<CFString>?
             var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-            var nameAddress = address(kAudioObjectPropertyName)
+            var nameAddress = AudioObjectPropertyAddress(kAudioObjectPropertyName)
             AudioObjectGetPropertyData(id, &nameAddress, 0, nil, &nameSize, &name)
             out.append((id, name.map { $0.takeRetainedValue() as String } ?? "Output"))
         }
@@ -107,7 +103,7 @@ enum AudioOutputs {
 
     static func use(_ id: AudioDeviceID) {
         var device = id
-        var where_ = address(kAudioHardwarePropertyDefaultOutputDevice)
+        var where_ = AudioObjectPropertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &where_, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &device)
     }
 

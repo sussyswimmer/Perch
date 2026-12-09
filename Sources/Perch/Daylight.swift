@@ -185,7 +185,7 @@ final class Daylight: ObservableObject {
     @Published var settings: DaylightSettings {
         didSet {
             guard settings != oldValue, !demo else { return }
-            Self.save(settings, key: "daylight.settings")
+            StoredJSON.save(settings, key: "daylight.settings")
             apply()
         }
     }
@@ -196,7 +196,7 @@ final class Daylight: ObservableObject {
     @Published var oneOffs: [OneOffRange] {
         didSet {
             guard oneOffs != oldValue, !demo else { return }
-            Self.save(oneOffs, key: "daylight.oneOffs")
+            StoredJSON.save(oneOffs, key: "daylight.oneOffs")
             apply()
         }
     }
@@ -219,17 +219,9 @@ final class Daylight: ObservableObject {
     static let endedName = "dev.perch.Perch.daylightEnded"
 
     private init() {
-        settings = Self.load("daylight.settings") ?? DaylightSettings()
-        oneOffs = Self.load("daylight.oneOffs") ?? []
+        settings = StoredJSON.load("daylight.settings") ?? DaylightSettings()
+        oneOffs = StoredJSON.load("daylight.oneOffs") ?? []
         apply()
-    }
-
-    private static func load<Value: Decodable>(_ key: String) -> Value? {
-        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
-    }
-
-    private static func save<Value: Encodable>(_ value: Value, key: String) {
-        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: key) }
     }
 
     // MARK: Scheduler

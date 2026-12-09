@@ -1398,12 +1398,6 @@ final class Launcher: ObservableObject {
 
     // MARK: Acting on a row
 
-    private func after(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-            MainActor.assumeIsolated { work() }
-        }
-    }
-
     func perform(_ item: Item) {
         let store = LauncherStore.shared
         if item.id.hasPrefix("app.") || entries.contains(where: { $0.id == item.id }) { store.used(item.id) }

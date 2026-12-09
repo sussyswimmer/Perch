@@ -286,18 +286,18 @@ final class ScreenGlow: ObservableObject {
         after(2.5) {
             self.report("on")
             if let window = made.overlays.windows.first { AppDelegate.captureWindow(window, to: directory + "/glow-on.png") }
-            let began = Self.cpuSeconds()
-            self.after(3) {
-                print(String(format: "cpu %.2f%% of one core over 3 s", (Self.cpuSeconds() - began) / 3 * 100))
+            let began = processCPUSeconds()
+            after(3) {
+                print(String(format: "cpu %.2f%% of one core over 3 s", (processCPUSeconds() - began) / 3 * 100))
                 self.halt()
                 // The glow fades out first; after that, off has to cost nothing.
-                self.after(1.5) {
-                    let idle = Self.cpuSeconds()
-                    self.after(2) {
+                after(1.5) {
+                    let idle = processCPUSeconds()
+                    after(2) {
                     self.report("off")
-                    print(String(format: "cpu %.2f%% of one core over 2 s while off", (Self.cpuSeconds() - idle) / 2 * 100))
+                    print(String(format: "cpu %.2f%% of one core over 2 s while off", (processCPUSeconds() - idle) / 2 * 100))
                     self.start()
-                    self.after(1.5) {
+                    after(1.5) {
                         self.report("on again")
                         try? FileManager.default.removeItem(at: scratch)
                         exit(0)
@@ -313,19 +313,6 @@ final class ScreenGlow: ObservableObject {
         let shown = windows.filter { $0.isVisible }.count
         let first = windows.first.map { ", first " + NSStringFromRect($0.frame) } ?? ""
         print(label + ": " + String(windows.count) + " overlays, " + String(shown) + " on screen" + first)
-    }
-
-    private func after(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-            MainActor.assumeIsolated { work() }
-        }
-    }
-
-    private static func cpuSeconds() -> Double {
-        var usage = rusage()
-        getrusage(RUSAGE_SELF, &usage)
-        return Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1_000_000
-            + Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1_000_000
     }
 }
 
