@@ -16,7 +16,7 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
 - Look: twelve palettes, or tint, blur, tile color and accent of your own; a palette matched to the wallpaper;
-  a custom picture for any app icon; icons tinted in the accent color
+  a custom picture for any app icon
 - Wallpaper: gradients Perch draws, and any picture redrawn as rings
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
@@ -32,7 +32,6 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Folders open over the blurred wallpaper: the tile grows into a glass panel and its icons fly into a grid
 - Apps, links and spacers as tiles of their own, placed anywhere among the widgets; a row of pinned apps is optional
 - A dock on every display, each showing a Space of its own
-- Liquid Glass on macOS 26 and later, for the bar, the panel's glass backgrounds, open folders and the player
 
 ## Daylight
 
@@ -292,12 +291,12 @@ Command-9 open the first nine panes. The window can be made taller.
 | Windows | The window switcher on Command-Tab, window tiling and its keys |
 | Launcher | Search, commands, snippets and AI answers, in place of Spotlight |
 | Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |
-| Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder, sidebar gaps |
+| Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder |
 | Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
 | Shortcuts | Your own keys for apps, files, commands, scripts and Perch's features |
-| Mouse & Keyboard | The wheel, the extra buttons, held keys, ⌘Q and ⌘W pressed twice or with ⇧, Caps Lock without its wait, a sound for chosen keys, small volume and brightness steps, keys for the keyboard light, the pointer after waking and at rest, trackpad taps and edges |
-| Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking, Quick Look kept silent |
-| Apps & System | Apps that quit or hide when left unused, apps Quit All leaves open, disk image licenses, the banners of running shortcuts, hidden accent colors, text clippings, Delete in Safari, TextEdit and Maps |
+| Mouse & Keyboard | The wheel, the extra buttons, held keys, ⌘Q and ⌘W pressed twice or with ⇧, Caps Lock without its wait, keys for the keyboard light, the pointer after waking and at rest, trackpad taps |
+| Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking |
+| Apps & System | Apps that quit or hide when left unused, apps Quit All leaves open, disk image licenses, the banners of running shortcuts, text clippings, Delete in Safari and TextEdit |
 | Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
 | Tally | The switch for Tally, How to Use (a worked sheet, the clicks and keys of the window, and a button that opens the sheet in Tally), its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the keys |
 | Carrier | Pictures from a phone to this Mac |
@@ -363,16 +362,15 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Full Disk Access (also) | Perch Cleaner: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
 | System Audio Recording | The screen glow follows the sound the Mac plays | A soft glow that does not move with the music |
-| Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, Mission Control keys, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
+| Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
 | Automation (Finder, Mail) | ⌘V as a file, move and copy to a folder, invert, reopened windows, ⌘Q in Finder; the link of a Mail message | That one action says where to allow it |
 | Screen Recording (also) | Capture and Translate, scanning a code on the screen | The box asks for it first |
-| System Audio Recording (also) | Quick Look kept silent | Quick Look plays its sound |
 
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
 
-The options that change a setting of macOS or of another app (Universal Clipboard, accent colors, text clippings,
-TextEdit, Maps) keep the earlier value in `defaults-restore.json` in Application Support/Perch and put it back when
+The options that change a setting of macOS or of another app (Universal Clipboard, text clippings, TextEdit)
+keep the earlier value in `defaults-restore.json` in Application Support/Perch and put it back when
 the option goes off or Perch quits. A small helper started with Perch puts them back if Perch ends any other way.
 Caps Lock's wait is the exception: the keyboard driver keeps no earlier value, so it comes back with the next restart.
 
@@ -445,10 +443,9 @@ the Dock as it found it on quit.
   settings pane, the source of the page that draws them, and that page built
 - `Sources/Perch/FolderExpand.swift`, `MoreTiles.swift`, `NotchSettings.swift`: the folder animation, the picture and words tiles, the settings pane
 - `Sources/Perch/AppTiles.swift`, `Displays.swift`, `CalendarTab.swift`: app, link and spacer tiles; docks on other displays; the Calendar tab
-- `Sources/Perch/Glass.swift`, `Hardware.swift`, `Messages.swift`: Liquid Glass; headphone battery, brightness, the special keys and
-  loudness; message notices. Glass.swift and Hardware.swift look system parts up by name while the app runs
-  (the glass view, because this kit is older than it; two brightness readings, because macOS has no public ones),
-  and do nothing where the lookup fails.
+- `Sources/Perch/Hardware.swift`, `Messages.swift`: headphone battery, brightness, the special keys and loudness;
+  message notices. Hardware.swift looks two brightness readings up by name while the app runs, because macOS has no
+  public ones, and does nothing where the lookup fails.
 
 The player state (`MediaController`), the timers (`Pomodoro`, `Countdown`), the layout (`LayoutStore`), the shelf
 (`Shelf`) and the icons (`DockModel.icon`) are shared objects outside any view. The dock and the notch panel read the
@@ -459,12 +456,12 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
 - `Sources/Perch/TweakKit.swift`: what the smaller options share: focus checks, the app in front, other apps' settings kept and put
   back (with the helper that outlives a crash), and their commands and features
-- `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths, sidebar gaps
-- `Sources/Perch/WindowClicks.swift`: window buttons, moving windows and Mission Control keys (one mouse tap), minimized windows,
+- `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths
+- `Sources/Perch/WindowClicks.swift`: window buttons and moving windows (one mouse tap), minimized windows,
   the window commands, clicks on Perch's dock
 - `Sources/Perch/AppTweaks.swift`: apps left unused, app settings, permissions, disk image licenses, quiet key listeners, Caps Lock,
   the media keys, the keyboard light, the Shortcut Inspector
-- `Sources/Perch/ScreenTweaks.swift`: translation, codes, screenshot options, the clipboard, volume and brightness steps, sound,
+- `Sources/Perch/ScreenTweaks.swift`: translation, codes, screenshot options, the clipboard, sound,
   the pointer and the trackpad (the multitouch library is looked up by name, like Hardware.swift does)
 - `Sources/Perch/SystemTweaks.swift`: Notification Center, AirDrop and Downloads, the system's switches, Apple's apps
 - `Sources/Perch/TweakPanes.swift`: their settings, in the panes they belong to, and the Apps & System pane
@@ -499,8 +496,7 @@ each style, an open folder and a focus session (`*-focus.png` the pill, `*-focus
 Any plain setting can be tried without saving it: `-iconSize 44`, `-showSpaces NO`.
 
 `--tiles` takes a path or address as a third part (`app:compact:/System/Applications/Notes.app`,
-`link:compact:example.com`); `--notch-tiles` sets the panel's tiles the same way. `--glass-test /some/folder`
-saves a picture of a pane of Liquid Glass as the window server draws it.
+`link:compact:example.com`); `--notch-tiles` sets the panel's tiles the same way.
 
 Other checks: `--probe` prints what the sensors read on this Mac. `--idle-test 20` shows the dock for 20 seconds
 and prints the processor time it used. `--notch-test 12` does the same for the notch panel alone, and prints what

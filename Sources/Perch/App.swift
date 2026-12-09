@@ -122,24 +122,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DaylightCheck.run()
         }
 
-        // Shows a pane of glass over stripes and saves a picture of that window, to see whether
-        // this macOS draws Liquid Glass for Perch.
-        if let directory = argument(after: "--glass-test") {
-            let size = CGSize(width: 520, height: 240)
-            let window = NSWindow(contentRect: NSRect(x: 200, y: 300, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: GlassTestView().frame(width: size.width, height: size.height))
-            host.sizingOptions = []
-            window.contentView = host
-            window.orderFrontRegardless()
-            print("NSGlassEffectView " + (Glass.exists ? "found" : "not found"))
-            after(1.5) {
-                Self.captureWindow(window, to: directory + "/glass.png")
-                exit(0)
-            }
-            return
-        }
-
         // Shows only the notch panels for some seconds: nothing is saved, the system Dock is not touched.
         // Prints what Perch measured on each display, and the share of one core it used.
         if let seconds = argument(after: "--notch-test").flatMap({ Double($0) }) {

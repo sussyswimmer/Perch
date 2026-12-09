@@ -254,7 +254,6 @@ private struct StaticAppIcon: View {
         Image(nsImage: model.icon(for: path))
             .resizable()
             .interpolation(.high)
-            .modifier(IconTint())
             .frame(width: size, height: size)
             .scaleEffect(hovering && prefs.magnify && !reduceMotion ? min(prefs.magnifyScale, 1.2) : 1, anchor: .bottom)
             .animation(Motion.release, value: hovering)

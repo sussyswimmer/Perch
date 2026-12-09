@@ -533,7 +533,6 @@ private struct OverlayAppCell: View {
             Image(nsImage: model.icon(for: path))
                 .resizable()
                 .interpolation(.high)
-                .modifier(IconTint())
                 .frame(width: side, height: side)
             Text(model.name(for: path))
                 .font(.system(size: 11.5, weight: .medium))

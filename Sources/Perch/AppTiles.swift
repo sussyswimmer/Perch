@@ -286,7 +286,6 @@ struct SoloAppTile: View {
         return Image(nsImage: model.icon(for: path))
             .resizable()
             .interpolation(.high)
-            .modifier(IconTint())
             .frame(width: t.h, height: t.h)
             .scaleEffect(scale, anchor: .bottom)
             // A launching app rests dimmed until it is up: no bounce, no loop.

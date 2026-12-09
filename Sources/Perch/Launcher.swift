@@ -5,8 +5,8 @@ import SwiftUI
 // The launcher: a window in the middle of the screen, in place of Spotlight. The search bar at
 // the top finds apps, commands, quicklinks and files, does sums, and asks an AI model. A row
 // has more than one thing that can be done with it: Return does the first, ⌘K lists them all.
-// Some commands open a list of their own in the same window: the clipboard history, snippets,
-// emoji, files, the calendar, the menus of the app in front, the open windows, notes.
+// Some commands open a list of their own in the same window: the clipboard history, emoji,
+// files, the calendar, the menus of the app in front, the open windows, notes, quicklinks, sheets.
 //
 // It opens on ⌘ Space when Spotlight has let go of that shortcut in System Settings, and on
 // ⌥ Space until then. Perch never takes ⌘ Space away from Spotlight by itself.
@@ -569,8 +569,6 @@ final class Launcher: ObservableObject {
             return ("calendar", "Perch may not read your calendars", "Press Return to open Privacy & Security, Calendars.")
         case .menu where !AX.trusted:
             return ("filemenu.and.selection", "Menus need the Accessibility permission", "Press Return to allow it.")
-        case .snippets where SnippetStore.shared.items.isEmpty:
-            return ("text.quote", "No snippets yet", "Press ⌘N to write the first one.")
         case .notes where FloatingNotes.shared.notes.isEmpty:
             return ("note.text", "No notes yet", "Press ⌘N to start one.")
         case .sheets where TallyLauncher.sheets(matching: "").isEmpty:
@@ -650,7 +648,7 @@ final class Launcher: ObservableObject {
         let prefs = SystemPrefs.shared
         let quiet = Color(hex: "#6E6E78")
         var out: [Entry] = []
-        for page in LauncherPage.listed {
+        for page in LauncherPage.allCases {
             if page == .clipboard, !prefs.launcherClipboard { continue }
             if page == .notes, !FloatingNotes.enabled { continue }
             if page == .sheets, !TallyWindow.enabled { continue }
@@ -666,7 +664,6 @@ final class Launcher: ObservableObject {
         }
         out.append(Entry(id: "act.quicklink.new", title: "Create Quicklink", kind: "Command", icon: .tile("link.badge.plus", Color(hex: "#0090FF")), keywords: ["new", "quicklink", "link", "bookmark"], target: .action("quicklink.new")))
         out.append(Entry(id: "act.color", title: "Pick Color", kind: "Command", icon: .tile("eyedropper.halffull", Color(hex: "#12A594")), keywords: ["color", "colour", "picker", "hex", "eyedropper"], target: .action("color")))
-        out.append(Entry(id: "act.confetti", title: "Confetti", kind: "Command", icon: .tile("party.popper.fill", Color(hex: "#E5484D")), keywords: ["confetti", "party", "celebrate", "hooray"], target: .action("confetti")))
         out.append(Entry(id: "act.settings", title: "Launcher Settings", kind: "Command", icon: .tile("gearshape.fill", quiet), keywords: ["settings", "preferences", "perch"], target: .action("settings")))
         if IntroFilm.shared.available {
             out.append(Entry(id: "act.film", title: "Play Perch Film", kind: "Command", icon: .tile("play.rectangle.fill", quiet), keywords: ["perch", "film", "intro", "video", "opening"], target: .action("film")))
@@ -889,10 +886,6 @@ final class Launcher: ObservableObject {
         switch page {
         case .clipboard:
             items = clipItems(text)
-        case .snippets:
-            items = SnippetStore.shared.items.filter { snippet in
-                text.isEmpty || (snippet.name ?? "").localizedCaseInsensitiveContains(text) || snippet.trigger.localizedCaseInsensitiveContains(text) || snippet.text.localizedCaseInsensitiveContains(text)
-            }.map { item($0) }
         case .emoji:
             var out: [Item] = []
             if text.isEmpty {
@@ -994,12 +987,6 @@ final class Launcher: ObservableObject {
             icon = paths.first.map { .file($0) } ?? .symbol("doc")
         }
         return Item(id: "clip." + clip.id, section: section, title: title.isEmpty ? "Empty" : title, icon: icon, target: .clip(clip))
-    }
-
-    private func item(_ snippet: Snippet) -> Item {
-        let line = snippet.text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first.map(String.init) ?? ""
-        let name = (snippet.name ?? "").trimmingCharacters(in: .whitespaces)
-        return Item(id: "snippet." + snippet.id, section: "Snippets", title: name.isEmpty ? String(line.prefix(60)) : name, kind: snippet.trigger, icon: .tile("text.quote", Color(hex: "#D6409F")), target: .snippet(snippet))
     }
 
     /// The folder a result is in, with the home folder shortened.
@@ -1215,17 +1202,6 @@ final class Launcher: ObservableObject {
                 out.append(act("clear", "Delete All Entries…", "trash.slash", LauncherKey(kVK_ANSI_X, [.control, .shift]), destructive: true) { self.clearClips() })
             }
             return out
-        case .snippet(let snippet):
-            return [
-                act("paste", "Paste to " + (frontApp?.localizedName ?? "the App in Front"), "arrow.down.doc", enter) { self.perform(item) },
-                act("copy", "Copy to Clipboard", "doc.on.doc", second) { self.copyOut(SnippetStore.expand(snippet.text), "Snippet copied") },
-                act("edit", "Edit Snippet", "pencil", editKey) { self.showSnippetForm(snippet) },
-                act("remove", "Delete Snippet", "trash", removeKey, destructive: true) {
-                    SnippetStore.shared.items.removeAll { $0.id == snippet.id }
-                    self.refresh()
-                    self.say("Snippet deleted")
-                },
-            ]
         case .emoji(let char, _):
             return [
                 act("paste", "Paste to " + (frontApp?.localizedName ?? "the App in Front"), "arrow.down.doc", enter) { self.perform(item) },
@@ -1326,8 +1302,6 @@ final class Launcher: ObservableObject {
                 }]
             }
             return [act("filter", "Show Another Kind", "line.3.horizontal.decrease.circle", LauncherKey(kVK_ANSI_P, .command)) { self.cycleClipFilter() }]
-        case .snippets:
-            return [act("new", "Create Snippet", "plus", newKey) { self.showSnippetForm() }]
         case .quicklinks:
             return [act("new", "Create Quicklink", "plus", newKey) { self.showQuicklinkForm() }]
         case .notes:
@@ -1439,8 +1413,6 @@ final class Launcher: ObservableObject {
         case .clip(let clip):
             ClipboardService.shared.copy(clip)
             pasteBoard()
-        case .snippet(let snippet):
-            typeOut(snippet.text)
         case .emoji(let char, _):
             store.usedEmoji(char)
             typeOut(char)
@@ -1516,9 +1488,6 @@ final class Launcher: ObservableObject {
         case "color":
             hide()
             after(0.2) { LauncherColor.pick() }
-        case "confetti":
-            hide()
-            Confetti.fire()
         case "settings":
             openSettings()
         case "chat":
@@ -1790,26 +1759,6 @@ final class Launcher: ObservableObject {
         }
     }
 
-    func showSnippetForm(_ editing: Snippet? = nil) {
-        closeActions()
-        form = LauncherForm(title: editing == nil ? "Create Snippet" : "Edit Snippet", symbol: "text.quote", fields: [
-            .init(id: "name", label: "Name", placeholder: "Email address", value: editing?.name ?? ""),
-            .init(id: "text", label: "Snippet", placeholder: "The text it stands for", value: editing?.text ?? "", tall: true, note: "{date}, {time}, {datetime}, {day}, {clipboard} and {uuid} are filled in when it is used."),
-            .init(id: "trigger", label: "Keyword", placeholder: ";email", value: editing?.trigger ?? "", note: "Optional"),
-        ], submitTitle: editing == nil ? "Create Snippet" : "Save Snippet") { values in
-            var snippet = editing ?? Snippet(trigger: "", text: "")
-            let name = (values["name"] ?? "").trimmingCharacters(in: .whitespaces)
-            snippet.name = name.isEmpty ? nil : name
-            snippet.text = String((values["text"] ?? "").prefix(20_000))
-            snippet.trigger = (values["trigger"] ?? "").trimmingCharacters(in: .whitespaces)
-            if snippet.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "A snippet needs its text." }
-            let store = SnippetStore.shared
-            if !snippet.trigger.isEmpty, let problem = store.problem(with: snippet) { return problem }
-            if let index = store.items.firstIndex(where: { $0.id == snippet.id }) { store.items[index] = snippet } else { store.items.append(snippet) }
-            return nil
-        }
-    }
-
     func submitForm() {
         guard var made = form else { return }
         var values: [String: String] = [:]
@@ -1921,7 +1870,7 @@ final class Launcher: ObservableObject {
         return entries.filter { entry in
             switch entry.target {
             case .command, .tile, .feature: return true
-            case .action(let id): return ["notes.toggle", "notes.new", "tally.open", "tally.new", "color", "confetti", "settings"].contains(id)
+            case .action(let id): return ["notes.toggle", "notes.new", "tally.open", "tally.new", "color", "settings"].contains(id)
             case .quicklink(let link, _): return !link.url.contains("{")
             default: return false
             }

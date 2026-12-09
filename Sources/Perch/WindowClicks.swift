@@ -4,9 +4,9 @@ import Carbon.HIToolbox
 
 // More for windows, on one mouse tap shared by everything that reads a click on a window button
 // or the pointer moving: the yellow button hides the app, the red button hides or does nothing in
-// chosen apps, a puff of smoke when a window closes, moving and sizing a window with keys held,
-// and the keys of Mission Control. Holding ⌥ always gives a button its usual click. Next to them:
-// minimized windows come back with their app, the window commands, and the clicks on Perch's dock.
+// chosen apps, and moving and sizing a window with keys held. Holding ⌥ always gives a button its
+// usual click. Next to them: minimized windows come back with their app, the window commands, and
+// the clicks on Perch's dock.
 
 final class WindowClicks: @unchecked Sendable {
     static let shared = WindowClicks()
@@ -15,21 +15,18 @@ final class WindowClicks: @unchecked Sendable {
         var yellowHides = false
         var redHides: Set<String> = []
         var redBlocked: Set<String> = []
-        var poof = false
         var leaveAlone: Set<String> = []
         /// The modifier bits that move a window, or 0 when that is off.
         var dragFlags: UInt64 = 0
         var dragRaise = true
-        var missionKeys = false
 
-        var buttons: Bool { yellowHides || !redHides.isEmpty || !redBlocked.isEmpty || poof }
-        var any: Bool { buttons || dragFlags != 0 || missionKeys }
+        var buttons: Bool { yellowHides || !redHides.isEmpty || !redBlocked.isEmpty }
+        var any: Bool { buttons || dragFlags != 0 }
 
         var events: [CGEventType] {
             var list: [CGEventType] = []
             if buttons { list += [.leftMouseDown, .leftMouseUp] }
             if dragFlags != 0 { list += [.mouseMoved, .flagsChanged] }
-            if missionKeys { list += [.keyDown, .keyUp] }
             return list
         }
     }
@@ -42,7 +39,6 @@ final class WindowClicks: @unchecked Sendable {
     private var tapEvents: [CGEventType] = []
     // Tap thread only.
     private var takeRelease = false
-    private var keptKey: Int64?
 
     // The window being moved. The tap thread writes the pointer; the drag queue moves the window.
     private let dragQueue = DispatchQueue(label: "perch.window-drag", qos: .userInteractive)
@@ -66,11 +62,9 @@ final class WindowClicks: @unchecked Sendable {
         made.yellowHides = prefs.yellowHides
         made.redHides = prefs.redHides ? Set(ToolPrefs.list(prefs.redHidesApps)) : []
         made.redBlocked = prefs.redBlocked ? Set(ToolPrefs.list(prefs.redBlockedApps)) : []
-        made.poof = prefs.poof
         made.leaveAlone = prefs.leaveAloneIDs
         made.dragFlags = prefs.modifierDrag ? KeyCombo(0, UInt32(truncatingIfNeeded: prefs.dragMods)).flags.rawValue & Self.modifierMask & ~CGEventFlags.maskShift.rawValue : 0
         made.dragRaise = prefs.dragRaise
-        made.missionKeys = prefs.missionControlKeys
         let wanted = made.any && Tools.running && AX.trusted
         lock.withLock { config = wanted ? made : Config() }
         if wanted {
@@ -80,7 +74,6 @@ final class WindowClicks: @unchecked Sendable {
                 let new = KeyTap(name: "perch.window-clicks", events: made.events) { [unowned self] type, event in self.handle(type, event) }
                 new.reset = { [unowned self] in
                     self.takeRelease = false
-                    self.keptKey = nil
                     self.endDrag()
                 }
                 tap = new
@@ -104,7 +97,6 @@ final class WindowClicks: @unchecked Sendable {
             takeRelease = false
             return taken
         case .mouseMoved, .flagsChanged: return moved(event, now)
-        case .keyDown, .keyUp: return missionKey(type == .keyDown, event, now)
         default: return false
         }
     }
@@ -143,7 +135,6 @@ final class WindowClicks: @unchecked Sendable {
         if now.redBlocked.contains(id) {
             if option {
                 event.flags.remove(.maskAlternate)
-                closing(element, at: point, now)
                 return false
             }
             takeRelease = true
@@ -155,20 +146,7 @@ final class WindowClicks: @unchecked Sendable {
             return true
         }
         if option, now.redHides.contains(id) { event.flags.remove(.maskAlternate) }
-        closing(element, at: point, now)
         return false
-    }
-
-    /// The red button goes on to close its window. With the puff on, it shows where the window was.
-    private func closing(_ button: AXUIElement, at point: CGPoint, _ now: Config) {
-        guard now.poof, let window = AppWindows.element(button, kAXWindowAttribute), let frame = AXWindow.frame(window) else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            // A window that asked about unsaved changes is still there: no puff.
-            var role: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role) != .success else { return }
-            let center = CGPoint(x: frame.midX, y: AXWindow.mainHeight - frame.midY)
-            NSAnimationEffect.poof.show(centeredAt: center, size: CGSize(width: 64, height: 64))
-        }
     }
 
     // MARK: Moving windows with keys held
@@ -252,74 +230,6 @@ final class WindowClicks: @unchecked Sendable {
             lock.withLock { dragging = false }
             dragWindow = nil
         }
-    }
-
-    // MARK: Mission Control
-
-    private func missionKey(_ down: Bool, _ event: CGEvent, _ now: Config) -> Bool {
-        let code = event.getIntegerValueField(.keyboardEventKeycode)
-        if !down {
-            guard keptKey == code else { return false }
-            keptKey = nil
-            return true
-        }
-        guard now.missionKeys else { return false }
-        let held = event.flags.rawValue & Self.modifierMask
-        guard held == CGEventFlags.maskCommand.rawValue else { return false }
-        // A held key acts once: the next thumbnail under the pointer is not closed by the repeat.
-        if event.getIntegerValueField(.keyboardEventAutorepeat) != 0, keptKey == code { return true }
-        let letters: [Int64: String] = [Int64(kVK_ANSI_W): "w", Int64(kVK_ANSI_Q): "q", Int64(kVK_ANSI_H): "h", Int64(kVK_ANSI_M): "m"]
-        guard let letter = letters[code], MissionControl.showing() else { return false }
-        guard let window = MissionControl.window(at: event.location) else { return false }
-        keptKey = code
-        DispatchQueue.main.async {
-            var pid: pid_t = 0
-            AXUIElementGetPid(window, &pid)
-            switch letter {
-            case "w": AX.close(window)
-            case "m": AppWindows.setMinimized(window, true)
-            case "h": NSRunningApplication(processIdentifier: pid)?.hide()
-            default: NSRunningApplication(processIdentifier: pid)?.terminate()
-            }
-        }
-        return true
-    }
-}
-
-/// What Mission Control shows, read from the Dock, which draws it. Experimental: the Dock does
-/// not describe it for other apps on purpose, and it may change with any macOS update.
-enum MissionControl {
-    private static func dock() -> AXUIElement? {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
-        let element = AXUIElementCreateApplication(dock.processIdentifier)
-        AXUIElementSetMessagingTimeout(element, 0.15)
-        return element
-    }
-
-    /// True while Mission Control is open: the Dock then has a group named "mc".
-    static func showing() -> Bool {
-        guard let dock = dock() else { return false }
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(dock, kAXChildrenAttribute as CFString, &ref) == .success, let children = ref as? [AXUIElement] else { return false }
-        return children.contains { AppWindows.text($0, kAXIdentifierAttribute) == "mc" }
-    }
-
-    /// The real window behind the picture under the pointer, found by its title.
-    static func window(at point: CGPoint) -> AXUIElement? {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.15)
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, let element = hit,
-              let title = AppWindows.text(element, kAXTitleAttribute), !title.isEmpty
-        else { return nil }
-        let me = ProcessInfo.processInfo.processIdentifier
-        var found: [AXUIElement] = []
-        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != me {
-            found += AppWindows.list(app.processIdentifier).filter { AppWindows.text($0, kAXTitleAttribute) == title }
-            // Two windows with this title: which one is meant cannot be told, so neither is touched.
-            if found.count > 1 { return nil }
-        }
-        return found.first
     }
 }
 

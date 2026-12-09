@@ -21,16 +21,10 @@ final class Prefs: ObservableObject {
     // Appearance
     @AppStorage("iconSize") var iconSize: Double = 52
     @AppStorage("spacing") var spacing: Double = 8
-    /// Kept for older settings. The film's bar has no shadow, so it does nothing now.
-    @AppStorage("shadow") var shadow: Bool = true
-    /// Kept for older settings. The film draws no glass or blur (Glass.swift), so it does nothing now.
-    @AppStorage("liquidGlass") var liquidGlass: Bool = false
     @AppStorage("magnify") var magnify: Bool = true
     @AppStorage("magnifyScale") var magnifyScale: Double = 1.3
     @AppStorage("bottomGap") var bottomGap: Double = 8
     @AppStorage("indicators") var indicators: Bool = true
-    /// Draws every app icon in the accent, which in the film is the ink: grey icons.
-    @AppStorage("tintIcons") var tintIcons: Bool = false
 
     // Behavior
     /// The one switch for the whole dock. Off puts the system Dock back and hides Perch.
@@ -146,13 +140,6 @@ final class Prefs: ObservableObject {
     var tileOpacity: Double {
         get { look.tileOpacity }
         set { setLook { $0.tileOpacity = newValue } }
-    }
-
-    /// The ink of the current Space: white on the film's dark bar, black on the light one. A color
-    /// chosen here is taken as its grey.
-    var accent: Color {
-        get { Color(hex: look.accentHex).greyed }
-        set { setLook { $0.accentHex = newValue.greyed.hexString } }
     }
 
     var monoGauges: Bool {

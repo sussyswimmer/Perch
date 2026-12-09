@@ -181,7 +181,8 @@ struct Look: Codable, Equatable {
     var mono: Bool
     var radius: Double
     var border: Double
-    /// File name of a picture that fills the bar, in Perch's own folder. Nil for none.
+    /// Kept so layouts saved with a picture in the bar still read. The bar shows no picture now,
+    /// and the picture stays in Perch's folder.
     var barImage: String?
 }
 
@@ -440,8 +441,6 @@ final class LayoutStore: ObservableObject {
         var look = (light ? Palette.all[1] : Palette.all[0]).look
         if moved(old.border, from: filmBorder) { look.border = old.border }
         if moved(old.tileOpacity, from: 0.04) { look.tileOpacity = old.tileOpacity }
-        look.barImage = old.barImage
-        look.barOpacity = old.barImage != nil ? min(old.barOpacity, 0.45) : 1
         return look
     }
 
@@ -450,9 +449,8 @@ final class LayoutStore: ObservableObject {
     private static let filmLookKey = "film.lookMigrated"
 
     /// Once, for layouts saved before the film's look: every Space takes the film's Dark look, or
-    /// its Light look where the Space was light, and keeps its bar picture. The accent becomes the
-    /// film's ink (white on Dark). Saved a moment later, as with the app rows above, and marked
-    /// done only once it is saved.
+    /// its Light look where the Space was light. The accent becomes the film's ink (white on Dark).
+    /// Saved a moment later, as with the app rows above, and marked done only once it is saved.
     private func adoptFilmLooks() {
         guard !UserDefaults.standard.bool(forKey: Self.filmLookKey) else { return }
         spaces = spaces.map { old in
@@ -474,11 +472,7 @@ final class LayoutStore: ObservableObject {
     static func filmLook(for old: Look) -> Look {
         let lightNames: Set<String> = ["Light", "Ice", "Vellum", "Mint Chrome", "Bubblegum", "Sunset"]
         let light = lightNames.contains(old.palette) || (old.palette != "Dark" && TileStyle(look: old).isLight)
-        var look = (light ? Palette.all[1] : Palette.all[0]).look
-        look.barImage = old.barImage
-        // A bar picture shows under a veil of the bar's color, so it is not hidden by a solid bar.
-        if old.barImage != nil { look.barOpacity = 0.45 }
-        return look
+        return (light ? Palette.all[1] : Palette.all[0]).look
     }
 
     /// The layout of a first launch: a plain dock, like the one macOS starts with. The apps of the

@@ -95,8 +95,6 @@ final class ToolPrefs: ObservableObject {
     @AppStorage("finder.terminalApp") var terminalApp: String = "com.apple.Terminal"
     @AppStorage("finder.invert") var finderInvert: Bool = false
     @AppStorage("finder.moveCopy") var finderMoveCopy: Bool = false
-    @AppStorage("finder.sidebarSpacers") var finderSidebarSpacers: Bool = false
-    @AppStorage("finder.spacerCount") var finderSpacerCount: Double = 2
 
     // More for windows
     @AppStorage("windows.unminimize") var unminimizeOnActivate: Bool = false
@@ -109,12 +107,10 @@ final class ToolPrefs: ObservableObject {
     @AppStorage("windows.redBlocked") var redBlocked: Bool = false
     /// Bundle IDs whose red button does nothing without ⌥, one on a line.
     @AppStorage("windows.redBlockedApps") var redBlockedApps: String = ""
-    @AppStorage("windows.poof") var poof: Bool = false
     @AppStorage("windows.modifierDrag") var modifierDrag: Bool = false
     /// Carbon modifier bits, as KeyCombo has them.
     @AppStorage("windows.dragMods") var dragMods: Int = Int(KeyCombo.control | KeyCombo.option)
     @AppStorage("windows.dragRaise") var dragRaise: Bool = true
-    @AppStorage("windows.missionControlKeys") var missionControlKeys: Bool = false
 
     // Perch's dock
     @AppStorage("windows.dockMiddle") var dockMiddle: Bool = false
@@ -138,11 +134,6 @@ final class ToolPrefs: ObservableObject {
     @AppStorage("keys.doubleTap") var quitDoubleTap: Bool = false
     @AppStorage("keys.shiftGuard") var quitShift: Bool = false
     @AppStorage("keys.capsNoDelay") var capsNoDelay: Bool = false
-    @AppStorage("keys.sounds") var shortcutSounds: Bool = false
-    @AppStorage("keys.soundName") var shortcutSoundName: String = "Tink"
-    @AppStorage("keys.fineSteps") var fineSteps: Bool = false
-    /// 0.25 or 0.5 of a step.
-    @AppStorage("keys.fineStep") var fineStep: Double = 0.25
     @AppStorage("keys.keyboardLight") var keyboardLightKeys: Bool = false
 
     // Screen
@@ -159,7 +150,6 @@ final class ToolPrefs: ObservableObject {
     @AppStorage("sound.volumeCap") var volumeCapOnWake: Bool = false
     @AppStorage("sound.volumeCapLevel") var volumeCapLevel: Double = 40
     @AppStorage("sound.inputKey") var inputKey: Bool = false
-    @AppStorage("sound.muteQuickLook") var muteQuickLook: Bool = false
 
     // Screenshots
     @AppStorage("shots.autoEdit") var shotsAutoEdit: Bool = false
@@ -180,7 +170,6 @@ final class ToolPrefs: ObservableObject {
     @AppStorage("mouse.autoHideAfter") var autoHideAfter: Double = 3
     @AppStorage("mouse.trackpadMiddle") var trackpadMiddle: Bool = false
     @AppStorage("mouse.middleFingers") var middleFingers: Double = 3
-    @AppStorage("mouse.trackpadEdges") var trackpadEdges: Bool = false
 
     // Notifications
     @AppStorage("notify.hideShortcutsBanners") var hideShortcutsBanners: Bool = false
@@ -194,21 +183,15 @@ final class ToolPrefs: ObservableObject {
     @AppStorage("files.airdropDevice") var airdropDevice: String = ""
     @AppStorage("files.downloadsArchive") var downloadsArchive: Bool = false
     @AppStorage("files.downloadsDays") var downloadsDays: Double = 30
-    @AppStorage("files.downloadsLowercase") var downloadsLowercase: Bool = false
     @AppStorage("files.icsOpen") var icsAutoOpen: Bool = false
     @AppStorage("files.icsStripAlarms") var icsStripAlarms: Bool = false
 
     // System
-    @AppStorage("system.accentColors") var accentColors: Bool = false
-    /// The enclosure color the hidden accent set follows, as macOS numbers them.
-    @AppStorage("system.accentSet") var accentSet: Int = 3
     @AppStorage("system.noTextClippings") var noTextClippings: Bool = false
 
     // Apple apps
     @AppStorage("apps.safariDeleteNav") var safariDeleteNav: Bool = false
     @AppStorage("apps.textEditBlank") var textEditBlank: Bool = false
-    @AppStorage("apps.mapsLanguage") var mapsLanguage: Bool = false
-    @AppStorage("apps.mapsLanguageCode") var mapsLanguageCode: String = "en"
 
     // Tools that wait on a key
     @AppStorage("tools.quickPanel") var quickPanel: Bool = false

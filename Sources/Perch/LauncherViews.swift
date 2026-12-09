@@ -855,8 +855,6 @@ struct LauncherDetail: View {
     var body: some View {
         switch item?.target {
         case .clip(let clip): ClipDetail(clip: clip)
-        case .snippet(let snippet):
-            TextDetail(text: snippet.text, mono: false, facts: [("Name", snippet.name ?? ""), ("Keyword", snippet.trigger), ("Characters", String(snippet.text.count))])
         case .open(let path): FileDetail(path: path)
         case .event(let event): EventDetail(event: event)
         case .note(let id):

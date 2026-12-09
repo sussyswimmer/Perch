@@ -189,22 +189,8 @@ extension View {
     }
 }
 
-/// Draws app icons in one color, the accent, when that style is on.
-struct IconTint: ViewModifier {
-    @ObservedObject private var prefs = Prefs.shared
-
-    func body(content: Content) -> some View {
-        if prefs.tintIcons {
-            content.saturation(0).contrast(1.15).colorMultiply(prefs.accent)
-        } else {
-            content
-        }
-    }
-}
-
-/// The bar's background, in the film's look: a rounded pane of the bar's color (graphite, or the
-/// light ground) with a 1 px hairline edge. No blur, no glass, no shadow. A picture chosen for the
-/// bar sits under the color, which veils it at the bar's opacity.
+/// The bar's background, in the film's look: a solid rounded pane of the bar's color (graphite,
+/// or the light ground) with a 1 px hairline edge. No blur, no glass, no shadow, no picture.
 struct BarSurface: View {
     let look: Look
     /// The corner of the bar. Nil takes the look's own, which is drawn for tiles 56 pt tall.
@@ -218,53 +204,10 @@ struct BarSurface: View {
         let light = ground.luminance > 0.5
         let shape = RoundedRectangle(cornerRadius: max(0, radius ?? CGFloat(look.radius)), style: .continuous)
         ZStack {
-            if let name = look.barImage, let image = BarPicture.image(name) {
-                Color.clear
-                    .overlay { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
-                    .clipShape(shape)
-                shape.fill(ground.opacity(look.barOpacity))
-            } else {
-                // Without a picture the bar is solid, whatever an older layout saved.
-                shape.fill(ground)
-            }
+            // Solid, whatever an older layout saved for its opacity or picture.
+            shape.fill(ground)
             shape.strokeBorder((light ? Color.black : Color.white).opacity(min(max(look.border, 0), 0.4)), lineWidth: 1)
         }
-    }
-}
-
-/// The picture behind the bar. Perch keeps its own copy, so the original can move or go.
-@MainActor
-enum BarPicture {
-    private static let cache = NSCache<NSString, NSImage>()
-    private static var folder: URL { LayoutStore.directory.appendingPathComponent("Bar", isDirectory: true) }
-
-    private static var missing = Set<String>()
-
-    static func image(_ name: String) -> NSImage? {
-        if let cached = cache.object(forKey: name as NSString) { return cached }
-        guard !missing.contains(name) else { return nil }
-        guard let image = NSImage(contentsOf: folder.appendingPathComponent(name)) else {
-            missing.insert(name)
-            return nil
-        }
-        cache.setObject(image, forKey: name as NSString)
-        return image
-    }
-
-    /// Copies a picture into Perch's folder and returns its name there.
-    static func adopt(_ chosen: URL) -> String? {
-        // The file itself, not a link to it, so the copy does not depend on the original.
-        let url = chosen.resolvingSymlinksInPath()
-        guard NSImage(contentsOf: url) != nil else { return nil }
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = UUID().uuidString + "." + (url.pathExtension.isEmpty ? "png" : url.pathExtension)
-        guard (try? FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(name))) != nil else { return nil }
-        return name
-    }
-
-    static func discard(_ name: String) {
-        cache.removeObject(forKey: name as NSString)
-        try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
     }
 }
 
@@ -447,7 +390,6 @@ struct AppTile: View {
         Image(nsImage: model.icon(for: item.path))
             .resizable()
             .interpolation(.high)
-            .modifier(IconTint())
             .frame(width: size, height: size)
             .scaleEffect(scale, anchor: .bottom)
             // A launching app rests dimmed until it is up: no bounce, no loop.

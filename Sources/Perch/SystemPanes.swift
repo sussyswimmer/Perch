@@ -304,7 +304,7 @@ struct LauncherPane: View {
                     Text("{query} = typed words · {clipboard} = last copy").settingsCaption()
                 }
                 SettingsSection("Commands") {
-                    ForEach(LauncherPage.listed.filter { $0 != .clipboard && $0 != .notes }) { page in
+                    ForEach(LauncherPage.allCases.filter { $0 != .clipboard && $0 != .notes }) { page in
                         FeatureToggle("launcher.page." + page.rawValue)
                     }
                     FeatureToggle("launcher.notes")

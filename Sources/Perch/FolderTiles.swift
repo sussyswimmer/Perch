@@ -24,7 +24,6 @@ struct IconCluster: View {
                         Image(nsImage: DockModel.shared.icon(for: path))
                             .resizable()
                             .interpolation(.high)
-                            .modifier(IconTint())
                             .frame(width: side, height: side)
                     }
                 }

@@ -32,20 +32,19 @@ enum ToolCatalog {
         "tool.bluetoothSleep": "moon.zzz.fill", "tool.awakeDisplay": "display",
         "tool.quickPanel": "square.grid.3x3.fill", "tool.radial": "circle.dotted.circle", "tool.colorKey": "eyedropper.halffull", "tool.scratchKey": "note.text", "tool.tallyKey": "plus.forwardslash.minus", "tool.cameraKey": "web.camera.fill",
         "tool.unminimize": "macwindow.badge.plus", "tool.yellowHides": "minus.circle.fill", "tool.redHides": "xmark.circle.fill", "tool.redBlocked": "nosign",
-        "tool.poof": "smoke.fill", "tool.modifierDrag": "arrow.up.and.down.and.arrow.left.and.right", "tool.missionControlKeys": "rectangle.3.group.fill",
+        "tool.modifierDrag": "arrow.up.and.down.and.arrow.left.and.right",
         "tool.dockMiddle": "computermouse", "tool.dockShiftNew": "plus.rectangle.on.rectangle", "tool.dockFolderReveal": "folder.badge.gearshape", "tool.dockFinderAlt": "folder.circle.fill",
-        "tool.centerOnWake": "dot.circle.viewfinder", "tool.autoHidePointer": "cursorarrow.slash", "tool.trackpadMiddle": "hand.tap.fill", "tool.trackpadEdges": "rectangle.portrait.lefthalf.inset.filled",
-        "tool.quitDoubleTap": "2.circle.fill", "tool.quitShift": "shift.fill", "tool.capsNoDelay": "capslock", "tool.shortcutSounds": "speaker.wave.2.bubble.fill",
-        "tool.fineSteps": "slider.horizontal.below.square.filled.and.square", "tool.keyboardLightKeys": "light.max",
+        "tool.centerOnWake": "dot.circle.viewfinder", "tool.autoHidePointer": "cursorarrow.slash", "tool.trackpadMiddle": "hand.tap.fill",
+        "tool.quitDoubleTap": "2.circle.fill", "tool.quitShift": "shift.fill", "tool.capsNoDelay": "capslock", "tool.keyboardLightKeys": "light.max",
         "tool.clearOnLock": "lock.rectangle.stack.fill", "tool.noUniversalClipboard": "iphone.slash", "tool.airdropMove": "arrow.down.doc.fill", "tool.airdropNoFinder": "rectangle.on.rectangle.slash",
-        "tool.airdropTarget": "antenna.radiowaves.left.and.right", "tool.downloadsArchive": "archivebox.fill", "tool.downloadsLowercase": "textformat.abc", "tool.icsAutoOpen": "calendar.badge.plus",
+        "tool.airdropTarget": "antenna.radiowaves.left.and.right", "tool.downloadsArchive": "archivebox.fill", "tool.icsAutoOpen": "calendar.badge.plus",
         "tool.mediaKeysTarget": "playpause.fill", "tool.muteWhileTyping": "keyboard.badge.ellipsis", "tool.volumeCapOnWake": "speaker.badge.exclamationmark.fill", "tool.inputKey": "mic.fill",
-        "tool.muteQuickLook": "eye.slash.circle.fill", "tool.translateKey": "character.bubble.fill", "tool.qrKey": "qrcode.viewfinder",
+        "tool.translateKey": "character.bubble.fill", "tool.qrKey": "qrcode.viewfinder",
         "tool.returnOpens": "return", "tool.deleteTrash": "trash.fill", "tool.deleteBack": "delete.left.fill", "tool.escUp": "arrow.up.doc.fill", "tool.pasteAsFile": "doc.on.clipboard.fill",
         "tool.reopenTab": "arrow.uturn.backward.circle.fill", "tool.middleClick": "sidebar.left", "tool.fitColumns": "rectangle.split.3x1.fill", "tool.finderNewWindow": "macwindow",
         "tool.quitCloses": "xmark.rectangle.fill", "tool.finderVisor": "folder.fill", "tool.terminalVisor": "terminal.fill", "tool.invert": "checklist", "tool.moveCopy": "folder.badge.plus",
-        "tool.sidebarSpacers": "line.3.horizontal", "tool.autoQuit": "timer.circle.fill", "tool.dmgLicense": "signature", "tool.hideShortcutsBanners": "bell.slash.fill",
-        "tool.accentColors": "paintpalette.fill", "tool.noTextClippings": "doc.text.fill", "tool.safariDeleteNav": "safari.fill", "tool.textEditBlank": "doc.fill", "tool.mapsLanguage": "map.fill",
+        "tool.autoQuit": "timer.circle.fill", "tool.dmgLicense": "signature", "tool.hideShortcutsBanners": "bell.slash.fill",
+        "tool.noTextClippings": "doc.text.fill", "tool.safariDeleteNav": "safari.fill", "tool.textEditBlank": "doc.fill",
         "tool.shotsAutoEdit": "pencil.tip.crop.circle", "tool.shotsPointer": "cursorarrow", "tool.shotsArchive": "archivebox",
     ]
 
@@ -65,9 +64,7 @@ enum ToolCatalog {
         tool("yellowHides", "Yellow button hides the app", \.yellowHides, accessibility: "To see a click on the yellow button, Perch has to see the clicks and read the button under them."),
         tool("redHides", "Red button hides chosen apps after the last window", \.redHides, accessibility: "To see a click on the red button, Perch has to see the clicks and read the button under them."),
         tool("redBlocked", "Red button does nothing in chosen apps", \.redBlocked, accessibility: "To hold a click on the red button back, Perch has to see the clicks and read the button under them."),
-        tool("poof", "A puff of smoke when a window closes", \.poof, accessibility: "To see a click on the red button, Perch has to see the clicks and read the button under them."),
         tool("modifierDrag", "Move and size windows with keys held", \.modifierDrag, accessibility: "To move the window under the pointer, Perch has to see the pointer and reach the windows of other apps."),
-        tool("missionControlKeys", "Keys act on the window under the pointer in Mission Control (Experimental)", \.missionControlKeys, accessibility: "To find the window under the pointer in Mission Control, Perch has to read Mission Control and see the keys."),
         tool("dockMiddle", "Middle click on an app in Perch's dock", \.dockMiddle, accessibility: "To put the windows of an app away, Perch has to reach them."),
         tool("dockShiftNew", "⇧-click on an open app in Perch's dock opens a new window", \.dockShiftNew, accessibility: "To open a new window, Perch has to press ⌘N in that app."),
         tool("dockFolderReveal", "⌥-click on a folder in Perch's dock shows it in Finder", \.dockFolderReveal),
@@ -85,7 +82,6 @@ enum ToolCatalog {
         tool("centerOnWake", "Pointer to the middle of the screen after waking", \.centerOnWake),
         tool("autoHidePointer", "Hide the pointer while it rests (Experimental)", \.autoHidePointer),
         tool("trackpadMiddle", "A tap with three or more fingers is a middle click (Experimental)", \.trackpadMiddle, accessibility: "To click for you, Perch has to make clicks, and macOS allows that only with Accessibility."),
-        tool("trackpadEdges", "Slide along a trackpad edge for volume and brightness (Experimental)", \.trackpadEdges),
     ])
 
     static let keyboard = FeatureGroup(id: "tool.keyboard", title: "Keyboard", switches: [
@@ -100,8 +96,6 @@ enum ToolCatalog {
             if on { ToolPrefs.shared.quitDoubleTap = false }
         },
         tool("capsNoDelay", "Caps Lock reacts at once", \.capsNoDelay),
-        tool("shortcutSounds", "A sound for chosen key combinations", \.shortcutSounds, accessibility: "To hear a key combination, Perch has to see the keys."),
-        tool("fineSteps", "Volume and brightness keys move in small steps (Experimental)", \.fineSteps, accessibility: "To take over the volume and brightness keys, Perch has to see them."),
         tool("keyboardLightKeys", "Keys for the keyboard light (Experimental)", \.keyboardLightKeys),
     ])
 
@@ -116,7 +110,6 @@ enum ToolCatalog {
         tool("airdropNoFinder", "Finder stays back when AirDrop delivers", \.airdropNoFinder),
         tool("airdropTarget", "Choose an AirDrop device by itself (Experimental)", \.airdropTarget, accessibility: "To pick the device in the AirDrop window, Perch has to read and press its buttons."),
         tool("downloadsArchive", "Move old downloads into a folder", \.downloadsArchive),
-        tool("downloadsLowercase", "Lowercase file endings in Downloads", \.downloadsLowercase),
         tool("icsAutoOpen", "Add downloaded invites to Calendar, then trash them", \.icsAutoOpen),
     ])
 
@@ -134,11 +127,6 @@ enum ToolCatalog {
         tool("muteWhileTyping", "Mute the microphone while typing", \.muteWhileTyping, accessibility: "To know when you type, Perch has to see the keys. It does not keep them."),
         tool("volumeCapOnWake", "Lower a loud volume after waking", \.volumeCapOnWake),
         tool("inputKey", "Key for the next input", \.inputKey),
-        FeatureSwitch(id: "tool.muteQuickLook", title: "Silence Quick Look previews (Experimental)", isOn: { ToolPrefs.shared.muteQuickLook }, set: { on in
-            ToolPrefs.shared.muteQuickLook = on
-            if on { _ = PermissionAsk.systemAudio("To silence Quick Look, Perch takes its sound and plays it at no volume. macOS calls that System Audio Recording. Nothing is recorded or kept.") }
-            Tools.applyAll()
-        }),
     ])
 
     static let energy = FeatureGroup(id: "tool.energy", title: "Energy", switches: [
@@ -177,7 +165,6 @@ enum ToolCatalog {
         tool("terminalVisor", "Key that shows and hides the terminal", \.terminalVisor),
         tool("invert", "Key that inverts the selection", \.finderInvert),
         tool("moveCopy", "Keys that move or copy the selection to a folder", \.finderMoveCopy),
-        tool("sidebarSpacers", "Gaps between sidebar favorites (Experimental)", \.finderSidebarSpacers),
     ])
 
     static let apps = FeatureGroup(id: "tool.apps", title: "Apps", switches: [
@@ -190,14 +177,12 @@ enum ToolCatalog {
     ])
 
     static let system = FeatureGroup(id: "tool.system", title: "System", switches: [
-        tool("accentColors", "Hidden accent colors", \.accentColors),
         tool("noTextClippings", "Dragged text never makes a clipping file", \.noTextClippings),
     ])
 
     static let appleApps = FeatureGroup(id: "tool.appleApps", title: "Apple Apps", switches: [
         tool("safariDeleteNav", "Delete goes back in Safari", \.safariDeleteNav, accessibility: "To change what Delete does in Safari, Perch has to see the keys."),
         tool("textEditBlank", "TextEdit opens a blank document", \.textEditBlank),
-        tool("mapsLanguage", "Maps in another language", \.mapsLanguage),
     ])
 
     static let shots = FeatureGroup(id: "tool.shots", title: "Screenshot Options", switches: [

@@ -246,7 +246,7 @@ final class DownloadTweaks {
     func apply() {
         let prefs = ToolPrefs.shared
         let running = Tools.running
-        let watching = running && (prefs.airdropMove || prefs.airdropNoFinder || prefs.downloadsLowercase || prefs.icsAutoOpen)
+        let watching = running && (prefs.airdropMove || prefs.airdropNoFinder || prefs.icsAutoOpen)
         if watching, sources.isEmpty {
             watch()
             try? FileManager.default.removeItem(at: Self.invites)
@@ -331,8 +331,6 @@ final class DownloadTweaks {
 
     private func arrived(_ url: URL, in folder: URL) {
         let prefs = ToolPrefs.shared
-        var url = url
-        if prefs.downloadsLowercase, let lower = lowercase(url, in: folder) { url = lower }
         // The rest is for the Mac's own Downloads folder.
         guard folder.standardizedFileURL == Self.downloads.standardizedFileURL else { return }
         if Self.fromAirDrop(url) {
@@ -367,21 +365,6 @@ final class DownloadTweaks {
         finderAt = nil
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == FinderKeys.finder, let app = beforeFinder, !app.isTerminated else { return }
         app.activate()
-    }
-
-    /// "Photo.JPG" becomes "Photo.jpg". Through a hidden name first, since most disks ignore case.
-    private func lowercase(_ url: URL, in folder: URL) -> URL? {
-        let ext = url.pathExtension
-        guard !ext.isEmpty, ext != ext.lowercased() else { return nil }
-        let target = url.deletingPathExtension().appendingPathExtension(ext.lowercased())
-        let hidden = folder.appendingPathComponent(".perch-" + UUID().uuidString)
-        guard (try? FileManager.default.moveItem(at: url, to: hidden)) != nil else { return nil }
-        guard (try? FileManager.default.moveItem(at: hidden, to: target)) != nil else {
-            try? FileManager.default.moveItem(at: hidden, to: url)
-            return nil
-        }
-        known[folder.path]?.insert(target.lastPathComponent)
-        return target
     }
 
     /// Calendar gets a copy, without its alarms when asked; the download goes to the Trash.
@@ -713,15 +696,7 @@ final class SystemToggles: ObservableObject {
 enum SystemTweaks {
     static func apply() {
         let prefs = ToolPrefs.shared
-        let running = Tools.running
-        if prefs.accentColors, running {
-            DefaultsKeeper.hold("tweak.accent", domain: "NSGlobalDomain", key: "NSColorSimulateHardwareAccent", .bool(true))
-            DefaultsKeeper.hold("tweak.accentSet", domain: "NSGlobalDomain", key: "NSColorSimulatedHardwareEnclosureNumber", .int(prefs.accentSet))
-        } else {
-            DefaultsKeeper.release("tweak.accent")
-            DefaultsKeeper.release("tweak.accentSet")
-        }
-        if prefs.noTextClippings, running {
+        if prefs.noTextClippings, Tools.running {
             DefaultsKeeper.hold("tweak.textClippings", domain: "NSGlobalDomain", key: "NSDragAndDropTextDelay", .int(-1))
         } else {
             DefaultsKeeper.release("tweak.textClippings")
@@ -788,12 +763,6 @@ final class AppleAppTweaks: @unchecked Sendable {
             DefaultsKeeper.hold("tweak.textEditBlank", domain: "com.apple.TextEdit", key: "NSShowAppCentricOpenPanelInsteadOfUntitledFile", .bool(false))
         } else {
             DefaultsKeeper.release("tweak.textEditBlank")
-        }
-        let language = prefs.mapsLanguageCode.trimmingCharacters(in: .whitespaces)
-        if prefs.mapsLanguage, running, !language.isEmpty {
-            DefaultsKeeper.hold("tweak.mapsLanguage", domain: "com.apple.Maps", key: "AppleLanguages", .strings([language]))
-        } else {
-            DefaultsKeeper.release("tweak.mapsLanguage")
         }
     }
 

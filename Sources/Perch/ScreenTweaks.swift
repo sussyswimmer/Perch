@@ -7,8 +7,8 @@ import Vision
 
 // Tweaks for the screen, screenshots, the clipboard, sound, the pointer and the trackpad:
 // translating text on the screen, reading QR codes and barcodes, options for Perch's own
-// screenshots, clearing the clipboard, the volume after waking, the next sound input, the sound
-// of Quick Look, the pointer after waking or at rest, and clicks and slides on the trackpad.
+// screenshots, clearing the clipboard, the volume after waking, the next sound input, the pointer
+// after waking or at rest, and a tap on the trackpad as a middle click.
 
 // MARK: Translating and reading codes
 
@@ -310,10 +310,9 @@ enum ClipboardExtras {
     ]
 }
 
-// MARK: Volume and brightness
+// MARK: Volume
 
-/// The volume of the sound output and the brightness of the built-in display, for the tweaks
-/// that move them by their own steps.
+/// The volume of the sound output, for the tweak that lowers it after waking.
 @MainActor
 enum Levels {
     /// The main volume of a device, for devices that have one knob for all their channels.
@@ -331,23 +330,6 @@ enum Levels {
         guard device != 0 else { return false }
         return AudioHW.set(device, virtualMainVolume, kAudioDevicePropertyScopeOutput, Float32(min(max(value, 0), 1)))
     }
-
-    static func stepVolume(by step: Double) {
-        guard let now = volume else { return }
-        let next = min(max(now + step, 0), 1)
-        if setVolume(next) { NoticeCenter.shared.post(.volume(next), hold: 1.4) }
-    }
-
-    static func stepBrightness(by step: Double) {
-        guard let now = Hardware.displayBrightness(),
-              let library = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
-              let symbol = dlsym(library, "DisplayServicesSetBrightness")
-        else { return }
-        let next = min(max(now + step, 0), 1)
-        typealias Write = @convention(c) (CGDirectDisplayID, Float) -> Int32
-        guard unsafeBitCast(symbol, to: Write.self)(CGMainDisplayID(), Float(next)) == 0 else { return }
-        NoticeCenter.shared.post(.brightness(next), hold: 1.4)
-    }
 }
 
 // MARK: Sound
@@ -356,8 +338,6 @@ enum Levels {
 enum SoundExtras {
     private static var wakeToken: NSObjectProtocol?
     private static var unlockToken: NSObjectProtocol?
-    private static var quickLookTimer: Timer?
-    private static var quickLookRoute: AppRoute?
 
     static func apply() {
         let prefs = ToolPrefs.shared
@@ -375,15 +355,6 @@ enum SoundExtras {
             if let token = unlockToken { DistributedNotificationCenter.default().removeObserver(token) }
             wakeToken = nil
             unlockToken = nil
-        }
-        let muting = prefs.muteQuickLook && Tools.running
-        if muting, quickLookTimer == nil {
-            quickLookTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { SoundExtras.checkQuickLook() } }
-            quickLookTimer?.tolerance = 0.2
-        } else if !muting {
-            quickLookTimer?.invalidate()
-            quickLookTimer = nil
-            quickLookRoute = nil
         }
     }
 
@@ -404,20 +375,6 @@ enum SoundExtras {
         let next = inputs[(now + 1) % inputs.count]
         SoundKeys.shared.use(input: next.id)
         Tweaks.say("mic.fill", next.name, "Sound input")
-    }
-
-    /// The sound of Quick Look goes through a tap at level 0 while Quick Look plays.
-    private static func checkQuickLook() {
-        let playing = AudioHW.list(AudioHW.system, kAudioHardwarePropertyProcessObjectList).filter { object in
-            guard let bundle = AudioHW.string(object, kAudioProcessPropertyBundleID), bundle.lowercased().contains("quicklook") else { return false }
-            return (AudioHW.get(object, kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal, UInt32(0)) ?? 0) != 0
-        }
-        guard !playing.isEmpty else {
-            quickLookRoute = nil
-            return
-        }
-        if let route = quickLookRoute, Set(route.objects) == Set(playing) { return }
-        quickLookRoute = AppRoute(objects: playing, output: AudioHW.defaultOutput, level: 0)
     }
 }
 
@@ -541,7 +498,6 @@ final class TrackpadTouches: @unchecked Sendable {
     private let lock = NSLock()
     private var middle = false
     private var fingers = 3
-    private var edges = false
     @MainActor private var devices: [UnsafeMutableRawPointer] = []
     @MainActor private var list: CFArray?
     @MainActor private var wakeToken: NSObjectProtocol?
@@ -551,23 +507,17 @@ final class TrackpadTouches: @unchecked Sendable {
     private var tapMost = 0
     private var tapFrom: [Int32: Point] = [:]
     private var tapMoved = false
-    private var edgeID: Int32 = -1
-    private var edgeSide = 0
-    private var edgeLastY: Float = 0
 
     private init() {}
 
     @MainActor
     func apply() {
         let prefs = ToolPrefs.shared
-        let wantsMiddle = prefs.trackpadMiddle && Tools.running && AX.trusted
-        let wantsEdges = prefs.trackpadEdges && Tools.running
+        let wanted = prefs.trackpadMiddle && Tools.running && AX.trusted
         lock.withLock {
-            middle = wantsMiddle
+            middle = wanted
             fingers = min(max(Int(prefs.middleFingers), 3), 5)
-            edges = wantsEdges
         }
-        let wanted = wantsMiddle || wantsEdges
         if wanted {
             if devices.isEmpty { start() }
             guard wakeToken == nil else { return }
@@ -623,10 +573,9 @@ final class TrackpadTouches: @unchecked Sendable {
     }
 
     fileprivate func frame(_ raw: UnsafeMutableRawPointer?, _ count: Int, _ time: Double) {
-        let (wantsMiddle, wanted, wantsEdges) = lock.withLock { (middle, fingers, edges) }
+        let (wantsMiddle, wanted) = lock.withLock { (middle, fingers) }
         let touches = raw.map { UnsafeBufferPointer(start: $0.assumingMemoryBound(to: Touch.self), count: count) } ?? UnsafeBufferPointer(start: nil, count: 0)
         if wantsMiddle { tap(touches, time, wanted) }
-        if wantsEdges { slide(touches) }
     }
 
     /// A tap: the fingers set land and lift together, quickly, without moving.
@@ -658,30 +607,6 @@ final class TrackpadTouches: @unchecked Sendable {
         let source = Synthetic.source()
         for type in [CGEventType.otherMouseDown, .otherMouseUp] {
             CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .center)?.post(tap: .cgSessionEventTap)
-        }
-    }
-
-    /// One finger that starts at the left or right edge and slides up or down.
-    private func slide(_ touches: UnsafeBufferPointer<Touch>) {
-        guard touches.count == 1, let touch = touches.first else {
-            edgeID = -1
-            return
-        }
-        let at = touch.normalized.position
-        guard edgeID == touch.identifier else {
-            edgeID = touch.identifier
-            edgeSide = at.x < 0.07 ? -1 : at.x > 0.93 ? 1 : 0
-            edgeLastY = at.y
-            return
-        }
-        guard edgeSide != 0, abs(at.y - edgeLastY) >= 0.07 else { return }
-        let step = at.y > edgeLastY ? 1.0 / 16 : -1.0 / 16
-        edgeLastY = at.y
-        let volume = edgeSide > 0
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                if volume { Levels.stepVolume(by: step) } else { Levels.stepBrightness(by: step) }
-            }
         }
     }
 }

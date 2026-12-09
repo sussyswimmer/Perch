@@ -46,7 +46,6 @@ final class SongTheme {
         if Self.on, let art = MediaController.shared.art, var look = Palette.matching(art) {
             look.radius = store.space.look.radius
             look.border = store.space.look.border
-            look.barImage = store.space.look.barImage
             look.barHex = Self.grey(look.barHex)
             look.tileHex = Self.grey(look.tileHex)
             look.mono = true

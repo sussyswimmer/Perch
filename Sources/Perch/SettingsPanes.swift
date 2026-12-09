@@ -179,25 +179,11 @@ struct AppearancePane: View {
                 }
                 .padding(.vertical, 4)
             }
-            // In the film the bar, tiles and accent are greys of the palette, the bar has no shadow,
-            // and there is no glass. So the tint, tile and accent colors, shadow, blur and Liquid
-            // Glass rows are not shown; their settings stay saved. The bar's corner is the radius of
-            // the Look, which has no row here. The strength of the tint is the veil over a bar
-            // picture, so it shows with one.
+            // In the film the bar, tiles and accent are greys of the palette, and the bar is solid,
+            // with no shadow, glass or picture. So the tint, tile and accent colors are not shown;
+            // their settings stay saved. The bar's corner is the radius of the Look, which has no
+            // row here.
             SettingsSection("Bar") {
-                SettingsRow("Picture") {
-                    if let name = store.look.barImage {
-                        Button("Remove") {
-                            store.setLook { $0.barImage = nil }
-                            // Another Space may still show the same picture.
-                            if !store.spaces.contains(where: { $0.look.barImage == name }) { BarPicture.discard(name) }
-                        }
-                    }
-                    Button("Choose…", action: chooseBarPicture)
-                }
-                if store.look.barImage != nil {
-                    SliderRow(title: "Tint strength", value: $prefs.opacity, range: 0...1, display: percent)
-                }
                 SliderRow(title: "Border", value: $prefs.borderOpacity, range: 0...0.6, display: percent)
             }
             SettingsSection("Tiles") {
@@ -207,21 +193,7 @@ struct AppearancePane: View {
                     isOn: $prefs.monoGauges
                 )
             }
-            SettingsSection("App icons") {
-                ToggleRow(
-                    title: "Tint app icons with the accent color",
-                    isOn: $prefs.tintIcons
-                )
-            }
         }
-    }
-
-    private func chooseBarPicture() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.prompt = "Use Picture"
-        guard panel.runModal() == .OK, let url = panel.url, let name = BarPicture.adopt(url) else { return }
-        store.setLook { $0.barImage = name }
     }
 }
 

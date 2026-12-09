@@ -7,9 +7,8 @@ import UniformTypeIdentifiers
 
 // Tweaks for apps and the keyboard: apps that quit or hide when left alone, exporting an app's
 // settings to a file, resetting an app's privacy permissions, agreeing to disk image licenses,
-// quitting every app, Caps Lock without its delay, a sound for chosen key combinations, the mic
-// muted while typing, the media keys sent to one player, finer volume and brightness steps, keys
-// for the keyboard light, and a window that tells who uses a key combination.
+// quitting every app, Caps Lock without its delay, the mic muted while typing, the media keys sent
+// to one player, keys for the keyboard light, and a window that tells who uses a key combination.
 
 struct AutoQuitRule: Codable, Identifiable, Hashable {
     var id = UUID().uuidString
@@ -217,15 +216,14 @@ enum AppTweaks {
 
 // MARK: Keys seen as they are typed
 
-/// One key tap for the tweaks that only listen: a sound for chosen combinations, and the
-/// microphone muted while typing. No key is held back or changed, and none is kept.
+/// One key tap for the tweaks that only listen: the microphone muted while typing. No key is
+/// held back or changed, and none is kept.
 final class KeyExtras: @unchecked Sendable {
     static let shared = KeyExtras()
 
     struct Config: Equatable {
-        var sounds: Set<KeyCombo> = []
         var muteTyping = false
-        var any: Bool { !sounds.isEmpty || muteTyping }
+        var any: Bool { muteTyping }
     }
 
     private let lock = NSLock()
@@ -235,25 +233,14 @@ final class KeyExtras: @unchecked Sendable {
     @MainActor private var mutedByUs = false
     private nonisolated static let mutedMark = "keys.micMutedByPerch"
     @MainActor private var unmuteTimer: Timer?
-    @MainActor private var sound: NSSound?
 
     private init() {}
-
-    static var soundCombos: [KeyCombo] {
-        get { UserDefaults.standard.data(forKey: "keys.soundCombos").flatMap { try? JSONDecoder().decode([KeyCombo].self, from: $0) } ?? [] }
-        set {
-            if let data = try? JSONEncoder().encode(newValue) { UserDefaults.standard.set(data, forKey: "keys.soundCombos") }
-            MainActor.assumeIsolated { KeyExtras.shared.apply() }
-        }
-    }
 
     @MainActor
     func apply() {
         let prefs = ToolPrefs.shared
         var made = Config()
-        if prefs.shortcutSounds { made.sounds = Set(Self.soundCombos) }
         made.muteTyping = prefs.muteWhileTyping
-        sound = NSSound(named: NSSound.Name(prefs.shortcutSoundName))
         let wanted = made.any && Tools.running && AX.trusted
         lock.withLock { config = wanted ? made : Config() }
         if wanted {
@@ -275,29 +262,13 @@ final class KeyExtras: @unchecked Sendable {
     private func seen(_ event: CGEvent) -> Bool {
         if Synthetic.isOurs(event) { return false }
         let now = lock.withLock { config }
-        let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         let flags = event.flags
-        if !now.sounds.isEmpty, !repeated {
-            var mods: UInt32 = 0
-            if flags.contains(.maskCommand) { mods |= KeyCombo.command }
-            if flags.contains(.maskAlternate) { mods |= KeyCombo.option }
-            if flags.contains(.maskControl) { mods |= KeyCombo.control }
-            if flags.contains(.maskShift) { mods |= KeyCombo.shift }
-            let combo = KeyCombo(Int(event.getIntegerValueField(.keyboardEventKeycode)), mods)
-            if now.sounds.contains(combo) { DispatchQueue.main.async { MainActor.assumeIsolated { KeyExtras.shared.play() } } }
-        }
         // Typing is keys without ⌘ or ⌃; shortcuts do not count.
         if now.muteTyping, flags.intersection([.maskCommand, .maskControl]).isEmpty {
             lock.withLock { lastTyped = ProcessInfo.processInfo.systemUptime }
             DispatchQueue.main.async { MainActor.assumeIsolated { KeyExtras.shared.typed() } }
         }
         return false
-    }
-
-    @MainActor
-    private func play() {
-        sound?.stop()
-        sound?.play()
     }
 
     /// Mutes the microphone while an app is listening to it, and lets it go a moment after the last key.
@@ -355,8 +326,8 @@ enum CapsDelay {
 
 // MARK: Media keys
 
-/// What the media, volume and brightness keys do, when a tweak takes them over. The keys arrive
-/// on the tap of MediaKeys (Hardware.swift), which keeps a key from the system when this says so.
+/// What the media keys do, when they go to one chosen player. The keys arrive on the tap of
+/// MediaKeys (Hardware.swift), which keeps a key from the system when this says so.
 @MainActor
 final class MediaKeyTap {
     static let shared = MediaKeyTap()
@@ -366,7 +337,7 @@ final class MediaKeyTap {
 
     func apply() {
         let prefs = ToolPrefs.shared
-        let now = (prefs.mediaKeysTarget || prefs.fineSteps) && Tools.running && AX.trusted
+        let now = prefs.mediaKeysTarget && Tools.running && AX.trusted
         if now != wanted {
             wanted = now
             MediaKeys.shared.apply()
@@ -384,12 +355,6 @@ final class MediaKeyTap {
             // A key never opens a player that is closed: then it does what macOS does with it.
             guard Self.playerOpen(prefs.mediaApp) else { return false }
             if down, !repeated { sendToPlayer(key) }
-            return true
-        case 0...1 where prefs.fineSteps:
-            if down { Levels.stepVolume(by: (key == 0 ? 1 : -1) * step) }
-            return true
-        case 2...3 where prefs.fineSteps:
-            if down { Levels.stepBrightness(by: (key == 2 ? 1 : -1) * step) }
             return true
         default:
             return false
@@ -410,8 +375,6 @@ final class MediaKeyTap {
         }
         TweakScript.run("tell application \"" + app + "\" to " + verb, failure: "Could not reach " + app)
     }
-
-    private var step: Double { (1.0 / 16.0) * (ToolPrefs.shared.fineStep >= 0.5 ? 0.5 : 0.25) }
 }
 
 /// The light of the built-in keyboard, set through the system's own brightness library, looked

@@ -7,17 +7,13 @@ import SwiftUI
 
 /// A command of the launcher that has a list of its own.
 enum LauncherPage: String, CaseIterable, Identifiable {
-    case clipboard, snippets, emoji, files, schedule, menu, windows, notes, quicklinks, sheets
-
-    /// The pages the launcher offers. Snippets keep their case for old settings but are not shown.
-    static let listed: [LauncherPage] = allCases.filter { $0 != .snippets }
+    case clipboard, emoji, files, schedule, menu, windows, notes, quicklinks, sheets
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .clipboard: return "Clipboard History"
-        case .snippets: return "Search Snippets"
         case .emoji: return "Search Emoji & Symbols"
         case .files: return "Search Files"
         case .schedule: return "My Schedule"
@@ -32,7 +28,6 @@ enum LauncherPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .clipboard: return "doc.on.clipboard.fill"
-        case .snippets: return "text.quote"
         case .emoji: return "face.smiling.inverse"
         case .files: return "doc.text.magnifyingglass"
         case .schedule: return "calendar"
@@ -47,7 +42,6 @@ enum LauncherPage: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .clipboard: return Color(hex: "#E5484D")
-        case .snippets: return Color(hex: "#D6409F")
         case .emoji: return Color(hex: "#F5A524")
         case .files: return Color(hex: "#3E63DD")
         case .schedule: return Color(hex: "#E5484D")
@@ -62,7 +56,6 @@ enum LauncherPage: String, CaseIterable, Identifiable {
     var placeholder: String {
         switch self {
         case .clipboard: return "Type to filter what you copied"
-        case .snippets: return "Search snippets"
         case .emoji: return "Search emoji and symbols"
         case .files: return "Search files by name"
         case .schedule: return "Filter events by title"
@@ -77,7 +70,6 @@ enum LauncherPage: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .clipboard: return ["clipboard", "paste", "history", "copied"]
-        case .snippets: return ["snippets", "text", "expand"]
         case .emoji: return ["emoji", "symbols", "smiley", "emoticon"]
         case .files: return ["files", "find", "documents", "folders"]
         case .schedule: return ["schedule", "calendar", "events", "meetings", "agenda"]
@@ -92,7 +84,7 @@ enum LauncherPage: String, CaseIterable, Identifiable {
     /// True for the pages that show the chosen row in full beside the list.
     var split: Bool {
         switch self {
-        case .clipboard, .snippets, .files, .schedule, .notes: return true
+        case .clipboard, .files, .schedule, .notes: return true
         case .emoji, .menu, .windows, .quicklinks, .sheets: return false
         }
     }
@@ -123,7 +115,6 @@ enum LauncherTarget {
     case quicklink(WebShortcut, String?)
     case web(URL)
     case clip(Clip)
-    case snippet(Snippet)
     case emoji(String, String)
     case answer(Calculator.Answer)
     case ask(String)
@@ -205,7 +196,7 @@ struct LauncherAction: Identifiable {
     let run: @MainActor () -> Void
 }
 
-/// A few fields to fill in, in place of the list: a new quicklink, a new snippet.
+/// A few fields to fill in, in place of the list: a new quicklink.
 struct LauncherForm {
     struct Field: Identifiable {
         let id: String

@@ -133,11 +133,6 @@ struct FinderTweakSettings: View {
                     .onChange(of: prefs.finderFitAuto) { _, _ in Tools.applyAll() }
                 ToolKeyRow(id: "fitColumns", title: "Key that fits the columns")
             }
-            FeatureToggle("tool.sidebarSpacers")
-            if prefs.finderSidebarSpacers {
-                SliderRow(title: "Gaps", value: $prefs.finderSpacerCount, range: 1...6)
-                    .onChange(of: prefs.finderSpacerCount) { _, _ in Tools.applyAll() }
-            }
         }
         SettingsSection("Finder on a Key") {
             FeatureToggle("tool.finderVisor")
@@ -186,7 +181,6 @@ struct WindowTweakSettings: View {
             if prefs.redHides { AppListRows(title: "Apps that hide", text: $prefs.redHidesApps) }
             FeatureToggle("tool.redBlocked")
             if prefs.redBlocked { AppListRows(title: "Apps that stay open", text: $prefs.redBlockedApps) }
-            FeatureToggle("tool.poof")
         }
         SettingsSection("Moving Windows") {
             FeatureToggle("tool.modifierDrag")
@@ -201,7 +195,6 @@ struct WindowTweakSettings: View {
             if prefs.unminimizeOnActivate {
                 ChoiceRow(title: "Bring back", selection: $prefs.unminimizeAll, options: [true, false]) { $0 ? "Every window" : "The first window" }
             }
-            FeatureToggle("tool.missionControlKeys")
         }
     }
 }
@@ -243,52 +236,12 @@ struct QuitKeyToggles: View {
 
 struct InputTweakSettings: View {
     @ObservedObject private var prefs = ToolPrefs.shared
-    @State private var combos = KeyExtras.soundCombos
-    @State private var tick = 0
-
-    private static let sounds: [String] = {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: "/System/Library/Sounds")) ?? []
-        let found = names.map { ($0 as NSString).deletingPathExtension }.sorted()
-        return found.isEmpty ? ["Tink"] : found
-    }()
 
     var body: some View {
         SettingsSection("More for the Keyboard") {
             FeatureToggle("tool.capsNoDelay")
             if CapsDelay.restartNeeded, !prefs.capsNoDelay {
                 SettingsStatus(text: "Caps Lock waits again after a restart", symbol: "arrow.clockwise")
-            }
-            FeatureToggle("tool.shortcutSounds")
-            if prefs.shortcutSounds {
-                ChoiceRow(title: "Sound", selection: $prefs.shortcutSoundName, options: Self.sounds) { $0 }
-                    .onChange(of: prefs.shortcutSoundName) { _, name in
-                        NSSound(named: NSSound.Name(name))?.play()
-                        Tools.applyAll()
-                    }
-                ForEach(combos, id: \.self) { combo in
-                    SettingsRow(combo.display) {
-                        Button {
-                            combos.removeAll { $0 == combo }
-                            KeyExtras.soundCombos = combos
-                        } label: { Image(systemName: "minus").font(.system(size: 12, weight: .medium)) }
-                        .buttonStyle(PaneIconStyle(side: 24))
-                        .accessibilityLabel("Remove " + combo.display)
-                    }
-                }
-                SettingsRow("Add a combination") {
-                    ShortcutRecorder(combo: nil) { combo in
-                        if let combo, !combos.contains(combo) {
-                            combos.append(combo)
-                            KeyExtras.soundCombos = combos
-                        }
-                        tick += 1
-                    }
-                    .id(tick)
-                }
-            }
-            FeatureToggle("tool.fineSteps")
-            if prefs.fineSteps {
-                ChoiceRow(title: "Step", selection: $prefs.fineStep, options: [0.25, 0.5]) { $0 == 0.25 ? "A quarter" : "A half" }
             }
             FeatureToggle("tool.keyboardLightKeys")
             if prefs.keyboardLightKeys {
@@ -309,10 +262,6 @@ struct InputTweakSettings: View {
             if prefs.trackpadMiddle {
                 ChoiceRow(title: "Fingers", selection: $prefs.middleFingers, options: [3.0, 4.0, 5.0]) { String(Int($0)) }
                     .onChange(of: prefs.middleFingers) { _, _ in Tools.applyAll() }
-            }
-            FeatureToggle("tool.trackpadEdges")
-            if prefs.trackpadEdges {
-                SettingsStatus(text: "Left edge: brightness. Right edge: volume.", symbol: "rectangle.lefthalf.inset.filled")
             }
         }
     }
@@ -341,7 +290,6 @@ struct SoundTweakSettings: View {
             if prefs.volumeCapOnWake {
                 SliderRow(title: "Highest volume", value: $prefs.volumeCapLevel, range: 5...100, display: { String(Int($0)) + "%" })
             }
-            FeatureToggle("tool.muteQuickLook")
         }
     }
 }
@@ -391,7 +339,6 @@ struct FileTweakSettings: View {
             if prefs.downloadsArchive {
                 SliderRow(title: "Older than", value: $prefs.downloadsDays, range: 1...120, display: { String(Int($0)) + " days" })
             }
-            FeatureToggle("tool.downloadsLowercase")
             FeatureToggle("tool.icsAutoOpen")
             if prefs.icsAutoOpen { ToggleRow(title: "Without their alarms", isOn: $prefs.icsStripAlarms) }
         }
@@ -415,11 +362,6 @@ struct ScreenKeyRows: View {
 struct AppsSystemPane: View {
     @ObservedObject private var prefs = ToolPrefs.shared
     @State private var rules = AppTweaks.rules
-
-    /// The colors macOS keeps for the iMac and MacBook Air, by the number of their enclosure.
-    private static let accents: [Int] = [3, 4, 5, 6, 7, 8]
-    private static let accentNames = [3: "Yellow", 4: "Green", 5: "Blue", 6: "Pink", 7: "Purple", 8: "Orange"]
-    private static let languages = ["en", "de", "es", "fr", "it", "ja", "ko", "nl", "pt", "ru", "sv", "vi", "zh-Hans", "zh-Hant"]
 
     var body: some View {
         SettingsForm {
@@ -467,24 +409,11 @@ struct AppsSystemPane: View {
                 FeatureToggle("tool.hideShortcutsBanners")
             }
             SettingsSection("System") {
-                FeatureToggle("tool.accentColors")
-                if prefs.accentColors {
-                    ChoiceRow(title: "Colors of", selection: $prefs.accentSet, options: Self.accents) { Self.accentNames[$0] ?? String($0) }
-                        .onChange(of: prefs.accentSet) { _, _ in Tools.applyAll() }
-                    SettingsStatus(text: "Apps show them after they reopen", symbol: "arrow.clockwise")
-                }
                 FeatureToggle("tool.noTextClippings")
             }
             SettingsSection("Apple Apps") {
                 FeatureToggle("tool.safariDeleteNav")
                 FeatureToggle("tool.textEditBlank")
-                FeatureToggle("tool.mapsLanguage")
-                if prefs.mapsLanguage {
-                    ChoiceRow(title: "Language", selection: $prefs.mapsLanguageCode, options: Self.languages) {
-                        Locale.current.localizedString(forIdentifier: $0) ?? $0
-                    }
-                    .onChange(of: prefs.mapsLanguageCode) { _, _ in Tools.applyAll() }
-                }
             }
         }
     }

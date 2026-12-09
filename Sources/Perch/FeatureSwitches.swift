@@ -431,7 +431,7 @@ enum FeatureCatalog {
     ] + launcherCommands)
 
     /// The commands of the launcher that have a list or a window of their own.
-    private static let launcherCommands: [FeatureSwitch] = LauncherPage.listed.filter { $0 != .clipboard && $0 != .notes }.map { page in
+    private static let launcherCommands: [FeatureSwitch] = LauncherPage.allCases.filter { $0 != .clipboard && $0 != .notes }.map { page in
         FeatureSwitch(
             id: "launcher.page." + page.rawValue, title: page.title, needs: "launcher",
             isOn: { LauncherStore.shared.isOn(page) },

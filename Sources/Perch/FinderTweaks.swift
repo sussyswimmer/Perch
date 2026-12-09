@@ -260,7 +260,6 @@ enum FinderExtras {
             ensureWindow()
         }
         FinderWindows.shared.apply()
-        SidebarSpacers.apply(prefs.finderSidebarSpacers && Tools.running)
     }
 
     static let commands: [QuickCommand] = [
@@ -569,78 +568,5 @@ enum ColumnFitter {
             if let hit = find(role, in: child, depth: depth + 1) { return hit }
         }
         return nil
-    }
-}
-
-// MARK: Sidebar spacers
-
-/// Gaps between the favorites of Finder's sidebar: empty folders with blank names, kept in
-/// Perch's folder and added to the end of Favorites, where they can be dragged into place. The
-/// sidebar list has only an old interface left, looked up by name. Experimental: if this macOS
-/// refuses, the folders are shown so they can be dragged into the sidebar by hand.
-@MainActor
-enum SidebarSpacers {
-    private typealias Create = @convention(c) (CFAllocator?, CFString, CFTypeRef?) -> Unmanaged<CFTypeRef>?
-    private typealias Insert = @convention(c) (CFTypeRef, CFTypeRef, CFString?, OpaquePointer?, CFURL, CFDictionary?, CFArray?) -> Unmanaged<CFTypeRef>?
-    private typealias Snapshot = @convention(c) (CFTypeRef, UnsafeMutablePointer<UInt32>?) -> Unmanaged<CFArray>?
-    private typealias Resolve = @convention(c) (CFTypeRef, UInt32, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
-    private typealias Remove = @convention(c) (CFTypeRef, CFTypeRef) -> Int32
-
-    private static let handle = dlopen("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices", RTLD_NOW)
-    private static func symbol<T>(_ name: String, _ type: T.Type) -> T? {
-        guard let handle, let found = dlsym(handle, name) else { return nil }
-        return unsafeBitCast(found, to: type)
-    }
-
-    static var folder: URL { LayoutStore.directory.appendingPathComponent("Spacers", isDirectory: true) }
-
-    static func apply(_ on: Bool) {
-        let wanted = on ? max(1, min(6, Int(ToolPrefs.shared.finderSpacerCount))) : 0
-        let added = UserDefaults.standard.integer(forKey: "finder.spacersAdded")
-        guard wanted != added else { return }
-        removeAll()
-        UserDefaults.standard.set(0, forKey: "finder.spacersAdded")
-        guard wanted > 0 else { return }
-        add(wanted)
-    }
-
-    private static func list() -> CFTypeRef? {
-        guard let create = symbol("LSSharedFileListCreate", Create.self), let kind = dlsym(handle, "kLSSharedFileListFavoriteItems") else { return nil }
-        let name = UnsafeRawPointer(kind).load(as: CFString.self)
-        return create(nil, name, nil)?.takeRetainedValue()
-    }
-
-    private static func add(_ count: Int) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var urls: [URL] = []
-        for index in 1...count {
-            // Each name is a different number of no-break spaces, so it looks empty and stays unique.
-            let url = folder.appendingPathComponent(String(repeating: "\u{00A0}", count: index), isDirectory: true)
-            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            urls.append(url)
-        }
-        var inserted = 0
-        if let list = list(), let insert = symbol("LSSharedFileListInsertItemURL", Insert.self), let last = dlsym(handle, "kLSSharedFileListItemLast") {
-            let after = UnsafeRawPointer(last).load(as: CFTypeRef.self)
-            for url in urls where insert(list, after, nil, nil, url as CFURL, nil, nil) != nil { inserted += 1 }
-        }
-        UserDefaults.standard.set(count, forKey: "finder.spacersAdded")
-        if inserted < count {
-            Tweaks.say("line.3.horizontal", "Drag the spacers into the sidebar", "This macOS does not let Perch add them", hold: 6)
-            NSWorkspace.shared.activateFileViewerSelecting(urls)
-        }
-    }
-
-    private static func removeAll() {
-        if let list = list(), let snapshot = symbol("LSSharedFileListCopySnapshot", Snapshot.self), let resolve = symbol("LSSharedFileListItemCopyResolvedURL", Resolve.self),
-           let remove = symbol("LSSharedFileListItemRemove", Remove.self), let items = snapshot(list, nil)?.takeRetainedValue() as? [CFTypeRef] {
-            for item in items {
-                guard let url = resolve(item, 0x3, nil)?.takeRetainedValue() as URL?, url.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path) else { continue }
-                _ = remove(list, item)
-            }
-        }
-        // The folders are Perch's own and empty.
-        let made = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for url in made where url.lastPathComponent.allSatisfy({ $0 == "\u{00A0}" }) { try? FileManager.default.removeItem(at: url) }
     }
 }

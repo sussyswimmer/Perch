@@ -76,7 +76,6 @@ struct BarPreview: View {
                         Image(nsImage: DockModel.shared.icon(for: path))
                             .resizable()
                             .interpolation(.high)
-                            .modifier(IconTint())
                             .frame(width: h, height: h)
                     }
                 } else {
