@@ -225,6 +225,17 @@ final class TallyStore: ObservableObject {
         return sheet.id
     }
 
+    /// A new sheet that holds a text, shown at once. Always a sheet of its own, so an open window
+    /// takes it up as it takes up any other sheet it is given.
+    @discardableResult
+    func add(text: String) -> UUID {
+        let sheet = TallySheet(text: text)
+        sheets.append(sheet)
+        current = sheet.id
+        save()
+        return sheet.id
+    }
+
     func choose(_ id: UUID) {
         if sheets.contains(where: { $0.id == id }) { current = id }
     }

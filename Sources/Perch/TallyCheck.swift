@@ -709,6 +709,18 @@ enum TallyCheck {
             TallyCompletion.matches("total re", names: near) == ["total rent", "total refund"] && TallyCompletion.matches("#re", names: near) == ["#rent"]
             && TallyCompletion.start(in: "5 x #zz", names: near) == nil))
         out.append(("the tags of a sheet", TallyCompletion.tags(in: ["# Heading", "$20 lunch #food", "total of #Food", "#fees_2 x", "a#b"]) == ["#food", "#fees_2"]))
+
+        // How to Use in Settings > Tally: the answers its sheet shows, that its lines also read where
+        // a comma is the decimal mark, and the name of the sheet its button makes.
+        let howTo = TallyHowTo.read(locale: Locale(identifier: "en_US"))
+        let howToAnswers = howTo.rows.map(\.answer)
+        let howToExpected: [String?] = [nil, "$1,240.00", "4", "$720.00", "$1,960.00", "$2,116.80", "3.11 mi", "11 July", "12:15 PM"]
+        out.append(("How to Use shows these answers: " + String(describing: howToAnswers) + ", total " + (howTo.total ?? "none"),
+            howToAnswers == howToExpected && howTo.total == "$2,116.80"))
+        let comma = TallyHowTo.read(locale: Locale(identifier: "de_DE"))
+        out.append(("How to Use reads where a comma is the decimal mark: " + String(describing: comma.rows.map(\.answer)),
+            comma.rows.dropFirst().allSatisfy { $0.answer != nil } && comma.total != nil))
+        out.append(("the sheet of How to Use is named after its heading", TallySheet(text: TallyHowTo.text).title == "Trip to Da Nang"))
         return out.map { (name: $0.0, ok: $0.1) }
     }
 

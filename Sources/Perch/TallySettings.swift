@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-// Tally in Settings: its switch, the window, and its keys: its own, and Scratchpad's, which
-// opens Tally's compact window.
+// Tally in Settings: its switch, How to Use, the window, and its keys: its own, and Scratchpad's,
+// which opens Tally's compact window.
 
 extension FeatureCatalog {
     static let tally = FeatureGroup(id: "tally", title: "Tally", switches: [
@@ -49,8 +49,19 @@ struct TallyPane: View {
         SettingsForm {
             SettingsSection {
                 FeatureToggle("tally")
+                if prefs.tally {
+                    SettingsRow(store.sheets.count == 1 ? "1 sheet" : String(store.sheets.count) + " sheets") {
+                        Button("Show in Finder") { reveal() }
+                        Button("Open Tally") { TallyWindow.shared.show(compact: false) }
+                    }
+                }
             }
             if prefs.tally {
+                SettingsSection("How to Use") {
+                    TallyHowToSheet()
+                    TallyHowToActions()
+                    Button("Open This Sheet in Tally") { TallyHowTo.open() }
+                }
                 SettingsSection("Window") {
                     FeatureToggle("tally.floating")
                 }
@@ -82,10 +93,6 @@ struct TallyPane: View {
                     )) {
                         Text("Edited last").tag(UUID?.none)
                         ForEach(store.ordered.filter { !$0.isBlank || $0.pinned }) { sheet in Text(sheet.title).tag(UUID?.some(sheet.id)) }
-                    }
-                    SettingsRow(store.sheets.count == 1 ? "1 sheet" : String(store.sheets.count) + " sheets") {
-                        Button("Show in Finder") { reveal() }
-                        Button("Open Tally") { TallyWindow.shared.show(compact: false) }
                     }
                 }
                 SettingsSection("Keys") {

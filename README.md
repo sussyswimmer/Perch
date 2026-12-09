@@ -88,8 +88,9 @@ sheet has its lines, an answer beside every line that has one, and a total at it
 
 The sheets are one file, `tally/sheets.json` in Application Support/Perch. A file Tally cannot read is moved aside
 and never written over. Currency rates come from open.er-api.com and are kept twelve hours; nothing you write is
-sent. Settings > Tally holds the switch, the definition sheet, the sheet of the Dock tile and the keys:
-Control-Option-Command-K opens Tally once you turn its key on. `Perch --calc '$100 in EUR'` prints one answer in a
+sent. Settings > Tally holds the switch, How to Use, the definition sheet, the sheet of the Dock tile and the keys:
+Control-Option-Command-K opens Tally once you turn its key on. How to Use shows a short sheet with the answers Tally
+gives it, and the clicks and keys of the window; Open This Sheet in Tally puts that sheet in Tally to try. `Perch --calc '$100 in EUR'` prints one answer in a
 terminal.
 
 ## Build and run
@@ -298,7 +299,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking, Quick Look kept silent |
 | Apps & System | Apps that quit or hide when left unused, apps Quit All leaves open, disk image licenses, the banners of running shortcuts, hidden accent colors, text clippings, Delete in Safari, TextEdit and Maps |
 | Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
-| Tally | The switch for Tally, its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the keys |
+| Tally | The switch for Tally, How to Use (a worked sheet, the clicks and keys of the window, and a button that opens the sheet in Tally), its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the keys |
 | Carrier | Pictures from a phone to this Mac |
 | Wallpaper | Light and abstract gradients, rings from any picture, set as wallpaper, put the earlier one back |
 | Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Full Disk Access, Calendar |
