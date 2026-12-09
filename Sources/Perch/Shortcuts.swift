@@ -24,10 +24,6 @@ enum Features {
             Feature(id: "pomodoro", title: "Start or Pause Pomodoro", symbol: "timer", keywords: ["pomodoro", "timer", "tomato"]),
             Feature(id: "daylight.menuBar", title: "Show or Hide Daylight in the Menu Bar", symbol: "sun.horizon", keywords: ["daylight", "day", "progress", "workday"]),
             Feature(id: "daylight.settings", title: "Daylight Settings", symbol: "sun.horizon", keywords: ["daylight", "day", "progress", "workday"]),
-            Feature(id: "lyrics.toggle", title: "Show or Hide Desktop Lyrics", symbol: "music.mic", keywords: ["lyrics", "desktop", "song", "words"]),
-            Feature(id: "lyrics.earlier", title: "Lyrics Earlier for This Song", symbol: "forward.frame", keywords: ["lyrics", "sync", "earlier"]),
-            Feature(id: "lyrics.later", title: "Lyrics Later for This Song", symbol: "backward.frame", keywords: ["lyrics", "sync", "later"]),
-            Feature(id: "glow", title: "Turn Screen Glow On or Off", symbol: "light.max", keywords: ["glow", "rimlight", "edge", "light", "music"]),
             Feature(id: "shot.area", title: "Screenshot: Area", symbol: "rectangle.dashed", keywords: ["screenshot", "capture", "area", "snap"]),
             Feature(id: "shot.window", title: "Screenshot: Window", symbol: "macwindow", keywords: ["screenshot", "capture", "window"]),
             Feature(id: "shot.full", title: "Screenshot: Full Screen", symbol: "display", keywords: ["screenshot", "capture", "screen"]),
@@ -53,7 +49,6 @@ enum Features {
             if feature.id == "launcher" || feature.id.hasPrefix("tile.") { return false }
             if feature.id.hasPrefix("shot.") { return SystemPrefs.shared.shots }
             if feature.id == "clipboard" { return NotchPrefs.shared.clipsEnabled && NotchPrefs.shared.shows(.clips) }
-            if feature.id.hasPrefix("lyrics.") { return available(feature.id) }
             return true
         }.map { ($0.id, $0.title, $0.symbol, $0.keywords) }
     }
@@ -64,8 +59,6 @@ enum Features {
         let prefs = SystemPrefs.shared
         if id.hasPrefix("shot.") { return prefs.shots }
         if id == "launcher" { return prefs.launcher }
-        // The switch itself always works; moving the sync needs the lyrics on.
-        if id == "lyrics.earlier" || id == "lyrics.later" { return DesktopLyrics.shared.enabled }
         if id == "clipboard" { return NotchPrefs.shared.clipsEnabled && NotchPrefs.shared.shows(.clips) }
         return true
     }
@@ -106,13 +99,6 @@ enum Features {
             Daylight.shared.settings.menuBar.toggle()
         case "daylight.settings":
             AppDelegate.shared?.showSettings(pane: .daylight)
-        case "lyrics.toggle":
-            DesktopLyrics.shared.setEnabled(!DesktopLyrics.shared.enabled)
-        case "glow":
-            ScreenGlow.shared.setEnabled(!ScreenGlow.shared.enabled)
-        case "lyrics.earlier", "lyrics.later":
-            guard DesktopLyrics.shared.enabled else { return off("Lyrics on the desktop", "Desktop Lyrics") }
-            DesktopLyrics.shared.nudge(by: id == "lyrics.earlier" ? 50 : -50)
         default:
             TweakFeatures.run(id)
         }

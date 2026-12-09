@@ -94,10 +94,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Carrier checks: pictures of the arrival, or its server alone with a test key.
         if CarrierCheck.run() { return }
-        // The lyrics on the desktop alone, with a made-up song.
-        if LyricsCheck.run() { return }
-        // The screen glow on the real screens for a few seconds, from the engine's own demo beat.
-        if GlowCheck.run() { return }
         // The opening animation alone, with pictures of it along the way.
         if OpeningCheck.run() { return }
         // The lock screen music card for a moment, with a made-up song.
@@ -198,9 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Tools.start()
         ToolBox.joinLauncher()
         Carrier.shared.apply()
-        DesktopLyrics.shared.apply()
         Wheel.shared.apply()
-        ScreenGlow.shared.apply()
         LockScreenMusic.shared.apply()
         IconStudio.shared.startLater()
         if prefs.dockEnabled {
@@ -263,7 +257,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Phase13.stop()
         Tools.stop()
         Wheel.shared.stop()
-        ScreenGlow.shared.quit()
         // A restart keeps the system Dock hidden; putting it back would only make it flash.
         if Prefs.shared.hideNativeDock, !relaunching { NativeDock.restore() }
     }
@@ -383,12 +376,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(ActionItem("Windows on ⌘ Tab", checked: Prefs.shared.switcher) {
             Prefs.shared.switcher.toggle()
             WindowSwitcher.shared.apply()
-        })
-        menu.addItem(ActionItem("Lyrics on the Desktop", checked: DesktopLyrics.shared.enabled) {
-            DesktopLyrics.shared.setEnabled(!DesktopLyrics.shared.enabled)
-        })
-        menu.addItem(ActionItem("Screen Glow", checked: ScreenGlow.shared.enabled) {
-            ScreenGlow.shared.setEnabled(!ScreenGlow.shared.enabled)
         })
         menu.addItem(ActionItem("Wheel on File Drags", checked: Wheel.shared.enabled) {
             Wheel.shared.enabled.toggle()
@@ -621,10 +608,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         SettingsRouter.shared.pane = pane
         after(0.8) {
-            // The Portal pane shows scenes stopped in mid-animation, and the Screen Glow pane a
-            // Metal layer. Only the window server draws those.
-            // The window server draws the glass, the Portal pane's scenes and the Screen Glow
-            // pane's Metal layer, so the pictures come from it. A tall window does not fit on the
+            // The window server draws the glass and the Portal pane's scenes, stopped in
+            // mid-animation, so the pictures come from it. A tall window does not fit on the
             // screen, so it is drawn without the desktop under it.
             if let window = self.settingsWindow {
                 let path = directory + "/settings-\(pane.rawValue).png"

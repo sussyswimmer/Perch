@@ -15,7 +15,7 @@ struct SidebarSection: Hashable {
 enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
     case dock, appearance, layout, icons, widgets, spaces
-    case notch, notices, clipboard, music, lyrics, glow, focus, daylight
+    case notch, notices, clipboard, music, focus, daylight
     case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal, wallpaper
     case panel, tools, tally, input, sound, appsSystem
     case permissions
@@ -27,8 +27,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     static let sections: [SidebarSection] = [
         SidebarSection(title: nil, panes: [.general, .features, .cleaner]),
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
-        SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .focus, .daylight]),
-        SidebarSection(title: "Music", panes: [.music, .lyrics, .glow]),
+        SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .music, .focus, .daylight]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
         SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .wheel, .carrier, .portal, .wallpaper]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
@@ -52,8 +51,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notices: return "Notices"
         case .clipboard: return "Clipboard"
         case .music: return "Now Playing"
-        case .lyrics: return "Desktop Lyrics"
-        case .glow: return "Screen Glow"
         case .focus: return "Focus"
         case .daylight: return "Daylight"
         case .windows: return "Windows"
@@ -90,8 +87,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notices: return "bell.badge.fill"
         case .clipboard: return "list.clipboard.fill"
         case .music: return "music.note"
-        case .lyrics: return "music.mic"
-        case .glow: return "light.max"
         case .focus: return "moon.fill"
         case .daylight: return "sun.horizon.fill"
         case .windows: return "macwindow.on.rectangle"
@@ -133,8 +128,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notices: return "The banners that drop out of the notch."
         case .clipboard: return "The history of what you copy."
         case .music: return "The music tile, the cards and the players."
-        case .lyrics: return "The words of the song on the desktop, lit as they are sung."
-        case .glow: return "Light round the edges of the screen that moves with the music."
         case .focus: return "The apps and sites a focus session keeps away."
         case .daylight: return "How much of your day or workday is done or left."
         case .windows: return "The window switcher on ⌘ Tab, and the ring that moves windows to halves, quarters and thirds."
@@ -172,8 +165,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notices: return ["Power", "Bluetooth headphones", "Finished downloads"]
         case .clipboard: return ["Clipboard history", "Screenshots", "Link previews", "Apps left out of the history", "Clear history", "Text from the screen"]
         case .music: return ["Music", "Music tile", "Hide the tile when nothing is playing", "Card in the panel", "Floating player", "Full-screen player", "Particles", "Song colors", "Listening log", "Spotify queue", "Lyrics"]
-        case .lyrics: return ["Lyrics on the desktop", "Style", "Text effects", "Pictures", "Karaoke dot", "Size", "Movement", "Glow", "Opacity", "Colors from the album art", "Show the lyrics", "Displays", "Sync", "Earlier", "Later"]
-        case .glow: return ["Screen glow", "Edge light", "Music Sync", "Idle Glow", "Flow", "Pulse", "Thickness", "Brightness", "Corner radius", "Cover the menu bar and Dock", "Presets", "Colors from the album art", "Sensitivity", "Sound level", "Displays", "Frame rate limit", "Pause for full-screen videos and games", "On battery", "Hide the glow from screen recordings", "Show or hide the glow", "System Audio Recording"]
         case .focus: return ["Apps kept away", "Sites kept away"]
         case .daylight: return ["Ranges", "Workday", "Remaining", "Elapsed", "Menu bar", "Shortcut", "Automation"]
         case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
@@ -189,7 +180,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .tools: return ["Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text", "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Color picker", "Camera mirror", "Bluetooth on sleep", "Keep awake", "Yellow button hides", "Red button hides", "Red button blocked", "Move windows with keys", "Resize windows with keys", "Unminimize", "Universal Clipboard", "Clear on lock", "AirDrop", "Old downloads", "Calendar invites", "Capture and Translate", "QR code"]
         case .tally: return ["Tally", "How to Use", "Tutorial", "Examples", "Open This Sheet in Tally", "Calculator", "Sheets", "Keep Tally above other windows", "Key for Tally", "Open Tally", "Show in Finder", "Show the total", "Dividers reset variables", "Definition sheet", "Sheet on the Dock tile", "Subtotal", "Variables", "Scratchpad"]
         case .input: return ["Reverse scrolling", "Invert scroll", "Smooth scrolling", "Linear scrolling", "Scroll sideways", "Side buttons", "Mouse buttons", "Double click filter", "Key debounce", "Hyper key", "Caps Lock", "Hold to quit", "Hold to close", "Press twice to quit", "Shift to quit", "Caps Lock delay", "Keyboard light", "Center pointer", "Hide pointer", "Three finger middle click"]
-        case .sound: return ["Volume mixer", "Volume for each app", "Output switcher", "Preferred devices", "Device priority", "Mute microphone", "Music app"]
+        case .sound: return ["Volume mixer", "Volume for each app", "System Audio Recording", "Output switcher", "Preferred devices", "Device priority", "Mute microphone", "Music app"]
         case .appsSystem: return ["Quit apps left unused", "Hide apps left unused", "Quit all apps", "Disk image licenses", "Shortcuts banners", "Text clippings", "Safari Delete key", "TextEdit blank document"]
         case .permissions: return ["Screen Recording", "Accessibility", "Automation", "Calendar", "Files and Folders", "Privacy"]
         }
@@ -430,8 +421,6 @@ struct SettingsView: View {
         case .notices: NoticesPane()
         case .clipboard: ClipboardPane()
         case .music: MusicPane()
-        case .lyrics: LyricsPane()
-        case .glow: GlowPane()
         case .focus: FocusPane()
         case .daylight: DaylightPane()
         case .windows: WindowsPane()

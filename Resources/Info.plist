@@ -38,7 +38,7 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Perch shows and controls what is playing in Music and Spotify. When you ask it to, it empties the Trash, restarts the Mac, switches dark mode, and selects a file it made in Finder. With its Finder options on, it reads the folder in front and the selection, to paste into it, move, copy and reopen windows. It reads the message selected in Mail to copy a link to it.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Perch listens to the sound this Mac plays so the screen glow can move with the music, and takes the sound of one app to play it at the volume you set for that app. Nothing is recorded or kept.</string>
+	<string>Perch takes the sound of one app to play it at the volume you set for that app. Nothing is recorded or kept.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Perch switches Bluetooth on or off when you run the Toggle Bluetooth command, and while the Mac sleeps if you turned that on.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

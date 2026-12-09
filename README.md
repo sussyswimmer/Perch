@@ -23,10 +23,6 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
   history, a timer and a button that opens the launcher
 - Music: six card styles, a floating player, lyrics, and a full-screen player in four styles
-- Screen glow: light round the edges of the screen that moves with the music, in the colors of the album art
-  ([Rimlight](https://github.com/sussyswimmer/bordervisualizer), built in)
-- Lyrics on the desktop: the words of the song that is playing, above the wallpaper and under your windows, lit word
-  by word in eleven styles
 - Tally: a notepad that works out each line as you write it, with names, units, currencies, dates, subtotals and a
   total at the foot of each sheet
 - Folders open over the blurred wallpaper: the tile grows into a glass panel and its icons fly into a grid
@@ -225,34 +221,6 @@ listens through ScreenCaptureKit (Screen Recording permission), only while it is
 Otherwise the bars beside the notch and the particles move on a steady beat while something plays. The record's label, the bars and the drifting artwork are Core Animation layers, so they cost
 no processor time in Perch.
 
-## Lyrics on the desktop
-
-Undertone was an app of its own ([lyricsync](https://github.com/sussyswimmer/lyricsync)). It is part of Perch now,
-with one switch and no icon of its own in the menu bar. With the switch on (Settings, Desktop Lyrics, or the menu
-of the menu bar icon), the words of the song playing in Spotify or Music are drawn on the desktop: above the
-wallpaper, under the icons and under every window, each word lit as it is sung.
-
-- Style: Picked for Each Song chooses a layout, a typeface and a way of moving from the song, and the colors from
-  its cover. Or pick one of eleven styles for every song: Slant, Pop, Reel, Cascade, Tape, Spotlight, Wave, Reveal,
-  Collage, Lens, Poster.
-- Pictures: a word that names something (fire, city, snow) becomes a small picture. Text effects, the karaoke dot,
-  size, movement, glow and opacity each have a setting.
-- Sync: one offset for all songs, and Earlier and Later for the song that is playing. A song you set keeps its
-  own sync; other songs start from what the songs you set last have in common.
-- Keys: Show or Hide Desktop Lyrics, Lyrics Earlier and Lyrics Later are Perch features, so Settings, Shortcuts
-  can give each a key, and the launcher lists them.
-- Lyrics come from LRCLIB and are kept in `~/Library/Application Support/Perch/Lyrics`, so a song is asked for once.
-- Whoever used Undertone keeps the look and the sync chosen there: Perch reads Undertone's settings the first time.
-
-The drawing is a web page. `Undertone/` holds its TypeScript source; `cd Undertone && pnpm install && pnpm build`
-writes `Resources/Lyrics`, which is kept in the repository, so `build.sh` needs no Node. `DesktopLyrics.swift`
-shows the page in a clear window at the level of the desktop and plays the part Undertone's Rust core played: it
-tells the page the song, where the player is, the lyrics and the settings (`Undertone/src/bridge/perch.ts`).
-
-To check it without a player: `--lyrics-test /some/folder` draws a made-up song on the desktop for a few seconds
-and writes `lyrics.png`. `--style slant`, `--from 40` (seconds into the song), `--seconds 9` and
-`--song "title|artist|album|seconds"` (a real song, asked from LRCLIB) change what it shows.
-
 ## Folders
 
 Click an app group, the Active Apps tile, Downloads or a folder tile, in the dock or in the notch panel. The tile
@@ -281,9 +249,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Notch | The panel, the pill, its look, live activities, the Claude Code hooks |
 | Notices | The banners that drop from the notch |
 | Clipboard | Clipboard history, screenshots, the apps left out, text from the screen |
-| Music | The music tile, card and player styles, song colors, the Spotify queue |
-| Desktop Lyrics | Lyrics on the desktop: style, pictures, size, colors, displays, sync |
-| Screen Glow | The light round the screen: its switch and key, look, presets, colors, motion, displays, power |
+| Now Playing | The music tile, card and player styles, song colors, the Spotify queue |
 | Focus | Apps and sites kept away during a focus session |
 | Daylight | Ranges of hours, remaining or elapsed, the readout in the menu bar, the notice and the shortcut when a range ends |
 | Windows | The window switcher on Command-Tab, window tiling and its keys |
@@ -357,7 +323,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Location | Weather for where the Mac is (only with that setting on) | The weather uses the city |
 | Full Disk Access | Perch Cleaner: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
-| System Audio Recording | The screen glow follows the sound the Mac plays | A soft glow that does not move with the music |
+| System Audio Recording | A volume for each app (Settings, Sound) | That app's level is left alone |
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
 | Automation (Finder, Mail) | ⌘V as a file, move and copy to a folder, invert, reopened windows, ⌘Q in Finder; the link of a Mail message | That one action says where to allow it |
 | Screen Recording (also) | Capture and Translate, scanning a code on the screen | The box asks for it first |
@@ -374,8 +340,7 @@ Perch keeps everything on the Mac, with these exceptions:
 
 - The Weather tile sends the place to Open-Meteo: the city (then its coordinates), or with the location setting on,
   where the Mac is, rounded to about a kilometer. Apple's geocoder names the town for that rounded place.
-- Now Playing loads a Spotify track's artwork from Spotify. So does the screen glow, for its colors.
-- The screen glow listens to the sound the Mac plays, never the microphone, and keeps none of it.
+- Now Playing loads a Spotify track's artwork from Spotify.
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 - Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
@@ -430,13 +395,8 @@ the Dock as it found it on quit.
 - `Sources/Perch/Spaces.swift`, `Library.swift`, `WallpaperStudio.swift`: Space switcher and keys, widget library, wallpapers
 - `Sources/Perch/Notch.swift`, `NotchView.swift`, `NotchStore.swift`: the notch panel (windows and pointer, views, settings and tiles)
 - `Sources/Perch/Notices.swift`, `NotchTools.swift`, `Clipboard.swift`: notices; countdown and shelf actions; clipboard history
-- `Sources/Perch/Glow.swift`, `GlowPane.swift`: the screen glow's switch, key and settings pane. The other `Glow*.swift`
-  files, `Sources/CRimlight`, `Resources/Glow` and `vendor/Rimlight` are Rimlight's own code and engine
-  (`vendor/Rimlight/README.md`). `Perch --glow-test /some/folder` lights the screens for a few seconds and saves a picture.
 - `Sources/Perch/MusicStyles.swift`, `PlayerWindow.swift`, `LayerMotion.swift`: music cards and lyrics, the full-screen and
   floating players, and the Core Animation views for motion that never stops
-- `Sources/Perch/DesktopLyrics.swift`, `LyricsPane.swift`, `Undertone/`, `Resources/Lyrics`: the lyrics on the desktop, their
-  settings pane, the source of the page that draws them, and that page built
 - `Sources/Perch/FolderExpand.swift`, `MoreTiles.swift`, `NotchSettings.swift`: the folder animation, the picture and words tiles, the settings pane
 - `Sources/Perch/AppTiles.swift`, `Displays.swift`, `CalendarTab.swift`: app, link and spacer tiles; docks on other displays; the Calendar tab
 - `Sources/Perch/Hardware.swift`: headphone battery, the keyboard light, the special keys and loudness. It looks the

@@ -311,16 +311,6 @@ enum FeatureCatalog {
 
     private static let music = FeatureGroup(id: "music", title: "Music", switches: [
         FeatureSwitch(
-            id: "lyrics", title: "Lyrics on the desktop",
-            isOn: { DesktopLyrics.shared.enabled },
-            set: { DesktopLyrics.shared.setEnabled($0) }
-        ),
-        FeatureSwitch(
-            id: "glow", title: "Screen glow",
-            isOn: { ScreenGlow.shared.enabled },
-            set: { ScreenGlow.shared.setEnabled($0) }
-        ),
-        FeatureSwitch(
             id: "music.lockScreen", title: "Music on the lock screen",
             isOn: { LockScreenMusic.shared.enabled },
             set: { LockScreenMusic.shared.setEnabled($0) }
@@ -565,9 +555,7 @@ struct FeatureToggle: View {
     @ObservedObject private var notch = NotchPrefs.shared
     @ObservedObject private var system = SystemPrefs.shared
     @ObservedObject private var carrier = Carrier.shared
-    @ObservedObject private var lyrics = DesktopLyrics.shared
     @ObservedObject private var wheel = Wheel.shared
-    @ObservedObject private var glow = ScreenGlow.shared
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
@@ -596,9 +584,7 @@ struct FeaturesPane: View {
     @ObservedObject private var notch = NotchPrefs.shared
     @ObservedObject private var system = SystemPrefs.shared
     @ObservedObject private var carrier = Carrier.shared
-    @ObservedObject private var lyrics = DesktopLyrics.shared
     @ObservedObject private var wheel = Wheel.shared
-    @ObservedObject private var glow = ScreenGlow.shared
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared

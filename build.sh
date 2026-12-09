@@ -7,22 +7,10 @@ cd "$(dirname "$0")"
 BUILD="${PERCH_BUILD_DIR:-build}"
 APP="$BUILD/Perch.app"
 mkdir -p "$BUILD"
-# The screen glow is Rimlight's (vendor/Rimlight/README.md): a small C part, compiled here, and
-# its engine, a library that goes into the app further down. The library is linked weakly, so a
-# copy of Perch without it still opens. The audio tap the glow listens through needs macOS 14.4.
-GLOW="$BUILD/CRimlight"
-mkdir -p "$GLOW"
-for SOURCE in Sources/CRimlight/*.c; do
-  clang -O2 -target arm64-apple-macos14.4 -I Sources/CRimlight/include \
-    -c "$SOURCE" -o "$GLOW/$(basename "$SOURCE" .c).o"
-done
 swiftc -O -parse-as-library -swift-version 5 \
   -target arm64-apple-macos14.4 \
   -module-cache-path "$BUILD/ModuleCache" \
-  -I Sources/CRimlight/include \
-  Sources/Perch/*.swift "$GLOW"/*.o \
-  -L vendor/Rimlight -Xlinker -weak-lRimlightCore \
-  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  Sources/Perch/*.swift \
   -o "$BUILD/Perch"
 
 rm -rf "$APP"
@@ -59,18 +47,6 @@ fi
 # The film's lines over the mark, for Perch Cleaner's window and its plate in Settings.
 if [ -d Resources/Cleaner ]; then
   cp -R Resources/Cleaner "$APP/Contents/Resources/Cleaner"
-fi
-# The engine of the screen glow, and its shader. Metal compiles the shader when the glow first
-# starts and cannot follow an #include, so the header goes into the file here.
-mkdir -p "$APP/Contents/Frameworks"
-cp vendor/Rimlight/libRimlightCore.dylib "$APP/Contents/Frameworks/libRimlightCore.dylib"
-awk 'FNR == NR { header = header $0 "\n"; next }
-     /^#include "glow_math.h"/ { printf "%s", header; next }
-     { print }' Sources/CRimlight/include/glow_math.h Resources/Glow/Glow.metal > "$APP/Contents/Resources/Glow.metal"
-# The page that draws the lyrics on the desktop. It is built from the Undertone folder
-# (cd Undertone && pnpm install && pnpm build) and kept in the repository, so this script needs no Node.
-if [ -d Resources/Lyrics ]; then
-  cp -R Resources/Lyrics "$APP/Contents/Resources/Lyrics"
 fi
 # The wheel: a helper app of its own that Perch runs as a child process, with its FFmpeg, bsdtar
 # and PDFium beside it. Scripts/wheel.sh builds vendor/Perch Wheel.app. Without it Perch still
@@ -113,15 +89,14 @@ if [ -z "$IDENTITY" ] && [ -f "$SIGN_DIR/signing.keychain-db" ] && [ -f "$SIGN_D
 fi
 SIGN=(codesign --force --sign "${IDENTITY:--}")
 if [ -n "$SIGN_KEYCHAIN" ]; then SIGN+=(--keychain "$SIGN_KEYCHAIN"); fi
-# The helper and the programs in it first, each one, then the glow's library, then the extension
-# with its sandbox, then the app around them.
+# The helper and the programs in it first, each one, then the extension with its sandbox, then
+# the app around them.
 if [ -d "$HELPER" ]; then
   for PART in "$HELPER"/Contents/MacOS/* "$HELPER"/Contents/Frameworks/*.dylib; do
     if [ "$(basename "$PART")" != PerchWheel ]; then "${SIGN[@]}" "$PART"; fi
   done
   "${SIGN[@]}" "$HELPER"
 fi
-"${SIGN[@]}" "$APP/Contents/Frameworks/libRimlightCore.dylib"
 "${SIGN[@]}" --entitlements Resources/PerchFinder.entitlements "$APPEX"
 "${SIGN[@]}" "$APP"
 echo "Built $APP (signed: ${IDENTITY:-ad-hoc})"
