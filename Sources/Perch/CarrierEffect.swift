@@ -136,12 +136,20 @@ final class CarrierOverlay {
         let mine = run
         let style = style ?? PortalStyle.next
         guard let file else {
-            show(Self.samplePicture(), count: count, backdrop: backdrop, style: style, run: mine)
+            let sample = Decoded(image: Self.samplePicture())
+            DispatchQueue.global(qos: .userInitiated).async {
+                PortalStyle.warm(style)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.show(sample.image, count: count, backdrop: backdrop, style: style, run: mine) }
+                }
+            }
             return
         }
-        // The picture is read away from the main thread: a large one takes a moment.
+        // The picture is read away from the main thread: a large one takes a moment. Clay and Glass
+        // get the graphics card ready there too.
         DispatchQueue.global(qos: .userInitiated).async {
             let read = Decoded(image: Self.thumbnail(file))
+            PortalStyle.warm(style)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self.show(read.image, count: count, backdrop: backdrop, style: style, run: mine) }
             }
@@ -152,9 +160,16 @@ final class CarrierOverlay {
         let image: CGImage?
     }
 
+    /// Takes the arrival off the screen, and stops what draws by its own clock in it (Clay, Glass):
+    /// a window put away keeps its views, so they would not stop by themselves.
+    private func close() {
+        (panel?.contentView as? CarrierScene)?.players.forEach { $0.stop() }
+        panel?.orderOut(nil)
+    }
+
     private func show(_ picture: CGImage?, count: Int, backdrop: Bool, style: PortalStyle, run mine: Int) {
         guard run == mine, let picture, let screen = NSScreen.screens.first else { return }
-        panel?.orderOut(nil)
+        close()
 
         let panel = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
@@ -179,7 +194,7 @@ final class CarrierOverlay {
         DispatchQueue.main.asyncAfter(deadline: .now() + (reduced ? Self.length : style.length) + 0.15) {
             MainActor.assumeIsolated {
                 guard self.run == mine else { return }
-                self.panel?.orderOut(nil)
+                self.close()
                 self.panel = nil
             }
         }
@@ -224,6 +239,8 @@ final class CarrierOverlay {
 /// The layers of one arrival. Times are seconds from the moment the picture is whole on this Mac.
 final class CarrierScene: NSView {
     private(set) var start: CFTimeInterval = 0
+    /// What draws by its own clock in this scene (Clay, Glass), held and stopped with it.
+    var players: [PortalPlayer] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -234,6 +251,11 @@ final class CarrierScene: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { players.forEach { $0.stop() } }
+    }
 
     /// Adds one animation that keeps its last value. The first one on a key path also holds its
     /// first value until it begins; a later one takes over from it at its own time.
@@ -256,6 +278,7 @@ final class CarrierScene: NSView {
     func hold(at time: Double) {
         layer?.speed = 0
         layer?.timeOffset = start + time
+        players.forEach { $0.hold(at: time) }
     }
 
     func build(picture: CGImage, count: Int, notchDrop: CGFloat, reduced: Bool, backdrop: Bool, scale: CGFloat, style: PortalStyle = .courier) {
@@ -557,8 +580,9 @@ final class CarrierScene: NSView {
 
 /// --carrier-frames <dir>   plays the arrival over a grey backdrop and saves pictures of it.
 ///                          --picture <file> and --count <n> choose what arrives, --style <name>
-///                          which arrival (courier, signal, comet, teletype, tunnel, balloon, rocket, warp, ufo,
-///                          blackhole, satellite, lightning, volcano, tornado, hologram, dragon, hat, glitch).
+///                          which arrival (courier, signal, comet, clay, glass). With --watch it saves
+///                          nothing: taking a picture holds the main thread, which stops Glass, so to
+///                          see that one move, record the screen while it plays.
 /// --carrier-serve <dir>    runs the server alone with a key it prints and saves into <dir>, until it
 ///                          is stopped. --port <n>, --pages <dir>, --effect. No setting is read or written.
 /// --carrier-try            the real thing without the rest of Perch: the server on the real port
@@ -588,7 +612,7 @@ enum CarrierCheck {
             let times = style == .courier
                 ? [0.3, 0.6, 0.9, 1.25, 1.6, 2.1, 2.45, 2.7]
                 : [0.25, 0.5, 0.75, 1.0, 1.2, 1.4, 1.6, 1.85, 2.2, 2.7, 3.05, 3.3].map { $0 * style.length / 4.0 }
-            for (index, time) in times.enumerated() {
+            for (index, time) in times.enumerated() where !CommandLine.arguments.contains("--watch") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + time) {
                     MainActor.assumeIsolated { capture(to: directory + "/arrival-" + String(index + 1) + ".png") }
                 }

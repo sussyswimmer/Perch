@@ -68,15 +68,11 @@ h1,p{margin:0}
 .launching .fly .b{animation:flap .24s step-end -.12s infinite}
 .launching .card{animation:swing .46s ease-in-out infinite alternate}
 
-/* The other ways to send. The bird stays on its perch and the picture leaves by itself, or (the
-   balloon) the whole perch is lifted away. */
+/* The other ways to send. The bird stays on its perch and the picture leaves by itself. */
 .away .cord{opacity:0}
-.away .stage,.floating .stage{z-index:3}
+.away .stage{z-index:3}
 .away .trail{z-index:4}
 .trail i.bit{opacity:1}
-.lift{position:absolute;left:calc(var(--cell) * -8);top:calc(var(--cell) * -21);width:calc(var(--cell) * 16);height:calc(var(--cell) * 21);opacity:0;transform-origin:50% 100%;pointer-events:none}
-.lift svg{display:block;width:100%;height:100%;overflow:visible}
-.floating .card{animation:swing .9s ease-in-out infinite alternate}
 
 .say{position:relative;z-index:2}
 h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:-.04em;text-wrap:balance}
@@ -120,7 +116,6 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
 
   <div class="stage" id="stage" aria-hidden="true">
     <div class="roost" id="roost">
-      <span class="lift" id="lift"></span>
       <span class="perch"></span>
       <span class="bird sit" id="sit"></span>
       <div class="load" id="load">
@@ -154,7 +149,7 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
   var still = window.matchMedia('(prefers-reduced-motion: reduce)');
   function $(id) { return document.getElementById(id); }
   var app = $('app'), pick = $('pick'), choose = $('choose'), retry = $('retry'), meter = $('meter');
-  var load = $('load'), sit = $('sit'), card = $('card'), more = $('more'), roost = $('roost'), gate = $('gate'), trail = $('trail'), lift = $('lift');
+  var load = $('load'), sit = $('sit'), card = $('card'), more = $('more'), roost = $('roost'), gate = $('gate'), trail = $('trail');
   // The picture on the card. It is made when a picture is chosen, so the page never holds an empty one.
   var thumb = null;
 
@@ -177,9 +172,6 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
   }
   sit.innerHTML = '<svg viewBox="' + VIEW + '">' + bird(0) + '</svg>';
   $('fly').innerHTML = '<svg viewBox="' + VIEW + '"><g class="a">' + bird(8) + '</g><g class="b">' + bird(-3.4) + '</g></svg>';
-  // The balloon, tied to both ends of the perch.
-  lift.innerHTML = '<svg viewBox="0 0 16 21"><path d="M8 9.4 1.2 21M8 9.4 14.8 21" fill="none" stroke="rgba(255,255,255,.64)" stroke-width=".25"/>' +
-    '<ellipse cx="8" cy="4.6" rx="3.7" ry="4.4" fill="#fff"/><path d="M7.3 9.4h1.4L8 8.6z" fill="#fff"/></svg>';
 
   for (var i = 0; i < 16; i++) meter.appendChild(document.createElement('i'));
 
@@ -284,8 +276,9 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
     }
   }
   function unhang() {
-    app.classList.remove('loaded', 'launching', 'away', 'floating');
+    app.classList.remove('loaded', 'launching', 'away');
     card.style.transformOrigin = '';
+    card.style.overflow = '';
     if (thumb) thumb.remove();
     thumb = null;
     if (thumbURL && thumbURL !== SAMPLE) URL.revokeObjectURL(thumbURL);
@@ -375,75 +368,42 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
       ], { duration: 760, fill: 'forwards' });
       return flight.finished.then(function () { unhang(); flight.cancel(); return ring.finished; }).then(sweep);
     },
-    // The perch takes it in a line at a time, the way the Mac prints it out.
-    teletype: function () {
+    // Pressed down like clay, it springs back up and is gone over the top.
+    clay: function () {
       app.classList.add('away');
-      var ring = pulse(1500);
-      // From the lower edge of the perch to the top of the card.
-      var tall = card.getBoundingClientRect().height, gap = 24;
-      var feed = card.animate([
-        { transform: 'translateY(0)', clipPath: 'inset(-12px -40px -60px -40px)', easing: 'ease-in' },
-        { transform: 'translateY(' + (-gap) + 'px)', clipPath: 'inset(0px -40px -60px -40px)', offset: gap / (tall + gap), easing: 'steps(12, end)' },
-        { transform: 'translateY(' + (-(tall + gap)) + 'px)', clipPath: 'inset(' + tall + 'px -40px -60px -40px)' }
-      ], { duration: 1250, fill: 'forwards' });
-      sit.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-4px)' }, { transform: 'translateY(0)' }], { duration: 190, delay: 220, iterations: 5 });
-      return feed.finished.then(function () { unhang(); feed.cancel(); return ring.finished; }).then(sweep);
-    },
-    // The gate draws it in: it turns and shrinks up into the lines.
-    tunnel: function () {
-      app.classList.add('away');
+      var ring = pulse(1300);
       var box = card.getBoundingClientRect();
-      var dx = window.innerWidth / 2 - (box.left + box.width / 2), dy = -(box.top + box.height / 2);
-      card.style.transformOrigin = '50% 50%';
-      var ring = gate.animate([
-        { opacity: 0.8 },
-        { opacity: 1, offset: 0.28 },
-        { opacity: 1, offset: 0.8 },
-        { opacity: 0.8 }
-      ], { duration: 1350, easing: 'ease-in-out' });
+      card.style.transformOrigin = '50% 100%';
       var flight = card.animate([
-        { transform: 'translate(0,0) rotate(0deg) scale(1)', easing: 'ease-out' },
-        { transform: 'translate(0,12px) rotate(-10deg) scale(1.05)', offset: 0.22, easing: 'cubic-bezier(.6,0,.9,.4)' },
-        { transform: 'translate(' + dx + 'px,' + dy + 'px) rotate(320deg) scale(.03)' }
-      ], { duration: 980, fill: 'forwards' });
+        { transform: 'translateY(0) scale(1,1)', easing: 'cubic-bezier(.3,0,.2,1)' },
+        { transform: 'translateY(4px) scale(1.12,.82)', offset: 0.28, easing: 'cubic-bezier(.2,.9,.3,1.3)' },
+        { transform: 'translateY(-12px) scale(.93,1.1)', offset: 0.44, easing: 'cubic-bezier(.6,0,.9,.4)' },
+        { transform: 'translateY(' + (-(box.bottom + 40)) + 'px) scale(.5,.72)' }
+      ], { duration: 900, fill: 'forwards' });
       return flight.finished.then(function () { unhang(); flight.cancel(); return ring.finished; }).then(sweep);
     },
-    // A balloon fills above the bird and lifts the whole perch away, picture and all.
-    balloon: function (at) {
-      app.classList.add('floating');
-      var ring = pulse(2100);
-      var blow = lift.animate([{ opacity: 0, transform: 'scale(.2)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 340, fill: 'forwards', easing: 'cubic-bezier(.2,0,0,1)' });
-      var up = -(at.top + card.getBoundingClientRect().height + 90);
-      var flight = roost.animate([
-        { transform: 'translate(0,0) rotate(0deg)', easing: 'ease-in-out' },
-        { transform: 'translate(0,6px) rotate(0deg)', offset: 0.18, easing: 'ease-in-out' },
-        { transform: 'translate(-16px,' + (up * 0.36) + 'px) rotate(-5deg)', offset: 0.5, easing: 'ease-in-out' },
-        { transform: 'translate(14px,' + (up * 0.7) + 'px) rotate(4deg)', offset: 0.76, easing: 'ease-in' },
-        { transform: 'translate(0,' + up + 'px) rotate(0deg)' }
-      ], { duration: 1900, fill: 'forwards' });
-      return flight.finished.then(function () {
-        unhang();
-        flight.cancel();
-        blow.cancel();
-        roost.animate([{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
-        return ring.finished;
-      }).then(sweep);
+    // It rounds into a drop and rises up into the top of the screen.
+    glass: function () {
+      app.classList.add('away');
+      var ring = pulse(1400);
+      var box = card.getBoundingClientRect();
+      var side = Math.min(box.width, box.height) * 0.5;
+      card.style.transformOrigin = '50% 50%';
+      card.style.overflow = 'hidden';
+      var drop = card.animate([
+        { borderRadius: getComputedStyle(card).borderRadius, transform: 'translateY(0) scale(1,1)', easing: 'cubic-bezier(.4,0,.2,1)' },
+        { borderRadius: '50%', transform: 'translateY(6px) scale(' + side / box.width + ',' + side / box.height + ')', offset: 0.45, easing: 'cubic-bezier(.6,0,.9,.4)' },
+        { borderRadius: '50%', transform: 'translateY(' + (-(box.top + box.height)) + 'px) scale(' + side * 0.55 / box.width + ',' + side * 0.9 / box.height + ')' }
+      ], { duration: 1000, fill: 'forwards' });
+      return drop.finished.then(function () { unhang(); drop.cancel(); return ring.finished; }).then(sweep);
     }
-  };
-
-  // An arrival with no send of its own here borrows the nearest one.
-  const BORROW = {
-    rocket: 'comet', warp: 'comet', volcano: 'comet', dragon: 'comet',
-    ufo: 'tunnel', blackhole: 'tunnel', tornado: 'tunnel',
-    satellite: 'signal', lightning: 'signal', hologram: 'signal', glitch: 'signal',
-    hat: 'balloon'
   };
 
   function launch() {
     if (still.matches) {
       return load.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(function (fade) { unhang(); fade.cancel(); });
     }
-    return (SEND[look] || SEND[BORROW[look]] || SEND.courier)(roost.getBoundingClientRect());
+    return (SEND[look] || SEND.courier)(roost.getBoundingClientRect());
   }
 
   function begin(files) {

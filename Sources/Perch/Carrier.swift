@@ -504,7 +504,7 @@ final class CarrierServer: @unchecked Sendable {
     private func style(for batch: String) -> String {
         guard look == "shuffle" else { return look }
         if let known = looks.first(where: { $0.batch == batch }) { return known.style }
-        let picked = (PortalStyle.allCases.randomElement() ?? .courier).rawValue
+        let picked = (PortalStyle.offered.randomElement() ?? .courier).rawValue
         looks.append((batch: batch, style: picked))
         if looks.count > 24 { looks.removeFirst() }
         return picked

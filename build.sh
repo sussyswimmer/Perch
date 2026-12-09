@@ -36,10 +36,6 @@ fi
 if [ -d Resources/Carrier ]; then
   cp -R Resources/Carrier "$APP/Contents/Resources/Carrier"
 fi
-# The pictures the Portal arrivals are made of.
-if [ -d Resources/Portal ]; then
-  cp -R Resources/Portal "$APP/Contents/Resources/Portal"
-fi
 # The Fur and Clay icon packs of Settings > Icons.
 if [ -d Resources/IconPacks ]; then
   cp -R Resources/IconPacks "$APP/Contents/Resources/IconPacks"
