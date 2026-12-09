@@ -27,7 +27,7 @@ enum TallyCheck {
         let name: String
         let phase: Int
         let rows: [Row]
-        /// Asked one line at a time, as the Launcher and the notch search ask.
+        /// Asked one line at a time, as the Launcher asks.
         var launcher = false
 
         /// Rows written "input | answer". An empty answer means none, "*" any, "~€" one that starts with €.
@@ -147,7 +147,7 @@ enum TallyCheck {
         1/3 | 0.33
         1 / 0 |
         """),
-        Group("Launcher and notch search", phase: 1, launcher: true, """
+        Group("Launcher", phase: 1, launcher: true, """
         lunch was $55 + 25% tip | $68.75
         $1,200 + 15% tax | $1,380.00
         15% of 230 | 34.5
@@ -263,7 +263,7 @@ enum TallyCheck {
         per person = 3 | 3
         $120 per 4 | $30.00
         """),
-        Group("Launcher and notch search, sheet lines", phase: 3, launcher: true, """
+        Group("Launcher, sheet lines", phase: 3, launcher: true, """
         rent = $5 + $3 |
         subtotal |
         total |

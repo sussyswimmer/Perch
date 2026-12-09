@@ -4,7 +4,7 @@ import ScreenCaptureKit
 import SwiftUI
 import Vision
 
-// Text out of pictures, and answers in the search field: sums, units and currencies.
+// Text out of pictures, and answers in the launcher: sums, units and currencies.
 
 // MARK: 8. Text in pictures
 
@@ -298,29 +298,5 @@ enum Calculator {
     static func dateAnswer(for typed: String) -> Answer? {
         guard let result = TallyEngine.shared.dateAnswer(for: typed), let text = result.answer else { return nil }
         return Answer(text: text, detail: typed + " =", copy: result.copy ?? text)
-    }
-}
-
-/// The answer of a sum or a conversion, at the top of the search results.
-struct AnswerRow: View {
-    let answer: Calculator.Answer
-    @ObservedObject private var search = NotchSearch.shared
-    @ObservedObject private var money = CurrencyRates.shared
-    @Environment(\.tile) private var t
-
-    var body: some View {
-        // Asked again here, so an answer that waited for the rates appears when they arrive.
-        let shown = Calculator.answer(for: search.query) ?? answer
-        HStack(spacing: 10) {
-            Image(systemName: "equal").font(.system(size: 16, weight: .semibold)).foregroundStyle(t.fg)
-            Text(shown.text).font(.system(size: 20, weight: .bold)).monospacedDigit()
-            Text(shown.detail).font(.system(size: 11)).foregroundStyle(t.dim).lineLimit(1)
-            Spacer(minLength: 4)
-            Text("↩ Copy").font(.system(size: 10, weight: .semibold)).foregroundStyle(t.dim)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .background(t.fg.opacity(0.06), in: Film.shape(Film.Radius.m))
-        .overlay(Film.shape(Film.Radius.m).strokeBorder(t.fg.opacity(0.14), lineWidth: 1))
     }
 }

@@ -54,7 +54,7 @@ struct NotchActivity: Equatable {
     /// True while the timer shows a hundred minutes or more, which takes one more digit.
     var longTimer = false
 
-    /// Room for the other live things: Claude Code, camera and microphone, a recording, a focus session, a sleep timer.
+    /// Room for the other live things: Claude Code, a recording, a focus session, a sleep timer.
     var extraLeft: CGFloat = 0
     var extraRight: CGFloat = 0
 
@@ -110,8 +110,8 @@ enum NotchLayout {
         case .expanded:
             return g.expanded
         case .notice:
-            let width: CGFloat = notice?.isSlim == true ? 280 : notice?.isTall == true ? 400 : 320
-            return CGSize(width: max(width, g.pill.width + 80), height: (g.hasNotch ? g.pill.height : 0) + (notice?.isTall == true ? 104 : 58))
+            let width: CGFloat = notice?.isSlim == true ? 280 : 320
+            return CGSize(width: max(width, g.pill.width + 80), height: (g.hasNotch ? g.pill.height : 0) + 58)
         case .compact:
             if g.hasNotch {
                 let sides = wings(g, activity)
@@ -256,7 +256,7 @@ final class NotchController: ObservableObject {
         guard let surface = surfaces.first(where: { $0.screenID == number }) ?? surfaces.first else { return }
         expand(surface)
         heldByKey = surface
-        // Key, so that Escape and the search field work without a click.
+        // Key, so that Escape works without a click.
         surface.panel.makeKeyAndOrderFront(nil)
     }
 
@@ -417,13 +417,12 @@ final class NotchController: ObservableObject {
                     continue
                 }
                 if !surface.hovering { surface.hovering = true }
-                // With a timer's buttons on the pill, the pointer gets time to reach them. A message
-                // notice is answered where it is, so resting on it does not open the panel.
+                // With a timer's buttons on the pill, the pointer gets time to reach them.
                 let wait = NotchActivity.current.timer ? 0.55 : 0.16
                 // Files open the Shelf, unless that tab was switched off in Settings.
                 if files, NotchPrefs.shared.shows(.shelf) {
                     expand(surface, tab: .shelf)
-                } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0, NoticeCenter.shared.current?.isTall != true {
+                } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0 {
                     if let since = surface.hoverSince {
                         if now.timeIntervalSince(since) > wait { expand(surface) }
                     } else {
@@ -441,8 +440,7 @@ final class NotchController: ObservableObject {
         // A menu or an alert opened from the panel: the pointer is on it, not on the panel.
         if RunLoop.current.currentMode == .eventTracking || NSApp.modalWindow != nil { return true }
         if !(surface.panel.childWindows ?? []).isEmpty { return true }
-        if FolderOverlay.shared.isOpen { return true }
-        return surface.panel.isKeyWindow && !NotchSearch.shared.query.isEmpty
+        return FolderOverlay.shared.isOpen
     }
 
     func expand(_ surface: NotchSurface, tab: NotchTab? = nil) {
@@ -464,7 +462,6 @@ final class NotchController: ObservableObject {
         surface.expanded = false
         surface.hoverSince = nil
         NotchStore.shared.editing = false
-        NotchSearch.shared.query = ""
         surface.panel.makeFirstResponder(nil)
         if !surfaces.contains(where: { $0.expanded }), detached?.isVisible != true { NotchStore.shared.visible = false }
         refreshShapes()

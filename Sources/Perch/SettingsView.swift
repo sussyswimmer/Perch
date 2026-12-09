@@ -160,7 +160,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Opening animation", "Icon in the menu bar", "Screen time count"]
-        case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Opening animation", "Tabs of the panel", "Search field in the panel", "Camera and microphone dots", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
+        case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Opening animation", "Tabs of the panel", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
         case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Scan Everything", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Space Lens", "Disk map", "Largest files", "Applications", "Uninstall", "Reset an app", "App updates", "Startup items", "Login items", "Launch agents", "Browser extensions", "Plug-ins", "Full Disk Access", "Places Perch Cleaner skips"]
         case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
         case .appearance: return ["Palette", "Match the wallpaper", "Corner radius", "Border", "Tile color", "Tile strength", "Accent", "Gauge colors"]
@@ -168,8 +168,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
         case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
         case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]
-        case .notch: return ["Notch", "Show the panel", "Panel on every display", "Open when the pointer rests on it", "Pill width", "Pill height", "Glass or black panel", "Picture in the panel", "Dim the screen", "Tabs", "Search field", "Live activities", "Camera and microphone dots", "Claude Code"]
-        case .notices: return ["Power", "Bluetooth headphones", "Finished downloads", "Volume", "Brightness and keyboard light", "Messages"]
+        case .notch: return ["Notch", "Show the panel", "Panel on every display", "Open when the pointer rests on it", "Pill width", "Pill height", "Glass or black panel", "Picture in the panel", "Dim the screen", "Tabs", "Live activities", "Claude Code"]
+        case .notices: return ["Power", "Bluetooth headphones", "Finished downloads"]
         case .clipboard: return ["Clipboard history", "Screenshots", "Link previews", "Apps left out of the history", "Clear history", "Text from the screen"]
         case .music: return ["Music", "Music tile", "Hide the tile when nothing is playing", "Card in the panel", "Floating player", "Full-screen player", "Particles", "Song colors", "Listening log", "Spotify queue", "Lyrics"]
         case .lyrics: return ["Lyrics on the desktop", "Style", "Text effects", "Pictures", "Karaoke dot", "Size", "Movement", "Glow", "Opacity", "Colors from the album art", "Show the lyrics", "Displays", "Sync", "Earlier", "Later"]

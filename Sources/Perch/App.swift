@@ -672,12 +672,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return AnyView(NotchRoot(surface: surface))
                 }))
             }
-            if hasNotch {
-                shots.append((tag + "-open-search", size, {
-                    NotchSearch.shared.showDemo()
-                    return AnyView(NotchRoot(surface: surface))
-                }))
-            }
         }
         if let now = MediaController.shared.now {
             shots.append(("music-cards-wide", CGSize(width: 1160, height: 470), {

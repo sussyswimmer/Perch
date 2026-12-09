@@ -5,10 +5,10 @@ import Foundation
 // run wins, so "lunch was $55 + 25% tip" answers $68.75. It reads the characters itself and never
 // runs typed text as code, the same promise the old Sum parser made.
 
-/// What a calculator gives the Launcher, the notch search and the sheets. TallyEngine is Perch's
+/// What a calculator gives the Launcher and the sheets. TallyEngine is Perch's
 /// own; a licensed engine could stand behind the same two calls later.
 protocol CalcEngine {
-    /// One line on its own: what the Launcher and the notch search ask. Nil unless something was
+    /// One line on its own: what the Launcher asks. Nil unless something was
     /// worked out, so an app name with a number in it ("iPhone 15") gets no answer row.
     func answer(for line: String) -> LineResult?
     /// A whole sheet, top to bottom, because later lines depend on earlier ones.

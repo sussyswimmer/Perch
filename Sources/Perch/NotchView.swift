@@ -248,7 +248,6 @@ struct NotchPanelContent: View {
     /// The measurements of the display the panel hangs from. Nil in the detached window.
     var geometry: NotchGeometry?
     @ObservedObject private var store = NotchStore.shared
-    @ObservedObject private var search = NotchSearch.shared
     @ObservedObject private var prefs = NotchPrefs.shared
 
     var body: some View {
@@ -257,18 +256,14 @@ struct NotchPanelContent: View {
         VStack(spacing: NotchLayout.barGap) {
             NotchToolbar(surface: surface, housing: housing).frame(height: geometry?.bar ?? NotchLayout.toolbar)
             Group {
-                if !search.query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    SearchResults()
-                } else {
-                    // A tab that was switched off in Settings gives way to the first one left.
-                    switch prefs.shown(store.tab) {
-                    case .home: HomeTab()
-                    case .live: LiveTab()
-                    case .calendar: CalendarTab()
-                    case .shelf: ShelfTab()
-                    case .clips: ClipsTab()
-                    case .timer: TimerTab()
-                    }
+                // A tab that was switched off in Settings gives way to the first one left.
+                switch prefs.shown(store.tab) {
+                case .home: HomeTab()
+                case .live: LiveTab()
+                case .calendar: CalendarTab()
+                case .shelf: ShelfTab()
+                case .clips: ClipsTab()
+                case .timer: TimerTab()
                 }
             }
             .frame(height: NotchStore.tileHeight)
@@ -281,36 +276,29 @@ struct NotchToolbar: View {
     /// Width of the camera housing when the row sits in the band beside it. Nil for a row of its own.
     var housing: CGFloat?
     @ObservedObject private var store = NotchStore.shared
-    @ObservedObject private var search = NotchSearch.shared
     @ObservedObject private var prefs = NotchPrefs.shared
     @Environment(\.tile) private var t
 
     /// The band beside the housing is as low as the menu bar, so the buttons are smaller there.
     private var side: CGFloat { housing == nil ? 26 : 22 }
-    /// The corner of a key and of the search field, for their height.
+    /// The corner of a key, for its height.
     private var corner: CGFloat { side < 26 ? Film.Radius.s : Film.Radius.m }
 
     var body: some View {
         if let housing {
-            // The tabs to the left of the housing, the search field and the window buttons to its right.
+            // The tabs to the left of the housing, the launcher and the window buttons to its right.
             HStack(spacing: 0) {
                 HStack(spacing: 4) { tabs }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Color.clear.frame(width: housing + 2 * NotchLayout.wingGap)
-                HStack(spacing: 5) {
-                    if prefs.search { field(width: nil).frame(maxWidth: 200) }
-                    tools
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                HStack(spacing: 5) { tools }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         } else {
-            ZStack {
-                HStack(spacing: 6) {
-                    tabs
-                    Spacer(minLength: 0)
-                    tools
-                }
-                if prefs.search { field(width: 200) }
+            HStack(spacing: 6) {
+                tabs
+                Spacer(minLength: 0)
+                tools
             }
         }
     }
@@ -318,13 +306,12 @@ struct NotchToolbar: View {
     @ViewBuilder private var tabs: some View {
         ForEach(prefs.tabs) { tab in
             // The open tab shows its name beside its symbol, so the row of symbols is labeled.
-            round(tab.symbol, tab.title, active: prefs.shown(store.tab) == tab && search.query.isEmpty, named: prefs.shown(store.tab) == tab && search.query.isEmpty) {
-                search.query = ""
+            round(tab.symbol, tab.title, active: prefs.shown(store.tab) == tab, named: prefs.shown(store.tab) == tab) {
                 store.tab = tab
             }
         }
         // This one belongs to the Widgets tab. It stands with the tabs, so nothing else moves when it comes and goes.
-        if prefs.shown(store.tab) == .home, search.query.isEmpty {
+        if prefs.shown(store.tab) == .home {
             round("slider.horizontal.3", store.editing ? "Done rearranging" : "Rearrange, resize, swap or remove widgets", active: store.editing) {
                 withAnimation(Motion.snappy) { store.editing.toggle() }
             }
@@ -333,6 +320,11 @@ struct NotchToolbar: View {
     }
 
     @ViewBuilder private var tools: some View {
+        // Apps, files, sums and commands are found in the launcher. This opens it even with its key off.
+        round("magnifyingglass", "Launcher", active: false) {
+            NotchController.shared.collapseAll()
+            Launcher.shared.show()
+        }
         if surface != nil {
             round("macwindow.on.rectangle", "Open as a window", active: false) { NotchController.shared.detach() }
         } else {
@@ -342,28 +334,6 @@ struct NotchToolbar: View {
             NotchController.shared.collapseAll()
             AppDelegate.shared?.showSettings(pane: .notch)
         }
-    }
-
-    /// The search field. With no width given it takes the room it is offered.
-    private func field(width: CGFloat?) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(Film.secondary)
-            TextField("Search", text: $search.query, prompt: Text("Search apps and files").foregroundColor(Film.label))
-                .textFieldStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Film.ink)
-                .onSubmit { search.submit() }
-            if !search.query.isEmpty {
-                Button { search.query = "" } label: {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Film.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear the search")
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(width: width, height: side)
-        .filmPane(Film.well, radius: corner)
     }
 
     private func round(_ symbol: String, _ label: String, active: Bool, named: Bool = false, action: @escaping () -> Void) -> some View {

@@ -21,7 +21,7 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
-  history, a timer and a search for apps and files
+  history, a timer and a button that opens the launcher
 - Music: six card styles, a floating player, lyrics, and a full-screen player in four styles
 - Screen glow: light round the edges of the screen that moves with the music, in the colors of the album art
   ([Rimlight](https://github.com/sussyswimmer/bordervisualizer), built in)
@@ -83,7 +83,7 @@ sheet has its lines, an answer beside every line that has one, and a total at it
   Support/Perch.
 - Dock tile: the total of one sheet, its last three lines with their answers, or both. A click opens the sheet.
 - Launcher: Tally, New Sheet, and Search Sheets, which finds a sheet by any line in it. The launcher answers a single
-  line the same way. So does the search of the notch panel, except for dates and clock times.
+  line the same way.
 
 The sheets are one file, `tally/sheets.json` in Application Support/Perch. A file Tally cannot read is moved aside
 and never written over. Currency rates come from open.er-api.com and are kept twelve hours; nothing you write is
@@ -174,10 +174,8 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
 - At rest: while music plays, the artwork and moving bars sit beside the notch; a running timer or Pomodoro shows a
   ring, the time left, and buttons to pause and to stop it. A Pomodoro started in the dock shows here, because both read the same timer.
 - Notices drop in for a few seconds: the charger was connected, the battery is at 20%, Bluetooth headphones became
-  the sound output (with their battery level when macOS reports it), a download finished, the volume changed, the
-  brightness or keyboard-light keys were pressed (needs Accessibility), a message arrived (needs Full Disk Access;
-  it takes a text answer). All but the first three are off until you turn them on. A click on the battery notice
-  turns on Low Power Mode; macOS asks for an administrator's password, because the setting is the system's.
+  the sound output (with their battery level when macOS reports it), a download finished (off until you turn it on).
+  A click on the battery notice turns on Low Power Mode; macOS asks for an administrator's password, because the setting is the system's.
 - Widgets tab: the same tiles as the dock, larger. The + at the end adds one. The sliders button in the toolbar
   starts rearranging: drag a tile to a new place, or use its buttons to remove it, change its size or swap it for
   another widget. Right-click a tile for the same, and for its style.
@@ -191,8 +189,8 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
   or use the buttons that appear on it: star, preview, copy, delete.
 - Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro.
-- Search: type in the pill at the top. Apps come first, files come from Spotlight. Return opens the first app;
-  a file opens with a click.
+- The magnifying glass in the toolbar opens the launcher, for apps, files, sums and commands, even with the
+  launcher's key off.
 - The window button in the corner opens the panel as a window of its own that stays where you put it.
 
 What the clipboard history never keeps: a copy marked as secret or temporary by the app it came from (the marks
@@ -281,7 +279,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Widgets | The tiles of this Space and their sizes, clock format, weather by location or city, units |
 | Spaces | Spaces and the keys that switch them |
 | Notch | The panel, the pill, its look, live activities, the Claude Code hooks |
-| Notices | The banners that drop from the notch, their keys, messages |
+| Notices | The banners that drop from the notch |
 | Clipboard | Clipboard history, screenshots, the apps left out, text from the screen |
 | Music | The music tile, card and player styles, song colors, the Spotify queue |
 | Desktop Lyrics | Lyrics on the desktop: style, pictures, size, colors, displays, sync |
@@ -304,7 +302,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Full Disk Access, Calendar |
 
 Every part of Perch can be switched off. The Features pane lists all the switches in one place: the dock and its
-extras, the notch panel and each of its tabs, the search field, the live activities, each notice, the clipboard
+extras, the notch panel and each of its tabs, the live activities, each notice, the clipboard
 history, the listening log, the window switcher, tiling, the launcher and its AI answers, snippets, the screenshot
 tool, the Finder additions, Tally, Carrier, the menu bar icon and the screen time count. The other panes show the
 same switches beside the rest of each part's settings. A new user sees the Features pane first. With the menu bar
@@ -357,9 +355,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Calendar | The Next Events tile | The tile asks for access when clicked |
 | Files and Folders | The contents of a folder tile, the finished-downloads notice, shelf actions | macOS asks when the folder is first read |
 | Location | Weather for where the Mac is (only with that setting on) | The weather uses the city |
-| Accessibility (also) | The brightness and keyboard-light meters | No meters |
-| Full Disk Access | Message notices (only with that setting on) | No message notices |
-| Full Disk Access (also) | Perch Cleaner: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
+| Full Disk Access | Perch Cleaner: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
 | System Audio Recording | The screen glow follows the sound the Mac plays | A soft glow that does not move with the music |
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
@@ -383,7 +379,7 @@ Perch keeps everything on the Mac, with these exceptions:
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 - Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
-- A sum that turns one currency into another or adds two of them, in the search, the launcher or Tally, asks
+- A sum that turns one currency into another or adds two of them, in the launcher or Tally, asks
   open.er-api.com for the rates and, once it has them, not again for twelve hours. The request is the same every time
   and holds nothing you wrote.
 
@@ -433,7 +429,7 @@ the Dock as it found it on quit.
 - `Sources/Perch/FolderTiles.swift`, `Tiles.swift`, `Shelf.swift`: apps, folders and utility tiles
 - `Sources/Perch/Spaces.swift`, `Library.swift`, `WallpaperStudio.swift`: Space switcher and keys, widget library, wallpapers
 - `Sources/Perch/Notch.swift`, `NotchView.swift`, `NotchStore.swift`: the notch panel (windows and pointer, views, settings and tiles)
-- `Sources/Perch/Notices.swift`, `NotchTools.swift`, `Clipboard.swift`: notices; countdown, shelf actions and search; clipboard history
+- `Sources/Perch/Notices.swift`, `NotchTools.swift`, `Clipboard.swift`: notices; countdown and shelf actions; clipboard history
 - `Sources/Perch/Glow.swift`, `GlowPane.swift`: the screen glow's switch, key and settings pane. The other `Glow*.swift`
   files, `Sources/CRimlight`, `Resources/Glow` and `vendor/Rimlight` are Rimlight's own code and engine
   (`vendor/Rimlight/README.md`). `Perch --glow-test /some/folder` lights the screens for a few seconds and saves a picture.
@@ -443,9 +439,9 @@ the Dock as it found it on quit.
   settings pane, the source of the page that draws them, and that page built
 - `Sources/Perch/FolderExpand.swift`, `MoreTiles.swift`, `NotchSettings.swift`: the folder animation, the picture and words tiles, the settings pane
 - `Sources/Perch/AppTiles.swift`, `Displays.swift`, `CalendarTab.swift`: app, link and spacer tiles; docks on other displays; the Calendar tab
-- `Sources/Perch/Hardware.swift`, `Messages.swift`: headphone battery, brightness, the special keys and loudness;
-  message notices. Hardware.swift looks two brightness readings up by name while the app runs, because macOS has no
-  public ones, and does nothing where the lookup fails.
+- `Sources/Perch/Hardware.swift`: headphone battery, the keyboard light, the special keys and loudness. It looks the
+  keyboard light up by name while the app runs, because macOS has no public way to read it, and does nothing where
+  the lookup fails.
 
 The player state (`MediaController`), the timers (`Pomodoro`, `Countdown`), the layout (`LayoutStore`), the shelf
 (`Shelf`) and the icons (`DockModel.icon`) are shared objects outside any view. The dock and the notch panel read the
@@ -543,8 +539,9 @@ takes fewer pictures of the window, the ones the website and the What's New page
 ## Live status, focus and more
 
 - Now tab of the panel, and marks beside the notch: Claude Code sessions (working, done, needs permission; a click
-  brings the terminal forward), a green dot for the camera and an orange one for the microphone with the app using
-  it and a mute switch, a screen recording Perch started (red dot, time, stop), a focus session, a sleep timer.
+  brings the terminal forward), a screen recording Perch started (red dot, time, stop), a focus session, a sleep
+  timer. The Now tab also says whether the camera and the microphone are in use, with the app using the microphone
+  and a mute switch.
 - Claude Code: Settings > Notch > Claude Code adds or removes three hooks in `~/.claude/settings.json`.
   Other hooks stay; the file is written again in sorted form and a copy of it as it was is kept as
   `settings.json.before-perch`. The hooks write one small file per session in `Application Support/Perch/Claude`.
@@ -559,7 +556,7 @@ takes fewer pictures of the window, the ones the website and the What's New page
   itself, paused while idle or locked), Listening (this week's artists and tracks, from Perch's own log).
 - Text from pictures: Copy Text on the Shelf tab and on picture clips, and Control-Option-Command-T to drag a box
   on the screen (English, Vietnamese, Chinese where macOS reads them).
-- Search answers a line as Tally does: sums ("12*8.5", "15% of 230"), units ("5 km to mi") and currencies ("45 usd to
+- The launcher answers a line as Tally does: sums ("12*8.5", "15% of 230"), units ("5 km to mi") and currencies ("45 usd to
   vnd", rates from open.er-api.com, kept twelve hours, with their time shown). Return copies the answer.
 - Music: colors from the album art (optional), a menu of sound outputs, a sleep timer that fades the volume, and
   Spotify's Up Next. The queue needs an app of your own at developer.spotify.com with the redirect address
@@ -567,9 +564,6 @@ takes fewer pictures of the window, the ones the website and the What's New page
 
 ## Not built yet
 
-- Messages: only text. A notice shows who wrote and what, and takes a text answer. Pictures, video and voice
-  messages show as "Attachment"; names come as the number or address, not from Contacts.
-- The brightness, keyboard-light and volume meters show beside the system's own displays, which stay.
 - On a display that is not the main one, the apps of a row of pinned apps open and quit but cannot be reordered
   there; bring that Space to the main display to change them. Separate app tiles have no such limit.
 - Moving artwork from the players (neither offers it), and a like button for Spotify (it has no way in from outside).

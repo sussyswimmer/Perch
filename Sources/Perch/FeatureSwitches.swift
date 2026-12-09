@@ -191,14 +191,6 @@ enum FeatureCatalog {
         tab(.clips),
         tab(.timer),
         FeatureSwitch(
-            id: "notch.search", title: "Search field in the panel", needs: "notch",
-            isOn: { NotchPrefs.shared.search },
-            set: {
-                NotchPrefs.shared.search = $0
-                if !$0 { NotchSearch.shared.query = "" }
-            }
-        ),
-        FeatureSwitch(
             id: "notch.music", title: "Music beside the pill", needs: "notch",
             isOn: { NotchPrefs.shared.showMusic },
             set: {
@@ -210,14 +202,6 @@ enum FeatureCatalog {
             id: "notch.timer", title: "Timers beside the pill", needs: "notch",
             isOn: { NotchPrefs.shared.showTimer },
             set: { NotchPrefs.shared.showTimer = $0 }
-        ),
-        FeatureSwitch(
-            id: "notch.capture", title: "Camera and microphone dots", needs: "notch",
-            isOn: { NotchPrefs.shared.showCapture },
-            set: {
-                NotchPrefs.shared.showCapture = $0
-                NotchController.shared.rebuild()
-            }
         ),
         FeatureSwitch(
             id: "notch.claude", title: "Claude Code sessions", needs: "notch",
@@ -267,9 +251,6 @@ enum FeatureCatalog {
         notice("power", "Power", { NotchPrefs.shared.noticePower }, { NotchPrefs.shared.noticePower = $0 }),
         notice("audio", "Bluetooth headphones", { NotchPrefs.shared.noticeAudio }, { NotchPrefs.shared.noticeAudio = $0 }),
         notice("downloads", "Finished downloads", { NotchPrefs.shared.noticeDownloads }, { NotchPrefs.shared.noticeDownloads = $0 }),
-        notice("volume", "Volume", { NotchPrefs.shared.noticeVolume }, { NotchPrefs.shared.noticeVolume = $0 }),
-        notice("keys", "Brightness and keyboard light", { NotchPrefs.shared.noticeKeys }, { NotchPrefs.shared.noticeKeys = $0 }),
-        notice("messages", "New messages", { NotchPrefs.shared.noticeMessages }, { NotchPrefs.shared.noticeMessages = $0 }),
         // Perch Cleaner's two: the end of Scan Everything, and a look for app updates once a week.
         FeatureSwitch(id: "cleaner.scanNotice", title: "Perch Cleaner scan done", isOn: { CleanerPrefs.scanNotice }, set: { CleanerPrefs.scanNotice = $0 }),
         FeatureSwitch(

@@ -3,9 +3,9 @@ import CoreMedia
 import ScreenCaptureKit
 import SwiftUI
 
-// Things Perch asks the hardware: how full the headphones are, how bright the display and the
-// keyboard are, how loud the Mac is playing, and Low Power Mode. Each one is optional. Where
-// macOS gives no answer, the caller shows nothing.
+// Things Perch asks the hardware: how full the headphones are, how bright the keyboard light is,
+// how loud the Mac is playing, and Low Power Mode. Each one is optional. Where macOS gives no
+// answer, the caller shows nothing.
 
 enum Hardware {
     /// The battery of connected Bluetooth headphones, 0 to 1, read from the system's own report.
@@ -56,19 +56,8 @@ enum Hardware {
         }
     }
 
-    /// The brightness of the built-in display, 0 to 1. macOS has no public way to read it, so
-    /// this asks the system's own display library by name. Nil when that does not answer.
-    static func displayBrightness() -> Double? {
-        guard let library = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
-              let symbol = dlsym(library, "DisplayServicesGetBrightness")
-        else { return nil }
-        typealias Read = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
-        var value: Float = 0
-        guard unsafeBitCast(symbol, to: Read.self)(CGMainDisplayID(), &value) == 0, value.isFinite else { return nil }
-        return Double(min(max(value, 0), 1))
-    }
-
-    /// The brightness of the keyboard light, 0 to 1, asked the same way. Nil when there is no answer.
+    /// The brightness of the keyboard light, 0 to 1. macOS has no public way to read it, so this
+    /// asks the system's own brightness library by name. Nil when that does not answer.
     static func keyboardBrightness() -> Double? {
         dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
         guard let kind = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return nil }
@@ -81,10 +70,10 @@ enum Hardware {
     }
 }
 
-// MARK: Brightness keys
+// MARK: Media keys
 
-/// Watches the brightness and keyboard-light keys, to show a meter in the notch panel. It only
-/// listens (the keys work as always) and needs the Accessibility permission.
+/// The tap on the special keys, for the tweaks of the media keys (MediaKeyTap), which may keep a
+/// key back from the system. Needs the Accessibility permission.
 @MainActor
 final class MediaKeys {
     static let shared = MediaKeys()
@@ -94,19 +83,11 @@ final class MediaKeys {
     private init() {}
 
     func apply() {
-        let prefs = NotchPrefs.shared
-        // The tweaks of the media keys (MediaKeyTap) use the same tap, and may keep a key back.
-        let taking = MediaKeyTap.shared.wanted
-        let on = ((prefs.enabled && prefs.noticeKeys) || taking) && AX.trusted
-        if on, tap != nil, taking != active {
-            // Listening and taking need different kinds of tap.
-            stopTap()
-        }
+        let on = MediaKeyTap.shared.wanted && AX.trusted
         if on, tap == nil {
-            active = taking
             // Event type 14 is the system-defined event the special keys send.
             guard let port = CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .headInsertEventTap, options: taking ? .defaultTap : .listenOnly,
+                tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                 eventsOfInterest: CGEventMask(1) << 14, callback: mediaKeyEvent, userInfo: nil
             ) else { return }
             let made = CFMachPortCreateRunLoopSource(nil, port, 0)
@@ -119,8 +100,6 @@ final class MediaKeys {
         }
     }
 
-    private var active = false
-
     private func stopTap() {
         guard let port = tap else { return }
         CGEvent.tapEnable(tap: port, enable: false)
@@ -128,19 +107,6 @@ final class MediaKeys {
         CFMachPortInvalidate(port)
         tap = nil
         source = nil
-    }
-
-    fileprivate func pressed(_ key: Int) {
-        // The key has just gone down; the new level is there a moment later.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-            MainActor.assumeIsolated {
-                switch key {
-                case 2, 3: if let level = Hardware.displayBrightness() { NoticeCenter.shared.post(.brightness(level), hold: 1.4) }
-                case 21, 22: if let level = Hardware.keyboardBrightness() { NoticeCenter.shared.post(.keyboard(level), hold: 1.4) }
-                default: break
-                }
-            }
-        }
     }
 
     fileprivate func wake() {
@@ -160,11 +126,6 @@ private func mediaKeyEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGE
         // The tap runs on the main run loop.
         let kept = MainActor.assumeIsolated { MediaKeyTap.shared.take(code, down: down, repeated: repeated) }
         if kept { return nil }
-        if down {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { MediaKeys.shared.pressed(code) }
-            }
-        }
     }
     return Unmanaged.passUnretained(event)
 }

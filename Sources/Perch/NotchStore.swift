@@ -52,12 +52,8 @@ final class NotchPrefs: ObservableObject {
     @AppStorage("notch.showMusic") var showMusic: Bool = true
     @AppStorage("notch.showTimer") var showTimer: Bool = true
     @AppStorage("notch.showDaylight") var showDaylight: Bool = false
-    /// The dots beside the pill while the camera or the microphone is in use.
-    @AppStorage("notch.showCapture") var showCapture: Bool = true
     /// The mark beside the pill for running Claude Code sessions.
     @AppStorage("notch.showClaude") var showClaude: Bool = true
-    /// The search field in the toolbar of the open panel.
-    @AppStorage("notch.search") var search: Bool = true
     /// The tabs taken out of the open panel: their raw values with commas between.
     @AppStorage("notch.hiddenTabs") var hiddenTabs: String = ""
 
@@ -65,11 +61,6 @@ final class NotchPrefs: ObservableObject {
     @AppStorage("notch.noticeAudio") var noticeAudio: Bool = true
     /// Off until asked for: watching Downloads makes macOS ask for access to that folder.
     @AppStorage("notch.noticeDownloads") var noticeDownloads: Bool = false
-    @AppStorage("notch.noticeVolume") var noticeVolume: Bool = false
-    /// Meters for the brightness and keyboard-light keys. Needs the Accessibility permission.
-    @AppStorage("notch.noticeKeys") var noticeKeys: Bool = false
-    /// Notices for incoming messages. Needs Full Disk Access.
-    @AppStorage("notch.noticeMessages") var noticeMessages: Bool = false
     /// The particles of the full-screen player follow the real sound. Needs Screen Recording.
     @AppStorage("music.realSound") var realSound: Bool = false
 

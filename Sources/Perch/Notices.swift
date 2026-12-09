@@ -3,7 +3,7 @@ import CoreAudio
 import IOKit.ps
 import SwiftUI
 
-// Short notices in the notch panel: power, a new audio device, a finished download, the volume.
+// Short notices in the notch panel: power, a new audio device, a finished download.
 // Each source uses a public notification of the system, so none of them polls.
 
 struct Notice: Equatable, Identifiable {
@@ -13,12 +13,12 @@ struct Notice: Equatable, Identifiable {
         case download(URL, Int64)
         /// Headphones, and how full their battery is when macOS says.
         case device(String, Double?)
+        /// The volume after Perch lowered it on waking.
         case volume(Double)
-        case brightness(Double)
+        /// The keyboard light after Perch's own keys set it.
         case keyboard(Double)
         case done(String)
         case info(symbol: String, title: String, detail: String)
-        case message(sender: String, text: String, chat: String)
         /// An app or site that a focus session keeps away was opened.
         case blocked(String)
     }
@@ -30,20 +30,13 @@ struct Notice: Equatable, Identifiable {
     var meter: Int {
         switch kind {
         case .volume: return 1
-        case .brightness: return 2
-        case .keyboard: return 3
+        case .keyboard: return 2
         default: return 0
         }
     }
 
     /// A notice that is only a meter, drawn narrower.
     var isSlim: Bool { meter != 0 }
-
-    /// A notice with a field to answer in, drawn taller.
-    var isTall: Bool {
-        if case .message = kind { return true }
-        return false
-    }
 }
 
 @MainActor
@@ -56,7 +49,6 @@ final class NoticeCenter: ObservableObject {
     private var wasPlugged: Bool?
     private var warnedLow = false
     private var outputDevice = AudioDeviceID(0)
-    private var volumeListener: AudioObjectPropertyListenerBlock?
     private var deviceListenerAdded = false
     private var downloads: DispatchSourceFileSystemObject?
     private var knownDownloads = Set<String>()
@@ -87,11 +79,6 @@ final class NoticeCenter: ObservableObject {
         current = nil
     }
 
-    /// Keeps the notice that is showing until it is dismissed: it is being read or answered.
-    func keep() {
-        token += 1
-    }
-
     /// A fixed notice for the snapshot development aid.
     func showDemo(_ kind: Notice.Kind?) {
         demo = true
@@ -103,10 +90,8 @@ final class NoticeCenter: ObservableObject {
         let prefs = NotchPrefs.shared
         let on = prefs.enabled
         setPower(on && prefs.noticePower)
-        setAudio(on && (prefs.noticeAudio || prefs.noticeVolume))
+        setAudio(on && prefs.noticeAudio)
         setDownloads(on && prefs.noticeDownloads)
-        MediaKeys.shared.apply()
-        MessagesWatcher.shared.apply()
     }
 
     // MARK: Power
@@ -163,19 +148,13 @@ final class NoticeCenter: ObservableObject {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
 
-    /// The four-character code of the volume the keyboard changes ('vmvc').
-    private static let mainVolume = AudioObjectPropertySelector(0x766D_7663)
     private var audioOn = false
 
     private func setAudio(_ on: Bool) {
         guard on != audioOn else { return }
         audioOn = on
-        guard on else {
-            unwatchVolume()
-            return
-        }
+        guard on else { return }
         outputDevice = Self.defaultOutput()
-        watchVolume()
         // Added once for the life of the app; the handler checks the settings itself.
         guard !deviceListenerAdded else { return }
         deviceListenerAdded = true
@@ -197,10 +176,7 @@ final class NoticeCenter: ObservableObject {
         guard audioOn else { return }
         let device = Self.defaultOutput()
         guard device != outputDevice, device != 0 else { return }
-        unwatchVolume()
         outputDevice = device
-        watchVolume()
-        guard NotchPrefs.shared.noticeAudio else { return }
         var transport = UInt32(0)
         var size = UInt32(MemoryLayout<UInt32>.size)
         var transportAddress = Self.address(kAudioDevicePropertyTransportType)
@@ -217,32 +193,6 @@ final class NoticeCenter: ObservableObject {
             guard let level, let now = NoticeCenter.shared.current, case .device(let shown, _) = now.kind, shown == title else { return }
             NoticeCenter.shared.current?.kind = .device(title, level)
         }
-    }
-
-    private func watchVolume() {
-        guard outputDevice != 0 else { return }
-        var address = Self.address(Self.mainVolume, kAudioDevicePropertyScopeOutput)
-        guard AudioObjectHasProperty(outputDevice, &address) else { return }
-        let block: AudioObjectPropertyListenerBlock = { _, _ in
-            MainActor.assumeIsolated { NoticeCenter.shared.volumeChanged() }
-        }
-        if AudioObjectAddPropertyListenerBlock(outputDevice, &address, DispatchQueue.main, block) == noErr { volumeListener = block }
-    }
-
-    private func unwatchVolume() {
-        guard let block = volumeListener, outputDevice != 0 else { return }
-        var address = Self.address(Self.mainVolume, kAudioDevicePropertyScopeOutput)
-        AudioObjectRemovePropertyListenerBlock(outputDevice, &address, DispatchQueue.main, block)
-        volumeListener = nil
-    }
-
-    private func volumeChanged() {
-        guard audioOn, NotchPrefs.shared.noticeVolume else { return }
-        var volume = Float32(0)
-        var size = UInt32(MemoryLayout<Float32>.size)
-        var address = Self.address(Self.mainVolume, kAudioDevicePropertyScopeOutput)
-        guard AudioObjectGetPropertyData(outputDevice, &address, 0, nil, &size, &volume) == noErr else { return }
-        post(.volume(Double(volume)), hold: 1.4)
     }
 
     // MARK: Downloads
@@ -327,8 +277,6 @@ struct NoticeView: View {
                 }
             case .volume(let level):
                 meter(level < 0.01 ? "speaker.slash.fill" : level < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.3.fill", level)
-            case .brightness(let level):
-                meter(level < 0.5 ? "sun.min.fill" : "sun.max.fill", level)
             case .keyboard(let level):
                 meter(level < 0.01 ? "light.min" : "light.max", level)
             case .info(let symbol, let title, let detail):
@@ -337,8 +285,6 @@ struct NoticeView: View {
                 Spacer(minLength: 0)
             case .blocked(let name):
                 BlockedNotice(name: name)
-            case .message(let sender, let words, let chat):
-                MessageNotice(sender: sender, text: words, chat: chat)
             case .done(let title):
                 Image(systemName: "bell.fill").font(.system(size: 20)).foregroundStyle(Film.ink)
                 text(title, "Time is up")
@@ -373,9 +319,6 @@ struct NoticeView: View {
         case .download(let url, _):
             NSWorkspace.shared.activateFileViewerSelecting([url])
             NoticeCenter.shared.dismiss()
-        case .message:
-            // A click in this one is a click on its field or a button inside.
-            break
         case .info(let symbol, _, _) where symbol == "internaldrive.fill":
             // The disk alert and the end of Scan Everything open Perch Cleaner.
             NoticeCenter.shared.dismiss()

@@ -5,8 +5,8 @@ import CoreMediaIO
 import ScreenCaptureKit
 import SwiftUI
 
-// Live things beside the notch: Claude Code sessions, the camera and microphone, a screen
-// recording, a focus session and a sleep timer. The "Now" tab of the open panel shows them in full.
+// Live things beside the notch: Claude Code sessions, a screen recording, a focus session and a
+// sleep timer. The "Now" tab of the open panel shows them in full, with the camera and microphone.
 
 /// Everything live, in one object the pill can watch.
 @MainActor
@@ -16,7 +16,7 @@ final class LiveStatus: ObservableObject {
 
     private init() {
         let parts: [ObservableObjectPublisher] = [
-            ClaudeSessions.shared.objectWillChange, CaptureWatch.shared.objectWillChange, ScreenRecorder.shared.objectWillChange,
+            ClaudeSessions.shared.objectWillChange, ScreenRecorder.shared.objectWillChange,
             FocusSession.shared.objectWillChange, SleepTimer.shared.objectWillChange,
         ]
         for part in parts {
@@ -25,8 +25,7 @@ final class LiveStatus: ObservableObject {
     }
 
     var leftWidth: CGFloat {
-        let dots = NotchPrefs.shared.showCapture
-        return (ClaudeSessions.shared.shown.isEmpty ? 0 : 24) + (dots && CaptureWatch.shared.camera ? 13 : 0) + (dots && CaptureWatch.shared.mic ? 13 : 0)
+        ClaudeSessions.shared.shown.isEmpty ? 0 : 24
     }
 
     var rightWidth: CGFloat {
@@ -396,12 +395,10 @@ final class ScreenRecorder: ObservableObject {
 
 // MARK: The pill
 
-/// Dots and marks to the left of the notch.
+/// The Claude Code mark to the left of the notch.
 struct LiveChipsLeft: View {
     let side: CGFloat
     @ObservedObject private var claude = ClaudeSessions.shared
-    @ObservedObject private var capture = CaptureWatch.shared
-    @ObservedObject private var prefs = NotchPrefs.shared
 
     var body: some View {
         // White marks only: the glyph tells the state, and a finished session is the quieter white.
@@ -411,9 +408,6 @@ struct LiveChipsLeft: View {
                 .foregroundStyle(state == .done ? Film.secondary : Film.ink)
                 .accessibilityLabel("Claude Code: " + state.rawValue)
         }
-        // The camera is a filled dot, the microphone a ring.
-        if prefs.showCapture, capture.camera { Circle().fill(Film.ink).frame(width: 7, height: 7).accessibilityLabel("Camera in use") }
-        if prefs.showCapture, capture.mic { Circle().strokeBorder(Film.ink, lineWidth: 1.5).frame(width: 7, height: 7).accessibilityLabel("Microphone in use") }
     }
 }
 

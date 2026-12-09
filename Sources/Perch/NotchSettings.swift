@@ -77,13 +77,11 @@ struct NotchPane: View {
             }
             SettingsSection("Tabs") {
                 ForEach(NotchTab.allCases) { FeatureToggle("notch.tab." + $0.rawValue) }
-                FeatureToggle("notch.search")
             }
             SettingsSection("Live activities") {
                 ToggleRow(title: "Music", isOn: $prefs.showMusic)
                 ToggleRow(title: "Timer and Pomodoro", isOn: $prefs.showTimer)
                 ToggleRow(title: "Daylight", isOn: $prefs.showDaylight)
-                FeatureToggle("notch.capture")
                 FeatureToggle("notch.claude")
             }
             ClaudeCodeSettings()
@@ -102,7 +100,6 @@ struct NotchPane: View {
 
 struct NoticesPane: View {
     @ObservedObject private var prefs = NotchPrefs.shared
-    @ObservedObject private var messages = MessagesWatcher.shared
 
     var body: some View {
         SettingsForm {
@@ -114,38 +111,10 @@ struct NoticesPane: View {
                     isOn: $prefs.noticeDownloads
                 )
             }
-            SettingsSection("Keys") {
-                ToggleRow(
-                    title: "Volume",
-                    isOn: $prefs.noticeVolume
-                )
-                ToggleRow(
-                    title: "Brightness and keyboard light",
-                    caption: AX.trusted ? nil : "Needs Accessibility",
-                    isOn: $prefs.noticeKeys
-                )
-            }
-            SettingsSection("Messages") {
-                ToggleRow(
-                    title: "New messages",
-                    caption: messages.problem,
-                    isOn: $prefs.noticeMessages
-                )
-                if prefs.noticeMessages, messages.problem != nil {
-                    SettingsRow("Full Disk Access") {
-                        Button("Open Full Disk Access…") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
-                        }
-                    }
-                }
-            }
         }
         .onChange(of: prefs.noticePower) { NoticeCenter.shared.apply() }
         .onChange(of: prefs.noticeAudio) { NoticeCenter.shared.apply() }
         .onChange(of: prefs.noticeDownloads) { NoticeCenter.shared.apply() }
-        .onChange(of: prefs.noticeVolume) { NoticeCenter.shared.apply() }
-        .onChange(of: prefs.noticeKeys) { NoticeCenter.shared.apply() }
-        .onChange(of: prefs.noticeMessages) { NoticeCenter.shared.apply() }
     }
 }
 
