@@ -738,15 +738,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
             return
         }
         let hosting = NSHostingController(rootView: UpdateView())
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "Perch Update"
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = Film.groundNS
-        window.isReleasedWhenClosed = false
-        window.delegate = self
+        let window = perchWindow(hosting, title: "Perch Update", delegate: self)
         window.center()
         self.window = window
         present(window, activate: activate)

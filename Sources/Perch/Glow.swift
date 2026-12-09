@@ -53,7 +53,7 @@ final class ScreenGlow: ObservableObject {
     private var launchWatch: NSObjectProtocol?
 
     private init() {
-        combo = Self.savedCombo()
+        combo = KeyCombo.saved(key: "glow.key", offKey: "glow.keyOff", fallback: Self.defaultCombo)
     }
 
     // MARK: The switch
@@ -112,12 +112,6 @@ final class ScreenGlow: ObservableObject {
         if let combo, let data = try? JSONEncoder().encode(combo) { defaults.set(data, forKey: "glow.key") }
         self.combo = combo
         applyKey()
-    }
-
-    private static func savedCombo() -> KeyCombo? {
-        let defaults = UserDefaults.standard
-        if defaults.bool(forKey: "glow.keyOff") { return nil }
-        return defaults.data(forKey: "glow.key").flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) } ?? defaultCombo
     }
 
     /// The key belongs to the feature: with the switch off it goes back to every app.

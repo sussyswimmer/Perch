@@ -27,15 +27,7 @@ final class FirstRun: NSObject, NSWindowDelegate {
     private func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: FirstRunView { [weak self] in self?.close() })
         hosting.sizingOptions = []
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "Welcome to Perch"
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = Film.groundNS
-        window.isReleasedWhenClosed = false
-        window.delegate = self
+        let window = perchWindow(hosting, title: "Welcome to Perch", delegate: self)
         window.setContentSize(FirstRunView.size)
         window.center()
         return window

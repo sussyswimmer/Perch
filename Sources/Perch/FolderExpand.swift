@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import SwiftUI
 import UniformTypeIdentifiers
 

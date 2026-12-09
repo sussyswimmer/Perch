@@ -328,15 +328,7 @@ final class LicenseGate: NSObject, NSWindowDelegate {
             message: message ?? License.shared.notice
         ) { [weak self] in self?.finish() }
         let hosting = NSHostingController(rootView: view)
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "Perch License"
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = Film.groundNS
-        window.isReleasedWhenClosed = false
-        window.delegate = self
+        let window = perchWindow(hosting, title: "Perch License", delegate: self)
         window.center()
         self.window = window
         NSApp.activate(ignoringOtherApps: true)

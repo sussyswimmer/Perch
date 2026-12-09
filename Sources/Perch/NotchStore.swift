@@ -47,7 +47,6 @@ final class NotchPrefs: ObservableObject {
     /// Dims the screen behind the open panel.
     @AppStorage("notch.dim") var dim: Bool = true
     /// "black", "glass", "tinted", "clear" or "image".
-    @AppStorage("notch.material") var material: String = "black"
 
     @AppStorage("notch.showMusic") var showMusic: Bool = true
     @AppStorage("notch.showTimer") var showTimer: Bool = true

@@ -1,6 +1,5 @@
 import AppKit
 @preconcurrency import AVFoundation
-import Carbon.HIToolbox
 import SwiftUI
 
 // Small tools that work on the screen: a color picker, a mode that locks the keyboard and

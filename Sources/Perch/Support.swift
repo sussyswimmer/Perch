@@ -254,6 +254,21 @@ func after(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
     }
 }
 
+/// A Perch window: the film's graphite ground, a hidden title bar and a dark appearance.
+@MainActor
+func perchWindow(_ hosting: NSViewController, title: String? = nil, delegate: NSWindowDelegate?) -> NSWindow {
+    let window = NSWindow(contentViewController: hosting)
+    if let title { window.title = title }
+    window.styleMask = [.titled, .closable, .fullSizeContentView]
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.backgroundColor = Film.groundNS
+    window.isReleasedWhenClosed = false
+    window.delegate = delegate
+    return window
+}
+
 /// The CPU time this process has used, in seconds: user and system.
 func processCPUSeconds() -> Double {
     var usage = rusage()
