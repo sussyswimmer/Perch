@@ -1,0 +1,49 @@
+{
+  "version": "0.15.0",
+  "date": "2026-12-09",
+  "title": "Two new ways for a picture to land",
+  "dek": "Portal has two new arrivals, Clay and Glass. Courier, Signal and Comet stay. The other fifteen are gone.",
+  "hero": "hero.png",
+  "heroAlt": "Two screens with a notch. On the left a clay envelope has popped its seal and opened, with a picture of an evening sky inside. On the right the same picture sits in a wobbling pane of liquid glass.",
+  "blocks": [
+    {
+      "heading": "Clay"
+    },
+    {
+      "text": "A clay envelope drops out of the notch and lands with a soft shadow. Its wax seal pops, the flap springs open, and your picture rises out as a thick clay tile. Then it goes up into the notch."
+    },
+    {
+      "image": "clay.png",
+      "alt": "Clay in three moments: the envelope lands and its red seal pops in a spray of clay crumbs, the flap stands open with the picture inside, and the picture rises out of the envelope."
+    },
+    {
+      "heading": "Glass"
+    },
+    {
+      "text": "A drop of liquid glass grows under the notch with your picture inside it. It lets go, falls, splashes and spreads into a pane of glass that bends the light at its edges. At the end it gathers into a drop again and rises into the notch."
+    },
+    {
+      "image": "glass.png",
+      "alt": "Glass in three moments: a drop hangs from the notch with the picture in it, the drop falls, and it has spread into a pane of glass showing the whole picture."
+    },
+    {
+      "heading": "Five to choose from"
+    },
+    {
+      "text": "Open **Settings**, choose **Portal** and click a style. **Play on Screen** shows it on your screen. Courier, Signal and Comet are as they were. The other fifteen arrivals are gone, and so are their pictures. If you had chosen one of them, Portal now plays Courier."
+    },
+    {
+      "image": "styles.png",
+      "alt": "The Portal settings: a large preview of the chosen style over five smaller ones, Courier, Signal, Comet, Clay and Glass."
+    },
+    {
+      "heading": "Loose ends"
+    },
+    {
+      "list": [
+        "The page on your phone has its own send for each new style. With Clay the picture squashes and springs away. With Glass it rounds into a drop and rises.",
+        "**A different one each time** now picks from the five."
+      ]
+    }
+  ]
+}
