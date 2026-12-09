@@ -110,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if WhatsNewCheck.run() { return }
         // Tally's engine against its examples, then quits (TallyCheck.swift).
         if TallyCheck.run() { return }
+        // Saved layouts that hold retired and made-up tile kinds, read as Perch reads them (Migrations.swift).
+        if LayoutCheck.run() { return }
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
         if args.contains("--wheel-check") {
             Wheel.shared.check()

@@ -66,6 +66,7 @@ enum TileCategory: String, CaseIterable, Identifiable {
     }
 }
 
+/// A kind leaves this list only once Migrations.legacyTiles says what a saved tile of it becomes.
 enum TileKind: String, Codable, CaseIterable, Identifiable {
     case dotClock, digitalClock, analogClock, numeralClock, worldClock, timeConverter
     case date, monthGrid, daysLeft, daylight, events
@@ -145,6 +146,8 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
     static let library: [TileKind] = allCases.filter { !appsAndGaps.contains($0) && $0 != .apps }
 }
 
+/// One tile. A saved tile reads through Migrations.swift, so a kind Perch no longer has never
+/// costs the rest of the layout.
 struct TileSpec: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString
     var kind: TileKind
@@ -331,7 +334,7 @@ struct Preset: Identifiable {
     ]
 }
 
-private struct LayoutFile: Codable {
+struct LayoutFile: Codable {
     var version = 1
     var current: Int
     var spaces: [DockSpace]
@@ -377,6 +380,8 @@ final class LayoutStore: ObservableObject {
                 let known = Set(file.spaces.map(\.id))
                 var taken: Set<String> = [file.spaces[current].id]
                 displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
+                // A layout that held tiles Perch no longer has is kept as it was (Migrations.swift).
+                if Migrations.changes(layout: data) { Migrations.keepCopy(of: data, as: "layout-with-retired-tiles.json") }
                 separateAppRows(original: data)
                 adoptFilmLooks()
                 adoptSoftLooks()

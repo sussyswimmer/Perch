@@ -426,6 +426,8 @@ the Dock as it found it on quit.
 - `Sources/Perch/DockController.swift`: dock window, placement, auto-hide
 - `Sources/Perch/DockModel.swift`: pinned apps, spacers, open apps, custom icons
 - `Sources/Perch/Layout.swift`: tiles, Spaces, palettes and presets as data, saved as JSON
+- `Sources/Perch/Migrations.swift`: the legacy tile table, so a saved layout or notch panel still reads after a tile
+  kind is retired, and `--layout-check`
 - `Sources/Perch/DockView.swift`: the bar. `TileChrome.swift`: what every tile shares (colors, shell, gauges, edit mode)
 - `Sources/Perch/DotMatrix.swift`: the dot renderer behind the clock, the day grids and the dot glyphs
 - `Sources/Perch/SystemStats.swift`, `StatsWidgets.swift`: sensors and the system tiles
@@ -505,6 +507,10 @@ and prints the processor time it used. `--notch-test 12` does the same for the n
 it measured on each display (`--demo` adds a track and a timer, `--open home` measures the open panel). Run a
 check once after each build before you trust its number: the first launch of a new build does extra work. `--wallpaper-test /some/folder` writes sample wallpapers (rings from the
 desktop picture, or from `--picture file`). `--sound-test` prints the loudness of each background sound.
+
+`--layout-check` reads a made-up `layout.json` and `notch.json` that hold every retired tile kind, a kind Perch never
+had and entries that are not tiles, first as Perch reads them now and then as if every retired kind were already
+gone. It prints PASS or FAIL for each case and exits 1 if any failed. No file on disk is read or written.
 
 Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
 Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).

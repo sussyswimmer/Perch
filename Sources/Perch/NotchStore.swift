@@ -137,8 +137,10 @@ final class NotchStore: ObservableObject {
     private static var fileURL: URL { LayoutStore.directory.appendingPathComponent("notch.json") }
 
     private init() {
-        if let data = try? Data(contentsOf: Self.fileURL), let saved = try? JSONDecoder().decode([TileSpec].self, from: data) {
-            tiles = saved
+        if let data = try? Data(contentsOf: Self.fileURL), let saved = try? JSONDecoder().decode(TileList.self, from: data) {
+            // A tile of a kind Perch no longer has becomes the nearest kept one or is left out (Migrations.swift).
+            tiles = saved.tiles
+            if saved.changed { Migrations.keepCopy(of: data, as: "notch-with-retired-tiles.json") }
         } else {
             // A first launch starts with no widgets in the panel; it shows "Add a widget".
             tiles = []
