@@ -124,7 +124,7 @@ final class Launcher: ObservableObject {
             HotkeyCenter.shared.clear("launcher")
             HotkeyCenter.shared.clear(prefix: "launcheritem.")
             if combo != nil { combo = nil }
-            if shown { hide() }
+            // An open launcher stays open: the panel's button opens it with the switch off.
             FloatingNotes.shared.apply()
             return
         }

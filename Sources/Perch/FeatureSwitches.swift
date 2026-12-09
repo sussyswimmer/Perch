@@ -39,6 +39,8 @@ enum FeatureEffects {
 
     static func launcher(_ on: Bool) {
         Launcher.shared.apply()
+        // Switching it off closes it once, then the panel's button can still open it.
+        if !on { Launcher.shared.hide() }
         if on { Launcher.shared.showGuideIfNeeded() }
     }
 
