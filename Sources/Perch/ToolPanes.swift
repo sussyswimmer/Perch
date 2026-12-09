@@ -255,24 +255,11 @@ struct ToolsPane: View {
             }
             FileTweakSettings()
             SettingsSection("Tools on a Key") {
-                FeatureToggle("tool.quickPanel")
-                if prefs.quickPanel { ToolKeyRow(id: "quickPanel", title: "Key for the quick panel") }
-                FeatureToggle("tool.radial")
-                if prefs.radial { ToolKeyRow(id: "radial", title: "Key for the tool ring") }
                 FeatureToggle("tool.colorKey")
                 if prefs.colorKey { ToolKeyRow(id: "color", title: "Key for the color picker") }
-                FeatureToggle("tool.scratchKey")
-                if prefs.scratchKey { ToolKeyRow(id: "scratch", title: "Key for the scratchpad") }
                 FeatureToggle("tool.cameraKey")
                 if prefs.cameraKey { ToolKeyRow(id: "camera", title: "Key for the camera mirror") }
                 ScreenKeyRows()
-            }
-            SettingsSection("In the Quick Panel and the Ring") {
-                ForEach(ToolBox.all) { tool in
-                    Toggle(isOn: Binding(get: { ToolPrefs.list(prefs.favorites).contains(tool.id) }, set: { ToolBox.setFavorite(tool.id, $0) })) {
-                        Label(tool.title, systemImage: tool.symbol)
-                    }
-                }
             }
             SettingsSection("Energy") {
                 FeatureToggle("tool.awakeDisplay")

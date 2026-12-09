@@ -663,7 +663,6 @@ final class Launcher: ObservableObject {
             out.append(Entry(id: "act.tally.new", title: "New Sheet", kind: "Command", icon: .tile("square.and.pencil", Color(hex: "#12A594")), keywords: ["new", "sheet", "tally", "calculator"], target: .action("tally.new")))
         }
         out.append(Entry(id: "act.quicklink.new", title: "Create Quicklink", kind: "Command", icon: .tile("link.badge.plus", Color(hex: "#0090FF")), keywords: ["new", "quicklink", "link", "bookmark"], target: .action("quicklink.new")))
-        out.append(Entry(id: "act.color", title: "Pick Color", kind: "Command", icon: .tile("eyedropper.halffull", Color(hex: "#12A594")), keywords: ["color", "colour", "picker", "hex", "eyedropper"], target: .action("color")))
         out.append(Entry(id: "act.settings", title: "Launcher Settings", kind: "Command", icon: .tile("gearshape.fill", quiet), keywords: ["settings", "preferences", "perch"], target: .action("settings")))
         if IntroFilm.shared.available {
             out.append(Entry(id: "act.film", title: "Play Perch Film", kind: "Command", icon: .tile("play.rectangle.fill", quiet), keywords: ["perch", "film", "intro", "video", "opening"], target: .action("film")))
@@ -737,7 +736,6 @@ final class Launcher: ObservableObject {
         case "page.schedule": return "Calendar"
         case "page.menu": return "Menu Items"
         case "page.windows": return "Window Switcher"
-        case "act.color": return "Color Picker"
         default: return "Perch"
         }
     }
@@ -871,7 +869,7 @@ final class Launcher: ObservableObject {
             seen.insert(id)
         }
         var commands: [Item] = []
-        let standard = ["page.menu", "page.quicklinks", "page.windows", "act.color", "act.util.password", "act.quicklink.new", "act.notes.new"]
+        let standard = ["page.menu", "page.quicklinks", "page.windows", "feature.tool.color", "act.util.password", "act.quicklink.new", "act.notes.new"]
         for id in Self.quickIDs + standard where !seen.contains(id) {
             guard let row = item(for: id, section: "Commands") else { continue }
             commands.append(row)
@@ -1485,9 +1483,6 @@ final class Launcher: ObservableObject {
             let note = AIControl.undoFileChanges()
             hide()
             NoticeCenter.shared.post(.info(symbol: "arrow.uturn.backward.circle.fill", title: note, detail: ""), hold: 3)
-        case "color":
-            hide()
-            after(0.2) { LauncherColor.pick() }
         case "settings":
             openSettings()
         case "chat":
@@ -1870,7 +1865,7 @@ final class Launcher: ObservableObject {
         return entries.filter { entry in
             switch entry.target {
             case .command, .tile, .feature: return true
-            case .action(let id): return ["notes.toggle", "notes.new", "tally.open", "tally.new", "color", "settings"].contains(id)
+            case .action(let id): return ["notes.toggle", "notes.new", "tally.open", "tally.new", "settings"].contains(id)
             case .quicklink(let link, _): return !link.url.contains("{")
             default: return false
             }

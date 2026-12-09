@@ -7,8 +7,8 @@ import SwiftUI
 // front and gives the keys back when it closes.
 //
 // The same window has a compact form that took Scratchpad's place: Scratchpad's size, always
-// above other windows, the sheets as numbered chips along the top. Scratchpad's key, its tool
-// in the Quick Panel and the Launcher open it (ScreenTools.swift).
+// above other windows, the sheets as numbered chips along the top. The Scratchpad tool in the
+// menu bar panel and the launcher opens it (QuickPanel.swift).
 
 enum TallyMetrics {
     static let sidebar: CGFloat = 212
@@ -86,7 +86,6 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         if let panel { applyLevel(panel) }
         // Scratchpad's pads, the first time Perch runs with Tally on; never while Perch quits.
         if Self.enabled, Tools.running, FileManager.default.fileExists(atPath: TallyStore.scratchURL.path) {
-            Scratchpad.shared.handOver()
             TallyStore.shared.adoptScratchpad()
         }
     }
@@ -97,7 +96,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         if let panel, panel.isVisible, panel.isKeyWindow, !compact { close() } else { show(compact: false) }
     }
 
-    /// The compact window, for Scratchpad's key and tool.
+    /// The compact window, for the Scratchpad tool.
     func toggleCompact() {
         if let panel, panel.isVisible, panel.isKeyWindow, compact { close() } else { show(compact: true) }
     }
@@ -447,7 +446,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
                 guard let editor = TallyEditorView.active else { return }
                 let report = editor.referenceReport()
                 print("  after Undo: " + (report.isEmpty ? "no reference" : report.joined(separator: "; ")))
-                // The compact window, as Scratchpad's key opens it.
+                // The compact window, as the Scratchpad tool opens it.
                 self.show(compact: true)
             }),
             (0.8, { shot("tally-compact") }),

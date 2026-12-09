@@ -4,7 +4,7 @@ import EventKit
 import SwiftUI
 
 // Where some of the launcher's rows come from: the calendar, the menus of the app in front,
-// the AI commands, a few more kinds of answer, and two small things it does by itself.
+// the AI commands and a few more kinds of answer.
 
 // MARK: Calendar
 
@@ -426,28 +426,5 @@ enum LauncherMath {
         guard !word.isEmpty, let found = DCSCopyTextDefinition(nil, word as CFString, CFRange(location: 0, length: (word as NSString).length))?.takeRetainedValue() as String? else { return nil }
         let text = found.replacingOccurrences(of: "\n", with: " ")
         return Calculator.Answer(text: String(text.prefix(64)) + (text.count > 64 ? "…" : ""), detail: "Dictionary, " + word, copy: text)
-    }
-}
-
-// MARK: Color picker
-
-@MainActor
-enum LauncherColor {
-    private static var sampler: NSColorSampler?
-
-    /// The loupe of macOS. The color under the click goes to the clipboard as a hex value.
-    static func pick() {
-        let made = NSColorSampler()
-        sampler = made
-        made.show { color in
-            MainActor.assumeIsolated {
-                sampler = nil
-                guard let color = color?.usingColorSpace(.sRGB) else { return }
-                let hex = String(format: "#%02X%02X%02X", Int((color.redComponent * 255).rounded()), Int((color.greenComponent * 255).rounded()), Int((color.blueComponent * 255).rounded()))
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(hex, forType: .string)
-                NoticeCenter.shared.post(.info(symbol: "eyedropper.halffull", title: hex, detail: "Copied"), hold: 3)
-            }
-        }
     }
 }

@@ -407,7 +407,6 @@ enum TweakFeatures {
         Item(id: "tweak.qrScreen", title: "Scan QR Code on Screen", symbol: "qrcode.viewfinder", keywords: ["qr", "barcode", "scan", "code"]) { ScreenExtras.scanScreen() },
         Item(id: "tweak.qrClipboard", title: "Scan QR Code in Clipboard", symbol: "qrcode", keywords: ["qr", "barcode", "scan", "clipboard"]) { ScreenExtras.scanClipboard() },
         Item(id: "tweak.inspector", title: "Shortcut Inspector", symbol: "keyboard.badge.eye", keywords: ["shortcut", "inspector", "keys", "conflict", "who"]) { ShortcutInspector.shared.show() },
-        Item(id: "tweak.catMode", title: "Cat Mode", symbol: "cat.fill", keywords: ["cat", "block", "input", "keyboard", "lock"]) { CleaningMode.shared.start(blackout: false) },
         Item(id: "tweak.latestShot", title: "Open Latest Screenshot", symbol: "photo.fill", keywords: ["screenshot", "latest", "last", "open"]) { ShotExtras.openLatest() },
     ]
 

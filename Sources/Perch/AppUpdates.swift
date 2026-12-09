@@ -328,7 +328,7 @@ final class AppUpdater: ObservableObject {
 }
 
 extension CleanupWindow {
-    /// The Updates tab of Applications, from the Quick Panel and the launcher.
+    /// The Updates tab of Applications, from the menu bar panel and the launcher.
     func showUpdates() {
         let center = AppCenter.shared
         center.tab = .updates

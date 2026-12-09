@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Tally in Settings: its switch, How to Use, the window, and its keys: its own, and Scratchpad's,
-// which opens Tally's compact window.
+// Tally in Settings: its switch, How to Use, the window, and its key.
 
 extension FeatureCatalog {
     static let tally = FeatureGroup(id: "tally", title: "Tally", switches: [
@@ -98,8 +97,6 @@ struct TallyPane: View {
                 SettingsSection("Keys") {
                     FeatureToggle("tool.tallyKey")
                     if prefs.tallyKey { ToolKeyRow(id: "tally", title: "Key for Tally") }
-                    FeatureToggle("tool.scratchKey")
-                    if prefs.scratchKey { ToolKeyRow(id: "scratch", title: "Key for the scratchpad") }
                 }
             }
         }

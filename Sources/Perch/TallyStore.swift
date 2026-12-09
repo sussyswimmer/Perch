@@ -137,7 +137,8 @@ final class TallyStore: ObservableObject {
 
     static var folder: URL { LayoutStore.directory.appendingPathComponent("tally", isDirectory: true) }
     private static var fileURL: URL { folder.appendingPathComponent("sheets.json") }
-    /// Where Scratchpad kept its pads (ScreenTools.swift).
+    /// Where the old Scratchpad window kept its pads. Tally takes in what is left there for one
+    /// release after that window went.
     static var scratchURL: URL { LayoutStore.directory.appendingPathComponent("scratch.json") }
 
     private init() {

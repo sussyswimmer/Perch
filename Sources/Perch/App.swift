@@ -794,7 +794,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }))
             }
         }
-        // The menu bar panel: every tab, every screen below Tools, the quick panel and the ring.
+        // The menu bar panel: every tab and every screen below Tools.
         for tab in PanelTab.allCases {
             shots.append(("panel-" + tab.rawValue, CGSize(width: 400, height: tab == .tools || tab == .controls ? 1640 : 980), {
                 MenuPanel.shared.plain = true
@@ -850,8 +850,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let context = CleanupContext.fake(home: URL(fileURLWithPath: "/Users/you"), root: URL(fileURLWithPath: "/"))
             return AnyView(CleanupReviewSheet(rows: rows, context: context, cancel: {}, move: {}).background(Color(white: 0.14)))
         }))
-        shots.append(("panel-quick", CGSize(width: 390, height: 210), { AnyView(QuickPanelView(plain: true, shape: .grid)) }))
-        shots.append(("panel-ring", CGSize(width: 340, height: 340), { AnyView(QuickPanelView(plain: true, shape: .ring)) }))
         // --shots <text> keeps the shots whose name has that text in it.
         if let wanted = argument(after: "--shots") { shots = shots.filter { $0.name.contains(wanted) } }
         shoot(shots, directory: directory)
