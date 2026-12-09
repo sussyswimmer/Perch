@@ -375,7 +375,8 @@ extension Migrations {
     /// Finder, the Fur and Clay packs' among them, comes off again, so Finder, Launchpad and Open
     /// panels show the app's or folder's own icon. The dock keeps the icon the user chose. Only the
     /// hidden icon file Perch wrote goes, nothing of the user's. An icon macOS will not let Perch
-    /// take off stays on the list, and Finder keeps showing it.
+    /// take off stays on the list, and Finder keeps showing it. So does one on a disk that is not
+    /// connected now.
     @MainActor
     static func healFinderIcons(_ defaults: UserDefaults) {
         if defaults.object(forKey: "icons.finder") as? Bool != false { defaults.set(false, forKey: "icons.finder") }
@@ -383,9 +384,17 @@ extension Migrations {
         guard !written.isEmpty else { return }
         var undone = 0
         var left: [String] = []
+        var away = 0
         for path in written {
-            // Gone, or taken off already: by the user, or by an app update that replaced the app.
-            guard FileManager.default.fileExists(atPath: path), hasFinderIcon(path) else { continue }
+            // Not there now: a disk or server that is not connected, or an app that was deleted. It
+            // stays on the list, so the icon can still come off when it is back.
+            guard FileManager.default.fileExists(atPath: path) else {
+                left.append(path)
+                away += 1
+                continue
+            }
+            // Taken off already: by the user, or by an app update that replaced the app.
+            guard hasFinderIcon(path) else { continue }
             if NSWorkspace.shared.setIcon(nil, forFile: path, options: []) || !hasFinderIcon(path) {
                 NSWorkspace.shared.noteFileSystemChanged(path)
                 undone += 1
@@ -396,7 +405,7 @@ extension Migrations {
         defaults.set(left, forKey: "icons.inFinder")
         let versions = defaults.dictionary(forKey: "icons.finderVersions") ?? [:]
         defaults.set(versions.filter { left.contains($0.key) }, forKey: "icons.finderVersions")
-        NSLog("Perch: %d Finder icons Perch wrote were taken off, %d could not be.", undone, left.count)
+        NSLog("Perch: %d Finder icons Perch wrote were taken off, %d could not be, %d are not there now.", undone, left.count - away, away)
     }
 
     /// True when an app or folder has a custom icon in Finder: macOS keeps it in a hidden file
@@ -507,17 +516,21 @@ extension Migrations {
     }
 
     /// The quick panel (⌃⌘V) and the tool ring showed the same favorite tools. For anyone who had
-    /// either on, those tools join the launcher's favorites in the same order, after the ones there
-    /// already. Then both are off, and their keys are given back.
+    /// either key on, or picked the tools themselves (the panel and the ring also opened from the
+    /// launcher and the menu bar), those tools join the launcher's favorites in the same order,
+    /// after the ones there already. Then both are off, and their keys are given back.
     static func moveQuickPanel(_ defaults: UserDefaults) {
-        if defaults.bool(forKey: "tools.quickPanel") || defaults.bool(forKey: "tools.radial") {
-            let saved = defaults.string(forKey: "tools.favorites") ?? standardPanelFavorites
-            let picked = saved.split(whereSeparator: { $0 == "\n" || $0 == "," })
+        let keyOn = defaults.bool(forKey: "tools.quickPanel") || defaults.bool(forKey: "tools.radial")
+        let saved = defaults.string(forKey: "tools.favorites")
+        if keyOn || saved != nil {
+            let picked = (saved ?? standardPanelFavorites).split(whereSeparator: { $0 == "\n" || $0 == "," })
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { panelTools.contains($0) }
             var favorites = defaults.stringArray(forKey: "launcher.favorites") ?? []
             var added = 0
-            for tool in picked.isEmpty ? Array(panelTools.prefix(8)) : picked {
+            // With none picked the panel showed its first eight, which only someone with a key saw.
+            let tools = picked.isEmpty ? (keyOn ? Array(panelTools.prefix(8)) : []) : picked
+            for tool in tools {
                 guard let row = launcherRow(forTool: tool), !favorites.contains(row) else { continue }
                 favorites.append(row)
                 added += 1
@@ -574,17 +587,20 @@ extension Migrations {
 
     // MARK: Keys of features that are gone
 
-    /// Launcher rows that are gone. Pick Color's row moved to the Pick a Color tool first.
+    /// Launcher rows that are gone. Pick Color's row moved to the Pick a Color tool first. Cat Mode
+    /// was listed twice: as a Perch feature and as a quick command.
     static let retiredLauncherRows: Set<String> = [
-        "act.color", "act.confetti", "feature.tweak.catMode", "feature.tool.clean", "feature.tool.quick", "feature.tool.ring",
+        "act.color", "act.confetti", "feature.tweak.catMode", "cmd.tweak.catMode", "feature.tool.clean", "feature.tool.quick", "feature.tool.ring",
         "page.snippets", "feature.glow", "feature.lyrics.toggle", "feature.lyrics.earlier", "feature.lyrics.later",
     ]
     /// Perch features a saved shortcut could start that are gone. Wallpaper Studio, the drawer, the
     /// opening animation and the stickers never had a shortcut or a launcher row.
     static let retiredFeatures: Set<String> = ["tweak.catMode", "glow", "lyrics.toggle", "lyrics.earlier", "lyrics.later"]
+    /// Quick commands a saved shortcut could run that are gone. Cat Mode was one too.
+    static let retiredCommands: Set<String> = ["tweak.catMode"]
 
-    /// The launcher's hot keys and the custom shortcuts of features that are gone are taken away,
-    /// so no key is held for something that is not there.
+    /// The launcher's hot keys and the custom shortcuts of features and quick commands that are
+    /// gone are taken away, so no key is held for something that is not there.
     static func dropRetiredKeys(_ defaults: UserDefaults, shortcuts file: URL) {
         if var keys = launcherHotkeys(defaults) {
             let gone = keys.keys.filter { retiredLauncherRows.contains($0) }
@@ -597,9 +613,12 @@ extension Migrations {
         guard let data = try? Data(contentsOf: file),
               let bindings = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return }
         let kept = bindings.filter { binding in
-            guard let action = binding["action"] as? [String: Any], action["kind"] as? String == "feature",
-                  let value = action["value"] as? String else { return true }
-            return !retiredFeatures.contains(value)
+            guard let action = binding["action"] as? [String: Any], let value = action["value"] as? String else { return true }
+            switch action["kind"] as? String {
+            case "feature": return !retiredFeatures.contains(value)
+            case "command": return !retiredCommands.contains(value)
+            default: return true
+            }
         }
         guard kept.count < bindings.count,
               let out = try? JSONSerialization.data(withJSONObject: kept, options: [.prettyPrinted, .sortedKeys]),

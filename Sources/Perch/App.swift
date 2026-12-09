@@ -194,7 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
-        // What features Perch no longer has changed outside it is put back, once (Migrations.swift).
+        // Once, after the trim: puts back what removed features changed in Finder and the Keychain,
+        // and moves their settings (Migrations.swift).
         Migrations.healOnce()
         installSignalHandlers()
         License.shared.startChecks()
