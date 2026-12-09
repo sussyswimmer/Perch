@@ -68,8 +68,8 @@ enum AppUpdates {
         defer { session.invalidateAndCancel() }
 
         var out: [AppUpdate] = []
-        if let brew = Brew.path, probes.contains(where: { $0.cask != nil }) {
-            let outdated = Brew.outdated(runProcess(brew, ["outdated", "--cask", "--json=v2"]).output).filter(\.cask)
+        if let brew = Homebrew.path, probes.contains(where: { $0.cask != nil }) {
+            let outdated = Homebrew.outdated(runProcess(brew, ["outdated", "--cask", "--json=v2"]).output).filter(\.cask)
             for probe in probes {
                 guard let cask = probe.cask, let package = outdated.first(where: { $0.name == cask }) else { continue }
                 out.append(AppUpdate(url: probe.url, name: probe.name, installed: package.installed, latest: package.latest, source: .homebrew, cask: cask))
@@ -287,7 +287,7 @@ final class AppUpdater: ObservableObject {
     /// brew upgrade --cask for these apps, after a question that shows the command.
     func upgrade(_ list: [AppUpdate]) {
         let tokens = list.compactMap(\.cask)
-        guard !tokens.isEmpty, !busy, let brew = Brew.path else { return }
+        guard !tokens.isEmpty, !busy, let brew = Homebrew.path else { return }
         let alert = NSAlert()
         alert.messageText = tokens.count == 1 ? "Update " + list[0].name + " with Homebrew?" : "Update " + String(tokens.count) + " apps with Homebrew?"
         alert.informativeText = "brew upgrade --cask " + tokens.joined(separator: " ")
@@ -448,5 +448,39 @@ private struct UpdateRow: View {
         case .appStore: return "App Store"
         case .homebrew: return "Update…"
         }
+    }
+}
+
+// MARK: Homebrew
+
+struct BrewPackage: Identifiable, Equatable {
+    var id: String { name }
+    let name: String
+    let installed: String
+    let latest: String
+    let cask: Bool
+}
+
+/// Where Homebrew is, and how to read what it says is out of date. App Updates, Applications and the
+/// cleanup ask it, and so does the Homebrew page of the menu bar panel (Brew, in Maintenance.swift).
+enum Homebrew {
+    static var path: String? {
+        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// The packages in the answer of brew outdated --json=v2.
+    static func outdated(_ output: String) -> [BrewPackage] {
+        var list: [BrewPackage] = []
+        // The answer can have warnings before it: the JSON starts at the first brace.
+        guard let start = output.firstIndex(of: "{"), let data = String(output[start...]).data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return list }
+        for (key, cask) in [("formulae", false), ("casks", true)] {
+            for entry in root[key] as? [[String: Any]] ?? [] {
+                guard let name = entry["name"] as? String else { continue }
+                let installed = (entry["installed_versions"] as? [String])?.last ?? (entry["installed_versions"] as? String) ?? ""
+                list.append(BrewPackage(name: name, installed: installed, latest: entry["current_version"] as? String ?? "", cask: cask))
+            }
+        }
+        return list
     }
 }

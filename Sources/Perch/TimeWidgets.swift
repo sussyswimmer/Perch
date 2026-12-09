@@ -152,16 +152,6 @@ struct WorldClockTile: View {
     @ObservedObject private var store = LayoutStore.shared
     @Environment(\.tile) private var t
 
-    static let zones: [(id: String, city: String)] = [
-        ("Pacific/Honolulu", "Honolulu"), ("America/Los_Angeles", "Los Angeles"), ("America/Denver", "Denver"), ("America/Chicago", "Chicago"),
-        ("America/New_York", "New York"), ("America/Sao_Paulo", "São Paulo"), ("Europe/London", "London"),
-        ("Europe/Paris", "Paris"), ("Europe/Berlin", "Berlin"), ("Africa/Johannesburg", "Johannesburg"),
-        ("Asia/Dubai", "Dubai"), ("Asia/Kolkata", "Mumbai"), ("Asia/Bangkok", "Bangkok"),
-        ("Asia/Ho_Chi_Minh", "Ho Chi Minh City"), ("Asia/Singapore", "Singapore"), ("Asia/Shanghai", "Shanghai"),
-        ("Asia/Hong_Kong", "Hong Kong"), ("Asia/Seoul", "Seoul"), ("Asia/Tokyo", "Tokyo"), ("Australia/Sydney", "Sydney"),
-        ("Pacific/Auckland", "Auckland"),
-    ]
-
     private var zoneID: String {
         if let id = spec.label, TimeZone(identifier: id) != nil { return id }
         return TimeZone.current.identifier == "Europe/London" ? "America/New_York" : "Europe/London"
@@ -169,7 +159,7 @@ struct WorldClockTile: View {
 
     var body: some View {
         let zone = TimeZone(identifier: zoneID) ?? .current
-        let city = Self.zones.first { $0.id == zoneID }?.city ?? zoneID.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? zoneID
+        let city = TimeConverterTile.cities.first { $0.id == zoneID }?.city ?? zoneID.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? zoneID
         TileShell(spec.size) {
             TimelineView(ClockText.schedule(seconds: false)) { context in
                 let p = ClockText.parts(context.date, zone: zone, twentyFour: ClockText.twentyFour)
@@ -190,7 +180,7 @@ struct WorldClockTile: View {
         }
         .contextMenu {
             Picker("City", selection: Binding(get: { zoneID }, set: { id in store.edit(spec.id) { $0.label = id } })) {
-                ForEach(Self.zones, id: \.id) { zone in
+                ForEach(TimeConverterTile.cities, id: \.id) { zone in
                     Text(zone.city).tag(zone.id)
                 }
             }

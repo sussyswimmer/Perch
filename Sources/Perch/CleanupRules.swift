@@ -215,7 +215,7 @@ enum CleanupRules {
     }
 
     static func homebrew(_ pass: CleanupPass) -> [CleanupItem] {
-        guard let brew = Brew.path else { return [] }
+        guard let brew = Homebrew.path else { return [] }
         let lines = runProcess(brew, ["cleanup", "-n"]).output.split(separator: "\n").map(String.init)
         let removals = lines.filter { $0.hasPrefix("Would remove") }
         guard !removals.isEmpty else { return [] }

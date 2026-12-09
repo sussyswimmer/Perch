@@ -56,19 +56,6 @@ final class ScanEverything: ObservableObject {
     }
 }
 
-/// The two Perch Cleaner switches in the Features pane.
-enum CleanerPrefs {
-    static var scanNotice: Bool {
-        get { UserDefaults.standard.object(forKey: "cleaner.scanNotice") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "cleaner.scanNotice") }
-    }
-
-    static var weeklyUpdates: Bool {
-        get { UserDefaults.standard.bool(forKey: "cleaner.weeklyUpdates") }
-        set { UserDefaults.standard.set(newValue, forKey: "cleaner.weeklyUpdates") }
-    }
-}
-
 struct EverythingModule: View {
     /// For pictures: the first screen, whatever was found.
     var start = false

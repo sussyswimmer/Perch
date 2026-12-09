@@ -2,36 +2,10 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-// Perch's mark (PerchMark.swift) in the app, and the short animation that plays when Perch opens:
-// the icon grows in the middle of the screen, the bird settles on its branch, then the icon opens
-// out into the Settings window and the bird comes to rest on the icon at the top of General.
-
-/// The mark as a SwiftUI shape, for the menu bar panel and Settings.
-struct PerchMarkShape: Shape {
-    /// The full drawing, with the bird's eye. Below about 24 points use the small drawing.
-    var wing = true
-
-    func path(in rect: CGRect) -> Path {
-        let shape = wing ? PerchMark.whole : PerchMark.plainWhole
-        return Path(PerchMark.fitted(shape, into: rect, flipped: true, box: shape.boundingBoxOfPath))
-    }
-}
-
-extension PerchMark {
-    /// The mark for the menu bar: a template image, so macOS colors it like the icons beside it.
-    @MainActor static func menuBarImage() -> NSImage {
-        let image = NSImage(size: NSSize(width: 22, height: 16), flipped: false) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.addPath(fitted(plainWhole, into: rect, box: plainWhole.boundingBoxOfPath))
-            context.setFillColor(CGColor(gray: 0, alpha: 1))
-            context.fillPath()
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = "Perch"
-        return image
-    }
-}
+// The short animation that plays when Perch opens: the icon grows in the middle of the screen,
+// the bird settles on its branch, then the icon opens out into the Settings window and the bird
+// comes to rest on the icon at the top of General. The mark itself is PerchMark.swift and
+// PerchMarkViews.swift.
 
 /// The animation when Perch opens. The icon's plate grows in where the Settings window will be,
 /// the branch draws across it and the bird drops onto it. Then the plate opens out to the size and

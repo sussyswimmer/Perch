@@ -1,126 +1,11 @@
 import AppKit
 import SwiftUI
 
-// Housekeeping: files that can be thrown away, apps with what they leave behind, and Homebrew.
-// Nothing here deletes. Everything that goes, goes to the Trash, where it can be taken back. The
-// finding is done by the cleanup engine (CleanupRules.swift, AppLeftovers.swift); this file holds
-// the panel's front for it, the sizes, and Homebrew.
-
-enum DiskSize {
-    /// The room a file or a folder with everything in it takes on disk. A file with several hard
-    /// links is counted once. Links to other places are not followed. With stop, the walk asks now
-    /// and then whether to give up, and returns what it counted so far.
-    nonisolated static func of(_ url: URL, stop: (@Sendable () -> Bool)? = nil) -> Int64 {
-        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .isRegularFileKey, .linkCountKey, .fileResourceIdentifierKey]
-        if let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true {
-            return Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-        }
-        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: [], errorHandler: { _, _ in true }) else { return 0 }
-        var total: Int64 = 0
-        var linked = Set<NSObject>()
-        var count = 0
-        for case let item as URL in walker {
-            count += 1
-            if count % 2048 == 0, stop?() == true { break }
-            guard let values = try? item.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
-            if (values.linkCount ?? 1) > 1, let file = values.fileResourceIdentifier as? NSObject, !linked.insert(file).inserted { continue }
-            total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-        }
-        return total
-    }
-
-    static func text(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-}
-
-// MARK: Cleaner
-
-/// The Cleaner page of the menu bar panel, in front of the cleanup scanner. The scan and its rows
-/// are CleanupScanner's; this adds the move, with the question before it, and what to say after.
-@MainActor
-final class Cleaner: ObservableObject {
-    static let shared = Cleaner()
-    @Published private(set) var moving = false
-    @Published private(set) var note: String?
-    /// The group whose button is running its command.
-    @Published private(set) var acting: CleanupCategory?
-
-    private var scanner: CleanupScanner { CleanupScanner.shared }
-
-    private init() {}
-
-    var items: [CleanupItem] { scanner.items }
-    var scanning: Bool { scanner.scanning || moving }
-    var chosenBytes: Int64 { scanner.chosenBytes }
-
-    func scan() {
-        guard !moving else { return }
-        note = nil
-        scanner.scan()
-    }
-
-    /// Asks first, with every path listed; then moves what is ticked to the Trash and scans again.
-    func clean() {
-        let chosen = scanner.items.filter { $0.chosen && $0.selectable }
-        guard !chosen.isEmpty, !scanning else { return }
-        // The panel closes for the question, and opens again on this page after it.
-        MenuPanel.shared.run {
-            let context = CleanupContext.live()
-            let go = CleanupConfirm.ask(chosen, context: context)
-            if go { Cleaner.shared.move(chosen, context: context) }
-            MenuPanel.shared.show(page: .cleaner)
-        }
-    }
-
-    /// Moves rows the user has already confirmed, then scans again.
-    func move(_ rows: [CleanupItem], context: CleanupContext) {
-        moving = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = CleanupTrash.move(rows, context: context)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    Cleaner.shared.moving = false
-                    Cleaner.shared.note = result.summary
-                    CleanupScanner.shared.scan()
-                }
-            }
-        }
-    }
-
-    /// Runs a row's button (Empty Trash, brew cleanup and the like) after its own question.
-    /// From the panel, the panel closes for the question and opens again on this page.
-    func perform(_ item: CleanupItem, fromPanel: Bool = false) {
-        guard let action = item.action, item.locked == nil, acting == nil else { return }
-        let ask = {
-            if CleanupActions.confirm(action) { Cleaner.shared.act(action, category: item.category) }
-            if fromPanel { MenuPanel.shared.show(page: .cleaner) }
-        }
-        if fromPanel { MenuPanel.shared.run(ask) } else { ask() }
-    }
-
-    private func act(_ action: CleanupAction, category: CleanupCategory) {
-        acting = category
-        // Finder's AppleScript runs on the queue Perch keeps for scripts.
-        let queue = action == .emptyTrash ? MediaController.scriptQueue : DispatchQueue.global(qos: .userInitiated)
-        queue.async {
-            let said = CleanupActions.run(action)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    Cleaner.shared.acting = nil
-                    Cleaner.shared.note = said
-                    CleanupScanner.shared.rescan([category])
-                }
-            }
-        }
-    }
-
-    func showDemo() {
-        note = nil
-        acting = nil
-        scanner.showDemo()
-    }
-}
+// The menu bar panel's Uninstaller and Homebrew pages. Nothing here deletes. Everything that goes,
+// goes to the Trash, where it can be taken back. The finding is done by the cleanup engine
+// (CleanupRules.swift, AppLeftovers.swift). Perch Cleaner shares the rest: the sizes are DiskSize
+// (CleanupContext.swift), the cleanup's front is Cleaner (CleanupScan.swift), and where Homebrew is
+// and what it says is out of date are Homebrew (AppUpdates.swift).
 
 // MARK: Uninstaller
 
@@ -231,14 +116,6 @@ final class Uninstaller: ObservableObject {
 
 // MARK: Homebrew
 
-struct BrewPackage: Identifiable, Equatable {
-    var id: String { name }
-    let name: String
-    let installed: String
-    let latest: String
-    let cask: Bool
-}
-
 @MainActor
 final class Brew: ObservableObject {
     static let shared = Brew()
@@ -250,21 +127,17 @@ final class Brew: ObservableObject {
 
     private init() {}
 
-    nonisolated static var path: String? {
-        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    var installed: Bool { Self.path != nil }
+    var installed: Bool { Homebrew.path != nil }
 
     /// Asks Homebrew what is out of date. With fetch, Homebrew first reads its catalog again.
     func check(fetch: Bool) {
-        guard let brew = Self.path, busy == nil else { return }
+        guard let brew = Homebrew.path, busy == nil else { return }
         busy = fetch ? "Reading the catalog…" : "Checking…"
         note = nil
         DispatchQueue.global(qos: .userInitiated).async {
             if fetch { _ = runProcess(brew, ["update", "--quiet"]) }
             let result = runProcess(brew, ["outdated", "--json=v2"])
-            let list = Brew.outdated(result.output)
+            let list = Homebrew.outdated(result.output)
             let formulae = runProcess(brew, ["list", "--formula", "-1"]).output.split(separator: "\n").count
             let casks = runProcess(brew, ["list", "--cask", "-1"]).output.split(separator: "\n").count
             let failed = result.status != 0
@@ -280,25 +153,9 @@ final class Brew: ObservableObject {
         }
     }
 
-    /// The packages in the answer of brew outdated --json=v2.
-    nonisolated static func outdated(_ output: String) -> [BrewPackage] {
-        var list: [BrewPackage] = []
-        // The answer can have warnings before it: the JSON starts at the first brace.
-        guard let start = output.firstIndex(of: "{"), let data = String(output[start...]).data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return list }
-        for (key, cask) in [("formulae", false), ("casks", true)] {
-            for entry in root[key] as? [[String: Any]] ?? [] {
-                guard let name = entry["name"] as? String else { continue }
-                let installed = (entry["installed_versions"] as? [String])?.last ?? (entry["installed_versions"] as? String) ?? ""
-                list.append(BrewPackage(name: name, installed: installed, latest: entry["current_version"] as? String ?? "", cask: cask))
-            }
-        }
-        return list
-    }
-
     /// Updates one package, or all of them when none is named.
     func upgrade(_ package: BrewPackage?) {
-        guard let brew = Self.path, busy == nil else { return }
+        guard let brew = Homebrew.path, busy == nil else { return }
         busy = "Updating " + (package?.name ?? "everything") + "…"
         var args = ["upgrade"]
         if let package {

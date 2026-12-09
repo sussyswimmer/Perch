@@ -342,3 +342,31 @@ enum CleanupFiles {
         return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
     }
 }
+
+enum DiskSize {
+    /// The room a file or a folder with everything in it takes on disk. A file with several hard
+    /// links is counted once. Links to other places are not followed. With stop, the walk asks now
+    /// and then whether to give up, and returns what it counted so far.
+    nonisolated static func of(_ url: URL, stop: (@Sendable () -> Bool)? = nil) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .isRegularFileKey, .linkCountKey, .fileResourceIdentifierKey]
+        if let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true {
+            return Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+        }
+        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: [], errorHandler: { _, _ in true }) else { return 0 }
+        var total: Int64 = 0
+        var linked = Set<NSObject>()
+        var count = 0
+        for case let item as URL in walker {
+            count += 1
+            if count % 2048 == 0, stop?() == true { break }
+            guard let values = try? item.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            if (values.linkCount ?? 1) > 1, let file = values.fileResourceIdentifier as? NSObject, !linked.insert(file).inserted { continue }
+            total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+        }
+        return total
+    }
+
+    static func text(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}

@@ -238,6 +238,94 @@ final class CleanupScanner: ObservableObject {
     }
 }
 
+// MARK: Cleaner
+
+/// The Cleaner page of the menu bar panel, in front of the cleanup scanner. The scan and its rows
+/// are CleanupScanner's; this adds the move, with the question before it, and what to say after.
+@MainActor
+final class Cleaner: ObservableObject {
+    static let shared = Cleaner()
+    @Published private(set) var moving = false
+    @Published private(set) var note: String?
+    /// The group whose button is running its command.
+    @Published private(set) var acting: CleanupCategory?
+
+    private var scanner: CleanupScanner { CleanupScanner.shared }
+
+    private init() {}
+
+    var items: [CleanupItem] { scanner.items }
+    var scanning: Bool { scanner.scanning || moving }
+    var chosenBytes: Int64 { scanner.chosenBytes }
+
+    func scan() {
+        guard !moving else { return }
+        note = nil
+        scanner.scan()
+    }
+
+    /// Asks first, with every path listed; then moves what is ticked to the Trash and scans again.
+    func clean() {
+        let chosen = scanner.items.filter { $0.chosen && $0.selectable }
+        guard !chosen.isEmpty, !scanning else { return }
+        // The panel closes for the question, and opens again on this page after it.
+        MenuPanel.shared.run {
+            let context = CleanupContext.live()
+            let go = CleanupConfirm.ask(chosen, context: context)
+            if go { Cleaner.shared.move(chosen, context: context) }
+            MenuPanel.shared.show(page: .cleaner)
+        }
+    }
+
+    /// Moves rows the user has already confirmed, then scans again.
+    func move(_ rows: [CleanupItem], context: CleanupContext) {
+        moving = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = CleanupTrash.move(rows, context: context)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    Cleaner.shared.moving = false
+                    Cleaner.shared.note = result.summary
+                    CleanupScanner.shared.scan()
+                }
+            }
+        }
+    }
+
+    /// Runs a row's button (Empty Trash, brew cleanup and the like) after its own question.
+    /// From the panel, the panel closes for the question and opens again on this page.
+    func perform(_ item: CleanupItem, fromPanel: Bool = false) {
+        guard let action = item.action, item.locked == nil, acting == nil else { return }
+        let ask = {
+            if CleanupActions.confirm(action) { Cleaner.shared.act(action, category: item.category) }
+            if fromPanel { MenuPanel.shared.show(page: .cleaner) }
+        }
+        if fromPanel { MenuPanel.shared.run(ask) } else { ask() }
+    }
+
+    private func act(_ action: CleanupAction, category: CleanupCategory) {
+        acting = category
+        // Finder's AppleScript runs on the queue Perch keeps for scripts.
+        let queue = action == .emptyTrash ? MediaController.scriptQueue : DispatchQueue.global(qos: .userInitiated)
+        queue.async {
+            let said = CleanupActions.run(action)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    Cleaner.shared.acting = nil
+                    Cleaner.shared.note = said
+                    CleanupScanner.shared.rescan([category])
+                }
+            }
+        }
+    }
+
+    func showDemo() {
+        note = nil
+        acting = nil
+        scanner.showDemo()
+    }
+}
+
 // MARK: Moving
 
 struct CleanupMoved: Sendable {
@@ -396,7 +484,7 @@ enum CleanupActions {
             let result = MediaController.runScript("tell application \"Finder\" to empty trash")
             return result == nil ? "Could not empty the Trash. Allow Perch to control Finder in System Settings." : "Emptied the Trash."
         case .brewCleanup:
-            guard let brew = Brew.path else { return "Homebrew is not installed." }
+            guard let brew = Homebrew.path else { return "Homebrew is not installed." }
             let result = runProcess(brew, ["cleanup"])
             guard result.status == 0 else { return "brew cleanup stopped with an error." }
             let freed = result.output.split(separator: "\n").last { $0.contains("freed") }.flatMap { CleanupRules.brewSize(String($0)) }

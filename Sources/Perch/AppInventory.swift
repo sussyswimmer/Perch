@@ -170,7 +170,7 @@ enum AppInventory {
 
     /// The apps Homebrew installed, by the app's file name, with the name of the cask.
     static func casks() -> [String: String] {
-        guard let brew = Brew.path else { return [:] }
+        guard let brew = Homebrew.path else { return [:] }
         let result = runProcess(brew, ["info", "--cask", "--json=v2", "--installed"])
         guard result.status == 0, let start = result.output.firstIndex(of: "{"),
               let data = String(result.output[start...]).data(using: .utf8),
@@ -431,7 +431,7 @@ final class AppCenter: ObservableObject {
     /// Homebrew removes the app and what its cask lists as leftovers, without the Trash, so the
     /// question names the command it runs.
     func brewUninstall(_ app: AppEntry) {
-        guard let cask = app.cask, let brew = Brew.path, !busy else { return }
+        guard let cask = app.cask, let brew = Homebrew.path, !busy else { return }
         if isRunning(app) {
             note = "Quit " + app.name + " first."
             return

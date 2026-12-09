@@ -19,6 +19,17 @@ struct TimeConverterTile: View {
     private static let reach = 48 * 60
     private static let slots = ["First City", "Second City", "Third City"]
 
+    /// The cities the pickers offer, by time zone.
+    static let cities: [(id: String, city: String)] = [
+        ("Pacific/Honolulu", "Honolulu"), ("America/Los_Angeles", "Los Angeles"), ("America/Denver", "Denver"), ("America/Chicago", "Chicago"),
+        ("America/New_York", "New York"), ("America/Sao_Paulo", "São Paulo"), ("Europe/London", "London"),
+        ("Europe/Paris", "Paris"), ("Europe/Berlin", "Berlin"), ("Africa/Johannesburg", "Johannesburg"),
+        ("Asia/Dubai", "Dubai"), ("Asia/Kolkata", "Mumbai"), ("Asia/Bangkok", "Bangkok"),
+        ("Asia/Ho_Chi_Minh", "Ho Chi Minh City"), ("Asia/Singapore", "Singapore"), ("Asia/Shanghai", "Shanghai"),
+        ("Asia/Hong_Kong", "Hong Kong"), ("Asia/Seoul", "Seoul"), ("Asia/Tokyo", "Tokyo"), ("Australia/Sydney", "Sydney"),
+        ("Pacific/Auckland", "Auckland"),
+    ]
+
     /// Always three cities: the saved ones, then defaults that are not the zone you are in.
     private var zones: [String] {
         var list = (spec.label ?? "").split(separator: ",").map(String.init).filter { TimeZone(identifier: $0) != nil }
@@ -155,7 +166,7 @@ struct TimeConverterTile: View {
                     store.edit(spec.id) { $0.label = next.joined(separator: ",") }
                 }
             )) {
-                ForEach(WorldClockTile.zones, id: \.id) { zone in
+                ForEach(TimeConverterTile.cities, id: \.id) { zone in
                     Text(zone.city).tag(zone.id)
                 }
             }
@@ -207,7 +218,7 @@ struct TimeConverterTile: View {
     private static let short = ["Ho Chi Minh City": "HCMC", "Ho Chi Minh": "HCMC", "Saigon": "HCMC", "Johannesburg": "Joburg"]
 
     static func city(_ id: String) -> String {
-        let name = WorldClockTile.zones.first(where: { $0.id == id })?.city
+        let name = TimeConverterTile.cities.first(where: { $0.id == id })?.city
             ?? id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? id
         return short[name] ?? name
     }

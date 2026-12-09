@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension Color {
     init(hex: String) {
@@ -116,6 +117,13 @@ final class ActionItem: NSMenuItem {
     required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func fire() { handler() }
+}
+
+/// Writes a picture to a PNG file. False when it could not be written.
+func savePNG(_ image: CGImage, to url: URL) -> Bool {
+    guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
+    CGImageDestinationAddImage(destination, image, nil)
+    return CGImageDestinationFinalize(destination)
 }
 
 @discardableResult

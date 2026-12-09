@@ -88,6 +88,13 @@ enum DisplayControl {
         return unsafeBitCast(symbol, to: Write.self)(id, Float(min(max(value, 0), 1))) == 0
     }
 
+    /// One sixteenth of the range, as the brightness keys step, on the display with the menu bar.
+    @MainActor static func stepBrightness(_ direction: Double) {
+        let id = CGMainDisplayID()
+        let now = brightness(id) ?? 0.5
+        setBrightness(id, ((now * 16).rounded() + direction) / 16)
+    }
+
     /// Puts every display to sleep now. The Mac itself stays awake.
     static func sleepDisplays() {
         DispatchQueue.global(qos: .userInitiated).async { runProcess("/usr/bin/pmset", ["displaysleepnow"]) }

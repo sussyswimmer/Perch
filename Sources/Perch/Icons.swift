@@ -187,7 +187,7 @@ final class IconStudio: ObservableObject {
         if NSWorkspace.shared.setIcon(icon, forFile: target.path, options: []) {
             inFinder.insert(target.path)
             finderVersions[target.path] = Self.version(target.path)
-            _ = WallpaperArt.png(picture, to: finderCopy(target.path))
+            _ = savePNG(picture, to: finderCopy(target.path))
             NSWorkspace.shared.noteFileSystemChanged(target.path)
             return Note(text: "Changed in Perch and Finder")
         }
@@ -1393,7 +1393,7 @@ enum IconCheck {
         ]
         for (name, style) in samples {
             if let image = FolderArt.make(style, side: 512) {
-                _ = WallpaperArt.png(image, to: URL(fileURLWithPath: directory + "/folder-" + name + ".png"))
+                _ = savePNG(image, to: URL(fileURLWithPath: directory + "/folder-" + name + ".png"))
             }
         }
 
@@ -1441,7 +1441,7 @@ enum IconCheck {
         let has = IconStudio.hasFinderIcon(path)
         var rect = CGRect(x: 0, y: 0, width: 512, height: 512)
         if let shown = NSWorkspace.shared.icon(forFile: url.path).cgImage(forProposedRect: &rect, context: nil, hints: nil) {
-            _ = WallpaperArt.png(shown, to: URL(fileURLWithPath: path + "-finder.png"))
+            _ = savePNG(shown, to: URL(fileURLWithPath: path + "-finder.png"))
         }
         NSWorkspace.shared.setIcon(nil, forFile: path, options: [])
         let after = IconStudio.hasFinderIcon(path)

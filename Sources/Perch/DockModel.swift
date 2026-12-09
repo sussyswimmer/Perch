@@ -277,7 +277,7 @@ final class DockModel: ObservableObject {
         guard let result = Self.iconPicture(image, side: 512) else { return false }
         try? FileManager.default.createDirectory(at: Self.iconFolder, withIntermediateDirectories: true)
         let name = UUID().uuidString + ".png"
-        guard WallpaperArt.png(result, to: Self.iconFolder.appendingPathComponent(name)) else { return false }
+        guard savePNG(result, to: Self.iconFolder.appendingPathComponent(name)) else { return false }
         clearCustomIcon(for: path)
         customIcons[path] = name
         iconCache[path] = nil

@@ -262,6 +262,19 @@ enum CleanupSection: String, CaseIterable, Identifiable {
     static var shown: [CleanupSection] { allCases.filter(\.ready) }
 }
 
+/// The two Perch Cleaner switches in the Features pane.
+enum CleanerPrefs {
+    static var scanNotice: Bool {
+        get { UserDefaults.standard.object(forKey: "cleaner.scanNotice") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "cleaner.scanNotice") }
+    }
+
+    static var weeklyUpdates: Bool {
+        get { UserDefaults.standard.bool(forKey: "cleaner.weeklyUpdates") }
+        set { UserDefaults.standard.set(newValue, forKey: "cleaner.weeklyUpdates") }
+    }
+}
+
 /// The rows waiting in the sheet that asks before a move.
 struct CleanupReview: Identifiable {
     let id = UUID()

@@ -150,12 +150,6 @@ enum WallpaperArt {
         }
         return context.makeImage()
     }
-
-    static func png(_ image: CGImage, to url: URL) -> Bool {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
-        CGImageDestinationAddImage(destination, image, nil)
-        return CGImageDestinationFinalize(destination)
-    }
 }
 
 @MainActor
@@ -175,14 +169,13 @@ final class WallpaperStudio: ObservableObject {
     @Published private(set) var note: String?
 
     private static let previewSize = CGSize(width: 640, height: 400)
-    private static var folder: URL { LayoutStore.directory.appendingPathComponent("Wallpapers", isDirectory: true) }
 
     private init() { render() }
 
     var recipes: [WallpaperRecipe] { mode == .light ? WallpaperRecipe.light : WallpaperRecipe.abstract }
     var recipe: WallpaperRecipe { recipes[min(max(index, 0), recipes.count - 1)] }
     var canApply: Bool { !working && (mode != .rings || source != nil) }
-    var hasOriginal: Bool { UserDefaults.standard.string(forKey: "wallpaper.original") != nil }
+    var hasOriginal: Bool { DesktopPicture.hasOriginal }
 
     var title: String { mode == .rings ? "Rings" : recipe.name }
 
@@ -251,20 +244,18 @@ final class WallpaperStudio: ObservableObject {
         let scale = largest.backingScaleFactor
         let size = CGSize(width: largest.frame.width * scale, height: largest.frame.height * scale)
         // Remember the picture from before Perch's first wallpaper, so it can be put back.
-        if !hasOriginal, let current = NSWorkspace.shared.desktopImageURL(for: largest), !current.path.hasPrefix(Self.folder.path) {
-            UserDefaults.standard.set(current.path, forKey: "wallpaper.original")
-        }
+        DesktopPicture.rememberOriginal(on: largest)
         working = true
         note = nil
         let (mode, recipe, intensity, ringSize, source) = (mode, recipe, intensity, ringSize, source)
-        let folder = Self.folder
+        let folder = DesktopPicture.folder
         Task.detached(priority: .userInitiated) {
             var saved: URL?
             if let image = Self.draw(mode: mode, recipe: recipe, intensity: intensity, ringSize: ringSize, source: source, size: size, scale: scale) {
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 // A new name each time: macOS does not reload a picture whose path has not changed.
                 let url = folder.appendingPathComponent("perch-\(Int(Date().timeIntervalSince1970)).png")
-                if WallpaperArt.png(image, to: url) { saved = url }
+                if savePNG(image, to: url) { saved = url }
             }
             let result = saved
             await MainActor.run {
@@ -273,62 +264,14 @@ final class WallpaperStudio: ObservableObject {
                     self.note = "Perch could not save the wallpaper."
                     return
                 }
-                self.set(result, on: screens)
-                self.prune(keeping: result)
+                self.note = DesktopPicture.set(result, on: screens) ? "Wallpaper set." : "macOS did not accept the wallpaper on every display."
+                DesktopPicture.prune(keeping: result)
             }
         }
-    }
-
-    /// Saves a picture drawn elsewhere (the artwork of a track) and sets it as the desktop picture of one display.
-    func applyPicture(_ image: CGImage, on screen: NSScreen) {
-        if !hasOriginal, let current = NSWorkspace.shared.desktopImageURL(for: screen), !current.path.hasPrefix(Self.folder.path) {
-            UserDefaults.standard.set(current.path, forKey: "wallpaper.original")
-        }
-        let folder = Self.folder
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent("perch-\(Int(Date().timeIntervalSince1970)).png")
-        guard WallpaperArt.png(image, to: url) else {
-            note = "Perch could not save the wallpaper."
-            return
-        }
-        set(url, on: [screen])
-        prune(keeping: url)
-    }
-
-    private func set(_ url: URL, on screens: [NSScreen]) {
-        let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
-            .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
-            .allowClipping: true,
-        ]
-        var failed = false
-        for screen in screens {
-            do {
-                try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: options)
-            } catch {
-                failed = true
-            }
-        }
-        note = failed ? "macOS did not accept the wallpaper on every display." : "Wallpaper set."
     }
 
     func restoreOriginal() {
-        guard let path = UserDefaults.standard.string(forKey: "wallpaper.original") else { return }
-        guard FileManager.default.fileExists(atPath: path) else {
-            note = "The earlier picture is no longer at " + path
-            return
-        }
-        set(URL(fileURLWithPath: path), on: NSScreen.screens)
-        UserDefaults.standard.removeObject(forKey: "wallpaper.original")
-        note = "The earlier wallpaper is back."
-    }
-
-    /// Keeps the newest few wallpapers Perch made and removes the older files.
-    private func prune(keeping current: URL) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
-        let old = files.filter { $0.lastPathComponent.hasPrefix("perch-") && $0 != current }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-            .dropFirst(3)
-        for file in old { try? FileManager.default.removeItem(at: file) }
+        if let said = DesktopPicture.restoreOriginal() { note = said }
     }
 
     /// Writes one picture of each kind into a folder, for the --wallpaper-test development aid.
@@ -336,14 +279,14 @@ final class WallpaperStudio: ObservableObject {
         let size = CGSize(width: 1440, height: 900)
         for recipe in [WallpaperRecipe.light[0], WallpaperRecipe.abstract[0], WallpaperRecipe.abstract[3]] {
             if let image = WallpaperArt.gradient(recipe, intensity: 0.45, size: size) {
-                _ = WallpaperArt.png(image, to: URL(fileURLWithPath: directory + "/wallpaper-" + recipe.name.replacingOccurrences(of: " ", with: "-") + ".png"))
+                _ = savePNG(image, to: URL(fileURLWithPath: directory + "/wallpaper-" + recipe.name.replacingOccurrences(of: " ", with: "-") + ".png"))
             }
         }
         let chosen = picture ?? NSScreen.main.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
         let base = chosen.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
             ?? WallpaperArt.gradient(WallpaperRecipe.abstract[1], intensity: 0.8, size: CGSize(width: 720, height: 450))
         if let base, let image = WallpaperArt.rings(from: base, cell: 14, size: size) {
-            _ = WallpaperArt.png(image, to: URL(fileURLWithPath: directory + "/wallpaper-rings.png"))
+            _ = savePNG(image, to: URL(fileURLWithPath: directory + "/wallpaper-rings.png"))
         }
     }
 }

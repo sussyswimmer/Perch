@@ -42,8 +42,8 @@ struct DrawerControl: Identifiable {
         DrawerControl(id: "desktop", title: "Show Desktop", symbol: "menubar.dock.rectangle") { QuickCommands.run("desktop") },
         DrawerControl(id: "dark", title: "Dark Mode", symbol: "circle.lefthalf.filled") { QuickCommands.run("dark") },
         DrawerControl(id: "awake", title: "Keep Awake", symbol: "cup.and.saucer.fill") { QuickCommands.run("awake") },
-        DrawerControl(id: "dimmer", title: "Brightness Down", symbol: "sun.min.fill") { stepBrightness(-1) },
-        DrawerControl(id: "brighter", title: "Brightness Up", symbol: "sun.max.fill") { stepBrightness(1) },
+        DrawerControl(id: "dimmer", title: "Brightness Down", symbol: "sun.min.fill") { DisplayControl.stepBrightness(-1) },
+        DrawerControl(id: "brighter", title: "Brightness Up", symbol: "sun.max.fill") { DisplayControl.stepBrightness(1) },
         DrawerControl(id: "mute", title: "Mute", symbol: "speaker.slash.fill") { QuickCommands.run("mute") },
         DrawerControl(id: "quieter", title: "Volume Down", symbol: "speaker.wave.1.fill") { QuickCommands.run("volumedown") },
         DrawerControl(id: "louder", title: "Volume Up", symbol: "speaker.wave.3.fill") { QuickCommands.run("volumeup") },
@@ -56,13 +56,6 @@ struct DrawerControl: Identifiable {
     ]
 
     static let standard = ["screenshot", "desktop", "dark", "awake", "dimmer", "brighter", "mute", "quieter", "louder"]
-
-    /// One sixteenth of the range, as the brightness keys step, on the display with the menu bar.
-    @MainActor private static func stepBrightness(_ direction: Double) {
-        let id = CGMainDisplayID()
-        let now = DisplayControl.brightness(id) ?? 0.5
-        DisplayControl.setBrightness(id, ((now * 16).rounded() + direction) / 16)
-    }
 }
 
 @MainActor

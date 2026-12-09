@@ -840,7 +840,7 @@ private struct AppDetailPane: View {
                             .buttonStyle(CleanerLineButton(height: 40))
                     }
                     Spacer(minLength: 0)
-                    if app.cask != nil, Brew.path != nil {
+                    if app.cask != nil, Homebrew.path != nil {
                         Button("Uninstall with Homebrew…") { center.brewUninstall(app) }
                             .buttonStyle(CleanerLineButton(height: 40))
                             .disabled(open || center.busy)

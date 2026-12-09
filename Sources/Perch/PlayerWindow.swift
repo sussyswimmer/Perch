@@ -283,7 +283,7 @@ struct PlayerView: View {
                     say("Perch could not draw the wallpaper")
                     return
                 }
-                WallpaperStudio.shared.applyPicture(image, on: screen)
+                DesktopPicture.apply(image, on: screen)
                 say("Wallpaper set. Settings, Wallpaper puts the earlier one back.")
             }
         }
@@ -500,5 +500,70 @@ private struct MovesFloatingPlayer: ViewModifier {
                     }
             )
         }
+    }
+}
+
+// MARK: Desktop picture
+
+/// The desktop picture the full-screen player sets from a track's artwork. Perch keeps the pictures
+/// it sets in its own Wallpapers folder, and remembers the picture from before the first one, so it
+/// can be put back.
+@MainActor
+enum DesktopPicture {
+    static var folder: URL { LayoutStore.directory.appendingPathComponent("Wallpapers", isDirectory: true) }
+    static var hasOriginal: Bool { UserDefaults.standard.string(forKey: "wallpaper.original") != nil }
+
+    /// Remembers the picture on this display from before Perch's first one.
+    static func rememberOriginal(on screen: NSScreen) {
+        if !hasOriginal, let current = NSWorkspace.shared.desktopImageURL(for: screen), !current.path.hasPrefix(folder.path) {
+            UserDefaults.standard.set(current.path, forKey: "wallpaper.original")
+        }
+    }
+
+    /// Saves a picture drawn elsewhere (the artwork of a track) and sets it as the desktop picture of one display.
+    static func apply(_ image: CGImage, on screen: NSScreen) {
+        rememberOriginal(on: screen)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // A new name each time: macOS does not reload a picture whose path has not changed.
+        let url = folder.appendingPathComponent("perch-\(Int(Date().timeIntervalSince1970)).png")
+        guard savePNG(image, to: url) else { return }
+        set(url, on: [screen])
+        prune(keeping: url)
+    }
+
+    /// Sets the picture on these displays. False when macOS did not take it on every one.
+    @discardableResult
+    static func set(_ url: URL, on screens: [NSScreen]) -> Bool {
+        let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
+            .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+            .allowClipping: true,
+        ]
+        var failed = false
+        for screen in screens {
+            do {
+                try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: options)
+            } catch {
+                failed = true
+            }
+        }
+        return !failed
+    }
+
+    /// Puts back the picture from before Perch's first one. What to tell the user, or nil when there is none.
+    static func restoreOriginal() -> String? {
+        guard let path = UserDefaults.standard.string(forKey: "wallpaper.original") else { return nil }
+        guard FileManager.default.fileExists(atPath: path) else { return "The earlier picture is no longer at " + path }
+        set(URL(fileURLWithPath: path), on: NSScreen.screens)
+        UserDefaults.standard.removeObject(forKey: "wallpaper.original")
+        return "The earlier wallpaper is back."
+    }
+
+    /// Keeps the newest few pictures Perch made and removes the older files.
+    static func prune(keeping current: URL) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let old = files.filter { $0.lastPathComponent.hasPrefix("perch-") && $0 != current }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            .dropFirst(3)
+        for file in old { try? FileManager.default.removeItem(at: file) }
     }
 }
