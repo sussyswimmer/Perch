@@ -970,18 +970,12 @@ final class DesktopLyrics: NSObject, ObservableObject {
 /// the page say about themselves.
 @MainActor
 enum LyricsCheck {
-    private static func value(_ flag: String) -> String? {
-        let args = CommandLine.arguments
-        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
-        return args[index + 1]
-    }
-
     /// True when the check was asked for and now runs.
     static func run() -> Bool {
-        guard let directory = value("--lyrics-test") else { return false }
-        let wait = value("--seconds").flatMap { Double($0) } ?? 6
+        guard let directory = CommandLine.value(after: "--lyrics-test") else { return false }
+        let wait = CommandLine.value(after: "--seconds").flatMap { Double($0) } ?? 6
         let lyrics = DesktopLyrics.shared
-        lyrics.showDemo(style: value("--style"), from: value("--from").flatMap { Double($0) } ?? 0, song: value("--song"))
+        lyrics.showDemo(style: CommandLine.value(after: "--style"), from: CommandLine.value(after: "--from").flatMap { Double($0) } ?? 0, song: CommandLine.value(after: "--song"))
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             MainActor.assumeIsolated { report(lyrics, directory: directory) }
         }
@@ -1003,7 +997,7 @@ enum LyricsCheck {
         fonts: document.fonts ? document.fonts.size : -1, size: innerWidth + "x" + innerHeight })
         """
         // --ask <file> runs the script in that file in the page instead, and prints what it gives back.
-        let asked = value("--ask").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        let asked = CommandLine.value(after: "--ask").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
         stage.web.evaluateJavaScript(asked ?? ask) { answer, error in
             MainActor.assumeIsolated {
                 print("page:", answer as? String ?? "no answer", error.map { "(" + $0.localizedDescription + ")" } ?? "")

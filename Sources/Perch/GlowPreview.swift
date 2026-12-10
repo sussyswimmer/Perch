@@ -2,7 +2,6 @@
 // In Perch its types carry a Glow prefix. The docs its comments name are in that repository.
 import AppKit
 import CRimlight
-import Metal
 import QuartzCore
 import SwiftUI
 

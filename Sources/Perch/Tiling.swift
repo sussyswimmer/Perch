@@ -37,18 +37,12 @@ enum AXWindow {
         AXUIElementGetPid(element, &pid)
         guard pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         for _ in 0..<12 {
-            if string(element, kAXRoleAttribute) == kAXWindowRole { return element }
+            if axString(element, kAXRoleAttribute) == kAXWindowRole { return element }
             if let window = child(element, kAXWindowAttribute) { return window }
             guard let parent = child(element, kAXParentAttribute) else { return nil }
             element = parent
         }
         return nil
-    }
-
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success else { return nil }
-        return ref as? String
     }
 
     private static func child(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {

@@ -328,15 +328,7 @@ final class LicenseGate: NSObject, NSWindowDelegate {
             message: message ?? License.shared.notice
         ) { [weak self] in self?.finish() }
         let hosting = NSHostingController(rootView: view)
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "Perch License"
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = Film.groundNS
-        window.isReleasedWhenClosed = false
-        window.delegate = self
+        let window = perchWindow(hosting, title: "Perch License", delegate: self)
         window.center()
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
@@ -570,10 +562,6 @@ struct LicenseSection: View {
 enum LicenseCheck {
     static func run() -> Bool {
         let args = CommandLine.arguments
-        func value(after flag: String) -> String? {
-            guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
-            return args[index + 1]
-        }
         let license = License.shared
         license.restartsWhenLocked = false
 
@@ -581,7 +569,7 @@ enum LicenseCheck {
             print(status())
             exit(0)
         }
-        if let key = value(after: "--license-activate") {
+        if let key = CommandLine.value(after: "--license-activate") {
             Task {
                 if let problem = await license.activate(key) {
                     print("not activated: " + problem)
@@ -610,7 +598,7 @@ enum LicenseCheck {
             }
             return true
         }
-        if let directory = value(after: "--license-shot") {
+        if let directory = CommandLine.value(after: "--license-shot") {
             shots(to: directory)
             return true
         }

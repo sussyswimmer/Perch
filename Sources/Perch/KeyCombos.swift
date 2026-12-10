@@ -140,6 +140,15 @@ struct KeyCombo: Codable, Hashable {
     }
 }
 
+/// The combo saved under `key`, or `fallback`; nil when it was switched off under `offKey`.
+extension KeyCombo {
+    static func saved(key: String, offKey: String, fallback: KeyCombo) -> KeyCombo? {
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: offKey) { return nil }
+        return defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) } ?? fallback
+    }
+}
+
 /// Names of keys, read from the keyboard layout in use.
 @MainActor
 enum KeyNames {
@@ -597,6 +606,34 @@ private func keyTapEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEve
     return tap.receive(type, event) ? nil : Unmanaged.passUnretained(event)
 }
 
+/// Keeps the one event tap a feature runs. The tap is made again only when the events it asks
+/// for change; `reset` runs when macOS switched it off for a moment and keys went by unseen.
+final class KeyTapSlot {
+    private var tap: KeyTap?
+    private var events: [CGEventType] = []
+
+    var running: Bool { tap?.running ?? false }
+
+    func apply(wanted: Bool, events wantedEvents: [CGEventType], name: String,
+               handle: @escaping KeyTap.Handler, reset: @escaping () -> Void) {
+        guard wanted else { stop(); return }
+        if tap == nil || events != wantedEvents {
+            tap?.stop()
+            events = wantedEvents
+            let made = KeyTap(name: name, events: wantedEvents, handler: handle)
+            made.reset = reset
+            tap = made
+        }
+        tap?.start()
+    }
+
+    func stop() {
+        tap?.stop()
+        tap = nil
+        events = []
+    }
+}
+
 // MARK: Permissions
 
 /// Says in one line why a permission is needed, and only then lets macOS ask for it.
@@ -621,6 +658,7 @@ enum PermissionAsk {
     /// System Audio Recording has no way to ask macOS whether it is granted, so this one only
     /// explains. True when the user chose to go on; macOS then asks by itself, the first time
     /// Perch listens.
+    @discardableResult
     static func systemAudio(_ why: String) -> Bool {
         explain("System Audio Recording", why)
     }

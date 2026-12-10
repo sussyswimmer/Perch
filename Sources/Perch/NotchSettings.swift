@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 // The settings panes of the notch panel: the panel itself, its notices, the clipboard history,
 // music and the focus session.

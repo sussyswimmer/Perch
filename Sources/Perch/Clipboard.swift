@@ -1133,17 +1133,16 @@ private struct ClipThumbnail: View {
         }
         .task(id: path) {
             let url = URL(fileURLWithPath: path)
-            image = await Task.detached(priority: .utility) { () -> NSImage? in
+            let thumbnail = await Task.detached(priority: .utility) { () -> CGImage? in
                 let options: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: 400,
                 ]
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-                else { return nil }
-                return NSImage(cgImage: thumbnail, size: .zero)
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
             }.value
+            image = thumbnail.map { NSImage(cgImage: $0, size: .zero) }
         }
     }
 }

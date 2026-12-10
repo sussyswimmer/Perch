@@ -47,7 +47,6 @@ final class NotchPrefs: ObservableObject {
     /// Dims the screen behind the open panel.
     @AppStorage("notch.dim") var dim: Bool = true
     /// "black", "glass", "tinted", "clear" or "image".
-    @AppStorage("notch.material") var material: String = "black"
 
     @AppStorage("notch.showMusic") var showMusic: Bool = true
     @AppStorage("notch.showTimer") var showTimer: Bool = true
@@ -119,7 +118,7 @@ final class NotchPrefs: ObservableObject {
 final class NotchStore: ObservableObject {
     static let shared = NotchStore()
     /// Height of the tiles in the open panel. The dock's tiles are drawn for 56 points and scale.
-    static let tileHeight: CGFloat = 112
+    nonisolated static let tileHeight: CGFloat = 112
 
     @Published private(set) var tiles: [TileSpec]
     @Published var tab = NotchTab.home

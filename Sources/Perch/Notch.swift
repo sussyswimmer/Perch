@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 
 // The notch panel: a black shape that hangs from the top of each display. On a MacBook with a

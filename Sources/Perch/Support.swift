@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import SwiftUI
 
 extension Color {
@@ -234,4 +235,62 @@ private struct PaneCheckBody: View {
                 .toggleStyle(.checkbox)
         }
     }
+}
+
+// MARK: Shared helpers
+
+extension CommandLine {
+    /// The argument that follows `flag`, or nil when the flag is absent or last.
+    static func value(after flag: String) -> String? {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
+    }
+}
+
+/// Runs `work` on the main actor `seconds` from now.
+func after(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+        MainActor.assumeIsolated { work() }
+    }
+}
+
+/// A Perch window: the film's graphite ground, a hidden title bar and a dark appearance.
+@MainActor
+func perchWindow(_ hosting: NSViewController, title: String? = nil, delegate: NSWindowDelegate?) -> NSWindow {
+    let window = NSWindow(contentViewController: hosting)
+    if let title { window.title = title }
+    window.styleMask = [.titled, .closable, .fullSizeContentView]
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.backgroundColor = Film.groundNS
+    window.isReleasedWhenClosed = false
+    window.delegate = delegate
+    return window
+}
+
+/// The CPU time this process has used, in seconds: user and system.
+func processCPUSeconds() -> Double {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    return Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1_000_000
+        + Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1_000_000
+}
+
+/// A Codable value kept in UserDefaults, for the small stores that need no file of their own.
+enum StoredJSON {
+    static func load<Value: Decodable>(_ key: String) -> Value? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
+    }
+
+    static func save<Value: Encodable>(_ value: Value, key: String) {
+        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: key) }
+    }
+}
+
+/// A string attribute of an accessibility element.
+func axString(_ element: AXUIElement, _ attribute: String) -> String? {
+    var ref: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success else { return nil }
+    return ref as? String
 }

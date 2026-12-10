@@ -52,8 +52,7 @@ final class InputTweaks: @unchecked Sendable {
 
     private let lock = NSLock()
     private var config = Config()
-    private var tap: KeyTap?
-    private var tapEvents: [CGEventType] = []
+    private let tapSlot = KeyTapSlot()
     private let scroller = SmoothScroller()
 
     // What the handler remembers. Only the tap's thread reads and writes these.
@@ -118,19 +117,10 @@ final class InputTweaks: @unchecked Sendable {
 
         let wanted = made.any && Tools.running && AX.trusted
         lock.withLock { config = wanted ? made : Config() }
-        if wanted {
-            if tap == nil || tapEvents != made.events {
-                tap?.stop()
-                tapEvents = made.events
-                let new = KeyTap(name: "perch.input", events: made.events) { [unowned self] type, event in self.handle(type, event) }
-                new.reset = { [unowned self] in self.forget() }
-                tap = new
-            }
-            tap?.start()
-        } else {
-            tap?.stop()
-            tap = nil
-            tapEvents = []
+        tapSlot.apply(wanted: wanted, events: made.events, name: "perch.input",
+                      handle: { [unowned self] type, event in self.handle(type, event) },
+                      reset: { [unowned self] in self.forget() })
+        if !wanted {
             scroller.stop()
             HoldHUD.shared.hide()
         }
@@ -411,9 +401,7 @@ final class InputTweaks: @unchecked Sendable {
     /// Gives everything back. Called when Perch quits.
     @MainActor
     func stop() {
-        tap?.stop()
-        tap = nil
-        tapEvents = []
+        tapSlot.stop()
         scroller.stop()
         CapsLockRemap.apply(false)
     }
