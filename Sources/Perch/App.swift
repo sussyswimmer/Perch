@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CarrierCheck.run() { return }
         // The lock screen music card for a moment, with a made-up song.
         if LockScreenCheck.run() { return }
-        // Icons: the folder maker, a Finder write on scratch copies, and the picker.
+        // Icons: the folder maker and the picker.
         if IconCheck.run() { return }
         // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
         if UpdateCheck.run() { return }
@@ -566,7 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // One pane was asked for by name: there is nothing more to draw.
             if let wanted, wanted != "settings" { exit(0) }
             // Last, the sidebar with search results in it.
-            SettingsRouter.shared.query = "glass"
+            SettingsRouter.shared.query = "clipboard"
             after(0.8) {
                 if let window = self.settingsWindow { Self.captureWithBackdrop(window, to: directory + "/settings-search.png") }
                 SettingsRouter.shared.query = ""
@@ -577,9 +577,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         SettingsRouter.shared.pane = pane
         after(0.8) {
-            // The window server draws the glass and the Portal pane's scenes, stopped in
-            // mid-animation, so the pictures come from it. A tall window does not fit on the
-            // screen, so it is drawn without the desktop under it.
+            // The window server draws the Portal pane's scenes, stopped in mid-animation, so
+            // the pictures come from it. A tall window does not fit on the screen, so it is
+            // drawn without the desktop under it.
             if let window = self.settingsWindow {
                 let path = directory + "/settings-\(pane.rawValue).png"
                 if CommandLine.arguments.contains("--drawn") {

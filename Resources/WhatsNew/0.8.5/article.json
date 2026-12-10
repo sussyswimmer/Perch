@@ -27,12 +27,11 @@
     },
     {
       "image": "windows.png",
-      "alt": "Settings > Tools, Window Buttons: yellow button hides the app, red button hides chosen apps after the last window, red button does nothing in chosen apps, a puff of smoke when a window closes."
+      "alt": "Settings > Tools, Window Buttons: yellow button hides the app, red button hides chosen apps after the last window, red button does nothing in chosen apps."
     },
     {
       "list": [
         "Hold **⌃⌥** and move the pointer to move the window under it. Add **⇧** to resize it.",
-        "**⌘W**, **⌘Q**, **⌘H** and **⌘M** work on the window under the pointer in Mission Control.",
         "Coming back to an app brings back its minimized windows.",
         "In Perch's dock, a middle click quits, ⇧-click opens a new window and ⌥-click shows a folder in Finder."
       ]
@@ -45,8 +44,8 @@
         "Press **⌘Q** or **⌘W** twice, or with ⇧, instead of holding it.",
         "The microphone mutes while you type in a call.",
         "Media keys go to Music or Spotify while it is open, whatever else is playing.",
-        "Volume and brightness in quarter steps, and keys for the keyboard light.",
-        "A sound for the shortcuts you choose. Caps Lock without its wait."
+        "Keys for the keyboard light.",
+        "Caps Lock without its wait."
       ]
     },
     {
@@ -54,10 +53,6 @@
     },
     {
       "text": "A new pane in Settings. Apps you leave alone can quit or hide after a time you set, but not while the camera or microphone is on. Quit All can leave chosen apps open."
-    },
-    {
-      "image": "apps.png",
-      "alt": "The lower half of the Apps & System pane: disk image licenses, closing the banners of running shortcuts, hidden accent colors with Yellow chosen, and dragged text that never makes a clipping file."
     },
     {
       "text": "Night Shift, True Tone, grayscale, hot corners, the menu bar, the function keys and desktop widgets can now sit in the Toggles tile."

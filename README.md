@@ -14,8 +14,8 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
-- Look: twelve palettes, or tint, blur, tile color and accent of your own; a palette matched to the wallpaper;
-  a custom picture for any app icon
+- Look: Dark or Light, or greys matched to the wallpaper, with the border of the bar and the strength of the tiles;
+  a picture of your own for any app or folder in the dock, and folders in a color with a symbol or an emoji
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
@@ -23,7 +23,7 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Music: six card styles, a floating player, lyrics, and a full-screen player in four styles
 - Tally: a notepad that works out each line as you write it, with names, units, currencies, dates, subtotals and a
   total at the foot of each sheet
-- Folders open over the blurred wallpaper: the tile grows into a glass panel and its icons fly into a grid
+- Folders open in place: the tile grows into a large rounded pane over a graphite veil and its icons fly into a grid
 - Apps, links and spacers as tiles of their own, placed anywhere among the widgets; a row of pinned apps is optional
 - A dock on every display, each showing a Space of its own
 
@@ -130,9 +130,9 @@ waits, so two wheels never open on one drag.
 ## Editing the dock
 
 Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
-place. Add Widgets opens the library: every tile with a live preview, and eighteen presets (a preset replaces the tiles
+place. Add Widgets opens the library: every tile with a live preview, and nine presets (a preset replaces the tiles
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
-onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Choose Icon.
+onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Customize Icon.
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder.
 
@@ -218,7 +218,7 @@ no processor time in Perch.
 ## Folders
 
 Click an app group, the Active Apps tile, Downloads or a folder tile, in the dock or in the notch panel. The tile
-grows into a panel over the blurred, dimmed wallpaper and its small icons fly to their places in a grid, with
+grows into a panel over a graphite veil and its small icons fly to their places in a grid, with
 their names. A click outside, Escape, or a second click on the tile plays it in reverse. More than eighteen items
 get pages (the dots, or the left and right arrow keys). An app group can be renamed by clicking its name; drag
 apps from Finder into the panel to add them, drag one out of the panel to remove it. Right-click an app or a file
@@ -436,7 +436,7 @@ each style, an open folder and a focus session (`*-focus.png` the pill, `*-focus
 | --- | --- |
 | `--demo` | Fixed readings, track, events and weather instead of live ones |
 | `--tiles cpu:wide,ram,dotClock,apps` | That list of tiles (`kind` or `kind:size`) |
-| `--preset "Control Room"`, `--palette Ice` | A library preset, a palette |
+| `--preset "Control Room"`, `--palette Light` | A library preset, a palette |
 | `--edit` | Edit mode |
 | `--dock-only` | Only `dock.png` |
 | `--demo-focus` | A focus session under way, for the Focus tile (`--tiles focus,focus:wide --dock-only`) |

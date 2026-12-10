@@ -1,17 +1,16 @@
 {
   "version": "0.9.2",
   "date": "2026-12-07",
-  "title": "The film plays every time",
-  "dek": "Perch now opens with its film each time it starts, not only after an update.",
+  "title": "What comes after the film",
+  "dek": "When the film ends, the page about the update comes up, or the first steps the first time Perch opens.",
   "hero": "hero.png",
   "heroAlt": "A frame of the film: thin white lines bend up and to the right over black, with light caught on the body of the bird.",
   "blocks": [
     {
       "list": [
-        "The film plays each time Perch opens from quit, at login too.",
-        "Settings, What's New or the welcome window come up when it ends.",
+        "The film plays the first time Perch opens and after each update. Type **Play Perch Film** in ⌘ Space to see it again.",
         "Press **Escape** or click to skip it.",
-        "Turn it off with **Perch film at launch** under **Features › Perch Itself** in Settings."
+        "Turn it off with **Perch film after updates** under **Features › Perch Itself** in Settings."
       ]
     }
   ]
