@@ -8,7 +8,7 @@ import SwiftUI
 //
 // The same window has a compact form that took Scratchpad's place: Scratchpad's size, always
 // above other windows, the sheets as numbered chips along the top. The Scratchpad tool in the
-// menu bar panel and the launcher opens it (QuickPanel.swift).
+// menu bar panel and the launcher opens it (ToolBox.swift).
 
 enum TallyMetrics {
     static let sidebar: CGFloat = 212

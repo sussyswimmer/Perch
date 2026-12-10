@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-// Perch's mark (PerchMark.swift) in the app's own views: a shape for the menu bar panel, the
-// launcher and Settings, and the template image in the menu bar. They live apart from the drawing
+// Perch's mark (PerchMark.swift) in the app's own views: a shape for the menu bar panel and the
+// launcher, and the template image in the menu bar. They live apart from the drawing
 // because Scripts/make-icon.sh and make-intro.sh compile PerchMark.swift on its own, with CoreGraphics only.
 
-/// The mark as a SwiftUI shape, for the menu bar panel and Settings.
+/// The mark as a SwiftUI shape, for the menu bar panel and the launcher.
 struct PerchMarkShape: Shape {
     /// The full drawing, with the bird's eye. Below about 24 points use the small drawing.
     var wing = true

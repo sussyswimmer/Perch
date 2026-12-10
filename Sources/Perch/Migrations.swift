@@ -19,7 +19,8 @@ enum Migrations {
     /// The legacy table: every retired tile kind, by the name it was saved under. A kind leaves
     /// TileKind only once it is here, and nothing here becomes another kind of this table.
     static let legacyTiles: [String: LegacyTile] = [
-        // The world clock's city becomes the converter's first city.
+        // A world clock becomes a Time Converter that shows the clock's city. When it joins a converter
+        // already there, the city goes only to one the table made or one with cities of its own.
         "worldClock": LegacyTile(becomes: .timeConverter, label: { $0.flatMap { TimeZone(identifier: $0) == nil ? nil : $0 } }),
         // The analog face becomes the round Numerals face.
         "analogClock": LegacyTile(becomes: .numeralClock, label: { _ in "round" }),
@@ -60,7 +61,9 @@ enum Migrations {
 
     /// A saved list of tiles as Perch reads it now. A tile the table changed never adds a second
     /// tile of a kind the list already has: it joins the first one, one the user placed before one
-    /// the table made. A world clock adds its city to that converter, up to three cities.
+    /// the table made. A world clock adds its city to that converter, up to three cities, when the
+    /// table made it or it has saved cities. A converter the user placed and never set keeps the
+    /// cities it shows.
     static func tiles(_ saved: [SavedTile], known: (String) -> TileKind? = { TileKind(rawValue: $0) }) -> [TileSpec] {
         let read = saved.compactMap { tile($0, known: known) }
         var tiles = read.map { $0.spec }
@@ -70,10 +73,10 @@ enum Migrations {
             guard let host = read.firstIndex(where: { !$0.legacy && $0.spec.kind == kind }) ?? read.firstIndex(where: { $0.spec.kind == kind }),
                   host != index else { continue }
             joined.insert(index)
-            if kind == .timeConverter, let city = entry.spec.label {
-                var cities = (tiles[host].label ?? "").split(separator: ",").map(String.init)
-                if cities.count < 3, !cities.contains(city) { cities.append(city) }
-                tiles[host].label = cities.joined(separator: ",")
+            let cities = (tiles[host].label ?? "").split(separator: ",").map(String.init)
+            if kind == .timeConverter, let city = entry.spec.label, read[host].legacy || !cities.isEmpty,
+               cities.count < 3, !cities.contains(city) {
+                tiles[host].label = (cities + [city]).joined(separator: ",")
             }
         }
         return tiles.indices.filter { !joined.contains($0) }.map { tiles[$0] }
@@ -285,8 +288,12 @@ enum LayoutCheck {
         let monitors = one1.filter { $0.kind == .monitor }
         report(monitors.count == 1 && monitors.first?.size == .wide, "A GPU and a temperature tile become one System Monitor, wide", describe(monitors))
         report(ids(two) == ["keep-monitor", "keep-converter", "keep-numerals", "keep-music"]
-                && two.first { $0.id == "keep-converter" }?.label == "America/Chicago" && two.first { $0.id == "keep-numerals" }?.label == nil,
-               "Retired tiles join the ones the user placed, even later in the bar: only the converter takes a city", describe(two))
+                && two.first { $0.id == "keep-converter" }?.label == nil && two.first { $0.id == "keep-numerals" }?.label == nil,
+               "Retired tiles join the ones the user placed, even later in the bar, and leave them as they were", describe(two))
+        let cities = (try? decoder.decode(TileList.self, from: Data(#"[{"id": "mine", "kind": "timeConverter", "size": "wide", "label": "Europe/London"}, {"id": "wc", "kind": "worldClock", "size": "medium", "label": "America/Chicago"}]"#.utf8)))
+            .map { Migrations.tiles($0.saved, known: gone) } ?? []
+        report(ids(cities) == ["mine"] && cities.first?.label == "Europe/London,America/Chicago",
+               "A world clock adds its city to a converter the user gave cities", describe(cities))
         report((one1 + two).allSatisfy { $0.kind.sizes.contains($0.size) }, "Every tile comes in a size its kind has")
         report(!Migrations.legacyTiles.values.compactMap(\.becomes).contains { Migrations.legacyTiles[$0.rawValue] != nil },
                "Nothing in the table becomes another retired kind")
@@ -360,7 +367,9 @@ enum LayoutCheck {
 // once at launch, before any feature starts, and reads and writes the saved settings itself, so it
 // needs none of the code that went. Each part can run again and changes nothing the second time.
 extension Migrations {
-    /// Raised when a part is added below, so that part runs once on every Mac.
+    /// Raised when a part is added below. Then every part runs again, not only the new one, so each
+    /// must be safe to repeat: the ones that move what the user set up (moveQuickPanel,
+    /// moveDrawerApps) mark themselves done.
     static let healVersion = 3
     static let healKey = "migrations.heal"
 
@@ -508,9 +517,10 @@ extension Migrations {
     // MARK: Launcher rows
 
     /// Moves the launcher's favorite, alias and hot key of a row to the row that took its place.
-    /// What the new row has of its own stays.
+    /// What the new row has of its own stays, and the old row's alias or hot key is then dropped.
     static func moveLauncherRow(from old: String, to new: String, _ defaults: UserDefaults) {
         var moved: [String] = []
+        var dropped: [String] = []
         if let favorites = defaults.stringArray(forKey: "launcher.favorites"), let index = favorites.firstIndex(of: old) {
             var list = favorites
             list[index] = new
@@ -520,16 +530,25 @@ extension Migrations {
             moved.append("favorite")
         }
         if var aliases = defaults.dictionary(forKey: "launcher.aliases"), let alias = aliases.removeValue(forKey: old) {
-            if aliases[new] == nil { aliases[new] = alias }
+            if aliases[new] == nil {
+                aliases[new] = alias
+                moved.append("alias")
+            } else {
+                dropped.append("alias")
+            }
             defaults.set(aliases, forKey: "launcher.aliases")
-            moved.append("alias")
         }
         if var keys = launcherHotkeys(defaults), let combo = keys.removeValue(forKey: old) {
-            if keys[new] == nil { keys[new] = combo }
+            if keys[new] == nil {
+                keys[new] = combo
+                moved.append("hot key")
+            } else {
+                dropped.append("hot key")
+            }
             setLauncherHotkeys(keys, defaults)
-            moved.append("hot key")
         }
         if !moved.isEmpty { NSLog("Perch: the launcher's %@ for %@ moved to %@.", moved.joined(separator: ", "), old, new) }
+        if !dropped.isEmpty { NSLog("Perch: the launcher's %@ for %@ was dropped, as %@ has its own.", dropped.joined(separator: " and "), old, new) }
     }
 
     /// The launcher's hot keys by row, as saved. Nil when they cannot be read, so they are left alone.
@@ -556,12 +575,11 @@ extension Migrations {
     static let standardPanelFavorites = "color,grab,shot,scratch,awake,camera,clean,processes"
 
     /// A tool of the quick panel as a row of the launcher. Nil for a tool that is gone, and for the
-    /// launcher itself. Scratchpad's pads live in Tally now, and Perch Cleaner's tools that went
-    /// become the ones that took their place.
+    /// launcher itself. The Scratchpad tool stays and opens Tally's compact window, as the scratchpad
+    /// did, and Perch Cleaner's tools that went become the ones that took their place.
     static func launcherRow(forTool tool: String) -> String? {
         switch tool {
         case "quick", "ring", "clean", "launcher", "startupItems": return nil
-        case "scratch": return "act.tally.open"
         default: return "feature.tool." + (cleanerToolMoves.first { $0.from == tool }?.to ?? tool)
         }
     }
@@ -617,8 +635,9 @@ extension Migrations {
     static let standardScratchKey: [String: Any] = ["code": kVK_ANSI_N, "mods": controlKey | optionKey | cmdKey]
 
     /// The scratchpad's key becomes Tally's. Anyone who had it on, and Tally's key off, gets Tally's
-    /// key on the keys the scratchpad had, so the same keys still open the pads, which live in
-    /// Tally now. Tally itself stays as the user left it.
+    /// key on the keys the scratchpad had. The same keys then open Tally's full window, where the
+    /// pads are sheets now; the compact window has no key of its own. Tally itself stays as the
+    /// user left it.
     static func foldScratchKey(_ defaults: UserDefaults) {
         let on = defaults.bool(forKey: "tools.scratchKey")
         editToolKeys(defaults) { keys, cleared in

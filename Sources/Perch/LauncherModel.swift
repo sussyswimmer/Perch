@@ -123,7 +123,7 @@ enum LauncherTarget {
     case menu(MenuEntry)
     case window(SwitchEntry)
     case note(String)
-    /// Something small the launcher does itself, such as the color picker.
+    /// Something small the launcher does itself, such as opening Tally or a new note.
     case action(String)
 }
 

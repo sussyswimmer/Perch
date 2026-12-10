@@ -111,6 +111,12 @@ final class IconStudio: ObservableObject {
         sources[target.path] = nil
         notes[target.path] = nil
         guard inFinder.contains(target.path) else { return }
+        // Not there now, such as on a disk that is not connected: it stays on the list, so Reset can
+        // take the icon off once it is back.
+        guard FileManager.default.fileExists(atPath: target.path) else {
+            notes[target.path] = Note(text: "Not there now, so Finder keeps the icon", warning: true)
+            return
+        }
         if NSWorkspace.shared.setIcon(nil, forFile: target.path, options: []) || !Migrations.hasFinderIcon(target.path) {
             NSWorkspace.shared.noteFileSystemChanged(target.path)
             inFinder.remove(target.path)
@@ -413,7 +419,8 @@ struct IconPickerView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(note.warning ? Film.ink : Film.secondary)
         } else {
-            Text(studio.sourceTitle(target.path).map { "Custom · " + $0 } ?? (target.isApp ? "The app's own icon" : "The folder's own icon"))
+            // An icon from a source Perch no longer has reads as Custom alone.
+            Text(studio.sourceTitle(target.path).map { $0 == "Custom" ? $0 : "Custom · " + $0 } ?? (target.isApp ? "The app's own icon" : "The folder's own icon"))
                 .font(.system(size: 12))
                 .foregroundStyle(Film.secondary)
         }

@@ -33,7 +33,7 @@
       "list": [
         "Open it from **Perch Cleaner** in Perch's menu bar panel.",
         "**Empty Trash**, **brew cleanup** and the other commands ask first and name the command they run.",
-        "To keep a folder out of it, add it under **Settings › Tools › Places Clean Up Skips**."
+        "To keep a folder out of it, add it under **Settings › Cleaner › Places Perch Cleaner Skips**."
       ]
     }
   ]

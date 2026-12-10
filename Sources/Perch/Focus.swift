@@ -363,11 +363,15 @@ struct TogglesTile: View {
         let listed = (spec.label ?? "").split(separator: ",").map(String.init).filter(Self.all.contains)
         return listed.isEmpty ? Self.standard : listed
     }
+    /// Buttons the tile has room for.
+    private var room: Int { spec.size == .wide ? 5 : 3 }
+    /// The chosen buttons the tile draws. The rest wait in line until there is room.
+    private var shown: [String] { Array(chosen.prefix(room)) }
 
     var body: some View {
         TileShell(spec.size) {
             HStack(spacing: 5 * t.u) {
-                ForEach(chosen.prefix(spec.size == .wide ? 5 : 3), id: \.self) { id in button(id) }
+                ForEach(shown, id: \.self) { id in button(id) }
             }
             .padding(.horizontal, 6 * t.u)
         }
@@ -381,9 +385,11 @@ struct TogglesTile: View {
         }
         .contextMenu {
             ForEach(Self.all, id: \.self) { id in
-                Button((chosen.contains(id) ? "Hide " : "Show ") + title(id)) {
+                Button((shown.contains(id) ? "Hide " : "Show ") + title(id)) {
                     var now = chosen
-                    if let index = now.firstIndex(of: id) { now.remove(at: index) } else { now.append(id) }
+                    now.removeAll { $0 == id }
+                    // A button just shown takes the last place on a full tile, so it is seen at once.
+                    if !shown.contains(id) { now.insert(id, at: min(now.count, room - 1)) }
                     LayoutStore.shared.edit(spec.id) { $0.label = now.joined(separator: ",") }
                 }
             }

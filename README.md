@@ -81,8 +81,8 @@ sheet has its lines, an answer beside every line that has one, and a total at it
 
 The sheets are one file, `tally/sheets.json` in Application Support/Perch. A file Tally cannot read is moved aside
 and never written over. Currency rates come from open.er-api.com and are kept twelve hours; nothing you write is
-sent. Settings > Tally holds the switch, How to Use, the definition sheet, the sheet of the Dock tile and the keys:
-Control-Option-Command-K opens Tally once you turn its key on. How to Use shows a short sheet with the answers Tally
+sent. Settings > Tally holds the switch, How to Use, the definition sheet, the sheet of the Dock tile and the key:
+Control-Option-Command-K opens Tally once you turn the key on. How to Use shows a short sheet with the answers Tally
 gives it, and the clicks and keys of the window; Open This Sheet in Tally puts that sheet in Tally to try. `Perch --calc '$100 in EUR'` prints one answer in a
 terminal.
 
@@ -256,7 +256,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking |
 | Apps & System | Apps that quit or hide when left unused, apps Quit All leaves open, disk image licenses, the banners of running shortcuts, text clippings, Delete in Safari and TextEdit |
 | Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
-| Tally | The switch for Tally, How to Use (a worked sheet, the clicks and keys of the window, and a button that opens the sheet in Tally), its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the keys |
+| Tally | The switch for Tally, How to Use (a worked sheet, the clicks and keys of the window, and a button that opens the sheet in Tally), its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the key that opens Tally |
 | Carrier | Pictures from a phone to this Mac |
 | Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Full Disk Access, Calendar |
 
@@ -379,7 +379,8 @@ the Dock as it found it on quit.
 - `Sources/Perch/DockModel.swift`: pinned apps, spacers, open apps, custom icons
 - `Sources/Perch/Layout.swift`: tiles, Spaces, palettes and presets as data, saved as JSON
 - `Sources/Perch/Migrations.swift`: the legacy tile table, so a saved layout or notch panel still reads after a tile
-  kind is retired, and `--layout-check`
+  kind is retired, `--layout-check`, and the heal that runs once at launch: it puts back what features that left
+  Perch changed outside it and moves their settings to what took their place
 - `Sources/Perch/DockView.swift`: the bar. `TileChrome.swift`: what every tile shares (colors, shell, gauges, edit mode)
 - `Sources/Perch/DotMatrix.swift`: the dot renderer behind the clock, the day grids and the dot glyphs
 - `Sources/Perch/SystemStats.swift`, `StatsWidgets.swift`: sensors and the system tiles
