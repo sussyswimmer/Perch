@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 
 // Perch Cleaner's modules, laid out the way CleanMyMac lays out its own, in Perch's line style:

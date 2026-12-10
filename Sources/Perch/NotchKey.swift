@@ -13,7 +13,7 @@ final class NotchKey: ObservableObject {
     @Published private(set) var combo: KeyCombo?
 
     private init() {
-        combo = Self.savedCombo()
+        combo = KeyCombo.saved(key: "notch.key", offKey: "notch.keyOff", fallback: Self.defaultCombo)
     }
 
     func setCombo(_ combo: KeyCombo?) {
@@ -33,12 +33,6 @@ final class NotchKey: ObservableObject {
         HotkeyCenter.shared.set(Self.id, combo, title: "Open the notch panel") {
             NotchController.shared.toggleFromKey()
         }
-    }
-
-    private static func savedCombo() -> KeyCombo? {
-        let defaults = UserDefaults.standard
-        if defaults.bool(forKey: "notch.keyOff") { return nil }
-        return defaults.data(forKey: "notch.key").flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) } ?? defaultCombo
     }
 }
 

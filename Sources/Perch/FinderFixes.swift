@@ -144,7 +144,7 @@ final class FinderCut: @unchecked Sendable {
 /// Makes the file the Finder extension asked for.
 @MainActor
 enum FinderNewFile {
-    static let extensionID = "dev.perch.Perch.FinderSync"
+    nonisolated static let extensionID = "dev.perch.Perch.FinderSync"
     static let request = Notification.Name("dev.perch.Perch.newFile")
 
     struct Kind {

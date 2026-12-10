@@ -3,6 +3,13 @@ import AudioToolbox
 import CoreAudio
 import SwiftUI
 
+extension AudioObjectPropertyAddress {
+    /// The address of a property of the system or one of its devices.
+    init(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) {
+        self.init(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+}
+
 // Sound tools: a volume for each app, a key that goes round the outputs, the outputs and inputs
 // you prefer chosen by themselves, a key that mutes the microphone, and Music kept shut when a
 // media key would open it.
@@ -18,26 +25,29 @@ enum AudioHW {
 
     static let system = AudioObjectID(kAudioObjectSystemObject)
 
-    static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-    }
-
     static func get<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ start: Value) -> Value? {
-        var where_ = address(selector, scope)
+        var where_ = AudioObjectPropertyAddress(selector, scope)
         var value = start
-        var size = UInt32(MemoryLayout<Value>.size)
-        return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, &value) == noErr ? value : nil
+        let ok = withUnsafeMutableBytes(of: &value) { bytes -> Bool in
+            guard let base = bytes.baseAddress else { return false }
+            var size = UInt32(bytes.count)
+            return AudioObjectGetPropertyData(object, &where_, 0, nil, &size, base) == noErr
+        }
+        return ok ? value : nil
     }
 
     @discardableResult
     static func set<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ value: Value) -> Bool {
-        var where_ = address(selector, scope)
+        var where_ = AudioObjectPropertyAddress(selector, scope)
         var copy = value
-        return AudioObjectSetPropertyData(object, &where_, 0, nil, UInt32(MemoryLayout<Value>.size), &copy) == noErr
+        return withUnsafeMutableBytes(of: &copy) { bytes -> Bool in
+            guard let base = bytes.baseAddress else { return false }
+            return AudioObjectSetPropertyData(object, &where_, 0, nil, UInt32(bytes.count), base) == noErr
+        }
     }
 
     static func string(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
-        var where_ = address(selector)
+        var where_ = AudioObjectPropertyAddress(selector)
         var value: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(object, &where_, 0, nil, &size, &value) == noErr else { return nil }
@@ -45,7 +55,7 @@ enum AudioHW {
     }
 
     static func list(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
-        var where_ = address(selector, scope)
+        var where_ = AudioObjectPropertyAddress(selector, scope)
         var size = UInt32(0)
         guard AudioObjectGetPropertyDataSize(object, &where_, 0, nil, &size) == noErr, size > 0 else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
@@ -139,7 +149,7 @@ final class AppRoute: @unchecked Sendable {
         guard AudioHardwareCreateProcessTap(description, &tapID) == noErr, let tapUID = AudioHW.string(tapID, kAudioTapPropertyUID) else { return false }
         var format = AudioStreamBasicDescription()
         var formatSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        var formatAddress = AudioHW.address(kAudioTapPropertyFormat)
+        var formatAddress = AudioObjectPropertyAddress(kAudioTapPropertyFormat)
         guard AudioObjectGetPropertyData(tapID, &formatAddress, 0, nil, &formatSize, &format) == noErr,
               format.mFormatID == kAudioFormatLinearPCM, format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel == 32
         else { return false }
@@ -459,7 +469,7 @@ final class SoundKeys: ObservableObject {
         guard !listening else { return }
         listening = true
         for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice] {
-            var where_ = AudioHW.address(selector)
+            var where_ = AudioObjectPropertyAddress(selector)
             AudioObjectAddPropertyListenerBlock(AudioHW.system, &where_, .main) { _, _ in
                 MainActor.assumeIsolated {
                     SoundKeys.shared.read()

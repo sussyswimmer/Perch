@@ -539,7 +539,7 @@ enum CleanupCheck {
             note(String(probes.count) + " apps, " + String(asked) + " asked over the network, " + String(found.count) + " updates, " + String(format: "%.1f s", Date().timeIntervalSince(started)))
             exit(wrong.isEmpty ? 0 : 1)
         }
-        if let id = value(after: "--leftovers-test") {
+        if let id = CommandLine.value(after: "--leftovers-test") {
             let context = self.context()
             let pass = CleanupPass(context: context, apps: AppIndex.build(context), run: CleanupRun())
             guard let app = AppLeftovers.find(id, pass) else {
@@ -553,15 +553,9 @@ enum CleanupCheck {
         return false
     }
 
-    private static func value(after flag: String) -> String? {
-        let args = CommandLine.arguments
-        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
-        return args[index + 1]
-    }
-
     private static func context() -> CleanupContext {
-        guard let home = value(after: "--home") else { return .live() }
-        return .fake(home: URL(fileURLWithPath: home), root: value(after: "--root").map { URL(fileURLWithPath: $0) })
+        guard let home = CommandLine.value(after: "--home") else { return .live() }
+        return .fake(home: URL(fileURLWithPath: home), root: CommandLine.value(after: "--root").map { URL(fileURLWithPath: $0) })
     }
 
     /// One object a line, inside one array, so the output is JSON and still reads line by line.

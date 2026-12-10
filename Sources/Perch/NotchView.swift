@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 // What the notch panel draws: the pill at rest with its live activities, a notice, and the open
 // panel with its toolbar and tabs.

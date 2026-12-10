@@ -74,14 +74,14 @@ enum QuickCommands {
             confirm: ("Quit every open app?", "Each app is asked to quit, and may ask about unsaved changes. Finder and Perch stay open.", "Quit All")
         ) {
             let keep = AppTweaks.quitExcluded
-            for app in openApps() where app.bundleIdentifier != "com.apple.finder" && !keep.contains(app.bundleIdentifier ?? "") { app.terminate() }
+            for app in Tweaks.openApps() where app.bundleIdentifier != "com.apple.finder" && !keep.contains(app.bundleIdentifier ?? "") { app.terminate() }
         },
         QuickCommand(id: "hideothers", title: "Hide All Apps Except Frontmost", symbol: "eye.slash.fill", keywords: ["hide", "others", "apps", "except"]) {
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            for app in openApps() where app.processIdentifier != front { app.hide() }
+            for app in Tweaks.openApps() where app.processIdentifier != front { app.hide() }
         },
         QuickCommand(id: "unhide", title: "Unhide All Hidden Apps", symbol: "eye.fill", keywords: ["unhide", "show", "apps", "hidden"]) {
-            for app in openApps() where app.isHidden { app.unhide() }
+            for app in Tweaks.openApps() where app.isHidden { app.unhide() }
         },
         QuickCommand(id: "desktop", title: "Show Desktop", symbol: "menubar.dock.rectangle", keywords: ["desktop", "show", "reveal"]) { showDesktop() },
         QuickCommand(id: "mute", title: "Toggle Mute", symbol: "speaker.slash.fill", keywords: ["mute", "unmute", "sound", "volume", "silence"]) {
@@ -103,12 +103,6 @@ enum QuickCommands {
         return QuickCommand(id: "volume" + amount, title: title, symbol: symbol, keywords: ["volume", "sound"]) {
             script("set volume output volume " + amount, failure: "Could not change the volume")
         }
-    }
-
-    /// The apps with windows of their own, without Perch.
-    private static func openApps() -> [NSRunningApplication] {
-        let me = ProcessInfo.processInfo.processIdentifier
-        return NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != me }
     }
 
     private static func showDesktop() {

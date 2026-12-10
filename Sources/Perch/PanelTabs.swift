@@ -1,5 +1,4 @@
 import AppKit
-import CoreAudio
 import SwiftUI
 
 // What each tab of the menu bar panel shows.

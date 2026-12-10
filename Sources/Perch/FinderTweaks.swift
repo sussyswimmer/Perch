@@ -41,15 +41,14 @@ final class FinderKeys: @unchecked Sendable {
 
     private let lock = NSLock()
     private var config = Config()
-    private var tap: KeyTap?
-    private var tapEvents: [CGEventType] = []
+    private let tapSlot = KeyTapSlot()
     /// Keys whose press was kept from Finder, so their release is kept too. Tap thread only.
     private var kept = Set<Int64>()
     private var keptButton = false
 
     private init() {}
 
-    var running: Bool { tap?.running ?? false }
+    var running: Bool { tapSlot.running }
 
     @MainActor
     func apply() {
@@ -72,24 +71,13 @@ final class FinderKeys: @unchecked Sendable {
         made.keyBack = KeyNames.code(for: "[").map { Int64($0) } ?? Int64(kVK_ANSI_LeftBracket)
         let wanted = made.any && AX.trusted
         lock.withLock { config = wanted ? made : Config() }
-        if wanted {
-            if tap == nil || tapEvents != made.events {
-                tap?.stop()
-                tapEvents = made.events
-                let new = KeyTap(name: "perch.finder", events: made.events) { [unowned self] type, event in self.handle(type, event) }
-                new.reset = { [unowned self] in
-                    self.kept.removeAll()
-                    self.keptButton = false
-                    FinderCut.shared.forgetKeys()
-                }
-                tap = new
-            }
-            tap?.start()
-        } else {
-            tap?.stop()
-            tap = nil
-            tapEvents = []
-        }
+        tapSlot.apply(wanted: wanted, events: made.events, name: "perch.finder",
+                      handle: { [unowned self] type, event in self.handle(type, event) },
+                      reset: { [unowned self] in
+                          self.kept.removeAll()
+                          self.keptButton = false
+                          FinderCut.shared.forgetKeys()
+                      })
     }
 
     // MARK: The handler (on the tap's thread). True keeps the event from Finder.

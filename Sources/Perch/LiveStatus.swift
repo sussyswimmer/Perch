@@ -244,8 +244,12 @@ final class CaptureWatch: ObservableObject {
     private static func read<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ start: Value) -> Value? {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
         var value = start
-        var size = UInt32(MemoryLayout<Value>.size)
-        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : nil
+        let ok = withUnsafeMutableBytes(of: &value) { bytes -> Bool in
+            guard let base = bytes.baseAddress else { return false }
+            var size = UInt32(bytes.count)
+            return AudioObjectGetPropertyData(object, &address, 0, nil, &size, base) == noErr
+        }
+        return ok ? value : nil
     }
 
     private static var input: AudioDeviceID {

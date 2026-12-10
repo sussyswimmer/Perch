@@ -316,15 +316,8 @@ final class IconPicker: NSObject, NSWindowDelegate {
     private func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: IconPickerView(model: model))
         hosting.sizingOptions = []
-        let window = NSWindow(contentViewController: hosting)
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = Film.groundNS
-        window.isReleasedWhenClosed = false
+        let window = perchWindow(hosting, delegate: self)
         window.setContentSize(Self.size(for: model.target))
-        window.delegate = self
         window.center()
         self.window = window
         return window

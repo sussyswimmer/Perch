@@ -1,15 +1,15 @@
 import AppKit
+import Metal
 import QuartzCore
 import SwiftUI
 
-// Portal: the ways a Carrier picture can arrive. Each one is a scene of Core Animation layers over
-// the whole screen, like the first (the bird, in CarrierEffect.swift), and the phone page plays
-// the matching one as it sends. The things in them are pictures kept in Resources/Portal (PortalArt,
-// in PortalMore.swift); the light, fire, smoke and motion are made here.
+// Portal: the ways a Carrier picture can arrive. Each one is a scene over the whole screen, and the
+// phone page plays the matching one as it sends. The bird (CarrierEffect.swift), Signal and Comet
+// are Core Animation layers; Clay is drawn in 3D by SceneKit (PortalClay.swift) and Glass by a
+// Metal shader (PortalGlass.swift).
 
 enum PortalStyle: String, CaseIterable, Identifiable {
-    case courier, signal, comet, teletype, tunnel, balloon, rocket
-    case warp, ufo, blackhole, satellite, lightning, volcano, tornado, hologram, dragon, hat, glitch
+    case courier, signal, comet, clay, glass
 
     static let styleKey = "portal.style"
     static let shuffleKey = "portal.shuffle"
@@ -21,21 +21,8 @@ enum PortalStyle: String, CaseIterable, Identifiable {
         case .courier: return "Courier"
         case .signal: return "Signal"
         case .comet: return "Comet"
-        case .teletype: return "Teletype"
-        case .tunnel: return "Tunnel"
-        case .balloon: return "Balloon"
-        case .rocket: return "Rocket"
-        case .warp: return "Warp Jump"
-        case .ufo: return "UFO"
-        case .blackhole: return "Black Hole"
-        case .satellite: return "Satellite"
-        case .lightning: return "Lightning"
-        case .volcano: return "Volcano"
-        case .tornado: return "Tornado"
-        case .hologram: return "Hologram"
-        case .dragon: return "Dragon"
-        case .hat: return "Magic Hat"
-        case .glitch: return "Glitch"
+        case .clay: return "Clay"
+        case .glass: return "Glass"
         }
     }
 
@@ -44,21 +31,8 @@ enum PortalStyle: String, CaseIterable, Identifiable {
         case .courier: return "The bird flies it in through a gate of dots."
         case .signal: return "A wave crosses a grid of dots, and the picture flies in tile by tile and locks on."
         case .comet: return "It swoops in past streaking stars, trailing sparks, and lands with a flash."
-        case .teletype: return "The notch prints it on punched paper, tears it off and lets it swing down."
-        case .tunnel: return "It tumbles up through a tunnel of rings that rush past you."
-        case .balloon: return "Three balloons lift it past the clouds, then pop one by one."
-        case .rocket: return "A rocket brings it up on fire and smoke, lowers it in a beam of light and blasts off."
-        case .warp: return "The stars stretch into lines, a ship drops out of them, lowers it from its hold and jumps away."
-        case .ufo: return "A saucer wobbles in, pulls it down in a beam and zips off, leaving a ring."
-        case .blackhole: return "A black hole opens, and it spirals out thin as a thread and snaps into shape."
-        case .satellite: return "A satellite folds out its panels, charges, and draws it with a ray, line by line."
-        case .lightning: return "Storm clouds roll in, lightning strikes three times, and it is where the last bolt hit."
-        case .volcano: return "A volcano throws it up on a fountain of fire, and it cools while ash falls."
-        case .tornado: return "A funnel of dots carries it across, spinning, and drops it in the middle."
-        case .hologram: return "A projector builds it out of light, line by line. It flickers, then turns solid."
-        case .dragon: return "A dragon flies in and forges it in a stream of fire."
-        case .hat: return "A wand taps a hat twice, and it shoots out with doves and a puff of smoke."
-        case .glitch: return "The screen tears into bars and static, and it snaps out of the noise."
+        case .clay: return "A clay envelope drops out of the notch, pops its seal and hands the picture up."
+        case .glass: return "A drop of glass drips from the notch with the picture in it and spreads into a pane."
         }
     }
 
@@ -68,21 +42,8 @@ enum PortalStyle: String, CaseIterable, Identifiable {
         case .courier: return 0.8
         case .signal: return 0.95
         case .comet: return 1.02
-        case .teletype: return 1.2
-        case .tunnel: return 1.3
-        case .balloon: return 1.25
-        case .rocket: return 1.7
-        case .warp: return 1.7
-        case .ufo: return 1.6
-        case .blackhole: return 1.45
-        case .satellite: return 1.8
-        case .lightning: return 1.72
-        case .volcano: return 1.3
-        case .tornado: return 1.3
-        case .hologram: return 1.3
-        case .dragon: return 1.5
-        case .hat: return 1.62
-        case .glitch: return 1.1
+        case .clay: return 1.62
+        case .glass: return 1.3
         }
     }
 
@@ -90,16 +51,34 @@ enum PortalStyle: String, CaseIterable, Identifiable {
     var length: Double {
         switch self {
         case .courier: return CarrierOverlay.length
-        case .rocket, .warp, .satellite: return 4.4
-        case .dragon: return 4.3
-        case .ufo, .lightning, .volcano, .tornado, .hat: return 4.2
+        case .clay: return ClayArrival.length
+        case .glass: return GlassArrival.length
         default: return 4.0
         }
     }
 
+    /// Gets the graphics card ready for this style, away from the main thread, before it plays.
+    nonisolated static func warm(_ style: PortalStyle) {
+        switch style {
+        case .clay: ClayArrival.warm()
+        case .glass: GlassArrival.warm()
+        default: break
+        }
+    }
+
+    /// Clay and Glass are drawn on the graphics card; a Mac without Metal does not offer them.
+    private static let drawn = MTLCreateSystemDefaultDevice() != nil
+
+    /// The styles this Mac can play, in the order the settings show them.
+    static var offered: [PortalStyle] {
+        allCases.filter { drawn || ($0 != .clay && $0 != .glass) }
+    }
+
     /// The style the settings name.
     static var chosen: PortalStyle {
-        PortalStyle(rawValue: UserDefaults.standard.string(forKey: styleKey) ?? "") ?? .courier
+        // A style that was taken out (Rocket, Balloon and the rest, before 0.15) plays as the bird.
+        let named = PortalStyle(rawValue: UserDefaults.standard.string(forKey: styleKey) ?? "") ?? .courier
+        return offered.contains(named) ? named : .courier
     }
 
     static var shuffled: Bool { UserDefaults.standard.bool(forKey: shuffleKey) }
@@ -108,7 +87,21 @@ enum PortalStyle: String, CaseIterable, Identifiable {
     static var look: String { shuffled ? "shuffle" : chosen.rawValue }
 
     /// The style for an arrival that came without one.
-    static var next: PortalStyle { shuffled ? allCases.randomElement() ?? .courier : chosen }
+    static var next: PortalStyle { shuffled ? offered.randomElement() ?? .courier : chosen }
+}
+
+/// An arrival that something other than Core Animation draws (SceneKit, Metal). It plays by its own
+/// clock, so it is told when the scene is stopped at one moment, and when the scene goes away.
+protocol PortalPlayer: AnyObject {
+    func hold(at moment: Double)
+    func stop()
+}
+
+extension PortalLayout {
+    init(_ s: PortalStage) {
+        self.init(width: s.width, height: s.height, u: s.u, notch: s.notch, rest: s.rest, cardSize: s.cardSize,
+                  edge: s.edge, picture: s.picture, leave: s.leave)
+    }
 }
 
 /// What every arrival starts from: the card with the picture on it, the words, and where things are.
@@ -145,15 +138,11 @@ struct PortalStage {
 private func pt(_ point: CGPoint) -> NSValue { NSValue(point: point) }
 private let portalInks: [UInt32] = [0xFFB13B, 0xF4F7FA, 0x56C2FF]
 
-/// What sparks, light and paper are made of. The things in the arrivals are pictures: see PortalArt.
+/// What sparks and light are made of.
 enum PortalSprite {
-    /// What sparks are made of: a white square and a soft white disc, 32 pixels across. A spark's colour tints them.
-    static let square: CGImage? = PortalSprite.image(["w"], inks: ["w": 0xFFFFFF], cell: 32)
     /// A point of light with a hot middle and a soft edge: what fire and sparks are made of. It is
-    /// 64 pixels across, so a spark of it is drawn twice as wide as a square one, most of it faint.
+    /// 64 pixels across, most of it faint.
     static let spark: CGImage? = PortalSprite.glow(width: 64, height: 64)
-    /// The same drawn out long and thin, for rain.
-    static let streak: CGImage? = PortalSprite.glow(width: 8, height: 64)
     private static func glow(width: Int, height: Int) -> CGImage? {
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -181,22 +170,6 @@ enum PortalSprite {
         return context.makeImage()
     }()
 
-    static func image(_ rows: [String], inks: [Character: UInt32], cell: Int = 4) -> CGImage? {
-        let width = (rows.first?.count ?? 0) * cell, height = rows.count * cell
-        guard width > 0, let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        for (r, line) in rows.enumerated() {
-            for (c, character) in line.enumerated() {
-                guard let hex = inks[character] else { continue }
-                context.setFillColor(CarrierBird.color(hex))
-                context.fill(CGRect(x: c * cell, y: (rows.count - 1 - r) * cell, width: cell, height: cell))
-            }
-        }
-        return context.makeImage()
-    }
 }
 
 // MARK: Scenes
@@ -213,21 +186,8 @@ extension CarrierScene {
         case .courier: break
         case .signal: signal(s)
         case .comet: comet(s)
-        case .teletype: teletype(s)
-        case .tunnel: tunnel(s)
-        case .balloon: balloon(s)
-        case .rocket: rocket(s)
-        case .warp: warp(s)
-        case .ufo: saucer(s)
-        case .blackhole: hole(s)
-        case .satellite: satellite(s)
-        case .lightning: lightning(s)
-        case .volcano: volcano(s)
-        case .tornado: tornado(s)
-        case .hologram: hologram(s)
-        case .dragon: dragon(s)
-        case .hat: hat(s)
-        case .glitch: glitch(s)
+        case .clay: clay(s)
+        case .glass: glass(s)
         }
     }
 
@@ -249,34 +209,7 @@ extension CarrierScene {
         return made
     }
 
-    /// Like key, but played several times over.
-    func loop(_ layer: CALayer, _ path: String, _ values: [Any], times: [Double]? = nil, at delay: Double, for duration: Double, count: Float) {
-        let animation = CAKeyframeAnimation(keyPath: path)
-        animation.values = values
-        animation.keyTimes = times?.map { NSNumber(value: $0) }
-        animation.beginTime = start + delay
-        animation.duration = duration
-        animation.repeatCount = count
-        animation.timingFunction = CAMediaTimingFunction(name: .linear)
-        animation.fillMode = .both
-        animation.isRemovedOnCompletion = false
-        layer.add(animation, forKey: path + "@loop" + String(delay))
-    }
 
-    /// Dots placed evenly round a circle. The one dot they are all copies of comes back too.
-    func circle(of count: Int, radius: CGFloat, dot: CGFloat, hex: UInt32, round: Bool = true) -> (ring: CAReplicatorLayer, bead: CALayer) {
-        let ring = CAReplicatorLayer()
-        ring.bounds = CGRect(x: 0, y: 0, width: (radius + dot) * 2, height: (radius + dot) * 2)
-        ring.instanceCount = count
-        ring.instanceTransform = CATransform3DMakeRotation(2 * CGFloat.pi / CGFloat(count), 0, 0, 1)
-        let bead = CALayer()
-        bead.bounds = CGRect(x: 0, y: 0, width: dot, height: dot)
-        bead.cornerRadius = round ? dot / 2 : 0
-        bead.position = CGPoint(x: ring.bounds.midX + radius, y: ring.bounds.midY)
-        bead.backgroundColor = CarrierBird.color(hex)
-        ring.addSublayer(bead)
-        return (ring, bead)
-    }
 
     /// Sparks thrown out from a point, as far as asked in the time given.
     func burst(_ s: PortalStage, at point: CGPoint, count: Int, from near: CGFloat, to far: CGFloat, dot: CGFloat, hex: UInt32, begins: Double, lasting: Double = 0.5, under cover: CALayer? = nil) {
@@ -863,556 +796,37 @@ extension CarrierScene {
         settle(s, landed: landed + 0.32)
     }
 
-    // MARK: Teletype
+    // MARK: Clay
 
-    /// A bar under the notch prints the picture downward a line at a time, on paper with punched
-    /// edges: a head runs to and fro and throws sparks. The edges tear off and fall, the sheet
-    /// swings down to the middle, and at the end the bar takes it back up.
-    private func teletype(_ s: PortalStage) {
-        let u = s.u, tall = s.cardSize.height, broad = s.cardSize.width
-        // The lower edge of the notch. Nothing of the card shows above it.
-        let slot = s.height - s.notchDrop * 2
-        let feed = CALayer()
-        feed.frame = CGRect(x: 0, y: 0, width: s.width, height: slot)
-        feed.masksToBounds = true
-        feed.opacity = 0
-        var eye = CATransform3DIdentity
-        eye.m34 = -1 / (PortalStage.depth * u)
-        feed.sublayerTransform = eye
-        s.root.addSublayer(feed)
-        key(feed, "opacity", [0, 1], at: 0.2, for: 0.06)
-
-        // The card hangs by the middle of its top, as it is made.
-        s.card.position = CGPoint(x: s.width / 2, y: slot + tall)
-        feed.addSublayer(s.card)
-        let lines = 20
-        var values: [Any] = [slot + tall]
-        var times: [Double] = [0]
-        for line in 1...lines {
-            // Each line moves fast, then waits.
-            let y = slot + tall * (1 - CGFloat(line) / CGFloat(lines))
-            values.append(y)
-            times.append((Double(line) - 0.45) / Double(lines))
-            values.append(y)
-            times.append(Double(line) / Double(lines))
-        }
-        let printing = 0.25, printed = 1.55
-        key(s.card, "position.y", values, times: times, at: printing, for: printed - printing, timing: .linear)
-
-        // The punched edges of the paper. They tear off when the printing is done.
-        let torn = printed + 0.05
-        let strip = 22 * u, hole = 8 * u, step = 24 * u
-        for left in [true, false] {
-            let edge = CALayer()
-            edge.frame = CGRect(x: left ? -strip + 1 : broad - 1, y: 0, width: strip, height: tall)
-            edge.backgroundColor = CarrierBird.color(0xDDE2EA)
-            edge.cornerRadius = 4 * u
-            let holes = CAReplicatorLayer()
-            holes.frame = edge.bounds
-            holes.instanceCount = max(Int(tall / step), 1)
-            holes.instanceTransform = CATransform3DMakeTranslation(0, step, 0)
-            let punched = CALayer()
-            punched.bounds = CGRect(x: 0, y: 0, width: hole, height: hole)
-            punched.cornerRadius = hole / 2
-            punched.position = CGPoint(x: strip / 2, y: step / 2)
-            punched.backgroundColor = CarrierBird.color(0x3A4660)
-            holes.addSublayer(punched)
-            edge.addSublayer(holes)
-            s.card.addSublayer(edge)
-            let turn: CGFloat = left ? 1 : -1
-            key(edge, "transform.translation.x", [0, -70 * u * turn], at: torn, for: 0.6, timing: .easeIn)
-            key(edge, "transform.translation.y", [0, 20 * u, -260 * u], times: [0, 0.2, 1], at: torn, for: 0.6, timing: .easeIn)
-            key(edge, "transform.rotation.z", [0, 0.9 * turn], at: torn, for: 0.6, timing: .easeIn)
-            key(edge, "opacity", [1, 1, 0], times: [0, 0.6, 1], at: torn, for: 0.6)
-        }
-
-        // The tear: a jolt, a glint on the bar, and paper dust.
-        shake(s, at: torn, strength: 7, lasting: 0.3)
-        flare(s, at: CGPoint(x: s.width / 2, y: slot - 7 * u), hex: 0xFFB13B, begins: torn, size: 0.55, lasting: 0.4)
-        let scraps = emitter(s, at: CGPoint(x: s.width / 2, y: slot - 10 * u), cells: [
-            bit(PortalSprite.square, hex: 0xF4F7FA, rate: 420, life: 1.0, speed: 220, side: 6, gravity: 520, spin: 6, toward: -CGFloat.pi / 2, spread: 2.2, u: u),
-            bit(PortalSprite.square, hex: 0xDDE2EA, rate: 260, life: 0.9, speed: 160, side: 9, gravity: 480, spin: 6, toward: -CGFloat.pi / 2, spread: 2.2, u: u),
-        ])
-        scraps.emitterShape = .line
-        scraps.emitterSize = CGSize(width: broad, height: 1)
-        puff(scraps, at: torn, lasting: 0.08)
-
-        // Torn off: it swings down to the middle like a sheet of paper.
-        let top = s.rest.y + tall / 2
-        let fallen = printed + 0.14
-        key(s.card, "position.y", [slot, top - 12 * u, top + 5 * u, top], times: [0, 0.6, 0.85, 1], at: fallen, for: 0.45, fill: .forwards)
-        key(s.card, "transform.rotation.x", [0, 0.6, -0.34, 0.17, -0.06, 0], times: [0, 0.3, 0.55, 0.75, 0.9, 1], at: fallen, for: 0.8)
-        key(s.card, "transform.rotation.z", [0, -0.04, 0.025, 0], times: [0, 0.5, 0.8, 1], at: fallen, for: 0.6)
-
-        // The bar the paper comes out of, with a row of lights that run while it prints.
-        let across = broad + strip * 2 + 44 * u
-        let mouth = CALayer()
-        mouth.bounds = CGRect(x: 0, y: 0, width: across, height: 14 * u)
-        mouth.position = CGPoint(x: s.width / 2, y: slot - 7 * u)
-        mouth.backgroundColor = CarrierBird.color(0x0B0D13)
-        mouth.cornerRadius = 7 * u
-        mouth.opacity = 0
-        // Light on the paper where it comes out.
-        let shine = CAGradientLayer()
-        shine.frame = CGRect(x: s.width / 2 - broad / 2, y: slot - 14 * u - 46 * u, width: broad, height: 46 * u)
-        shine.colors = [CarrierBird.color(0xFFB13B, 0), CarrierBird.color(0xFFB13B, 0.55)]
-        shine.opacity = 0
-        s.root.addSublayer(shine)
-        key(shine, "opacity", [0, 1, 0.5, 1, 0.6, 1, 0.5, 1, 0], times: [0, 0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94, 1], at: printing, for: printed - printing + 0.1)
-        s.root.addSublayer(mouth)
-        let count = 13
-        let lights = CAReplicatorLayer()
-        lights.frame = mouth.bounds
-        lights.instanceCount = count
-        lights.instanceTransform = CATransform3DMakeTranslation((across - 44 * u) / CGFloat(count - 1), 0, 0)
-        lights.instanceDelay = 0.05
-        let lamp = CALayer()
-        lamp.bounds = CGRect(x: 0, y: 0, width: 6 * u, height: 6 * u)
-        lamp.position = CGPoint(x: 22 * u, y: 7 * u)
-        lamp.backgroundColor = CarrierBird.color(0xFFB13B)
-        let blink = CABasicAnimation(keyPath: "opacity")
-        blink.fromValue = 1
-        blink.toValue = 0.15
-        blink.duration = 0.28
-        blink.autoreverses = true
-        blink.repeatCount = 14
-        lamp.add(blink, forKey: "blink")
-        lights.addSublayer(lamp)
-        mouth.addSublayer(lights)
-        key(mouth, "opacity", [0, 1], at: 0.02, for: 0.18)
-        key(mouth, "transform.scale.x", [0.3, 1], at: 0.02, for: 0.3)
-        key(mouth, "opacity", [1, 0], at: s.leave + 0.5, for: 0.3, fill: .forwards)
-
-        // The head: it crosses the paper once for each line, and sparks fall from it.
-        let near = s.width / 2 - broad / 2 + 14 * u, far = s.width / 2 + broad / 2 - 14 * u
-        let level = slot - 21 * u
-        var crossing: [Any] = [], spots: [Any] = []
-        for line in 0...lines {
-            let x = line % 2 == 0 ? near : far
-            crossing.append(x)
-            spots.append(pt(CGPoint(x: x, y: level - 6 * u)))
-        }
-        let head = CALayer()
-        head.bounds = CGRect(x: 0, y: 0, width: 30 * u, height: 14 * u)
-        head.cornerRadius = 3 * u
-        head.position = CGPoint(x: near, y: level)
-        head.backgroundColor = CarrierBird.color(0xFFB13B)
-        head.opacity = 0
-        s.root.addSublayer(head)
-        key(head, "position.x", crossing, at: printing, for: printed - printing, timing: .linear)
-        key(head, "opacity", [0, 1, 1, 0], times: [0, 0.04, 0.95, 1], at: printing - 0.05, for: printed - printing + 0.15)
-        let ink = emitter(s, at: CGPoint(x: near, y: level - 6 * u), cells: [
-            bit(PortalSprite.spark, hex: 0xFFB13B, rate: 90, life: 0.5, speed: 60, side: 7, gravity: 520, spin: 3, toward: -CGFloat.pi / 2, spread: 0.9, u: u),
-            bit(PortalSprite.spark, hex: 0xF4F7FA, rate: 50, life: 0.4, speed: 45, side: 5, gravity: 480, spin: 3, toward: -CGFloat.pi / 2, spread: 0.9, u: u),
-        ])
-        key(ink, "emitterPosition", spots, at: printing, for: printed - printing, timing: .linear)
-        key(ink, "birthRate", [0, 1, 1, 0], times: [0, 0.03, 0.97, 1], at: printing, for: printed - printing, timing: .linear)
-
-        // Done: a ring at each end of the bar, and the lights settle.
-        ripple(s, at: CGPoint(x: s.width / 2 + across / 2, y: slot - 7 * u), radius: 90 * u, hex: 0xFFB13B, begins: printed, to: 1.5)
-        ripple(s, at: CGPoint(x: s.width / 2 - across / 2, y: slot - 7 * u), radius: 90 * u, hex: 0xFFB13B, begins: printed + 0.06, to: 1.5)
-        key(lights, "opacity", [1, 0.3], at: fallen, for: 0.2)
-        key(lights, "opacity", [0.3, 1], at: s.leave, for: 0.1, fill: .forwards)
-
-        let held = fallen + 0.8
-        say(s, under: top - tall, from: held - 0.3)
-        key(s.card, "transform.translation.y", [0, 6 * u, 0, -4 * u, 0], at: held, for: s.leave - held, timing: .easeInEaseOut)
-        // Back up into the bar.
-        key(s.card, "position.y", [top, top - 20 * u, slot + tall + 60 * u], times: [0, 0.25, 1], at: s.leave, for: 0.55, timing: .easeIn, fill: .forwards)
-        key(feed, "opacity", [1, 0], at: s.leave + 0.52, for: 0.08, fill: .forwards)
+    /// A puffy clay envelope is tossed out of the notch onto the screen, pops its seal, opens and
+    /// gives up the picture as a thick tile (PortalClay.swift). SceneKit draws it over the layers.
+    private func clay(_ s: PortalStage) {
+        let arrival = ClayArrival(layout: PortalLayout(s))
+        let view = arrival.makeView(frame: bounds)
+        // Once warm() has run this is quick, and everything is made before the first frame rather
+        // than in the middle of the arrival. Before that it would hold the main thread, so a still
+        // picture in the settings lets SceneKit make things on its own thread instead.
+        if ClayArrival.warmed { view.prepare(arrival.scene, shouldAbortBlock: nil) }
+        addSubview(view)
+        arrival.run(from: start, in: view)
+        players.append(arrival)
+        say(s, under: s.rest.y - s.cardSize.height / 2 - 10 * s.u, from: ClayArrival.held)
     }
 
-    // MARK: Tunnel
+    // MARK: Glass
 
-    /// A tunnel in depth: rings of dots come up from far away and pass the viewer, lines of light
-    /// streak outward, and the picture tumbles up through the middle with frames of light behind it.
-    private func tunnel(_ s: PortalStage) {
-        let u = s.u, rest = s.rest
-        let deep = PortalStage.depth * u
-        let glow = light(s, at: rest, side: 1200 * u, inner: 0x56C2FF, outer: 0x2F8FCC)
-        key(glow, "opacity", [0, 1], at: 0, for: 0.3)
-        key(glow, "transform.scale", [0.3, 1], at: 0, for: 0.7)
-        key(glow, "opacity", [1, 0], at: 1.6, for: 0.5, fill: .forwards)
-
-        // Lines of light that streak outward, over and over, each fan out of step with the next.
-        let fans: [(count: Int, wait: Double, turn: CGFloat, hex: UInt32)] = [(18, 0.05, 0, 0xF4F7FA), (13, 0.2, 0.13, 0x56C2FF), (9, 0.33, 0.31, 0xFFB13B)]
-        for fan in fans {
-            let reach = 1150 * u
-            let spokes = CAReplicatorLayer()
-            spokes.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
-            spokes.position = rest
-            spokes.instanceCount = fan.count
-            spokes.instanceTransform = CATransform3DMakeRotation(2 * CGFloat.pi / CGFloat(fan.count), 0, 0, 1)
-            spokes.instanceDelay = 0.043
-            spokes.transform = CATransform3DMakeRotation(fan.turn, 0, 0, 1)
-            let line = CALayer()
-            line.bounds = CGRect(x: 0, y: 0, width: 170 * u, height: max(3 * u, 0.5))
-            line.anchorPoint = CGPoint(x: 0, y: 0.5)
-            line.cornerRadius = line.bounds.height / 2
-            line.position = CGPoint(x: reach + 70 * u, y: reach)
-            line.backgroundColor = CarrierBird.color(fan.hex, 0.75)
-            line.opacity = 0
-            spokes.addSublayer(line)
-            s.root.addSublayer(spokes)
-            loop(line, "position.x", [reach + 70 * u, reach + 1000 * u], at: fan.wait, for: 0.5, count: 3)
-            loop(line, "opacity", [0, 1, 0], times: [0, 0.3, 1], at: fan.wait, for: 0.5, count: 3)
-            loop(line, "transform.scale.x", [0.2, 1.6], at: fan.wait, for: 0.5, count: 3)
+    /// A drop of liquid glass drips out of the notch with the picture in it, falls, and spreads
+    /// into a pane around it (PortalGlass.swift). Metal draws it over the layers.
+    private func glass(_ s: PortalStage) {
+        guard let arrival = GlassArrival(layout: PortalLayout(s)) else {
+            comet(s)
+            return
         }
-
-        // The rings, far to near. The eye is what makes them grow faster as they come.
-        let far = space(s, around: rest)
-        let hexes: [UInt32] = [0xFFB13B, 0xF4F7FA, 0x56C2FF, 0x2F8FCC]
-        for index in 0..<15 {
-            let made = circle(of: 40, radius: 300 * u, dot: 16 * u, hex: hexes[index % 4])
-            made.ring.position = rest
-            made.ring.opacity = 0
-            far.addSublayer(made.ring)
-            let begins = 0.02 + 0.075 * Double(index)
-            let turned = 0.3 * Double(index)
-            key(made.ring, "transform.translation.z", [-7 * deep, 0.58 * deep], at: begins, for: 1.0, timing: .linear)
-            key(made.ring, "opacity", [0, 1, 1, 0], times: [0, 0.12, 0.9, 1], at: begins, for: 1.0)
-            key(made.ring, "transform.rotation.z", [turned, turned + (index % 2 == 0 ? 1.3 : -1.3)], at: begins, for: 1.0, timing: .linear)
-        }
-
-        // Frames of light come up behind the picture and open out when it arrives.
-        let flying = 0.8, takeoff = 0.72
-        let landed = takeoff + flying
-        for index in 0..<3 {
-            let outline = CAShapeLayer()
-            outline.bounds = CGRect(origin: .zero, size: s.cardSize)
-            outline.position = rest
-            outline.path = CGPath(rect: outline.bounds, transform: nil)
-            outline.fillColor = nil
-            outline.strokeColor = CarrierBird.color(portalInks[index])
-            outline.lineWidth = 4 * u
-            outline.opacity = 0
-            far.addSublayer(outline)
-            let wait = takeoff + 0.07 * Double(index + 1)
-            key(outline, "transform.translation.z", [-7 * deep, 0], at: wait, for: flying)
-            key(outline, "transform.rotation.z", [-1.2 - 0.3 * Double(index), 0], at: wait, for: flying)
-            key(outline, "opacity", [0, 0.9, 0.9, 0], times: [0, 0.2, 0.75, 1], at: wait, for: flying + 0.4)
-            key(outline, "transform.scale", [1, 1.3 + 0.12 * Double(index)], at: wait + flying, for: 0.4, fill: .forwards)
-        }
-
-        flash(s, at: landed - 0.06, strength: 0.2)
-        shock(s, at: rest, hex: 0x56C2FF, begins: landed - 0.05, to: 540 * u)
-        flare(s, at: rest, hex: 0x56C2FF, begins: landed - 0.05, size: 1.1)
-        shake(s, at: landed - 0.03, strength: 12, lasting: 0.45)
-        embers(s, at: rest, hex: 0x56C2FF, begins: landed, lasting: 0.4)
-        rays(s, at: rest, count: 14, from: 180 * u, length: 460 * u, hex: 0x56C2FF, begins: landed - 0.05, lasting: 0.7)
-        ripple(s, at: rest, radius: 300 * u, hex: 0xF4F7FA, begins: landed - 0.05, to: 1.6)
-        ripple(s, at: rest, radius: 300 * u, hex: 0x56C2FF, begins: landed + 0.08, to: 2.1)
-        burst(s, at: rest, count: 14, from: 160 * u, to: 430 * u, dot: 11 * u, hex: 0xF4F7FA, begins: landed - 0.03, lasting: 0.55)
-        let dust = emitter(s, at: rest, cells: [
-            bit(PortalSprite.spark, hex: 0x56C2FF, rate: 420, life: 1.0, speed: 460, side: 9, spin: 5, u: u),
-            bit(PortalSprite.spark, hex: 0xF4F7FA, rate: 300, life: 0.8, speed: 340, side: 7, spin: 5, u: u),
-        ], glow: true)
-        puff(dust, at: landed - 0.03, lasting: 0.09)
-
-        // The picture: from far away, tumbling, a little past its place and back.
-        s.card.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        s.card.position = rest
-        s.card.opacity = 0
-        space(s, around: rest).addSublayer(s.card)
-        key(s.card, "opacity", [0, 1], at: takeoff, for: 0.15)
-        // One animation of the whole transform: three turns animated apart do not add up to a tumble.
-        let tumble: [NSValue] = (0...48).map { step in
-            let p = 1 - pow(1 - CGFloat(step) / 48, 2.2)
-            let near = min(p / 0.84, 1), back = max((p - 0.84) / 0.16, 0)
-            let turns = max(1 - p / 0.84, 0)
-            var made = CATransform3DMakeTranslation(0, 0, (-7 + 7.13 * near - 0.13 * back) * deep)
-            made = CATransform3DRotate(made, -1.2 + 1.24 * near - 0.04 * back, 0, 0, 1)
-            made = CATransform3DRotate(made, CGFloat.pi * 2 * turns, 1, 0, 0)
-            made = CATransform3DRotate(made, -CGFloat.pi * turns, 0, 1, 0)
-            return NSValue(caTransform3D: made)
-        }
-        key(s.card, "transform", tumble, at: takeoff, for: flying, timing: .linear)
-
-        settle(s, landed: landed + 0.08)
-    }
-
-    // MARK: Balloon
-
-    /// Three balloons bring the picture up past clouds from the foot of the screen. They pop one
-    /// after another in showers of paper, and the picture goes up into the notch.
-    private func balloon(_ s: PortalStage) {
-        let u = s.u
-        let cell = 12 * u
-        // The shape of the picture of a balloon.
-        let size = CGSize(width: cell * 11, height: cell * 14)
-        let cord = 62 * u
-        let together = size.height * 1.4 + cord + s.cardSize.height
-        // The middle of the bunch while it is held, and where it starts, under the screen.
-        let hold = CGPoint(x: s.width / 2, y: s.height / 2 + together / 2 - size.height * 0.9)
-        let from = CGPoint(x: s.width / 2, y: -size.height * 1.5)
-        let hang = CGPoint(x: 0, y: -(size.height / 2 + cord))
-        let takeoff = 0.12, rising = 1.4
-        let landed = takeoff + rising
-        let steps = 48
-        // Up fast, then slower, swaying less the higher it is.
-        let flight: [CGPoint] = (0...steps).map { step in
-            let t = CGFloat(step) / CGFloat(steps)
-            let e = 1 - pow(1 - t, 2.2)
-            return CGPoint(x: hold.x + sin(e * CGFloat.pi * 2.5) * 52 * u * (1 - e), y: from.y + (hold.y - from.y) * e)
-        }
-
-        stars(s, from: 0, until: landed + 0.4, falling: 260)
-
-        // Clouds go down past it, the near ones faster, so it reads as going up.
-        for index in 0..<7 {
-            let drift = PortalArt.layer("cloud2", width: (190 + CGFloat(index % 3) * 130) * u)
-            let x = s.width * (0.08 + 0.84 * CGFloat((index * 5) % 7) / 6)
-            drift.position = CGPoint(x: x, y: s.height + drift.bounds.height)
-            drift.opacity = 0
-            s.root.addSublayer(drift)
-            let begins = 0.02 + 0.13 * Double(index), lasts = 1.7 - 0.2 * Double(index % 3)
-            key(drift, "position.y", [s.height + drift.bounds.height, -drift.bounds.height], at: begins, for: lasts, timing: .linear)
-            key(drift, "opacity", [0, 0.45 + 0.15 * Double(index % 3), 0.45 + 0.15 * Double(index % 3), 0], times: [0, 0.1, 0.8, 1], at: begins, for: lasts)
-        }
-
-        s.card.position = CGPoint(x: from.x + hang.x, y: from.y + hang.y)
-        s.root.addSublayer(s.card)
-        key(s.card, "position", flight.map { pt(CGPoint(x: $0.x + hang.x, y: $0.y + hang.y)) }, at: takeoff, for: rising, timing: .linear)
-        key(s.card, "transform.rotation.z", [0.14, -0.12, 0.08, -0.03, 0], at: takeoff, for: rising + 0.35, timing: .linear)
-        key(s.card, "transform.translation.y", [0, 8 * u, 0, -6 * u, 0], at: landed, for: s.leave - landed, timing: .easeInEaseOut)
-
-        // The bunch: two at the sides, one higher in the middle, each on a string to the picture.
-        let bunch: [(dx: CGFloat, dy: CGFloat, body: UInt32, shine: UInt32, pops: Double)] = [
-            (-0.66, 0.0, 0x56C2FF, 0xBFE6FF, s.leave - 0.52),
-            (0.66, 0.08, 0xE86A5C, 0xF6B1A8, s.leave - 0.32),
-            (0.0, 0.5, 0xFFB13B, 0xFFE3AE, s.leave - 0.1),
-        ]
-        for (index, one) in bunch.enumerated() {
-            let off = CGPoint(x: one.dx * size.width, y: one.dy * size.height)
-            let float = CALayer()
-            float.bounds = CGRect(origin: .zero, size: size)
-            float.position = CGPoint(x: from.x + off.x, y: from.y + off.y)
-            float.minificationFilter = .trilinear
-            float.contents = PortalArt.image(["balloon3", "balloon", "balloon2"][index % 3])
-            let line = CAShapeLayer()
-            let drawn = CGMutablePath()
-            drawn.move(to: CGPoint(x: size.width / 2, y: cell * 0.5))
-            drawn.addLine(to: CGPoint(x: size.width / 2 - off.x, y: -off.y - cord - 26 * u))
-            line.path = drawn
-            line.fillColor = nil
-            line.strokeColor = CarrierBird.color(0xF4F7FA, 0.85)
-            line.lineWidth = max(2 * u, 0.75)
-            float.addSublayer(line)
-            // Under the card, so the end of the string is hidden behind it however the balloon leans.
-            s.root.insertSublayer(float, below: s.card)
-            key(float, "position", flight.map { pt(CGPoint(x: $0.x + off.x, y: $0.y + off.y)) }, at: takeoff, for: rising, timing: .linear)
-            let lean = 0.07 + 0.02 * Double(index)
-            key(float, "transform.rotation.z", [-lean, lean, -lean * 0.6, lean * 0.3, 0], at: takeoff + 0.05 * Double(index), for: rising + 0.3, timing: .linear)
-            key(float, "transform.translation.y", [0, 8 * u, 0, -6 * u, 0], at: landed, for: s.leave - landed, timing: .easeInEaseOut)
-
-            // Its pop, and the paper that flies out of it.
-            let spot = CGPoint(x: hold.x + off.x, y: hold.y + off.y)
-            key(float, "transform.scale", [1, 1.3], at: one.pops, for: 0.07, fill: .forwards)
-            key(float, "opacity", [1, 0], at: one.pops + 0.05, for: 0.04, fill: .forwards)
-            burst(s, at: spot, count: 12, from: 30 * u, to: 190 * u, dot: 11 * u, hex: one.body, begins: one.pops + 0.03, lasting: 0.4)
-            ripple(s, at: spot, radius: 120 * u, hex: 0xF4F7FA, begins: one.pops + 0.02, to: 1.5)
-            let paper = emitter(s, at: spot, cells: [
-                bit(PortalSprite.square, hex: one.body, rate: 420, life: 1.1, speed: 330, side: 11, gravity: 640, spin: 8, u: u),
-                bit(PortalSprite.square, hex: one.shine, rate: 260, life: 1.0, speed: 260, side: 8, gravity: 600, spin: 8, u: u),
-                bit(PortalSprite.square, hex: 0xF4F7FA, rate: 200, life: 0.9, speed: 380, side: 7, gravity: 680, spin: 8, u: u),
-            ])
-            puff(paper, at: one.pops + 0.02)
-            shake(s, at: one.pops + 0.02, strength: 5, lasting: 0.22)
-            flare(s, at: spot, hex: one.body, begins: one.pops + 0.01, size: 0.45, lasting: 0.3)
-            // The picture jerks as each one goes.
-            let tug = index == 1 ? -0.07 : 0.07
-            key(s.card, "transform.rotation.z", [0, tug, -tug * 0.5, 0], at: one.pops + 0.02, for: 0.18, fill: .forwards)
-        }
-
-        say(s, under: hold.y + hang.y - s.cardSize.height, from: landed)
-        swallow(s, from: CGPoint(x: hold.x + hang.x, y: hold.y + hang.y))
-    }
-
-    // MARK: Rocket
-
-    /// A rocket comes up from under the screen on fire and smoke, and everything shakes. It stops
-    /// over the middle, lets the picture down in a beam of light, lights its engine again and is
-    /// gone into the notch. Stars and lines of light go past while it flies.
-    private func rocket(_ s: PortalStage) {
-        let u = s.u, rest = s.rest
-        let cell = 12 * u
-        // The shape of the picture of the rocket.
-        let size = CGSize(width: cell * 9.8, height: cell * 21)
-        let hover = CGPoint(x: rest.x, y: rest.y + s.cardSize.height / 2 + 46 * u + size.height / 2)
-        let from = CGPoint(x: rest.x, y: -size.height * 1.2)
-        let liftoff = 0.2, climbing = 1.05
-        let arrived = liftoff + climbing
-        let beamOn = arrived + 0.08, lowered = beamOn + 0.6
-        let ignition = lowered + 0.2, gone = ignition + 0.5
-        let span = gone - liftoff
-
-        stars(s, from: 0, until: s.leave, falling: 150)
-
-        // Lines of light go down past it while it flies, which is what makes it fast.
-        func streaks(_ count: Int, from begins: Double, spaced gap: Double) {
-            for index in 0..<count {
-                let length = (70 + CGFloat((index * 47) % 7) * 50) * u
-                let line = CALayer()
-                line.bounds = CGRect(x: 0, y: 0, width: max((1.5 + CGFloat(index % 3)) * u, 0.5), height: length)
-                line.cornerRadius = line.bounds.width / 2
-                line.backgroundColor = CarrierBird.color(index % 4 == 0 ? 0x56C2FF : 0xF4F7FA, 0.5)
-                line.position = CGPoint(x: s.width * (0.03 + 0.94 * CGFloat((index * 61) % 29) / 29), y: s.height + length)
-                line.opacity = 0
-                s.root.addSublayer(line)
-                let starts = begins + gap * Double(index), lasts = 0.34 + 0.06 * Double(index % 5)
-                key(line, "position.y", [s.height + length, -length], at: starts, for: lasts, timing: .linear)
-                key(line, "opacity", [0, 1, 1, 0], times: [0, 0.1, 0.8, 1], at: starts, for: lasts)
-            }
-        }
-        streaks(30, from: 0.12, spaced: 0.036)
-        streaks(14, from: ignition - 0.02, spaced: 0.028)
-
-        // The launch, under the screen: light, and smoke that rolls up over the lower edge.
-        let blaze = light(s, at: CGPoint(x: rest.x, y: 0), side: 1300 * u, inner: 0xFFB13B, outer: 0xE86A5C)
-        key(blaze, "opacity", [0, 1, 0], times: [0, 0.2, 1], at: liftoff - 0.12, for: 1.3)
-        let pad = emitter(s, at: CGPoint(x: rest.x, y: -30 * u), cells: [
-            smoke(hex: 0xDDE2EA, alpha: 0.3, rate: 70, life: 1.5, speed: 190, side: 150, toward: CGFloat.pi / 2, spread: 1.5, u: u),
-            smoke(hex: 0x8C96AA, alpha: 0.26, rate: 50, life: 1.3, speed: 130, side: 190, toward: CGFloat.pi / 2, spread: 1.8, u: u),
-        ])
-        pad.emitterShape = .line
-        pad.emitterSize = CGSize(width: 560 * u, height: 1)
-        key(pad, "birthRate", [0, 1, 1, 0], times: [0, 0.05, 0.8, 1], at: liftoff - 0.12, for: 0.8, timing: .linear)
-        shake(s, at: liftoff - 0.08, strength: 16, lasting: 1.0)
-
-        // Where the rocket is: up fast and slower, a wait over the middle, then down a little and away.
-        func place(_ time: Double) -> CGPoint {
-            if time <= arrived {
-                let e = 1 - pow(1 - CGFloat(max(time - liftoff, 0) / climbing), 2.6)
-                return CGPoint(x: from.x + sin(e * CGFloat.pi * 2) * 10 * u * (1 - e), y: from.y + (hover.y - from.y) * e)
-            }
-            if time <= ignition {
-                let t = CGFloat((time - arrived) / (ignition - arrived))
-                return CGPoint(x: hover.x, y: hover.y + sin(t * CGFloat.pi * 2) * 5 * u)
-            }
-            let t = CGFloat(min((time - ignition) / (gone - ignition), 1))
-            return CGPoint(x: hover.x, y: hover.y - sin(min(t * 4, 1) * CGFloat.pi) * 14 * u + (s.height + size.height * 2.4 - hover.y) * t * t * t)
-        }
-        let steps = 110
-        let path: [CGPoint] = (0...steps).map { place(liftoff + span * Double($0) / Double(steps)) }
-        let nozzle = path.map { pt(CGPoint(x: $0.x, y: $0.y - size.height / 2 + cell)) }
-
-        // The smoke it leaves.
-        let trail = emitter(s, at: from, cells: [
-            smoke(hex: 0xC9D0DC, alpha: 0.28, rate: 46, life: 1.2, speed: 90, side: 80, toward: -CGFloat.pi / 2, spread: 0.7, u: u),
-            smoke(hex: 0x8C96AA, alpha: 0.22, rate: 30, life: 1.5, speed: 60, side: 110, toward: -CGFloat.pi / 2, spread: 0.9, u: u),
-        ])
-
-        // The beam it lets the picture down in: narrow at the rocket, as wide as the picture below.
-        let belly = CGPoint(x: hover.x, y: hover.y - size.height / 2 + cell)
-        let foot = rest.y - s.cardSize.height / 2 - 24 * u
-        let wide = s.cardSize.width * 0.66
-        let box = CGRect(x: rest.x - wide, y: foot, width: wide * 2, height: belly.y - foot)
-        let beam = CAGradientLayer()
-        beam.frame = box
-        beam.colors = [CarrierBird.color(0x56C2FF, 0.06), CarrierBird.color(0x56C2FF, 0.5)]
-        let cone = CAShapeLayer()
-        let drawn = CGMutablePath()
-        drawn.move(to: CGPoint(x: wide - cell * 1.5, y: box.height))
-        drawn.addLine(to: CGPoint(x: wide + cell * 1.5, y: box.height))
-        drawn.addLine(to: CGPoint(x: wide * 2, y: 0))
-        drawn.addLine(to: CGPoint(x: 0, y: 0))
-        drawn.closeSubpath()
-        cone.path = drawn
-        beam.mask = cone
-        beam.opacity = 0
-        s.root.addSublayer(beam)
-        key(beam, "opacity", [0, 1, 0.6, 1, 0.75, 1], times: [0, 0.25, 0.4, 0.6, 0.8, 1], at: beamOn, for: 0.5)
-        key(beam, "transform.scale.x", [0.05, 1], at: beamOn, for: 0.22)
-        key(beam, "opacity", [1, 0], at: ignition - 0.14, for: 0.12, fill: .forwards)
-        let motes = emitter(s, at: CGPoint(x: rest.x, y: foot), cells: [
-            // Drawn up by a pull, not thrown: along a line an emitter does not throw the way a point does.
-            bit(PortalSprite.spark, hex: 0xBFE6FF, rate: 60, life: 0.8, speed: 14, side: 9, gravity: -900, u: u),
-            bit(PortalSprite.spark, hex: 0xF4F7FA, rate: 36, life: 0.7, speed: 14, side: 6, gravity: -1300, u: u),
-        ])
-        motes.emitterShape = .line
-        motes.emitterSize = CGSize(width: wide * 1.5, height: 1)
-        // In front of the picture, which would hide them.
-        motes.zPosition = 1
-        key(motes, "birthRate", [0, 1, 1, 0], times: [0, 0.1, 0.85, 1], at: beamOn, for: ignition - 0.1 - beamOn, timing: .linear)
-
-        // The fire: all the way up, low while it waits, more than ever when it goes.
-        let fire = emitter(s, at: from, cells: [
-            bit(PortalSprite.spark, hex: 0xFFB13B, rate: 300, life: 0.42, speed: 620, side: 13, spin: 5, toward: -CGFloat.pi / 2, spread: 0.34, u: u),
-            bit(PortalSprite.spark, hex: 0xF4F7FA, rate: 180, life: 0.26, speed: 520, side: 9, toward: -CGFloat.pi / 2, spread: 0.22, u: u),
-            bit(PortalSprite.spark, hex: 0xE86A5C, rate: 150, life: 0.55, speed: 480, side: 11, spin: 5, toward: -CGFloat.pi / 2, spread: 0.5, u: u),
-            bit(PortalSprite.disc, hex: 0xFFB13B, alpha: 0.3, rate: 50, life: 0.3, speed: 200, side: 130, toward: -CGFloat.pi / 2, spread: 0.2, u: u),
-        ], glow: true)
-        let burning = gone + 0.1 - (liftoff - 0.05)
-        func part(_ time: Double) -> Double { (time - (liftoff - 0.05)) / burning }
-        for source in [trail, fire] {
-            key(source, "emitterPosition", nozzle, at: liftoff, for: span, timing: .linear)
-            key(source, "birthRate", [0, 1, 1, 0.22, 0.22, 1.5, 1.5, 0],
-                times: [0, 0.02, part(arrived - 0.12), part(arrived + 0.05), part(ignition - 0.02), part(ignition + 0.05), part(gone), 1],
-                at: liftoff - 0.05, for: burning, timing: .linear)
-        }
-
-        // The picture: small at the rocket, full size where it is held. It is over the fire, so no spark crosses it.
-        let lowering = lowered - beamOn - 0.04
-        s.card.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        s.card.position = belly
-        s.card.opacity = 0
-        s.root.addSublayer(s.card)
-        key(s.card, "opacity", [0, 1], at: beamOn + 0.04, for: 0.1)
-        key(s.card, "position", [pt(belly), pt(CGPoint(x: rest.x, y: rest.y - 10 * u)), pt(rest)], times: [0, 0.8, 1], at: beamOn + 0.04, for: lowering)
-        key(s.card, "transform.scale", [0.06, 1.04, 1], times: [0, 0.8, 1], at: beamOn + 0.04, for: lowering)
-        key(s.card, "transform.rotation.z", [-0.1, 0.05, 0], at: beamOn + 0.04, for: lowering + 0.14)
-        scan(s, at: lowered - 0.2)
-        ripple(s, at: rest, radius: 300 * u, hex: 0x56C2FF, begins: lowered - 0.08, to: 1.4)
-
-        let ship = CALayer()
-        ship.bounds = CGRect(origin: .zero, size: size)
-        ship.position = from
-        ship.contents = PortalArt.image("rocket")
-        ship.minificationFilter = .trilinear
-        // The flame itself, under the nozzle. It is there in a still picture too, which sparks may not be.
-        let plume = CAGradientLayer()
-        plume.bounds = CGRect(x: 0, y: 0, width: cell * 3, height: size.height * 0.95)
-        plume.anchorPoint = CGPoint(x: 0.5, y: 1)
-        plume.position = CGPoint(x: size.width / 2, y: cell * 1.2)
-        plume.cornerRadius = cell * 1.5
-        plume.colors = [CarrierBird.color(0xE86A5C, 0), CarrierBird.color(0xFFB13B, 0.9), CarrierBird.color(0xF4F7FA)]
-        plume.locations = [0, 0.6, 1]
-        plume.opacity = 0
-        ship.addSublayer(plume)
-        loop(plume, "transform.scale.y", [1, 0.72, 1.08, 0.8, 1], at: 0, for: 0.13, count: 40)
-        key(plume, "opacity", [0, 1], at: liftoff - 0.05, for: 0.08)
-        key(plume, "opacity", [1, 0.55], at: arrived - 0.1, for: 0.15, fill: .forwards)
-        key(plume, "opacity", [0.55, 1], at: ignition, for: 0.05, fill: .forwards)
-        key(plume, "transform.scale.x", [1, 0.45], at: arrived - 0.1, for: 0.15)
-        key(plume, "transform.scale.x", [0.45, 1.5], at: ignition, for: 0.08, fill: .forwards)
-        key(plume, "opacity", [1, 0], at: gone - 0.05, for: 0.1, fill: .forwards)
-        s.root.addSublayer(ship)
-        key(ship, "position", path.map(pt), at: liftoff, for: span, timing: .linear)
-        key(ship, "transform.rotation.z", [0.05, -0.04, 0.025, -0.01, 0], at: liftoff, for: climbing + 0.2, timing: .linear)
-        // It squats before it goes.
-        key(ship, "transform.scale.y", [1, 0.9, 1.12, 1], times: [0, 0.3, 0.6, 1], at: ignition - 0.08, for: 0.3)
-
-        // It brakes: a puff at each side.
-        for side: CGFloat in [-1, 1] {
-            let jet = CGPoint(x: hover.x + side * size.width * 0.55, y: hover.y + size.height * 0.15)
-            burst(s, at: jet, count: 6, from: 4 * u, to: 80 * u, dot: 7 * u, hex: 0xF4F7FA, begins: arrived - 0.06, lasting: 0.3)
-        }
-
-        // It goes: light, a ring, a jolt, smoke, and sparks that sink after it.
-        flash(s, at: ignition, strength: 0.22)
-        flare(s, at: belly, hex: 0xFFB13B, begins: ignition - 0.01, size: 1.15, lasting: 0.6)
-        shock(s, at: belly, hex: 0xFFB13B, begins: ignition, to: 520 * u)
-        shake(s, at: ignition, strength: 15, lasting: 0.6)
-        embers(s, at: belly, hex: 0xFFB13B, begins: ignition + 0.02, lasting: 0.4, under: s.card)
-        let blast = emitter(s, at: belly, cells: [
-            smoke(hex: 0xDDE2EA, alpha: 0.3, rate: 260, life: 0.9, speed: 330, side: 120, toward: -CGFloat.pi / 2, spread: 2.6, u: u),
-        ])
-        puff(blast, at: ignition, lasting: 0.1)
-        // Into the notch.
-        ripple(s, at: s.notch, radius: 90 * u, hex: 0xFFB13B, begins: gone - 0.14, to: 1.6)
-        burst(s, at: s.notch, count: 10, from: 14 * u, to: 110 * u, dot: 7 * u, hex: 0xFFB13B, begins: gone - 0.12, lasting: 0.4)
-
-        settle(s, landed: lowered + 0.08)
+        let view = arrival.makeView(frame: bounds, scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        addSubview(view)
+        arrival.run(from: start, on: view)
+        players.append(arrival)
+        say(s, under: s.rest.y - s.cardSize.height / 2, from: GlassArrival.held)
     }
 }
 
@@ -1544,10 +958,13 @@ struct PortalPane: View {
     @AppStorage(PortalStyle.shuffleKey) private var shuffle = false
     @State private var plays = 0
 
-    private var style: PortalStyle { PortalStyle(rawValue: chosen) ?? .courier }
+    private var style: PortalStyle {
+        let named = PortalStyle(rawValue: chosen) ?? .courier
+        return PortalStyle.offered.contains(named) ? named : .courier
+    }
 
     private var rows: [[PortalStyle]] {
-        let all = PortalStyle.allCases
+        let all = PortalStyle.offered
         return stride(from: 0, to: all.count, by: 3).map { Array(all[$0..<min($0 + 3, all.count)]) }
     }
 
@@ -1572,6 +989,14 @@ struct PortalPane: View {
                     }
                 }
                 .padding(.vertical, 8)
+            }
+            .onAppear {
+                // Clay and Glass get the graphics card ready while the pane is looked at, so the
+                // first one played here runs smoothly.
+                DispatchQueue.global(qos: .utility).async {
+                    PortalStyle.warm(.glass)
+                    PortalStyle.warm(.clay)
+                }
             }
             SettingsSection {
                 ToggleRow(

@@ -17,6 +17,7 @@ final class SecondaryDocks {
         var hidden = false
         var lastInside = Date()
 
+        @MainActor
         init(key: String, screenFrame: CGRect) {
             self.key = key
             self.screenFrame = screenFrame

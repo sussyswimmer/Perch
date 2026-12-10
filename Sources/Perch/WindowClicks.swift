@@ -35,8 +35,7 @@ final class WindowClicks: @unchecked Sendable {
 
     private let lock = NSLock()
     private var config = Config()
-    private var tap: KeyTap?
-    private var tapEvents: [CGEventType] = []
+    private let tapSlot = KeyTapSlot()
     // Tap thread only.
     private var takeRelease = false
 
@@ -67,24 +66,13 @@ final class WindowClicks: @unchecked Sendable {
         made.dragRaise = prefs.dragRaise
         let wanted = made.any && Tools.running && AX.trusted
         lock.withLock { config = wanted ? made : Config() }
-        if wanted {
-            if tap == nil || tapEvents != made.events {
-                tap?.stop()
-                tapEvents = made.events
-                let new = KeyTap(name: "perch.window-clicks", events: made.events) { [unowned self] type, event in self.handle(type, event) }
-                new.reset = { [unowned self] in
-                    self.takeRelease = false
-                    self.endDrag()
-                }
-                tap = new
-            }
-            tap?.start()
-        } else {
-            tap?.stop()
-            tap = nil
-            tapEvents = []
-            endDrag()
-        }
+        tapSlot.apply(wanted: wanted, events: made.events, name: "perch.window-clicks",
+                      handle: { [unowned self] type, event in self.handle(type, event) },
+                      reset: { [unowned self] in
+                          self.takeRelease = false
+                          self.endDrag()
+                      })
+        if !wanted { endDrag() }
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {

@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 // The settings of the tweaks added from section 3 of the brief: sections that go into the panes
 // they belong to, and the Apps & System pane.

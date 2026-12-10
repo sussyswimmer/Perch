@@ -24,10 +24,6 @@ fi
 if [ -d Resources/Carrier ]; then
   cp -R Resources/Carrier "$APP/Contents/Resources/Carrier"
 fi
-# The pictures the Portal arrivals are made of.
-if [ -d Resources/Portal ]; then
-  cp -R Resources/Portal "$APP/Contents/Resources/Portal"
-fi
 # The What's New pages, one folder per version, and the typefaces they are set in (OFL).
 if [ -d Resources/WhatsNew ]; then
   cp -R Resources/WhatsNew "$APP/Contents/Resources/WhatsNew"

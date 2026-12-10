@@ -1,5 +1,5 @@
 import AppKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import SwiftUI
 
 // Small tools that work on the screen: a color picker and a mirror from the camera.
