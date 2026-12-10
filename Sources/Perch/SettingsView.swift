@@ -119,7 +119,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .dock: return "The size of the dock, when it hides, and what it shows for open apps."
         case .appearance: return "The colors of the bar and its tiles."
         case .layout: return "The apps in the dock, their order, and the gaps between them."
-        case .icons: return "New icons for apps and folders, in the dock and in Finder."
+        case .icons: return "New icons for apps and folders in the dock."
         case .widgets: return "The tiles in the dock, the clocks and the weather."
         case .spaces: return "Whole docks you switch between."
         case .notch: return "The panel at the top of the display."
@@ -154,7 +154,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Applications", "Uninstall", "Reset an app", "App updates", "Full Disk Access", "Places Perch Cleaner skips"]
         case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
         case .appearance: return ["Palette", "Match the wallpaper", "Corner radius", "Border", "Tile color", "Tile strength", "Accent", "Gauge colors"]
-        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Change icons in Finder too", "Folder color", "Reset icon"]
+        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Folder color", "Reset icon"]
         case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
         case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
         case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]

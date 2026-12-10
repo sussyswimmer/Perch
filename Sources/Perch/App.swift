@@ -190,7 +190,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Carrier.shared.apply()
         Wheel.shared.apply()
         LockScreenMusic.shared.apply()
-        IconStudio.shared.startLater()
         if prefs.dockEnabled {
             DockController.shared.show()
             SecondaryDocks.shared.apply()
@@ -211,8 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let firstRun = !UserDefaults.standard.bool(forKey: "didFirstRun")
         UserDefaults.standard.set(true, forKey: "didFirstRun")
         let updated = Updater.shared.justUpdated || AfterUpdate.previous != nil
-        // The Perch film plays each time Perch opens, and the rest waits for it (IntroFilm.swift).
-        guard WhatsNew.shared.film, IntroFilm.shared.available else {
+        // The Perch film plays on the first run and after an update, and the rest waits for it
+        // (IntroFilm.swift). Any other launch, login included, goes straight on.
+        guard firstRun || updated, WhatsNew.shared.film, IntroFilm.shared.available else {
             welcome(firstRun: firstRun, updated: updated)
             return
         }

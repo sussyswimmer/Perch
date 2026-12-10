@@ -3,8 +3,8 @@ import AVFoundation
 import QuartzCore
 
 // Perch's film (Resources/Intro, drawn by Scripts/make-intro.sh from the bird in PerchMark.swift):
-// light runs along the lines of the bird and comes to rest as the white mark. It plays each time
-// Perch opens, before anything else comes up (App.swift); the launcher plays it again
+// light runs along the lines of the bird and comes to rest as the white mark. It plays on the first
+// run and after an update, before anything else comes up (App.swift); the launcher plays it again
 // ("Play Perch Film").
 
 /// Plays the film on a black plate in the middle of the screen, over everything, then fades out.

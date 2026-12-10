@@ -1,14 +1,12 @@
 import AppKit
 import CoreText
-import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Icons: a new picture for any app or folder. Perch's dock shows it at once, and where macOS
-// lets Perch write to the app or folder, Finder, Launchpad and every Open panel show it too.
-// The pictures come from a file, the clipboard or, for folders, the folder maker at the end of
-// this file. Entry points: "Customize Icon…" on app and folder tiles, Settings > Icons, and
-// IconPicker.shared.open(path).
+// Icons: a new picture for any app or folder, shown inside Perch: the dock, its tiles and folders.
+// Finder, Launchpad and Open panels keep the app's or folder's own icon. The pictures come from a
+// file, the clipboard or, for folders, the folder maker at the end of this file. Entry points:
+// "Customize Icon…" on app and folder tiles, Settings > Icons, and IconPicker.shared.open(path).
 
 // MARK: What gets a new icon
 
@@ -22,9 +20,6 @@ struct IconTarget: Identifiable, Hashable {
         let name = FileManager.default.displayName(atPath: path)
         return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
-
-    /// On the system volume, which macOS never lets anyone change: only Perch shows a new icon.
-    var isSealed: Bool { URL(fileURLWithPath: path).resolvingSymlinksInPath().path.hasPrefix("/System/") }
 }
 
 // MARK: The model
@@ -36,8 +31,6 @@ final class IconStudio: ObservableObject {
     struct Note: Equatable {
         let text: String
         var warning = false
-        /// Finder refused an app; macOS lets Perch change apps only with App Management.
-        var appManagement = false
     }
 
     /// Off: the dock shows every app's own icon and the menus have no icon items.
@@ -47,24 +40,17 @@ final class IconStudio: ObservableObject {
             DockModel.shared.forgetIcons()
         }
     }
-    /// Also write a new icon into the app or folder itself, so Finder and Launchpad show it.
-    @Published var finderToo: Bool {
-        didSet { defaults.set(finderToo, forKey: "icons.finder") }
-    }
     /// Where each new icon came from, by path: "file" or "folder". Icons saved from macOSicons.com,
     /// which is gone, read as Custom. The Fur and Clay packs' icons left the dock with the packs
     /// (Migrations.swift).
     @Published private(set) var sources: [String: String] {
         didSet { defaults.set(sources, forKey: "icons.sources") }
     }
-    /// The paths whose icon Perch also wrote for Finder.
+    /// Icons an earlier Perch wrote into apps and folders for Finder that did not come off when
+    /// custom icons became Perch's alone (Migrations.healFinderIcons): a disk that was away, or an
+    /// app macOS would not let Perch change. Reset takes one off.
     @Published private(set) var inFinder: Set<String> {
         didSet { defaults.set(Array(inFinder).sorted(), forKey: "icons.inFinder") }
-    }
-    /// The version of each app when Perch wrote its icon, so an update can be told from the user
-    /// taking the icon off in Finder.
-    private var finderVersions: [String: String] {
-        didSet { defaults.set(finderVersions, forKey: "icons.finderVersions") }
     }
     /// What happened last, by path, for the status line of the picker.
     @Published private(set) var notes: [String: Note] = [:]
@@ -73,10 +59,8 @@ final class IconStudio: ObservableObject {
 
     private init() {
         enabled = defaults.object(forKey: "icons.enabled") as? Bool ?? true
-        finderToo = defaults.object(forKey: "icons.finder") as? Bool ?? true
         sources = defaults.dictionary(forKey: "icons.sources") as? [String: String] ?? [:]
         inFinder = Set(defaults.stringArray(forKey: "icons.inFinder") ?? [])
-        finderVersions = defaults.dictionary(forKey: "icons.finderVersions") as? [String: String] ?? [:]
     }
 
     func isCustom(_ path: String) -> Bool { DockModel.shared.customIcons[path] != nil || inFinder.contains(path) }
@@ -94,15 +78,17 @@ final class IconStudio: ObservableObject {
 
     // MARK: Changing
 
-    /// Gives an app or folder a new icon. False when the picture could not be used.
+    /// Gives an app or folder a new icon in Perch. False when the picture could not be used.
     @discardableResult
-    func apply(_ image: CGImage, to target: IconTarget, source: String, finder: Bool = true) -> Bool {
+    func apply(_ image: CGImage, to target: IconTarget, source: String) -> Bool {
         guard DockModel.shared.setCustomIcon(image: image, for: target.path) else {
             notes[target.path] = Note(text: "That picture cannot be used", warning: true)
             return false
         }
         sources[target.path] = source
-        notes[target.path] = finder ? writeForFinder(image, target) : Note(text: "Changed in Perch")
+        notes[target.path] = inFinder.contains(target.path)
+            ? Note(text: "Changed in Perch. Finder still shows the icon Perch gave it before.", warning: true)
+            : Note(text: "Changed in Perch")
         return true
     }
 
@@ -119,98 +105,19 @@ final class IconStudio: ObservableObject {
         return apply(image, to: target, source: source)
     }
 
-    private func writeForFinder(_ image: CGImage, _ target: IconTarget) -> Note {
-        guard finderToo else {
-            return inFinder.contains(target.path)
-                ? Note(text: "Changed in Perch. Finder still shows the icon Perch gave it before.", warning: true)
-                : Note(text: "Changed in Perch")
-        }
-        if target.isSealed || !FileManager.default.isWritableFile(atPath: target.path) {
-            return Note(text: "Changed in Perch. macOS keeps this one as it is.")
-        }
-        guard let picture = DockModel.iconPicture(image, side: 1024) else { return Note(text: "Changed in Perch") }
-        let icon = NSImage(cgImage: picture, size: NSSize(width: 512, height: 512))
-        if NSWorkspace.shared.setIcon(icon, forFile: target.path, options: []) {
-            inFinder.insert(target.path)
-            finderVersions[target.path] = Self.version(target.path)
-            _ = savePNG(picture, to: finderCopy(target.path))
-            NSWorkspace.shared.noteFileSystemChanged(target.path)
-            return Note(text: "Changed in Perch and Finder")
-        }
-        return Note(text: "Changed in Perch. Finder kept the old icon.", warning: true, appManagement: target.isApp)
-    }
-
+    /// Puts the app's or folder's own icon back in Perch, and takes off an icon an earlier Perch
+    /// left in Finder.
     func reset(_ target: IconTarget) {
         DockModel.shared.clearCustomIcon(for: target.path)
         sources[target.path] = nil
         notes[target.path] = nil
         guard inFinder.contains(target.path) else { return }
-        if NSWorkspace.shared.setIcon(nil, forFile: target.path, options: []) || !Self.hasFinderIcon(target.path) {
+        if NSWorkspace.shared.setIcon(nil, forFile: target.path, options: []) || !Migrations.hasFinderIcon(target.path) {
             NSWorkspace.shared.noteFileSystemChanged(target.path)
-            forgetFinderIcon(target.path)
+            inFinder.remove(target.path)
         } else {
-            notes[target.path] = Note(text: "Finder still shows the icon", warning: true, appManagement: target.isApp)
+            notes[target.path] = Note(text: "Finder still shows the icon", warning: true)
         }
-    }
-
-    private func forgetFinderIcon(_ path: String) {
-        inFinder.remove(path)
-        finderVersions[path] = nil
-        try? FileManager.default.removeItem(at: finderCopy(path))
-    }
-
-    /// The 1024-pixel picture written for Finder, kept to write it again after an app update.
-    private func finderCopy(_ path: String) -> URL {
-        let digest = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined().prefix(24)
-        let folder = LayoutStore.directory.appendingPathComponent("Icons", isDirectory: true).appendingPathComponent("Finder", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent(String(digest) + ".png")
-    }
-
-    /// An app's version, or nothing for a folder.
-    nonisolated private static func version(_ path: String) -> String {
-        guard path.hasSuffix(".app"),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: path + "/Contents/Info.plist")),
-              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return "" }
-        return (info["CFBundleShortVersionString"] as? String ?? "") + " (" + (info["CFBundleVersion"] as? String ?? "") + ")"
-    }
-
-    // MARK: After app updates
-
-    /// An app update replaces the app, and with it the icon Perch wrote. Writes those again,
-    /// from the picture kept for the dock, half a minute after Perch starts.
-    func startLater() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
-            Task { @MainActor in await IconStudio.shared.restoreFinderIcons() }
-        }
-    }
-
-    /// An icon that is gone from an app whose version changed is written again. One that is gone
-    /// otherwise was taken off in Finder, and Perch lets it be.
-    func restoreFinderIcons() async {
-        guard enabled, finderToo else { return }
-        for path in inFinder.sorted() {
-            guard FileManager.default.fileExists(atPath: path), !Self.hasFinderIcon(path) else { continue }
-            let now = Self.version(path)
-            guard path.hasSuffix(".app"), now != finderVersions[path] else {
-                forgetFinderIcon(path)
-                continue
-            }
-            guard let image = Self.image(at: finderCopy(path)) ?? DockModel.shared.customPicture(for: path) else { continue }
-            let icon = NSImage(cgImage: image, size: NSSize(width: 512, height: 512))
-            if NSWorkspace.shared.setIcon(icon, forFile: path, options: []) {
-                finderVersions[path] = now
-                NSWorkspace.shared.noteFileSystemChanged(path)
-            }
-            await Task.yield()
-        }
-    }
-
-    /// True when Finder has an icon of Perch's (or anyone's) for this folder or app: macOS keeps it
-    /// in a hidden file named Icon and a return inside it.
-    nonisolated static func hasFinderIcon(_ path: String) -> Bool {
-        FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("Icon\r"))
     }
 
     // MARK: Pictures
@@ -227,12 +134,6 @@ final class IconStudio: ObservableObject {
             if let image = CGImageSourceCreateImageAtIndex(source, index, nil), image.width > (best?.width ?? 0) { best = image }
         }
         return best
-    }
-
-    static func openAppManagement() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles") {
-            NSWorkspace.shared.open(url)
-        }
     }
 }
 
@@ -509,15 +410,9 @@ struct IconPickerView: View {
     @ViewBuilder
     private var status: some View {
         if let note = studio.note(target.path) {
-            HStack(spacing: 8) {
-                Label(note.text, systemImage: note.warning ? "exclamationmark.triangle.fill" : "checkmark")
-                    .font(.system(size: 12))
-                    .foregroundStyle(note.warning ? Film.ink : Film.secondary)
-                if note.appManagement {
-                    Button("App Management…") { IconStudio.openAppManagement() }
-                        .buttonStyle(FilmButtonStyle(height: 24))
-                }
-            }
+            Label(note.text, systemImage: note.warning ? "exclamationmark.triangle.fill" : "checkmark")
+                .font(.system(size: 12))
+                .foregroundStyle(note.warning ? Film.ink : Film.secondary)
         } else {
             Text(studio.sourceTitle(target.path).map { "Custom · " + $0 } ?? (target.isApp ? "The app's own icon" : "The folder's own icon"))
                 .font(.system(size: 12))
@@ -668,8 +563,6 @@ struct IconsPane: View {
         SettingsForm {
             SettingsSection {
                 FeatureToggle("icons")
-                ToggleRow(title: "Change icons in Finder too", isOn: $studio.finderToo)
-                    .disabled(!studio.enabled)
             }
             SettingsSection("Apps and Folders") {
                 Group {
@@ -759,9 +652,8 @@ private struct IconRow: View {
 
 // MARK: Checks
 
-/// --icons-test <dir>: folder maker samples, a new icon written for Finder on a scratch folder and on
-/// a scratch copy of an app (then taken off again), and pictures of the picker. Changes nothing
-/// outside <dir>: no saved setting, no real app.
+/// --icons-test <dir>: folder maker samples and pictures of the picker. Changes nothing outside
+/// <dir>: no saved setting, no app, no folder.
 @MainActor
 enum IconCheck {
     static func run() -> Bool {
@@ -787,20 +679,6 @@ enum IconCheck {
             }
         }
 
-        // Finder: a scratch folder and a scratch copy of an app.
-        let scratch = directory + "/scratch-folder"
-        try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
-        if let image = FolderArt.make(FolderStyle(color: .orange, symbol: "flame.fill")) {
-            report("folder", path: scratch, image: image)
-        }
-        let app = directory + "/Scratch Calculator.app"
-        if !FileManager.default.fileExists(atPath: app) {
-            try? FileManager.default.copyItem(atPath: "/System/Applications/Calculator.app", toPath: app)
-        }
-        if let image = FolderArt.make(FolderStyle(color: .blue, symbol: "star.fill")) {
-            report("app copy", path: app, image: image)
-        }
-
         let picker = IconPicker.shared
         picker.open("/System/Library/CoreServices/Finder.app")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
@@ -816,19 +694,5 @@ enum IconCheck {
             }
         }
         return true
-    }
-
-    private static func report(_ what: String, path: String, image: CGImage) {
-        let url = URL(fileURLWithPath: path)
-        let picture = DockModel.iconPicture(image, side: 1024).map { NSImage(cgImage: $0, size: NSSize(width: 512, height: 512)) }
-        let wrote = picture.map { NSWorkspace.shared.setIcon($0, forFile: path, options: []) } ?? false
-        let has = IconStudio.hasFinderIcon(path)
-        var rect = CGRect(x: 0, y: 0, width: 512, height: 512)
-        if let shown = NSWorkspace.shared.icon(forFile: url.path).cgImage(forProposedRect: &rect, context: nil, hints: nil) {
-            _ = savePNG(shown, to: URL(fileURLWithPath: path + "-finder.png"))
-        }
-        NSWorkspace.shared.setIcon(nil, forFile: path, options: [])
-        let after = IconStudio.hasFinderIcon(path)
-        print("Finder " + what + ": written " + String(wrote) + ", custom icon seen " + String(has) + ", after reset " + String(after))
     }
 }

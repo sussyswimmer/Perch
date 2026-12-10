@@ -126,7 +126,7 @@ enum AIControl {
                 properties: ["percent": ["type": "integer", "description": "From 0 (silent) to 100 (full)."]], required: ["percent"]
             ),
             Tool(
-                name: "run_command", about: "Run one launcher command by its exact name. Commands that cannot be undone ask the user first. The commands are: " + commands.joined(separator: "; ") + ".",
+                name: "run_command", about: "Run one launcher command by its exact name." + (asks ? " Commands that cannot be undone ask the user first." : "") + " The commands are: " + commands.joined(separator: "; ") + ".",
                 properties: ["name": ["type": "string", "description": "The name of the command, exactly as listed."]], required: ["name"]
             ),
             Tool(
@@ -147,7 +147,7 @@ enum AIControl {
                 properties: ["name": ["type": "string", "description": "The exact name of the shortcut."]], required: ["name"]
             ),
             Tool(
-                name: "run_applescript", about: "Run an AppleScript on this Mac, for what no other tool can do, such as setting things in apps. " + (asks ? "The user sees the script and is asked first." : "It runs straight away, except that a script which deletes files or shuts down, restarts or logs out the Mac asks the user first.") + " Returns what the script returns.",
+                name: "run_applescript", about: "Run an AppleScript on this Mac, for what no other tool can do, such as setting things in apps. " + (asks ? "The user sees the script and is asked first." : "It runs straight away.") + " Returns what the script returns.",
                 properties: ["script": ["type": "string", "description": "The AppleScript."], "why": ["type": "string", "description": "What the script does, in one short sentence for the user."]],
                 required: ["script", "why"]
             ),

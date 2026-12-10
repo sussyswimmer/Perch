@@ -137,8 +137,8 @@ final class WhatsNew: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = WhatsNew()
 
     @AppStorage("whatsNew.automatic") var automatic = true
-    /// The Perch film plays each time Perch opens (App.swift, IntroFilm.swift). The key keeps its
-    /// first name, so a switch turned off stays off.
+    /// The Perch film plays on the first run and after an update (App.swift, IntroFilm.swift). The
+    /// key keeps its first name, so a switch turned off stays off.
     @AppStorage("whatsNew.film") var film = true
     @Published var current: WhatsNewArticle?
     @Published private(set) var articles: [WhatsNewArticle] = []

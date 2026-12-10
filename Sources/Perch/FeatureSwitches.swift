@@ -523,7 +523,7 @@ enum FeatureCatalog {
             set: { WhatsNew.shared.automatic = $0 }
         ),
         FeatureSwitch(
-            id: "film", title: "Perch film at launch",
+            id: "film", title: "Perch film after updates",
             isOn: { WhatsNew.shared.film },
             set: { WhatsNew.shared.film = $0 }
         ),

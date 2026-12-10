@@ -252,12 +252,6 @@ final class DockModel: ObservableObject {
         objectWillChange.send()
     }
 
-    /// The picture chosen for a path, as it was saved.
-    func customPicture(for path: String) -> CGImage? {
-        guard let name = customIcons[path] else { return nil }
-        return IconStudio.image(at: Self.iconFolder.appendingPathComponent(name))
-    }
-
     // MARK: Custom icons
 
     private static var iconFolder: URL { LayoutStore.directory.appendingPathComponent("Icons", isDirectory: true) }
