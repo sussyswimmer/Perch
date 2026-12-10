@@ -518,13 +518,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ProcessTools.shared.showDemo()
             CleanupScanner.shared.showDemo()
             Cleaner.shared.showDemo()
-            Uninstaller.shared.showDemo()
             AppCenter.shared.showDemo()
-            SpaceLens.shared.showDemo()
             AppUpdater.shared.showDemo()
-            StartupCenter.shared.showDemo()
-            ScanEverything.shared.showDemo()
-            Brew.shared.showDemo()
             MediaTools.shared.showDemo()
         }
         if args.contains("--demo-focus") { FocusSession.shared.showDemo() }
@@ -757,8 +752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }))
         }
         for page in PanelPage.allCases {
-            // The cleaner lists a group of each kind, so its page is drawn taller.
-            shots.append(("panel-page-" + page.rawValue, CGSize(width: 400, height: page == .cleaner ? 1500 : 760), {
+            shots.append(("panel-page-" + page.rawValue, CGSize(width: 400, height: 760), {
                 MenuPanel.shared.plain = true
                 MenuPanel.shared.tab = .tools
                 MenuPanel.shared.page = page
@@ -773,14 +767,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return AnyView(CleanupWindowView(plain: true, start: start))
             }))
         }
-        cleaner("everything-start", .everything, start: true)
-        cleaner("everything", .everything)
         cleaner("start", .cleanup, start: true)
         cleaner("summary", .cleanup) { CleanupRouter.shared.cleanupReviewing = false }
         cleaner("window", .cleanup, height: 1240) { CleanupRouter.shared.cleanupReviewing = true }
-        cleaner("lens-start", .lens, start: true)
-        cleaner("lens", .lens, height: 760) { SpaceLens.shared.largest = false }
-        cleaner("lens-largest", .lens) { SpaceLens.shared.largest = true }
         cleaner("apps-start", .applications, start: true)
         cleaner("apps-summary", .applications) { AppCenter.shared.reviewing = false }
         cleaner("apps", .applications, height: 820) {
@@ -795,9 +784,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             AppCenter.shared.reviewing = true
             AppCenter.shared.tab = .updates
         }
-        cleaner("startup-start", .startup, start: true)
-        cleaner("startup-summary", .startup) { StartupCenter.shared.reviewing = false }
-        cleaner("startup", .startup, height: 1000) { StartupCenter.shared.reviewing = true }
         shots.append(("cleanup-review", CGSize(width: 580, height: 420), {
             let rows = CleanupScanner.shared.items.filter { $0.chosen && $0.selectable }
             let context = CleanupContext.fake(home: URL(fileURLWithPath: "/Users/you"), root: URL(fileURLWithPath: "/"))

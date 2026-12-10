@@ -328,6 +328,17 @@ final class AppUpdater: ObservableObject {
 }
 
 extension CleanupWindow {
+    /// Every app in Applications, from the menu bar panel and the launcher.
+    func showApps() {
+        let center = AppCenter.shared
+        center.tab = .apps
+        center.filter = .all
+        center.query = ""
+        center.reviewing = true
+        if center.apps.isEmpty, !center.scanning { center.scan() }
+        show(.applications)
+    }
+
     /// The Updates tab of Applications, from the menu bar panel and the launcher.
     func showUpdates() {
         let center = AppCenter.shared
@@ -462,7 +473,7 @@ struct BrewPackage: Identifiable, Equatable {
 }
 
 /// Where Homebrew is, and how to read what it says is out of date. App Updates, Applications and the
-/// cleanup ask it, and so does the Homebrew page of the menu bar panel (Brew, in Maintenance.swift).
+/// cleanup ask it.
 enum Homebrew {
     static var path: String? {
         ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }

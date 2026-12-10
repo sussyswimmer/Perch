@@ -320,9 +320,9 @@ struct NoticeView: View {
             NSWorkspace.shared.activateFileViewerSelecting([url])
             NoticeCenter.shared.dismiss()
         case .info(let symbol, _, _) where symbol == "internaldrive.fill":
-            // The disk alert and the end of Scan Everything open Perch Cleaner.
+            // The disk alert opens Perch Cleaner on Cleanup.
             NoticeCenter.shared.dismiss()
-            CleanupWindow.shared.show(.everything)
+            CleanupWindow.shared.show(.cleanup)
         case .info(let symbol, _, _) where symbol == "arrow.down.app.fill":
             NoticeCenter.shared.dismiss()
             CleanupWindow.shared.showUpdates()

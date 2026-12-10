@@ -38,14 +38,11 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
 /// A screen inside the panel, one level below the Tools tab.
 enum PanelPage: String, CaseIterable, Identifiable {
-    case cleaner, uninstaller, brew, media, processes, ports, images, colors, layout
+    case media, processes, ports, images, colors, layout
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .cleaner: return "Cleaner"
-        case .uninstaller: return "Uninstaller"
-        case .brew: return "Homebrew"
         case .media: return "Compress Media"
         case .processes: return "Processes"
         case .ports: return "Ports"

@@ -234,7 +234,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Scan Everything: one scan of all the modules below, one number for what can go, and a line for each that opens it. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Space Lens: a ring map of the home folder, the whole disk, another disk or any folder, with the largest files and a basket of ticked items. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Startup & Extensions: launch agents (the user's own turn off and on), background services, Chrome, Brave, Edge and Arc extensions, and plug-ins, with a button to the Login Items settings. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Scan Everything, Space Lens, App Updates, Startup Items. Notices (Features › Notices): the end of a scan, on by default, and app updates once a week, off by default; a click on either, or on the full-disk alert, opens Perch Cleaner |
+| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
 | Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
 | Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
@@ -467,12 +467,8 @@ that must never be offered, and a hard-linked pair of 50 MB files. With `--check
 compares the rows with the lists written in the script. Run the checks outside the sandbox.
 
 `--apps-check` lists the apps the Applications module reads on this Mac (name, version, source, what it runs on,
-last opened, size) and checks the Mach-O reader. `--lens-test [folder]` first maps a made-up folder with known
-sizes (a hard-linked file, small files, a link to `/`, a folder no one can open) and checks every number, then maps
-the home folder, or the folder given, and prints its time and peak memory. On an M-series MacBook with a 291 GB
-home folder of 3.7 million files it took 50 s and peaked at 268 MB (2026-12-07). Folders under 1 MB keep their size
-but not what is inside them, so the map stays small. `--startup-check` lists what Startup & Extensions reads (takes
-`--home`). `--updates-check` checks the version and appcast readers on made-up input, then runs the real check.
+last opened, size) and checks the Mach-O reader. `--updates-check` checks the version and appcast readers on
+made-up input, then runs the real check.
 
 Updates in Perch Cleaner is the one part of it that uses the network, and only when Updates is opened: it reads each
 Sparkle app's own appcast (the `SUFeedURL` in its Info.plist) and asks `itunes.apple.com` about App Store apps, at

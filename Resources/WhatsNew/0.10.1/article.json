@@ -31,7 +31,7 @@
     },
     {
       "list": [
-        "Open it from **Cleaner** in Perch's menu bar panel, then **Open the Full View**.",
+        "Open it from **Perch Cleaner** in Perch's menu bar panel.",
         "**Empty Trash**, **brew cleanup** and the other commands ask first and name the command they run.",
         "To keep a folder out of it, add it under **Settings › Tools › Places Clean Up Skips**."
       ]

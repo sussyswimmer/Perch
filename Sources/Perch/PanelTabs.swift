@@ -396,8 +396,7 @@ struct DisksTab: View {
             }
         }
         PanelSection(title: "Make room") {
-            PanelRow(symbol: "sparkles", title: "Cleaner") { MenuPanel.shared.show(page: .cleaner) }
-            PanelRow(symbol: "trash.square.fill", title: "Uninstaller") { MenuPanel.shared.show(page: .uninstaller) }
+            PanelRow(symbol: "internaldrive.fill", title: "Perch Cleaner") { MenuPanel.shared.run { CleanupWindow.shared.show() } }
             PanelRow(symbol: "shippingbox.fill", title: "Disk Images", caption: images.images.isEmpty ? "None in Downloads" : String(images.images.count) + " in Downloads") { MenuPanel.shared.show(page: .images) }
         }
     }

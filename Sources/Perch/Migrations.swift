@@ -344,7 +344,7 @@ enum LayoutCheck {
 // needs none of the code that went. Each part can run again and changes nothing the second time.
 extension Migrations {
     /// Raised when a part is added below, so that part runs once on every Mac.
-    static let healVersion = 2
+    static let healVersion = 3
     static let healKey = "migrations.heal"
 
     /// Puts back and moves everything below, once. Not in the checks and snapshots, which return
@@ -367,6 +367,7 @@ extension Migrations {
     static func healSettings(_ defaults: UserDefaults, directory: URL) {
         moveLauncherRow(from: "act.color", to: "feature.tool.color", defaults)
         moveQuickPanel(defaults)
+        for move in cleanerToolMoves { moveLauncherRow(from: "feature.tool." + move.from, to: "feature.tool." + move.to, defaults) }
         foldScratchKey(defaults)
         dropRetiredKeys(defaults, shortcuts: directory.appendingPathComponent("shortcuts.json"))
     }
@@ -559,14 +560,22 @@ extension Migrations {
     static let standardPanelFavorites = "color,grab,shot,scratch,awake,camera,clean,processes"
 
     /// A tool of the quick panel as a row of the launcher. Nil for a tool that is gone, and for the
-    /// launcher itself. Scratchpad's pads live in Tally now.
+    /// launcher itself. Scratchpad's pads live in Tally now, and Perch Cleaner's tools that went
+    /// become the ones that took their place.
     static func launcherRow(forTool tool: String) -> String? {
         switch tool {
-        case "quick", "ring", "clean", "launcher": return nil
+        case "quick", "ring", "clean", "launcher", "startupItems": return nil
         case "scratch": return "act.tally.open"
-        default: return "feature.tool." + tool
+        default: return "feature.tool." + (cleanerToolMoves.first { $0.from == tool }?.to ?? tool)
         }
     }
+
+    /// Perch Cleaner's tools that went, and the tool that took each one's place. Scan Everything,
+    /// Space Lens and the panel's Cleaner page become Perch Cleaner, which opens on Cleanup, and the
+    /// panel's Homebrew page becomes App Updates. Startup Items has none.
+    static let cleanerToolMoves: [(from: String, to: String)] = [
+        ("cleaner", "cleanup"), ("scanEverything", "cleanup"), ("spaceLens", "cleanup"), ("brew", "appUpdates"),
+    ]
 
     /// The quick panel (⌃⌘V) and the tool ring showed the same favorite tools. For anyone who had
     /// either key on, or picked the tools themselves (the panel and the ring also opened from the
@@ -645,6 +654,7 @@ extension Migrations {
     static let retiredLauncherRows: Set<String> = [
         "act.color", "act.confetti", "feature.tweak.catMode", "cmd.tweak.catMode", "feature.tool.clean", "feature.tool.quick", "feature.tool.ring",
         "page.snippets", "feature.glow", "feature.lyrics.toggle", "feature.lyrics.earlier", "feature.lyrics.later",
+        "feature.tool.startupItems",
     ]
     /// Perch features a saved shortcut could start that are gone. Wallpaper Studio, the drawer, the
     /// opening animation and the stickers never had a shortcut or a launcher row.

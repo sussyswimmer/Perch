@@ -30,7 +30,6 @@ enum CleanerStyle {
     static let number = Font.system(size: 12, weight: .regular, design: .monospaced)
 
     /// The film's lines over Perch's mark, drawn once with line-field.js into Resources/Cleaner.
-    static let header = art("header")
     static let plate = art("plate")
     private static let heroes: [CleanupSection: NSImage] = Dictionary(uniqueKeysWithValues: CleanupSection.allCases.compactMap { section in
         art("hero-" + section.rawValue).map { (section, $0) }
@@ -232,27 +231,21 @@ private struct CheckboxBody: View {
 // MARK: Window
 
 enum CleanupSection: String, CaseIterable, Identifiable {
-    case everything, cleanup, lens, applications, startup
+    case cleanup, applications
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .everything: return "Scan Everything"
         case .cleanup: return "Cleanup"
-        case .lens: return "Space Lens"
         case .applications: return "Applications"
-        case .startup: return "Startup & Extensions"
         }
     }
 
     var symbol: String {
         switch self {
-        case .everything: return "checklist"
         case .cleanup: return "trash"
-        case .lens: return "chart.pie"
         case .applications: return "square.grid.2x2"
-        case .startup: return "power"
         }
     }
 
@@ -262,13 +255,8 @@ enum CleanupSection: String, CaseIterable, Identifiable {
     static var shown: [CleanupSection] { allCases.filter(\.ready) }
 }
 
-/// The two Perch Cleaner switches in the Features pane.
+/// The Perch Cleaner switch in the Features pane.
 enum CleanerPrefs {
-    static var scanNotice: Bool {
-        get { UserDefaults.standard.object(forKey: "cleaner.scanNotice") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "cleaner.scanNotice") }
-    }
-
     static var weeklyUpdates: Bool {
         get { UserDefaults.standard.bool(forKey: "cleaner.weeklyUpdates") }
         set { UserDefaults.standard.set(newValue, forKey: "cleaner.weeklyUpdates") }
@@ -351,10 +339,7 @@ struct CleanupWindowView: View {
             Group {
                 switch router.section {
                 case .applications: AppsModule(start: start)
-                case .lens: LensModule(start: start)
-                case .startup: StartupModule(start: start)
-                case .everything: EverythingModule(start: start)
-                default: CleanupModule(start: start)
+                case .cleanup: CleanupModule(start: start)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -364,15 +349,10 @@ struct CleanupWindowView: View {
         .background(shortcuts)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
-        // An app dropped anywhere on the window opens the uninstaller on it; a folder or a disk
-        // opens Space Lens on it.
+        // An app dropped anywhere on the window opens the uninstaller on it.
         .dropDestination(for: URL.self) { urls, _ in
-            if let app = urls.first(where: { $0.pathExtension == "app" }) {
-                AppCenter.shared.open(app)
-                return true
-            }
-            guard let folder = urls.first else { return false }
-            SpaceLens.shared.dropped(folder)
+            guard let app = urls.first(where: { $0.pathExtension == "app" }) else { return false }
+            AppCenter.shared.open(app)
             return true
         }
         .sheet(item: $router.review) { review in
@@ -397,10 +377,7 @@ struct CleanupWindowView: View {
             Button("Scan Again") {
                 switch router.section {
                 case .applications: AppCenter.shared.scan()
-                case .lens: SpaceLens.shared.scan(SpaceLens.shared.tree?.url)
-                case .startup: StartupCenter.shared.scan()
-                case .everything: ScanEverything.shared.run()
-                default: Cleaner.shared.scan()
+                case .cleanup: Cleaner.shared.scan()
                 }
             }
             .keyboardShortcut("r", modifiers: .command)

@@ -50,17 +50,10 @@ enum ToolBox {
         Tool(id: "layout", title: "Window Layout", symbol: "rectangle.split.2x1.fill", group: "Windows", page: .layout, keywords: ["tile", "window", "layout"]),
         Tool(id: "launcher", title: "Command Bar", symbol: "magnifyingglass", group: "Windows", keywords: ["launcher", "search", "command"]) { Features.run("launcher") },
 
-        Tool(id: "cleanup", title: "Perch Cleaner", symbol: "internaldrive.fill", group: "Clean Up", keywords: ["clean", "cleanup", "cleaner", "junk", "cache", "space", "disk", "storage", "free"]) { CleanupWindow.shared.show() },
-        Tool(id: "scanEverything", title: "Scan Everything", symbol: "checklist", group: "Clean Up", keywords: ["scan", "everything", "clean", "junk", "smart", "check"]) {
-            CleanupWindow.shared.show(.everything)
-            ScanEverything.shared.run()
-        },
-        Tool(id: "spaceLens", title: "Space Lens", symbol: "chart.pie.fill", group: "Clean Up", keywords: ["space", "lens", "disk", "map", "storage", "large", "files", "folder"]) { CleanupWindow.shared.show(.lens) },
-        Tool(id: "appUpdates", title: "App Updates", symbol: "arrow.down.app.fill", group: "Clean Up", keywords: ["update", "updates", "apps", "outdated", "version"]) { CleanupWindow.shared.showUpdates() },
-        Tool(id: "startupItems", title: "Startup Items", symbol: "power.circle.fill", group: "Clean Up", keywords: ["startup", "login", "launch", "agent", "extension", "plug-in", "background"]) { CleanupWindow.shared.show(.startup) },
-        Tool(id: "cleaner", title: "Cleaner", symbol: "sparkles", group: "Clean Up", page: .cleaner, keywords: ["clean", "cache", "space"]),
-        Tool(id: "uninstaller", title: "Uninstaller", symbol: "trash.square.fill", group: "Clean Up", page: .uninstaller, keywords: ["uninstall", "remove", "app"]),
-        Tool(id: "brew", title: "Homebrew", symbol: "mug.fill", group: "Clean Up", page: .brew, keywords: ["brew", "update", "package"]),
+        Tool(id: "cleanup", title: "Perch Cleaner", symbol: "internaldrive.fill", group: "Clean Up", keywords: ["clean", "cleanup", "cleaner", "junk", "cache", "space", "disk", "storage", "free", "scan"]) { CleanupWindow.shared.show() },
+        // Applications in Perch Cleaner, which took the place of the panel's own uninstaller.
+        Tool(id: "uninstaller", title: "Uninstall an App", symbol: "trash.square.fill", group: "Clean Up", keywords: ["uninstall", "uninstaller", "remove", "app", "applications", "leftovers"]) { CleanupWindow.shared.showApps() },
+        Tool(id: "appUpdates", title: "App Updates", symbol: "arrow.down.app.fill", group: "Clean Up", keywords: ["update", "updates", "apps", "outdated", "version", "brew", "homebrew"]) { CleanupWindow.shared.showUpdates() },
         Tool(id: "images", title: "Disk Images", symbol: "shippingbox.fill", group: "Clean Up", page: .images, keywords: ["dmg", "install", "image"]),
 
         Tool(id: "processes", title: "Processes", symbol: "list.bullet.rectangle.fill", group: "Running", page: .processes, keywords: ["kill", "process", "quit", "force"]),
