@@ -46,7 +46,6 @@ final class NotchPrefs: ObservableObject {
     @AppStorage("notch.islandHeight") var islandHeight: Double = 26
     /// Dims the screen behind the open panel.
     @AppStorage("notch.dim") var dim: Bool = true
-    /// "black", "glass", "tinted", "clear" or "image".
 
     @AppStorage("notch.showMusic") var showMusic: Bool = true
     @AppStorage("notch.showTimer") var showTimer: Bool = true
