@@ -2,8 +2,8 @@ import CoreGraphics
 
 /// Perch's mark: the bar of tiles, which is the product, with a small bird sitting on its right
 /// end. Built from circles, one ellipse and straight edges on a 100-unit box (y up), so every
-/// curve is exact: no hand-placed control points. The app icon, the menu bar icon, the opening
-/// animation and Settings all draw the same mark. Pure CoreGraphics: Scripts/make-icon.sh compiles
+/// curve is exact: no hand-placed control points. The app icon, the menu bar icon, the film and
+/// Settings all draw the same mark. Pure CoreGraphics: Scripts/make-icon.sh compiles
 /// this file too, to draw Resources/AppIcon.icns and Resources/Brand.
 ///
 /// Two drawings: the full mark, and a small one for 32 pixels and below, where the bird is larger

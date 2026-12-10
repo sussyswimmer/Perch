@@ -357,6 +357,8 @@ struct TogglesTile: View {
     /// Buttons that do one thing each press, with no on or off to show.
     private static let momentary: Set<String> = ["brighter", "dimmer", "louder", "quieter", "mute", "lock"]
     private static let all = standard + controls + SystemToggles.ids
+    /// Wi-Fi can be switched elsewhere, so its button looks again every few seconds.
+    private static let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     private var chosen: [String] {
         let listed = (spec.label ?? "").split(separator: ",").map(String.init).filter(Self.all.contains)
         return listed.isEmpty ? Self.standard : listed
@@ -370,6 +372,13 @@ struct TogglesTile: View {
             .padding(.horizontal, 6 * t.u)
         }
         .onAppear(perform: read)
+        // A button shown from the menu starts with the real state.
+        .onChange(of: spec.label) { read() }
+        .onReceive(Self.tick) { _ in
+            guard chosen.contains("wifi") else { return }
+            let on = CWWiFiClient.shared().interface()?.powerOn() ?? false
+            if on != wifi { wifi = on }
+        }
         .contextMenu {
             ForEach(Self.all, id: \.self) { id in
                 Button((chosen.contains(id) ? "Hide " : "Show ") + title(id)) {

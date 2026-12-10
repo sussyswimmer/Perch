@@ -8,8 +8,7 @@
 // perch line draws in to the branch, and the film rests on the plain white mark.
 //
 // The frame is the Settings window (840 x 800 points) at twice its size, and the mark ends in a
-// 128-point square in its middle, the size of the app icon there. The last 0.5 seconds are that
-// frame, still.
+// 128-point square in its middle. The last 0.5 seconds are that frame, still.
 //
 // Usage: make-intro --video out.mp4 --end end.png [--scale 2] [--stills dir 0.5,1.2,...]
 //                   [--ffmpeg /opt/homebrew/bin/ffmpeg]

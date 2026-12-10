@@ -243,6 +243,9 @@ struct PlayerView: View {
             }
             control("chart.bar.fill", "This week's listening", on: panel == "stats") { withAnimation(Motion.smooth) { panel = panel == "stats" ? "" : "stats" } }
             control("photo", "Use the Artwork as the Wallpaper", action: setWallpaper)
+            if DesktopPicture.hasOriginal {
+                control("arrow.uturn.backward", "Put Back the Earlier Wallpaper", action: putBackWallpaper)
+            }
             control("xmark", "Close (Esc)") { PlayerWindow.shared.close() }
         }
         .foregroundStyle(Film.ink)
@@ -265,7 +268,7 @@ struct PlayerView: View {
         .accessibilityLabel(label)
     }
 
-    /// Sets the blurred artwork as the desktop picture of this display. Settings can put the earlier one back.
+    /// Sets the blurred artwork as the desktop picture of this display. The arrow beside its button puts the earlier one back.
     private func setWallpaper() {
         guard let art = media.art?.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let screen = NSApp.keyWindow?.screen ?? NSScreen.main
@@ -284,9 +287,14 @@ struct PlayerView: View {
                     return
                 }
                 DesktopPicture.apply(image, on: screen)
-                say("Wallpaper set. Settings, Wallpaper puts the earlier one back.")
+                say("Wallpaper set. The arrow in the bar puts the earlier one back.")
             }
         }
+    }
+
+    /// Puts back the desktop picture from before Perch set its first one.
+    private func putBackWallpaper() {
+        say(DesktopPicture.restoreOriginal() ?? "There is no earlier wallpaper")
     }
 
     private func say(_ text: String) {

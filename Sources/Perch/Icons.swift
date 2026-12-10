@@ -51,8 +51,9 @@ final class IconStudio: ObservableObject {
     @Published var finderToo: Bool {
         didSet { defaults.set(finderToo, forKey: "icons.finder") }
     }
-    /// Where each new icon came from, by path: "file" or "folder". Icons saved from the Fur and Clay
-    /// packs or macOSicons.com, which are gone, read as Custom.
+    /// Where each new icon came from, by path: "file" or "folder". Icons saved from macOSicons.com,
+    /// which is gone, read as Custom. The Fur and Clay packs' icons left the dock with the packs
+    /// (Migrations.swift).
     @Published private(set) var sources: [String: String] {
         didSet { defaults.set(sources, forKey: "icons.sources") }
     }

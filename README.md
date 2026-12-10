@@ -206,7 +206,8 @@ One player state serves every music view (Spotify and Music, through their Apple
   menu bar icon and from a music card's menu.
 - A heart marks the track as a favorite in Music (Spotify has no way to do this from outside).
 - Full-screen player: Record, Full Screen Art, Particles and Glowing Beats, with a bar for the controls, the style,
-  lyrics, and setting the blurred artwork as the wallpaper. Escape closes it; Space plays and pauses.
+  lyrics, and setting the blurred artwork as the wallpaper, with an arrow that puts the earlier
+  one back. Escape closes it; Space plays and pauses.
 - Lyrics come from LRCLIB, timed where it has them: the line being sung is bright, the lines around it dim.
 
 Perch does not listen to the sound unless you turn on Particles follow the real sound: then the Particles style

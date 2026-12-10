@@ -344,7 +344,7 @@ enum LayoutCheck {
 // needs none of the code that went. Each part can run again and changes nothing the second time.
 extension Migrations {
     /// Raised when a part is added below, so that part runs once on every Mac.
-    static let healVersion = 1
+    static let healVersion = 2
     static let healKey = "migrations.heal"
 
     /// Puts back and moves everything below, once. Not in the checks and snapshots, which return
@@ -355,6 +355,7 @@ extension Migrations {
         healFinderIcons(defaults)
         healSidebarSpacers(defaults, folder: LayoutStore.directory.appendingPathComponent("Spacers", isDirectory: true))
         forgetIconSiteKey()
+        dropPackIcons(defaults)
         moveDrawerApps(defaults)
         healSettings(defaults, directory: LayoutStore.directory)
         defaults.set(healVersion, forKey: healKey)
@@ -454,6 +455,26 @@ extension Migrations {
             kSecAttrAccount as String: "macosicons",
         ]
         if SecItemDelete(item as CFDictionary) == errSecSuccess { NSLog("Perch: the macOSicons.com key was taken out of the Keychain.") }
+    }
+
+    // MARK: The Fur and Clay icons
+
+    /// The Fur and Clay packs are gone, and the dock shows the apps and folders they changed with
+    /// their own icons again, as the packs' Remove button did. Icons the user picked one by one
+    /// stay. Only the dock's list changes: the pictures stay in the Icons folder. Read before the
+    /// dock and the icon settings start, so they load the shorter lists.
+    static func dropPackIcons(_ defaults: UserDefaults) {
+        var sources = defaults.dictionary(forKey: "icons.sources") as? [String: String] ?? [:]
+        let packed = sources.filter { $0.value == "fur" || $0.value == "clay" }.map(\.key)
+        guard !packed.isEmpty else { return }
+        var custom = defaults.dictionary(forKey: "customIcons") as? [String: String] ?? [:]
+        for path in packed {
+            custom[path] = nil
+            sources[path] = nil
+        }
+        defaults.set(custom, forKey: "customIcons")
+        defaults.set(sources, forKey: "icons.sources")
+        NSLog("Perch: %d icons of the Fur and Clay packs left the dock.", packed.count)
     }
 
     // MARK: The drawer's apps
