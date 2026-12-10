@@ -28,10 +28,6 @@ fi
 if [ -d Resources/Portal ]; then
   cp -R Resources/Portal "$APP/Contents/Resources/Portal"
 fi
-# The Fur and Clay icon packs of Settings > Icons.
-if [ -d Resources/IconPacks ]; then
-  cp -R Resources/IconPacks "$APP/Contents/Resources/IconPacks"
-fi
 # The What's New pages, one folder per version, and the typefaces they are set in (OFL).
 if [ -d Resources/WhatsNew ]; then
   cp -R Resources/WhatsNew "$APP/Contents/Resources/WhatsNew"

@@ -12,8 +12,7 @@ final class FirstRun: NSObject, NSWindowDelegate {
         let window = window ?? makeWindow()
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
-        // The opening plays once, here, and opens into this window.
-        OpeningAnimation.shared.play(into: window)
+        window.makeKeyAndOrderFront(nil)
     }
 
     func close() {

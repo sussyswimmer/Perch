@@ -379,7 +379,7 @@ enum Tweaks {
 }
 
 /// The quick commands the tweaks add. QuickCommands lists them with its own, so they are in the
-/// launcher, in custom shortcuts, in the drawer and in the panel.
+/// launcher, in custom shortcuts and in the panel.
 @MainActor
 enum TweakCommands {
     static var all: [QuickCommand] {

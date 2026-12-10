@@ -470,7 +470,6 @@ struct TileContent: View {
         case .tally: TallyTile(spec: spec)
         case .listening: ListeningTile(spec: spec)
         case .weather: WeatherTile(spec: spec)
-        case .wallpaper: WallpaperTile(spec: spec)
         case .activeApps: ActiveAppsTile(spec: spec)
         case .appGroup: AppGroupTile(spec: spec)
         case .folder, .downloads: FolderTile(spec: spec)

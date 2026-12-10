@@ -16,7 +16,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
     case dock, appearance, layout, icons, widgets, spaces
     case notch, notices, clipboard, music, focus, daylight
-    case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal, wallpaper
+    case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal
     case panel, tools, tally, input, sound, appsSystem
     case permissions
     case cleaner
@@ -29,7 +29,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .music, .focus, .daylight]),
         SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
-        SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .wheel, .carrier, .portal, .wallpaper]),
+        SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .wheel, .carrier, .portal]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
     ]
 
@@ -61,7 +61,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "Shortcuts"
         case .carrier: return "Carrier"
         case .portal: return "Portal"
-        case .wallpaper: return "Wallpaper"
         case .panel: return "Menu Bar"
         case .tools: return "Tools"
         case .tally: return "Tally"
@@ -97,7 +96,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "command"
         case .carrier: return "iphone"
         case .portal: return "dot.radiowaves.left.and.right"
-        case .wallpaper: return "photo.fill"
         case .panel: return "menubar.arrow.down.rectangle"
         case .tools: return "wrench.and.screwdriver.fill"
         case .tally: return "plus.forwardslash.minus"
@@ -138,7 +136,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return "Your own keys for apps, files, commands, scripts and Perch's features."
         case .carrier: return "Pictures from your phone to this Mac, over the wifi both are on."
         case .portal: return "The animation that plays when a picture arrives from your phone."
-        case .wallpaper: return "Desktop pictures Perch draws: gradients, and any picture as rings."
         case .panel: return "What opens under Perch's icon in the menu bar, the readings beside it and the alerts."
         case .tools: return "Window fixes, clipboard and file tools, and the keys of the tools in the panel."
         case .tally: return "A notepad that works out each line as you type it."
@@ -152,12 +149,12 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// The names of the settings in the pane, for the search field.
     var keywords: [String] {
         switch self {
-        case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Opening animation", "Icon in the menu bar", "Screen time count"]
-        case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Opening animation", "Tabs of the panel", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
+        case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Icon in the menu bar", "Screen time count"]
+        case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Tabs of the panel", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
         case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Scan Everything", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Space Lens", "Disk map", "Largest files", "Applications", "Uninstall", "Reset an app", "App updates", "Startup items", "Login items", "Launch agents", "Browser extensions", "Plug-ins", "Full Disk Access", "Places Perch Cleaner skips"]
         case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
         case .appearance: return ["Palette", "Match the wallpaper", "Corner radius", "Border", "Tile color", "Tile strength", "Accent", "Gauge colors"]
-        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Fur", "Clay", "Packs", "macOSicons.com", "Change icons in Finder too", "Folder color", "Reset icon"]
+        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Change icons in Finder too", "Folder color", "Reset icon"]
         case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
         case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
         case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]
@@ -175,7 +172,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: return ["Custom shortcuts", "Record keys", "Import shortcuts", "Export shortcuts", "Shell script"]
         case .carrier: return ["Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved"]
         case .portal: return ["Arrival animation", "Courier", "Signal", "Comet", "Teletype", "Tunnel", "Balloon", "Rocket", "Warp Jump", "UFO", "Black Hole", "Satellite", "Lightning", "Volcano", "Tornado", "Hologram", "Dragon", "Magic Hat", "Glitch", "A different one each time", "Show each arrival on the whole screen", "Play on Screen"]
-        case .wallpaper: return ["Gradients", "Rings", "Ring size", "Definition", "Set as wallpaper", "Wallpaper behind Settings"]
         case .panel: return ["Menu Bar Panel", "Menu bar panel", "Tabs of the menu bar panel", "Readings in the menu bar", "CPU in the menu bar", "Alerts", "Temperature alert", "Disk full alert"]
         case .tools: return ["Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text", "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Color picker", "Camera mirror", "Bluetooth on sleep", "Keep awake", "Yellow button hides", "Red button hides", "Red button blocked", "Move windows with keys", "Resize windows with keys", "Unminimize", "Universal Clipboard", "Clear on lock", "AirDrop", "Old downloads", "Calendar invites", "Capture and Translate", "QR code"]
         case .tally: return ["Tally", "How to Use", "Tutorial", "Examples", "Open This Sheet in Tally", "Calculator", "Sheets", "Keep Tally above other windows", "Key for Tally", "Open Tally", "Show in Finder", "Show the total", "Dividers reset variables", "Definition sheet", "Sheet on the Dock tile", "Subtotal", "Variables", "Scratchpad"]
@@ -431,7 +427,6 @@ struct SettingsView: View {
         case .shortcuts: ShortcutsPane()
         case .carrier: CarrierPane()
         case .portal: PortalPane()
-        case .wallpaper: WallpaperPane()
         case .panel: PanelPane()
         case .tools: ToolsPane()
         case .tally: TallyPane()
@@ -581,8 +576,7 @@ struct PerchIdentity: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .interpolation(.high)
-                .frame(width: SettingsLanding.iconSide, height: SettingsLanding.iconSide)
-                .background { SettingsLanding.Reporter() }
+                .frame(width: 96, height: 96)
                 .padding(.bottom, 4)
             Text("Perch")
                 .filmHeading(22, .semibold)
@@ -601,35 +595,6 @@ struct PerchIdentity: View {
         if demo { return "Licensed · " + version }
         guard let receipt = license.receipt else { return "Not licensed · " + version }
         return "Licensed to " + receipt.name + " · " + version
-    }
-}
-
-/// Where the icon at the top of General is in its window, so the opening animation can set the
-/// bird down exactly on it.
-@MainActor
-final class SettingsLanding {
-    static let shared = SettingsLanding()
-    static let iconSide: CGFloat = 96
-    /// In the window's content view, y down.
-    var iconFrame: CGRect?
-    private init() {}
-
-    /// The icon on the screen, y up, or nil while General is not showing.
-    func iconOnScreen(in window: NSWindow) -> CGRect? {
-        guard SettingsRouter.shared.pane == .general, let frame = iconFrame, let view = window.contentView else { return nil }
-        let local = view.isFlipped ? frame : CGRect(x: frame.minX, y: view.bounds.height - frame.maxY, width: frame.width, height: frame.height)
-        return window.convertToScreen(view.convert(local, to: nil))
-    }
-
-    struct Reporter: View {
-        var body: some View {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { SettingsLanding.shared.iconFrame = proxy.frame(in: .global) }
-                    .onChange(of: proxy.frame(in: .global)) { _, frame in SettingsLanding.shared.iconFrame = frame }
-                    .onDisappear { SettingsLanding.shared.iconFrame = nil }
-            }
-        }
     }
 }
 

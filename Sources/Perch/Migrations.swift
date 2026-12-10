@@ -355,6 +355,7 @@ extension Migrations {
         healFinderIcons(defaults)
         healSidebarSpacers(defaults, folder: LayoutStore.directory.appendingPathComponent("Spacers", isDirectory: true))
         forgetIconSiteKey()
+        moveDrawerApps(defaults)
         healSettings(defaults, directory: LayoutStore.directory)
         defaults.set(healVersion, forKey: healKey)
     }
@@ -453,6 +454,37 @@ extension Migrations {
             kSecAttrAccount as String: "macosicons",
         ]
         if SecItemDelete(item as CFDictionary) == errSecSuccess { NSLog("Perch: the macOSicons.com key was taken out of the Keychain.") }
+    }
+
+    // MARK: The drawer's apps
+
+    /// The drawer above the dock is gone. The apps the user put in it become App Group tiles
+    /// named Drawer, nine to a group as a group holds, after the apps of the current Space. Only
+    /// a list the user changed moves: the drawer's own starting apps were never picked. Read by
+    /// key, as the drawer saved them. Marked done, so the groups are made once.
+    @MainActor
+    static func moveDrawerApps(_ defaults: UserDefaults) {
+        let doneKey = "drawer.appsMoved"
+        guard !defaults.bool(forKey: doneKey) else { return }
+        defaults.set(true, forKey: doneKey)
+        // The drawer was on unless switched off, and showed its apps unless that section was taken out.
+        let enabled = defaults.object(forKey: "drawer.enabled") as? Bool ?? true
+        let sections = defaults.string(forKey: "drawer.sections") ?? "emoji,controls,apps,shortcuts"
+        guard enabled, sections.split(separator: ",").contains("apps"),
+              let saved = defaults.stringArray(forKey: "drawer.apps") else { return }
+        var seen = Set<String>()
+        let apps = saved.filter { $0.hasSuffix(".app") && FileManager.default.fileExists(atPath: $0) && seen.insert($0).inserted }
+        guard !apps.isEmpty else { return }
+        let groups = stride(from: 0, to: apps.count, by: 9).map { TileSpec(.appGroup, paths: Array(apps[$0 ..< min($0 + 9, apps.count)]), label: "Drawer") }
+        LayoutStore.shared.update { space in
+            let appLike: Set<TileKind> = [.apps, .app, .link, .spacer, .appGroup]
+            let utilities: Set<TileKind> = [.activeApps, .downloads, .shelf, .shortcuts, .trash]
+            let at = space.tiles.lastIndex { appLike.contains($0.kind) }.map { $0 + 1 }
+                ?? space.tiles.firstIndex { utilities.contains($0.kind) }
+                ?? space.tiles.count
+            space.tiles.insert(contentsOf: groups, at: at)
+        }
+        NSLog("Perch: %d apps of the drawer moved to %d app groups named Drawer.", apps.count, groups.count)
     }
 
     // MARK: Launcher rows

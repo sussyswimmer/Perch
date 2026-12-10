@@ -1,31 +1,16 @@
 {
   "version": "0.8.0",
   "date": "2026-12-07",
-  "title": "A drawer above the dock",
-  "dek": "A chevron at the left end of the dock opens a row of emoji, system controls, apps and Shortcuts. Also new: a clock in big numerals.",
-  "hero": "hero.png",
-  "heroAlt": "The Perch dock with its drawer open above it.",
+  "title": "A clock in big numerals",
+  "dek": "Numerals: a clock tile with four big numerals, broad hands and the date.",
+  "hero": "numerals.png",
+  "heroAlt": "The Numerals clock tile, round and square.",
   "blocks": [
-    {
-      "heading": "The drawer"
-    },
-    {
-      "text": "Click the chevron at the left end of the dock and a row opens above it. It holds emoji, system controls, the apps you choose and your Shortcuts. Pick what it shows in **Settings > Behavior > Drawer**."
-    },
-    {
-      "image": "drawer-controls.png",
-      "alt": "The drawer open on its system controls.",
-      "caption": "Controls: screenshot, display, dark mode, keep awake, brightness, volume, lock and more."
-    },
     {
       "heading": "Numerals"
     },
     {
       "text": "A new clock tile with four big numerals, broad hands and the date. Round or square."
-    },
-    {
-      "image": "numerals.png",
-      "alt": "The Numerals clock tile, round and square."
     },
     {
       "heading": "Also in 0.8.0"

@@ -122,7 +122,7 @@ final class NotchStore: ObservableObject {
     var persists = true
 
     /// Kinds that make no sense in the panel: the pinned-apps row and the dock's own utilities.
-    static let excluded: Set<TileKind> = [.apps, .shelf, .shortcuts, .trash, .wallpaper]
+    static let excluded: Set<TileKind> = [.apps, .shelf, .shortcuts, .trash]
     static var kinds: [TileKind] { TileKind.allCases.filter { !excluded.contains($0) } }
 
     private static var fileURL: URL { LayoutStore.directory.appendingPathComponent("notch.json") }

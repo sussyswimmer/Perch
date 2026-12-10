@@ -6,7 +6,7 @@ import SwiftUI
 enum Motion {
     /// Small state changes: a switch, a selection, a tile moving into place.
     static let snappy = Animation.spring(response: 0.25, dampingFraction: 0.9)
-    /// Panels and larger moves: the notch opening, a drawer, a card growing.
+    /// Panels and larger moves: the notch opening, a card growing.
     static let smooth = Animation.spring(response: 0.35, dampingFraction: 0.86)
     /// Pressing down on something.
     static let press = Animation.easeOut(duration: 0.1)

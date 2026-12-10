@@ -36,7 +36,7 @@ enum TileSize: String, Codable, CaseIterable, Identifiable {
 }
 
 enum TileCategory: String, CaseIterable, Identifiable {
-    case clock, calendar, system, music, focus, weather, wallpaper, apps
+    case clock, calendar, system, music, focus, weather, apps
     var id: String { rawValue }
 
     var title: String {
@@ -47,7 +47,6 @@ enum TileCategory: String, CaseIterable, Identifiable {
         case .music: return "Music"
         case .focus: return "Focus"
         case .weather: return "Weather"
-        case .wallpaper: return "Wallpaper"
         case .apps: return "Apps & Folders"
         }
     }
@@ -60,7 +59,6 @@ enum TileCategory: String, CaseIterable, Identifiable {
         case .music: return "music.note"
         case .focus: return "moon"
         case .weather: return "cloud.sun"
-        case .wallpaper: return "photo"
         case .apps: return "square.grid.2x2"
         }
     }
@@ -71,7 +69,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
     case dotClock, digitalClock, numeralClock, timeConverter
     case date, monthGrid, daysLeft, daylight, events
     case monitor, cpu, ram, network, disk, battery, topMemory, topCPU
-    case music, pomodoro, sounds, weather, wallpaper
+    case music, pomodoro, sounds, weather
     case toggles, screenTime, listening, focus, tally
     case apps, app, link, spacer, activeApps, appGroup, folder, downloads, shelf, shortcuts, trash
 
@@ -100,12 +98,11 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .pomodoro: return ("Pomodoro", "Focus and break timer with a daily count.", .focus, [.medium, .wide])
         case .focus: return ("Focus", "One switch locks in for a set time and keeps chosen apps and sites away.", .focus, [.medium, .wide])
         case .sounds: return ("Background Sound", "Rain, waves, fire or wind, made as it plays.", .focus, [.medium])
-        case .toggles: return ("Quick Toggles", "Round switches: Focus, dark mode, keep awake, desktop icons, microphone.", .system, [.medium, .wide])
+        case .toggles: return ("Quick Toggles", "Round switches: Focus, dark mode, keep awake, desktop icons, microphone, brightness, volume, lock screen, Wi-Fi.", .system, [.medium, .wide])
         case .screenTime: return ("Screen Time", "The apps you had in front today, as bars.", .system, [.medium, .wide])
         case .tally: return ("Tally", "The total of a sheet, or its last lines with their answers.", .system, [.compact, .medium, .wide])
         case .listening: return ("Listening", "This week's top artists and tracks, and the time you listened.", .music, [.medium, .wide])
         case .weather: return ("Weather", "Conditions now and for the next hours.", .weather, [.compact, .medium, .wide])
-        case .wallpaper: return ("Wallpaper", "Step through generated wallpapers and apply one.", .wallpaper, [.medium])
         case .apps: return ("App Row", "The row of apps of layouts saved before Perch 0.6.", .apps, [.compact])
         case .app: return ("App", "One app, placed anywhere in the bar.", .apps, [.compact])
         case .link: return ("Link", "A web address that opens with one click.", .apps, [.compact])

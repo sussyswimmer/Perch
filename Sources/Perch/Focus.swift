@@ -1,4 +1,5 @@
 import AppKit
+import CoreWLAN
 import IOKit.pwr_mgt
 import SwiftUI
 
@@ -347,10 +348,15 @@ struct TogglesTile: View {
     @State private var dark = false
     @State private var icons = true
     @State private var dnd = UserDefaults.standard.bool(forKey: "toggles.dnd")
+    @State private var wifi = false
     @ObservedObject private var system = SystemToggles.shared
 
     private static let standard = ["dnd", "dark", "awake", "icons", "mic"]
-    private static let all = standard + SystemToggles.ids
+    /// The system's controls that were in the drawer above the dock: brightness, volume, lock and Wi-Fi.
+    private static let controls = ["brighter", "dimmer", "louder", "quieter", "mute", "lock", "wifi"]
+    /// Buttons that do one thing each press, with no on or off to show.
+    private static let momentary: Set<String> = ["brighter", "dimmer", "louder", "quieter", "mute", "lock"]
+    private static let all = standard + controls + SystemToggles.ids
     private var chosen: [String] {
         let listed = (spec.label ?? "").split(separator: ",").map(String.init).filter(Self.all.contains)
         return listed.isEmpty ? Self.standard : listed
@@ -378,12 +384,21 @@ struct TogglesTile: View {
     }
 
     private func title(_ id: String) -> String {
-        ["dnd": "Focus", "dark": "Dark Mode", "awake": "Keep Awake", "icons": "Desktop Icons", "mic": "Mic Mute"][id] ?? SystemToggles.title(id)
+        [
+            "dnd": "Focus", "dark": "Dark Mode", "awake": "Keep Awake", "icons": "Desktop Icons", "mic": "Mic Mute",
+            "brighter": "Brightness Up", "dimmer": "Brightness Down", "louder": "Volume Up", "quieter": "Volume Down",
+            "mute": "Mute", "lock": "Lock Screen", "wifi": "Wi-Fi",
+        ][id] ?? SystemToggles.title(id)
     }
 
     private func button(_ id: String) -> some View {
-        let on = id == "dnd" ? dnd : id == "dark" ? dark : id == "awake" ? awake.on : id == "icons" ? !icons : id == "mic" ? capture.muted : system.on(id)
-        let symbol = ["dnd": "moon.fill", "dark": "circle.lefthalf.filled", "awake": "cup.and.saucer.fill", "icons": "eye.slash.fill", "mic": "mic.slash.fill"][id] ?? SystemToggles.symbol(id)
+        let momentary = Self.momentary.contains(id)
+        let on = momentary ? false : id == "dnd" ? dnd : id == "dark" ? dark : id == "awake" ? awake.on : id == "icons" ? !icons : id == "mic" ? capture.muted : id == "wifi" ? wifi : system.on(id)
+        let symbol = [
+            "dnd": "moon.fill", "dark": "circle.lefthalf.filled", "awake": "cup.and.saucer.fill", "icons": "eye.slash.fill", "mic": "mic.slash.fill",
+            "brighter": "sun.max.fill", "dimmer": "sun.min.fill", "louder": "speaker.wave.3.fill", "quieter": "speaker.wave.1.fill",
+            "mute": "speaker.slash.fill", "lock": "lock.fill", "wifi": "wifi",
+        ][id] ?? SystemToggles.symbol(id)
         return Button { flip(id) } label: {
             // On is a solid rounded block in the tile's ink; off is a hairline box.
             Image(systemName: symbol).font(.system(size: 13 * t.u, weight: .semibold))
@@ -394,14 +409,15 @@ struct TogglesTile: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .help(title(id) + (on ? ": on" : ": off"))
+        .help(momentary ? title(id) : title(id) + (on ? ": on" : ": off"))
         .accessibilityLabel(title(id))
-        .accessibilityValue(on ? "On" : "Off")
+        .accessibilityValue(momentary ? "" : on ? "On" : "Off")
     }
 
     private func read() {
         dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
         icons = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop") as? Bool ?? true
+        if chosen.contains("wifi") { wifi = CWWiFiClient.shared().interface()?.powerOn() ?? false }
         if chosen.contains(where: SystemToggles.ids.contains) { system.read() }
     }
 
@@ -428,6 +444,19 @@ struct TogglesTile: View {
             }
         case "mic":
             capture.setMuted(!capture.muted)
+        case "brighter", "dimmer":
+            DisplayControl.stepBrightness(id == "brighter" ? 1 : -1)
+        case "louder", "quieter", "mute":
+            _ = QuickCommands.run(["louder": "volumeup", "quieter": "volumedown"][id] ?? "mute")
+        case "lock":
+            _ = QuickCommands.run("lock")
+        case "wifi":
+            _ = QuickCommands.run("wifi")
+            // Wi-Fi takes a moment to switch. The button shows the new state once it has.
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                read()
+            }
         case let other where SystemToggles.ids.contains(other):
             system.flip(other)
         default:

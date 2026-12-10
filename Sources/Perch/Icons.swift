@@ -6,10 +6,9 @@ import UniformTypeIdentifiers
 
 // Icons: a new picture for any app or folder. Perch's dock shows it at once, and where macOS
 // lets Perch write to the app or folder, Finder, Launchpad and every Open panel show it too.
-// The pictures come from Perch's own packs (Fur and Clay, Resources/IconPacks), from
-// macOSicons.com with the user's own free key, from a file, or, for folders, from the folder
-// maker at the end of this file. Entry points: "Customize Icon…" on app and folder tiles,
-// Settings > Icons, and IconPicker.shared.open(path).
+// The pictures come from a file, the clipboard or, for folders, the folder maker at the end of
+// this file. Entry points: "Customize Icon…" on app and folder tiles, Settings > Icons, and
+// IconPicker.shared.open(path).
 
 // MARK: What gets a new icon
 
@@ -24,58 +23,8 @@ struct IconTarget: Identifiable, Hashable {
         return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
-    var bundleID: String? { isApp ? Bundle(path: path)?.bundleIdentifier : nil }
-
-    /// The name of this app or folder in Perch's packs: an app's bundle identifier, or folder.*.
-    var packKey: String? {
-        if isApp { return bundleID }
-        let home = NSHomeDirectory()
-        switch (path as NSString).standardizingPath {
-        case home + "/Downloads": return "folder.downloads"
-        case home + "/Documents": return "folder.documents"
-        case home + "/Desktop": return "folder.desktop"
-        default: return "folder"
-        }
-    }
-
     /// On the system volume, which macOS never lets anyone change: only Perch shows a new icon.
     var isSealed: Bool { URL(fileURLWithPath: path).resolvingSymlinksInPath().path.hasPrefix("/System/") }
-}
-
-// MARK: Packs
-
-enum IconPack: String, CaseIterable, Identifiable {
-    case fur, clay
-
-    var id: String { rawValue }
-    var title: String { self == .fur ? "Fur" : "Clay" }
-
-    private var folder: URL? {
-        Bundle.main.resourceURL?.appendingPathComponent("IconPacks", isDirectory: true).appendingPathComponent(rawValue, isDirectory: true)
-    }
-
-    /// The names of the pictures in the pack: bundle identifiers and folder.* names.
-    var keys: [String] {
-        guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
-        return names.filter { $0.hasSuffix(".heic") }.map { String($0.dropLast(5)) }.sorted()
-    }
-
-    func url(forKey key: String) -> URL? {
-        guard let url = folder?.appendingPathComponent(key + ".heic"), FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
-    }
-
-    /// The pack's picture for an app or folder. A folder without one of its own takes the plain folder.
-    func url(for target: IconTarget) -> URL? {
-        guard let key = target.packKey else { return nil }
-        return url(forKey: key) ?? (target.isFolder ? url(forKey: "folder") : nil)
-    }
-
-    /// A few pictures of the pack, for its row in Settings.
-    var samples: [URL] {
-        ["com.apple.finder", "com.apple.Safari", "com.apple.MobileSMS", "com.apple.Photos", "com.apple.Music", "com.apple.Maps", "folder.downloads"]
-            .compactMap { url(forKey: $0) }
-    }
 }
 
 // MARK: The model
@@ -102,7 +51,8 @@ final class IconStudio: ObservableObject {
     @Published var finderToo: Bool {
         didSet { defaults.set(finderToo, forKey: "icons.finder") }
     }
-    /// Where each new icon came from, by path: "fur", "clay", "web", "file" or "folder".
+    /// Where each new icon came from, by path: "file" or "folder". Icons saved from the Fur and Clay
+    /// packs or macOSicons.com, which are gone, read as Custom.
     @Published private(set) var sources: [String: String] {
         didSet { defaults.set(sources, forKey: "icons.sources") }
     }
@@ -117,8 +67,6 @@ final class IconStudio: ObservableObject {
     }
     /// What happened last, by path, for the status line of the picker.
     @Published private(set) var notes: [String: Note] = [:]
-    @Published private(set) var working: IconPack?
-    @Published private(set) var report: String?
 
     private let defaults = UserDefaults.standard
 
@@ -135,9 +83,6 @@ final class IconStudio: ObservableObject {
     func sourceTitle(_ path: String) -> String? {
         guard isCustom(path) else { return nil }
         switch sources[path] {
-        case "fur": return "Fur"
-        case "clay": return "Clay"
-        case "web": return "macOSicons.com"
         case "folder": return "Folder"
         case "file": return "Picture"
         default: return "Custom"
@@ -230,61 +175,6 @@ final class IconStudio: ObservableObject {
         return (info["CFBundleShortVersionString"] as? String ?? "") + " (" + (info["CFBundleVersion"] as? String ?? "") + ")"
     }
 
-    // MARK: Packs
-
-    /// Everything here a pack has a picture for: the apps by bundle identifier, the Desktop,
-    /// Documents and Downloads folders, and the folders in the dock.
-    func targets(for pack: IconPack) -> [IconTarget] {
-        var out: [IconTarget] = []
-        var seen = Set<String>()
-        func add(_ path: String) {
-            guard seen.insert(path).inserted, FileManager.default.fileExists(atPath: path) else { return }
-            let target = IconTarget(path: path)
-            if pack.url(for: target) != nil { out.append(target) }
-        }
-        for key in pack.keys where !key.hasPrefix("folder") {
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: key) { add(url.path) }
-        }
-        let home = NSHomeDirectory()
-        for name in ["Desktop", "Documents", "Downloads"] { add(home + "/" + name) }
-        for tile in LayoutStore.shared.tiles where tile.kind == .folder {
-            if let path = tile.path { add(path) }
-        }
-        return out
-    }
-
-    func uses(_ pack: IconPack) -> Bool { sources.values.contains(pack.rawValue) }
-
-    func apply(_ pack: IconPack) async {
-        guard working == nil else { return }
-        working = pack
-        report = nil
-        var changed = 0
-        var perchOnly = 0
-        for target in targets(for: pack) {
-            guard let url = pack.url(for: target), let image = Self.image(at: url) else { continue }
-            // A folder of the dock gets the pack's plain folder in Perch only: no file is written
-            // into folders such as projects. The Desktop, Documents and Downloads get it in Finder too.
-            if apply(image, to: target, source: pack.rawValue, finder: target.isApp || target.packKey != "folder") {
-                changed += 1
-                if finderToo, !inFinder.contains(target.path) { perchOnly += 1 }
-            }
-            // One icon at a time, with a frame drawn between them.
-            await Task.yield()
-        }
-        working = nil
-        var text = pack.title + ": " + String(changed) + (changed == 1 ? " icon" : " icons")
-        if perchOnly > 0 { text += ", " + String(perchOnly) + " in Perch only" }
-        report = text
-    }
-
-    func remove(_ pack: IconPack) {
-        for (path, source) in sources where source == pack.rawValue {
-            reset(IconTarget(path: path))
-        }
-        report = nil
-    }
-
     // MARK: After app updates
 
     /// An app update replaces the app, and with it the icon Perch wrote. Writes those again,
@@ -330,21 +220,9 @@ final class IconStudio: ObservableObject {
         return largest(in: source)
     }
 
-    /// A picture from the web: none larger than maxSide on a side is decoded.
-    nonisolated static func image(data: Data, maxSide: Int = 4096) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return largest(in: source, maxSide: maxSide)
-    }
-
-    nonisolated private static func largest(in source: CGImageSource, maxSide: Int? = nil) -> CGImage? {
+    nonisolated private static func largest(in source: CGImageSource) -> CGImage? {
         var best: CGImage?
         for index in 0..<CGImageSourceGetCount(source) {
-            if let maxSide {
-                let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-                let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
-                let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
-                guard width > 0, height > 0, width <= maxSide, height <= maxSide else { continue }
-            }
             if let image = CGImageSourceCreateImageAtIndex(source, index, nil), image.width > (best?.width ?? 0) { best = image }
         }
         return best
@@ -364,244 +242,6 @@ enum PerchIcon {
         let dock = DockModel.shared
         if dock.customIcons[path] != nil { return dock.icon(for: path) }
         return NSWorkspace.shared.icon(forFile: path)
-    }
-}
-
-// MARK: macOSicons.com
-
-/// The user's macOSicons.com key, in the login Keychain and nowhere else.
-enum IconKeyVault {
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "dev.perch.Perch.icons",
-        kSecAttrAccount as String: "macosicons",
-    ]
-
-    static func has() -> Bool {
-        var ask = query
-        ask[kSecReturnAttributes as String] = true
-        ask[kSecMatchLimit as String] = kSecMatchLimitOne
-        return SecItemCopyMatching(ask as CFDictionary, nil) == errSecSuccess
-    }
-
-    static func read() -> String? {
-        var ask = query
-        ask[kSecReturnData as String] = true
-        ask[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(ask as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    @discardableResult
-    static func save(_ key: String) -> Bool {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        let data = Data(trimmed.utf8)
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecSuccess { return true }
-        guard status == errSecItemNotFound else { return false }
-        var item = query
-        item[kSecValueData as String] = data
-        item[kSecAttrLabel as String] = "Perch macOSicons.com key"
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
-    }
-
-    static func remove() {
-        SecItemDelete(query as CFDictionary)
-    }
-}
-
-struct WebIcon: Identifiable, Hashable, Decodable {
-    let objectID: String
-    let appName: String?
-    let icnsUrl: String?
-    let lowResPngUrl: String?
-    let usersName: String?
-    let downloads: Int?
-    var id: String { objectID }
-
-    var thumbnail: URL? { WebIcons.safe(lowResPngUrl) ?? WebIcons.safe(icnsUrl) }
-    var full: URL? { WebIcons.safe(icnsUrl) ?? WebIcons.safe(lowResPngUrl) }
-}
-
-/// Search of macOSicons.com, the big library of Mac icons people made. Its API needs a key of
-/// the user's own (free, from docs.macosicons.com); without one this does nothing.
-@MainActor
-final class WebIcons: ObservableObject {
-    static let keyPage = URL(string: "https://docs.macosicons.com/api-management")!
-
-    @Published private(set) var results: [WebIcon] = []
-    @Published private(set) var searching = false
-    @Published private(set) var problem: String?
-    @Published private(set) var page = 0
-    @Published private(set) var pages = 0
-    @Published private(set) var applying: String?
-    private var query = ""
-    private var task: Task<Void, Never>?
-
-    private struct Answer: Decodable {
-        let hits: [WebIcon]?
-        let totalPages: Int?
-        let page: Int?
-        let message: String?
-    }
-
-    /// Downloads at most limit bytes; nil past that, or on any failure.
-    nonisolated static func download(_ url: URL, limit: Int) async -> Data? {
-        guard let answer = try? await URLSession.shared.bytes(from: url) else { return nil }
-        let (bytes, response) = answer
-        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= Int64(limit) else {
-            bytes.task.cancel()
-            return nil
-        }
-        var data = Data()
-        do {
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count > limit {
-                    bytes.task.cancel()
-                    return nil
-                }
-            }
-        } catch {
-            return nil
-        }
-        return data
-    }
-
-    nonisolated static func safe(_ text: String?) -> URL? {
-        guard let text, let url = URL(string: text), url.scheme == "https", url.host != nil else { return nil }
-        return url
-    }
-
-    func clear() {
-        task?.cancel()
-        results = []
-        problem = nil
-        page = 0
-        pages = 0
-        searching = false
-    }
-
-    func search(_ text: String) {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
-        query = words
-        results = []
-        page = 0
-        pages = 0
-        load(page: 1)
-    }
-
-    func more() {
-        guard !searching, page < pages else { return }
-        load(page: page + 1)
-    }
-
-    private func load(page number: Int) {
-        guard let key = IconKeyVault.read() else {
-            problem = "Add a macOSicons.com key first"
-            return
-        }
-        task?.cancel()
-        searching = true
-        problem = nil
-        let words = query
-        task = Task {
-            do {
-                let answer = try await Self.fetch(words, page: number, key: key)
-                guard !Task.isCancelled else { return }
-                let seen = Set(results.map(\.id))
-                results += (answer.hits ?? []).filter { $0.thumbnail != nil && !seen.contains($0.id) }
-                page = answer.page ?? number
-                pages = answer.totalPages ?? number
-                if results.isEmpty { problem = "No icons for " + words }
-            } catch {
-                if !Task.isCancelled { problem = (error as? WebIconError)?.text ?? "macOSicons.com did not answer" }
-            }
-            if !Task.isCancelled { searching = false }
-        }
-    }
-
-    private struct WebIconError: Error { let text: String }
-
-    private static func fetch(_ query: String, page: Int, key: String) async throws -> Answer {
-        var request = URLRequest(url: URL(string: "https://api.macosicons.com/api/search")!, timeoutInterval: 20)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(key, forHTTPHeaderField: "x-api-key")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
-        request.setValue("Perch/" + version, forHTTPHeaderField: "User-Agent")
-        let body: [String: Any] = ["query": query, "searchOptions": ["hitsPerPage": 40, "page": page]]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let answer = try? JSONDecoder().decode(Answer.self, from: data)
-        switch status {
-        case 200..<300:
-            guard let answer else { throw WebIconError(text: "macOSicons.com sent something Perch cannot read") }
-            return answer
-        case 401, 403:
-            throw WebIconError(text: "macOSicons.com did not take the key")
-        case 429:
-            throw WebIconError(text: "Too many searches for now. Try again later.")
-        default:
-            throw WebIconError(text: answer?.message.map { String($0.prefix(120)) } ?? "macOSicons.com answered " + String(status))
-        }
-    }
-
-    /// Downloads one icon and gives it to the target.
-    func apply(_ icon: WebIcon, to target: IconTarget) {
-        guard applying == nil, let url = icon.full else { return }
-        applying = icon.id
-        Task {
-            var image: CGImage?
-            if let data = await Self.download(url, limit: 20_000_000) {
-                image = IconStudio.image(data: data)
-            }
-            if let image {
-                IconStudio.shared.apply(image, to: target, source: "web")
-            } else {
-                problem = "That icon did not download"
-            }
-            applying = nil
-        }
-    }
-}
-
-/// A picture from the web, kept in memory once loaded.
-struct RemoteThumb: View {
-    let url: URL?
-    @State private var image: NSImage?
-
-    private static let cache = NSCache<NSURL, NSImage>()
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-            } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .task(id: url) {
-            guard let url else { return }
-            if let cached = Self.cache.object(forKey: url as NSURL) {
-                image = cached
-                return
-            }
-            guard let data = await WebIcons.download(url, limit: 6_000_000),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let small = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                      kCGImageSourceCreateThumbnailFromImageAlways: true,
-                      kCGImageSourceThumbnailMaxPixelSize: 256,
-                  ] as CFDictionary)
-            else { return }
-            let loaded = NSImage(cgImage: small, size: NSSize(width: 128, height: 128))
-            Self.cache.setObject(loaded, forKey: url as NSURL)
-            image = loaded
-        }
     }
 }
 
@@ -736,22 +376,9 @@ enum FolderArt {
 
 // MARK: The picker window
 
-enum IconPickerTab: String, CaseIterable, Identifiable {
-    case packs, web, folder
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .packs: return "Perch"
-        case .web: return "macOSicons.com"
-        case .folder: return "Folder"
-        }
-    }
-}
-
 @MainActor
 final class IconPickerModel: ObservableObject {
     @Published var target = IconTarget(path: "/System/Library/CoreServices/Finder.app")
-    @Published var tab: IconPickerTab = .packs
 }
 
 @MainActor
@@ -760,23 +387,23 @@ final class IconPicker: NSObject, NSWindowDelegate {
     let model = IconPickerModel()
     private(set) var window: NSWindow?
 
+    /// The window's size: an app has the header alone, a folder the folder maker under it too.
+    static func size(for target: IconTarget) -> NSSize {
+        NSSize(width: 620, height: target.isFolder ? 640 : 170)
+    }
+
     /// Opens the picker for an app or folder.
-    func open(_ path: String, tab: IconPickerTab? = nil) {
+    func open(_ path: String) {
         let target = IconTarget(path: path)
         model.target = target
-        model.tab = tab ?? Self.firstTab(for: target)
         // The dock's own panels close, so the window is not under them.
         DockUI.shared.popover = nil
         FolderOverlay.shared.close()
         let window = self.window ?? makeWindow()
         window.title = "Icon for " + target.name
+        window.setContentSize(Self.size(for: target))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-    }
-
-    private static func firstTab(for target: IconTarget) -> IconPickerTab {
-        if IconPack.allCases.contains(where: { $0.url(for: target) != nil }), target.isApp { return .packs }
-        return target.isFolder ? .folder : .web
     }
 
     private func makeWindow() -> NSWindow {
@@ -789,7 +416,7 @@ final class IconPicker: NSObject, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Film.groundNS
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 620, height: 640))
+        window.setContentSize(Self.size(for: model.target))
         window.delegate = self
         window.center()
         self.window = window
@@ -805,17 +432,11 @@ struct IconPickerView: View {
     @ObservedObject var model: IconPickerModel
     @ObservedObject private var studio = IconStudio.shared
     @ObservedObject private var dock = DockModel.shared
-    @StateObject private var web = WebIcons()
-    @State private var query = ""
-    @State private var key = ""
-    @State private var hasKey = IconKeyVault.has()
-    @State private var keyProblem: String?
     @State private var folder = FolderStyle()
     @State private var folderPreview: NSImage?
     @State private var dropping = false
 
     private var target: IconTarget { model.target }
-    private var tabs: [IconPickerTab] { target.isFolder ? IconPickerTab.allCases : [.packs, .web] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -823,23 +444,17 @@ struct IconPickerView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 40)
                 .padding(.bottom, 18)
-            FilmSegments("Source", selection: $model.tab, options: Array(tabs)) { $0.title }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 14)
-            FilmRule()
-            ScrollView {
-                Group {
-                    switch model.tab {
-                    case .packs: packs
-                    case .web: webTab
-                    case .folder: maker
-                    }
+            // A folder can also be drawn here. An app takes a picture from a file or the clipboard.
+            if target.isFolder {
+                FilmRule()
+                ScrollView {
+                    maker
+                        .padding(24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(minWidth: 620, minHeight: 640)
+        .frame(width: IconPicker.size(for: target).width, height: IconPicker.size(for: target).height, alignment: .topLeading)
         .background { Film.ground.ignoresSafeArea() }
         .buttonStyle(FilmButtonStyle())
         .tint(.white)
@@ -850,11 +465,8 @@ struct IconPickerView: View {
     }
 
     private func reset() {
-        query = target.name
         folder = FolderStyle()
         drawFolder()
-        web.clear()
-        if model.tab == .web, hasKey { web.search(query) }
     }
 
     // MARK: Header
@@ -909,101 +521,6 @@ struct IconPickerView: View {
             Text(studio.sourceTitle(target.path).map { "Custom · " + $0 } ?? (target.isApp ? "The app's own icon" : "The folder's own icon"))
                 .font(.system(size: 12))
                 .foregroundStyle(Film.secondary)
-        }
-    }
-
-    // MARK: Packs
-
-    @ViewBuilder
-    private var packs: some View {
-        let choices = IconPack.allCases.filter { $0.url(for: target) != nil }
-        if choices.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("No Fur or Clay icon for " + target.name)
-                    .foregroundStyle(Film.secondary)
-                Button("Search macOSicons.com") { model.tab = .web }
-            }
-        } else {
-            HStack(spacing: 20) {
-                ForEach(choices) { pack in
-                    let url = pack.url(for: target)
-                    IconChoice(title: pack.title, chosen: studio.sources[target.path] == pack.rawValue && studio.isCustom(target.path)) {
-                        Image(nsImage: url.flatMap { NSImage(contentsOf: $0) } ?? NSImage())
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 128, height: 128)
-                    } action: {
-                        if let url { studio.apply(url: url, to: target, source: pack.rawValue) }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: macOSicons.com
-
-    @ViewBuilder
-    private var webTab: some View {
-        if !hasKey {
-            VStack(alignment: .leading, spacing: 12) {
-                FilmLabel("macOSicons.com key")
-                HStack(spacing: 8) {
-                    SecureField("API key", text: $key)
-                        .textFieldStyle(PaneFieldStyle())
-                        .frame(width: 280)
-                        .onSubmit(saveKey)
-                    Button("Save", action: saveKey)
-                        .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
-                    Button("Get a Free Key…") { NSWorkspace.shared.open(WebIcons.keyPage) }
-                }
-                if let keyProblem {
-                    Label(keyProblem, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Film.ink)
-                }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 8) {
-                    TextField("Search", text: $query, prompt: Text("Search macOSicons.com"))
-                        .textFieldStyle(PaneFieldStyle())
-                        .onSubmit { web.search(query) }
-                    Button("Search") { web.search(query) }
-                    if web.searching { ProgressView().controlSize(.small) }
-                }
-                if let problem = web.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Film.ink)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 120), spacing: 14)], spacing: 14) {
-                    ForEach(web.results) { icon in
-                        IconChoice(title: icon.appName ?? "", chosen: false, busy: web.applying == icon.id) {
-                            RemoteThumb(url: icon.thumbnail).frame(width: 80, height: 80)
-                        } action: {
-                            web.apply(icon, to: target)
-                        }
-                        .help(icon.usersName.map { "By " + $0 } ?? "")
-                    }
-                }
-                if web.page < web.pages {
-                    Button("More") { web.more() }.disabled(web.searching)
-                }
-            }
-            .onAppear {
-                if web.results.isEmpty, !web.searching, web.problem == nil { web.search(query) }
-            }
-        }
-    }
-
-    private func saveKey() {
-        if IconKeyVault.save(key) {
-            key = ""
-            keyProblem = nil
-            hasKey = true
-            web.search(query)
-        } else {
-            keyProblem = "The Keychain did not take the key"
         }
     }
 
@@ -1095,40 +612,6 @@ struct IconPickerView: View {
     }
 }
 
-/// One picture to pick, with its name under it.
-private struct IconChoice<Picture: View>: View {
-    let title: String
-    let chosen: Bool
-    var busy = false
-    @ViewBuilder let picture: () -> Picture
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                picture()
-                    .overlay {
-                        if busy { ProgressView().controlSize(.small) }
-                    }
-                Text(title)
-                    .font(.system(size: 11.5, weight: chosen ? .semibold : .regular))
-                    .foregroundStyle(chosen ? Film.ink : Film.secondary)
-                    .lineLimit(1)
-            }
-            .padding(8)
-            .background(chosen ? Film.selected : hovering ? Film.hover : Color.clear, in: Film.shape(Film.Radius.l))
-            .overlay(Film.shape(Film.Radius.l).strokeBorder(chosen ? Film.strong : Color.clear, lineWidth: 1))
-            .contentShape(Film.shape(Film.Radius.l))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(Film.ease, value: hovering)
-        .accessibilityLabel(title.isEmpty ? "Icon" : title)
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}
-
 private struct SymbolChoice: View {
     let name: String?
     let chosen: Bool
@@ -1162,10 +645,6 @@ struct IconsPane: View {
     @ObservedObject private var installed = InstalledApps.shared
     @ObservedObject private var store = LayoutStore.shared
     @State private var query = ""
-    @State private var key = ""
-    @State private var hasKey = IconKeyVault.has()
-    @State private var keyProblem: String?
-    @State private var asking: IconPack?
 
     private var folders: [String] {
         let home = NSHomeDirectory()
@@ -1191,15 +670,6 @@ struct IconsPane: View {
                 ToggleRow(title: "Change icons in Finder too", isOn: $studio.finderToo)
                     .disabled(!studio.enabled)
             }
-            SettingsSection("Packs") {
-                Group {
-                    ForEach(IconPack.allCases) { pack in packRow(pack) }
-                    if let report = studio.report {
-                        SettingsStatus(text: report, symbol: "checkmark")
-                    }
-                }
-                .disabled(!studio.enabled)
-            }
             SettingsSection("Apps and Folders") {
                 Group {
                     TextField("Search", text: $query, prompt: Text("Search apps and folders"))
@@ -1212,73 +682,8 @@ struct IconsPane: View {
                 }
                 .disabled(!studio.enabled)
             }
-            SettingsSection("macOSicons.com") {
-                if hasKey {
-                    SettingsRow("API key") {
-                        Text("In the Keychain").foregroundStyle(Film.secondary)
-                        Button("Remove") {
-                            IconKeyVault.remove()
-                            hasKey = false
-                        }
-                    }
-                } else {
-                    SettingsRow("API key") {
-                        SecureField("Key", text: $key)
-                            .textFieldStyle(PaneFieldStyle())
-                            .frame(width: 200)
-                            .onSubmit(saveKey)
-                        Button("Save", action: saveKey)
-                            .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    SettingsRow("Free key") {
-                        Button("Get a Key…") { NSWorkspace.shared.open(WebIcons.keyPage) }
-                    }
-                    if let keyProblem {
-                        SettingsStatus(text: keyProblem, symbol: "exclamationmark.triangle.fill")
-                    }
-                }
-            }
         }
         .task { installed.load() }
-        .confirmationDialog(
-            asking.map { "Give every app and folder it has a " + $0.title + " icon?" } ?? "",
-            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-            presenting: asking
-        ) { pack in
-            Button("Change " + String(studio.targets(for: pack).count) + " Icons") {
-                Task { await studio.apply(pack) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text(studio.finderToo ? "In Perch and in Finder. Remove puts the old icons back." : "In Perch. Remove puts the old icons back.")
-        }
-    }
-
-    private func packRow(_ pack: IconPack) -> some View {
-        LabeledContent {
-            HStack(spacing: 8) {
-                if studio.working == pack { ProgressView().controlSize(.small) }
-                if studio.uses(pack) {
-                    Button("Remove") { studio.remove(pack) }
-                        .disabled(studio.working != nil)
-                }
-                Button("Apply to All") { asking = pack }
-                    .disabled(studio.working != nil)
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Text(pack.title).frame(width: 44, alignment: .leading)
-                HStack(spacing: 3) {
-                    ForEach(pack.samples, id: \.self) { url in
-                        Image(nsImage: NSImage(contentsOf: url) ?? NSImage())
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 30, height: 30)
-                    }
-                }
-                .accessibilityHidden(true)
-            }
-        }
     }
 
     private var list: some View {
@@ -1298,16 +703,6 @@ struct IconsPane: View {
             } else if shown.isEmpty {
                 Text("No results").font(.system(size: 12)).foregroundStyle(Film.secondary)
             }
-        }
-    }
-
-    private func saveKey() {
-        if IconKeyVault.save(key) {
-            key = ""
-            keyProblem = nil
-            hasKey = true
-        } else {
-            keyProblem = "The Keychain did not take the key"
         }
     }
 
@@ -1363,9 +758,9 @@ private struct IconRow: View {
 
 // MARK: Checks
 
-/// --icons-test <dir>: what the packs hold and find on this Mac, folder maker samples, a new icon
-/// written for Finder on a scratch folder and on a scratch copy of an app (then taken off again),
-/// and pictures of the picker. Changes nothing outside <dir>: no saved setting, no real app.
+/// --icons-test <dir>: folder maker samples, a new icon written for Finder on a scratch folder and on
+/// a scratch copy of an app (then taken off again), and pictures of the picker. Changes nothing
+/// outside <dir>: no saved setting, no real app.
 @MainActor
 enum IconCheck {
     static func run() -> Bool {
@@ -1374,12 +769,6 @@ enum IconCheck {
         let directory = args[index + 1]
         // Nothing read here is ever saved back.
         LayoutStore.shared.persists = false
-        let studio = IconStudio.shared
-        for pack in IconPack.allCases {
-            let found = studio.targets(for: pack)
-            print(pack.title + ": " + String(pack.keys.count) + " pictures, " + String(found.count) + " things here: " + found.map(\.name).joined(separator: ", "))
-        }
-        print("macOSicons.com key " + (IconKeyVault.has() ? "saved" : "not saved"))
 
         let samples: [(String, FolderStyle)] = [
             ("plain", FolderStyle()),
@@ -1407,26 +796,20 @@ enum IconCheck {
         if !FileManager.default.fileExists(atPath: app) {
             try? FileManager.default.copyItem(atPath: "/System/Applications/Calculator.app", toPath: app)
         }
-        if let url = IconPack.clay.url(forKey: "com.apple.finder"), let image = IconStudio.image(at: url) {
+        if let image = FolderArt.make(FolderStyle(color: .blue, symbol: "star.fill")) {
             report("app copy", path: app, image: image)
         }
 
         let picker = IconPicker.shared
-        picker.open("/System/Library/CoreServices/Finder.app", tab: .packs)
+        picker.open("/System/Library/CoreServices/Finder.app")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             MainActor.assumeIsolated {
                 if let window = picker.window { AppDelegate.captureWindow(window, to: directory + "/icon-picker-app.png") }
-                picker.open(NSHomeDirectory() + "/Downloads", tab: .folder)
+                picker.open(NSHomeDirectory() + "/Downloads")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                     MainActor.assumeIsolated {
                         if let window = picker.window { AppDelegate.captureWindow(window, to: directory + "/icon-picker-folder.png") }
-                        picker.open(NSHomeDirectory() + "/Downloads", tab: .web)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                            MainActor.assumeIsolated {
-                                if let window = picker.window { AppDelegate.captureWindow(window, to: directory + "/icon-picker-web.png") }
-                                exit(0)
-                            }
-                        }
+                        exit(0)
                     }
                 }
             }

@@ -4,8 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // The panes of the settings window that belong to the dock, plus Windows and Permissions. The
-// panes of the notch panel are in NotchSettings.swift and the wallpaper pane is in
-// WallpaperStudio.swift. Shared rows and the dock preview are in SettingsView.swift.
+// panes of the notch panel are in NotchSettings.swift. Shared rows and the dock preview are in
+// SettingsView.swift.
 
 private func percent(_ value: Double) -> String { String(Int((value * 100).rounded())) + "%" }
 private func points(_ value: Double) -> String { String(Int(value.rounded())) + " pt" }
@@ -46,7 +46,6 @@ struct GeneralPane: View {
                     get: { loginEnabled },
                     set: { setLogin($0) }
                 ))
-                FeatureToggle("opening")
                 if let loginError {
                     Label(loginError, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11))
@@ -146,7 +145,6 @@ struct DockPane: View {
                 )
                 .onChange(of: prefs.perDisplay) { SecondaryDocks.shared.apply() }
             }
-            DrawerSettings()
             DockClickSettings()
         }
     }

@@ -10,14 +10,12 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - One bar of tiles: widgets and apps side by side. Every tile is one height; widgets come in compact, medium and wide
 - Widgets: dot-matrix, digital and Numerals clocks and a time converter; date, month, days left, Daylight, next events;
   a system monitor (CPU, GPU, memory, temperature and fan); CPU, memory, network, disk, battery, memory and CPU by app;
-  now playing (Music and Spotify); Pomodoro, Focus and background sound; weather; a wallpaper stepper; the total of a
-  Tally sheet
+  now playing (Music and Spotify); Pomodoro, Focus and background sound; weather; the total of a Tally sheet
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
 - Look: twelve palettes, or tint, blur, tile color and accent of your own; a palette matched to the wallpaper;
   a custom picture for any app icon
-- Wallpaper: gradients Perch draws, and any picture redrawn as rings
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
@@ -136,13 +134,9 @@ place. Add Widgets opens the library: every tile with a live preview, and eighte
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
 onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Choose Icon.
 
-The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons and the wallpapers Perch
-made are in the same folder.
+The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder.
 
-The chevron at the left end of the bar opens the drawer, a row above the dock with emoji (typed into the app in
-front, or copied without Accessibility), system controls, chosen apps and Shortcuts. Settings > Behavior > Drawer picks
-the sections, the emoji, the controls and the apps; right-click anything in the drawer to remove it. The notch
-panel's + menu has Presets for the panel.
+The notch panel's + menu has Presets for the panel.
 
 ## Apps, links and spacers
 
@@ -263,7 +257,6 @@ Command-9 open the first nine panes. The window can be made taller.
 | Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
 | Tally | The switch for Tally, How to Use (a worked sheet, the clicks and keys of the window, and a button that opens the sheet in Tally), its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the keys |
 | Carrier | Pictures from a phone to this Mac |
-| Wallpaper | Light and abstract gradients, rings from any picture, set as wallpaper, put the earlier one back |
 | Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Full Disk Access, Calendar |
 
 Every part of Perch can be switched off. The Features pane lists all the switches in one place: the dock and its
@@ -391,7 +384,7 @@ the Dock as it found it on quit.
 - `Sources/Perch/SystemStats.swift`, `StatsWidgets.swift`: sensors and the system tiles
 - `Sources/Perch/TimeWidgets.swift`, `Widgets.swift` (music), `Pomodoro.swift`, `Weather.swift`, `Extras.swift` (background sound)
 - `Sources/Perch/FolderTiles.swift`, `Tiles.swift`, `Shelf.swift`: apps, folders and utility tiles
-- `Sources/Perch/Spaces.swift`, `Library.swift`, `WallpaperStudio.swift`: Space switcher and keys, widget library, wallpapers
+- `Sources/Perch/Spaces.swift`, `Library.swift`: Space switcher and keys, widget library
 - `Sources/Perch/Notch.swift`, `NotchView.swift`, `NotchStore.swift`: the notch panel (windows and pointer, views, settings and tiles)
 - `Sources/Perch/Notices.swift`, `NotchTools.swift`, `Clipboard.swift`: notices; countdown and shelf actions; clipboard history
 - `Sources/Perch/MusicStyles.swift`, `PlayerWindow.swift`, `LayerMotion.swift`: music cards and lyrics, the full-screen and
@@ -456,8 +449,8 @@ Any plain setting can be tried without saving it: `-iconSize 44`, `-showSpaces N
 Other checks: `--probe` prints what the sensors read on this Mac. `--idle-test 20` shows the dock for 20 seconds
 and prints the processor time it used. `--notch-test 12` does the same for the notch panel alone, and prints what
 it measured on each display (`--demo` adds a track and a timer, `--open home` measures the open panel). Run a
-check once after each build before you trust its number: the first launch of a new build does extra work. `--wallpaper-test /some/folder` writes sample wallpapers (rings from the
-desktop picture, or from `--picture file`). `--sound-test` prints the loudness of each background sound.
+check once after each build before you trust its number: the first launch of a new build does extra work.
+`--sound-test` prints the loudness of each background sound.
 
 `--layout-check` reads a made-up `layout.json` and `notch.json` that hold every retired tile kind, a kind Perch never
 had and entries that are not tiles, first as Perch reads them now and then as if every retired kind were already
@@ -511,7 +504,7 @@ takes fewer pictures of the window, the ones the website and the What's New page
 - Focus tile (library, Focus; medium or wide; dock or panel): a switch that turns a session on, the time left,
   and how much is kept away. A click on the time steps through 25, 50 and 90 minutes; the menu has more lengths.
 - Tiles: Quick Toggles (Focus through a shortcut you name "Perch Focus", dark mode, keep awake, desktop icons,
-  microphone), Screen Time (apps in front today, counted by Perch
+  microphone; from its right-click menu also brightness, volume, mute, lock screen and Wi-Fi), Screen Time (apps in front today, counted by Perch
   itself, paused while idle or locked), Listening (this week's artists and tracks, from Perch's own log).
 - Text from pictures: Copy Text on the Shelf tab and on picture clips, and Control-Option-Command-T to drag a box
   on the screen (English, Vietnamese, Chinese where macOS reads them).

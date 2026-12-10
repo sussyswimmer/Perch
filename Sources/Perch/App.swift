@@ -71,17 +71,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let args = CommandLine.arguments
         let prefs = Prefs.shared
 
-        // Development aids that draw nothing: print the sensors, or write sample wallpapers.
+        // A development aid that draws nothing: print the sensors.
         if args.contains("--probe") {
             runProbe()
             return
         }
         // The cleanup's rules, or the uninstaller's finder, on this Mac or a made-up home; nothing moves.
         if CleanupCheck.run() { return }
-        if let directory = argument(after: "--wallpaper-test") {
-            WallpaperStudio.shared.writeSamples(to: directory, picture: argument(after: "--picture").map { URL(fileURLWithPath: $0) })
-            exit(0)
-        }
 
         if args.contains("--sound-test") {
             print(Ambience.describe())
@@ -94,11 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Carrier checks: pictures of the arrival, or its server alone with a test key.
         if CarrierCheck.run() { return }
-        // The opening animation alone, with pictures of it along the way.
-        if OpeningCheck.run() { return }
         // The lock screen music card for a moment, with a made-up song.
         if LockScreenCheck.run() { return }
-        // Icons: the packs, the folder maker, a Finder write on scratch copies, and the picker.
+        // Icons: the folder maker, a Finder write on scratch copies, and the picker.
         if IconCheck.run() { return }
         // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
         if UpdateCheck.run() { return }
@@ -219,32 +213,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let updated = Updater.shared.justUpdated || AfterUpdate.previous != nil
         // The Perch film plays each time Perch opens, and the rest waits for it (IntroFilm.swift).
         guard WhatsNew.shared.film, IntroFilm.shared.available else {
-            welcome(firstRun: firstRun, updated: updated, filmed: false)
+            welcome(firstRun: firstRun, updated: updated)
             return
         }
         IntroFilm.shared.play { [weak self] in
-            self?.welcome(firstRun: firstRun, updated: updated, filmed: true)
+            self?.welcome(firstRun: firstRun, updated: updated)
         }
     }
 
-    /// What comes up once Perch has started. After the film the opening card stays away: the film
-    /// has already ended on the mark.
-    private func welcome(firstRun: Bool, updated: Bool, filmed: Bool) {
-        let opening = Prefs.shared.openingAnimation && !filmed
+    /// What comes up once Perch has started.
+    private func welcome(firstRun: Bool, updated: Bool) {
         if WhatsNew.shared.launched(updated: updated && !firstRun) {
             // An update opened this copy: the page about it comes up instead of Settings.
         } else if updated && !firstRun {
             // An update with no page: back to work without a window.
         } else if firstRun {
-            // The first run is three short steps, not all of Settings. The opening animation
-            // plays once, into that window.
+            // The first run is three short steps, not all of Settings.
             FirstRun.shared.show()
         } else if !LaunchContext.atLogin {
-            // Opening Perch opens Settings.
-            showSettings(opening: opening)
-        } else if opening {
-            // At login Perch starts without a window: the card plays and fades.
-            OpeningAnimation.shared.play()
+            // Opening Perch opens Settings at once. At login Perch starts without a window.
+            showSettings()
         }
     }
 
@@ -309,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             LicenseGate.shared.show { [weak self] in self?.start() }
             return true
         }
-        showSettings(opening: Prefs.shared.openingAnimation)
+        showSettings()
         return true
     }
 
@@ -438,22 +426,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// True while the settings window can be seen: open, not minimized and not covered.
     var settingsOnScreen: Bool { settingsWindow?.occlusionState.contains(.visible) ?? false }
 
-    /// Brings up Settings. With `opening`, and the window not already up, Perch's icon opens out into
-    /// it (OpeningAnimation).
-    func showSettings(pane: SettingsPane? = nil, opening: Bool = false) {
+    /// Brings up Settings at once.
+    func showSettings(pane: SettingsPane? = nil) {
         if let pane { SettingsRouter.shared.pane = pane }
         // A search left in the field would keep the sidebar on old results.
         if pane != nil || !settingsVisible { SettingsRouter.shared.query = "" }
         Wallpaper.shared.load()
-        let wasVisible = settingsVisible
         let window = settingsWindow ?? makeSettingsWindow()
         NSApp.activate(ignoringOtherApps: true)
-        if opening, !wasVisible {
-            OpeningAnimation.shared.play(into: window)
-        } else {
-            window.alphaValue = 1
-            window.makeKeyAndOrderFront(nil)
-        }
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// The settings window: dark from edge to edge, whatever the system's appearance, so it
@@ -548,11 +529,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if args.contains("--demo-focus") { FocusSession.shared.showDemo() }
         if args.contains("--edit") { DockUI.shared.editing = true }
-        // --drawer emoji (or controls, apps, shortcuts) opens the drawer above the dock on that section.
-        if let name = argument(after: "--drawer"), let section = DrawerSection(rawValue: name) {
-            DrawerStore.shared.section = section
-            DrawerStore.shared.open = true
-        }
     }
 
     /// Writes dock.png, library.png and one settings-<pane>.png per settings pane.

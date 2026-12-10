@@ -141,14 +141,6 @@ enum FeatureCatalog {
             set: { Prefs.shared.showSpaces = $0 }
         ),
         FeatureSwitch(
-            id: "dock.drawer", title: "Drawer above the dock", needs: "dock",
-            isOn: { DrawerStore.shared.enabled },
-            set: {
-                DrawerStore.shared.enabled = $0
-                if !$0 { DrawerStore.shared.open = false }
-            }
-        ),
-        FeatureSwitch(
             id: "dock.spaceKeys", title: "Keys that switch Spaces",
             isOn: { Prefs.shared.spaceKeys != .off },
             set: { on in
@@ -509,11 +501,6 @@ enum FeatureCatalog {
                 Prefs.shared.menuBarIcon = $0
                 AppDelegate.shared?.applyStatusItem()
             }
-        ),
-        FeatureSwitch(
-            id: "opening", title: "Opening animation",
-            isOn: { Prefs.shared.openingAnimation },
-            set: { Prefs.shared.openingAnimation = $0 }
         ),
         FeatureSwitch(
             id: "screenTime", title: "Screen time count",

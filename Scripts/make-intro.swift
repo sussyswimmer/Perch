@@ -7,9 +7,9 @@
 // the head toward the tail and gathers; the lines close in on the bird and fill with light, the
 // perch line draws in to the branch, and the film rests on the plain white mark.
 //
-// The frame is the Settings window (840 x 800 points) at twice its size, and the mark ends
-// exactly where OpeningAnimation puts it, so the app carries on from the last frame without a
-// jump. The last 0.5 seconds are that frame, still.
+// The frame is the Settings window (840 x 800 points) at twice its size, and the mark ends in a
+// 128-point square in its middle, the size of the app icon there. The last 0.5 seconds are that
+// frame, still.
 //
 // Usage: make-intro --video out.mp4 --end end.png [--scale 2] [--stills dir 0.5,1.2,...]
 //                   [--ffmpeg /opt/homebrew/bin/ffmpeg]
@@ -54,8 +54,8 @@ let width = Int(stagePoints.width * scale)
 let height = Int(stagePoints.height * scale)
 let count = width * height
 
-/// Where OpeningAnimation draws the mark: a 128-point square in the middle of the window, the
-/// mark in the part of it the app icon gives the bird.
+/// Where the film ends on the mark: a 128-point square in the middle of the window, the mark in
+/// the part of it the app icon gives the bird.
 let side: CGFloat = 128
 let box = CGRect(x: stagePoints.width / 2 - side / 2, y: stagePoints.height / 2 - side / 2, width: side, height: side)
 let area = CGRect(x: box.minX + side / 2 - side * 0.334, y: box.minY + side * 0.183, width: side * 0.668, height: side * 0.668)
