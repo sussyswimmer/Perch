@@ -1,0 +1,76 @@
+{
+  "version": "0.16.0",
+  "date": "2026-12-10",
+  "title": "A smaller Perch",
+  "dek": "About fifty toys and repeats are gone, so what is left is what you use every day. And Tally is now called Calculator.",
+  "hero": "hero.png",
+  "heroAlt": "A screen with Perch on it: the notch panel open on the Widgets tab with now playing, a dot-matrix clock and the battery, and below it the dock in the Deep Work preset.",
+  "blocks": [
+    {
+      "heading": "Made for work"
+    },
+    {
+      "text": "Perch 0.16 takes out the parts that were toys or did the same job as something else. The dock and its tiles, the notch panel, the launcher, Portal, the Wheel, the music players and the AI all stay."
+    },
+    {
+      "heading": "What left"
+    },
+    {
+      "list": [
+        "**Screen Glow** and **Desktop Lyrics**.",
+        "The bird, GIF and sticker, Picture, Words, Wallpaper and Habits tiles.",
+        "The analog and world clocks and the GPU and Temperature tiles. Numerals, the Time Converter and the System Monitor do their jobs.",
+        "The drawer above the dock, Wallpaper Studio, the opening animation and the themed dock presets.",
+        "The Fur and Clay icon packs and the macOSicons.com search.",
+        "The notch panel's search field, the camera and microphone dots, the volume and brightness meters and the Messages notice.",
+        "The quick panel grid, the tool ring, Cleaning Mode, Cat Mode and the old Scratchpad window."
+      ]
+    },
+    {
+      "heading": "Your setup comes with you"
+    },
+    {
+      "text": "The first time 0.16 opens, it tidies up once. A tile that left becomes the nearest one that stayed: an analog clock becomes the round Numerals clock, a world clock adds its city to the Time Converter, and a GPU or Temperature tile becomes the System Monitor. Before it saves, Perch keeps a copy of your old layout as **layout-with-retired-tiles.json** in its Application Support folder."
+    },
+    {
+      "image": "tiles.png",
+      "alt": "Two docks. One with a round Numerals clock, a wide now-playing tile and a days-left grid. One with a dot-matrix clock, the System Monitor with CPU, GPU, memory, temperature and fan, CPU by app and free disk space."
+    },
+    {
+      "text": "Apps you kept in the drawer come back as an App Group tile named Drawer. Fur and Clay icons already in your dock stay there as custom icons."
+    },
+    {
+      "heading": "Perch Cleaner"
+    },
+    {
+      "text": "Perch Cleaner keeps **Cleanup** and **Applications**, with its Leftovers and Updates lists. Space Lens, Startup & Extensions and Scan Everything are gone. Anything you turned off on the Startup page stays off."
+    },
+    {
+      "image": "cleaner.png",
+      "alt": "Perch Cleaner with two pages in its sidebar, Cleanup and Applications, and the Cleanup page ready to scan caches, logs, leftovers of deleted apps and the Trash."
+    },
+    {
+      "heading": "Tally is now Calculator"
+    },
+    {
+      "text": "The notepad that works out each line as you type has a plain name. Your sheets, its key and its launcher favorites are where they were, and typing tally in the launcher still finds it."
+    },
+    {
+      "image": "calculator.png",
+      "alt": "The Calculator window with a sheet named Trip to Da Nang: flights, nights, hotel and food, a subtotal with tax, a taxi in euros shown in dollars, and a total of $2,729.91."
+    },
+    {
+      "heading": "Small changes"
+    },
+    {
+      "list": [
+        "Quick Toggles has new buttons for brightness, volume, mute, lock screen and Wi-Fi.",
+        "Where the notch panel's search field was, a button opens the launcher.",
+        "The Perch film plays on the first run, after an update and from **Play Perch Film**, not at every login.",
+        "Custom icons change only Perch's dock. The first time 0.16 opens, it takes the icons Perch put on apps and folders in Finder back off.",
+        "The full-screen player has an arrow that puts your earlier wallpaper back.",
+        "Now Playing settings are in the Notch group of Settings."
+      ]
+    }
+  ]
+}
