@@ -131,7 +131,7 @@ final class NotchStore: ObservableObject {
         if let data = try? Data(contentsOf: Self.fileURL), let saved = try? JSONDecoder().decode(TileList.self, from: data) {
             // A tile of a kind Perch no longer has becomes the nearest kept one or is left out (Migrations.swift).
             tiles = saved.tiles
-            if saved.changed { Migrations.keepCopy(of: data, as: "notch-with-retired-tiles.json") }
+            if saved.changed { Migrations.keepCopy(of: data, as: Migrations.notchCopy) }
         } else {
             // A first launch starts with no widgets in the panel; it shows "Add a widget".
             tiles = []
@@ -149,6 +149,8 @@ final class NotchStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(tiles) else { return }
+        // The panel as it was before the trim is kept before it is first saved over.
+        Migrations.writeCopy(Migrations.notchCopy)
         try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
         try? data.write(to: Self.fileURL, options: .atomic)
     }

@@ -81,10 +81,6 @@ struct DotDisplay: View {
     let text: String
     var lit: Color
     var unlit: Color
-    /// Kept for callers. The film draws no glow, so it does nothing.
-    var glow = false
-    /// False draws only the lit dots, for small labels on a plain background.
-    var field = true
     @Environment(\.tile) private var t
 
     var body: some View {
@@ -96,8 +92,8 @@ struct DotDisplay: View {
             guard columns > 0, size.width > 4, size.height > 4 else { return }
             // The pitch that fits the text with a one-dot margin in both directions.
             let pitch = min(size.height / CGFloat(DotFont.rows + 2), size.width / CGFloat(columns + 2))
-            let totalColumns = field ? max(columns, Int(size.width / pitch)) : columns
-            let totalRows = field ? max(DotFont.rows, Int(size.height / pitch)) : DotFont.rows
+            let totalColumns = max(columns, Int(size.width / pitch))
+            let totalRows = max(DotFont.rows, Int(size.height / pitch))
             let originX = (size.width - CGFloat(totalColumns) * pitch) / 2
             let originY = (size.height - CGFloat(totalRows) * pitch) / 2
             let startColumn = (totalColumns - columns) / 2
@@ -116,7 +112,7 @@ struct DotDisplay: View {
                     let c = column - startColumn
                     if r >= 0, r < DotFont.rows, c >= 0, c < columns, cells[r][c] {
                         on.addEllipse(in: rect)
-                    } else if field {
+                    } else {
                         off.addEllipse(in: rect)
                     }
                 }

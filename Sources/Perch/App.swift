@@ -166,8 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
-        // Once, after the trim: puts back what removed features changed in Finder, the Keychain and
-        // the dock, moves their settings, and moves the drawer's apps into the dock (Migrations.swift).
+        // Once, after the trim: puts back what removed features changed in Finder and the Keychain,
+        // moves their settings, and moves the drawer's apps into the dock (Migrations.swift).
         Migrations.healOnce()
         installSignalHandlers()
         License.shared.startChecks()
@@ -423,8 +423,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// True while the settings window is on screen. Lets its panes stop polling when it is closed.
     var settingsVisible: Bool { settingsWindow?.isVisible ?? false }
-    /// True while the settings window can be seen: open, not minimized and not covered.
-    var settingsOnScreen: Bool { settingsWindow?.occlusionState.contains(.visible) ?? false }
 
     /// Brings up Settings at once.
     func showSettings(pane: SettingsPane? = nil) {
@@ -810,7 +808,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// A picture of one of Perch's own windows as the window server draws it, glass included.
+    /// A picture of one of Perch's own windows as the window server draws it.
     /// The function is looked up by name because this kit no longer declares it.
     static func captureWindow(_ window: NSWindow, to path: String) {
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
@@ -837,21 +835,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let rect = CGRect(x: frame.minX, y: main.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
         // The window and everything below it (4 | 8), at full resolution (8).
         capture(rect, list: 4 | 8, window: UInt32(window.windowNumber), image: 8, to: path)
-    }
-
-    /// A picture of the main screen with only Perch's own windows on it, nothing of other apps
-    /// and not the desktop, at one pixel a point.
-    static func captureOwnWindows(to path: String) {
-        typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
-        guard let main = NSScreen.screens.first,
-              let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray")
-        else { return }
-        let ids = NSApp.windows.filter(\.isVisible).map { UnsafeRawPointer(bitPattern: UInt(UInt32($0.windowNumber))) }
-        var values = ids
-        guard let list = CFArrayCreate(nil, &values, values.count, nil) else { return }
-        let create = unsafeBitCast(symbol, to: Capture.self)
-        guard let picture = create(CGRect(origin: .zero, size: main.frame.size), list, 16)?.takeRetainedValue() else { return }
-        try? NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
     private static func capture(_ rect: CGRect, list: UInt32, window: UInt32, image: UInt32, to path: String) {

@@ -169,8 +169,8 @@ struct Look: Codable, Equatable {
     var mono: Bool
     var radius: Double
     var border: Double
-    /// Kept so layouts saved with a picture in the bar still read. The bar shows no picture now,
-    /// and the picture stays in Perch's folder.
+    /// The picture a layout once put in the bar, by file name. The bar shows no picture now; the
+    /// name stays so a re-save drops nothing the user set, and the picture stays in Perch's folder.
     var barImage: String?
 }
 
@@ -344,7 +344,7 @@ final class LayoutStore: ObservableObject {
                 var taken: Set<String> = [file.spaces[current].id]
                 displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
                 // A layout that held tiles Perch no longer has is kept as it was (Migrations.swift).
-                if Migrations.changes(layout: data) { Migrations.keepCopy(of: data, as: "layout-with-retired-tiles.json") }
+                if Migrations.changes(layout: data) { Migrations.keepCopy(of: data, as: Migrations.layoutCopy) }
                 separateAppRows(original: data)
                 adoptFilmLooks()
                 adoptSoftLooks()
@@ -589,6 +589,8 @@ final class LayoutStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(LayoutFile(current: current, spaces: spaces, displays: displays.isEmpty ? nil : displays)) else { return }
+        // The layout as it was before the trim is kept before it is first saved over.
+        Migrations.writeCopy(Migrations.layoutCopy)
         try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         try? data.write(to: Self.fileURL, options: .atomic)
     }

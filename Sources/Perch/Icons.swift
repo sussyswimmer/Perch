@@ -40,9 +40,8 @@ final class IconStudio: ObservableObject {
             DockModel.shared.forgetIcons()
         }
     }
-    /// Where each new icon came from, by path: "file" or "folder". Icons saved from macOSicons.com,
-    /// which is gone, read as Custom. The Fur and Clay packs' icons left the dock with the packs
-    /// (Migrations.swift).
+    /// Where each new icon came from, by path: "file" or "folder". Icons saved from macOSicons.com
+    /// or the Fur and Clay packs, which are gone, stay in the dock and read as Custom.
     @Published private(set) var sources: [String: String] {
         didSet { defaults.set(sources, forKey: "icons.sources") }
     }

@@ -352,7 +352,7 @@ struct TogglesTile: View {
     @ObservedObject private var system = SystemToggles.shared
 
     private static let standard = ["dnd", "dark", "awake", "icons", "mic"]
-    /// The system's controls that were in the drawer above the dock: brightness, volume, lock and Wi-Fi.
+    /// The system's controls: brightness, volume, mute, lock screen and Wi-Fi.
     private static let controls = ["brighter", "dimmer", "louder", "quieter", "mute", "lock", "wifi"]
     /// Buttons that do one thing each press, with no on or off to show.
     private static let momentary: Set<String> = ["brighter", "dimmer", "louder", "quieter", "mute", "lock"]

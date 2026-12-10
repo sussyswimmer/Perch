@@ -85,19 +85,36 @@ enum Migrations {
         return read?.spaces?.contains { $0.tiles?.changed ?? false } ?? false
     }
 
+    /// The copies of layout.json and notch.json as they were, by the name they are kept under.
+    static let layoutCopy = "layout-with-retired-tiles.json"
+    static let notchCopy = "notch-with-retired-tiles.json"
+    /// Copies read at launch and not written yet, by name.
+    @MainActor private static var waitingCopies: [String: Data] = [:]
+
     /// Keeps a saved file as it was, once, beside the one Perch writes from now on, so the tiles the
     /// table changed or left out can still be found. Written a moment later, as the app rows are in
-    /// Layout.swift: a snapshot run says only after launch that nothing may be saved.
+    /// Layout.swift: a snapshot run says only after launch that nothing may be saved. A save over
+    /// the file before then writes the copy first (writeCopy), so a quit right after launch keeps it.
     @MainActor
     static func keepCopy(of data: Data, as name: String) {
+        waitingCopies[name] = data
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             MainActor.assumeIsolated {
                 guard LayoutStore.shared.persists, NotchStore.shared.persists else { return }
-                let url = LayoutStore.directory.appendingPathComponent(name)
-                guard !FileManager.default.fileExists(atPath: url.path) else { return }
-                try? data.write(to: url, options: .atomic)
+                writeCopy(name)
             }
         }
+    }
+
+    /// Writes the copy kept under a name if it still waits. Called by the stores before they save
+    /// over the file it was read from, and never in a run that saves nothing.
+    @MainActor
+    static func writeCopy(_ name: String) {
+        guard let data = waitingCopies.removeValue(forKey: name) else { return }
+        let url = LayoutStore.directory.appendingPathComponent(name)
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 }
 
@@ -355,7 +372,6 @@ extension Migrations {
         healFinderIcons(defaults)
         healSidebarSpacers(defaults, folder: LayoutStore.directory.appendingPathComponent("Spacers", isDirectory: true))
         forgetIconSiteKey()
-        dropPackIcons(defaults)
         moveDrawerApps(defaults)
         healSettings(defaults, directory: LayoutStore.directory)
         defaults.set(healVersion, forKey: healKey)
@@ -456,26 +472,6 @@ extension Migrations {
             kSecAttrAccount as String: "macosicons",
         ]
         if SecItemDelete(item as CFDictionary) == errSecSuccess { NSLog("Perch: the macOSicons.com key was taken out of the Keychain.") }
-    }
-
-    // MARK: The Fur and Clay icons
-
-    /// The Fur and Clay packs are gone, and the dock shows the apps and folders they changed with
-    /// their own icons again, as the packs' Remove button did. Icons the user picked one by one
-    /// stay. Only the dock's list changes: the pictures stay in the Icons folder. Read before the
-    /// dock and the icon settings start, so they load the shorter lists.
-    static func dropPackIcons(_ defaults: UserDefaults) {
-        var sources = defaults.dictionary(forKey: "icons.sources") as? [String: String] ?? [:]
-        let packed = sources.filter { $0.value == "fur" || $0.value == "clay" }.map(\.key)
-        guard !packed.isEmpty else { return }
-        var custom = defaults.dictionary(forKey: "customIcons") as? [String: String] ?? [:]
-        for path in packed {
-            custom[path] = nil
-            sources[path] = nil
-        }
-        defaults.set(custom, forKey: "customIcons")
-        defaults.set(sources, forKey: "icons.sources")
-        NSLog("Perch: %d icons of the Fur and Clay packs left the dock.", packed.count)
     }
 
     // MARK: The drawer's apps
@@ -580,11 +576,15 @@ extension Migrations {
     /// The quick panel (⌃⌘V) and the tool ring showed the same favorite tools. For anyone who had
     /// either key on, or picked the tools themselves (the panel and the ring also opened from the
     /// launcher and the menu bar), those tools join the launcher's favorites in the same order,
-    /// after the ones there already. Then both are off, and their keys are given back.
+    /// after the ones there already. Then both are off, and their keys are given back. Marked done,
+    /// so a tool the user later takes out of the launcher's favorites stays out.
     static func moveQuickPanel(_ defaults: UserDefaults) {
+        let doneKey = "tools.panelMoved"
+        let moved = defaults.bool(forKey: doneKey)
+        defaults.set(true, forKey: doneKey)
         let keyOn = defaults.bool(forKey: "tools.quickPanel") || defaults.bool(forKey: "tools.radial")
         let saved = defaults.string(forKey: "tools.favorites")
-        if keyOn || saved != nil {
+        if !moved, keyOn || saved != nil {
             let picked = (saved ?? standardPanelFavorites).split(whereSeparator: { $0 == "\n" || $0 == "," })
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { panelTools.contains($0) }

@@ -1044,30 +1044,6 @@ struct PickerRow<Value: Hashable, Options: View>: View {
     }
 }
 
-/// Two to four choices side by side, as segments in one rounded track on the right of the row.
-struct SegmentRow<Value: Hashable>: View {
-    let title: String
-    @Binding var selection: Value
-    let options: [Value]
-    let label: (Value) -> String
-
-    init(_ title: String, selection: Binding<Value>, options: [Value], label: @escaping (Value) -> String) {
-        self.title = title
-        _selection = selection
-        self.options = options
-        self.label = label
-    }
-
-    var body: some View {
-        LabeledContent {
-            FilmSegments(title, selection: $selection, options: options, label: label)
-                .fixedSize()
-        } label: {
-            Text(title)
-        }
-    }
-}
-
 // MARK: Dock preview
 
 /// The desktop picture, so the preview shows the dock over what is really behind it.

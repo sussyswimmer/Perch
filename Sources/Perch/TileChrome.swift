@@ -54,8 +54,6 @@ struct TileStyle {
     /// The corner of a tile: the bar's corner less the space between them, never more than a
     /// third of the tile.
     var radius: CGFloat { max(4, min(h * 0.3, (CGFloat(look.radius) - 7) * u)) }
-    /// The corner of the bar these tiles sit in.
-    var barRadius: CGFloat { CGFloat(look.radius) * u }
 
     func signal(_ signal: Signal) -> Color {
         signal == .up ? fg.opacity(0.5) : fg

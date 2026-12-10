@@ -295,8 +295,6 @@ final class CleanupWindow {
 
     private init() {}
 
-    var isKey: Bool { window?.isKeyWindow == true }
-
     func show(_ section: CleanupSection = .cleanup) {
         CleanupRouter.shared.section = section.ready ? section : .cleanup
         let window = self.window ?? make()
