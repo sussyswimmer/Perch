@@ -659,7 +659,7 @@ final class Launcher: ObservableObject {
             out.append(Entry(id: "act.notes.new", title: "Create Note", kind: "Command", icon: .tile("square.and.pencil", Color(hex: "#F5A524")), keywords: ["new", "note", "notes", "write"], target: .action("notes.new")))
         }
         if TallyWindow.enabled {
-            out.append(Entry(id: "act.tally.open", title: "Tally", kind: "Command", icon: .tile("plus.forwardslash.minus", Color(hex: "#12A594")), keywords: ["tally", "calculator", "sheet", "sheets", "sums"], target: .action("tally.open")))
+            out.append(Entry(id: "act.tally.open", title: "Calculator", kind: "Command", icon: .tile("plus.forwardslash.minus", Color(hex: "#12A594")), keywords: ["tally", "calculator", "sheet", "sheets", "sums"], target: .action("tally.open")))
             out.append(Entry(id: "act.tally.new", title: "New Sheet", kind: "Command", icon: .tile("square.and.pencil", Color(hex: "#12A594")), keywords: ["new", "sheet", "tally", "calculator"], target: .action("tally.new")))
         }
         out.append(Entry(id: "act.quicklink.new", title: "Create Quicklink", kind: "Command", icon: .tile("link.badge.plus", Color(hex: "#0090FF")), keywords: ["new", "quicklink", "link", "bookmark"], target: .action("quicklink.new")))
@@ -726,7 +726,9 @@ final class Launcher: ObservableObject {
         if id.hasPrefix("act.util.") { return "Utilities" }
         if id.hasPrefix("ai.") || id == "act.chat" || id == "act.ai.undo" { return "AI" }
         if id.hasPrefix("act.notes") || id == "page.notes" { return "Floating Notes" }
-        if id.hasPrefix("act.tally") || id == "page.sheets" { return "Tally" }
+        // The Calculator row says Perch, so it reads apart from the Mac's own Calculator app.
+        if id == "act.tally.open" { return "Perch" }
+        if id.hasPrefix("act.tally") || id == "page.sheets" { return "Calculator" }
         if id.hasPrefix("link.") || id == "act.quicklink.new" || id == "page.quicklinks" { return "Quicklinks" }
         if id.hasPrefix("cmd.") { return "System" }
         switch id {

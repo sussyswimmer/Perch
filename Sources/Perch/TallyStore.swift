@@ -170,10 +170,10 @@ final class TallyStore: ObservableObject {
             guard sheets.count < list.count else { return (sheets, true) }
             do {
                 try FileManager.default.copyItem(at: url, to: kept)
-                NSLog("Perch: some Tally sheets could not be read. The file was copied to %@", kept.lastPathComponent)
+                NSLog("Perch: some Calculator sheets could not be read. The file was copied to %@", kept.lastPathComponent)
                 return (sheets, true)
             } catch {
-                NSLog("Perch: some Tally sheets could not be read, and the file could not be copied: %@", error.localizedDescription)
+                NSLog("Perch: some Calculator sheets could not be read, and the file could not be copied: %@", error.localizedDescription)
                 return (sheets, false)
             }
         }
@@ -274,7 +274,7 @@ final class TallyStore: ObservableObject {
         dirtySince = nil
         guard !demo else { return }
         guard !blocked else {
-            NSLog("Perch: the Tally sheets were not saved, so the file that could not be read is not written over.")
+            NSLog("Perch: the Calculator sheets were not saved, so the file that could not be read is not written over.")
             return
         }
         Self.write(sheets, to: Self.fileURL)
@@ -291,11 +291,11 @@ final class TallyStore: ObservableObject {
         // the real name in one step: the sheets are never half written or open to others.
         let temp = folder.appendingPathComponent(".sheets-" + UUID().uuidString + ".tmp")
         guard FileManager.default.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            NSLog("Perch: the Tally sheets could not be saved.")
+            NSLog("Perch: the Calculator sheets could not be saved.")
             return false
         }
         if rename(temp.path, url.path) != 0 {
-            NSLog("Perch: the Tally sheets could not be saved (%d).", errno)
+            NSLog("Perch: the Calculator sheets could not be saved (%d).", errno)
             try? FileManager.default.removeItem(at: temp)
             return false
         }
@@ -369,7 +369,7 @@ final class TallyStore: ObservableObject {
         }
         if added > 0 {
             guard save(list) else {
-                NSLog("Perch: Scratchpad's pads were not taken into Tally, because the sheets could not be saved. scratch.json is left as it is.")
+                NSLog("Perch: Scratchpad's pads were not taken into the calculator, because the sheets could not be saved. scratch.json is left as it is.")
                 return .notSaved
             }
             sheets = list
@@ -401,7 +401,7 @@ final class TallyStore: ObservableObject {
             sheets = list
             if current == nil { current = ordered.first?.id }
         }
-        NSLog("Perch: Scratchpad handed %d pads to Tally; its file is now %@.", count, kept ?? "scratch.json, which could not be renamed")
+        NSLog("Perch: Scratchpad handed %d pads to the calculator; its file is now %@.", count, kept ?? "scratch.json, which could not be renamed")
     }
 
     // MARK: Screenshots

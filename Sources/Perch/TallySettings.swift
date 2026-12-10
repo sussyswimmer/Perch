@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-// Tally in Settings: its switch, How to Use, the window, and its key.
+// Calculator in Settings: its switch, How to Use, the window, and its key.
 
 extension FeatureCatalog {
-    static let tally = FeatureGroup(id: "tally", title: "Tally", switches: [
+    static let tally = FeatureGroup(id: "tally", title: "Calculator", switches: [
         FeatureSwitch(
-            id: "tally", title: "Tally",
+            id: "tally", title: "Calculator",
             isOn: { ToolPrefs.shared.tally },
             set: {
                 ToolPrefs.shared.tally = $0
@@ -14,7 +14,7 @@ extension FeatureCatalog {
             }
         ),
         FeatureSwitch(
-            id: "tally.floating", title: "Keep Tally above other windows", needs: "tally",
+            id: "tally.floating", title: "Keep the calculator above other windows", needs: "tally",
             isOn: { ToolPrefs.shared.tallyFloating },
             set: {
                 ToolPrefs.shared.tallyFloating = $0
@@ -51,7 +51,7 @@ struct TallyPane: View {
                 if prefs.tally {
                     SettingsRow(store.sheets.count == 1 ? "1 sheet" : String(store.sheets.count) + " sheets") {
                         Button("Show in Finder") { reveal() }
-                        Button("Open Tally") { TallyWindow.shared.show(compact: false) }
+                        Button("Open Calculator") { TallyWindow.shared.show(compact: false) }
                     }
                 }
             }
@@ -59,7 +59,7 @@ struct TallyPane: View {
                 SettingsSection("How to Use") {
                     TallyHowToSheet()
                     TallyHowToActions()
-                    Button("Open This Sheet in Tally") { TallyHowTo.open() }
+                    Button("Open This Sheet in Calculator") { TallyHowTo.open() }
                 }
                 SettingsSection("Window") {
                     FeatureToggle("tally.floating")
@@ -96,7 +96,7 @@ struct TallyPane: View {
                 }
                 SettingsSection("Keys") {
                     FeatureToggle("tool.tallyKey")
-                    if prefs.tallyKey { ToolKeyRow(id: "tally", title: "Key for Tally") }
+                    if prefs.tallyKey { ToolKeyRow(id: "tally", title: "Key for the calculator") }
                 }
             }
         }

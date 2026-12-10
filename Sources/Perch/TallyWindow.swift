@@ -81,7 +81,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
     /// how high the window floats.
     func apply() {
         let prefs = ToolPrefs.shared
-        Tools.bind("tally", title: "Tally", on: prefs.tally && prefs.tallyKey) { TallyWindow.shared.toggle() }
+        Tools.bind("tally", title: "Calculator", on: prefs.tally && prefs.tallyKey) { TallyWindow.shared.toggle() }
         if !Self.enabled, isOpen { close() }
         if let panel { applyLevel(panel) }
         // Scratchpad's pads, the first time Perch runs with Tally on; never while Perch quits.
@@ -133,7 +133,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         compact = on
         place(panel)
         applyLevel(panel)
-        panel.setAccessibilityTitle(on ? "Tally Scratchpad" : "Tally")
+        panel.setAccessibilityTitle(on ? "Calculator Scratchpad" : "Calculator")
     }
 
     private func place(_ panel: TallyPanel) {
@@ -215,8 +215,8 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         made.isOpaque = false
         made.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         made.appearance = NSAppearance(named: .darkAqua)
-        made.title = "Tally"
-        made.setAccessibilityTitle(compact ? "Tally Scratchpad" : "Tally")
+        made.title = "Calculator"
+        made.setAccessibilityTitle(compact ? "Calculator Scratchpad" : "Calculator")
         made.delegate = self
         made.contentView = NSHostingView(rootView: TallyView())
         place(made)

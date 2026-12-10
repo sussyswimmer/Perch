@@ -136,7 +136,7 @@ enum ToolCatalog {
 
     static let keys = FeatureGroup(id: "tool.keys", title: "Tools on a Key", switches: [
         tool("colorKey", "Key for the color picker", \.colorKey),
-        tool("tallyKey", "Key for Tally", \.tallyKey, needs: "tally"),
+        tool("tallyKey", "Key for the calculator", \.tallyKey, needs: "tally"),
         tool("cameraKey", "Key for the camera mirror", \.cameraKey),
         tool("translateKey", "Key for Capture and Translate", \.translateKey),
         tool("qrKey", "Key for scanning a QR code", \.qrKey),

@@ -642,7 +642,7 @@ enum TallyExport {
                 problem = error.localizedDescription
             }
         }
-        NSLog("Perch: a Tally sheet could not be saved: %@", problem)
+        NSLog("Perch: a Calculator sheet could not be saved: %@", problem)
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "The sheet was not saved"

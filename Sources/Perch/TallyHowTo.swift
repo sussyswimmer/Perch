@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-// How to Use, in Settings > Tally: a short sheet with the answers Tally's own engine gives it, the
-// clicks and keys of the window, and a button that puts the same sheet in Tally to try.
+// How to Use, in Settings > Calculator: a short sheet with the answers the calculator's own engine
+// gives it, the clicks and keys of the window, and a button that puts the same sheet in it to try.
 
 enum TallyHowTo {
     /// The example. No line holds a grouping or decimal mark, a second currency or a date that
@@ -84,7 +84,7 @@ struct TallyHowToSheet: View {
             HStack {
                 FilmLabel("You write")
                 Spacer(minLength: 16)
-                FilmLabel("Tally answers")
+                FilmLabel("Calculator answers")
             }
             .padding(.bottom, 6)
             .accessibilityHidden(true)

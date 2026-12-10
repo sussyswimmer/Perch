@@ -646,7 +646,7 @@ extension Migrations {
                 keys["tally"] = combo
                 cleared.removeAll { $0 == "tally" }
                 defaults.set(true, forKey: "tools.tallyKey")
-                NSLog("Perch: the scratchpad's key now opens Tally.")
+                NSLog("Perch: the scratchpad's key now opens the calculator.")
             }
             keys["scratch"] = nil
             cleared.removeAll { $0 == "scratch" }

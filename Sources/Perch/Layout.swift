@@ -100,7 +100,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .sounds: return ("Background Sound", "Rain, waves, fire or wind, made as it plays.", .focus, [.medium])
         case .toggles: return ("Quick Toggles", "Round switches: Focus, dark mode, keep awake, desktop icons, microphone, brightness, volume, lock screen, Wi-Fi.", .system, [.medium, .wide])
         case .screenTime: return ("Screen Time", "The apps you had in front today, as bars.", .system, [.medium, .wide])
-        case .tally: return ("Tally", "The total of a sheet, or its last lines with their answers.", .system, [.compact, .medium, .wide])
+        case .tally: return ("Calculator", "The total of a sheet, or its last lines with their answers.", .system, [.compact, .medium, .wide])
         case .listening: return ("Listening", "This week's top artists and tracks, and the time you listened.", .music, [.medium, .wide])
         case .weather: return ("Weather", "Conditions now and for the next hours.", .weather, [.compact, .medium, .wide])
         case .apps: return ("App Row", "The row of apps of layouts saved before Perch 0.6.", .apps, [.compact])

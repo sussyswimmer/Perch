@@ -710,7 +710,7 @@ enum TallyCheck {
             && TallyCompletion.start(in: "5 x #zz", names: near) == nil))
         out.append(("the tags of a sheet", TallyCompletion.tags(in: ["# Heading", "$20 lunch #food", "total of #Food", "#fees_2 x", "a#b"]) == ["#food", "#fees_2"]))
 
-        // How to Use in Settings > Tally: the answers its sheet shows, that its lines also read where
+        // How to Use in Settings > Calculator: the answers its sheet shows, that its lines also read where
         // a comma is the decimal mark, and the name of the sheet its button makes.
         let howTo = TallyHowTo.read(locale: Locale(identifier: "en_US"))
         let howToAnswers = howTo.rows.map(\.answer)
@@ -773,7 +773,7 @@ enum TallyCheck {
         var passed = 0
         var failed = 0
         var skipped = 0
-        print("Tally check, phase " + String(phase) + ", US English, fixed rates")
+        print("Calculator check, phase " + String(phase) + ", US English, fixed rates")
         for group in groups {
             guard all || group.phase <= phase else {
                 skipped += group.rows.count

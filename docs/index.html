@@ -246,7 +246,7 @@ code{font-family:var(--mono);font-size:.9em}
     <a class="opt" href="#bar">The bar</a>
     <a class="opt" href="#notch">Notch</a>
     <a class="opt" href="#music">Music</a>
-    <a class="opt" href="#tally">Tally</a>
+    <a class="opt" href="#calculator">Calculator</a>
     <a href="#install">Install</a>
     <a href="https://github.com/sussyswimmer/Perch">GitHub</a>
   </nav>
@@ -315,7 +315,7 @@ code{font-family:var(--mono);font-size:.9em}
     <div class="inv">
       <div class="inv__row"><h3 class="label">Clock</h3><ul class="inv__tiles" role="list"><li>Dot Clock</li><li>Digital Clock</li><li>Numerals</li><li>Time Converter</li></ul></div>
       <div class="inv__row"><h3 class="label">Calendar</h3><ul class="inv__tiles" role="list"><li>Date</li><li>Month</li><li>Days Left</li><li>Daylight</li><li>Next Events</li></ul></div>
-      <div class="inv__row"><h3 class="label">System</h3><ul class="inv__tiles" role="list"><li>System Monitor</li><li>CPU</li><li>Memory</li><li>Network</li><li>Disk</li><li>Battery</li><li>Memory by App</li><li>CPU by App</li><li>Quick Toggles</li><li>Screen Time</li><li>Tally</li></ul></div>
+      <div class="inv__row"><h3 class="label">System</h3><ul class="inv__tiles" role="list"><li>System Monitor</li><li>CPU</li><li>Memory</li><li>Network</li><li>Disk</li><li>Battery</li><li>Memory by App</li><li>CPU by App</li><li>Quick Toggles</li><li>Screen Time</li><li>Calculator</li></ul></div>
       <div class="inv__row"><h3 class="label">Music</h3><ul class="inv__tiles" role="list"><li>Now Playing</li><li>Listening</li></ul></div>
       <div class="inv__row"><h3 class="label">Focus</h3><ul class="inv__tiles" role="list"><li>Pomodoro</li><li>Focus</li><li>Background Sound</li></ul></div>
       <div class="inv__row"><h3 class="label">Weather</h3><ul class="inv__tiles" role="list"><li>Weather</li></ul></div>
@@ -387,24 +387,24 @@ code{font-family:var(--mono);font-size:.9em}
   </div>
 </section>
 
-<section class="section" id="tally">
+<section class="section" id="calculator">
   <div class="wrap">
     <div class="head">
-      <div><p class="label">Tally</p><h2>A notepad that works out each line.</h2></div>
-      <p>Write a line the way you would on paper. Tally answers the lines it can and leaves the rest as notes. The total stands at the foot of the sheet.</p>
+      <div><p class="label">Calculator</p><h2>A notepad that works out each line.</h2></div>
+      <p>Write a line the way you would on paper. The calculator answers the lines it can and leaves the rest as notes. The total stands at the foot of the sheet.</p>
     </div>
     <div class="tally">
       <figure>
         <picture>
           <source media="(max-width:640px)" srcset="assets/tally-compact.webp" width="680" height="600">
-          <img src="assets/tally-sheet.webp" width="1640" height="1200" loading="lazy" alt="Tally with a sheet named Trip to Da Nang. Flights are $1,240.00, nights is 4, the hotel for those nights is $720.00, the subtotal is $2,200.00 and the total at the foot is $2,817.91.">
+          <img src="assets/tally-sheet.webp" width="1640" height="1200" loading="lazy" alt="The calculator with a sheet named Trip to Da Nang. Flights are $1,240.00, nights is 4, the hotel for those nights is $720.00, the subtotal is $2,200.00 and the total at the foot is $2,817.91.">
         </picture>
-        <figcaption class="label">A sheet in Tally</figcaption>
+        <figcaption class="label">A sheet in the calculator</figcaption>
       </figure>
       <div class="tally__side">
         <table class="ledger">
-          <caption class="sr">Lines you can write in Tally, and the answer it gives for each</caption>
-          <thead><tr><th scope="col" class="label">You write</th><th scope="col" class="label">Tally answers</th></tr></thead>
+          <caption class="sr">Lines you can write in the calculator, and the answer it gives for each</caption>
+          <thead><tr><th scope="col" class="label">You write</th><th scope="col" class="label">Calculator answers</th></tr></thead>
           <tbody>
             <tr><th scope="row">lunch was $55 + 25% tip</th><td>$68.75</td></tr>
             <tr><th scope="row">20% off $350</th><td>$280.00</td></tr>
@@ -415,7 +415,7 @@ code{font-family:var(--mono);font-size:.9em}
             <tr><th scope="row">9:30am + 2h 45m</th><td>12:15 PM</td></tr>
           </tbody>
         </table>
-        <figure><img src="assets/tally-tile.webp" width="1380" height="240" loading="lazy" alt="The Tally tile in three widths: the total $2,817.91 over the name Trip to Da Nang, the last three lines of the sheet with their answers, and both side by side."><figcaption class="label">The Dock tile · three widths</figcaption></figure>
+        <figure><img src="assets/tally-tile.webp" width="1380" height="240" loading="lazy" alt="The Calculator tile in three widths: the total $2,817.91 over the name Trip to Da Nang, the last three lines of the sheet with their answers, and both side by side."><figcaption class="label">The Dock tile · three widths</figcaption></figure>
       </div>
     </div>
     <dl class="facts">
@@ -441,7 +441,7 @@ code{font-family:var(--mono);font-size:.9em}
         <li><b>Open-Meteo</b><span>Weather. It gets the city you chose or, with location on, where the Mac is, rounded to about a kilometer.</span></li>
         <li><b>LRCLIB</b><span>Lyrics, only while they show. It gets the title, artist, album and length of the track.</span></li>
         <li><b>Spotify</b><span>The artwork of a Spotify track. Up Next too, if you sign in with a Client ID of your own.</span></li>
-        <li><b>open.er-api.com</b><span>Currency rates, when the launcher or Tally has to turn one currency into another. Rates are kept for twelve hours, and nothing you wrote is sent.</span></li>
+        <li><b>open.er-api.com</b><span>Currency rates, when the launcher or the calculator has to turn one currency into another. Rates are kept for twelve hours, and nothing you wrote is sent.</span></li>
         <li><b>Sites you add</b><span>A link tile fetches the picture of its site once. Link previews in the clipboard open the copied address, and are off by default.</span></li>
       </ul>
     </div>

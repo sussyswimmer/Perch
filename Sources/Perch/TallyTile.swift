@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Tally tile on the Dock: the total of one sheet, or its last lines with their answers. It
+// The Calculator tile on the Dock: the total of one sheet, or its last lines with their answers. It
 // shows the sheet chosen for it, or else the sheet edited last. A click opens that sheet.
 
 @MainActor
@@ -58,7 +58,7 @@ struct TallyTile: View {
                     .font(t.text(9.5, .semibold))
                     .foregroundStyle(t.dim)
             }
-            .help("Tally is off. Turn it on in Settings, Tally.")
+            .help("The calculator is off. Turn it on in Settings, Calculator.")
             .contextMenu { TileMenu(spec: spec) }
         }
     }
@@ -111,7 +111,7 @@ private struct TallyTileFace: View {
     }
 
     private func summary(_ read: TallyReadSheet?) -> String {
-        guard let read else { return "Tally" }
+        guard let read else { return "Calculator" }
         guard let total = read.total else { return read.title }
         return read.title + ": " + total.name.lowercased() + " " + total.answer
     }
@@ -124,7 +124,7 @@ private struct TallyTileFace: View {
                 .foregroundStyle(read?.total == nil ? t.dim : t.fg)
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
-            Text(read?.title ?? "Tally")
+            Text(read?.title ?? "Calculator")
                 .font(t.text(8.5, .semibold))
                 .foregroundStyle(t.dim)
                 .lineLimit(1)
@@ -136,7 +136,7 @@ private struct TallyTileFace: View {
         let rows = read.map { TallyTileSource.lines($0, count: 3) } ?? []
         return VStack(alignment: .leading, spacing: 3.5 * t.u) {
             if rows.isEmpty {
-                Text(read?.title ?? "Tally")
+                Text(read?.title ?? "Calculator")
                     .font(t.text(10, .semibold))
                     .lineLimit(1)
                 Text("No answers yet")

@@ -35,7 +35,7 @@ enum ToolBox {
         // Tally's compact window, which took the Scratchpad's place and its pads.
         Tool(id: "scratch", title: "Scratchpad", symbol: "note.text", group: "Write and Paste", keywords: ["note", "pad", "tally", "sheet", "calculator"]) {
             guard TallyWindow.enabled else {
-                NoticeCenter.shared.post(.info(symbol: "switch.2", title: "Tally is switched off", detail: "Turn it on in Settings, Tally"), hold: 4)
+                NoticeCenter.shared.post(.info(symbol: "switch.2", title: "The calculator is switched off", detail: "Turn it on in Settings, Calculator"), hold: 4)
                 return
             }
             TallyWindow.shared.toggleCompact()
