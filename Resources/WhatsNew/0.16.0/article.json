@@ -18,32 +18,37 @@
     {
       "list": [
         "**Screen Glow** and **Desktop Lyrics**.",
-        "The bird, GIF and sticker, Picture, Words, Wallpaper and Habits tiles.",
-        "The analog and world clocks and the GPU and Temperature tiles. Numerals, the Time Converter and the System Monitor do their jobs.",
-        "The drawer above the dock, Wallpaper Studio, the opening animation and the themed dock presets.",
+        "The Bird, GIF, Picture, Words, Wallpaper and Habits tiles, and the stickers.",
+        "The analog and world clocks and the GPU and Temperature & Fan tiles. Numerals, the Time Converter and the System Monitor do their jobs.",
+        "The drawer above the dock, the Wallpaper pane with its gradients and rings, the opening animation, and the Sticker Book, Night Owl, Snow Day, Launch Pad, Corner Café, Cat Nap, Hype Mode, Robot Lab and Backdrop presets.",
+        "The picture behind the dock bar and app icons tinted in the accent color.",
         "The Fur and Clay icon packs and the macOSicons.com search.",
-        "The notch panel's search field, the camera and microphone dots, the volume and brightness meters and the Messages notice.",
-        "The quick panel grid, the tool ring, Cleaning Mode, Cat Mode and the old Scratchpad window."
+        "The notch panel's search field, the camera and microphone dots, the volume, brightness and keyboard light meters and the Messages notice.",
+        "The quick panel grid, the tool ring, Cleaning Mode, Cat Mode, Confetti and the old Scratchpad window.",
+        "Small switches: the puff of smoke when a window closes, Mission Control keys, trackpad edge slides, sounds for key combinations, small volume and brightness steps, lowercase endings in Downloads, silent Quick Look, gaps between Finder sidebar favorites, hidden accent colors and Maps in another language."
       ]
     },
     {
       "heading": "Your setup comes with you"
     },
     {
-      "text": "The first time 0.16 opens, it tidies up once. A tile that left becomes the nearest one that stayed: an analog clock becomes the round Numerals clock, a world clock adds its city to the Time Converter, and a GPU or Temperature tile becomes the System Monitor. Before it saves, Perch keeps a copy of your old layout as **layout-with-retired-tiles.json** in its Application Support folder."
+      "text": "The first time 0.16 opens, it tidies up once. An analog clock becomes the round Numerals clock. A world clock becomes a Time Converter with its city, or adds the city to one you set up, up to three cities. A GPU or Temperature & Fan tile becomes the System Monitor. The Bird, GIF, Picture, Words, Wallpaper and Habits tiles are taken out."
     },
     {
       "image": "tiles.png",
       "alt": "Two docks. One with a round Numerals clock, a wide now-playing tile and a days-left grid. One with a dot-matrix clock, the System Monitor with CPU, GPU, memory, temperature and fan, CPU by app and free disk space."
     },
     {
-      "text": "Apps you kept in the drawer come back as an App Group tile named Drawer. Fur and Clay icons already in your dock stay there as custom icons."
+      "text": "Before it saves, Perch keeps a copy of your old layout as **layout-with-retired-tiles.json**, and of the notch panel as **notch-with-retired-tiles.json**, in ~/Library/Application Support/Perch. Apps you added to the drawer come back as App Group tiles named Drawer. Fur and Clay icons already in your dock stay there as custom icons."
+    },
+    {
+      "text": "The tools of the quick panel and the tool ring are now favorites in the launcher, and the Scratchpad key opens Calculator. Launcher favorites and keys for Scan Everything, Space Lens and the Cleaner page open Perch Cleaner, and Homebrew's open App Updates. Keys and shortcuts for features that left are removed."
     },
     {
       "heading": "Perch Cleaner"
     },
     {
-      "text": "Perch Cleaner keeps **Cleanup** and **Applications**, with its Leftovers and Updates lists. Space Lens, Startup & Extensions and Scan Everything are gone. Anything you turned off on the Startup page stays off."
+      "text": "Perch Cleaner keeps **Cleanup** and **Applications**, with its Leftovers and Updates lists. Space Lens, Startup & Extensions and Scan Everything are gone, and so are the Cleaner, Uninstaller and Homebrew pages of the menu bar panel and the notice when a scan is done. Launch agents you turned off on Startup & Extensions stay off, and Perch no longer has a switch to turn them back on."
     },
     {
       "image": "cleaner.png",
@@ -60,14 +65,19 @@
       "alt": "The Calculator window with a sheet named Trip to Da Nang: flights, nights, hotel and food, a subtotal with tax, a taxi in euros shown in dollars, and a total of $2,729.91."
     },
     {
+      "heading": "Outside Perch"
+    },
+    {
+      "text": "The first time 0.16 opens, it takes the icons Perch put on apps and folders in Finder back off, removes the gaps it added to Finder's sidebar and deletes the macOSicons.com key from your Keychain. An icon on a disk that is not connected stays until you choose Reset Icon for it. From now on, custom icons change only Perch's dock."
+    },
+    {
       "heading": "Small changes"
     },
     {
       "list": [
-        "Quick Toggles has new buttons for brightness, volume, mute, lock screen and Wi-Fi.",
+        "Quick Toggles has new buttons for brightness, volume, mute, lock screen and Wi-Fi. Right-click the tile to show them.",
         "Where the notch panel's search field was, a button opens the launcher.",
         "The Perch film plays on the first run, after an update and from **Play Perch Film**, not at every login.",
-        "Custom icons change only Perch's dock. The first time 0.16 opens, it takes the icons Perch put on apps and folders in Finder back off.",
         "The full-screen player has an arrow that puts your earlier wallpaper back.",
         "Now Playing settings are in the Notch group of Settings."
       ]
