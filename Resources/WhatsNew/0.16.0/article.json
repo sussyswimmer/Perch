@@ -36,7 +36,7 @@
     },
     {
       "image": "tiles.png",
-      "alt": "Two docks. One with a Numerals clock, a wide now-playing tile and a days-left grid. One with a dot-matrix clock, the System Monitor with CPU, GPU, memory, temperature and fan, CPU by app and free disk space."
+      "alt": "Two docks. One with a round Numerals clock, a wide now-playing tile and a days-left grid. One with a dot-matrix clock, the System Monitor with CPU, GPU, memory, temperature and fan, CPU by app and free disk space."
     },
     {
       "text": "Before it saves, Perch keeps a copy of your old layout as **layout-with-retired-tiles.json**, and of the notch panel as **notch-with-retired-tiles.json**, in ~/Library/Application Support/Perch. Apps you added to the drawer come back as App Group tiles named Drawer. Fur and Clay icons already in your dock stay there as custom icons."

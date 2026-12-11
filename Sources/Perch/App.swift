@@ -485,10 +485,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             store.apply(preset)
         }
         if let list = argument(after: "--tiles") {
+            // kind[:size[:path[:label]]], so "numeralClock:medium::round" gives the round face.
             let tiles: [TileSpec] = list.split(separator: ",").compactMap { entry in
-                let parts = entry.split(separator: ":").map(String.init)
+                let parts = entry.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
                 guard let kind = parts.first.flatMap({ TileKind(rawValue: $0) }) else { return nil }
-                return TileSpec(kind, parts.count > 1 ? TileSize(rawValue: parts[1]) : nil, path: parts.count > 2 ? parts[2] : nil)
+                func part(_ i: Int) -> String? { parts.count > i && !parts[i].isEmpty ? parts[i] : nil }
+                return TileSpec(kind, part(1).flatMap(TileSize.init(rawValue:)), path: part(2), label: part(3))
             }
             store.update { $0.tiles = tiles }
         }
