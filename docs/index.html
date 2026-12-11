@@ -86,7 +86,7 @@ a:hover{text-decoration-thickness:.14em}
 .showcase{margin-top:var(--s6)}
 .stage{position:relative;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;min-height:clamp(320px,30vw,430px);border-radius:var(--r4);overflow:hidden;background:#C9D2E6;box-shadow:0 0 0 1px rgba(18,26,44,.14),0 40px 70px -40px rgba(18,26,44,.45);isolation:isolate}
 .wall{position:absolute;inset:0;z-index:-1;opacity:0;visibility:hidden;transition:opacity .5s ease,visibility 0s .5s}
-.pill{width:min(420px,62%);animation:drop .6s .15s var(--ease) both}
+.pill{width:min(414px,62%);animation:drop .6s .15s var(--ease) both}
 .dockarea{width:100%;display:grid;gap:var(--s2);padding:0 var(--s5) var(--s5);animation:rise .8s .55s var(--ease) both}
 .switch{position:relative;z-index:1;display:inline-flex;gap:var(--s1);justify-self:start;margin-left:max(0px,calc(50% - 560px));margin-bottom:-36px}
 .switch button{min-width:64px;min-height:44px;padding:0 var(--s3);border:0;border-radius:var(--r2);background:rgba(20,24,34,.82);color:#fff;font:600 var(--t-label)/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;cursor:pointer;transition:background-color .15s ease}
@@ -218,17 +218,17 @@ code{font-family:var(--mono);font-size:.9em}
 .showcase:has(#p-control:checked) .wall--control,.showcase:has(#p-control:checked) .dock__img--control{opacity:1;visibility:visible;transition-delay:0s}
 .wall--control{background:#59606C}
 .showcase:has(#p-green:checked) .wall--green,.showcase:has(#p-green:checked) .dock__img--green{opacity:1;visibility:visible;transition-delay:0s}
-.wall--green{background:#4F5D57}
+.wall--green{background:#5E6168}
 .showcase:has(#p-deep:checked) .wall--deep,.showcase:has(#p-deep:checked) .dock__img--deep{opacity:1;visibility:visible;transition-delay:0s}
 .wall--deep{background:#62666E}
 .showcase:has(#p-listening:checked) .wall--listening,.showcase:has(#p-listening:checked) .dock__img--listening{opacity:1;visibility:visible;transition-delay:0s}
-.wall--listening{background:#6E5A55}
+.wall--listening{background:#666A72}
 .showcase:has(#p-millennium:checked) .wall--millennium,.showcase:has(#p-millennium:checked) .dock__img--millennium{opacity:1;visibility:visible;transition-delay:0s}
 .wall--millennium{background:#7F8A97}
 .showcase:has(#p-amber:checked) .wall--amber,.showcase:has(#p-amber:checked) .dock__img--amber{opacity:1;visibility:visible;transition-delay:0s}
-.wall--amber{background:#655C50}
+.wall--amber{background:#60636A}
 .showcase:has(#p-countdown:checked) .wall--countdown,.showcase:has(#p-countdown:checked) .dock__img--countdown{opacity:1;visibility:visible;transition-delay:0s}
-.wall--countdown{background:#6A5458}
+.wall--countdown{background:#6B6E75}
 .viewer:has(#n-rest:checked) .shot--rest,.viewer:has(#n-rest:checked) .cap--rest{opacity:1;visibility:visible;transition-delay:0s}
 .viewer:has(#n-notice:checked) .shot--notice,.viewer:has(#n-notice:checked) .cap--notice{opacity:1;visibility:visible;transition-delay:0s}
 .viewer:has(#n-home:checked) .shot--home,.viewer:has(#n-home:checked) .cap--home{opacity:1;visibility:visible;transition-delay:0s}
@@ -285,7 +285,7 @@ code{font-family:var(--mono);font-size:.9em}
           <img class="dock__img dock__img--listening" src="assets/dock-listening.webp" width="966" height="138" alt="Perch dock in the Listening Room preset: a Numerals clock, a wide now-playing tile with controls and a days-left grid." loading="lazy" fetchpriority="low">
           <img class="dock__img dock__img--millennium" src="assets/dock-millennium.webp" width="1053" height="138" alt="Perch dock in the Millennium preset: a digital clock, the date, ring gauges for CPU, memory and battery, and now playing on a pale bar." loading="lazy" fetchpriority="low">
           <img class="dock__img dock__img--amber" src="assets/dock-amber.webp" width="1179" height="138" alt="Perch dock in the Thermals preset: a dot-matrix clock, a system monitor with CPU, GPU, memory, temperature and fan, CPU by app and free disk space." loading="lazy" fetchpriority="low">
-          <img class="dock__img dock__img--countdown" src="assets/dock-countdown.webp" width="1179" height="138" alt="Perch dock in the Countdown preset: one dot for each day of the year with 21 days left, the workday so far, the date with week and day numbers, and a Pomodoro timer." loading="lazy" fetchpriority="low">
+          <img class="dock__img dock__img--countdown" src="assets/dock-countdown.webp" width="1179" height="138" alt="Perch dock in the Countdown preset: one dot for each day of the year with 21 days left, the workday with 3h 9m left, the date with week and day numbers, and a Pomodoro timer." loading="lazy" fetchpriority="low">
         </div>
       </div>
     </div>
@@ -309,7 +309,7 @@ code{font-family:var(--mono);font-size:.9em}
 <section class="section" id="bar">
   <div class="wrap">
     <div class="head">
-      <div><p class="label">The bar</p><h2>Thirty-seven kinds of tile, all one height.</h2></div>
+      <div><p class="label">The bar</p><h2>Thirty-six kinds of tile, all one height.</h2></div>
       <p>Widgets and apps share the bar. Most widgets come in more than one width. Right-click the bar, choose Edit Dock, and drag tiles where you want them.</p>
     </div>
     <div class="inv">
@@ -319,7 +319,7 @@ code{font-family:var(--mono);font-size:.9em}
       <div class="inv__row"><h3 class="label">Music</h3><ul class="inv__tiles" role="list"><li>Now Playing</li><li>Listening</li></ul></div>
       <div class="inv__row"><h3 class="label">Focus</h3><ul class="inv__tiles" role="list"><li>Pomodoro</li><li>Focus</li><li>Background Sound</li></ul></div>
       <div class="inv__row"><h3 class="label">Weather</h3><ul class="inv__tiles" role="list"><li>Weather</li></ul></div>
-      <div class="inv__row"><h3 class="label">Apps &amp; Folders</h3><ul class="inv__tiles" role="list"><li>Pinned Apps</li><li>App</li><li>Link</li><li>Spacer</li><li>Active Apps</li><li>App Group</li><li>Folder</li><li>Downloads</li><li>File Shelf</li><li>Shortcuts</li><li>Trash</li></ul></div>
+      <div class="inv__row"><h3 class="label">Apps &amp; Folders</h3><ul class="inv__tiles" role="list"><li>App</li><li>Link</li><li>Spacer</li><li>Active Apps</li><li>App Group</li><li>Folder</li><li>Downloads</li><li>File Shelf</li><li>Shortcuts</li><li>Trash</li></ul></div>
     </div>
     <dl class="facts">
       <div><dt>Spaces</dt><dd>Several whole docks, each with its own tiles, apps and colors. Switch with <kbd>⌃⌘←</kbd> and <kbd>⌃⌘→</kbd>.</dd></div>
@@ -353,7 +353,7 @@ code{font-family:var(--mono);font-size:.9em}
         <div class="screen">
           <img class="shot shot--rest" src="assets/notch-rest.webp" width="2080" height="600" alt="The panel at rest: a black bar around the notch with album artwork and a progress ring on the left, and pause, stop, 19:24 and sound bars on the right." loading="lazy">
           <img class="shot shot--notice" src="assets/notch-notice.webp" width="2080" height="600" alt="A notice hanging below the notch that reads Charging, 72%, with a battery symbol." loading="lazy">
-          <img class="shot shot--home" src="assets/notch-open-home.webp" width="2080" height="600" alt="The open panel on the Widgets tab: a row of tab buttons, a now-playing card for Weightless by Marconi Union, a dot-matrix clock and the battery at 84%, charging." loading="lazy">
+          <img class="shot shot--home" src="assets/notch-open-home.webp" width="2080" height="600" alt="The open panel on the Widgets tab: a row of tab buttons, a wide now-playing card for Weightless by Marconi Union and a dot-matrix clock." loading="lazy">
           <img class="shot shot--live" src="assets/notch-open-live.webp" width="2080" height="600" alt="The open panel on the Now tab: a focus session set to 10:00 with 25, 50 and 90 minute choices and a Start button, a Claude Code card, and camera and microphone status with Mute Mic and Record buttons." loading="lazy">
           <img class="shot shot--calendar" src="assets/notch-open-calendar.webp" width="2080" height="600" alt="The open panel on the Calendar tab: Thursday 10 December, a timeline from noon to 3 PM with an all-day event and three events, and a month grid." loading="lazy">
           <img class="shot shot--clips" src="assets/notch-open-clips.webp" width="2080" height="600" alt="The open panel on the Clipboard tab: filters for Recent, Code, Text, Files and more, above cards holding a color, two screenshots, a note and a code snippet." loading="lazy">
@@ -482,7 +482,7 @@ open build/Perch.app</code></pre>
 
 <footer class="foot">
   <div class="wrap">
-    <p class="meta">Perch 0.14.0. This page loads no fonts, scripts or trackers from other sites.</p>
+    <p class="meta">Perch 0.16.0. This page loads no fonts, scripts or trackers from other sites.</p>
     <nav aria-label="Project links">
       <a href="https://github.com/sussyswimmer/Perch">Source</a>
       <a href="https://github.com/sussyswimmer/Perch#readme">Manual</a>
