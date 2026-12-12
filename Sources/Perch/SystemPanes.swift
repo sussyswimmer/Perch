@@ -508,6 +508,12 @@ struct ScreenshotsPane: View {
                         }
                     }
                 }
+                SettingsSection("Area") {
+                    ToggleRow(
+                        title: "Freeze the screen while choosing",
+                        isOn: $prefs.shotsFreeze
+                    )
+                }
                 SettingsSection("Afterwards") {
                     ToggleRow(
                         title: "Keep every capture in the clipboard history",

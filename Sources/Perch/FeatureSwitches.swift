@@ -446,6 +446,11 @@ enum FeatureCatalog {
             }
         ),
         FeatureSwitch(
+            id: "shots.freeze", title: "Freeze the screen while choosing an area", needs: "shots",
+            isOn: { SystemPrefs.shared.shotsFreeze },
+            set: { SystemPrefs.shared.shotsFreeze = $0 }
+        ),
+        FeatureSwitch(
             id: "finder.cut", title: "Cut and paste for files",
             isOn: { SystemPrefs.shared.finderCut },
             set: {

@@ -8,6 +8,10 @@ import SwiftUI
 // picture then drops from the notch as a thumbnail with what can be done to it: copy, save,
 // annotate, pin on top of everything, or read its text.
 //
+// While an area is chosen the screen can stand still: a picture of every display is taken the
+// moment the key is pressed, the area is dragged out on top of it, and the shot is cut from it.
+// A video, an animation or a menu that would close does not move away before the drag ends.
+//
 // Pictures are taken with ScreenCaptureKit, which needs the Screen Recording permission. The
 // keys are taken only once macOS has let go of them in System Settings.
 
@@ -100,6 +104,8 @@ final class Screenshotter: ObservableObject {
     private var pickerMonitor: Any?
     private var scroll: ScrollCapture?
     private var busy = false
+    /// The still pictures of the displays while an area is chosen on a frozen screen, by display.
+    private var stills: [CGDirectDisplayID: CGImage] = [:]
 
     private init() {
         keys = UserDefaults.standard.data(forKey: "shots.keys").flatMap { try? JSONDecoder().decode(SavedKeys.self, from: $0) } ?? SavedKeys()
@@ -165,12 +171,30 @@ final class Screenshotter: ObservableObject {
         guard SystemPrefs.shared.shots else { return }
         guard PermissionAsk.screenRecording("A screenshot is a picture of the screen, and macOS lets an app take one only with Screen Recording.") else { return }
         guard !busy, scroll == nil else { return }
+        // Taken before they close: a selection or a picker that has not left the screen yet must
+        // not be in a still.
+        let own = ownWindows
         hidePicker()
         cancelSelection()
         ShotHUD.shared.dismiss()
         switch mode {
         case .full: captureFull()
+        case .area where SystemPrefs.shared.shotsFreeze: freezeThenSelect(hiding: own)
         case .area, .window, .scrolling: select(mode)
+        }
+    }
+
+    /// Takes a still picture of every display, then lets the area be chosen on top of them.
+    /// Without the pictures (no permission, a display that went away) the screen stays live.
+    private func freezeThenSelect(hiding hide: Set<CGWindowID>) {
+        let displays = NSScreen.screens.compactMap { screen in screen.displayID.map { (id: $0, scale: screen.backingScaleFactor) } }
+        busy = true
+        Task {
+            let pictures = await Self.grabStills(displays, hiding: hide)
+            self.busy = false
+            guard SystemPrefs.shared.shots, self.overlays.isEmpty, self.scroll == nil else { return }
+            self.stills = pictures
+            self.select(.area)
         }
     }
 
@@ -198,16 +222,30 @@ final class Screenshotter: ObservableObject {
 
     /// A picture of a display, or of a part of it in the display's own points from its top left.
     nonisolated static func grab(display id: CGDirectDisplayID, rect: CGRect?, scale: CGFloat, hiding: Set<CGWindowID>) async -> CGImage? {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
-              let display = content.displays.first(where: { $0.displayID == id })
-        else { return nil }
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return nil }
+        return await grab(display: id, rect: rect, scale: scale, hiding: hiding, pointer: ShotExtras.pointer, in: content)
+    }
+
+    /// A picture of each display, with one look at what is on the screen for all of them. The
+    /// pointer is left out: the live one moves over the still, and a second one would stand in it.
+    nonisolated static func grabStills(_ displays: [(id: CGDirectDisplayID, scale: CGFloat)], hiding: Set<CGWindowID>) async -> [CGDirectDisplayID: CGImage] {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return [:] }
+        var stills: [CGDirectDisplayID: CGImage] = [:]
+        for display in displays {
+            stills[display.id] = await grab(display: display.id, rect: nil, scale: display.scale, hiding: hiding, pointer: false, in: content)
+        }
+        return stills
+    }
+
+    nonisolated private static func grab(display id: CGDirectDisplayID, rect: CGRect?, scale: CGFloat, hiding: Set<CGWindowID>, pointer: Bool, in content: SCShareableContent) async -> CGImage? {
+        guard let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
         let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { hiding.contains($0.windowID) })
         let config = SCStreamConfiguration()
         let area = rect ?? CGRect(x: 0, y: 0, width: CGFloat(display.width), height: CGFloat(display.height))
         if rect != nil { config.sourceRect = area }
         config.width = max(Int((area.width * scale).rounded()), 2)
         config.height = max(Int((area.height * scale).rounded()), 2)
-        config.showsCursor = ShotExtras.pointer
+        config.showsCursor = pointer
         config.captureResolution = .best
         return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
@@ -223,6 +261,21 @@ final class Screenshotter: ObservableObject {
         config.captureResolution = .best
         config.ignoreShadowsSingleWindow = true
         return try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
+    }
+
+    /// A copy of a picture with pixels of its own. A part cut out of a still keeps the whole
+    /// display's picture alive for as long as the shot is kept; the copy lets it go.
+    /// A display's own color space comes first; one a drawing cannot be made in gives way to sRGB.
+    nonisolated static func owned(_ image: CGImage) -> CGImage {
+        for space in [image.colorSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap({ $0 }) {
+            guard let context = CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) else { continue }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            if let copy = context.makeImage() { return copy }
+        }
+        return image
     }
 
     private func finish(_ image: CGImage?, scale: CGFloat, place: CGRect?) {
@@ -284,7 +337,7 @@ final class Screenshotter: ObservableObject {
             view.onCancel = { Screenshotter.shared.cancelSelection() }
             view.onArea = { rect in Screenshotter.shared.chose(area: rect, on: screen, mode: mode) }
             view.onWindow = { id, frame in Screenshotter.shared.chose(window: id, frame: frame, on: screen) }
-            panel.contentView = view
+            panel.contentView = Self.cover(view, still: mode == .area ? screen.displayID.flatMap { stills[$0] } : nil)
             panel.setFrame(screen.frame, display: true)
             panel.orderFrontRegardless()
             overlays.append(panel)
@@ -293,11 +346,37 @@ final class Screenshotter: ObservableObject {
         let mouse = NSEvent.mouseLocation
         let front = overlays.first { $0.frame.contains(mouse) } ?? overlays.first
         front?.makeKeyAndOrderFront(nil)
-        if let view = front?.contentView { front?.makeFirstResponder(view) }
+        if let content = front?.contentView { front?.makeFirstResponder(content as? SelectionView ?? content.subviews.last) }
         NSCursor.crosshair.set()
     }
 
+    /// What covers a screen while an area is chosen: the selection, over the still of the
+    /// display when the screen is frozen.
+    fileprivate static func cover(_ view: SelectionView, still: CGImage?) -> NSView {
+        guard let still else { return view }
+        // Each view a layer of its own, in the order they are added: the still under the selection.
+        let holder = NSView(frame: view.frame)
+        holder.wantsLayer = true
+        view.wantsLayer = true
+        let backdrop = StillView(frame: view.frame, image: still)
+        backdrop.autoresizingMask = [.width, .height]
+        view.autoresizingMask = [.width, .height]
+        holder.addSubview(backdrop)
+        holder.addSubview(view)
+        return holder
+    }
+
+    /// The part of a display's still under an area in the display's points from its top left,
+    /// with pixels of its own, and how many pixels make a point.
+    nonisolated static func cut(_ still: CGImage, area: CGRect, pointsWide: CGFloat) -> (image: CGImage?, scale: CGFloat) {
+        let pixels = CGFloat(still.width) / max(pointsWide, 1)
+        let rect = CGRect(x: area.minX * pixels, y: area.minY * pixels, width: area.width * pixels, height: area.height * pixels)
+            .integral.intersection(CGRect(x: 0, y: 0, width: still.width, height: still.height))
+        return (still.cropping(to: rect).map(owned), pixels)
+    }
+
     func cancelSelection() {
+        stills = [:]
         guard !overlays.isEmpty else { return }
         overlays.forEach { $0.orderOut(nil) }
         overlays = []
@@ -306,6 +385,7 @@ final class Screenshotter: ObservableObject {
 
     /// An area was dragged out. The rectangle is in the screen's points from its top left.
     private func chose(area: CGRect, on screen: NSScreen, mode: ShotMode) {
+        let still = mode == .area ? screen.displayID.flatMap { stills[$0] } : nil
         cancelSelection()
         guard let id = screen.displayID else { return }
         let scale = screen.backingScaleFactor
@@ -318,6 +398,12 @@ final class Screenshotter: ObservableObject {
                 if let image { Screenshotter.shared.finish(image, scale: scale, place: nil) }
             }
             session.begin()
+            return
+        }
+        if let still {
+            // Cut from the still, so the shot is the screen as it was when the key was pressed.
+            let piece = Self.cut(still, area: area, pointsWide: screen.frame.width)
+            finish(piece.image, scale: piece.scale, place: place)
             return
         }
         busy = true
@@ -553,15 +639,23 @@ private final class SelectionView: NSView {
         if Int(event.keyCode) == kVK_Escape { onCancel() }
     }
 
+    /// An area as if it had been dragged out, for --freeze-check.
+    func showDemo(_ rect: CGRect) {
+        start = rect.origin
+        current = CGPoint(x: rect.maxX, y: rect.maxY)
+        needsDisplay = true
+    }
+
     private var selection: CGRect? {
         guard let start, let current else { return nil }
         return CGRect(x: min(start.x, current.x), y: min(start.y, current.y), width: abs(current.x - start.x), height: abs(current.y - start.y)).integral
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.26).setFill()
-        bounds.fill()
+        let dim = NSColor.black.withAlphaComponent(0.26)
         if mode == .window {
+            dim.setFill()
+            bounds.fill()
             if let hovered {
                 let cocoa = AXWindow.flip(hovered.frame).offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
                 let path = NSBezierPath(rect: cocoa.insetBy(dx: 1, dy: 1))
@@ -577,11 +671,18 @@ private final class SelectionView: NSView {
             return
         }
         guard let rect = selection else {
+            dim.setFill()
+            bounds.fill()
             label(mode == .scrolling ? "Drag over the part that scrolls · Esc cancels" : "Drag to capture · Esc cancels", at: CGPoint(x: bounds.midX, y: bounds.maxY - 90), centered: true)
             return
         }
-        NSColor.clear.setFill()
-        rect.fill(using: .copy)
+        // The dim goes around the area, which shows what lies under it untouched: the screen,
+        // or the still of a frozen screen.
+        let around = NSBezierPath(rect: bounds)
+        around.append(NSBezierPath(rect: rect))
+        around.windingRule = .evenOdd
+        dim.setFill()
+        around.fill()
         NSColor.white.setStroke()
         let border = NSBezierPath(rect: rect.insetBy(dx: -0.5, dy: -0.5))
         border.lineWidth = 1
@@ -609,6 +710,32 @@ private final class SelectionView: NSView {
         edge.lineWidth = 1
         edge.stroke()
         words.draw(at: CGPoint(x: plate.minX + 10, y: plate.minY + 4))
+    }
+}
+
+/// The still picture of a display, under the selection while the screen is frozen.
+private final class StillView: NSView {
+    let image: CGImage
+
+    init(frame: NSRect, image: CGImage) {
+        self.image = image
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.contents = image
+        layer?.contentsGravity = .resize
+    }
+
+    /// Pictures of the view that are drawn rather than put together get the still too.
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.draw(image, in: bounds)
     }
 }
 
@@ -1402,5 +1529,115 @@ final class PinBoard: NSObject, NSWindowDelegate {
     func closeAll() {
         pins.forEach { $0.close() }
         pins = []
+    }
+}
+
+// MARK: Check
+
+/// "Perch --freeze-check <dir>" takes a still of every display and says how long that took, cuts
+/// an area out of each still and compares its pixels with the still's, and draws the frozen cover
+/// with an area dragged out to <dir>/freeze-cover.png. The cover is drawn over the picture given
+/// with --freeze-still <png> (two pixels a point), else over a made-up pattern, never over the
+/// screen. Nothing is shown on the screen. Needs Screen Recording.
+@MainActor
+enum FreezeCheck {
+    static func run() -> Bool {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--freeze-check"), args.indices.contains(index + 1) else { return false }
+        let directory = args[index + 1]
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let given = args.firstIndex(of: "--freeze-still").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        let screens = NSScreen.screens
+        let displays = screens.compactMap { screen in screen.displayID.map { (id: $0, scale: screen.backingScaleFactor) } }
+        Task {
+            var failed = false
+            let began = Date()
+            let stills = await Screenshotter.grabStills(displays, hiding: [])
+            print("stills: " + String(stills.count) + " of " + String(displays.count) + " displays in " + String(Int(Date().timeIntervalSince(began) * 1000)) + " ms")
+            for screen in screens {
+                guard let id = screen.displayID else { continue }
+                guard let still = stills[id] else {
+                    print("display " + String(id) + ": FAIL no still")
+                    failed = true
+                    continue
+                }
+                let wide = Int((screen.frame.width * screen.backingScaleFactor).rounded())
+                let high = Int((screen.frame.height * screen.backingScaleFactor).rounded())
+                let sized = still.width == wide && still.height == high
+                print("display " + String(id) + ": " + (sized ? "PASS" : "FAIL") + " still " + String(still.width) + "x" + String(still.height) + " px for " + String(wide) + "x" + String(high))
+                if !sized { failed = true }
+                // An area 200 by 120 points, 40 from the left and 30 from the top.
+                let area = CGRect(x: 40, y: 30, width: 200, height: 120)
+                let piece = Screenshotter.cut(still, area: area, pointsWide: screen.frame.width)
+                let pixels = CGRect(x: area.minX * piece.scale, y: area.minY * piece.scale, width: area.width * piece.scale, height: area.height * piece.scale)
+                guard let image = piece.image, image.width == Int(pixels.width), image.height == Int(pixels.height),
+                      let a = rgba(image, from: CGRect(x: 0, y: 0, width: image.width, height: image.height)), let b = rgba(still, from: pixels)
+                else {
+                    print("display " + String(id) + ": FAIL cut size")
+                    failed = true
+                    continue
+                }
+                let off = zip(a, b).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+                print("display " + String(id) + ": " + (off <= 1 ? "PASS" : "FAIL") + " cut " + String(image.width) + "x" + String(image.height) + " px, largest pixel difference " + String(off))
+                if off > 1 { failed = true }
+            }
+            let backdrop = given.flatMap { NSImage(contentsOfFile: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) } ?? pattern()
+            let size = CGSize(width: CGFloat(backdrop.width) / 2, height: CGFloat(backdrop.height) / 2)
+            let view = SelectionView(frame: NSRect(origin: .zero, size: size))
+            view.mode = .area
+            view.showDemo(CGRect(x: size.width * 0.3, y: size.height * 0.26, width: size.width * 0.4, height: size.height * 0.46).integral)
+            let cover = Screenshotter.cover(view, still: backdrop)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = cover
+            if let rep = cover.bitmapImageRepForCachingDisplay(in: cover.bounds) {
+                cover.cacheDisplay(in: cover.bounds, to: rep)
+                let path = directory + "/freeze-cover.png"
+                if let data = rep.representation(using: .png, properties: [:]), (try? data.write(to: URL(fileURLWithPath: path))) != nil {
+                    print("wrote " + path + " " + String(rep.pixelsWide) + "x" + String(rep.pixelsHigh))
+                } else {
+                    failed = true
+                }
+            }
+            // The layers as Core Animation stacks them on the screen, to see the still lies under the selection.
+            cover.displayIfNeeded()
+            CATransaction.flush()
+            if let layer = cover.layer,
+               let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                layer.render(in: context)
+                let path = directory + "/freeze-layers.png"
+                if let image = context.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), (try? data.write(to: URL(fileURLWithPath: path))) != nil {
+                    print("wrote " + path + " with " + String(layer.sublayers?.count ?? 0) + " sublayers")
+                }
+            }
+            exit(failed ? 1 : 0)
+        }
+        return true
+    }
+
+    /// A part of a picture as sRGB bytes. The part is in pixels from the top left.
+    private static func rgba(_ image: CGImage, from part: CGRect) -> [UInt8]? {
+        let wide = Int(part.width), high = Int(part.height)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: -part.minX, y: -(CGFloat(image.height) - part.maxY), width: CGFloat(image.width), height: CGFloat(image.height)))
+        guard let data = context.data else { return nil }
+        return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: wide * high * 4))
+    }
+
+    /// Stripes and squares to draw the cover over when no picture is given.
+    private static func pattern() -> CGImage {
+        let wide = 2400, high = 1500
+        let context = CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        for column in 0..<(wide / 100) {
+            for row in 0..<(high / 100) {
+                let light = (column + row) % 2 == 0 ? 0.32 : 0.22
+                context.setFillColor(CGColor(red: light, green: light * 1.1, blue: light * 1.3, alpha: 1))
+                context.fill(CGRect(x: column * 100, y: row * 100, width: 100, height: 100))
+            }
+        }
+        return context.makeImage()!
     }
 }

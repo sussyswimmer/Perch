@@ -102,6 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if TallyCheck.run() { return }
         // Saved layouts that hold retired and made-up tile kinds, read as Perch reads them (Migrations.swift).
         if LayoutCheck.run() { return }
+        // The frozen screen of the screenshot tool: stills, a cut, and the cover drawn (Screenshot.swift).
+        if FreezeCheck.run() { return }
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
         if args.contains("--wheel-check") {
             Wheel.shared.check()

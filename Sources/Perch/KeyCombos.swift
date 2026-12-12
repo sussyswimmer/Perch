@@ -61,6 +61,8 @@ final class SystemPrefs: ObservableObject {
     /// Empty means the folder macOS saves its own screenshots to.
     @AppStorage("shots.folder") var shotsFolder: String = ""
     @AppStorage("shots.history") var shotsHistory: Bool = true
+    /// The screen stands still while an area is chosen.
+    @AppStorage("shots.freeze") var shotsFreeze: Bool = true
 
     // Finder
     @AppStorage("finder.cut") var finderCut: Bool = false
