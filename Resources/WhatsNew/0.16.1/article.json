@@ -1,0 +1,36 @@
+{
+  "version": "0.16.1",
+  "date": "2026-12-12",
+  "title": "The screen holds still",
+  "dek": "When you choose an area for a screenshot, the screen now stops moving, so the picture is the moment you pressed the keys.",
+  "hero": "hero.png",
+  "heroAlt": "A screen frozen in the middle of a video: an area dragged out around the video's picture of a sunset with a bird in flight, a white outline and the size 480 × 345 beside it, and the rest of the screen dimmed.",
+  "blocks": [
+    {
+      "heading": "Choose on a still screen"
+    },
+    {
+      "text": "Until now the screen kept going while you dragged out an area. A video played on, a progress bar moved, a notice slid away, and the screenshot showed the moment you let go instead of the one you wanted."
+    },
+    {
+      "text": "Now Perch takes a picture of every display the moment you press **⇧⌘4**. You drag the area out over that picture, and the screenshot is cut from it, pixel for pixel."
+    },
+    {
+      "list": [
+        "It works wherever Area starts: **⇧⌘4**, **Area** in the **⇧⌘5** picker, and Screenshot in the Perch menu.",
+        "**Esc** lets the screen go again.",
+        "**Window** and **Scrolling** stay live. A window is taken as it is when you click it, and a scrolling capture needs the page to move."
+      ]
+    },
+    {
+      "heading": "Switch it off"
+    },
+    {
+      "text": "It is on from this update. For a live screen again, turn off **Freeze the screen while choosing** in Settings, Screenshots."
+    },
+    {
+      "image": "settings-area.png",
+      "alt": "The Screenshots settings: Take One with the Area, Window, Full Screen and Scrolling buttons, and below it Area with the switch Freeze the screen while choosing turned on."
+    }
+  ]
+}
