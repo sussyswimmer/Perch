@@ -585,13 +585,23 @@ final class DictationKeys: @unchecked Sendable {
     private var wasDown = false
     private var holding = false
     private var interrupted = false
+    private var recording = false
+    /// Enter and Esc taken for dictation, so their let-go is kept from the app too.
+    private var swallowed: Set<Int64> = []
+
+    /// Set from the main thread: a take is being recorded, so Enter and Esc belong to dictation.
+    var active: Bool {
+        get { lock.withLock { recording } }
+        set { lock.withLock { recording = newValue } }
+    }
 
     var trigger: RingTrigger {
         get { lock.withLock { chosen } }
         set { lock.withLock { chosen = newValue } }
     }
 
-    /// On the tap's thread. Never keeps an event from the app in front.
+    /// On the tap's thread. True keeps the event from the app in front: only Enter and Esc
+    /// during a take.
     func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if Synthetic.isOurs(event) { return false }
         lock.lock()
@@ -604,20 +614,41 @@ final class DictationKeys: @unchecked Sendable {
             if down, !wasDown, !holding {
                 holding = true
                 interrupted = !chosen.clean(flags)
-                if !interrupted { send { $0.pressed() } }
+                if !interrupted { send("pressed") { $0.pressed() } }
             } else if down, holding, !interrupted, !chosen.clean(flags) {
                 interrupted = true
-                send { $0.cancel() }
+                send("interrupted") { $0.interrupted() }
             } else if !down, holding {
                 holding = false
                 let finished = !interrupted
                 interrupted = false
-                if finished { send { $0.released() } }
+                if finished { send("released") { $0.released() } }
             }
-        case .keyDown, .leftMouseDown, .rightMouseDown:
+        case .keyDown:
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            // Enter held down repeats; the repeats go nowhere either.
+            if swallowed.contains(code), event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+            swallowed.remove(code)
+            if recording, code == 36 || code == 76 {
+                swallowed.insert(code)
+                send("enter") { $0.enter() }
+                return true
+            }
+            if recording, code == 53 {
+                swallowed.insert(code)
+                send("cancel") { $0.cancel() }
+                return true
+            }
             if holding, !interrupted {
                 interrupted = true
-                send { $0.cancel() }
+                send("interrupted") { $0.interrupted() }
+            }
+        case .keyUp:
+            if swallowed.remove(event.getIntegerValueField(.keyboardEventKeycode)) != nil { return true }
+        case .leftMouseDown, .rightMouseDown:
+            if holding, !interrupted {
+                interrupted = true
+                send("interrupted") { $0.interrupted() }
             }
         default:
             break
@@ -631,11 +662,19 @@ final class DictationKeys: @unchecked Sendable {
             holding = false
             interrupted = false
             wasDown = chosen.down(CGEventSource.flagsState(.combinedSessionState))
+            swallowed = []
         }
-        send { $0.cancel() }
+        send("interrupted") { $0.interrupted() }
     }
 
-    private func send(_ work: @escaping @MainActor (Dictation) -> Void) {
+    /// Check runs only: each call to Dictation is named here instead of made.
+    var sink: ((String) -> Void)?
+
+    private func send(_ name: String, _ work: @escaping @MainActor (Dictation) -> Void) {
+        if let sink {
+            sink(name)
+            return
+        }
         DispatchQueue.main.async {
             MainActor.assumeIsolated { work(Dictation.shared) }
         }
@@ -650,13 +689,22 @@ final class Dictation: ObservableObject {
 
     enum Phase: Equatable { case idle, listening, writing }
 
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet { keys.active = phase == .listening }
+    }
     @Published private(set) var level: Double = 0
+    /// Tapped, not held: the take goes on until Enter, another tap of the key, or Esc.
+    @Published private(set) var handsFree = false
+    /// The app the words go into: the one in front, followed while the take goes on.
+    @Published private(set) var target: DictationTarget?
+    /// The words have just gone in.
+    @Published private(set) var written = false
 
     private let recorder = DictationRecorder()
     private let keys = DictationKeys()
     private let slot = KeyTapSlot()
     private var pressedAt: Date?
+    private var startedAt: Date?
     private var take = 0
     private var meter: Timer?
 
@@ -668,6 +716,14 @@ final class Dictation: ObservableObject {
         }
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Dictation.shared.away() }
+        }
+        // Another app comes to the front during a take: the words go there, and the pill says so.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let app, Dictation.shared.phase != .idle else { return }
+                Dictation.shared.target = DictationTarget(app)
+            }
         }
     }
 
@@ -699,7 +755,7 @@ final class Dictation: ObservableObject {
         let wanted = SystemPrefs.shared.dictation && AX.trusted
         keys.trigger = trigger
         let keys = self.keys
-        slot.apply(wanted: wanted, events: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown], name: "perch.dictation",
+        slot.apply(wanted: wanted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.dictation",
                    handle: { type, event in keys.handle(type, event) }, reset: { keys.reset() })
         if !wanted, phase == .listening { cancel() }
         if !SystemPrefs.shared.dictation { ListenProcess.shared.stop() }
@@ -722,7 +778,13 @@ final class Dictation: ObservableObject {
     }
 
     fileprivate func pressed() {
-        guard SystemPrefs.shared.dictation, phase == .idle else { return }
+        guard SystemPrefs.shared.dictation else { return }
+        // Hands-free: a clean press and let go of the key ends the take, as Enter does.
+        if phase == .listening, handsFree {
+            pressedAt = Date()
+            return
+        }
+        guard phase == .idle else { return }
         pressedAt = Date()
         take += 1
         guard SpeechModel.shared.state == .ready, Self.microphone == .authorized else { return }
@@ -732,12 +794,16 @@ final class Dictation: ObservableObject {
             NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: error.localizedDescription), hold: 4)
             return
         }
+        handsFree = false
+        written = false
+        target = DictationTarget.front()
+        startedAt = Date()
         phase = .listening
         startMeter()
         // The model loads while you speak.
         let models = SpeechModelFiles.models
         Task.detached(priority: .userInitiated) { _ = await ListenProcess.shared.load(models) }
-        // A tap of the key shows nothing.
+        // A shortcut with the key shows nothing: the pill comes once the key has been down a moment.
         let current = take
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self, self.take == current, self.phase == .listening else { return }
@@ -754,9 +820,38 @@ final class Dictation: ObservableObject {
             if held >= 0.3, SystemPrefs.shared.dictation, phase == .idle { explain() }
             return
         }
+        if !handsFree, held < 0.3 {
+            // A tap: the take goes on without the key, until Enter, another tap or Esc.
+            handsFree = true
+            DictationHUD.shared.show()
+            return
+        }
+        finish()
+    }
+
+    /// Enter: the take ends and the words go in, held or hands-free.
+    fileprivate func enter() {
+        guard phase == .listening else { return }
+        finish()
+    }
+
+    /// A key or a click while the trigger was held: it was a shortcut. A hands-free take goes on.
+    fileprivate func interrupted() {
+        pressedAt = nil
+        guard !handsFree else { return }
+        cancel()
+    }
+
+    /// The take ends, and what was said is written into the app in front.
+    private func finish() {
+        pressedAt = nil
+        guard phase == .listening else { return }
         let samples = recorder.stop()
         stopMeter()
-        guard held >= 0.3, samples.count >= 4_800 else {
+        startedAt = nil
+        // Less than a third of a second holds no words.
+        guard samples.count >= 4_800 else {
+            handsFree = false
             phase = .idle
             DictationHUD.shared.hide()
             return
@@ -765,28 +860,39 @@ final class Dictation: ObservableObject {
         let models = SpeechModelFiles.models
         Task {
             let answer = await Self.transcribe(samples, models: models)
+            handsFree = false
             phase = .idle
-            DictationHUD.shared.hide()
             // Switched off, or Accessibility taken away, while the words were written: nothing is typed.
-            guard SystemPrefs.shared.dictation, AX.trusted else { return }
+            guard SystemPrefs.shared.dictation, AX.trusted else {
+                DictationHUD.shared.hide()
+                return
+            }
             guard answer.ok else {
+                DictationHUD.shared.hide()
                 NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle", title: "Dictation", detail: answer.error ?? "The words could not be written."), hold: 4)
                 return
             }
             let words = answer.text ?? ""
             guard !words.isEmpty else {
+                DictationHUD.shared.hide()
                 NoticeCenter.shared.post(.info(symbol: "waveform", title: "Dictation", detail: "No words were heard"), hold: 2.5)
                 return
             }
             insert(words)
+            // The pill says it is done, then goes.
+            written = true
+            DictationHUD.shared.hide(after: 0.8)
         }
     }
 
+    /// Esc, a lost key, a locked screen: the take is thrown away.
     fileprivate func cancel() {
         pressedAt = nil
         guard phase == .listening else { return }
         recorder.stop()
         stopMeter()
+        startedAt = nil
+        handsFree = false
         phase = .idle
         DictationHUD.shared.hide()
     }
@@ -864,9 +970,12 @@ final class Dictation: ObservableObject {
     }
 
     /// For --dictation-shot: the badge as it looks while you speak, or while the words are written.
-    func pose(_ phase: Phase, level: Double) {
+    func pose(_ phase: Phase, level: Double, handsFree: Bool = false, written: Bool = false, target: DictationTarget? = nil) {
         self.phase = phase
         self.level = level
+        self.handsFree = handsFree
+        self.written = written
+        self.target = target
     }
 
     private func startMeter() {
@@ -879,9 +988,9 @@ final class Dictation: ObservableObject {
                 shared.level = shared.level * 0.6 + heard * 0.4
                 // Ten minutes is the longest take: the microphone goes off and the words are written,
                 // also when the key was let go unseen.
-                if let start = shared.pressedAt, shared.phase == .listening, Date().timeIntervalSince(start) > 600 {
+                if let start = shared.startedAt, shared.phase == .listening, Date().timeIntervalSince(start) > 600 {
                     shared.keys.reset()
-                    shared.released()
+                    shared.finish()
                 }
             }
         }
@@ -898,44 +1007,59 @@ final class Dictation: ObservableObject {
 
 // MARK: Badge
 
-/// The small panel above the dock while you speak: lines that move with your voice, then a pulse
-/// that runs along them while the words are written.
+/// The pill at the bottom of every display while you dictate: the app the words go into, lines
+/// that move with your voice, and what is happening. It never takes a click.
 @MainActor
-final class DictationHUD {
+final class DictationHUD: ObservableObject {
     static let shared = DictationHUD()
-    private var panel: NSPanel?
-    private var shown = 0
-    private let size = NSSize(width: 168, height: 38)
+
+    /// Drives the pill's way in and out.
+    @Published private(set) var visible = false
+    private var panels: [NSPanel] = []
+    private var generation = 0
+    private static let size = NSSize(width: 520, height: 80)
 
     func show() {
-        let panel = self.panel ?? make()
-        self.panel = panel
-        shown += 1
-        place(panel)
-        if !panel.isVisible { panel.alphaValue = 0 }
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
-            panel.animator().alphaValue = 1
+        generation += 1
+        let current = generation
+        layout()
+        for panel in panels { panel.orderFrontRegardless() }
+        guard !visible else { return }
+        // A turn of the run loop first, so the pill grows in from where it was hidden.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == current else { return }
+            self.visible = true
         }
     }
 
-    func hide() {
-        guard let panel, panel.isVisible else { return }
-        let current = shown
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.16
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.shown == current else { return }
-                panel.orderOut(nil)
+    func hide(after delay: TimeInterval = 0) {
+        generation += 1
+        let current = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.generation == current else { return }
+            self.visible = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, self.generation == current else { return }
+                for panel in self.panels { panel.orderOut(nil) }
             }
-        })
+        }
+    }
+
+    /// One panel per display, at the bottom middle, clear of the dock.
+    private func layout() {
+        let screens = NSScreen.screens
+        while panels.count < screens.count { panels.append(make()) }
+        while panels.count > screens.count { panels.removeLast().orderOut(nil) }
+        for (panel, screen) in zip(panels, screens) {
+            let area = screen.visibleFrame
+            let dock = screen == screens.first ? DockController.shared.reservedHeight : 0
+            let origin = NSPoint(x: (area.midX - Self.size.width / 2).rounded(), y: (area.minY + dock + 4).rounded())
+            panel.setFrame(NSRect(origin: origin, size: Self.size), display: false)
+        }
     }
 
     private func make() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.backgroundColor = .clear
@@ -944,38 +1068,137 @@ final class DictationHUD {
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: DictationBadge())
+        panel.contentView = NSHostingView(rootView: DictationPillStage())
         panel.setAccessibilityLabel("Dictation")
         return panel
     }
+}
 
-    /// Bottom middle of the display with the pointer, clear of the dock.
-    private func place(_ panel: NSPanel) {
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
-        let area = screen.visibleFrame
-        let dock = screen == NSScreen.screens.first ? DockController.shared.reservedHeight : 0
-        let origin = NSPoint(x: (area.midX - size.width / 2).rounded(), y: (area.minY + dock + 18).rounded())
-        panel.setFrame(NSRect(origin: origin, size: size), display: false)
+/// The app the words go into.
+struct DictationTarget: Equatable {
+    let name: String
+    let icon: NSImage?
+    let pid: pid_t
+
+    init(name: String, icon: NSImage?, pid: pid_t) {
+        self.name = name
+        self.icon = icon
+        self.pid = pid
+    }
+
+    init(_ app: NSRunningApplication) {
+        self.init(name: app.localizedName ?? "This app", icon: app.icon, pid: app.processIdentifier)
+    }
+
+    @MainActor
+    static func front() -> DictationTarget? {
+        NSWorkspace.shared.frontmostApplication.map { DictationTarget($0) }
+    }
+
+    static func == (a: DictationTarget, b: DictationTarget) -> Bool {
+        a.pid == b.pid && a.name == b.name
     }
 }
 
-struct DictationBadge: View {
+/// The pill as it comes and goes: it rises and grows in with a little spring, and sinks away.
+struct DictationPillStage: View {
+    @ObservedObject private var hud = DictationHUD.shared
+
+    var body: some View {
+        DictationPill()
+            .scaleEffect(hud.visible ? 1 : 0.78, anchor: .bottom)
+            .offset(y: hud.visible ? 0 : 18)
+            .opacity(hud.visible ? 1 : 0)
+            .blur(radius: hud.visible ? 0 : 3)
+            .animation(hud.visible ? .spring(response: 0.4, dampingFraction: 0.7) : Motion.release, value: hud.visible)
+            .padding(.bottom, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+}
+
+/// The pill for the take going on now.
+struct DictationPill: View {
     @ObservedObject private var dictation = Dictation.shared
 
     var body: some View {
-        HStack(spacing: 12) {
-            DictationLines(level: dictation.level, writing: dictation.phase == .writing, paused: dictation.phase == .idle)
-                .frame(width: 58, height: 16)
-            FilmLabel(dictation.phase == .writing ? "Writing" : "Listening")
-                .frame(width: 70, alignment: .leading)
+        DictationPillContent(phase: dictation.phase, level: dictation.level, handsFree: dictation.handsFree,
+                             written: dictation.written, target: dictation.target)
+    }
+}
+
+/// The app the words go into, lines that follow the voice, and what is happening; with the
+/// Return key while a hands-free take waits for it. Drawn from what it is given, so the What's
+/// New pictures can show every state at once.
+struct DictationPillContent: View {
+    let phase: Dictation.Phase
+    let level: Double
+    let handsFree: Bool
+    let written: Bool
+    let target: DictationTarget?
+
+    private var state: String {
+        if written { return "Done" }
+        return phase == .writing ? "Writing" : "Listening"
+    }
+
+    private var waitsForEnter: Bool { handsFree && phase == .listening }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let target = target {
+                if let icon = target.icon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .allowedDynamicRange(.standard)
+                        .frame(width: 20, height: 20)
+                }
+                Text(target.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Film.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 170, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Rectangle()
+                    .fill(Film.hairline)
+                    .frame(width: 1, height: 16)
+            }
+            ZStack {
+                if written {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Film.ink)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                } else {
+                    DictationLines(level: level, writing: phase == .writing, paused: phase == .idle)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: 46, height: 16)
+            FilmLabel(state)
+            if waitsForEnter {
+                Image(systemName: "return")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Film.ink)
+                    .frame(width: 24, height: 18)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Film.hairline, lineWidth: 1))
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Film.raised, in: Film.shape(Film.Radius.l))
-        .overlay(Film.shape(Film.Radius.l).strokeBorder(Film.hairline, lineWidth: 1))
+        .padding(.leading, target == nil ? 16 : 10)
+        .padding(.trailing, waitsForEnter ? 8 : 16)
+        .frame(height: 38)
+        .background(Capsule(style: .continuous).fill(Film.raised))
+        .overlay(Capsule(style: .continuous).strokeBorder(Film.hairline, lineWidth: 1))
+        .fixedSize()
+        .animation(Motion.snappy, value: written)
+        .animation(Motion.snappy, value: handsFree)
+        .animation(Motion.snappy, value: phase)
+        .animation(Motion.smooth, value: target)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(dictation.phase == .writing ? "Writing what you said" : "Listening")
+        .accessibilityLabel(state + (target.map { ", into " + $0.name } ?? "") + (waitsForEnter ? ", press Return to paste" : ""))
     }
 }
 
@@ -1149,33 +1372,108 @@ struct DictationPane: View {
 ///     the way it hears a take, then prints the text and the times.
 ///   --speech-fetch <folder> [--zip <file>]: downloads (or takes the file), checks and unpacks the
 ///     model into the folder, loads it, and prints each step.
-/// The What's New picture for dictation, drawn with the badge Perch shows.
+/// The What's New pictures for dictation, drawn with the pill Perch shows.
 private struct DictationHeroShot: View {
+    static let notes = DictationTarget(name: "Notes", icon: NSWorkspace.shared.icon(forFile: "/System/Applications/Notes.app"), pid: 0)
+
     var body: some View {
-        VStack(spacing: 40) {
-            HStack(spacing: 2) {
-                Text("Move the team call to Thursday at three")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(Film.ink)
-                Rectangle()
-                    .fill(Film.ink)
-                    .frame(width: 2, height: 26)
-            }
-            .padding(.horizontal, 28)
-            .frame(width: 600, height: 76, alignment: .leading)
-            .background(Film.shape(Film.Radius.l).fill(Film.raised))
-            .overlay(Film.shape(Film.Radius.l).stroke(Film.hairline, lineWidth: 1))
-            DictationBadge()
-                .frame(width: 168, height: 38)
-                .scaleEffect(1.25)
+        HStack(alignment: .bottom, spacing: 26) {
+            display(width: 420, height: 262, scale: 1, typed: true)
+            display(width: 270, height: 170, scale: 0.78, typed: false)
         }
         .frame(width: 760, height: 400)
         .background(Film.ground)
-        .onAppear { Dictation.shared.pose(.listening, level: 0.8) }
+    }
+
+    /// A display with a line being written on it, and the pill at its bottom.
+    private func display(width: CGFloat, height: CGFloat, scale: CGFloat, typed: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            Film.shape(Film.Radius.l).fill(Color(white: 0.135))
+            Film.shape(Film.Radius.l).strokeBorder(Film.hairline, lineWidth: 1)
+            if typed {
+                HStack(spacing: 1) {
+                    Text("Move the team call to Thursday at three")
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(Film.ink)
+                    Rectangle().fill(Film.ink).frame(width: 1.5, height: 18)
+                }
+                .padding(.top, 34)
+                .padding(.leading, 30)
+            }
+            DictationPillContent(phase: .listening, level: 0.75, handsFree: true, written: false, target: Self.notes)
+                .scaleEffect(scale, anchor: .bottom)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 16)
+        }
+        .frame(width: width, height: height)
+    }
+}
+
+/// The pill's states, one under the other: held, hands-free, writing and done.
+private struct DictationStatesShot: View {
+    var body: some View {
+        let notes = DictationHeroShot.notes
+        VStack(spacing: 18) {
+            DictationPillContent(phase: .listening, level: 0.7, handsFree: false, written: false, target: notes)
+            DictationPillContent(phase: .listening, level: 0.45, handsFree: true, written: false, target: notes)
+            DictationPillContent(phase: .writing, level: 0, handsFree: false, written: false, target: notes)
+            DictationPillContent(phase: .idle, level: 0, handsFree: false, written: true, target: notes)
+        }
+        .padding(.vertical, 34)
+        .frame(width: 648)
+        .background(Film.ground)
     }
 }
 
 enum DictationCheck {
+    /// Feeds made-up key events to the key logic and compares what it decides with what it should.
+    static func keysCheck() -> Bool {
+        let keys = DictationKeys()
+        keys.trigger = .rightCommand
+        var calls: [String] = []
+        keys.sink = { calls.append($0) }
+        func flags(down: Bool) -> CGEvent {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 0x36, keyDown: down)!
+            event.type = .flagsChanged
+            event.flags = down ? CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10) : []
+            return event
+        }
+        func key(_ code: CGKeyCode, down: Bool = true, repeating: Bool = false) -> CGEvent {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+            if repeating { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            return event
+        }
+        var failures = 0
+        func step(_ title: String, _ events: [(CGEventType, CGEvent)], active: Bool, calls want: [String], swallowed wantSwallowed: [Bool]) {
+            calls = []
+            keys.active = active
+            let kept = events.map { keys.handle($0.0, $0.1) }
+            let ok = calls == want && kept == wantSwallowed
+            if !ok { failures += 1 }
+            print((ok ? "ok   " : "FAIL ") + title + ": calls " + calls.joined(separator: ",") + ", kept from app " + kept.map { $0 ? "y" : "n" }.joined())
+        }
+        step("hold and let go", [(.flagsChanged, flags(down: true)), (.flagsChanged, flags(down: false))], active: false,
+             calls: ["pressed", "released"], swallowed: [false, false])
+        step("shortcut with the key", [(.flagsChanged, flags(down: true)), (.keyDown, key(8)), (.flagsChanged, flags(down: false))], active: true,
+             calls: ["pressed", "interrupted"], swallowed: [false, false, false])
+        step("Enter while holding", [(.flagsChanged, flags(down: true)), (.keyDown, key(36)), (.keyUp, key(36, down: false)), (.flagsChanged, flags(down: false))], active: true,
+             calls: ["pressed", "enter", "released"], swallowed: [false, true, true, false])
+        step("hands-free Enter", [(.keyDown, key(36)), (.keyDown, key(36, repeating: true)), (.keyUp, key(36, down: false))], active: true,
+             calls: ["enter"], swallowed: [true, true, true])
+        step("keypad Enter", [(.keyDown, key(76)), (.keyUp, key(76, down: false))], active: true,
+             calls: ["enter"], swallowed: [true, true])
+        step("hands-free Esc", [(.keyDown, key(53)), (.keyUp, key(53, down: false))], active: true,
+             calls: ["cancel"], swallowed: [true, true])
+        step("typing during hands-free", [(.keyDown, key(0)), (.keyUp, key(0, down: false)), (.leftMouseDown, key(0))], active: true,
+             calls: [], swallowed: [false, false, false])
+        step("Enter with no take", [(.keyDown, key(36)), (.keyUp, key(36, down: false))], active: false,
+             calls: [], swallowed: [false, false])
+        step("second tap ends hands-free", [(.flagsChanged, flags(down: true)), (.flagsChanged, flags(down: false))], active: true,
+             calls: ["pressed", "released"], swallowed: [false, false])
+        print(failures == 0 ? "all key checks pass" : String(failures) + " key checks fail")
+        return failures == 0
+    }
+
     @MainActor
     static func run() -> Bool {
         let args = CommandLine.arguments
@@ -1187,26 +1485,27 @@ enum DictationCheck {
         if let folder = value(after: "--speech-folder") {
             SpeechModelFiles.folderOverride = URL(fileURLWithPath: folder, isDirectory: true)
         }
+        if args.contains("--dictation-keys-check") {
+            exit(keysCheck() ? 0 : 1)
+        }
         if let folder = value(after: "--dictation-shot") {
-            // The What's New picture: a line being written, with the badge under it.
-            let hero = ImageRenderer(content: DictationHeroShot())
-            hero.scale = 2
-            if let image = hero.cgImage {
-                let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-                try? data?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("hero.png"))
-                print("wrote hero.png")
-            }
-            // The badge in both of its states, at 2x, on Perch's ground.
-            for (phase, name) in [(Dictation.Phase.listening, "listening"), (.writing, "writing")] {
-                Dictation.shared.pose(phase, level: 0.8)
-                let renderer = ImageRenderer(content: DictationBadge().frame(width: 168, height: 38).padding(16).background(Film.ground))
+            // The What's New pictures: the pill on two displays, and the pill's states.
+            func render<V: View>(_ view: V, _ name: String) {
+                let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
                 renderer.scale = 2
-                if let image = renderer.cgImage {
-                    let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-                    try? data?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("dictation-" + name + ".png"))
-                    print("wrote dictation-" + name + ".png")
-                }
+                renderer.isOpaque = true
+                // Drawn again into plain 8-bit sRGB, as the other What's New pictures are.
+                guard let image = renderer.cgImage, let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+                      let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: srgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                guard let flat = context.makeImage() else { return }
+                let data = NSBitmapImageRep(cgImage: flat).representation(using: .png, properties: [:])
+                try? data?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
+                print("wrote " + name)
             }
+            render(DictationHeroShot(), "hero.png")
+            render(DictationStatesShot(), "pill-states.png")
             exit(0)
         }
         if let folder = value(after: "--speech-fetch") {

@@ -1,0 +1,40 @@
+{
+  "version": "0.18.0",
+  "date": "2026-12-13",
+  "title": "See where your words go",
+  "dek": "While you dictate, a small pill at the bottom of every display shows the app your words go into. Tap the key instead of holding it, and press Return when you are done.",
+  "hero": "hero.png",
+  "heroAlt": "Two displays, each with the dictation pill at its bottom: the Notes icon, the word Notes, moving lines, Listening and a Return key. On the larger display a line of text is being written.",
+  "blocks": [
+    {
+      "heading": "The pill"
+    },
+    {
+      "text": "When you start to speak, a pill rises at the bottom of each of your displays. It shows the icon and the name of the app in front, which is where your words go. Click into another app while you talk, and the pill follows it."
+    },
+    {
+      "list": [
+        "**Listening** while you speak, with lines that move with your voice.",
+        "**Writing** while your words are turned into text.",
+        "**Done** for a moment once they are in. Then the pill sinks away."
+      ]
+    },
+    {
+      "image": "pill-states.png",
+      "alt": "Four pills, one under the other, each with the Notes icon and name: Listening, Listening with a Return key, Writing, and Done with a check mark."
+    },
+    {
+      "heading": "Hands-free, then Return"
+    },
+    {
+      "text": "Tap the Dictation key instead of holding it, and Perch keeps listening without your hand on the key. A Return key shows in the pill. Press **Return** and your words are pasted. The app does not get that Return, so nothing is sent before your words are in."
+    },
+    {
+      "list": [
+        "**Esc** throws the take away. Another tap of the key works like Return.",
+        "Holding the key and letting go works as before, and **Return** while you hold it puts the words in at once.",
+        "You can click and type while a hands-free take runs. It ends by itself after ten minutes."
+      ]
+    }
+  ]
+}
