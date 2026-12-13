@@ -518,17 +518,19 @@ enum Phase13 {
         FinderCut.shared.apply()
         FinderNewFile.apply()
         CustomShortcuts.shared.apply()
+        Dictation.shared.apply()
     }
 
     private static func sync() {
         let prefs = SystemPrefs.shared
         guard Power.shared.awake else { return }
-        guard prefs.windowRing || prefs.launcher || prefs.snippets || prefs.shots || prefs.finderCut || prefs.shortcuts else { return }
+        guard prefs.windowRing || prefs.launcher || prefs.snippets || prefs.shots || prefs.finderCut || prefs.shortcuts || prefs.dictation else { return }
         HotkeyCenter.shared.refresh()
         Launcher.shared.apply()
         WindowRing.shared.apply()
         SnippetExpander.shared.apply()
         FinderCut.shared.apply()
+        Dictation.shared.apply()
         CustomShortcuts.shared.syncAvailability()
     }
 

@@ -687,6 +687,21 @@ struct PermissionsPane: View {
                         }
                     }
                 }
+                SettingsSection("Microphone") {
+                    PermissionRow(
+                        title: "Microphone",
+                        state: Dictation.microphoneAllowed ? .allowed : .missing,
+                        status: Dictation.microphoneUnasked ? "Not asked yet" : nil,
+                        actionTitle: Dictation.microphoneUnasked ? "Allow…" : "Open Settings…",
+                        action: {
+                            if Dictation.microphoneUnasked {
+                                Dictation.requestMicrophone()
+                            } else {
+                                Dictation.openMicrophoneSettings()
+                            }
+                        }
+                    )
+                }
                 SettingsSection("Calendar") {
                     PermissionRow(
                         title: "Calendar",                        state: calendar.access == .granted ? .allowed : .missing,
@@ -743,7 +758,7 @@ struct PermissionsPane: View {
     }
 }
 
-private struct PermissionRow: View {
+struct PermissionRow: View {
     enum State { case allowed, missing, unknown }
 
     let title: String

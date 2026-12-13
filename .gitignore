@@ -4,6 +4,8 @@ dist/
 .build/
 # The wheel's helper app, built by Scripts/wheel.sh
 vendor/Perch Wheel.app/
+# The dictation helper, built by Scripts/listen.sh
+vendor/PerchListen
 
 # Local settings
 .signing-identity

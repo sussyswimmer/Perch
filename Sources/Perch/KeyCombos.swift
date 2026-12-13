@@ -71,6 +71,11 @@ final class SystemPrefs: ObservableObject {
     // Custom shortcuts
     @AppStorage("shortcuts.enabled") var shortcuts: Bool = false
 
+    // Dictation
+    @AppStorage("dictation.enabled") var dictation: Bool = false
+    /// A RingTrigger: the key held while speaking.
+    @AppStorage("dictation.key") var dictationKey: String = "rightCommand"
+
     private init() {}
 }
 

@@ -46,6 +46,18 @@ if [ -d "vendor/Perch Wheel.app" ]; then
   # The helper shows Perch's icon wherever macOS draws one for it; give it the current one.
   if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$HELPER/Contents/Resources/icon.icns"; fi
 fi
+# Perch Listen, the helper that runs the speech model for dictation. Scripts/listen.sh builds
+# vendor/PerchListen. Without it Perch still builds, and Settings, Dictation says it is missing.
+# The model itself is not in the app: Perch downloads it when someone asks for it.
+LISTEN="$APP/Contents/Helpers/PerchListen"
+if [ -f vendor/PerchListen ]; then
+  mkdir -p "$APP/Contents/Helpers"
+  cp vendor/PerchListen "$LISTEN"
+fi
+# The licenses of the code Perch carries from others.
+if [ -d Resources/Licenses ]; then
+  cp -R Resources/Licenses "$APP/Contents/Resources/Licenses"
+fi
 # The Finder Sync extension that adds New File to Finder's menus. It goes inside the app, and
 # Finder loads it only if it is sandboxed.
 APPEX="$APP/Contents/PlugIns/PerchFinder.appex"
@@ -85,6 +97,7 @@ if [ -d "$HELPER" ]; then
   done
   "${SIGN[@]}" "$HELPER"
 fi
+if [ -f "$LISTEN" ]; then "${SIGN[@]}" "$LISTEN"; fi
 "${SIGN[@]}" --entitlements Resources/PerchFinder.entitlements "$APPEX"
 "${SIGN[@]}" "$APP"
 echo "Built $APP (signed: ${IDENTITY:-ad-hoc})"

@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Dictation needs its helper in the app. Scripts/listen.sh builds it.
+if [ ! -f vendor/PerchListen ]; then echo "vendor/PerchListen is missing: run Scripts/listen.sh first"; exit 1; fi
 PERCH_BUILD_DIR=dist ./build.sh
 # An installed Perch takes an update only when it is signed with the same certificate as itself
 # (Sources/Perch/Updates.swift). Every copy would refuse an ad-hoc build, so none is packed.

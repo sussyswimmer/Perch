@@ -16,7 +16,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
     case dock, appearance, layout, icons, widgets, spaces
     case notch, notices, clipboard, music, focus, daylight
-    case windows, launcher, screenshots, finder, wheel, shortcuts, carrier, portal
+    case windows, launcher, dictation, screenshots, finder, wheel, shortcuts, carrier, portal
     case panel, tools, tally, input, sound, appsSystem
     case permissions
     case cleaner
@@ -28,7 +28,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         SidebarSection(title: nil, panes: [.general, .features, .cleaner]),
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .music, .focus, .daylight]),
-        SidebarSection(title: "System", panes: [.windows, .launcher, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
+        SidebarSection(title: "System", panes: [.windows, .launcher, .dictation, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
         SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .wheel, .carrier, .portal]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
     ]
@@ -55,6 +55,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .daylight: return "Daylight"
         case .windows: return "Windows"
         case .launcher: return "Launcher"
+        case .dictation: return "Dictation"
         case .screenshots: return "Screenshots"
         case .finder: return "Finder"
         case .wheel: return "Wheel"
@@ -90,6 +91,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .daylight: return "sun.horizon.fill"
         case .windows: return "macwindow.on.rectangle"
         case .launcher: return "magnifyingglass"
+        case .dictation: return "mic.fill"
         case .screenshots: return "camera.viewfinder"
         case .finder: return "folder.fill"
         case .wheel: return "circle.grid.cross.fill"
@@ -130,6 +132,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .daylight: return "How much of your day or workday is done or left."
         case .windows: return "The window switcher on ⌘ Tab, and the ring that moves windows to halves, quarters and thirds."
         case .launcher: return "Search, commands, snippets and AI answers on ⌘ Space, in place of Spotlight."
+        case .dictation: return "Hold a key, speak, and the words are typed where you write."
         case .screenshots: return "Capture, annotate, pin and read the screen, in place of ⌘⇧3, 4 and 5."
         case .finder: return "Cut and paste for files, and New File in the right-click menu."
         case .wheel: return "A wheel at the pointer that converts the file you are dragging."
@@ -166,6 +169,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .daylight: return ["Ranges", "Workday", "Remaining", "Elapsed", "Menu bar", "Shortcut", "Automation"]
         case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
         case .launcher: return ["Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets"]
+        case .dictation: return ["Dictation", "Speech to text", "Voice typing", "Speak", "Microphone", "Hold to speak", "Speech model", "Parakeet", "Download the model", "Remove the model", "Credits"]
         case .screenshots: return ["Screenshot tool", "Screenshot keys", "Freeze the screen", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved", "Open editor after capture", "Pointer in screenshots", "Old screenshots", "Open latest screenshot"]
         case .finder: return ["Cut and paste files", "New File in Finder's menu", "Return opens", "Delete moves to Trash", "Esc goes up", "Paste as file", "Reopen closed window", "Middle click sidebar", "Fit columns", "Finder on a key", "Terminal on a key", "Invert selection", "Move to folder", "Copy to folder"]
         case .wheel: return ["File wheel", "Convert a file while dragging", "File converter", "Compress", "Remove metadata", "Merge PDFs", "AirDrop", "Copy Path", "Shortcuts wheel", "Settings of the wheel"]
@@ -421,6 +425,7 @@ struct SettingsView: View {
         case .daylight: DaylightPane()
         case .windows: WindowsPane()
         case .launcher: LauncherPane()
+        case .dictation: DictationPane()
         case .screenshots: ScreenshotsPane()
         case .finder: FinderPane()
         case .wheel: WheelPane()

@@ -311,6 +311,17 @@ final class SnippetExpander: @unchecked Sendable {
         }
     }
 
+    /// Puts text where the cursor is, the way an expansion goes in: short text of one line is
+    /// typed, longer text is pasted and the clipboard put back. For dictation. It waits on the
+    /// app in front, so it runs off the main thread.
+    static func insert(_ text: String, key: CGKeyCode, source: CGEventSource?) {
+        if text.count <= 160, !text.contains(where: { $0.isNewline }) {
+            type(text, source: source)
+        } else {
+            paste(text, source: source, key: key)
+        }
+    }
+
     /// Short text is typed, a few characters per key press, so the clipboard is left alone.
     private static func type(_ text: String, source: CGEventSource?) {
         let units = Array(text.utf16)

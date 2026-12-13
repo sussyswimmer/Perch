@@ -42,6 +42,9 @@ enum ToolBox {
         },
         Tool(id: "clipboard", title: "Clipboard History", symbol: "doc.on.clipboard.fill", group: "Write and Paste", keywords: ["clipboard", "paste"]) { Features.run("clipboard") },
         Tool(id: "pastePlain", title: "Paste as Plain Text", symbol: "doc.plaintext.fill", group: "Write and Paste", key: "pastePlain", keywords: ["paste", "plain"]) { FileTools.shared.pastePlain() },
+        Tool(id: "dictation", title: "Dictation", symbol: "mic.fill", group: "Write and Paste", keywords: ["dictate", "dictation", "speech", "speak", "voice", "talk", "transcribe", "microphone", "parakeet"]) {
+            MenuPanel.shared.openSettings(.dictation)
+        },
         Tool(id: "cleanURL", title: "Clean the Copied Link", symbol: "link", group: "Write and Paste", keywords: ["url", "link", "tracking", "utm"]) {
             let said = FileTools.shared.cleanNow()
             NoticeCenter.shared.post(.info(symbol: "link", title: "Clean link", detail: said), hold: 4)

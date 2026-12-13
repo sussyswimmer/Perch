@@ -104,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if LayoutCheck.run() { return }
         // The frozen screen of the screenshot tool: stills, a cut, and the cover drawn (Screenshot.swift).
         if FreezeCheck.run() { return }
+        // Dictation: the helper hears a file as it hears a take, or the speech model is fetched into a folder (Dictation.swift).
+        if DictationCheck.run() { return }
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
         if args.contains("--wheel-check") {
             Wheel.shared.check()
@@ -370,6 +372,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(ActionItem("Wheel on File Drags", checked: Wheel.shared.enabled) {
             Wheel.shared.enabled.toggle()
             Wheel.shared.apply()
+        })
+        menu.addItem(ActionItem("Dictation", checked: SystemPrefs.shared.dictation) {
+            let on = !SystemPrefs.shared.dictation
+            SystemPrefs.shared.dictation = on
+            Dictation.shared.switched(on)
         })
         if SystemPrefs.shared.shots {
             let capture = NSMenuItem(title: "Screenshot", action: nil, keyEquivalent: "")
