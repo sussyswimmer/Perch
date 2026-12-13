@@ -82,13 +82,22 @@ enum SpeechModelFiles {
         guard ditto.terminationStatus == 0, parts.allSatisfy({ files.fileExists(atPath: unpacked.appendingPathComponent($0).path) }) else {
             return "The model could not be unpacked."
         }
+        // The old model stays until the new one is in place, and comes back when it is not.
+        let old = folder.appendingPathComponent(".old-" + UUID().uuidString, isDirectory: true)
         do {
-            if files.fileExists(atPath: models.path) { try files.removeItem(at: models) }
-            try files.moveItem(at: unpacked, to: models)
-            try Data().write(to: mark)
+            if files.fileExists(atPath: models.path) { try files.moveItem(at: models, to: old) }
         } catch {
             return "The model could not be put in place. " + error.localizedDescription
         }
+        do {
+            try files.moveItem(at: unpacked, to: models)
+            try Data().write(to: mark)
+        } catch {
+            try? files.removeItem(at: models)
+            if files.fileExists(atPath: old.path) { try? files.moveItem(at: old, to: models) }
+            return "The model could not be put in place. " + error.localizedDescription
+        }
+        try? files.removeItem(at: old)
         return nil
     }
 
@@ -251,10 +260,16 @@ final class ListenProcess: @unchecked Sendable {
     private var process: Process?
     private var input: FileHandle?
     private var pending = Data()
-    private var waiting: [Int: CheckedContinuation<Answer, Never>] = [:]
+    private struct Waiter {
+        let child: ObjectIdentifier
+        let continuation: CheckedContinuation<Answer, Never>
+    }
+
+    private var waiting: [Int: Waiter] = [:]
     private var counter = 0
     private var loaded: URL?
-    private var idle: DispatchWorkItem?
+    /// Counts up at each request, so a rest timer set before it does nothing.
+    private var restToken = 0
     private let rest: TimeInterval = 600
 
     private init() {
@@ -278,18 +293,24 @@ final class ListenProcess: @unchecked Sendable {
         return await send(["op": "text", "audio": audio.path], timeout: 90)
     }
 
+    /// Ends the helper. A request still waiting on it is answered that it stopped.
     func stop() {
-        let child: Process? = lock.withLock {
-            let running = process
-            try? input?.close()
-            process = nil
-            input = nil
-            loaded = nil
-            idle?.cancel()
-            idle = nil
-            return running
-        }
+        let (child, left) = lock.withLock { stopLocked() }
         child?.terminate()
+        for continuation in left { continuation.resume(returning: .failure("Perch Listen stopped.")) }
+    }
+
+    /// Under the lock.
+    private func stopLocked() -> (Process?, [CheckedContinuation<Answer, Never>]) {
+        let running = process
+        try? input?.close()
+        process = nil
+        input = nil
+        loaded = nil
+        restToken += 1
+        let left = waiting.values.map(\.continuation)
+        waiting = [:]
+        return (running, left)
     }
 
     private func send(_ fields: [String: String], timeout: TimeInterval) async -> Answer {
@@ -301,13 +322,18 @@ final class ListenProcess: @unchecked Sendable {
                 continuation.resume(returning: .failure(problem))
                 return
             }
+            guard let child = process else {
+                lock.unlock()
+                continuation.resume(returning: .failure("Perch Listen did not start."))
+                return
+            }
             counter += 1
             let id = counter
             var body: [String: Any] = ["id": id]
             for (key, value) in fields { body[key] = value }
-            waiting[id] = continuation
-            idle?.cancel()
-            idle = nil
+            waiting[id] = Waiter(child: ObjectIdentifier(child), continuation: continuation)
+            // A rest timer set before this request does nothing now.
+            restToken += 1
             let handle = input
             lock.unlock()
             var line = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
@@ -320,7 +346,9 @@ final class ListenProcess: @unchecked Sendable {
                 return
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
-                self?.finish(id, .failure("Perch Listen did not answer in time."))
+                // A helper that does not answer is stuck: it goes, and the next request starts a new one.
+                guard let self, self.finish(id, .failure("Perch Listen did not answer in time.")) else { return }
+                self.stop()
             }
         }
     }
@@ -369,35 +397,48 @@ final class ListenProcess: @unchecked Sendable {
         for answer in answers { finish(answer.id, answer) }
     }
 
-    private func finish(_ id: Int, _ answer: Answer) {
+    /// True when the request was still waiting.
+    @discardableResult
+    private func finish(_ id: Int, _ answer: Answer) -> Bool {
         let continuation: CheckedContinuation<Answer, Never>? = lock.withLock {
             let found = waiting.removeValue(forKey: id)
             if found != nil, waiting.isEmpty, process != nil { scheduleRest() }
-            return found
+            return found?.continuation
         }
         continuation?.resume(returning: answer)
+        return continuation != nil
     }
 
+    /// A helper quit. Only the requests sent to that helper fail; a newer helper keeps its own.
     private func ended(_ child: Process) {
-        let all: [CheckedContinuation<Answer, Never>] = lock.withLock {
+        let owner = ObjectIdentifier(child)
+        let mine: [CheckedContinuation<Answer, Never>] = lock.withLock {
             if process === child {
                 process = nil
                 input = nil
                 loaded = nil
             }
-            let list = Array(waiting.values)
-            waiting = [:]
-            return list
+            let ids = waiting.filter { $0.value.child == owner }.map(\.key)
+            return ids.compactMap { waiting.removeValue(forKey: $0)?.continuation }
         }
-        for continuation in all { continuation.resume(returning: .failure("Perch Listen stopped.")) }
+        for continuation in mine { continuation.resume(returning: .failure("Perch Listen stopped.")) }
     }
 
     /// Under the lock.
     private func scheduleRest() {
-        idle?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.stop() }
-        idle = work
-        DispatchQueue.global().asyncAfter(deadline: .now() + rest, execute: work)
+        restToken += 1
+        let token = restToken
+        DispatchQueue.global().asyncAfter(deadline: .now() + rest) { [weak self] in self?.restIfIdle(token) }
+    }
+
+    /// The helper has had nothing to do for a while: it goes, and its memory with it. A request
+    /// sent since the timer was set keeps it.
+    private func restIfIdle(_ token: Int) {
+        let child: Process? = lock.withLock {
+            guard token == restToken, waiting.isEmpty else { return nil }
+            return stopLocked().0
+        }
+        child?.terminate()
     }
 }
 
@@ -411,7 +452,11 @@ final class DictationRecorder: @unchecked Sendable {
 
     private let lock = NSLock()
     private var engine: AVAudioEngine?
+    private var observer: NSObjectProtocol?
     private var samples: [Float] = []
+    /// On the main thread: the microphone changed under a take (AirPods in or out), and the
+    /// engine hears nothing more.
+    var changed: (@MainActor () -> Void)?
     private var level: Float = 0
 
     static var format: AVAudioFormat? {
@@ -442,7 +487,13 @@ final class DictationRecorder: @unchecked Sendable {
             input.removeTap(onBus: 0)
             throw DictationProblem("The microphone did not start. " + error.localizedDescription)
         }
-        lock.withLock { self.engine = engine }
+        let observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.changed?() }
+        }
+        lock.withLock {
+            self.engine = engine
+            self.observer = observer
+        }
     }
 
     var loudness: Float { lock.withLock { level } }
@@ -450,13 +501,15 @@ final class DictationRecorder: @unchecked Sendable {
     /// Stops the microphone and hands over what it heard.
     @discardableResult
     func stop() -> [Float] {
-        let (engine, taken): (AVAudioEngine?, [Float]) = lock.withLock {
-            let pair = (self.engine, samples)
+        let (engine, taken, observer): (AVAudioEngine?, [Float], NSObjectProtocol?) = lock.withLock {
+            let pair = (self.engine, samples, self.observer)
             self.engine = nil
+            self.observer = nil
             samples = []
             level = 0
             return pair
         }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -607,7 +660,29 @@ final class Dictation: ObservableObject {
     private var take = 0
     private var meter: Timer?
 
-    private init() {}
+    private init() {
+        recorder.changed = { [weak self] in self?.deviceChanged() }
+        // The screen locks or another user takes over: a key let go then is never seen.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Dictation.shared.away() }
+        }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Dictation.shared.away() }
+        }
+    }
+
+    private func away() {
+        guard phase == .listening else { return }
+        keys.reset()
+        cancel()
+    }
+
+    /// The microphone changed under the take, so the rest of it would be silence.
+    private func deviceChanged() {
+        guard phase == .listening else { return }
+        cancel()
+        NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: "The microphone changed. Hold the key again"), hold: 3)
+    }
 
     var trigger: RingTrigger { RingTrigger(rawValue: SystemPrefs.shared.dictationKey) ?? .rightCommand }
 
@@ -633,6 +708,12 @@ final class Dictation: ObservableObject {
     /// The switch moved.
     func switched(_ on: Bool) {
         if on {
+            // The window ring's key would open the ring too: dictation takes a free key.
+            let prefs = SystemPrefs.shared
+            if prefs.windowRing, prefs.ringTrigger == prefs.dictationKey,
+               let free = [RingTrigger.rightCommand, .rightOption, .rightControl, .function].first(where: { $0.rawValue != prefs.ringTrigger }) {
+                prefs.dictationKey = free.rawValue
+            }
             PermissionAsk.accessibility("Dictation listens for its key while you work in other apps and types what you said into them, and macOS allows that only with Accessibility.")
             if Self.microphone == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
             if SpeechModel.shared.state == .missing { MenuPanel.shared.openSettings(.dictation) }
@@ -686,6 +767,8 @@ final class Dictation: ObservableObject {
             let answer = await Self.transcribe(samples, models: models)
             phase = .idle
             DictationHUD.shared.hide()
+            // Switched off, or Accessibility taken away, while the words were written: nothing is typed.
+            guard SystemPrefs.shared.dictation, AX.trusted else { return }
             guard answer.ok else {
                 NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle", title: "Dictation", detail: answer.error ?? "The words could not be written."), hold: 4)
                 return
@@ -794,6 +877,12 @@ final class Dictation: ObservableObject {
                 let shared = Dictation.shared
                 let heard = min(1, Double(shared.recorder.loudness).squareRoot() * 2.2)
                 shared.level = shared.level * 0.6 + heard * 0.4
+                // Ten minutes is the longest take: the microphone goes off and the words are written,
+                // also when the key was let go unseen.
+                if let start = shared.pressedAt, shared.phase == .listening, Date().timeIntervalSince(start) > 600 {
+                    shared.keys.reset()
+                    shared.released()
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -994,7 +1083,7 @@ struct DictationPane: View {
                     credit("Parakeet Ultra", "moondream · CC BY 4.0", "https://huggingface.co/moondream/parakeet-ultra")
                     credit("Core ML conversion", "FluidInference · CC BY 4.0", "https://huggingface.co/FluidInference/parakeet-ultra-coreml")
                     SettingsRow("FluidAudio") {
-                        Text("FluidInference · Apache 2.0").foregroundStyle(Film.secondary).lineLimit(1).fixedSize()
+                        Text("Apache 2.0").foregroundStyle(Film.secondary).lineLimit(1)
                         Button("License") {
                             if let url = Bundle.main.url(forResource: "FluidAudio", withExtension: "txt", subdirectory: "Licenses") {
                                 NSWorkspace.shared.open(url)
@@ -1060,6 +1149,32 @@ struct DictationPane: View {
 ///     the way it hears a take, then prints the text and the times.
 ///   --speech-fetch <folder> [--zip <file>]: downloads (or takes the file), checks and unpacks the
 ///     model into the folder, loads it, and prints each step.
+/// The What's New picture for dictation, drawn with the badge Perch shows.
+private struct DictationHeroShot: View {
+    var body: some View {
+        VStack(spacing: 40) {
+            HStack(spacing: 2) {
+                Text("Move the team call to Thursday at three")
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(Film.ink)
+                Rectangle()
+                    .fill(Film.ink)
+                    .frame(width: 2, height: 26)
+            }
+            .padding(.horizontal, 28)
+            .frame(width: 600, height: 76, alignment: .leading)
+            .background(Film.shape(Film.Radius.l).fill(Film.raised))
+            .overlay(Film.shape(Film.Radius.l).stroke(Film.hairline, lineWidth: 1))
+            DictationBadge()
+                .frame(width: 168, height: 38)
+                .scaleEffect(1.25)
+        }
+        .frame(width: 760, height: 400)
+        .background(Film.ground)
+        .onAppear { Dictation.shared.pose(.listening, level: 0.8) }
+    }
+}
+
 enum DictationCheck {
     @MainActor
     static func run() -> Bool {
@@ -1068,7 +1183,19 @@ enum DictationCheck {
             guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
             return args[index + 1]
         }
+        // Any run: the speech model is looked for in this folder, so a snapshot can show it ready.
+        if let folder = value(after: "--speech-folder") {
+            SpeechModelFiles.folderOverride = URL(fileURLWithPath: folder, isDirectory: true)
+        }
         if let folder = value(after: "--dictation-shot") {
+            // The What's New picture: a line being written, with the badge under it.
+            let hero = ImageRenderer(content: DictationHeroShot())
+            hero.scale = 2
+            if let image = hero.cgImage {
+                let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                try? data?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("hero.png"))
+                print("wrote hero.png")
+            }
             // The badge in both of its states, at 2x, on Perch's ground.
             for (phase, name) in [(Dictation.Phase.listening, "listening"), (.writing, "writing")] {
                 Dictation.shared.pose(phase, level: 0.8)

@@ -1,0 +1,40 @@
+{
+  "version": "0.17.0",
+  "date": "2026-12-13",
+  "title": "Speak, and it is written",
+  "dek": "Hold a key, say what you want to write and let go. Perch types your words into the app you are in. The speech is turned into text on this Mac, and nothing is sent anywhere.",
+  "hero": "hero.png",
+  "heroAlt": "A line of text, Move the team call to Thursday at three, with the cursor after it. Under it the Dictation badge: a row of moving lines and the word Listening.",
+  "blocks": [
+    {
+      "heading": "Hold to speak"
+    },
+    {
+      "text": "Turn on **Dictation** in Settings, Dictation. Then hold **Right Command**, or the key you choose there, and speak. When you let go, the words are typed where your cursor is, in any app."
+    },
+    {
+      "list": [
+        "A small badge above the dock shows **Listening** while you hold the key, and **Writing** while your words are turned into text.",
+        "Short text is typed. Longer text is pasted, and your clipboard is put back afterwards.",
+        "A quick tap of the key does nothing, and neither does a shortcut such as **⌘C**.",
+        "It understands 25 European languages, among them English, French, German, Spanish and Italian."
+      ]
+    },
+    {
+      "heading": "The speech model is yours to add"
+    },
+    {
+      "text": "Dictation runs on Parakeet, NVIDIA's speech model, on your Mac's Neural Engine. The model is not part of the Perch download. When you want dictation, press **Download** in Settings, Dictation. It is a 555 MB download, done once, and takes 632 MB on your Mac. **Remove** takes it off again."
+    },
+    {
+      "image": "settings-dictation.png",
+      "alt": "The Dictation settings: the Dictation switch, and under Speech Model the row Parakeet Ultra, 555 MB, with a Download button."
+    },
+    {
+      "heading": "Find it"
+    },
+    {
+      "text": "Dictation has its own page in Settings, a switch in Features, an item in the menu bar menu and a command in the launcher. Type **dictation** to find it."
+    }
+  ]
+}
