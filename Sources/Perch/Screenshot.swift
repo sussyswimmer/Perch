@@ -106,6 +106,11 @@ final class Screenshotter: ObservableObject {
     private var busy = false
     /// The still pictures of the displays while an area is chosen on a frozen screen, by display.
     private var stills: [CGDirectDisplayID: CGImage] = [:]
+    /// Clear covers over every display while the stills are taken, so the crosshair shows at once
+    /// and a click or a scroll in that moment reaches no app.
+    fileprivate private(set) var shields: [NSPanel] = []
+    /// Goes up each time a selection ends, so stills that come back after an Esc are dropped.
+    private var ended = 0
 
     private init() {
         keys = UserDefaults.standard.data(forKey: "shots.keys").flatMap { try? JSONDecoder().decode(SavedKeys.self, from: $0) } ?? SavedKeys()
@@ -188,14 +193,63 @@ final class Screenshotter: ObservableObject {
     /// Without the pictures (no permission, a display that went away) the screen stays live.
     private func freezeThenSelect(hiding hide: Set<CGWindowID>) {
         let displays = NSScreen.screens.compactMap { screen in screen.displayID.map { (id: $0, scale: screen.backingScaleFactor) } }
+        raiseShields()
+        let hide = hide.union(shields.compactMap { $0.windowNumber > 0 ? CGWindowID($0.windowNumber) : nil })
+        let started = ended
         busy = true
         Task {
             let pictures = await Self.grabStills(displays, hiding: hide)
             self.busy = false
-            guard SystemPrefs.shared.shots, self.overlays.isEmpty, self.scroll == nil else { return }
+            // Esc, or the tool switched off, while the pictures were taken.
+            guard started == self.ended, SystemPrefs.shared.shots, self.overlays.isEmpty, self.scroll == nil else {
+                self.dropShields()
+                return
+            }
             self.stills = pictures
             self.select(.area)
+            // The covers go once the selection lies over them, so no click falls through in between.
+            self.dropShields()
         }
+    }
+
+    /// Puts a clear cover over every display, with the crosshair and Esc, until the stills are in.
+    fileprivate func raiseShields() {
+        for screen in NSScreen.screens {
+            let panel = Self.coverPanel(on: screen)
+            let view = ShieldView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            view.onCancel = { Screenshotter.shared.cancelSelection() }
+            panel.contentView = view
+            panel.setFrame(screen.frame, display: false)
+            panel.orderFrontRegardless()
+            shields.append(panel)
+        }
+        let mouse = NSEvent.mouseLocation
+        let front = shields.first { $0.frame.contains(mouse) } ?? shields.first
+        front?.makeKeyAndOrderFront(nil)
+        front?.makeFirstResponder(front?.contentView)
+        NSCursor.crosshair.set()
+    }
+
+    fileprivate func dropShields() {
+        guard !shields.isEmpty else { return }
+        shields.forEach { $0.orderOut(nil) }
+        shields = []
+        if overlays.isEmpty { NSCursor.arrow.set() }
+    }
+
+    /// A borderless panel over a whole display, above the windows and the Dock, on every Space.
+    private static func coverPanel(on screen: NSScreen) -> LauncherPanel {
+        let panel = LauncherPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) - 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.acceptsMouseMovedEvents = true
+        // A clear window lets a click through where nothing is drawn, unless told to take it.
+        panel.ignoresMouseEvents = false
+        return panel
     }
 
     /// The windows of the tool itself, which must not be in the picture.
@@ -322,14 +376,7 @@ final class Screenshotter: ObservableObject {
             }
         }
         for screen in NSScreen.screens {
-            let panel = LauncherPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) - 1)
-            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-            panel.backgroundColor = .clear
-            panel.isOpaque = false
-            panel.hasShadow = false
-            panel.hidesOnDeactivate = false
-            panel.acceptsMouseMovedEvents = true
+            let panel = Self.coverPanel(on: screen)
             let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
             view.mode = mode
             view.screenFrame = screen.frame
@@ -376,7 +423,9 @@ final class Screenshotter: ObservableObject {
     }
 
     func cancelSelection() {
+        ended += 1
         stills = [:]
+        dropShields()
         guard !overlays.isEmpty else { return }
         overlays.forEach { $0.orderOut(nil) }
         overlays = []
@@ -552,6 +601,35 @@ final class Screenshotter: ObservableObject {
 }
 
 // MARK: Selection overlay
+
+/// Covers a screen, clear, while the stills of a frozen screen are taken: the crosshair shows at
+/// once, a click or a scroll in that moment reaches no app, and Esc lets the screen go.
+private final class ShieldView: NSView {
+    var onCancel: () -> Void = {}
+    private var tracking: NSTrackingArea?
+
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseMoved, .cursorUpdate], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseMoved(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+
+    override func keyDown(with event: NSEvent) {
+        if Int(event.keyCode) == kVK_Escape { onCancel() }
+    }
+}
 
 /// Covers a screen while an area is dragged out or a window is pointed at.
 private final class SelectionView: NSView {
@@ -1538,7 +1616,9 @@ final class PinBoard: NSObject, NSWindowDelegate {
 /// an area out of each still and compares its pixels with the still's, and draws the frozen cover
 /// with an area dragged out to <dir>/freeze-cover.png. The cover is drawn over the picture given
 /// with --freeze-still <png> (two pixels a point), else over a made-up pattern, never over the
-/// screen. Nothing is shown on the screen. Needs Screen Recording.
+/// screen. It also raises the clear covers that take the clicks while the stills are taken, for a
+/// fifth of a second, and asks the window server where a click would land. Nothing visible is
+/// shown on the screen. Needs Screen Recording.
 @MainActor
 enum FreezeCheck {
     static func run() -> Bool {
@@ -1581,6 +1661,40 @@ enum FreezeCheck {
                 print("display " + String(id) + ": " + (off <= 1 ? "PASS" : "FAIL") + " cut " + String(image.width) + "x" + String(image.height) + " px, largest pixel difference " + String(off))
                 if off > 1 { failed = true }
             }
+            // The clear covers. A click at the middle of each display must land on its cover. A clear
+            // panel left as it is, over a cover, must let a click through to the cover, or the
+            // window server's answer above says nothing about clear windows.
+            let shooter = Screenshotter.shared
+            shooter.raiseShields()
+            let probe = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 120, height: 120), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            probe.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
+            probe.backgroundColor = .clear
+            probe.isOpaque = false
+            probe.hasShadow = false
+            probe.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
+            if let first = shooter.shields.first { probe.setFrameOrigin(CGPoint(x: first.frame.minX + 40, y: first.frame.minY + 40)) }
+            probe.orderFrontRegardless()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            for shield in shooter.shields {
+                let hit = NSWindow.windowNumber(at: CGPoint(x: shield.frame.midX, y: shield.frame.midY), belowWindowWithWindowNumber: 0)
+                let caught = hit == shield.windowNumber
+                print("cover " + String(shield.windowNumber) + ": " + (caught ? "PASS" : "FAIL") + " a click at the middle lands on it (window " + String(hit) + ")")
+                if !caught { failed = true }
+            }
+            let through = NSWindow.windowNumber(at: CGPoint(x: probe.frame.midX, y: probe.frame.midY), belowWindowWithWindowNumber: 0)
+            if through == shooter.shields.first?.windowNumber {
+                print("plain clear panel: lets a click through to the cover, so clear windows are told apart")
+            } else {
+                print("plain clear panel: takes the click itself (window " + String(through) + "), so the cover result says less")
+            }
+            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+                let ids = Set(shooter.shields.map { CGWindowID($0.windowNumber) })
+                let listed = content.windows.filter { ids.contains($0.windowID) }.count
+                print("covers in the capture list, so a still leaves them out: " + String(listed) + " of " + String(ids.count))
+            }
+            probe.orderOut(nil)
+            shooter.dropShields()
+
             let backdrop = given.flatMap { NSImage(contentsOfFile: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) } ?? pattern()
             let size = CGSize(width: CGFloat(backdrop.width) / 2, height: CGFloat(backdrop.height) / 2)
             let view = SelectionView(frame: NSRect(origin: .zero, size: size))

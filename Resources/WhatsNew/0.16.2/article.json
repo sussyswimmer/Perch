@@ -1,6 +1,6 @@
 {
-  "version": "0.16.1",
-  "date": "2026-12-12",
+  "version": "0.16.2",
+  "date": "2026-12-13",
   "title": "The screen holds still",
   "dek": "When you choose an area for a screenshot, the screen now stops moving, so the picture is the moment you pressed the keys.",
   "hero": "hero.png",
@@ -18,6 +18,7 @@
     {
       "list": [
         "It works wherever Area starts: **⇧⌘4**, **Area** in the **⇧⌘5** picker, and Screenshot in the Perch menu.",
+        "The crosshair shows the moment you press the keys. A click or a scroll before the picture is ready reaches no app, so nothing changes under you.",
         "**Esc** lets the screen go again.",
         "**Window** and **Scrolling** stay live. A window is taken as it is when you click it, and a scrolling capture needs the page to move."
       ]
