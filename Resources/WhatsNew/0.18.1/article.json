@@ -1,0 +1,32 @@
+{
+  "version": "0.18.1",
+  "date": "2026-12-15",
+  "title": "⌘ Tab goes to the window you chose",
+  "dek": "Two windows of one app that fill the same place, such as two Chrome profiles, used to confuse the switcher. Now it goes to the one you marked.",
+  "hero": "hero.png",
+  "heroAlt": "The window switcher with five cards. Two of them are Safari windows that look the same and are both named Timetable. The second one is marked.",
+  "blocks": [
+    {
+      "heading": "Two windows in one place"
+    },
+    {
+      "text": "When an app had two windows that filled the same part of the screen, choosing the second one in **⌘ Tab** did nothing. The window in front stayed in front. It showed most with Chrome profiles: each profile is a window of the same app, and both often fill the screen."
+    },
+    {
+      "text": "Perch used to find a window by its place and its title. Two windows in one place looked the same to it, so the first one won, and that was the one already in front. Now Perch asks for the window by its number, and no two windows share a number."
+    },
+    {
+      "list": [
+        "Choose any window in **⌘ Tab** and that window comes forward, not another window of the same app.",
+        "For an app on another desktop, macOS goes to that desktop and Perch then puts the window you chose in front.",
+        "The window pictures over a dock icon find their window the same way."
+      ]
+    },
+    {
+      "heading": "A card for every window"
+    },
+    {
+      "text": "When two windows of an app filled the same place on another desktop, the switcher showed a card for only one of them. Both have a card now."
+    }
+  ]
+}

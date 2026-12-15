@@ -31,13 +31,40 @@ enum AX {
         return point
     }
 
-    static func window(pid: pid_t, title: String, frame: CGRect) -> AXUIElement? {
-        let app = AXUIElementCreateApplication(pid)
+    /// The window server's number for a window that Accessibility describes. The function is
+    /// looked up by name, because no kit declares it.
+    private typealias NumberLookup = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    private static let numberLookup: NumberLookup? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        .map { unsafeBitCast($0, to: NumberLookup.self) }
+
+    static func number(of window: AXUIElement) -> CGWindowID? {
+        guard let numberLookup else { return nil }
+        var id = CGWindowID(0)
+        guard numberLookup(window, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+
+    /// The windows of an app that Accessibility lists: the ones on the Space in view.
+    static func windows(pid: pid_t) -> [AXUIElement] {
         var ref: CFTypeRef?
-        guard
-            AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref) == .success,
-            let windows = ref as? [AXUIElement]
-        else { return nil }
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &ref) == .success
+        else { return [] }
+        return ref as? [AXUIElement] ?? []
+    }
+
+    /// One window of an app. With the window's number the answer is exact. Place and title are
+    /// the way without it, and they cannot tell apart two windows that fill the same place, such
+    /// as two profiles of a browser: the first one listed wins, and that is the one in front
+    /// already. A browser also gives Accessibility a longer title than it gives the window server.
+    static func window(pid: pid_t, id: CGWindowID? = nil, title: String, frame: CGRect) -> AXUIElement? {
+        var windows = windows(pid: pid)
+        if let id {
+            let numbers = windows.map(number(of:))
+            if let index = numbers.firstIndex(of: id) { return windows[index] }
+            // Only a window that gave no number can still be the one. When every window gave
+            // one, the window asked for is not on this Space, and a guess would be another window.
+            windows = zip(windows, numbers).filter { $0.1 == nil }.map(\.0)
+        }
         func near(_ element: AXUIElement) -> Bool {
             guard let p = position(element) else { return false }
             return abs(p.x - frame.minX) < 4 && abs(p.y - frame.minY) < 4
@@ -233,7 +260,7 @@ final class PreviewController: ObservableObject {
     func focus(_ thumb: WindowThumb) {
         guard let app = currentApp else { return }
         if AX.trusted {
-            if let window = AX.window(pid: app.processIdentifier, title: thumb.title, frame: thumb.frame) {
+            if let window = AX.window(pid: app.processIdentifier, id: thumb.id, title: thumb.title, frame: thumb.frame) {
                 AX.raise(window)
             }
             AX.bringToFront(pid: app.processIdentifier)
@@ -249,7 +276,7 @@ final class PreviewController: ObservableObject {
 
     func closeWindow(_ thumb: WindowThumb) {
         guard let app = currentApp, AX.trusted,
-              let window = AX.window(pid: app.processIdentifier, title: thumb.title, frame: thumb.frame)
+              let window = AX.window(pid: app.processIdentifier, id: thumb.id, title: thumb.title, frame: thumb.frame)
         else { return }
         AX.close(window)
         windows.removeAll { $0.id == thumb.id }

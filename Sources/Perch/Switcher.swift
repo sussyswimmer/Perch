@@ -418,16 +418,16 @@ final class WindowSwitcher: ObservableObject {
     /// the main thread and a slow app cannot hold Perch up.
     static func activate(_ entry: SwitchEntry) {
         let pid = entry.pid
+        let id = entry.windowID
         let title = entry.title
         let frame = entry.frame
-        let isWindow = entry.isWindow
+        asked += 1
+        let turn = asked
         Task.detached(priority: .userInitiated) {
             guard let app = NSRunningApplication(processIdentifier: pid) else { return }
             if app.isHidden { app.unhide() }
-            if isWindow {
-                if let window = AX.window(pid: pid, title: title, frame: frame) { AX.raise(window) }
-                AX.bringToFront(pid: pid)
-                app.activate(options: [])
+            if let id {
+                await bring(id, of: app, title: title, frame: frame, turn: turn)
             } else if let url = app.bundleURL {
                 // An app with no window: Launch Services brings it forward and lets it open one.
                 let config = NSWorkspace.OpenConfiguration()
@@ -440,17 +440,99 @@ final class WindowSwitcher: ObservableObject {
         }
     }
 
+    /// Counts the windows asked for. One that still waits for macOS to reach its Space gives
+    /// way when the next is asked for.
+    private static var asked = 0
+
+    /// How a window was brought forward, for --switcher-go.
+    enum Brought: String {
+        /// Accessibility had the window and raised it.
+        case raised = "raised on this Space"
+        /// macOS went to a Space of the window's app, and there the window was raised.
+        case fetched = "raised after macOS went to its Space"
+        /// Only the app came forward.
+        case app = "the app alone"
+    }
+
+    /// Brings this one window forward, and no other window of its app. The window is found by
+    /// its number: an app can have two windows in the same place with the same title, such as
+    /// two profiles of a browser, and only the number tells them apart.
+    @discardableResult
+    nonisolated private static func bring(_ id: CGWindowID, of app: NSRunningApplication, title: String, frame: CGRect, turn: Int) async -> Brought {
+        let pid = app.processIdentifier
+        if let window = AX.window(pid: pid, id: id, title: title, frame: frame) {
+            AX.raise(window)
+            AX.bringToFront(pid: pid)
+            app.activate(options: [])
+            return .raised
+        }
+        // Accessibility lists only the windows of the Space in view, so a window on another
+        // Space cannot be raised yet. Its app comes forward, macOS goes to a Space of that app
+        // (about half a second), and once the window is listed there it is raised over the
+        // app's other windows.
+        AX.bringToFront(pid: pid)
+        app.activate(options: [])
+        var found: AXUIElement?
+        for _ in 0..<25 where found == nil {
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            guard await MainActor.run(body: { asked == turn }) else { return .app }
+            found = AX.window(pid: pid, id: id, title: title, frame: frame)
+        }
+        guard let found else { return .app }
+        AX.raise(found)
+        // The change of Space can still be under way, and macOS can end it with another window
+        // or another app in front. So the window is looked at every tenth of a second, for a
+        // second at most: while it is listed and not in front it is raised again, five times at
+        // most, and two looks in a row with it in front end the watch. A window no longer
+        // listed means the Space was left, and that is not undone.
+        var held = 0
+        var raises = 0
+        for _ in 0..<10 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard await MainActor.run(body: { asked == turn }) else { break }
+            if inFront(id, pid: pid) {
+                held += 1
+                if held == 2 { break }
+                continue
+            }
+            held = 0
+            guard raises < 5, let again = AX.window(pid: pid, id: id, title: title, frame: frame) else { break }
+            AX.raise(again)
+            AX.bringToFront(pid: pid)
+            app.activate(options: [])
+            raises += 1
+        }
+        return .fetched
+    }
+
+    /// True when the app is the one in front and this window lies over every other window.
+    nonisolated private static func inFront(_ id: CGWindowID, pid: pid_t) -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        let me = Int(ProcessInfo.processInfo.processIdentifier)
+        let top = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+            .first { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? Int) != me }
+        return (top?[kCGWindowNumber as String] as? Int) == Int(id)
+    }
+
     private func closeSelected() {
         guard open, shown, entries.indices.contains(selection) else { return }
         let entry = entries[selection]
         guard entry.isWindow else { return }
         let pid = entry.pid
+        let id = entry.windowID
+        let card = entry.id
         let title = entry.title
         let frame = entry.frame
         Task.detached(priority: .userInitiated) {
-            if let window = AX.window(pid: pid, title: title, frame: frame) { AX.close(window) }
+            // A window on another Space is not listed and cannot be closed from here. Its card
+            // stays, so the panel never shows a window as gone that is still open.
+            guard let window = AX.window(pid: pid, id: id, title: title, frame: frame) else { return }
+            AX.close(window)
+            await MainActor.run {
+                let switcher = WindowSwitcher.shared
+                if switcher.open { switcher.remove { $0.id == card } }
+            }
         }
-        remove { $0.id == entry.id }
     }
 
     private func quitSelected() {
@@ -527,6 +609,9 @@ final class WindowSwitcher: ObservableObject {
         scan.onScreen = front.count
         let frontIDs = Set(front.map(\.id))
         // The tabs of a window are windows of their own with the same frame. One card is enough.
+        // The tabs not in view are on no Space, which is how they are left out below. Two real
+        // windows can fill the same frame too, such as two profiles of a browser, so the frame
+        // decides only when macOS does not say which Spaces a window is on.
         var seen = Set(front.map(\.key))
         var back: [Row] = []
         // Titles can be read only with Screen Recording. With it, a window that is not on
@@ -534,11 +619,14 @@ final class WindowSwitcher: ObservableObject {
         let titlesReadable = CGPreflightScreenCaptureAccess()
         for row in rows([.optionAll, .excludeDesktopElements]) where !frontIDs.contains(row.id) {
             scan.offScreen += 1
-            guard !seen.contains(row.key) else { continue }
             if titlesReadable, row.title.isEmpty { continue }
             // A window an app closed but kept in memory is on no Space. Without the Spaces
             // lookup, a title is the best sign that a window is a real one.
-            let real = MacSpaces.count(row.id).map { $0 > 0 } ?? !row.title.isEmpty
+            let spaces = MacSpaces.count(row.id)
+            // Without titles the helpers of an app cannot be told from its windows either, so
+            // there the frame still decides.
+            if spaces == nil || !titlesReadable, seen.contains(row.key) { continue }
+            let real = spaces.map { $0 > 0 } ?? !row.title.isEmpty
             guard real else { continue }
             seen.insert(row.key)
             back.append(row)
@@ -581,12 +669,68 @@ final class WindowSwitcher: ObservableObject {
             "spaces lookup " + (MacSpaces.known ? "found" : "not found"),
             "on screen \(scan.onScreen), off screen kept \(scan.kept) of \(scan.offScreen), apps without a window \(scan.bare)",
         ]
+        // The windows Accessibility lists, by number: the ones a card can raise at once. The rest
+        // are on another Space and are raised once macOS has gone there.
+        var listed: [pid_t: Set<CGWindowID>] = [:]
         for entry in scan.entries {
-            lines.append("\(entry.id) \(entry.appName) \(Int(entry.frame.width))x\(Int(entry.frame.height)) title \(entry.title.count) chars")
+            guard let id = entry.windowID else {
+                lines.append("\(entry.id) \(entry.appName), no window")
+                continue
+            }
+            if listed[entry.pid] == nil { listed[entry.pid] = Set(AX.windows(pid: entry.pid).compactMap(AX.number(of:))) }
+            let reach = listed[entry.pid]?.contains(id) == true ? "on this Space" : "on another Space"
+            let frame = entry.frame
+            lines.append("\(entry.id) \(entry.appName) pid \(entry.pid) at \(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height)) title \(entry.title.count) chars, \(reach)")
         }
         let layout = SwitchLayout.make(scan.entries, screen: NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900))
         lines.append("panel \(Int(layout.size.width))x\(Int(layout.size.height)), \(layout.rows.count) rows, pictures \(Int(layout.picture)) pt high")
         return lines.joined(separator: "\n")
+    }
+
+    /// "Perch --switcher-go <window number> [--back]" goes to one window the way a chosen card
+    /// does, then says which app and which window ended in front. With --back it then returns
+    /// to the app that was in front. The numbers are the ones --switcher-list prints after "w".
+    /// It changes what is in front, so it is for a window where a stray key does no harm.
+    static func goCheck(_ text: String, back: Bool) {
+        guard let id = CGWindowID(text),
+              let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?.first,
+              let owner = info[kCGWindowOwnerPID as String] as? Int,
+              let app = NSRunningApplication(processIdentifier: pid_t(owner)),
+              let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        else {
+            print("no window \(text)")
+            exit(2)
+        }
+        let title = info[kCGWindowName as String] as? String ?? ""
+        let before = NSWorkspace.shared.frontmostApplication
+        asked += 1
+        let turn = asked
+        Task.detached(priority: .userInitiated) {
+            let pid = app.processIdentifier
+            let brought = await bring(id, of: app, title: title, frame: frame, turn: turn)
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            var ref: CFTypeRef?
+            AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &ref)
+            let focused = ref.flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? AX.number(of: $0 as! AXUIElement) : nil }
+            // The window on top of all the others, as the window server orders them.
+            let top = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+                .first { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? Int) != Int(ProcessInfo.processInfo.processIdentifier) }
+                .flatMap { $0[kCGWindowNumber as String] as? Int }
+            let listed = AX.window(pid: pid, id: id, title: title, frame: frame).map { axString($0, kAXTitleAttribute as String) }
+            print("window \(id) of pid \(pid): \(brought.rawValue)")
+            print("app in front: " + (front == pid ? "the one asked for" : "another (pid \(front.map(String.init) ?? "none"))"))
+            print("its window with the keys: " + (focused == id ? "the one asked for" : "another (\(focused.map(String.init) ?? "none"))"))
+            print("window on top: " + (top == Int(id) ? "the one asked for" : "another (\(top.map(String.init) ?? "none"))"))
+            print("title the same in both lists: " + (listed.map { $0 == title ? "yes" : "no" } ?? "not listed"))
+            if back, let before, before.processIdentifier != pid {
+                AX.bringToFront(pid: before.processIdentifier)
+                before.activate(options: [])
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
+            exit(front == pid && focused == id && top == Int(id) ? 0 : 1)
+        }
     }
 
     // MARK: Pictures
@@ -708,8 +852,8 @@ final class WindowSwitcher: ObservableObject {
     // MARK: Demo
 
     /// Fills the switcher with drawn windows, for the snapshot check.
-    func showDemo(pictures: Bool = true) {
-        let windows: [(app: String, title: String, size: CGSize)] = [
+    func showDemo(pictures: Bool = true, twins: Bool = false) {
+        var windows: [(app: String, title: String, size: CGSize)] = [
             ("Notes", "Shopping list", CGSize(width: 1100, height: 760)),
             ("Maps", "Directions", CGSize(width: 1440, height: 900)),
             ("Calendar", "December", CGSize(width: 900, height: 900)),
@@ -718,13 +862,27 @@ final class WindowSwitcher: ObservableObject {
             ("Reminders", "Today", CGSize(width: 560, height: 860)),
             ("Photos", "Library", CGSize(width: 1500, height: 880)),
         ]
+        // Two windows of one app with the same title, size and look, the second one marked:
+        // the pair that only a window's number tells apart.
+        if twins {
+            windows = [
+                ("Notes", "Shopping list", CGSize(width: 1100, height: 760)),
+                ("Safari", "Timetable", CGSize(width: 1440, height: 900)),
+                ("Safari", "Timetable", CGSize(width: 1440, height: 900)),
+                ("Music", "Listen Now", CGSize(width: 1000, height: 640)),
+            ]
+        }
         var made: [SwitchEntry] = []
         for (index, window) in windows.enumerated() {
-            let icon = NSWorkspace.shared.icon(forFile: "/System/Applications/" + window.app + ".app")
+            // Safari is in /Applications as a link, and a link's icon carries an arrow.
+            let path = ["/System/Applications/", "/Applications/"].map { $0 + window.app + ".app" }
+                .first { FileManager.default.fileExists(atPath: $0) } ?? ""
+            let icon = NSWorkspace.shared.icon(forFile: URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
+            let look = twins && index == 2 ? 1 : index
             made.append(SwitchEntry(
                 id: "w" + String(index), windowID: CGWindowID(index + 1), pid: pid_t(index + 1), appName: window.app,
                 icon: icon, title: window.title, frame: CGRect(origin: .zero, size: window.size),
-                image: pictures ? Self.demoPicture(window.size, hue: CGFloat(index) / CGFloat(windows.count), light: index % 3 != 1) : nil
+                image: pictures ? Self.demoPicture(window.size, hue: CGFloat(look) / CGFloat(windows.count), light: look % 3 != 1) : nil
             ))
         }
         made.append(SwitchEntry(
@@ -732,7 +890,7 @@ final class WindowSwitcher: ObservableObject {
             icon: NSWorkspace.shared.icon(forFile: "/System/Library/CoreServices/Finder.app"), title: "", frame: .zero
         ))
         entries = made
-        selection = 1
+        selection = twins ? 2 : 1
         area = CGRect(x: 0, y: 0, width: 1280, height: 800)
         layout = SwitchLayout.make(made, screen: area.size)
         picturesOff = !pictures

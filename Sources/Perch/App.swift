@@ -88,6 +88,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             print(WindowSwitcher.describe())
             exit(0)
         }
+        // Goes to one window as a chosen card does, and says what ended in front.
+        if args.contains("--switcher-go") {
+            // Without a number Perch must not start as if no check had been asked for.
+            WindowSwitcher.goCheck(argument(after: "--switcher-go") ?? "", back: args.contains("--back"))
+            return
+        }
         // Carrier checks: pictures of the arrival, or its server alone with a test key.
         if CarrierCheck.run() { return }
         // The lock screen music card for a moment, with a made-up song.
@@ -678,6 +684,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return AnyView(SwitcherView())
             }))
         }
+        // Two windows of one app that look alike, the second one marked.
+        shots.append(("switcher-twins", CGSize(width: 1280, height: 800), {
+            WindowSwitcher.shared.showDemo(twins: true)
+            return AnyView(SwitcherView())
+        }))
         shots.append(("launcher", CGSize(width: 800, height: 620), {
             Launcher.shared.showDemo(chat: false)
             return AnyView(LauncherView())
