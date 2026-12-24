@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Your time beside two or three other cities. Drag or scroll across it to see another time; a click comes back to now.
-/// The tile's label holds the other cities as time zone identifiers, separated by commas.
+/// The tile's label holds the other cities as WorldPlace writes them, separated by commas. The card that opens
+/// over the tile has a globe to choose them on, anywhere in the world.
 struct TimeConverterTile: View {
     let spec: TileSpec
     @ObservedObject private var store = LayoutStore.shared
@@ -30,13 +31,13 @@ struct TimeConverterTile: View {
         ("Pacific/Auckland", "Auckland"),
     ]
 
-    /// Always three cities: the saved ones, then defaults that are not the zone you are in.
-    private var zones: [String] {
-        var list = (spec.label ?? "").split(separator: ",").map(String.init).filter { TimeZone(identifier: $0) != nil }
-        for id in Self.defaults where list.count < 3 && !list.contains(id) && id != TimeZone.current.identifier {
-            list.append(id)
+    /// At least three cities: the saved ones, then defaults that are not the zone you are in.
+    static func places(_ label: String?) -> [WorldPlace] {
+        var list = WorldPlace.list(label)
+        for id in defaults where list.count < 3 && !list.contains(where: { $0.zone == id }) && id != TimeZone.current.identifier {
+            list.append(Globe.city(inZone: id))
         }
-        return Array(list.prefix(3))
+        return list
     }
 
     private var shown: Int { spec.size == .wide ? 3 : 2 }
@@ -46,21 +47,21 @@ struct TimeConverterTile: View {
         TileShell(spec.size) {
             TimelineView(ClockText.schedule(seconds: false)) { context in
                 let moment = target(context.date)
-                let places = [TimeZone.current.identifier] + zones.prefix(shown)
+                let places = [Globe.city(inZone: TimeZone.current.identifier)] + Self.places(spec.label).prefix(shown)
                 if spec.size == .wide {
                     HStack(spacing: 0) {
-                        ForEach(Array(places.enumerated()), id: \.offset) { index, id in
+                        ForEach(Array(places.enumerated()), id: \.offset) { index, place in
                             if index > 0 {
                                 Rectangle().fill(t.fg.opacity(0.1)).frame(width: 1).padding(.vertical, 12 * t.u)
                             }
-                            column(id, here: index == 0, moment: moment, now: context.date)
+                            column(place, here: index == 0, moment: moment, now: context.date)
                         }
                     }
                     .padding(.horizontal, 3 * t.u)
                 } else {
                     VStack(spacing: 2.5 * t.u) {
-                        ForEach(Array(places.enumerated()), id: \.offset) { index, id in
-                            row(id, here: index == 0, moment: moment, now: context.date)
+                        ForEach(Array(places.enumerated()), id: \.offset) { index, place in
+                            row(place, here: index == 0, moment: moment, now: context.date)
                         }
                     }
                     .padding(.horizontal, 9 * t.u)
@@ -85,15 +86,15 @@ struct TimeConverterTile: View {
     // MARK: Layout
 
     /// Square-ish tile: one line per city, name at the left, time at the right.
-    private func row(_ id: String, here: Bool, moment: Date, now: Date) -> some View {
-        let zone = TimeZone(identifier: id) ?? .current
+    private func row(_ place: WorldPlace, here: Bool, moment: Date, now: Date) -> some View {
+        let zone = place.timeZone
         let p = ClockText.parts(moment, zone: zone, twentyFour: ClockText.twentyFour)
         return HStack(alignment: .firstTextBaseline, spacing: 3.5 * t.u) {
             Image(systemName: Self.daytime(moment, zone) ? "sun.max.fill" : "moon.fill")
                 .font(.system(size: 6.5 * t.u, weight: .semibold))
                 .foregroundStyle(here ? t.fg : t.dim)
                 .frame(width: 8 * t.u)
-            Text(name(id, here: here))
+            Text(name(place, here: here))
                 .font(t.mono(7, .semibold))
                 .foregroundStyle(here && offset != 0 ? t.accent : here ? t.fg : t.dim)
                 .lineLimit(1)
@@ -116,14 +117,14 @@ struct TimeConverterTile: View {
     }
 
     /// Wide tile: one column per city.
-    private func column(_ id: String, here: Bool, moment: Date, now: Date) -> some View {
-        let zone = TimeZone(identifier: id) ?? .current
+    private func column(_ place: WorldPlace, here: Bool, moment: Date, now: Date) -> some View {
+        let zone = place.timeZone
         let p = ClockText.parts(moment, zone: zone, twentyFour: ClockText.twentyFour)
         return VStack(alignment: .leading, spacing: 1.5 * t.u) {
             HStack(spacing: 3 * t.u) {
                 Image(systemName: Self.daytime(moment, zone) ? "sun.max.fill" : "moon.fill")
                     .font(.system(size: 6 * t.u, weight: .semibold))
-                Text(name(id, here: here)).font(t.mono(6.5, .semibold))
+                Text(name(place, here: here)).font(t.mono(6.5, .semibold))
             }
             .foregroundStyle(here && offset != 0 ? t.accent : here ? t.fg : t.dim)
             HStack(alignment: .firstTextBaseline, spacing: 1.5 * t.u) {
@@ -146,9 +147,9 @@ struct TimeConverterTile: View {
     }
 
     /// The first line names your own zone, or how far it has moved from now.
-    private func name(_ id: String, here: Bool) -> String {
+    private func name(_ place: WorldPlace, here: Bool) -> String {
         if here && offset != 0 { return Self.offsetText(offset) }
-        return Self.city(id)
+        return Self.short[place.name] ?? place.name
     }
 
     @ViewBuilder private var menu: some View {
@@ -156,14 +157,15 @@ struct TimeConverterTile: View {
             Button("Back to Now") { reset() }
             Divider()
         }
-        let list = zones
+        let list = Self.places(spec.label)
         ForEach(0..<shown, id: \.self) { slot in
             Picker(Self.slots[slot], selection: Binding(
-                get: { list[slot] },
+                // A place chosen on the globe may not be one of the cities in this menu.
+                get: { Self.cities.first { $0.id == list[slot].zone && $0.city == list[slot].name }?.id ?? "" },
                 set: { id in
                     var next = list
-                    next[slot] = id
-                    store.edit(spec.id) { $0.label = next.joined(separator: ",") }
+                    next[slot] = Globe.city(inZone: id)
+                    store.edit(spec.id) { $0.label = WorldPlace.label(next) }
                 }
             )) {
                 ForEach(TimeConverterTile.cities, id: \.id) { zone in
@@ -217,12 +219,6 @@ struct TimeConverterTile: View {
     /// Names too long for a line of the tile.
     private static let short = ["Ho Chi Minh City": "HCMC", "Ho Chi Minh": "HCMC", "Saigon": "HCMC", "Johannesburg": "Joburg"]
 
-    static func city(_ id: String) -> String {
-        let name = TimeConverterTile.cities.first(where: { $0.id == id })?.city
-            ?? id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? id
-        return short[name] ?? name
-    }
-
     static func offsetText(_ minutes: Int) -> String {
         let sign = minutes < 0 ? "−" : "+"
         let h = abs(minutes) / 60, m = abs(minutes) % 60
@@ -257,7 +253,7 @@ struct TimeConverterTile: View {
 
 /// Scrolling over the tile, read from the app's own events while the pointer is on it.
 /// Fingers moving up or right move the time later.
-private final class WheelSteps {
+final class WheelSteps {
     private var monitor: Any?
     private var carried: CGFloat = 0
 

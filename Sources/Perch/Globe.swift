@@ -1,0 +1,272 @@
+import Foundation
+
+// Places in the world and the time there, worked out from GlobeData.swift. Everything here runs
+// inside the app and uses only Foundation, so choosing a place never touches the network.
+
+/// A place of the world clock. It is saved in the label of a Time Converter tile as
+/// "zone|name|latitude|longitude"; labels from before the globe hold the zone alone.
+struct WorldPlace: Hashable, Identifiable {
+    var zone: String
+    var name: String
+    var latitude: Double
+    var longitude: Double
+
+    var id: String { coded }
+    var timeZone: TimeZone { TimeZone(identifier: zone) ?? .current }
+
+    var coded: String {
+        func clean(_ text: String) -> String {
+            text.replacingOccurrences(of: ",", with: " ").replacingOccurrences(of: "|", with: " ")
+        }
+        return clean(zone) + "|" + clean(name) + "|" + Self.degrees(latitude) + "|" + Self.degrees(longitude)
+    }
+
+    /// Two decimals, written the same in every language.
+    private static func degrees(_ value: Double) -> String {
+        String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value)
+    }
+
+    init(zone: String, name: String, latitude: Double, longitude: Double) {
+        self.zone = zone
+        self.name = name
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+
+    init?(coded: String) {
+        let parts = coded.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard let zone = parts.first, TimeZone(identifier: zone) != nil else { return nil }
+        if parts.count == 4, !parts[1].isEmpty, let latitude = Double(parts[2]), let longitude = Double(parts[3]),
+           abs(latitude) <= 90, abs(longitude) <= 180 {
+            self.init(zone: zone, name: parts[1], latitude: latitude, longitude: longitude)
+        } else {
+            self = Globe.city(inZone: zone)
+        }
+    }
+
+    /// The places of a saved label. Entries that name no zone are left out.
+    static func list(_ label: String?) -> [WorldPlace] {
+        (label ?? "").split(separator: ",").compactMap { WorldPlace(coded: String($0)) }
+    }
+
+    static func label(_ places: [WorldPlace]) -> String { places.map(\.coded).joined(separator: ",") }
+}
+
+struct GlobeCity {
+    let name: String
+    let country: String
+    let latitude: Double
+    let longitude: Double
+    let zone: String
+    /// The name without accents, in lower case, to search in.
+    let key: String
+
+    var place: WorldPlace { WorldPlace(zone: zone, name: name, latitude: latitude, longitude: longitude) }
+}
+
+/// A point on a sphere of radius 1: x toward 90 E, y toward the north pole, z toward 0 N 0 E.
+struct GlobePoint {
+    var x: Double
+    var y: Double
+    var z: Double
+
+    init(latitude: Double, longitude: Double) {
+        let a = latitude * .pi / 180, b = longitude * .pi / 180
+        x = cos(a) * sin(b)
+        y = sin(a)
+        z = cos(a) * cos(b)
+    }
+
+    func dot(_ other: GlobePoint) -> Double { x * other.x + y * other.y + z * other.z }
+}
+
+/// The globe as seen from far away, with one place in the middle.
+struct GlobeCamera: Equatable {
+    var latitude: Double
+    var longitude: Double
+
+    /// Where a point stands on a disk of radius 1, x to the right and y up. Nil on the far side.
+    func project(_ p: GlobePoint) -> (x: Double, y: Double)? {
+        let a = latitude * .pi / 180, b = longitude * .pi / 180
+        let side = p.x * cos(b) - p.z * sin(b)
+        let front = p.x * sin(b) + p.z * cos(b)
+        guard p.y * sin(a) + front * cos(a) > 0 else { return nil }
+        return (side, p.y * cos(a) - front * sin(a))
+    }
+
+    /// The place under a point of the disk. Nil outside it.
+    func place(x: Double, y: Double) -> (latitude: Double, longitude: Double)? {
+        let squared = x * x + y * y
+        guard squared <= 1 else { return nil }
+        let depth = (1 - squared).squareRoot()
+        let a = latitude * .pi / 180
+        let up = y * cos(a) + depth * sin(a)
+        let front = depth * cos(a) - y * sin(a)
+        let longitude = Globe.wrap(self.longitude + atan2(x, front) * 180 / .pi)
+        return (asin(min(max(up, -1), 1)) * 180 / .pi, longitude)
+    }
+}
+
+enum Globe {
+    // MARK: The data, read once
+
+    private static let landBits: [UInt8] = {
+        let text = GlobeData.land.filter { !$0.isWhitespace }
+        return Data(base64Encoded: text).map { [UInt8]($0) } ?? []
+    }()
+
+    private static let zoneNames = GlobeData.zones.split(whereSeparator: \.isWhitespace).map(String.init)
+
+    private static let zoneGrid: [UInt16] = {
+        var out: [UInt16] = []
+        out.reserveCapacity(360 * 180)
+        for run in GlobeData.grid.split(whereSeparator: \.isWhitespace) {
+            let parts = run.split(separator: "*")
+            guard let zone = UInt16(parts[0]) else { continue }
+            out.append(contentsOf: repeatElement(zone, count: parts.count > 1 ? Int(parts[1]) ?? 1 : 1))
+        }
+        return out
+    }()
+
+    static let cities: [GlobeCity] = {
+        let countries = GlobeData.countries.split(separator: "|").map(String.init)
+        let zones = GlobeData.cityZones.split(whereSeparator: \.isWhitespace).map(String.init)
+        return GlobeData.cities.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 5, let country = Int(parts[1]), let latitude = Double(parts[2]), let longitude = Double(parts[3]),
+                  let zone = Int(parts[4]), countries.indices.contains(country), zones.indices.contains(zone)
+            else { return nil }
+            return GlobeCity(name: parts[0], country: countries[country], latitude: latitude, longitude: longitude, zone: zones[zone], key: fold(parts[0]))
+        }
+    }()
+
+    /// The square degree a place is in, counted from 90 N 180 W, row by row.
+    private static func cell(_ latitude: Double, _ longitude: Double) -> Int {
+        let row = min(max(Int((90 - latitude).rounded(.down)), 0), 179)
+        let column = min(max(Int((wrap(longitude) + 180).rounded(.down)), 0), 359)
+        return row * 360 + column
+    }
+
+    static func isLand(latitude: Double, longitude: Double) -> Bool {
+        let at = cell(latitude, longitude)
+        guard landBits.indices.contains(at / 8) else { return false }
+        return landBits[at / 8] & (0x80 >> UInt8(at % 8)) != 0
+    }
+
+    /// Dots spread evenly over the land, about so many degrees apart.
+    private static func dots(every step: Double) -> [GlobePoint] {
+        var out: [GlobePoint] = []
+        for row in 0..<Int(180 / step) {
+            let latitude = 90 - (Double(row) + 0.5) * step
+            let around = max(Int((360 * cos(latitude * .pi / 180) / step).rounded()), 1)
+            for index in 0..<around {
+                let longitude = (Double(index) + (row % 2 == 0 ? 0.25 : 0.75)) * 360 / Double(around) - 180
+                if isLand(latitude: latitude, longitude: longitude) { out.append(GlobePoint(latitude: latitude, longitude: longitude)) }
+            }
+        }
+        return out
+    }
+
+    static let coarseDots = dots(every: 2.4)
+    static let fineDots = dots(every: 1.3)
+
+    // MARK: Finding places
+
+    /// A longitude between -180 and 180.
+    static func wrap(_ longitude: Double) -> Double {
+        let turned = (longitude + 180).truncatingRemainder(dividingBy: 360)
+        return (turned < 0 ? turned + 360 : turned) - 180
+    }
+
+    /// The angle between two places, in degrees.
+    static func distance(_ a: GlobePoint, _ b: GlobePoint) -> Double {
+        acos(min(max(a.dot(b), -1), 1)) * 180 / .pi
+    }
+
+    /// The time zone of any place: the one of its square degree, or at sea the one its longitude gives.
+    static func zone(latitude: Double, longitude: Double) -> (id: String, sea: Bool) {
+        let at = cell(latitude, longitude)
+        if zoneGrid.indices.contains(at), zoneNames.indices.contains(Int(zoneGrid[at])) {
+            let name = zoneNames[Int(zoneGrid[at])]
+            if name != "-", TimeZone(identifier: name) != nil { return (name, false) }
+        }
+        let hours = Int((wrap(longitude) / 15).rounded())
+        return (String(format: "GMT%@%02d00", hours < 0 ? "-" : "+", abs(hours)), true)
+    }
+
+    /// The place someone means by a point on the globe: the city near it, larger ones first, or
+    /// the bare spot when no city is within reach (degrees).
+    static func place(latitude: Double, longitude: Double, reach: Double) -> WorldPlace {
+        let here = GlobePoint(latitude: latitude, longitude: longitude)
+        var best: (city: GlobeCity, score: Double)?
+        for (rank, city) in cities.enumerated() {
+            guard abs(city.latitude - latitude) <= reach, TimeZone(identifier: city.zone) != nil else { continue }
+            let away = distance(here, GlobePoint(latitude: city.latitude, longitude: city.longitude))
+            guard away <= reach else { continue }
+            // A small city must be a good deal nearer than a large one to be the one meant.
+            let score = away + reach * 0.5 * Double(rank) / Double(cities.count)
+            if score < (best?.score ?? .infinity) { best = (city, score) }
+        }
+        if let best { return best.city.place }
+        let found = zone(latitude: latitude, longitude: longitude)
+        let land = isLand(latitude: latitude, longitude: longitude)
+        let name = found.sea || !land ? "At sea" : zoneName(found.id)
+        return WorldPlace(zone: found.id, name: name, latitude: latitude, longitude: longitude)
+    }
+
+    /// The last part of a zone's identifier, as words.
+    static func zoneName(_ id: String) -> String {
+        id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? id
+    }
+
+    /// The city a time zone is known by: the one it is named after, else its largest.
+    static func city(inZone id: String) -> WorldPlace {
+        let known = ["Asia/Kolkata": "Mumbai", "Asia/Calcutta": "Mumbai", "Asia/Saigon": "Ho Chi Minh City", "Asia/Ho_Chi_Minh": "Ho Chi Minh City"]
+        let name = known[id] ?? zoneName(id)
+        let key = fold(name)
+        if let city = cities.first(where: { $0.zone == id && $0.key == key }) ?? cities.first(where: { $0.key == key && known[id] != nil })
+            ?? cities.first(where: { $0.zone == id }) {
+            return WorldPlace(zone: id, name: city.name, latitude: city.latitude, longitude: city.longitude)
+        }
+        let hours = Double((TimeZone(identifier: id) ?? .current).secondsFromGMT()) / 3600
+        return WorldPlace(zone: id, name: name, latitude: 0, longitude: wrap(hours * 15))
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// Cities for typed text: names that start with it, then names with a word that does, then countries.
+    static func search(_ text: String, limit: Int) -> [GlobeCity] {
+        let key = fold(text.trimmingCharacters(in: .whitespaces))
+        guard !key.isEmpty else { return [] }
+        var ranked: [[GlobeCity]] = [[], [], []]
+        for city in cities where TimeZone(identifier: city.zone) != nil {
+            if city.key.hasPrefix(key) {
+                ranked[0].append(city)
+            } else if city.key.contains(" " + key) {
+                ranked[1].append(city)
+            } else if fold(city.country).hasPrefix(key) {
+                ranked[2].append(city)
+            }
+        }
+        return Array(ranked.joined().prefix(limit))
+    }
+
+    // MARK: Daylight
+
+    /// The place where the sun stands overhead, near enough for shading the night side.
+    static func sun(at date: Date) -> GlobePoint {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let day = Double(calendar.ordinality(of: .day, in: .year, for: date) ?? 1)
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let hours = Double(parts.hour ?? 0) + Double(parts.minute ?? 0) / 60
+        return GlobePoint(latitude: -23.44 * cos(2 * .pi / 365 * (day + 10)), longitude: wrap((12 - hours) * 15))
+    }
+
+    /// True when the sun is up at a place.
+    static func isDay(_ place: WorldPlace, at date: Date) -> Bool {
+        sun(at: date).dot(GlobePoint(latitude: place.latitude, longitude: place.longitude)) > -0.0145
+    }
+}

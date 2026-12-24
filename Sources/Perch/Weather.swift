@@ -31,6 +31,13 @@ final class WeatherService: ObservableObject {
         var hours: [Hour]
         var zone: TimeZone
         var imperial: Bool
+        /// Percent. Nil where the forecast does not say, as for the three below it.
+        var humidity: Double?
+        /// The direction the wind comes from, in degrees from north.
+        var windFrom: Double?
+        /// The chance of rain this hour, in percent.
+        var rain: Double?
+        var uv: Double?
     }
 
     private struct Place: Codable {
@@ -164,8 +171,8 @@ final class WeatherService: ObservableObject {
         components.queryItems = [
             URLQueryItem(name: "latitude", value: String(format: "%.3f", place.latitude)),
             URLQueryItem(name: "longitude", value: String(format: "%.3f", place.longitude)),
-            URLQueryItem(name: "current", value: "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day"),
-            URLQueryItem(name: "hourly", value: "temperature_2m,weather_code,is_day"),
+            URLQueryItem(name: "current", value: "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,is_day"),
+            URLQueryItem(name: "hourly", value: "temperature_2m,weather_code,is_day,precipitation_probability,uv_index"),
             URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset"),
             URLQueryItem(name: "timezone", value: "auto"),
             URLQueryItem(name: "forecast_days", value: "2"),
@@ -204,7 +211,7 @@ final class WeatherService: ObservableObject {
         let days = hourly["is_day"] as? [Any] ?? []
         let now = Date()
         for (index, text) in times.enumerated() {
-            guard hours.count < 4, let time = formatter.date(from: text), time > now,
+            guard hours.count < 7, let time = formatter.date(from: text), time > now,
                   index < temps.count, let value = number(temps[index])
             else { continue }
             hours.append(Hour(
@@ -212,6 +219,12 @@ final class WeatherService: ObservableObject {
                 code: index < codes.count ? whole(codes[index]) : 0,
                 day: index < days.count ? number(days[index]) != 0 : true
             ))
+        }
+        /// A reading of the hour that is going on now.
+        let present = times.lastIndex { formatter.date(from: $0).map { $0 <= now } ?? false }
+        func hourNow(_ key: String) -> Double? {
+            guard let present, let values = hourly[key] as? [Any], values.indices.contains(present) else { return nil }
+            return number(values[present])
         }
         return Report(
             city: place.name,
@@ -226,7 +239,11 @@ final class WeatherService: ObservableObject {
             sunset: firstDate("sunset"),
             hours: hours,
             zone: zone,
-            imperial: imperial
+            imperial: imperial,
+            humidity: number(current["relative_humidity_2m"]),
+            windFrom: number(current["wind_direction_10m"]),
+            rain: hourNow("precipitation_probability"),
+            uv: hourNow("uv_index")
         )
     }
 
@@ -255,8 +272,8 @@ final class WeatherService: ObservableObject {
             city: UserDefaults.standard.string(forKey: "demoCity") ?? "Lisbon", temp: 17, feels: 16, wind: 12, code: 1, day: true, high: 19, low: 12,
             sunrise: Calendar.current.date(bySettingHour: 7, minute: 32, second: 0, of: now),
             sunset: Calendar.current.date(bySettingHour: 17, minute: 16, second: 0, of: now),
-            hours: (1...4).map { Hour(time: now.addingTimeInterval(Double($0) * 3600), temp: 17 - Double($0), code: $0 > 2 ? 61 : 2, day: $0 < 3) },
-            zone: .current, imperial: false
+            hours: (1...7).map { Hour(time: now.addingTimeInterval(Double($0) * 3600), temp: 17 - Double($0), code: $0 > 2 ? 61 : 2, day: $0 < 3) },
+            zone: .current, imperial: false, humidity: 60, windFrom: 270, rain: 10, uv: 3
         )
     }
 }

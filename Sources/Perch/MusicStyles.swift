@@ -555,7 +555,7 @@ struct MusicControls: View {
     }
 }
 
-private struct VolumePopover: View {
+struct VolumePopover: View {
     @ObservedObject private var media = MediaController.shared
     @State private var level = 50.0
 

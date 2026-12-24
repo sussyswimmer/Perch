@@ -13,6 +13,11 @@ struct DockView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// True while the pointer is over the dock. The Space switcher shows only then.
     @State private var pointerInside = false
+    @ObservedObject private var cards = HoverCards.shared
+    @State private var cardHost = CardHost(
+        window: { DockController.shared.panel },
+        screen: { NSScreen.screens.first?.frame ?? .zero }
+    )
 
     var body: some View {
         let size = model.iconSize(preferred: prefs.iconSize, spacing: prefs.spacing)
@@ -37,8 +42,9 @@ struct DockView: View {
             if prefs.showSpaces {
                 // Out of the way until the pointer is on the dock.
                 SpaceSwitcher()
-                    .opacity(pointerInside || ui.editing ? 1 : 0)
-                    .animation(Motion.release, value: pointerInside)
+                    // A card grows where the switcher stands, so it steps aside for one.
+                    .opacity(pointerInside && !cards.open || ui.editing ? 1 : 0)
+                    .animation(Motion.release, value: pointerInside && !cards.open)
             }
             Spacer(minLength: 12)
             if ui.editing {
@@ -82,6 +88,7 @@ struct DockView: View {
                         TileContent(spec: tile).contextMenu { TileMenu(spec: tile) }
                     }
                 }
+                .modifier(HoverCardTile(spec: tile, look: store.look, host: cardHost))
                 .modifier(TileEditing(spec: tile, h: size))
                 .transition(.opacity)
                 // Open apps that are not in the dock follow the last app, as in the system Dock.
@@ -90,6 +97,7 @@ struct DockView: View {
             if lastApp == nil { openApps(size: size) }
         }
         .dockSurface(size)
+        .modifier(CardBar(host: cardHost, radius: CGFloat(store.look.radius) * size / 56))
         .contextMenu {
             Button(ui.editing ? "Done Editing" : "Edit Dock") { ui.editing.toggle() }
             Button("Add Widgets…") { Library.shared.show(section: .all) }
@@ -176,8 +184,8 @@ extension View {
     }
 }
 
-/// The bar's background, in the film's look: a solid rounded pane of the bar's color (graphite,
-/// or the light ground) with a 1 px hairline edge. No blur, no glass, no shadow, no picture.
+/// The bar's background: a solid rounded pane of the look's color (graphite, the light ground, or
+/// a color that deepens toward its foot) with a 1 px hairline edge. No blur, no glass, no shadow, no picture.
 struct BarSurface: View {
     let look: Look
     /// The corner of the bar. Nil takes the look's own, which is drawn for tiles 56 pt tall.
@@ -187,14 +195,27 @@ struct BarSurface: View {
     var shadow = true
 
     var body: some View {
-        let ground = Color(hex: look.barHex).greyed
-        let light = ground.luminance > 0.5
         let shape = RoundedRectangle(cornerRadius: max(0, radius ?? CGFloat(look.radius)), style: .continuous)
         ZStack {
             // Solid, whatever an older layout saved for its opacity or picture.
-            shape.fill(ground)
-            shape.strokeBorder((light ? Color.black : Color.white).opacity(min(max(look.border, 0), 0.4)), lineWidth: 1)
+            shape.fill(LinearGradient(colors: look.barColors, startPoint: .top, endPoint: .bottom))
+            shape.strokeBorder(look.barEdge, lineWidth: 1)
         }
+    }
+}
+
+extension Look {
+    /// The bar from its top edge to its foot, as it is drawn.
+    var barColors: [Color] {
+        guard vivid == true else {
+            let ground = Color(hex: barHex).greyed
+            return [ground, ground]
+        }
+        return [Color(hex: barHex), Color(hex: barHex2 ?? barHex)]
+    }
+
+    var barEdge: Color {
+        (barColors[0].luminance > 0.5 ? Color.black : Color.white).opacity(min(max(border, 0), 0.4))
     }
 }
 
