@@ -127,6 +127,43 @@ GPL program and stays a separate executable, with its license texts in the helpe
 it when no other Perch is open. While the same wheel is open as an app of its own (Grape.app), the one in Perch
 waits, so two wheels never open on one drag.
 
+### Swoop
+
+Say or type what you want done, and Swoop does it on the screen in front of you: it looks at the display, clicks,
+types, scrolls, and opens apps and pages until it is done or has the answer. The switch is in Settings, Swoop, and
+it is off until you turn it on. It works with Claude, ChatGPT or DeepSeek, whichever you choose there and have an API
+key for, and it needs Screen Recording and Accessibility.
+
+- Hold Control and Option and speak, or press Control-Option-S and type. In the launcher there are Ask Swoop and
+  Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
+- A box at the bottom of the display shows what it is at, and a ring shows where it clicks. Speak or press the key
+  again while it works to tell it more. A request within three minutes of the last one goes on from there.
+- Esc stops it. So does any click or key of your own.
+- Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
+  Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
+  thinks. A button without a name, or one painted on a canvas, can get by. The switch for these questions leaves the
+  one before it pays in place.
+- It types in no password field, and password managers and the questions macOS asks about permissions are left out of
+  the pictures and never clicked. It does not click Perch's own windows.
+- Only you can ask it. The AI answers in the launcher cannot start it.
+
+Each step sends a picture of the display and your request to the service you chose, under your own key and at your own
+cost. The sound of your voice stays on the Mac.
+
+- Claude (Anthropic): Opus 5.6 is the default; Sonnet and Haiku cost less. Anthropic keeps what is sent to Opus for 30
+  days.
+- ChatGPT (OpenAI): GPT-6.2 Sol, GPT-6.3 Astra, GPT-6.1 Terra or GPT-6 Luna. The key needs credit of its own at
+  OpenAI: a ChatGPT plan does not include it. OpenAI may keep what is sent for up to 30 days to look for abuse.
+- DeepSeek: DeepSeek Flash. Its guide does not say how it counts places in a picture, so the first time after Perch
+  starts it is shown a square and asked to click it, and gets no pointer when it misses. DeepSeek keeps what it is sent
+  in China.
+
+The keys are in the Keychain. Claude's and DeepSeek's are the ones the launcher's AI answers use.
+
+The idea is [Freefall](https://github.com/walidboulanouar/freefall)'s (MIT license). The code is Perch's own, and
+Freefall does not have to be installed. `Perch --swoop-check` prints what is allowed and what is missing, and takes
+one picture that is neither kept nor sent.
+
 ## Editing the dock
 
 Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
@@ -251,6 +288,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Daylight | Ranges of hours, remaining or elapsed, the readout in the menu bar, the notice and the shortcut when a range ends |
 | Windows | The window switcher on Command-Tab, window tiling and its keys |
 | Launcher | Search, commands, snippets and AI answers, in place of Spotlight |
+| Swoop | Doing what you say or type on the screen: its keys, the model, what it asks about first, permissions, what leaves the Mac |
 | Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |
 | Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder |
 | Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
@@ -323,6 +361,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
 | Automation (Finder, Mail) | ⌘V as a file, move and copy to a folder, invert, reopened windows, ⌘Q in Finder; the link of a Mail message | That one action says where to allow it |
 | Screen Recording (also) | Capture and Translate, scanning a code on the screen | The box asks for it first |
+| Screen Recording and Accessibility (also) | Swoop, to see the screen and to click and type | Swoop says what is missing and does nothing |
 
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
@@ -340,6 +379,8 @@ Perch keeps everything on the Mac, with these exceptions:
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 - Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
+- Swoop, off unless you turn it on, sends a picture of the display and your request to Anthropic,
+  OpenAI or DeepSeek, whichever you chose for it, for each step it takes.
 - A sum that turns one currency into another or adds two of them, in the launcher or the calculator, asks
   open.er-api.com for the rates and, once it has them, not again for twelve hours. The request is the same every time
   and holds nothing you wrote.
@@ -409,6 +450,9 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
 - `Sources/Perch/TweakKit.swift`: what the smaller options share: focus checks, the app in front, other apps' settings kept and put
   back (with the helper that outlives a crash), and their commands and features
+- `Sources/Perch/Swoop*.swift`: Swoop. `Swoop.swift` is what a person sees of it (the keys, the box, the pane),
+  `SwoopBrain.swift` the talk with the model and the loop, `SwoopHands.swift` the pictures, clicks and keys,
+  `SwoopRules.swift` what it asks about first and what it stays out of
 - `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths
 - `Sources/Perch/WindowClicks.swift`: window buttons and moving windows (one mouse tap), minimized windows,
   the window commands, clicks on Perch's dock

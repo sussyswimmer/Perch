@@ -44,7 +44,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Perch shows your next events on the calendar tile in the dock.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Perch listens only while you hold the Dictation key, and turns what you say into text on this Mac. Nothing is recorded, kept or sent anywhere.</string>
+	<string>Perch listens only while you hold the key for Dictation or Swoop, and turns what you say into text on this Mac. The sound is never kept or sent anywhere. What you ask Swoop goes as text to the AI service you chose for it.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Perch shows the camera in a small mirror window when you open the camera mirror. Nothing is recorded or kept.</string>
 	<key>NSCameraUseContinuityCameraDeviceType</key>

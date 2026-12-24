@@ -429,7 +429,7 @@ struct LauncherPane: View {
                     Label("A key for " + provider.title + " is in the Keychain", systemImage: "key.fill").font(.system(size: 12))
                     Spacer(minLength: 8)
                     Button("Remove") {
-                        KeyVault.remove(provider)
+                        KeyVault.remove(provider.service)
                         keyNote = nil
                         refreshKey()
                     }
@@ -454,7 +454,7 @@ struct LauncherPane: View {
 
     private func saveKey() {
         let typed = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let saved = KeyVault.save(keyDraft, for: provider)
+        let saved = KeyVault.save(keyDraft, for: provider.service)
         // A key that was pasted in does not stay on the clipboard.
         if saved, NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) == typed {
             NSPasteboard.general.clearContents()
@@ -467,7 +467,7 @@ struct LauncherPane: View {
     }
 
     private func refreshKey() {
-        keySaved = KeyVault.has(provider)
+        keySaved = KeyVault.has(provider.service)
         keyDraft = ""
     }
 }
