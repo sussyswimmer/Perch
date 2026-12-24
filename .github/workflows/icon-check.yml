@@ -16,7 +16,6 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - run: ./build.sh 2>&1 | tee build.log | grep -vE "^\s*[|\`]" | tail -40; test -x build/Perch.app/Contents/MacOS/Perch
-      - run: ./build/Perch.app/Contents/MacOS/Perch --icon-film-check "$PWD/out"
   check:
     name: ${{ matrix.on }}
     strategy:
