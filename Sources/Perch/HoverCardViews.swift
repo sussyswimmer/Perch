@@ -37,6 +37,7 @@ private extension View {
 
 private func degrees(_ value: Double) -> String { String(Int(value.rounded())) + "°" }
 
+@MainActor
 private func clock(_ date: Date, _ zone: TimeZone) -> String {
     let p = ClockText.parts(date, zone: zone, twentyFour: ClockText.twentyFour)
     return p.hour + ":" + p.minute + (p.meridiem.isEmpty ? "" : " " + p.meridiem)
