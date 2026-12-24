@@ -32,6 +32,8 @@ final class IconStudio: ObservableObject {
     struct Note: Equatable {
         let text: String
         var warning = false
+        /// Something is still being read.
+        var busy = false
     }
 
     /// Off: the dock shows every app's own icon and the menus have no icon items.
@@ -112,6 +114,9 @@ final class IconStudio: ObservableObject {
         reading[target.path] = nil
         DockModel.shared.adoptIcon(made.name, moves: made.moves, for: target.path)
         guard made.moves else { return changed(target, source: source) }
+        guard motion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            return changed(target, source: source, note: "Stays on its first frame: " + (motion ? "Reduce Motion is on" : "animated icons are off"))
+        }
         changed(target, source: source, note: made.trimmed
             ? "The first " + String(Int(IconFilm.longest)) + " seconds play when the pointer comes to it"
             : "Plays when the pointer comes to it")
@@ -124,13 +129,14 @@ final class IconStudio: ObservableObject {
     /// Gives an app or folder the picture or film in a file. A film takes a moment to read, so that
     /// happens in the background, and the icon it had stays until the new one is ready.
     func apply(url: URL, to target: IconTarget, source: String) {
-        guard IconFilm.reads(url) else {
+        // A picture without the ending of one is still a picture when it can be read.
+        guard IconFilm.reads(url) || CGImageSourceCreateWithURL(url as CFURL, nil).map({ CGImageSourceGetCount($0) > 0 }) == true else {
             notes[target.path] = Note(text: "That file is not a picture or a film", warning: true)
             return
         }
         let ticket = UUID()
         reading[target.path] = ticket
-        notes[target.path] = Note(text: "Reading " + url.lastPathComponent)
+        notes[target.path] = Note(text: "Reading " + url.lastPathComponent, busy: true)
         Task {
             let result = await Task.detached(priority: .userInitiated) { () -> Result<MadeIcon, Error> in
                 do { return .success(try await IconFilm.make(from: url)) } catch { return .failure(error) }
@@ -454,7 +460,7 @@ struct IconPickerView: View {
     @ViewBuilder
     private var status: some View {
         if let note = studio.note(target.path) {
-            Label(note.text, systemImage: note.warning ? "exclamationmark.triangle.fill" : "checkmark")
+            Label(note.text, systemImage: note.warning ? "exclamationmark.triangle.fill" : note.busy ? "hourglass" : "checkmark")
                 .font(.system(size: 12))
                 .foregroundStyle(note.warning ? Film.ink : Film.secondary)
         } else {

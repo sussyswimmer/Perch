@@ -155,7 +155,7 @@ struct AssistantServer {
     static let tools: [[String: Any]] = [
         [
             "name": "list_apps", "title": "List the apps",
-            "description": "The apps in Perch's dock, with the icon each of them shows now (its own, a new still one or an animated one), and the names of the other apps on this Mac.",
+            "description": "The apps and folders in Perch's dock, with the icon each of them shows now (its own, a new still one or an animated one), and the names of the other apps on this Mac, marked when their icon was changed.",
             "inputSchema": ["type": "object", "properties": [String: Any](), "additionalProperties": false] as [String: Any],
             "annotations": ["readOnlyHint": true, "openWorldHint": false],
         ],
@@ -167,7 +167,7 @@ struct AssistantServer {
         ],
         [
             "name": "set_app_icon", "title": "Change an icon",
-            "description": "Gives one app or folder a new icon in Perch's dock, from a file on this Mac. A film, a GIF or a folder of numbered pictures becomes an icon that plays once when the pointer comes to it. Answers with the frames as Perch shows them.",
+            "description": "Gives one app or folder a new icon in Perch's dock, from a file on this Mac. A film, a GIF or a folder of numbered pictures becomes an icon that plays once when the pointer comes to it. Answers with the frames as Perch shows them. An icon the person chose in Perch before is replaced and not kept.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -181,7 +181,7 @@ struct AssistantServer {
                 ],
                 "required": ["app", "file"], "additionalProperties": false,
             ] as [String: Any],
-            "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false],
+            "annotations": ["readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false],
         ],
         [
             "name": "reset_app_icon", "title": "Put an icon back",
@@ -211,7 +211,10 @@ struct AssistantApp: Equatable {
         var wanted = asked.trimmingCharacters(in: .whitespacesAndNewlines)
         while wanted.count > 1, wanted.hasSuffix("/") { wanted.removeLast() }
         guard !wanted.isEmpty else { return .unclear([]) }
+        if wanted.hasPrefix("~/") { wanted = (wanted as NSString).expandingTildeInPath }
         if let app = apps.first(where: { $0.path == wanted }) { return .found(app) }
+        // ~/Music is a folder, not the app of that name.
+        if wanted.hasPrefix("/") { return .unclear([]) }
         if wanted.lowercased().hasSuffix(".app") { wanted = String(wanted.dropLast(4)) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
         if let app = apps.first(where: { same($0.name, wanted) || same($0.fileName, wanted) }) { return .found(app) }
@@ -252,13 +255,18 @@ enum CodexConfig {
         return nil
     }
 
-    /// The file with Perch in it, started from `path`. Nil when the file lists its servers in a
-    /// way a table cannot be added to; then the person has to do it.
+    /// The file with Perch in it, started from `path`. Nil when the file lists its servers, or
+    /// Perch, in a way a table cannot be added to; then the person has to do it.
     static func adding(_ path: String, to text: String) -> String? {
         var rest = removing(from: text)
+        var table = ""
         let taken = rest.components(separatedBy: "\n").contains { line in
-            let start = line.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "")
-            return start.hasPrefix("mcp_servers=") || start.hasPrefix("mcp_servers.perch") || start.hasPrefix("mcp_servers.\"perch\"")
+            if let name = header(line) {
+                table = name + "."
+                return false
+            }
+            let key = table + line.prefix { $0 != "=" }.filter { !" \t\"'".contains($0) }
+            return key == "mcp_servers" || (key + ".").hasPrefix("mcp_servers.perch.")
         }
         guard !taken else { return nil }
         while let last = rest.last, last.isWhitespace { rest.removeLast() }

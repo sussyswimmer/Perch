@@ -41,7 +41,7 @@ enum IconFilm {
     /// The most frames an icon keeps: 4 seconds at 30 a second, or 6 at 20. 31 MB while it plays.
     static let mostFrames = 120
     static let rate = 30.0
-    /// No side of a source may be longer than this.
+    /// No side of a film's frames may be longer than this. One still picture may be of any size.
     static let largestSource = 8192
 
     struct Problem: Error {
@@ -134,11 +134,12 @@ enum IconFilm {
             guard let image = IconStudio.image(at: url) else { throw Problem(text: "That file is not a picture or a film Perch can read.") }
             return try picture(image)
         }
-        return try sampled(delays) { CGImageSourceCreateImageAtIndex(source, $0, nil) }
+        // A GIF that gives its frames no time plays them at ten a second, as browsers do.
+        let stays = delays.map { $0.isFinite && $0 >= 0.011 ? $0 : 0.1 }
+        return try sampled(stays) { CGImageSourceCreateImageAtIndex(source, $0, nil) }
     }
 
     private static func picture(_ image: CGImage) throws -> Source {
-        try check(image.width, image.height)
         guard let small = shrunk(image) else { throw Problem(text: "That picture cannot be used.") }
         return Source(first: image, small: [small])
     }
@@ -179,12 +180,16 @@ enum IconFilm {
     private static func movie(_ url: URL) async throws -> Source {
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let (range, natural, nominal) = try? await track.load(.timeRange, .naturalSize, .nominalFrameRate),
+              let (range, natural, nominal, shortest) = try? await track.load(.timeRange, .naturalSize, .nominalFrameRate, .minFrameDuration),
               range.duration.seconds.isFinite, range.duration.seconds > 0
         else { throw Problem(text: "That film cannot be read. Perch plays the MP4, MOV and M4V files that open in QuickTime Player.") }
         try check(Int(abs(natural.width)), Int(abs(natural.height)))
         let length = min(range.duration.seconds, longest)
-        let fps = min(nominal > 0 ? Double(nominal) : rate, rate)
+        // The nominal rate is an average. A screen recording has frames only where something moves, so
+        // its shortest frame says how fast it really is.
+        let own = max(Double(nominal), shortest.isValid && shortest.seconds > 0 ? 1 / shortest.seconds : 0)
+        let native = own > 0 ? own : rate
+        let fps = min(native, rate)
         let count = min(max(Int((length * fps).rounded()), 1), mostFrames)
         let step = length / Double(count)
 
@@ -193,8 +198,8 @@ enum IconFilm {
         generator.maximumSize = CGSize(width: 1024, height: 1024)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        // The middle of each frame's time, so rounding never lands on the frame beside it.
-        let times = (0..<count).map { range.start + CMTime(seconds: (Double($0) + 0.5) * step, preferredTimescale: 60_000) }
+        // Half a frame of the film after each step begins, so rounding never lands on the frame beside it.
+        let times = (0..<count).map { range.start + CMTime(seconds: Double($0) * step + min(step, 1 / native) / 2, preferredTimescale: 60_000) }
         // They come in the order they were asked for, but nothing promises it.
         var found: [Int: CGImage] = [:]
         var first: CGImage?
@@ -220,9 +225,7 @@ enum IconFilm {
 
     /// Which frames are kept, and how long each of them stays: all of them while they fit, else as
     /// many as an icon holds, spread evenly over the time it plays.
-    static func plan(_ delays: [Double]) -> (picks: [(index: Int, time: Double)], trimmed: Bool) {
-        // A GIF that gives its frames no time plays them at ten a second, as browsers do.
-        let stays = delays.map { $0.isFinite && $0 >= 0.011 ? $0 : 0.1 }
+    static func plan(_ stays: [Double]) -> (picks: [(index: Int, time: Double)], trimmed: Bool) {
         let whole = stays.reduce(0, +)
         let length = min(whole, longest)
         var picks: [(index: Int, time: Double)] = []
@@ -238,7 +241,8 @@ enum IconFilm {
         var at = 0
         var end = stays[0]
         for slot in 0..<mostFrames {
-            let time = (Double(slot) + 0.5) * step
+            // The first frame always stays: it is the picture the icon rests on.
+            let time = slot == 0 ? 0 : (Double(slot) + 0.5) * step
             while end < time, at < stays.count - 1 {
                 at += 1
                 end += stays[at]
@@ -477,7 +481,8 @@ struct MovingIcon: View {
             }
         }
         .onChange(of: hovering) { _, now in
-            if now { play() }
+            // A pointer that only passes by starts nothing. A film that plays goes on to its end.
+            if now { play() } else if reel == nil { stop() }
         }
         // Another icon, or none: what was playing is not this app's picture any more.
         .onChange(of: model.film(for: path)) { _, _ in stop() }
@@ -487,6 +492,8 @@ struct MovingIcon: View {
     private func play() {
         guard run == nil, studio.motion, !reduceMotion, let film = model.film(for: path) else { return }
         run = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
             guard let made = await IconReels.shared.reel(for: film), !Task.isCancelled else {
                 if !Task.isCancelled { run = nil }
                 return

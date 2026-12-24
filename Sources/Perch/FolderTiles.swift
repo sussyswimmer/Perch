@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 struct IconCluster: View {
     let paths: [String]
     @Environment(\.tile) private var t
+    // Seen here, so a new icon shows at once and not only when the apps of the tile change.
+    @ObservedObject private var model = DockModel.shared
 
     var body: some View {
         let shown = Array(paths.prefix(9))
@@ -21,7 +23,7 @@ struct IconCluster: View {
             ForEach(0..<Int(ceil(Double(shown.count) / Double(perRow))), id: \.self) { row in
                 HStack(spacing: gap) {
                     ForEach(shown.dropFirst(row * perRow).prefix(perRow), id: \.self) { path in
-                        Image(nsImage: DockModel.shared.icon(for: path))
+                        Image(nsImage: model.icon(for: path))
                             .resizable()
                             .interpolation(.high)
                             .frame(width: side, height: side)

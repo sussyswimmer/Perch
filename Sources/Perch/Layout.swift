@@ -515,6 +515,9 @@ final class LayoutStore: ObservableObject {
 
     // MARK: Other displays
 
+    /// The Spaces that are on a display now, the one on the main display first.
+    var shown: [DockSpace] { [space] + liveDisplays.sorted().compactMap { space(onDisplay: $0) } }
+
     /// The Space a display other than the main one shows, if it has one.
     func space(onDisplay key: String) -> DockSpace? {
         guard let id = displays[key], id != space.id else { return nil }

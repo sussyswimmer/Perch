@@ -37,6 +37,7 @@ enum IconFilmCheck {
         let icons = directory.appendingPathComponent("icons", isDirectory: true)
         let numbered = sources.appendingPathComponent("frames", isDirectory: true)
         try? files.createDirectory(at: numbered, withIntermediateDirectories: true)
+        let earlier = IconFilm.filmed(in: icons).count
 
         // A disc that goes around once, on a solid square and on nothing.
         let solid = (0..<30).compactMap { drawing(Double($0) / 30, clear: false) }
@@ -49,7 +50,13 @@ enum IconFilmCheck {
         let mp4 = sources.appendingPathComponent("disc.mp4")
         let text = sources.appendingPathComponent("text.gif")
         check(animated(solid, 0.1, .gif, gif) && animated(clear, 1.0 / 30, .png, png) && animated(solid + solid + solid, 0.1, .gif, long) && savePNG(solid[0], to: still), "test pictures written")
-        check(await film(solid, mp4), "test film written")
+        let hasty = sources.appendingPathComponent("no-times.gif")
+        let sixty = sources.appendingPathComponent("sixty.mp4")
+        let sparse = sources.appendingPathComponent("sparse.mp4")
+        let double = (0..<60).compactMap { drawing(Double($0) / 60, clear: false) }
+        check(animated(solid, 0, .gif, hasty), "test GIF without times written")
+        // The last one moves for half a second and then stands still until 6 s, as a screen recording does.
+        check(await film(solid, mp4) && film(double, sixty, rate: 60) && film(Array(solid.prefix(15)), sparse, until: 6), "test films written")
         try? Data("not a picture".utf8).write(to: text)
 
         func make(_ url: URL, fps: Double? = nil) async -> MadeIcon? {
@@ -88,13 +95,29 @@ enum IconFilmCheck {
             check(await make(url) == nil, what + " is refused")
         }
         check((try? files.contentsOfDirectory(atPath: icons.path))?.count == before, "nothing is left of what was refused")
-        check(IconFilm.filmed(in: icons).count == 5, "the films are found again")
+        check(IconFilm.filmed(in: icons).count == earlier + 5, "the films are found again")
 
         let many = IconFilm.plan(Array(repeating: 1.0 / 60, count: 360))
         check(many.picks.count == IconFilm.mostFrames && abs(many.picks.map(\.time).reduce(0, +) - 6) < 0.001 && !many.trimmed, "360 frames become 120 over the same 6 s")
         let one = IconFilm.plan([20, 1])
         check(one.picks.count == 1 && one.trimmed, "a first frame of 20 s is all there is time for")
-        check(IconFilm.plan([0, 0, 0]).picks.map(\.time) == [0.1, 0.1, 0.1], "a GIF without times plays ten a second")
+        check(IconFilm.plan(Array(repeating: 1.0 / 60, count: 300)).picks.first?.index == 0, "the first of 300 frames stays")
+        let fast = IconFilm.plan(Array(repeating: 1.0 / 120, count: 120))
+        check(fast.picks.count == 120 && !fast.trimmed, "120 frames a second last a second")
+        if let made = await make(hasty) {
+            check(abs(made.length - 3) < 0.05, "a GIF without times plays ten a second")
+        } else { check(false, "a GIF without times becomes an icon") }
+        if let made = await make(sixty) {
+            check(abs(made.frames - 30) <= 1 && abs(made.length - 1) < 0.08, "60 frames a second become 30: \(made.frames) in \(made.length) s")
+            if let icon = picture(made), let own = IconStudio.image(at: still) { check(IconFilm.difference(icon, DockModel.iconPicture(own, side: 512, cut: true) ?? icon) < 0.01, "and the icon rests on the very first") }
+        } else { check(false, "a film of 60 frames a second becomes an icon") }
+        if let made = await make(sparse) {
+            check(made.frames >= 100, "a film that mostly stands still keeps its motion: \(made.frames) frames")
+        } else { check(false, "a film with uneven frames becomes an icon") }
+        let bare = sources.appendingPathComponent("still")
+        try? files.removeItem(at: bare)
+        try? files.copyItem(at: still, to: bare)
+        check(await make(bare)?.moves == false, "a picture without an ending is read")
     }
 
     nonisolated private static func drawing(_ turn: Double, clear: Bool) -> CGImage? {
@@ -120,7 +143,7 @@ enum IconFilmCheck {
         return CGImageDestinationFinalize(destination)
     }
 
-    nonisolated private static func film(_ frames: [CGImage], _ url: URL) async -> Bool {
+    nonisolated private static func film(_ frames: [CGImage], _ url: URL, rate: CMTimeScale = 30, until end: Double? = nil) async -> Bool {
         try? FileManager.default.removeItem(at: url)
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 512, AVVideoHeightKey: 512])
@@ -140,10 +163,10 @@ enum IconFilmCheck {
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
             )?.draw(frame, in: CGRect(x: 0, y: 0, width: 512, height: 512))
             CVPixelBufferUnlockBaseAddress(buffer, [])
-            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 30)) else { return false }
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: rate)) else { return false }
         }
         input.markAsFinished()
-        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(frames.count), timescale: 30))
+        writer.endSession(atSourceTime: end.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? CMTime(value: CMTimeValue(frames.count), timescale: rate))
         await writer.finishWriting()
         return writer.status == .completed
     }
@@ -200,6 +223,7 @@ enum IconFilmCheck {
         }
         check(AssistantApp.find("google", in: apps) == .unclear([apps[1], apps[2]]), "\"google\" is two apps")
         check(AssistantApp.find("nothing", in: apps) == .unclear([]), "\"nothing\" is none")
+        check(AssistantApp.find("~/Safari", in: apps) == .unclear([]), "a folder named like an app is not the app")
     }
 
     nonisolated private static func codex() {
@@ -211,6 +235,9 @@ enum IconFilmCheck {
         check(CodexConfig.removing(from: both).trimmingCharacters(in: .newlines) == mine.trimmingCharacters(in: .newlines), "and comes out again")
         let middle = "[mcp_servers.perch]\ncommand = '/old'\nargs = [\n  \"--mcp\",\n]\n[mcp_servers.perch.env]\nA = \"1\"\n\n# mine\n[tui]\n"
         check(CodexConfig.command(in: middle) == "/old" && CodexConfig.removing(from: middle) == "\n# mine\n[tui]\n", "the comment of the next table stays")
-        check(CodexConfig.adding(path, to: "mcp_servers = { }\n") == nil, "servers in one line are left alone")
+        for text in ["mcp_servers = { }\n", "[mcp_servers]\nperch = { command = \"x\" }\n", "[mcp_servers]\nperch.command = \"x\"\n", "\"mcp_servers\" = { }"] {
+            check(CodexConfig.adding(path, to: text) == nil, "left alone: " + text.replacingOccurrences(of: "\n", with: " "))
+        }
+        check(CodexConfig.adding(path, to: "[mcp_servers]\nother = { command = \"x\" }\n") != nil, "a server beside it is no hindrance")
     }
 }

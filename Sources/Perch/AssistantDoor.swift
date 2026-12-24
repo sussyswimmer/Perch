@@ -64,10 +64,15 @@ final class AssistantDoor: ObservableObject {
         if installed.apps.isEmpty { return ["wait": true] }
         let dock = inDock
         if what == "apps" {
-            let known = Set(dock.map(\.path))
+            let known = Set(dock.map { Self.real($0.path) })
+            let others = installed.apps.filter { !known.contains(Self.real($0.path)) }
+            // Changed icons that are not in sight count too: "put them all back" means these as well.
+            let listed = Set((dock.map(\.path) + others.map(\.path)))
+            let rest = DockModel.shared.customIcons.keys.filter { !listed.contains($0) && FileManager.default.fileExists(atPath: $0) }.sorted()
             return [
                 "dock": dock.map { ["name": $0.name, "path": $0.path, "icon": state(of: $0.path)] },
-                "others": installed.apps.filter { !known.contains($0.path) }.map(\.name),
+                "others": others.map { IconStudio.shared.isCustom($0.path) ? $0.name + " (icon: " + state(of: $0.path) + ")" : $0.name }
+                    + rest.map { $0 + " (icon: " + state(of: $0) + ")" },
             ]
         }
 
@@ -76,7 +81,8 @@ final class AssistantDoor: ObservableObject {
         let folders = ["Desktop", "Documents", "Downloads"].map { AssistantApp(name: $0, path: NSHomeDirectory() + "/" + $0) }
         switch AssistantApp.find(name, in: dock + installed.apps.map { AssistantApp(name: $0.name, path: $0.path) } + folders) {
         case .found(let app):
-            target = IconTarget(path: app.path)
+            // An app can be in the dock under another path than in Applications, Safari for one.
+            target = IconTarget(path: (dock.first { $0.path == app.path } ?? dock.first { Self.real($0.path) == Self.real(app.path) } ?? app).path)
         case .unclear(let close):
             // An app that is somewhere else, or a folder, by its full path.
             var isFolder: ObjCBool = false
@@ -127,11 +133,16 @@ final class AssistantDoor: ObservableObject {
         return reply
     }
 
-    /// The apps and folders with a picture in the dock, in its order: their own tiles, app groups,
-    /// folders and the open apps that have no tile.
+    /// The place a path leads to, past any link.
+    private static func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+
+    /// The apps and folders with a picture in a dock on any display, in its order: their own tiles,
+    /// app groups, folders, and the open apps that have no tile where those are shown.
     private var inDock: [AssistantApp] {
         var seen = Set<String>()
-        let tiles = LayoutStore.shared.tiles.flatMap { tile -> [String] in
+        let shown = LayoutStore.shared.shown.flatMap(\.tiles)
+        let open = Prefs.shared.showRunning || shown.contains { $0.kind == .activeApps } ? DockModel.shared.unpinnedRunning.map(\.path) : []
+        let tiles = shown.flatMap { tile -> [String] in
             switch tile.kind {
             case .app: return tile.path.map { [$0] } ?? []
             case .appGroup: return tile.paths ?? []
@@ -141,7 +152,7 @@ final class AssistantDoor: ObservableObject {
             default: return []
             }
         }
-        return (tiles + DockModel.shared.unpinnedRunning.map(\.path)).filter { seen.insert($0).inserted }
+        return (tiles + open).filter { seen.insert($0).inserted }
             .map { AssistantApp(name: IconTarget(path: $0).name, path: $0) }
     }
 
@@ -299,13 +310,26 @@ final class AssistantLinks: ObservableObject {
     /// The program inside this copy of Perch, which the assistant starts with --mcp.
     nonisolated static var program: String { Bundle.main.executablePath ?? "/Applications/Perch.app/Contents/MacOS/Perch" }
     static var command: String { "\"" + program + "\" --mcp" }
+    /// macOS runs an app it has not cleared from a place that is gone after a restart.
+    nonisolated static var isAway: Bool { program.contains("/AppTranslocation/") }
+    static let moveFirst = "Move Perch to the Applications folder first"
 
-    nonisolated private static let claudeSettings = URL(fileURLWithPath: NSHomeDirectory() + "/.claude.json")
+    /// Claude Code keeps its servers in the home folder, or in the folder CLAUDE_CONFIG_DIR names. The
+    /// app does not see that variable, so runClaude notes the place.
+    nonisolated private static var claudeSettings: URL {
+        URL(fileURLWithPath: UserDefaults.standard.string(forKey: "icons.claudeSettings") ?? NSHomeDirectory() + "/.claude.json")
+    }
     /// The file itself when ~/.codex/config.toml is a link to it.
     nonisolated private static var codexSettings: URL { URL(fileURLWithPath: NSHomeDirectory() + "/.codex/config.toml").resolvingSymlinksInPath() }
 
+    /// The settings came up: what an earlier click said may no longer be so.
+    func opened() {
+        notes = [:]
+        refresh()
+    }
+
     /// Reads from the assistants' settings whether they know this copy of Perch.
-    func refresh() {
+    private func refresh() {
         Task {
             connected = await Task.detached(priority: .userInitiated) { () -> Set<Client> in
                 Set(Client.allCases.filter { Self.known(to: $0) == Self.program })
@@ -326,9 +350,8 @@ final class AssistantLinks: ObservableObject {
 
     func set(_ client: Client, connected on: Bool) {
         guard !busy.contains(client) else { return }
-        // macOS runs an app it has not cleared from a place that is gone after a restart.
-        guard !on || !Self.program.contains("/AppTranslocation/") else {
-            notes[client] = "Move Perch to the Applications folder first"
+        guard !on || !Self.isAway else {
+            notes[client] = Self.moveFirst
             return
         }
         busy.insert(client)
@@ -353,12 +376,15 @@ final class AssistantLinks: ObservableObject {
             var text = ""
             if FileManager.default.fileExists(atPath: file.path) {
                 text = try String(contentsOf: file, encoding: .utf8)
-                let backup = folder.appendingPathComponent("config.toml.before-perch")
-                try? FileManager.default.removeItem(at: backup)
-                try FileManager.default.copyItem(at: file, to: backup)
+                // The copy is of the file without Perch in it, so a later change does not replace it.
+                if CodexConfig.removing(from: text) == text {
+                    let backup = folder.appendingPathComponent("config.toml.before-perch")
+                    try? FileManager.default.removeItem(at: backup)
+                    try FileManager.default.copyItem(at: file, to: backup)
+                }
             }
             guard let changed = on ? CodexConfig.adding(program, to: text) : CodexConfig.removing(from: text) else {
-                return "Your ~/.codex/config.toml lists its servers in one line. Add Perch there yourself, with Copy Command."
+                return "Your ~/.codex/config.toml lists its servers in a way Perch cannot add to. Copy Command has what it needs."
             }
             // The mode stays too: this file can hold keys.
             let mode = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions] ?? 0o600
@@ -376,20 +402,26 @@ final class AssistantLinks: ObservableObject {
         let find = "path=(~/.local/bin ~/.claude/local $path /opt/homebrew/bin /usr/local/bin ~/.npm-global/bin ~/.bun/bin ~/.nvm/versions/node/*/bin(N)); whence -p claude >/dev/null || exit 127; "
         let remove = "claude mcp remove --scope user perch"
         let add = "claude mcp add --scope user --transport stdio perch -- \"$0\" --mcp"
-        let script = find + (on ? remove + " >/dev/null 2>&1; " + add : remove)
+        let script = find + remove + " >/dev/null 2>&1; " + (on ? add + " >/dev/null 2>&1; " : "") + "print -r -- \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\""
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-lc", script, program]
         process.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return "Perch could not run claude: " + error.localizedDescription }
         let late = DispatchWorkItem { process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: late)
+        let said = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
         late.cancel()
-        if process.terminationStatus == 127 { return "Claude Code is not on this Mac" }
+        // The last line: a login file of the person may print something first.
+        if let place = said.split(separator: "\n").last, place.hasPrefix("/"), place.hasSuffix("/.claude.json") {
+            UserDefaults.standard.set(String(place), forKey: "icons.claudeSettings")
+        }
+        if process.terminationStatus == 127 { return "Perch did not find the claude command. Copy Command has what it needs." }
         guard (known(to: .claude) == program) == on else { return "Claude Code did not take the change. Copy Command has what it needs." }
         return on ? "Connected. New sessions only." : "Disconnected"
     }
@@ -404,7 +436,7 @@ struct AssistantSettings: View {
     private static let request = "Make an animated icon for Finder and put it in my Perch dock."
 
     var body: some View {
-        SettingsSection("Assistants", note: "A connected assistant draws an icon, still or animated, and hands it to Perch. Through Perch it sees the names and icons of the apps on this Mac and changes icons, nothing else. Ask it, for example: " + Self.request) {
+        SettingsSection("Assistants", note: "A connected assistant draws an icon, still or animated, and hands it to Perch. Through Perch it sees the names, places and icons of the apps on this Mac and of the folders in your dock, and changes icons, nothing else. Ask it, for example: " + Self.request) {
             FeatureToggle("icons.assistants")
             Group {
                 ForEach(AssistantLinks.Client.allCases) { client in
@@ -416,17 +448,18 @@ struct AssistantSettings: View {
                             .accessibilityLabel((on ? "Disconnect " : "Connect ") + client.title)
                     }
                 }
-                SettingsRow("Another assistant", caption: "Anything that can start a local MCP server") {
+                SettingsRow("Another assistant", caption: AssistantLinks.isAway ? AssistantLinks.moveFirst : "Anything that can start a local MCP server") {
                     Button(copied ? "Copied" : "Copy Command") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(AssistantLinks.command, forType: .string)
                         copied = true
                         after(1.6) { copied = false }
                     }
+                    .disabled(AssistantLinks.isAway)
                 }
             }
             .disabled(!studio.enabled)
         }
-        .onAppear { links.refresh() }
+        .onAppear { links.opened() }
     }
 }
