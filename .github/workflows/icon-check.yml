@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -37,11 +37,16 @@ jobs:
           set -eo pipefail
           mkdir -p t/src && cp Sources/Perch/*.swift .github/icon-check/Harness.swift t/src/
           sed -i '' 's/^@main$//' t/src/App.swift
-          # The newest compiler gives up on this line, which the older one builds. Not part of what is checked.
+          # The newest compiler gives up on long lines of older files, which the older one builds. They are not
+          # part of what is checked, so its limits are raised here.
           sed -i '' '1636s/.*/print("stills")/' t/src/Screenshot.swift
+          # Reduce Motion is on for the runner's user, and only System Settings can switch it off.
+          sed -i '' 's/NSWorkspace.shared.accessibilityDisplayShouldReduceMotion/reducedForCheck/' t/src/Icons.swift t/src/AssistantDoor.swift
+          sed -i '' 's/@Environment(.\.accessibilityReduceMotion) private var reduceMotion$/private var reduceMotion: Bool { reducedForCheck }/' t/src/IconFilm.swift
+          grep -n reducedForCheck t/src/*.swift
           xcrun swiftc --version
           sdk=$(xcrun --show-sdk-path)
-          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
+          xcrun swiftc -Onone -j 4 -Xfrontend -solver-scope-threshold=50000000 -Xfrontend -solver-trail-threshold=2000000000 -Xfrontend -solver-memory-threshold -Xfrontend 4000000000 -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
           test -x t/Perch
           app="t/Perch.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp t/Perch "$app/Contents/MacOS/Perch"; cp Resources/Info.plist "$app/Contents/Info.plist"; cp Resources/AppIcon.icns "$app/Contents/Resources/" || true

@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 
+/// Stands in for Reduce Motion, which is on for the runner.
+nonisolated(unsafe) var reducedForCheck = false
+
 // Only for the temporary check on GitHub's Mac. It takes the place of App.swift's entry point.
 @main
 @MainActor
@@ -123,12 +126,20 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         hover.on = false
         await rest(0.8)
         if let h = shot(window, "stage-7-brushed") { say(IconFilm.difference(still, h) < 0.002, "a pointer that passes by starts nothing") }
+        reducedForCheck = true
+        hover.on = true
+        await rest(0.8)
+        if let i = shot(window, "stage-7-reduced") { say(IconFilm.difference(still, i) < 0.002, "it stays still with Reduce Motion") }
+        hover.on = false
+        await rest(0.2)
+        reducedForCheck = false
         IconStudio.shared.motion = false
         hover.on = true
         await rest(0.8)
         if let g = shot(window, "stage-7-switched-off") { say(IconFilm.difference(still, g) < 0.002, "it stays still when switched off") }
         IconStudio.shared.motion = true
         hover.on = false
+        await rest(0.2)
 
         // The dock itself, with a real pointer.
         if let dock = NSApp.windows.filter({ $0.isVisible && $0 !== window }).max(by: { $0.frame.width < $1.frame.width }) {
