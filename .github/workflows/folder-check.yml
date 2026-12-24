@@ -1,0 +1,56 @@
+# Temporary: builds Perch on a Mac and clicks app folders, with the folder code before and after.
+name: Folder check
+on:
+  push:
+    branches: [claude/festive-shannon-sji563]
+permissions:
+  contents: read
+concurrency:
+  group: folder-check
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          ./build.sh > build.log 2>&1 || true
+          grep -A6 "error:" build.log | head -80 || true
+          grep -E "(FolderExpand|Layout|LockScreenMusic|Support)\.swift:[0-9]+:[0-9]+: warning" build.log | sort -u || true
+          test -x build/Perch.app/Contents/MacOS/Perch
+          codesign --verify --deep build/Perch.app
+  clicks:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [before, after]
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Build with the harness as the app's entry
+        run: |
+          set -eo pipefail
+          if [ "${{ matrix.code }}" = before ]; then git checkout -q origin/main -- Sources/Perch; else FLAGS="-D NEW"; fi
+          mkdir -p t/src && cp Sources/Perch/*.swift .github/folder-check/Harness.swift t/src/
+          sed -i '' 's/^@main$//' t/src/App.swift
+          swiftc -Onone -j 4 ${FLAGS:-} -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 t/src/*.swift -o t/Perch > t/build.log 2>&1 || true
+          grep -A4 "error:" t/build.log | head -60 || true
+          test -x t/Perch
+          mkdir -p t/Perch.app/Contents/MacOS && cp t/Perch t/Perch.app/Contents/MacOS/Perch && cp Resources/Info.plist t/Perch.app/Contents/Info.plist
+          codesign --force --sign - t/Perch.app
+      - name: Click
+        run: |
+          defaults write com.apple.dock autohide -bool true; defaults write com.apple.dock autohide-delay -float 1000; killall Dock || true; sleep 3
+          mkdir -p out
+          t/Perch.app/Contents/MacOS/Perch "$PWD/out" 2>out/stderr.log > out/log.txt & PID=$!
+          for _ in $(seq 1 150); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+          kill $PID 2>/dev/null || true
+          cat out/log.txt; tail -15 out/stderr.log
+          if [ "${{ matrix.code }}" = after ]; then grep -q "^ALL PASS" out/log.txt; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "folders-${{ matrix.code }}", path: out, retention-days: 3 }
