@@ -63,6 +63,9 @@ struct NotchPane: View {
                     title: "Open when the pointer rests on it",
                     isOn: $prefs.openOnHover
                 )
+                if prefs.openOnHover {
+                    SliderRow(title: "After the pointer rests for", value: $prefs.openDelay, range: 0...0.5, display: { String(format: "%.2f s", $0) })
+                }
                 NotchKeyRow()
             }
             SettingsSection("Pill") {

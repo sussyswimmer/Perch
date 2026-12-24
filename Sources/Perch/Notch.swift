@@ -48,6 +48,7 @@ struct NotchGeometry: Equatable {
 
 /// What runs beside the pill while the panel is closed.
 struct NotchActivity: Equatable {
+    /// A track is loaded, playing or paused. The pill dims a paused one.
     var music = false
     var timer = false
     /// True while the timer shows a hundred minutes or more, which takes one more digit.
@@ -65,7 +66,7 @@ struct NotchActivity: Equatable {
     static var current: NotchActivity {
         let prefs = NotchPrefs.shared
         return NotchActivity(
-            music: prefs.showMusic && MediaController.shared.now?.playing == true,
+            music: prefs.showMusic && MediaController.shared.now != nil,
             timer: prefs.showTimer && (Countdown.shared.active || Pomodoro.shared.running),
             longTimer: (Countdown.shared.active ? Countdown.shared.remaining : Pomodoro.shared.remaining) >= 6000,
             extraLeft: LiveStatus.shared.leftWidth,
@@ -85,15 +86,22 @@ enum NotchLayout {
     static let barGap: CGFloat = 4
     /// Space between the housing and the first thing beside it, at rest.
     static let wingGap: CGFloat = 8
+    /// Black to the left of the artwork, at rest under a housing.
+    static let artEdge: CGFloat = 6
+
+    /// The side of the artwork at rest: the height of the band less 4 above and below.
+    static func artSide(_ g: NotchGeometry) -> CGFloat { max(g.pill.height - 8, 12) }
 
     /// How far the shape at rest reaches out on each side of the housing. Each side is only as
     /// wide as what it shows, so nothing floats in a stretch of empty black.
     static func wings(_ g: NotchGeometry, _ activity: NotchActivity) -> (left: CGFloat, right: CGFloat) {
         // Every item is counted with the space that follows it.
         let item = max(g.pill.height - 10, 12) + 6
-        let left = activity.extraLeft + (activity.music ? item : 0) + (activity.timer ? item : 0)
+        let left = activity.extraLeft + (activity.music ? artSide(g) + 6 : 0) + (activity.timer ? item : 0)
         let right = activity.extraRight + (activity.music ? 24 : 0) + (activity.timer ? (activity.longTimer ? 99 : 90) : 0)
-        return (left > 0 ? left + 12 : 0, right > 0 ? right + 12 : 0)
+        // The space after the last item gives way to the gap at the housing, then comes the outer edge.
+        let edge = activity.music && activity.extraLeft == 0 ? artEdge : 10
+        return (left > 0 ? left - 6 + wingGap + edge : 0, right > 0 ? right + 12 : 0)
     }
 
     /// How far the shape sits to the right of the middle of the display. Only at rest under a
@@ -127,7 +135,8 @@ final class NotchSurface: ObservableObject {
     let screenID: CGDirectDisplayID
     let panel: NotchPanel
     @Published var expanded = false
-    /// True while the pointer rests on the closed pill. The pill swells a little to answer it.
+    /// True while the pointer rests on the closed pill. A pill that opens on a click only swells a
+    /// little to answer it.
     @Published var hovering = false
     @Published var geometry: NotchGeometry
     fileprivate var screenFrame: CGRect
@@ -136,6 +145,8 @@ final class NotchSurface: ObservableObject {
     /// The shape on the screen as last worked out. Pointer events are checked against this copy,
     /// so a moving pointer costs one comparison per panel.
     fileprivate var hitRect = CGRect.zero
+    /// Whether the pointer was on the panel at the last look.
+    fileprivate var pointerInside = false
 
     fileprivate init(screenID: CGDirectDisplayID, geometry: NotchGeometry, screenFrame: CGRect) {
         self.screenID = screenID
@@ -175,6 +186,23 @@ final class NotchSurface: ObservableObject {
         return CGRect(x: screenFrame.midX - size.width / 2 + shift, y: screenFrame.maxY - geometry.gap - size.height, width: size.width, height: size.height)
     }
 
+    /// Where the pointer counts as on the panel. Open, there is a little room to spare around it.
+    /// Closed, the top edge of the display counts, so a pointer pushed against it still opens the panel.
+    fileprivate var hoverZone: CGRect {
+        expanded ? hitRect.insetBy(dx: -14, dy: -14)
+            : CGRect(x: hitRect.minX, y: hitRect.minY, width: hitRect.width, height: hitRect.height + geometry.gap + 2)
+    }
+
+    /// Puts the panel on the screen for the first time.
+    fileprivate func fadeIn() {
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            panel.animator().alphaValue = 1
+        }
+    }
+
     fileprivate func place() {
         let canvas = geometry.canvas
         panel.setFrame(
@@ -187,6 +215,8 @@ final class NotchSurface: ObservableObject {
 @MainActor
 final class NotchController: ObservableObject {
     static let shared = NotchController()
+    /// Seconds the pointer is away from the open panel before it closes.
+    private static let closeDelay = 0.25
 
     @Published private(set) var surfaces: [NotchSurface] = []
     /// True while something else owns the screen (the full-screen player).
@@ -301,12 +331,12 @@ final class NotchController: ObservableObject {
         for screen in screens {
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { continue }
             let geometry = Self.geometry(for: screen)
-            let surface = surfaces.first { $0.screenID == number }
-                ?? NotchSurface(screenID: number, geometry: geometry, screenFrame: screen.frame)
+            let known = surfaces.first { $0.screenID == number }
+            let surface = known ?? NotchSurface(screenID: number, geometry: geometry, screenFrame: screen.frame)
             surface.screenFrame = screen.frame
             if surface.geometry != geometry { surface.geometry = geometry }
             surface.place()
-            if !suspended { surface.panel.orderFrontRegardless() }
+            if !suspended { known == nil ? surface.fadeIn() : surface.panel.orderFrontRegardless() }
             kept.append(surface)
         }
         // A panel whose display is gone is taken apart: the view holds the surface and the
@@ -365,12 +395,15 @@ final class NotchController: ObservableObject {
     private func pointerMoved() {
         // The pointer leaving the shape must give the clicks back to what is under it at once.
         aim()
-        if Date().timeIntervalSince(lastTick) > 0.04 { tick() }
+        // Crossing the edge is looked at right away, because both delays are counted from it.
+        let mouse = NSEvent.mouseLocation
+        let crossed = surfaces.contains { $0.hoverZone.contains(mouse) != $0.pointerInside }
+        if crossed || Date().timeIntervalSince(lastTick) > 0.04 { tick() }
     }
 
-    /// Looks again after a state has had time to last.
+    /// Looks again after a state has had time to last, a hair late so that the time is up by then.
     private func lookAgain(after delay: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.005) { [weak self] in
             MainActor.assumeIsolated { self?.tick() }
         }
     }
@@ -394,39 +427,38 @@ final class NotchController: ObservableObject {
         let now = Date()
         let files = draggingFiles
         for surface in surfaces {
-            let rect = surface.hitRect
+            let inside = surface.hoverZone.contains(mouse)
+            surface.pointerInside = inside
             if surface.expanded {
-                let inside = rect.insetBy(dx: -14, dy: -14).contains(mouse)
                 // Once the pointer comes to a panel the key opened, the pointer is in charge of it.
                 if inside, heldByKey === surface { heldByKey = nil }
                 if inside || holdsOpen(surface) {
                     surface.outsideSince = nil
                 } else if let since = surface.outsideSince {
-                    if now.timeIntervalSince(since) > 0.45 { collapse(surface) }
+                    if now.timeIntervalSince(since) >= Self.closeDelay { collapse(surface) }
                 } else {
                     surface.outsideSince = now
-                    lookAgain(after: 0.47)
+                    lookAgain(after: Self.closeDelay)
                 }
             } else {
-                // The top edge of the display counts, so a pointer pushed against it still opens the panel.
-                let zone = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + surface.geometry.gap + 2)
-                guard zone.contains(mouse) else {
+                guard inside else {
                     surface.hoverSince = nil
                     if surface.hovering { surface.hovering = false }
                     continue
                 }
                 if !surface.hovering { surface.hovering = true }
                 // With a timer's buttons on the pill, the pointer gets time to reach them.
-                let wait = NotchActivity.current.timer ? 0.55 : 0.16
+                let wait = NotchActivity.current.timer ? 0.55 : NotchPrefs.shared.openDelay
                 // Files open the Shelf, unless that tab was switched off in Settings.
                 if files, NotchPrefs.shared.shows(.shelf) {
                     expand(surface, tab: .shelf)
                 } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0 {
-                    if let since = surface.hoverSince {
-                        if now.timeIntervalSince(since) > wait { expand(surface) }
-                    } else {
+                    let since = surface.hoverSince ?? now
+                    if now.timeIntervalSince(since) >= wait {
+                        expand(surface)
+                    } else if surface.hoverSince == nil {
                         surface.hoverSince = now
-                        lookAgain(after: wait + 0.02)
+                        lookAgain(after: wait)
                     }
                 }
             }
