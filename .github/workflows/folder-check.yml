@@ -1,68 +1,27 @@
-# Temporary: builds Perch on a Mac and clicks app folders, with the folder code before and after.
+# Temporary: clicks app folders on macOS 26, with the copies the last run built from the same source.
 name: Folder check
 on:
   push:
     branches: [claude/festive-shannon-sji563]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: folder-check
   cancel-in-progress: true
 jobs:
-  release:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: |
-          ./build.sh > build.log 2>&1 || true
-          grep -A6 "error:" build.log | head -80 || true
-          grep -E "(FolderExpand|Layout|LockScreenMusic|Support)\.swift:[0-9]+:[0-9]+: warning" build.log | sort -u || true
-          tail -2 build.log
-          test -x build/Perch.app/Contents/MacOS/Perch
-          codesign --verify --deep build/Perch.app
-  harness:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - name: Build with the harness as the app's entry, before and after
-        run: |
-          set -eo pipefail
-          for CODE in after before; do
-            FLAGS="-D NEW"
-            if [ $CODE = before ]; then git checkout -q origin/main -- Sources/Perch; FLAGS=""; fi
-            rm -rf t/src; mkdir -p t/src apps/$CODE.app/Contents/MacOS && cp Sources/Perch/*.swift .github/folder-check/Harness.swift t/src/
-            sed -i '' 's/^@main$//' t/src/App.swift
-            swiftc -Onone -j 4 $FLAGS -parse-as-library -swift-version 5 -module-name Perch -target x86_64-apple-macos14.4 t/src/*.swift -o apps/$CODE.app/Contents/MacOS/Perch > t/build.log 2>&1 || true
-            grep -A4 "error:" t/build.log | head -60 || true
-            cp Resources/Info.plist apps/$CODE.app/Contents/Info.plist
-            codesign --force --sign - apps/$CODE.app
-          done
-          tar czf apps.tgz apps
-          cp .github/folder-check/click.sh click.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: apps
-          path: |
-            apps.tgz
-            click.sh
-          retention-days: 1
-      - run: bash click.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: folders-15, path: out, retention-days: 3 }
   newest:
-    needs: harness
-    if: always()
     runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: apps }
-      - run: tar xzf apps.tgz && bash click.sh
+        with:
+          name: apps
+          run-id: 51611473764
+          github-token: ${{ github.token }}
+      - run: tar xzf apps.tgz && bash .github/folder-check/click.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: folders-26, path: out, retention-days: 3 }
