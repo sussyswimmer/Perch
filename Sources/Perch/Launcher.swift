@@ -676,9 +676,9 @@ final class Launcher: ObservableObject {
                 out.append(Entry(id: "ai." + command.id, title: command.title, kind: "AI Command", icon: .tile(command.symbol, Color(hex: "#8E4EC6")), keywords: ["ai", "selected", "text", "writing"], target: .aiCommand(command)))
             }
         }
-        if Freefall.shared.enabled {
-            out.append(Entry(id: "act.freefall.ask", title: "Ask Freefall", kind: "Command", icon: .tile("cursorarrow.motionlines", Color(hex: "#F76B15")), keywords: ["freefall", "agent", "computer"], target: .action("freefall.ask")))
-            out.append(Entry(id: "act.freefall.stop", title: "Stop Freefall", kind: "Command", icon: .tile("stop.fill", Color(hex: "#F76B15")), keywords: ["freefall", "agent"], target: .action("freefall.stop")))
+        if Swoop.shared.enabled {
+            out.append(Entry(id: "act.swoop.ask", title: "Ask Swoop", kind: "Command", icon: .tile("cursorarrow.motionlines", Color(hex: "#F76B15")), keywords: ["swoop", "agent", "computer", "do"], target: .action("swoop.ask")))
+            out.append(Entry(id: "act.swoop.stop", title: "Stop Swoop", kind: "Command", icon: .tile("stop.fill", Color(hex: "#F76B15")), keywords: ["swoop", "agent"], target: .action("swoop.stop")))
         }
         for link in WebShortcuts.shared.items where WebShortcuts.problem(with: link) == nil {
             let search = link.url.contains("{query}")
@@ -730,7 +730,7 @@ final class Launcher: ObservableObject {
         if id.hasPrefix("act.util.") { return "Utilities" }
         if id.hasPrefix("ai.") || id == "act.chat" || id == "act.ai.undo" { return "AI" }
         if id.hasPrefix("act.notes") || id == "page.notes" { return "Floating Notes" }
-        if id.hasPrefix("act.freefall") { return "Freefall" }
+        if id.hasPrefix("act.swoop") { return "Swoop" }
         // The Calculator row says Perch, so it reads apart from the Mac's own Calculator app.
         if id == "act.tally.open" { return "Perch" }
         if id.hasPrefix("act.tally") || id == "page.sheets" { return "Calculator" }
@@ -833,8 +833,8 @@ final class Launcher: ObservableObject {
             if SystemPrefs.shared.aiAnswers {
                 more.append(Item(id: "use.ask", section: section, title: "Ask " + AIProvider.chosen.title, kind: "AI", icon: .tile("sparkles", Color(hex: "#8E4EC6")), target: .ask(text)))
             }
-            if Freefall.shared.enabled, store.isOn("act.freefall.ask") {
-                more.append(Item(id: "use.freefall", section: section, title: "Ask Freefall", kind: "Command", icon: .tile("cursorarrow.motionlines", Color(hex: "#F76B15")), target: .action("freefall.query")))
+            if Swoop.shared.enabled, store.isOn("act.swoop.ask") {
+                more.append(Item(id: "use.swoop", section: section, title: "Ask Swoop", kind: "Command", icon: .tile("cursorarrow.motionlines", Color(hex: "#F76B15")), target: .action("swoop.query")))
             }
             out += more
         }
@@ -1497,13 +1497,17 @@ final class Launcher: ObservableObject {
             chat.reset()
             chatting = true
             query = ""
-        case "freefall.ask":
-            askFreefall()
-        case "freefall.query":
-            handToFreefall(query)
-        case "freefall.stop":
+        case "swoop.ask":
             hide()
-            Freefall.shared.stop()
+            // A moment for the app that was in use to be the one in front again.
+            after(0.12) { Swoop.shared.open() }
+        case "swoop.query":
+            let words = query
+            hide()
+            Swoop.shared.ask(words)
+        case "swoop.stop":
+            hide()
+            Swoop.shared.stop()
         case "files.query":
             let text = query
             open(.files)
@@ -1613,23 +1617,6 @@ final class Launcher: ObservableObject {
         startPrompt(LauncherPrompt(title: link.name, symbol: "magnifyingglass", placeholder: "Words to search for", verb: "Search") { words in
             if !words.isEmpty { Launcher.shared.openLink(link, words) }
         })
-    }
-
-    /// Asks what Freefall should do, or for the answer to a question it ended on.
-    func askFreefall(answering question: String? = nil) {
-        guard SystemPrefs.shared.launcher, Freefall.shared.enabled else { return }
-        // A conversation or a form left open would stay in front of the line to type in.
-        if shown, chatting || form != nil { hide() }
-        if !shown { show() }
-        startPrompt(LauncherPrompt(title: "Ask Freefall", symbol: "cursorarrow.motionlines", placeholder: question ?? "What to do on this Mac", verb: question == nil ? "Ask" : "Answer") { words in
-            if !words.isEmpty { Launcher.shared.handToFreefall(words) }
-        })
-    }
-
-    private func handToFreefall(_ words: String) {
-        hide()
-        // A moment for the app that was in use to be the one in front again: Freefall starts there.
-        after(0.12) { Freefall.shared.ask(words) }
     }
 
     private func showInCalendar(_ event: ScheduleEvent) {
@@ -1887,9 +1874,8 @@ final class Launcher: ObservableObject {
     // MARK: What the AI model may do
 
     /// The rows a model may run by name: the ones that are switched on, act at once and need
-    /// nothing typed.
-    /// Freefall is left out on purpose. It can do anything a person can on this Mac, so only a
-    /// person asks it.
+    /// nothing typed. Swoop is left out on purpose. It can do anything a person can on this Mac,
+    /// so only a person asks it.
     private func controlEntries() -> [Entry] {
         if entries.isEmpty { readEntries() }
         return entries.filter { entry in

@@ -64,7 +64,7 @@ enum FeatureEffects {
 
 @MainActor
 enum FeatureCatalog {
-    static let groups: [FeatureGroup] = [dock, notch, daylight, notices, clipboard, music, windows, launcher, dictation, tally, system, phone, perch] + ToolCatalog.groups
+    static let groups: [FeatureGroup] = [dock, notch, daylight, notices, clipboard, music, windows, launcher, dictation, swoop, tally, system, phone, perch] + ToolCatalog.groups
 
     private static let index: [String: FeatureSwitch] = {
         var out: [String: FeatureSwitch] = [:]
@@ -385,14 +385,6 @@ enum FeatureCatalog {
             set: { SystemPrefs.shared.aiAnswers = $0 }
         ),
         FeatureSwitch(
-            id: "freefall", title: "Ask Freefall in the launcher", needs: "launcher",
-            isOn: { Freefall.shared.enabled },
-            set: {
-                Freefall.shared.enabled = $0
-                Freefall.shared.apply()
-            }
-        ),
-        FeatureSwitch(
             id: "snippets", title: "Snippets",
             isOn: { SystemPrefs.shared.snippets },
             set: {
@@ -555,7 +547,7 @@ struct FeatureToggle: View {
     @ObservedObject private var system = SystemPrefs.shared
     @ObservedObject private var carrier = Carrier.shared
     @ObservedObject private var wheel = Wheel.shared
-    @ObservedObject private var freefall = Freefall.shared
+    @ObservedObject private var swoop = Swoop.shared
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
@@ -585,7 +577,7 @@ struct FeaturesPane: View {
     @ObservedObject private var system = SystemPrefs.shared
     @ObservedObject private var carrier = Carrier.shared
     @ObservedObject private var wheel = Wheel.shared
-    @ObservedObject private var freefall = Freefall.shared
+    @ObservedObject private var swoop = Swoop.shared
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared

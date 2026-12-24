@@ -16,8 +16,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
     case dock, appearance, layout, icons, widgets, spaces
     case notch, notices, clipboard, music, focus, daylight
-    case windows, launcher, dictation, screenshots, finder, wheel, shortcuts, carrier, portal
-    case panel, tools, tally, freefall, input, sound, appsSystem
+    case windows, launcher, dictation, swoop, screenshots, finder, wheel, shortcuts, carrier, portal
+    case panel, tools, tally, input, sound, appsSystem
     case permissions
     case cleaner
 
@@ -28,8 +28,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         SidebarSection(title: nil, panes: [.general, .features, .cleaner]),
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .music, .focus, .daylight]),
-        SidebarSection(title: "System", panes: [.windows, .launcher, .dictation, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
-        SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .freefall, .wheel, .carrier, .portal]),
+        SidebarSection(title: "System", panes: [.windows, .launcher, .dictation, .swoop, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
+        SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .wheel, .carrier, .portal]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
     ]
 
@@ -56,10 +56,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return "Windows"
         case .launcher: return "Launcher"
         case .dictation: return "Dictation"
+        case .swoop: return "Swoop"
         case .screenshots: return "Screenshots"
         case .finder: return "Finder"
         case .wheel: return "Wheel"
-        case .freefall: return "Freefall"
         case .shortcuts: return "Shortcuts"
         case .carrier: return "Carrier"
         case .portal: return "Portal"
@@ -93,10 +93,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return "macwindow.on.rectangle"
         case .launcher: return "magnifyingglass"
         case .dictation: return "mic.fill"
+        case .swoop: return "cursorarrow.motionlines"
         case .screenshots: return "camera.viewfinder"
         case .finder: return "folder.fill"
         case .wheel: return "circle.grid.cross.fill"
-        case .freefall: return "cursorarrow.motionlines"
         case .shortcuts: return "command"
         case .carrier: return "iphone"
         case .portal: return "dot.radiowaves.left.and.right"
@@ -135,10 +135,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return "The window switcher on ⌘ Tab, and the ring that moves windows to halves, quarters and thirds."
         case .launcher: return "Search, commands, snippets and AI answers on ⌘ Space, in place of Spotlight."
         case .dictation: return "Hold a key, speak, and the words are typed where you write."
+        case .swoop: return "Say or type what you want, and it is done on the screen in front of you."
         case .screenshots: return "Capture, annotate, pin and read the screen, in place of ⌘⇧3, 4 and 5."
         case .finder: return "Cut and paste for files, and New File in the right-click menu."
         case .wheel: return "A wheel at the pointer that converts the file you are dragging."
-        case .freefall: return "Ask Freefall, an app that works this Mac for you, from the launcher."
         case .shortcuts: return "Your own keys for apps, files, commands, scripts and Perch's features."
         case .carrier: return "Pictures from your phone to this Mac, over the wifi both are on."
         case .portal: return "The animation that plays when a picture arrives from your phone."
@@ -173,10 +173,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
         case .launcher: return ["Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets"]
         case .dictation: return ["Dictation", "Speech to text", "Voice typing", "Speak", "Microphone", "Hold to speak", "Speech model", "Parakeet", "Download the model", "Remove the model", "Credits"]
+        case .swoop: return ["Ask Swoop", "Stop Swoop", "Computer use", "Agent", "Click and type for me", "Hold a key and speak", "Ask before it sends", "Claude API key", "What leaves this Mac"]
         case .screenshots: return ["Screenshot tool", "Screenshot keys", "Freeze the screen", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved", "Open editor after capture", "Pointer in screenshots", "Old screenshots", "Open latest screenshot"]
         case .finder: return ["Cut and paste files", "New File in Finder's menu", "Return opens", "Delete moves to Trash", "Esc goes up", "Paste as file", "Reopen closed window", "Middle click sidebar", "Fit columns", "Finder on a key", "Terminal on a key", "Invert selection", "Move to folder", "Copy to folder"]
         case .wheel: return ["File wheel", "Convert a file while dragging", "File converter", "Compress", "Remove metadata", "Merge PDFs", "AirDrop", "Copy Path", "Shortcuts wheel", "Settings of the wheel"]
-        case .freefall: return ["Ask Freefall", "Stop Freefall", "Computer use", "Agent", "Get Freefall", "What leaves this Mac"]
         case .shortcuts: return ["Custom shortcuts", "Record keys", "Import shortcuts", "Export shortcuts", "Shell script"]
         case .carrier: return ["Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved"]
         case .portal: return ["Arrival animation", "Courier", "Signal", "Comet", "Clay", "Glass", "A different one each time", "Show each arrival on the whole screen", "Play on Screen"]
@@ -430,10 +430,10 @@ struct SettingsView: View {
         case .windows: WindowsPane()
         case .launcher: LauncherPane()
         case .dictation: DictationPane()
+        case .swoop: SwoopPane()
         case .screenshots: ScreenshotsPane()
         case .finder: FinderPane()
         case .wheel: WheelPane()
-        case .freefall: FreefallPane()
         case .shortcuts: ShortcutsPane()
         case .carrier: CarrierPane()
         case .portal: PortalPane()

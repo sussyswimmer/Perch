@@ -127,27 +127,32 @@ GPL program and stays a separate executable, with its license texts in the helpe
 it when no other Perch is open. While the same wheel is open as an app of its own (Grape.app), the one in Perch
 waits, so two wheels never open on one drag.
 
-### Freefall
+### Swoop
 
-[Freefall](https://github.com/walidboulanouar/freefall) is an app of its own that does what you tell it on this Mac:
-it looks at the screen, and clicks and types. Perch can ask it. Turn on Ask Freefall in Settings, Freefall (it is off
-until you do), and the launcher has two more commands: Ask Freefall, which takes one line of text, and Stop Freefall.
-Words already typed in the launcher have Ask Freefall under them too. Perch opens Freefall when it is closed, and
-a notice says when it has begun, when it asks you something, and how it ended. The notice at the start has a Stop
-button, and so do the pane and the menu bar menu while it works.
+Say or type what you want done, and Swoop does it on the screen in front of you: it looks at the display, clicks,
+types, scrolls, and opens apps and pages until it is done or has the answer. The switch is in Settings, Swoop, and
+it is off until you turn it on. It needs an API key for Claude, Screen Recording and Accessibility.
 
-- Freefall is not part of Perch. Install it, set it up and choose its model in Freefall itself. The pane shows what it
-  still lacks.
-- While it works, pictures of the whole display go to the model you chose there. Its Private mode shows that model one
-  app only, and a model on this Mac keeps everything here. Perch gives it your words and nothing else.
-- It asks before it sends, deletes or pays, and Esc twice stops it. Those are Freefall's own, and Perch changes neither.
-- Only you can ask it. The launcher's AI has no command for it.
-- Perch's snippets leave the text Freefall types alone.
+- Hold Control and Option and speak, or press Control-Option-S and type. In the launcher there are Ask Swoop and
+  Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
+- A box at the bottom of the display shows what it is at, and a ring shows where it clicks. Speak or press the key
+  again while it works to tell it more. A request within three minutes of the last one goes on from there.
+- Esc stops it. So does any click or key of your own.
+- Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
+  Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
+  thinks. A button without a name, or one painted on a canvas, can get by. The switch for these questions leaves the
+  one before it pays in place.
+- It types in no password field, and password managers and the questions macOS asks about permissions are left out of
+  the pictures and never clicked. It does not click Perch's own windows.
+- Only you can ask it. The AI answers in the launcher cannot start it.
 
-The two talk over the socket Freefall keeps in `~/.freefall`, which only your user can open. Freefall does not
-promise to keep that socket as it is: if an update changes it, asking fails with a notice and the rest of Perch goes on.
-Written for Freefall 0.3.1. `Perch --freefall-check` prints whether Freefall is here and answers, and gives it nothing
-to do.
+Each step sends a picture of the display and your request to Anthropic, under your own key and at your own cost. The
+sound of your voice stays on the Mac. Claude Opus 5.6 is the default model; Anthropic keeps what is sent to it for 30
+days. Sonnet and Haiku cost less. DeepSeek cannot drive it.
+
+The idea is [Freefall](https://github.com/walidboulanouar/freefall)'s (MIT license). The code is Perch's own, and
+Freefall does not have to be installed. `Perch --swoop-check` prints what is allowed and what is missing, and takes
+one picture that is neither kept nor sent.
 
 ## Editing the dock
 
@@ -273,10 +278,10 @@ Command-9 open the first nine panes. The window can be made taller.
 | Daylight | Ranges of hours, remaining or elapsed, the readout in the menu bar, the notice and the shortcut when a range ends |
 | Windows | The window switcher on Command-Tab, window tiling and its keys |
 | Launcher | Search, commands, snippets and AI answers, in place of Spotlight |
+| Swoop | Doing what you say or type on the screen: its keys, the model, what it asks about first, permissions, what leaves the Mac |
 | Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |
 | Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder |
 | Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
-| Freefall | The switch for Ask Freefall in the launcher, whether Freefall is here and ready, what it still needs, the last request and how it ended, what leaves this Mac |
 | Shortcuts | Your own keys for apps, files, commands, scripts and Perch's features |
 | Mouse & Keyboard | The wheel, the extra buttons, held keys, ⌘Q and ⌘W pressed twice or with ⇧, Caps Lock without its wait, keys for the keyboard light, the pointer after waking and at rest, trackpad taps |
 | Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking |
@@ -346,6 +351,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
 | Automation (Finder, Mail) | ⌘V as a file, move and copy to a folder, invert, reopened windows, ⌘Q in Finder; the link of a Mail message | That one action says where to allow it |
 | Screen Recording (also) | Capture and Translate, scanning a code on the screen | The box asks for it first |
+| Screen Recording and Accessibility (also) | Swoop, to see the screen and to click and type | Swoop says what is missing and does nothing |
 
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
@@ -363,6 +369,7 @@ Perch keeps everything on the Mac, with these exceptions:
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 - Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
+- Swoop, off unless you turn it on, sends a picture of the display and your request to Anthropic for each step it takes.
 - A sum that turns one currency into another or adds two of them, in the launcher or the calculator, asks
   open.er-api.com for the rates and, once it has them, not again for twelve hours. The request is the same every time
   and holds nothing you wrote.
@@ -432,6 +439,9 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
 - `Sources/Perch/TweakKit.swift`: what the smaller options share: focus checks, the app in front, other apps' settings kept and put
   back (with the helper that outlives a crash), and their commands and features
+- `Sources/Perch/Swoop*.swift`: Swoop. `Swoop.swift` is what a person sees of it (the keys, the box, the pane),
+  `SwoopBrain.swift` the talk with the model and the loop, `SwoopHands.swift` the pictures, clicks and keys,
+  `SwoopRules.swift` what it asks about first and what it stays out of
 - `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths
 - `Sources/Perch/WindowClicks.swift`: window buttons and moving windows (one mouse tap), minimized windows,
   the window commands, clicks on Perch's dock
@@ -441,8 +451,6 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
   the pointer and the trackpad (the multitouch library is looked up by name, like Hardware.swift does)
 - `Sources/Perch/SystemTweaks.swift`: Notification Center, AirDrop and Downloads, the system's switches, Apple's apps
 - `Sources/Perch/TweakPanes.swift`: their settings, in the panes they belong to, and the Apps & System pane
-- `Sources/Perch/Freefall.swift`, `FreefallLink.swift`: asking Freefall from the launcher, its notice and its pane, and the socket the
-  two talk over
 - `Sources/Perch/Tally*.swift`: Calculator, still named Tally in the code. `TallyEngine.swift` reads a line (with
   `TallyUnits`, `TallyDates`, `TallyFunctions` and `TallyFormat`), `TallyStore.swift` keeps the sheets, `TallyEditor.swift` and
   `TallyWindow.swift` are the sheet and its two windows, `TallyReferences.swift` the answers used in other lines,

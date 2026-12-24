@@ -21,8 +21,6 @@ struct Notice: Equatable, Identifiable {
         case info(symbol: String, title: String, detail: String)
         /// An app or site that a focus session keeps away was opened.
         case blocked(String)
-        /// A task Perch gave to Freefall: under way, over, or waiting for an answer.
-        case freefall(Freefall.Phase, title: String, detail: String)
     }
 
     var id = UUID()
@@ -39,13 +37,6 @@ struct Notice: Equatable, Identifiable {
 
     /// A notice that is only a meter, drawn narrower.
     var isSlim: Bool { meter != 0 }
-
-    /// A notice to press: Stop, or the question to answer. The pointer comes for that, so while
-    /// it is up, resting on the notch does not open the panel over it.
-    var toPress: Bool {
-        if case .freefall = kind { return true }
-        return false
-    }
 }
 
 @MainActor
@@ -290,8 +281,6 @@ struct NoticeView: View {
                 Spacer(minLength: 0)
             case .blocked(let name):
                 BlockedNotice(name: name)
-            case .freefall(let phase, let title, let detail):
-                FreefallNotice(phase: phase, title: title, detail: detail)
             case .done(let title):
                 Image(systemName: "bell.fill").font(.system(size: 20)).foregroundStyle(Film.ink)
                 text(title, "Time is up")
@@ -333,8 +322,6 @@ struct NoticeView: View {
         case .info(let symbol, _, _) where symbol == "arrow.down.app.fill":
             NoticeCenter.shared.dismiss()
             CleanupWindow.shared.showUpdates()
-        case .freefall(let phase, _, let detail):
-            FreefallNotice.act(phase, question: detail)
         default:
             NoticeCenter.shared.dismiss()
         }

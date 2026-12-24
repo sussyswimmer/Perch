@@ -117,9 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Wheel.shared.check()
             return
         }
-        // Prints whether Freefall is here and answers. It is given nothing to do.
-        if args.contains("--freefall-check") {
-            Freefall.shared.check()
+        // Prints what Swoop has and lacks, and takes one picture it neither keeps nor sends.
+        if args.contains("--swoop-check") {
+            Swoop.shared.check()
             return
         }
         // Runs the Daylight engine on fixed dates and prints PASS or FAIL for each case.
@@ -406,8 +406,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if SystemPrefs.shared.launcher {
             menu.addItem(ActionItem("Launcher") { Launcher.shared.show() })
         }
-        if Freefall.shared.working {
-            menu.addItem(ActionItem("Stop Freefall") { Freefall.shared.stop() })
+        if Swoop.shared.working {
+            menu.addItem(ActionItem("Stop Swoop") { Swoop.shared.stop() })
+        } else if Swoop.shared.enabled {
+            menu.addItem(ActionItem("Ask Swoop") { Swoop.shared.open() })
         }
         menu.addItem(ActionItem("Full-Screen Player") { PlayerWindow.shared.open() })
         menu.addItem(ActionItem("Floating Player", checked: FloatingPlayer.shared.isOpen) {

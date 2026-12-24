@@ -245,12 +245,6 @@ final class SnippetExpander: @unchecked Sendable {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         // The keys Perch types itself are not typing to watch.
         if Synthetic.isOurs(event) { return false }
-        // Nor are Freefall's: a trigger inside its text would be swapped under it. They move the
-        // cursor, so what the person had begun to type before them is over.
-        if Synthetic.isFreefall(event) {
-            forget()
-            return false
-        }
         switch type {
         case .leftMouseDown, .rightMouseDown:
             forget()

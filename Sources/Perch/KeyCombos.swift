@@ -521,13 +521,6 @@ enum Synthetic {
         event.getIntegerValueField(.eventSourceUserData) == mark
     }
 
-    /// The mark Freefall puts on the keys it types and the clicks it makes (Freefall.swift).
-    static let freefallMark: Int64 = 0x05C7_D1FE
-
-    static func isFreefall(_ event: CGEvent) -> Bool {
-        event.getIntegerValueField(.eventSourceUserData) == freefallMark
-    }
-
     /// Presses and lets go of one key.
     static func press(_ code: CGKeyCode, flags: CGEventFlags = [], source: CGEventSource? = Synthetic.source()) {
         for down in [true, false] {
