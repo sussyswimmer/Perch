@@ -191,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ClipboardService.shared.apply()
         AppUpdater.shared.applyWeekly()
         FolderOverlay.shared.warm()
+        LineFieldRenderer.warm()
         Phase12.start()
         Daylight.shared.start()
         WindowSwitcher.shared.apply()
