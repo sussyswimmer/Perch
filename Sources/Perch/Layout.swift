@@ -513,6 +513,26 @@ final class LayoutStore: ObservableObject {
         return spaces.firstIndex { $0.tiles.contains { $0.id == id } }
     }
 
+    /// A tile of any Space. The dock of another display shows a Space that is not the current one.
+    func tile(_ id: String) -> TileSpec? {
+        home(of: id).flatMap { at in spaces[at].tiles.first { $0.id == id } }
+    }
+
+    /// Takes an app out of a group and gives it a tile of its own, in the dock the group is in.
+    func ungroup(_ path: String, from id: String) {
+        guard let at = home(of: id), at != current else {
+            edit(id) { $0.paths?.removeAll { $0 == path } }
+            keepApp(path)
+            return
+        }
+        update(at: at) { space in
+            guard let index = space.tiles.firstIndex(where: { $0.id == id }) else { return }
+            space.tiles[index].paths?.removeAll { $0 == path }
+            guard !space.tiles.contains(where: { $0.kind == .app && $0.path == path }) else { return }
+            space.tiles.insert(TileSpec(.app, path: path), at: index + 1)
+        }
+    }
+
     // MARK: Other displays
 
     /// The Space a display other than the main one shows, if it has one.
