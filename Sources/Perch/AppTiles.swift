@@ -189,7 +189,7 @@ final class InstalledApps: ObservableObject {
     }
 
     @Published private(set) var apps: [Entry] = []
-    private var loading = false
+    private(set) var loading = false
     private var loaded: Date?
 
     private init() {}

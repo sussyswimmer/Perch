@@ -69,6 +69,7 @@ final class DockModel: ObservableObject {
 
     private var running: [NSRunningApplication] = []
     private var iconCache: [String: NSImage] = [:]
+    private var places: [String: String] = [:]
     private var bundleIDCache: [String: String] = [:]
     private var noBundleID = Set<String>()
     private var timer: Timer?
@@ -241,7 +242,7 @@ final class DockModel: ObservableObject {
     func icon(for path: String) -> NSImage {
         if let cached = iconCache[path] { return cached }
         var image = NSWorkspace.shared.icon(forFile: path)
-        if IconStudio.shared.enabled, let name = customIcons[path], let custom = NSImage(contentsOf: IconFilm.folder.appendingPathComponent(name)) {
+        if IconStudio.shared.enabled, let name = customIcon(for: path), let custom = NSImage(contentsOf: IconFilm.folder.appendingPathComponent(name)) {
             image = custom
         }
         iconCache[path] = image
@@ -251,14 +252,43 @@ final class DockModel: ObservableObject {
     /// Forgets every icon read so far, after custom icons were switched on or off.
     func forgetIcons() {
         iconCache.removeAll()
+        places.removeAll()
         objectWillChange.send()
     }
 
     // MARK: Custom icons
 
+    /// The path a changed icon is kept under. An app can have two paths: Safari is a link in
+    /// Applications, and once it is open it goes by the place that link leads to.
+    func customKey(for path: String) -> String? {
+        if customIcons[path] != nil { return path }
+        guard path.hasSuffix(".app") else { return nil }
+        let keys = customIcons.keys.filter { $0.hasSuffix(".app") }
+        guard !keys.isEmpty else { return nil }
+        let own = place(path)
+        return keys.sorted().first { place($0) == own }
+    }
+
+    /// The file name of the picture that replaces an app's or folder's icon.
+    func customIcon(for path: String) -> String? { customKey(for: path).flatMap { customIcons[$0] } }
+
+    /// Where a path leads, past any link.
+    private func place(_ path: String) -> String {
+        if let known = places[path] { return known }
+        let found = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        places[path] = found
+        return found
+    }
+
+    /// Reads an icon again the next time it is drawn, under each path of the app.
+    private func forgetIcon(_ path: String) {
+        let own = place(path)
+        for key in iconCache.keys where key == path || key.hasSuffix(".app") && place(key) == own { iconCache[key] = nil }
+    }
+
     /// The film of an app's or folder's icon, when it has one that moves.
     func film(for path: String) -> URL? {
-        guard IconStudio.shared.enabled, let name = customIcons[path], filmed.contains(name) else { return nil }
+        guard IconStudio.shared.enabled, let name = customIcon(for: path), filmed.contains(name) else { return nil }
         return IconFilm.folder.appendingPathComponent(IconFilm.film(of: name))
     }
 
@@ -287,7 +317,7 @@ final class DockModel: ObservableObject {
         clearCustomIcon(for: path)
         if moves { filmed.insert(name) }
         customIcons[path] = name
-        iconCache[path] = nil
+        forgetIcon(path)
     }
 
     /// A picture placed as a Mac icon on a square of side pixels: as it is, or cut to the rounded
@@ -319,11 +349,12 @@ final class DockModel: ObservableObject {
     }
 
     func clearCustomIcon(for path: String) {
-        guard let name = customIcons[path] else { return }
-        IconFilm.remove(name)
-        filmed.remove(name)
-        customIcons[path] = nil
-        iconCache[path] = nil
+        while let key = customKey(for: path), let name = customIcons[key] {
+            IconFilm.remove(name)
+            filmed.remove(name)
+            customIcons[key] = nil
+        }
+        forgetIcon(path)
     }
 
     func name(for path: String) -> String {

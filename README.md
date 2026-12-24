@@ -144,12 +144,14 @@ The notch panel's + menu has Presets for the panel.
 
 Right-click an app or a folder in the dock and choose Customize Icon, or use Settings > Icons. Choose File, Paste, or
 drop a file on the picture. Only Perch shows the new icon: Finder, Launchpad and the app itself stay as they are.
+Paste takes an animated picture as a file copied in Finder. A GIF copied from a web page comes in still, so save it first.
 
 A GIF, an animated PNG, WebP or HEIC, or a film (MP4, MOV, M4V) becomes an animated icon. It rests on its first frame,
-plays once when the pointer comes to it, and rests again. Up to 6 seconds and 120 frames are kept. A square that fills
-its frame is cut to the rounded square of a Mac icon; one with a transparent background keeps its own outline. The film
-is made into small pictures once, when you choose it, so an icon at rest takes no processor time. Reduce Motion keeps
-every icon still, and so does switching off Settings > Icons > Play animated icons under the pointer.
+plays once when the pointer comes to it, and rests again. In an app group and in Active Apps it plays once the tile is
+open. Up to 6 seconds and 120 frames are kept. A square that fills its frame is cut to the rounded square of a Mac icon;
+one with a transparent background keeps its own outline. The film is made into small pictures once, when you choose it,
+so an icon at rest takes no processor time. Reduce Motion keeps every icon still, and so does switching off Settings >
+Icons > Play animated icons under the pointer.
 
 ### Icons from an assistant
 
@@ -160,14 +162,15 @@ one app or all of them, and put the originals back.
 - ChatGPT and Codex: Perch adds a table to `~/.codex/config.toml`, which both read, and keeps a copy of the file as it
   was in `config.toml.before-perch`. Open them again after connecting. ChatGPT in a browser cannot reach a Mac.
 - Claude Code: Perch runs `claude mcp add` for you, at the user scope. If you set `CLAUDE_CONFIG_DIR` in `~/.zshrc`, Perch
-  does not see it; use Copy Command then.
+  does not see it. Run `claude mcp add --scope user perch -- "/Applications/Perch.app/Contents/MacOS/Perch" --mcp` in
+  Terminal then, and turn on "Let assistants change icons" yourself.
 - Anything else that starts local MCP servers: Copy Command gives the line, `"/Applications/Perch.app/Contents/MacOS/Perch" --mcp`.
 
 "Let assistants change icons" is off until you turn it on or connect one. While it is off, Perch answers nobody. While
-it is on, a program on this Mac can read from Perch the names, places and icons of your apps and of the folders in your
-dock, and change their icons in Perch, nothing else. Perch sends nothing anywhere for this, but the assistant sees what
-it asks for, and what an assistant sees goes to its maker. An icon it replaces is not kept: a picture you chose yourself
-is gone from Perch once an assistant puts another in its place.
+it is on, a program on this Mac can read from Perch the names, places and icons of your apps, of the folders in your dock
+and of any other folder whose icon you changed or that it names, and change these icons in Perch, nothing else. Perch
+sends nothing anywhere for this, but the assistant sees what it asks for, and what an assistant sees goes to its maker. An
+icon it replaces is not kept: a picture you chose yourself is gone from Perch once an assistant puts another in its place.
 
 ## Apps, links and spacers
 

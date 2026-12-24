@@ -60,15 +60,15 @@ final class AssistantDoor: ObservableObject {
     private func answer(_ what: String, _ asked: [String: Any]) -> [String: Any] {
         let installed = InstalledApps.shared
         installed.load()
-        // The list of apps takes a moment the first time. The other side knocks again.
-        if installed.apps.isEmpty { return ["wait": true] }
+        // Reading the apps takes a moment, and an old list lacks the newest. The other side knocks again.
+        if installed.apps.isEmpty || installed.loading { return ["wait": true] }
         let dock = inDock
         if what == "apps" {
             let known = Set(dock.map { Self.real($0.path) })
             let others = installed.apps.filter { !known.contains(Self.real($0.path)) }
             // Changed icons that are not in sight count too: "put them all back" means these as well.
-            let listed = Set((dock.map(\.path) + others.map(\.path)))
-            let rest = DockModel.shared.customIcons.keys.filter { !listed.contains($0) && FileManager.default.fileExists(atPath: $0) }.sorted()
+            let listed = known.union(others.map { Self.real($0.path) })
+            let rest = DockModel.shared.customIcons.keys.filter { !listed.contains(Self.real($0)) && FileManager.default.fileExists(atPath: $0) }.sorted()
             let inSight: [[String: String]] = dock.map { ["name": $0.name, "path": $0.path, "icon": state(of: $0.path)] }
             let names: [String] = others.map { IconStudio.shared.isCustom($0.path) ? "\($0.name) (icon: \(state(of: $0.path)))" : $0.name }
             let hidden: [String] = rest.map { "\($0) (icon: \(state(of: $0)))" }
@@ -87,7 +87,7 @@ final class AssistantDoor: ObservableObject {
             var isFolder: ObjCBool = false
             let path = URL(fileURLWithPath: (name as NSString).expandingTildeInPath).standardizedFileURL.path
             guard name.hasPrefix("/") || name.hasPrefix("~/"), FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else {
-                let hint = close.isEmpty ? "list_apps has the names." : "Which one is meant: " + close.map(\.name).joined(separator: ", ") + "?"
+                let hint = close.isEmpty ? "list_apps has the names." : "Close to it: " + close.map(\.name).joined(separator: ", ") + ". Nothing was changed."
                 return ["error": "Perch found no app called \"" + name + "\". " + hint]
             }
             target = IconTarget(path: path)
@@ -121,11 +121,13 @@ final class AssistantDoor: ObservableObject {
             )
             studio.adopt(made, for: target, source: "assistant")
             reply["inDock"] = dock.contains { $0.path == target.path }
+            reply["inGroup"] = isInGroup(target.path)
             reply["still"] = !studio.motion ? "\"Play animated icons under the pointer\" is off in Perch, Settings, Icons"
                 : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "Reduce Motion is on in System Settings, Accessibility" : nil
         case "reset":
             reply["changed"] = studio.isCustom(target.path)
             studio.reset(target)
+            reply["stays"] = studio.isCustom(target.path)
         default:
             return ["error": "Perch does not know how to do that."]
         }
@@ -153,6 +155,17 @@ final class AssistantDoor: ObservableObject {
         }
         return (tiles + open).filter { seen.insert($0).inserted }
             .map { AssistantApp(name: IconTarget(path: $0).name, path: $0) }
+    }
+
+    /// True for an app that shows only as a small picture on the tile of a group or of the open
+    /// apps. Icons rest there and play once the tile is open.
+    private func isInGroup(_ path: String) -> Bool {
+        let tiles = LayoutStore.shared.shown.flatMap(\.tiles)
+        let model = DockModel.shared
+        let row = tiles.contains { $0.kind == .apps } && model.items.contains { $0.path == path }
+        if row || tiles.contains(where: { $0.kind == .app && $0.path == path }) { return false }
+        let open = tiles.contains { $0.kind == .activeApps } && model.unpinnedRunning.contains { $0.path == path }
+        return open || tiles.contains { $0.kind == .appGroup && ($0.paths ?? []).contains(path) }
     }
 
     private func state(of path: String) -> String {
@@ -201,6 +214,9 @@ enum AssistantDesk {
             case "reset_app_icon":
                 let reply = try await knock(["do": "reset", "app": named(arguments)])
                 let name = reply["name"] as? String ?? ""
+                if reply["stays"] as? Bool == true {
+                    return .failure(name + " still has the icon an earlier Perch gave it in Finder. macOS did not let Perch take it off.")
+                }
                 return AssistantReply(text: reply["changed"] as? Bool == true ? name + " has its own icon back." : name + " had its own icon already.")
             default: return .failure("Perch has no such tool.")
             }
@@ -259,7 +275,8 @@ enum AssistantDesk {
         if reply["inDock"] as? Bool != true { text += ". It is not in the dock now, so the icon shows once it is" }
         text += "."
         if made.moves {
-            text += " It plays " + spoken(made.frames, made.length) + " when the pointer comes to it."
+            text += " It plays " + spoken(made.frames, made.length) + " when the pointer comes to it"
+            text += reply["inGroup"] as? Bool == true ? " in the opened group. On the group's tile it rests." : "."
             if made.trimmed { text += " The file is longer than an icon plays, so its end was left out." }
             if !made.closes { text += " Its last frame does not look like its first, so it jumps when it comes to rest. Lead the end back to the first frame if that is not meant." }
             if let still = reply["still"] as? String { text += " For now it stays on its first frame: " + still + "." }
@@ -277,7 +294,7 @@ enum AssistantDesk {
         let data = try JSONSerialization.data(withJSONObject: request)
         for _ in 0..<40 {
             guard let port = CFMessagePortCreateRemote(nil, AssistantDoor.name as CFString) else {
-                throw IconFilm.Problem(text: "Perch does not answer. Either it is not open, or assistants are not let in: ask the person to open Perch, then Settings, Icons, and to switch on \"Let assistants change icons\".")
+                throw IconFilm.Problem(text: "Perch does not answer. Either it is not open, or assistants are not let in: ask the person to open Perch, then Settings, Icons, and to switch on \"Custom icons\" and \"Let assistants change icons\".")
             }
             var answer: Unmanaged<CFData>?
             guard CFMessagePortSendRequest(port, 0, data as CFData, 5, 20, CFRunLoopMode.defaultMode.rawValue, &answer) == Int32(kCFMessagePortSuccess),
@@ -302,11 +319,17 @@ final class AssistantLinks: ObservableObject {
         case chatGPT, claude
         var id: String { rawValue }
         var title: String { self == .chatGPT ? "ChatGPT and Codex" : "Claude Code" }
+        /// What connects it from Terminal, for when Perch cannot.
+        @MainActor var command: String {
+            (self == .chatGPT ? "codex mcp add perch -- " : "claude mcp add --scope user perch -- ") + AssistantLinks.command
+        }
     }
 
     @Published private(set) var connected: Set<Client> = []
     @Published private(set) var busy: Set<Client> = []
     @Published private(set) var notes: [Client: String] = [:]
+    /// The assistants Perch could not connect by itself. Their command is offered then.
+    @Published private(set) var stuck: Set<Client> = []
 
     private init() {}
 
@@ -316,6 +339,7 @@ final class AssistantLinks: ObservableObject {
     /// macOS runs an app it has not cleared from a place that is gone after a restart.
     nonisolated static var isAway: Bool { program.contains("/AppTranslocation/") }
     static let moveFirst = "Move Perch to the Applications folder first"
+    nonisolated private static let inTerminal = "Copy the command and run it in Terminal."
 
     /// Claude Code keeps its servers in the home folder, or in the folder CLAUDE_CONFIG_DIR names. The
     /// app does not see that variable, so runClaude notes the place.
@@ -328,6 +352,7 @@ final class AssistantLinks: ObservableObject {
     /// The settings came up: what an earlier click said may no longer be so.
     func opened() {
         notes = [:]
+        stuck = []
         refresh()
     }
 
@@ -363,8 +388,10 @@ final class AssistantLinks: ObservableObject {
             let note = await Task.detached(priority: .userInitiated) { client == .chatGPT ? Self.writeCodex(on) : Self.runClaude(on) }.value
             busy.remove(client)
             notes[client] = note
+            let isIn = Self.known(to: client) == Self.program
+            if on, !isIn { stuck.insert(client) } else { stuck.remove(client) }
             // Connecting an assistant is meant to let it in.
-            if on, Self.known(to: client) == Self.program { AssistantDoor.shared.isOpen = true }
+            if on, isIn { AssistantDoor.shared.isOpen = true }
             refresh()
         }
     }
@@ -387,7 +414,7 @@ final class AssistantLinks: ObservableObject {
                 }
             }
             guard let changed = on ? CodexConfig.adding(program, to: text) : CodexConfig.removing(from: text) else {
-                return "Your ~/.codex/config.toml lists its servers in a way Perch cannot add to. Copy Command has what it needs."
+                return "Your ~/.codex/config.toml lists its servers in a way Perch cannot change. " + inTerminal
             }
             // The mode stays too: this file can hold keys.
             let mode = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions] ?? 0o600
@@ -405,29 +432,29 @@ final class AssistantLinks: ObservableObject {
         let find = "path=(~/.local/bin ~/.claude/local $path /opt/homebrew/bin /usr/local/bin ~/.npm-global/bin ~/.bun/bin ~/.nvm/versions/node/*/bin(N)); whence -p claude >/dev/null || exit 127; "
         let remove = "claude mcp remove --scope user perch"
         let add = "claude mcp add --scope user --transport stdio perch -- \"$0\" --mcp"
-        let place = "print -r -- \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\""
+        let place = "print -r -- \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\" > \"$1\""
         let steps: [String] = on ? [remove, add, place] : [remove, place]
         let script = find + steps.joined(separator: " >/dev/null 2>&1; ")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", script, program]
+        // A file and not a pipe: a login file of the person can start something that keeps a pipe open.
+        let told = FileManager.default.temporaryDirectory.appendingPathComponent("perch-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: told) }
+        process.arguments = ["-lc", script, program, told.path]
         process.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
         process.standardInput = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
+        process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return "Perch could not run claude: " + error.localizedDescription }
         let late = DispatchWorkItem { process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: late)
-        let said = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
         late.cancel()
-        // The last line: a login file of the person may print something first.
-        if let place = said.split(separator: "\n").last, place.hasPrefix("/"), place.hasSuffix("/.claude.json") {
-            UserDefaults.standard.set(String(place), forKey: "icons.claudeSettings")
+        if let settings = (try? String(contentsOf: told, encoding: .utf8))?.trimmingCharacters(in: .newlines), settings.hasPrefix("/") {
+            UserDefaults.standard.set(settings, forKey: "icons.claudeSettings")
         }
-        if process.terminationStatus == 127 { return "Perch did not find the claude command. Copy Command has what it needs." }
-        guard (known(to: .claude) == program) == on else { return "Claude Code did not take the change. Copy Command has what it needs." }
+        if process.terminationStatus == 127 { return "Perch did not find the claude command. " + inTerminal }
+        guard (known(to: .claude) == program) == on else { return on ? "Claude Code did not take the change. " + inTerminal : "Claude Code did not take the change" }
         return on ? "Connected. New sessions only." : "Disconnected"
     }
 }
@@ -436,35 +463,39 @@ final class AssistantLinks: ObservableObject {
 struct AssistantSettings: View {
     @ObservedObject private var studio = IconStudio.shared
     @ObservedObject private var links = AssistantLinks.shared
-    @State private var copied = false
+    @State private var copied: String?
 
     private static let request = "Make an animated icon for Finder and put it in my Perch dock."
 
     var body: some View {
-        SettingsSection("Assistants", note: "A connected assistant draws an icon, still or animated, and hands it to Perch. Through Perch it sees the names, places and icons of the apps on this Mac and of the folders in your dock, and changes icons, nothing else. Ask it, for example: " + Self.request) {
+        SettingsSection("Assistants", note: "A connected assistant draws an icon, still or animated, and hands it to Perch. Through Perch it sees the names, places and icons of the apps on this Mac, of the folders in your dock and of any other folder whose icon you changed or that it names, and changes icons, nothing else. Ask it, for example: " + Self.request) {
             FeatureToggle("icons.assistants")
             Group {
                 ForEach(AssistantLinks.Client.allCases) { client in
                     let on = links.connected.contains(client)
                     SettingsRow(client.title, caption: links.notes[client] ?? (on ? "Connected" : nil)) {
                         if links.busy.contains(client) { ProgressView().controlSize(.small) }
+                        if links.stuck.contains(client), !on { copy(client.command) }
                         Button(on ? "Disconnect" : "Connect") { links.set(client, connected: !on) }
                             .disabled(links.busy.contains(client))
                             .accessibilityLabel((on ? "Disconnect " : "Connect ") + client.title)
                     }
                 }
                 SettingsRow("Another assistant", caption: AssistantLinks.isAway ? AssistantLinks.moveFirst : "Anything that can start a local MCP server") {
-                    Button(copied ? "Copied" : "Copy Command") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(AssistantLinks.command, forType: .string)
-                        copied = true
-                        after(1.6) { copied = false }
-                    }
-                    .disabled(AssistantLinks.isAway)
+                    copy(AssistantLinks.command).disabled(AssistantLinks.isAway)
                 }
             }
             .disabled(!studio.enabled)
         }
         .onAppear { links.opened() }
+    }
+
+    private func copy(_ command: String) -> some View {
+        Button(copied == command ? "Copied" : "Copy Command") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
+            copied = command
+            after(1.6) { if copied == command { copied = nil } }
+        }
     }
 }

@@ -142,7 +142,8 @@ struct AssistantServer {
     - The first frame is what the dock shows nearly all the time, so it must be a finished icon by itself. The last frame must \
     lead back to it, or the icon jumps when it comes to rest.
 
-    The simplest file to hand over is a folder of numbered PNG frames (frame-001.png and so on) with fps. A GIF, an animated \
+    The simplest file to hand over is a folder that holds nothing but the numbered PNG frames (frame-001.png and so on), with \
+    fps. Every picture in the folder is played, so keep previews somewhere else. A GIF, an animated \
     PNG or WebP, an MP4, MOV or M4V, or one still picture works too. To change many apps, take their names from list_apps and \
     call set_app_icon once for each. Change only the apps the person asked for.
     """
@@ -174,7 +175,7 @@ struct AssistantServer {
                     "app": appArgument,
                     "file": [
                         "type": "string",
-                        "description": "The full path of a PNG, JPEG, GIF, animated PNG or WebP, MP4, MOV or M4V, or of a folder of numbered pictures. Perch keeps its own copy.",
+                        "description": "The full path of a PNG, JPEG, GIF, animated PNG or WebP, MP4, MOV or M4V, or of a folder with nothing in it but numbered pictures. Perch keeps its own copy.",
                     ],
                     "fps": ["type": "number", "minimum": 1, "maximum": 120, "description": "How many pictures of a folder play in a second. 30 when left out. Not for films and GIFs, which carry their own times."],
                     "remove_background": ["type": "boolean", "description": "Cuts the subject out of a still picture. Not for icons that move: draw those on a transparent background."],
@@ -218,7 +219,8 @@ struct AssistantApp: Equatable {
         if wanted.lowercased().hasSuffix(".app") { wanted = String(wanted.dropLast(4)) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
         if let app = apps.first(where: { same($0.name, wanted) || same($0.fileName, wanted) }) { return .found(app) }
-        // Every word asked for is a word of the name, or the start of one.
+        // Every word asked for is a word of the name. One that is only the start of a word is a guess,
+        // and Arc is not Archive Utility, so the assistant has to say which one it means.
         let words = parts(wanted)
         guard !words.isEmpty else { return .unclear([]) }
         var close: [AssistantApp] = []
@@ -226,7 +228,8 @@ struct AssistantApp: Equatable {
             let own = parts(app.name) + parts(app.fileName)
             if words.allSatisfy({ word in own.contains { $0.hasPrefix(word) } }) { close.append(app) }
         }
-        return close.count == 1 ? .found(close[0]) : .unclear(Array(close.prefix(12)))
+        if close.count == 1, words.allSatisfy((parts(close[0].name) + parts(close[0].fileName)).contains) { return .found(close[0]) }
+        return .unclear(Array(close.prefix(12)))
     }
 
     /// The name on disk, which stays English when the Mac speaks another language.

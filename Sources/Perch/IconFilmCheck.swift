@@ -239,11 +239,13 @@ enum IconFilmCheck {
         let apps = [
             ("Safari", "/Applications/Safari.app"), ("Google Chrome", "/Applications/Google Chrome.app"), ("Google Drive", "/Applications/Google Drive.app"),
             ("Xcode", "/Applications/Xcode.app"), ("Visual Studio Code", "/Applications/Visual Studio Code.app"), ("Ghi chú", "/System/Applications/Notes.app"),
+            ("Archive Utility", "/System/Library/CoreServices/Applications/Archive Utility.app"),
         ].map { AssistantApp(name: $0.0, path: $0.1) }
         for (asked, wanted) in [("safari", 0), ("Safari.app", 0), ("/Applications/Xcode.app/", 3), ("chrome", 1), ("code", 4), ("notes", 5), ("ghi chu", 5)] {
             check(AssistantApp.find(asked, in: apps) == .found(apps[wanted]), "\"" + asked + "\" is " + apps[wanted].name)
         }
         check(AssistantApp.find("google", in: apps) == .unclear([apps[1], apps[2]]), "\"google\" is two apps")
+        check(AssistantApp.find("Arc", in: apps) == .unclear([apps[6]]), "\"Arc\" is not Archive Utility")
         check(AssistantApp.find("nothing", in: apps) == .unclear([]), "\"nothing\" is none")
         check(AssistantApp.find("~/Safari", in: apps) == .unclear([]), "a folder named like an app is not the app")
     }

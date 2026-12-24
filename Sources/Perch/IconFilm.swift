@@ -69,10 +69,10 @@ enum IconFilm {
 
     // MARK: Reading
 
-    /// True for a file an icon can be made from, judged by its name.
+    /// True for a file an icon can be made from: by its name, or by what is in it when the name does not say.
     static func reads(_ url: URL) -> Bool {
-        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-        return type.conforms(to: .image) || type == .icns || type.conforms(to: .movie)
+        if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) || type == .icns || type.conforms(to: .movie) { return true }
+        return CGImageSourceCreateWithURL(url as CFURL, nil).map { CGImageSourceGetCount($0) > 0 } ?? false
     }
 
     /// Reads a picture, a film or a folder of pictures and writes it down as an icon.

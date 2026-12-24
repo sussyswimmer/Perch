@@ -73,12 +73,12 @@ final class IconStudio: ObservableObject {
         inFinder = Set(defaults.stringArray(forKey: "icons.inFinder") ?? [])
     }
 
-    func isCustom(_ path: String) -> Bool { DockModel.shared.customIcons[path] != nil || inFinder.contains(path) }
+    func isCustom(_ path: String) -> Bool { DockModel.shared.customKey(for: path) != nil || inFinder.contains(path) }
 
     func sourceTitle(_ path: String) -> String? {
         guard isCustom(path) else { return nil }
         if DockModel.shared.film(for: path) != nil { return "Animated" }
-        switch sources[path] {
+        switch sources[DockModel.shared.customKey(for: path) ?? path] {
         case "folder": return "Folder"
         case "file": return "Picture"
         case "assistant": return "Assistant"
@@ -129,8 +129,7 @@ final class IconStudio: ObservableObject {
     /// Gives an app or folder the picture or film in a file. A film takes a moment to read, so that
     /// happens in the background, and the icon it had stays until the new one is ready.
     func apply(url: URL, to target: IconTarget, source: String) {
-        // A picture without the ending of one is still a picture when it can be read.
-        guard IconFilm.reads(url) || CGImageSourceCreateWithURL(url as CFURL, nil).map({ CGImageSourceGetCount($0) > 0 }) == true else {
+        guard IconFilm.reads(url) else {
             notes[target.path] = Note(text: "That file is not a picture or a film", warning: true)
             return
         }
@@ -159,6 +158,7 @@ final class IconStudio: ObservableObject {
     /// left in Finder.
     func reset(_ target: IconTarget) {
         reading[target.path] = nil
+        if let key = DockModel.shared.customKey(for: target.path) { sources[key] = nil }
         DockModel.shared.clearCustomIcon(for: target.path)
         sources[target.path] = nil
         notes[target.path] = nil
@@ -199,7 +199,7 @@ final class IconStudio: ObservableObject {
 enum PerchIcon {
     static func image(for path: String) -> NSImage {
         let dock = DockModel.shared
-        if dock.customIcons[path] != nil { return dock.icon(for: path) }
+        if dock.customKey(for: path) != nil { return dock.icon(for: path) }
         return NSWorkspace.shared.icon(forFile: path)
     }
 }
@@ -435,7 +435,7 @@ struct IconPickerView: View {
                     loadURLs(providers) { url in studio.apply(url: url, to: target, source: "file") }
                     return true
                 }
-                .id(dock.customIcons[target.path] ?? "own")
+                .id(dock.customIcon(for: target.path) ?? "own")
                 .accessibilityLabel("Icon of " + target.name)
             VStack(alignment: .leading, spacing: 6) {
                 Text(target.name)
