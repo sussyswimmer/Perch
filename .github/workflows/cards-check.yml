@@ -5,7 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          set -o pipefail
+          ./build.sh 2>&1 | grep -v "warning:" | tee build.log | tail -150
+      - name: Layout check
+        run: build/Perch.app/Contents/MacOS/Perch --layout-check
+  pictures:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -14,25 +25,25 @@ jobs:
         run: |
           swiftc -O Sources/Perch/Globe.swift Sources/Perch/GlobeData.swift .github/globe/main.swift -o /tmp/gt
           /tmp/gt
-      - name: Build
+      - name: Fast build
         if: always()
         run: |
           set -o pipefail
-          sw_vers; swiftc --version
-          ./build.sh 2>&1 | grep -v "warning:" | tee build.log | tail -150
-      - name: Layout check
-        run: build/Perch.app/Contents/MacOS/Perch --layout-check
+          sed 's/^swiftc -O /swiftc -Onone -j4 /' build.sh > build-fast.sh; chmod +x build-fast.sh
+          ./build-fast.sh 2>&1 | tee build.log | grep -A6 "error:" | head -150 || true
+          grep -E "(HoverCard|Globe)[A-Za-z]*.swift:[0-9]+:[0-9]+: warning" build.log | sort -u | head -30 || true
+          test -d build/Perch.app
       - name: Pictures
-        if: success() || failure()
         run: |
-          mkdir -p shots
           P=build/Perch.app/Contents/MacOS/Perch
-          for w in card- look- settings-appearance settings-dock; do
-            $P --snapshot "$PWD/shots" --demo --drawn --shots $w & pid=$!
-            for i in $(seq 90); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          one() {
+            mkdir -p shots/$1
+            $P --snapshot "$PWD/shots/$1" --demo --drawn --shots $1 $2 $3 > shots/$1/log.txt 2>&1 & pid=$!
+            for i in $(seq 100); do kill -0 $pid 2>/dev/null || break; sleep 1; done
             kill $pid 2>/dev/null || true
-          done
-          ls -la shots
+          }
+          one card- & one look- & one settings-appearance & one settings-dock & wait
+          find shots -type f | xargs ls -la
       - uses: actions/upload-artifact@v4
         if: always()
         with:
