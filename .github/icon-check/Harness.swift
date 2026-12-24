@@ -118,6 +118,11 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         await rest(0.3)
         if let f = shot(window, "stage-6-pointer-left") { say(IconFilm.difference(still, f) > 0.005, "it plays to the end when the pointer has left") }
         await rest(3)
+        hover.on = true
+        await rest(0.05)
+        hover.on = false
+        await rest(0.8)
+        if let h = shot(window, "stage-7-brushed") { say(IconFilm.difference(still, h) < 0.002, "a pointer that passes by starts nothing") }
         IconStudio.shared.motion = false
         hover.on = true
         await rest(0.8)
