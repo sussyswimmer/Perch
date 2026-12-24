@@ -297,6 +297,8 @@ final class CalendarService: ObservableObject {
     /// The events of the day the Calendar tab shows, and that day (its first moment).
     @Published private(set) var day: [DayEvent] = []
     @Published private(set) var dayShown = Calendar.current.startOfDay(for: Date())
+    /// When that day was chosen: at launch, or later in the Calendar tab. Reading it again does not count.
+    var dayChosenOn = Date()
 
     /// Reads every event of one day.
     func loadDay(_ date: Date) {

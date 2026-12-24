@@ -230,7 +230,8 @@ private struct FolderSheet: View {
     @ObservedObject private var store = LayoutStore.shared
     @ObservedObject private var notch = NotchStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var name = ""
+    /// A group name being typed. Nil while the text is untouched, so the field follows the group.
+    @State private var name: String?
     @State private var files: [URL] = []
     @State private var loading = true
     @State private var unreadable = false
@@ -346,7 +347,6 @@ private struct FolderSheet: View {
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
         .animation(reduceMotion ? nil : Motion.smooth, value: page)
         .onAppear {
-            name = title
             overlay.pageCount = pages
             if let folderURL { load(folderURL) }
         }
@@ -409,7 +409,7 @@ private struct FolderSheet: View {
     @ViewBuilder
     private var head: some View {
         if case .group = request.source {
-            TextField("Group name", text: $name)
+            TextField("Group name", text: Binding(get: { name ?? title }, set: { name = $0 == title ? nil : $0 }))
                 .textFieldStyle(.plain)
                 .filmHeading(20)
                 .multilineTextAlignment(.center)
@@ -433,8 +433,9 @@ private struct FolderSheet: View {
     }
 
     private func commitName() {
-        guard case .group(let id) = request.source, let tile = groupTile else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard let typed = name, case .group(let id) = request.source, let tile = groupTile else { return }
+        name = nil
+        let trimmed = typed.trimmingCharacters(in: .whitespaces)
         guard trimmed != store.groupName(tile) else { return }
         LayoutStore.shared.edit(id) { $0.label = trimmed.isEmpty ? nil : trimmed }
     }

@@ -418,7 +418,23 @@ final class DockModel: ObservableObject {
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        NSWorkspace.shared.openApplication(at: item.url, configuration: config) { _, _ in }
+        let url = location(of: item)
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+            guard let error else { return }
+            let detail = FileManager.default.fileExists(atPath: url.path) ? error.localizedDescription : "It was moved or deleted"
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.launching.remove(item.id)
+                    NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: "Could not open " + self.name(for: item.path), detail: detail), hold: 5)
+                }
+            }
+        }
+    }
+
+    /// Where an app is now: one that is gone from its path is looked for by its bundle identifier.
+    private func location(of item: DockItem) -> URL {
+        guard !FileManager.default.fileExists(atPath: item.path), let id = bundleID(for: item.path) else { return item.url }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) ?? item.url
     }
 
     func open(files: [URL], with item: DockItem) {
