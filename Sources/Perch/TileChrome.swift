@@ -20,6 +20,8 @@ struct TileStyle {
     var preview = false
     /// True in the notch panel: one plain face for numbers and names, as on the system's widgets.
     var refined = false
+    /// The strength of the second ink.
+    var dimness = 0.64
 
     init(h: CGFloat = 56, look: Look = Palette.all[0].look, preview: Bool = false, refined: Bool = false) {
         self.h = h
@@ -42,21 +44,26 @@ struct TileStyle {
         Color(hex: look.tileHex).luminance * look.tileOpacity + barLuminance * (1 - look.tileOpacity) > 0.55
     }
 
-    /// The pane of a tile: the ink at a low opacity over the bar, never a hue.
-    var fill: Color { Color(hex: look.tileHex).greyed.opacity(look.tileOpacity) }
+    /// True when the look wears its colors; otherwise everything is drawn in greys.
+    var vivid: Bool { look.vivid == true }
+    /// The pane of a tile, over the bar.
+    var fill: Color { (vivid ? Color(hex: look.tileHex) : Color(hex: look.tileHex).greyed).opacity(look.tileOpacity) }
     /// The ink: white on the dark bar, black on the light one.
     var fg: Color { isLight ? Color.black : Color.white }
-    var dim: Color { fg.opacity(0.64) }
+    var dim: Color { fg.opacity(dimness) }
     var faint: Color { fg.opacity(0.13) }
     /// The 1 px edge of a tile.
     var edge: Color { fg.opacity(min(max(look.border, 0), 0.4)) }
-    var accent: Color { Color(hex: look.accentHex).unhued(fg) }
+    var accent: Color { paint(Color(hex: look.accentHex)) }
+    /// A color as this look draws it: as it is, or as the ink in a look of greys.
+    func paint(_ color: Color) -> Color { vivid ? color : color.unhued(fg) }
     /// The corner of a tile: the bar's corner less the space between them, never more than a
     /// third of the tile.
     var radius: CGFloat { max(4, min(h * 0.3, (CGFloat(look.radius) - 7) * u)) }
 
     func signal(_ signal: Signal) -> Color {
-        signal == .up ? fg.opacity(0.5) : fg
+        let ink = vivid ? accent : fg
+        return signal == .up ? ink.opacity(0.5) : ink
     }
 
     /// The data face: the system face with digits of one width, so readings do not jiggle.
@@ -167,7 +174,7 @@ struct RingGauge: View {
             Circle().stroke(t.faint, lineWidth: width)
             Circle()
                 .trim(from: 0, to: min(1, max(0.004, value)))
-                .stroke(color.unhued(t.fg), style: StrokeStyle(lineWidth: width, lineCap: .butt))
+                .stroke(t.paint(color), style: StrokeStyle(lineWidth: width, lineCap: .butt))
                 .rotationEffect(.degrees(-90))
         }
         .padding(width / 2)
@@ -188,8 +195,8 @@ struct Sparkline: View {
     var body: some View {
         Canvas { context, size in
             let top = max(ceiling ?? max(values.max() ?? 0, second.max() ?? 0), 0.0001)
-            draw(second, top: top, color: secondColor.unhued(t.fg), filled: false, in: &context, size: size)
-            draw(values, top: top, color: color.unhued(t.fg), filled: true, in: &context, size: size)
+            draw(second, top: top, color: t.paint(secondColor), filled: false, in: &context, size: size)
+            draw(values, top: top, color: t.paint(color), filled: true, in: &context, size: size)
         }
     }
 
@@ -236,7 +243,7 @@ struct SegMeter: View {
                 let rect = vertical
                     ? CGRect(x: 0, y: size.height - offset - length, width: size.width, height: length)
                     : CGRect(x: offset, y: 0, width: length, height: size.height)
-                context.fill(Path(rect), with: .color(index < lit ? color.unhued(t.fg) : t.faint))
+                context.fill(Path(rect), with: .color(index < lit ? t.paint(color) : t.faint))
             }
         }
     }
@@ -249,9 +256,14 @@ struct SegMeter: View {
 final class DockUI: ObservableObject {
     static let shared = DockUI()
 
-    @Published var editing = false
+    @Published var editing = false {
+        didSet { if editing { HoverCards.shared.close() } }
+    }
     /// The tile whose popover is open, if any. The dock stays up while it is.
-    @Published var popover: String?
+    @Published var popover: String? {
+        // A tile's popover opens where a card would stand.
+        didSet { if let popover, popover != HoverCards.volume { HoverCards.shared.close() } }
+    }
     @Published var draggingTile: String?
     /// True while auto-hide has the dock off the screen. Animations rest then.
     @Published var hidden = false
@@ -411,6 +423,7 @@ struct TileEditing: ViewModifier {
                 if ui.draggingTile != spec.id {
                     ui.draggingTile = spec.id
                     PreviewController.shared.close()
+                    HoverCards.shared.close()
                 }
                 pointer = value.translation.width
                 removing = !ui.editing && loose && -value.translation.height > h * 1.5

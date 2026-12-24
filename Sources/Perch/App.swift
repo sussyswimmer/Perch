@@ -659,6 +659,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }.padding(20))
             }))
         }
+        // The cards that widgets open into: in the middle of the bar, at its ends, and over a short bar.
+        let cards: [(String, TileKind, String, Int, Bool)] = [
+            ("weather", .weather, "Plum", 2, false), ("calendar", .date, "Plum", 4, false), ("clock", .timeConverter, "Plum", 0, false),
+            ("system", .cpu, "Plum", 3, false), ("music", .music, "Plum", 5, false),
+            ("clock-sky", .timeConverter, "Sky", 2, false), ("weather-dark", .weather, "Dark", 2, false), ("clock-dark", .timeConverter, "Dark", 5, false),
+            ("calendar-light", .date, "Light", 0, false), ("system-mint", .cpu, "Mint", 2, false), ("music-ember", .music, "Ember", 2, false),
+            ("calendar-blossom", .date, "Blossom", 0, true),
+        ]
+        for (name, kind, palette, slot, short) in cards {
+            shots.append(("card-" + name, CGSize(width: 1100, height: 420), {
+                LayoutStore.shared.apply(Palette.named(palette))
+                return AnyView(HoverCardDemo(kind: kind, look: LayoutStore.shared.look, slot: slot, short: short))
+            }))
+        }
+        for palette in Palette.all {
+            shots.append(("look-" + palette.name.lowercased(), CGSize(width: 1100, height: 100), {
+                LayoutStore.shared.apply(palette)
+                return AnyView(HoverCardDemo(kind: nil, look: LayoutStore.shared.look, slot: 0, short: false))
+            }))
+        }
         for style in PlayerStyle.allCases {
             shots.append(("player-" + style.rawValue, CGSize(width: 1280, height: 800), {
                 AnyView(PlayerView(fixedStyle: style, lyrics: style == .glow))
