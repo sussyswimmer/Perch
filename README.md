@@ -12,7 +12,8 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
   a system monitor (CPU, GPU, memory, temperature and fan); CPU, memory, network, disk, battery, memory and CPU by app;
   now playing (Music and Spotify); Pomodoro, Focus and background sound; weather; the total of a Calculator sheet
 - Widgets that open: rest the pointer on a clock, date, weather, music or system widget and it grows into a card out of
-  the bar. The clock's card has a globe: click any place on Earth to put its time in the time converter
+  the bar. The card of the time converter has a globe: click any place on Earth to put its time on the tile. The other
+  clocks have the globe too, and share one list of cities
 - Looks: dark and light, six bright colors, four deep ones, or the colors of the wallpaper
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
@@ -133,7 +134,7 @@ waits, so two wheels never open on one drag.
 ## Editing the dock
 
 Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
-place. Add Widgets opens the library: every tile with a live preview, and nine presets (a preset replaces the tiles
+place. Add Widgets opens the library: every tile with a live preview, and twelve presets (a preset replaces the tiles
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
 onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Customize Icon.
 

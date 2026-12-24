@@ -209,40 +209,70 @@ enum Globe {
         }
         if let best { return best.city.place }
         let found = zone(latitude: latitude, longitude: longitude)
-        let land = isLand(latitude: latitude, longitude: longitude)
-        let name = found.sea || !land ? "At sea" : zoneName(found.id)
+        // Named after its time and not after the zone's city, which may be a thousand kilometers away.
+        let name = found.sea ? "At sea" : zoneName(found.id) + " time"
         return WorldPlace(zone: found.id, name: name, latitude: latitude, longitude: longitude)
     }
 
+    /// Zones that people know by another name than the one in the identifier.
+    private static let known = [
+        "Asia/Kolkata": "Mumbai", "Asia/Calcutta": "Mumbai", "Asia/Saigon": "Ho Chi Minh City", "Asia/Ho_Chi_Minh": "Ho Chi Minh City",
+        "Europe/Kiev": "Kyiv", "Asia/Katmandu": "Kathmandu", "Asia/Rangoon": "Yangon",
+    ]
+
     /// The last part of a zone's identifier, as words.
     static func zoneName(_ id: String) -> String {
-        id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? id
+        if let name = known[id] { return name }
+        return id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? id
     }
 
     /// The city a time zone is known by: the one it is named after, else its largest.
     static func city(inZone id: String) -> WorldPlace {
-        let known = ["Asia/Kolkata": "Mumbai", "Asia/Calcutta": "Mumbai", "Asia/Saigon": "Ho Chi Minh City", "Asia/Ho_Chi_Minh": "Ho Chi Minh City"]
-        let name = known[id] ?? zoneName(id)
-        let key = fold(name)
-        if let city = cities.first(where: { $0.zone == id && $0.key == key }) ?? cities.first(where: { $0.key == key && known[id] != nil })
-            ?? cities.first(where: { $0.zone == id }) {
+        let name = zoneName(id), key = fold(name)
+        // An old name of a zone, such as US/Eastern, is not in the data: a city that keeps the same time stands for it.
+        if let city = cities.first(where: { $0.zone == id && $0.key == key }) ?? cities.first(where: { $0.zone == id })
+            ?? cities.first(where: { $0.key == key && sameTime($0.zone, id) }) {
             return WorldPlace(zone: id, name: city.name, latitude: city.latitude, longitude: city.longitude)
         }
+        let near = cities.first { sameTime($0.zone, id) }
         let hours = Double((TimeZone(identifier: id) ?? .current).secondsFromGMT()) / 3600
-        return WorldPlace(zone: id, name: name, latitude: 0, longitude: wrap(hours * 15))
+        return WorldPlace(zone: id, name: name, latitude: near?.latitude ?? 0, longitude: near?.longitude ?? wrap(hours * 15))
     }
 
-    private static func fold(_ text: String) -> String {
-        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    /// True when two zones show the same time in the middle of winter and of summer.
+    private static func sameTime(_ a: String, _ b: String) -> Bool {
+        guard let a = TimeZone(identifier: a), let b = TimeZone(identifier: b) else { return false }
+        return [1_768_478_400.0, 1_784_116_800.0].allSatisfy {
+            a.secondsFromGMT(for: Date(timeIntervalSince1970: $0)) == b.secondsFromGMT(for: Date(timeIntervalSince1970: $0))
+        }
     }
+
+    /// Text to compare names by: no case, accents or points, and one space between words.
+    private static func fold(_ text: String) -> String {
+        var plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        // Letters of their own, which folding leaves as they are.
+        for (letter, base) in [("ø", "o"), ("ł", "l"), ("đ", "d"), ("ı", "i"), ("æ", "ae"), ("ß", "ss")] {
+            plain = plain.replacingOccurrences(of: letter, with: base)
+        }
+        plain = plain.replacingOccurrences(of: "-", with: " ").filter { !".,'’‘`".contains($0) }
+        return plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Other names a city is looked for by, by its name in the data. All of them folded.
+    private static let otherNames = [
+        "St. Petersburg": "saint petersburg", "St. Paul": "saint paul", "St. Louis": "saint louis", "St. John's": "saint johns",
+        "Kyiv": "kiev", "Mumbai": "bombay", "Kolkata": "calcutta", "Ho Chi Minh City": "saigon", "Beijing": "peking",
+        "Copenhagen": "kobenhavn", "Gothenburg": "goteborg", "New York": "nyc", "Yangon": "rangoon", "Fort Worth": "ft worth", "Denpasar": "bali",
+        "Panaji": "goa", "Bengaluru": "bangalore",
+    ]
 
     /// Cities for typed text: names that start with it, then names with a word that does, then countries.
     static func search(_ text: String, limit: Int) -> [GlobeCity] {
-        let key = fold(text.trimmingCharacters(in: .whitespaces))
+        let key = fold(text)
         guard !key.isEmpty else { return [] }
         var ranked: [[GlobeCity]] = [[], [], []]
         for city in cities where TimeZone(identifier: city.zone) != nil {
-            if city.key.hasPrefix(key) {
+            if city.key.hasPrefix(key) || otherNames[city.name]?.hasPrefix(key) == true {
                 ranked[0].append(city)
             } else if city.key.contains(" " + key) {
                 ranked[1].append(city)

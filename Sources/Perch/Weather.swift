@@ -220,8 +220,9 @@ final class WeatherService: ObservableObject {
                 day: index < days.count ? number(days[index]) != 0 : true
             ))
         }
-        /// A reading of the hour that is going on now.
-        let present = times.lastIndex { formatter.date(from: $0).map { $0 <= now } ?? false }
+        // The chance of rain and the UV index are given for the hour that ends at their time, so
+        // the hour going on now is in the first entry still to come.
+        let present = times.firstIndex { formatter.date(from: $0).map { $0 > now } ?? false }
         func hourNow(_ key: String) -> Double? {
             guard let present, let values = hourly[key] as? [Any], values.indices.contains(present) else { return nil }
             return number(values[present])

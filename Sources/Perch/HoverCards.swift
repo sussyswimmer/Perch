@@ -95,12 +95,18 @@ final class HoverCards: ObservableObject {
     @Published private(set) var open = false
     /// True while text is being typed into the card, which then stays.
     var typing = false
+    /// The name of the one popover a card itself opens.
+    static let volume = "card.volume"
 
     /// Room above the bar for the tallest card.
     static let headroom: CGFloat = 340
 
     private var panel: DockPanel?
     private var hovered: String?
+    /// The dock and the tile the card stands over, to follow them when the bar changes.
+    private var host: CardHost?
+    private var tile = CGRect.zero
+    private var moveTask: Task<Void, Never>?
     private var inCard = false
     private var showTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
@@ -116,18 +122,26 @@ final class HoverCards: ObservableObject {
         hideTask?.cancel()
         showTask?.cancel()
         let ui = DockUI.shared
-        guard Prefs.shared.hoverCards, !ui.editing, ui.draggingTile == nil, ui.popover == nil, NSEvent.pressedMouseButtons == 0,
-              let kind = HoverCardKind(spec.kind), kind != .music || MediaController.shared.now != nil
-        else {
+        guard Prefs.shared.hoverCards, !ui.editing, ui.draggingTile == nil, let kind = HoverCardKind(spec.kind) else {
             close()
             return
         }
-        if open, card?.spec.id == spec.id { return }
+        // A card in use stays, whatever the pointer crosses.
+        if open, held || card?.spec.id == spec.id { return }
+        guard ui.popover == nil, NSEvent.pressedMouseButtons == 0 else { return }
+        if kind == .music, MediaController.shared.now == nil {
+            // It has no card now, so it is like a tile that never has one.
+            hovered = nil
+            scheduleHide()
+            return
+        }
         // Long enough that a pointer on its way elsewhere opens nothing, and that crossing a
         // neighbor on the way up to an open card does not change it.
         showTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: self?.open == true ? 170_000_000 : 240_000_000)
-            guard !Task.isCancelled, let self, self.hovered == spec.id else { return }
+            guard !Task.isCancelled, let self, self.hovered == spec.id, !ui.editing, ui.draggingTile == nil, ui.popover == nil,
+                  NSEvent.pressedMouseButtons == 0
+            else { return }
             self.show(spec, kind: kind, tile: tile, look: look, host: host)
         }
     }
@@ -160,7 +174,7 @@ final class HoverCards: ObservableObject {
     }
 
     /// Something in the card is in use, so it stays although the pointer left.
-    private var held: Bool { typing || DockUI.shared.popover != nil || NSEvent.pressedMouseButtons != 0 }
+    private var held: Bool { typing || DockUI.shared.popover == Self.volume || NSEvent.pressedMouseButtons != 0 }
 
     /// Called several times a second by the dock: closes a card the pointer has left even if that
     /// was never reported, and answers whether the dock must stay on the screen.
@@ -186,20 +200,13 @@ final class HoverCards: ObservableObject {
         generation += 1
         lastNear = Date()
         PreviewController.shared.close()
-        let screen = host.screen()
-        // The bar's top line on the screen, y up. Both dock windows count y down from their top.
-        let line = window.frame.maxY - host.bar.minY
-        let dx = window.frame.minX - screen.minX
-        let place = CardPlace(
-            bar: CGRect(x: host.bar.minX + dx, y: Self.headroom, width: host.bar.width, height: host.bar.height),
-            tile: CGRect(x: tile.minX + dx, y: Self.headroom + tile.minY - host.bar.minY, width: tile.width, height: tile.height),
-            barRadius: host.barRadius, room: screen.width
-        )
+        if card?.spec.id != spec.id { typing = false }
+        self.host = host
+        self.tile = tile
+        let (place, frame) = Self.stand(host, window: window, tile: tile)
         let panel = panel ?? make()
         self.panel = panel
-        // The window reaches a little way down over the bar, for the corner of a card at its end.
-        let drop = (host.bar.height / 2).rounded()
-        panel.setFrame(NSRect(x: screen.minX, y: line - drop, width: screen.width, height: Self.headroom + drop), display: true)
+        panel.setFrame(frame, display: true)
         let next = Card(spec: spec, kind: kind, look: look, place: place)
         if open, card != nil {
             // From one widget to the next the card slides and changes size.
@@ -219,14 +226,51 @@ final class HoverCards: ObservableObject {
         panel.orderFrontRegardless()
     }
 
+    /// Where a card stands over a tile, and the frame of the window it is drawn in.
+    private static func stand(_ host: CardHost, window: NSWindow, tile: CGRect) -> (CardPlace, NSRect) {
+        let screen = host.screen()
+        // The bar's top line on the screen, y up. Both dock windows count y down from their top.
+        let line = window.frame.maxY - host.bar.minY
+        let dx = window.frame.minX - screen.minX
+        let place = CardPlace(
+            bar: CGRect(x: host.bar.minX + dx, y: headroom, width: host.bar.width, height: host.bar.height),
+            tile: CGRect(x: tile.minX + dx, y: headroom + tile.minY - host.bar.minY, width: tile.width, height: tile.height),
+            barRadius: host.barRadius, room: screen.width
+        )
+        // The window reaches a little way down over the bar, for the corner of a card at its end.
+        let drop = (host.bar.height / 2).rounded()
+        return (place, NSRect(x: screen.minX, y: line - drop, width: screen.width, height: headroom + drop))
+    }
+
+    /// Called when a bar, or a tile in it, has moved or changed size. The open card goes along.
+    func moved(_ host: CardHost, tile: (id: String, frame: CGRect)? = nil) {
+        guard card != nil, self.host === host else { return }
+        if let tile {
+            guard tile.id == card?.spec.id else { return }
+            self.tile = tile.frame
+        }
+        moveTask?.cancel()
+        moveTask = Task { [weak self] in
+            // The dock's window takes its new size after its content has.
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            guard !Task.isCancelled, let self, self.open, let card = self.card, let window = host.window(), host.bar.width > 1 else { return }
+            let (place, frame) = Self.stand(host, window: window, tile: self.tile)
+            if self.panel?.frame != frame { self.panel?.setFrame(frame, display: true) }
+            if place != card.place { withAnimation(Self.motion) { self.card?.place = place } }
+        }
+    }
+
     func close() {
         showTask?.cancel()
         hideTask?.cancel()
         typing = false
         inCard = false
+        // Its popover hangs on a view in the card, which is about to go.
+        if DockUI.shared.popover == Self.volume { DockUI.shared.popover = nil }
         guard card != nil else { return }
         generation += 1
         let gen = generation
+        moveTask?.cancel()
         if panel?.isKeyWindow == true { panel?.resignKey() }
         withAnimation(Self.leaving) { open = false }
         after(0.24) {
@@ -373,9 +417,14 @@ struct HoverCardView: View {
     private var style: TileStyle {
         var look = card.look
         look.barHex = look.barColors[0].hexString
-        if look.vivid != true { look.tileHex = Color(hex: look.tileHex).greyed.hexString }
+        // The card is one solid pane, so its ink answers to the bar alone, however strong the tiles are.
+        look.barOpacity = 1
+        look.blur = false
+        look.tileOpacity = 0
         look.vivid = true
-        return TileStyle(h: 56, look: look)
+        var style = TileStyle(h: 56, look: look)
+        if CardInk.deep(style) { style.dimness = 0.76 }
+        return style
     }
 
     var body: some View {
@@ -409,7 +458,7 @@ struct HoverCardView: View {
                 .frame(width: size.width, height: size.height)
                 .background {
                     // The pointer may cross the strip between the card and the widget.
-                    Color.clear.padding(.bottom, -10).onHoverAlways { HoverCards.shared.cardHover($0) }
+                    Color.clear.onHoverAlways { HoverCards.shared.cardHover($0) }.padding(.bottom, fit.floating ? -18 : -10)
                 }
                 .opacity(open ? 1 : 0)
                 .blur(radius: open || reduceMotion ? 0 : 6)
@@ -456,7 +505,10 @@ struct HoverCardTile: ViewModifier {
                 .background(GeometryReader { g in
                     Color.clear
                         .onAppear { frame = g.frame(in: .global) }
-                        .onChange(of: g.frame(in: .global)) { _, new in frame = new }
+                        .onChange(of: g.frame(in: .global)) { _, new in
+                            frame = new
+                            HoverCards.shared.moved(host, tile: (spec.id, new))
+                        }
                 })
                 .onHoverAlways { inside in
                     if inside {
@@ -489,6 +541,7 @@ struct CardBar: ViewModifier {
     private func set(_ frame: CGRect) {
         host.bar = frame
         host.barRadius = radius
+        HoverCards.shared.moved(host)
     }
 }
 

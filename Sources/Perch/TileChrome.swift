@@ -20,6 +20,8 @@ struct TileStyle {
     var preview = false
     /// True in the notch panel: one plain face for numbers and names, as on the system's widgets.
     var refined = false
+    /// The strength of the second ink.
+    var dimness = 0.64
 
     init(h: CGFloat = 56, look: Look = Palette.all[0].look, preview: Bool = false, refined: Bool = false) {
         self.h = h
@@ -48,7 +50,7 @@ struct TileStyle {
     var fill: Color { (vivid ? Color(hex: look.tileHex) : Color(hex: look.tileHex).greyed).opacity(look.tileOpacity) }
     /// The ink: white on the dark bar, black on the light one.
     var fg: Color { isLight ? Color.black : Color.white }
-    var dim: Color { fg.opacity(0.64) }
+    var dim: Color { fg.opacity(dimness) }
     var faint: Color { fg.opacity(0.13) }
     /// The 1 px edge of a tile.
     var edge: Color { fg.opacity(min(max(look.border, 0), 0.4)) }
@@ -254,9 +256,14 @@ struct SegMeter: View {
 final class DockUI: ObservableObject {
     static let shared = DockUI()
 
-    @Published var editing = false
+    @Published var editing = false {
+        didSet { if editing { HoverCards.shared.close() } }
+    }
     /// The tile whose popover is open, if any. The dock stays up while it is.
-    @Published var popover: String?
+    @Published var popover: String? {
+        // A tile's popover opens where a card would stand.
+        didSet { if let popover, popover != HoverCards.volume { HoverCards.shared.close() } }
+    }
     @Published var draggingTile: String?
     /// True while auto-hide has the dock off the screen. Animations rest then.
     @Published var hidden = false

@@ -288,8 +288,11 @@ extension Palette {
         context.interpolationQuality = .medium
         context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
         guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        // Hues are angles, so they are averaged as directions, each as strong as its color is.
-        var x = 0.0, y = 0.0, strength = 0.0
+        // The hue most of the picture's color is in. An average of all of them could be one that is
+        // not in the picture at all, such as green for a blue sky over orange sand.
+        let bins = 24
+        var weights = [Double](repeating: 0, count: bins), xs = weights, ys = weights
+        var strength = 0.0
         for index in 0..<(side * side) {
             let color = NSColor(
                 srgbRed: CGFloat(pixels[index * 4]) / 255, green: CGFloat(pixels[index * 4 + 1]) / 255,
@@ -297,23 +300,29 @@ extension Palette {
             )
             let weight = Double(color.saturationComponent * color.brightnessComponent)
             let angle = Double(color.hueComponent) * 2 * .pi
-            x += cos(angle) * weight
-            y += sin(angle) * weight
+            let bin = min(Int(color.hueComponent * CGFloat(bins)), bins - 1)
+            weights[bin] += weight
+            xs[bin] += cos(angle) * weight
+            ys[bin] += sin(angle) * weight
             strength += weight
         }
-        let turn = atan2(y, x) / (2 * .pi)
+        func around(_ values: [Double], _ bin: Int) -> Double { values[(bin + bins - 1) % bins] + values[bin] + values[(bin + 1) % bins] }
+        let main = (0..<bins).max { around(weights, $0) < around(weights, $1) } ?? 0
+        let turn = atan2(around(ys, main), around(xs, main)) / (2 * .pi)
         let hue = CGFloat(turn < 0 ? turn + 1 : turn)
         let share = CGFloat(min(strength / Double(side * side) * 2.2, 1))
+        // Without color to darken it, a deep bar would be a middle grey, so it goes darker instead.
+        let pale = 1 - share
         func hex(_ saturation: CGFloat, _ brightness: CGFloat) -> String {
             let color = NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation * share, brightness: brightness, alpha: 1)
             return Color(nsColor: color).hexString
         }
         return Look(
             palette: bright ? "Wallpaper Bright" : "Wallpaper Deep",
-            barHex: bright ? hex(0.18, 0.99) : hex(0.66, 0.4), barOpacity: 1, blur: false,
+            barHex: bright ? hex(0.18, 0.99) : hex(0.66, 0.36 - 0.1 * pale), barOpacity: 1, blur: false,
             tileHex: bright ? "#FFFFFF" : hex(0.8, 0.08), tileOpacity: bright ? 0.55 : 0.36,
-            accentHex: bright ? hex(0.9, 0.5) : hex(0.38, 1), mono: true, radius: 24, border: bright ? 0.1 : 0.16,
-            vivid: true, barHex2: bright ? hex(0.3, 0.96) : hex(0.7, 0.29)
+            accentHex: bright ? hex(0.9, 0.42) : hex(0.38, 1), mono: true, radius: 24, border: bright ? 0.1 : 0.16,
+            vivid: true, barHex2: bright ? hex(0.3, 0.96) : hex(0.7, 0.26 - 0.08 * pale)
         )
     }
 }

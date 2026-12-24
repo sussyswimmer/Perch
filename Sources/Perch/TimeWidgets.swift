@@ -302,12 +302,15 @@ final class CalendarService: ObservableObject {
     func loadDay(_ date: Date) {
         let from = Calendar.current.startOfDay(for: date)
         if from != dayShown { dayShown = from }
-        guard !demo else { return }
-        guard access == .granted, let to = Calendar.current.date(byAdding: .day, value: 1, to: from) else {
-            day = []
-            return
-        }
-        day = store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil))
+        if !demo { day = events(on: from) }
+    }
+
+    /// The events of one day, for a view that chooses its own day.
+    func events(on date: Date) -> [DayEvent] {
+        let from = Calendar.current.startOfDay(for: date)
+        if demo { return Calendar.current.isDateInToday(date) ? day : [] }
+        guard access == .granted, let to = Calendar.current.date(byAdding: .day, value: 1, to: from) else { return [] }
+        return store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil))
             .sorted { $0.startDate < $1.startDate }
             .map { event in
                 DayEvent(

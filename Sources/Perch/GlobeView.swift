@@ -46,8 +46,10 @@ struct GlobeView: View {
                     pointed = point.flatMap { place(at: $0, side: side) }
                 })
                 .gesture(
-                    DragGesture(minimumDistance: 3)
+                    // One gesture for both: it is a drag once it has moved, else a click.
+                    DragGesture(minimumDistance: 0)
                         .onChanged { value in
+                            guard dragStart != nil || hypot(value.translation.width, value.translation.height) >= 3 else { return }
                             let start = dragStart ?? camera
                             if dragStart == nil {
                                 dragStart = camera
@@ -60,11 +62,11 @@ struct GlobeView: View {
                                 longitude: start.longitude - Double(value.translation.width) * turn / max(cos(start.latitude * .pi / 180), 0.35)
                             )
                         }
-                        .onEnded { _ in dragStart = nil }
+                        .onEnded { value in
+                            if dragStart == nil, let place = place(at: value.startLocation, side: side) { choose(place) }
+                            dragStart = nil
+                        }
                 )
-                .simultaneousGesture(SpatialTapGesture().onEnded { value in
-                    if let place = place(at: value.location, side: side) { choose(place) }
-                })
                 .onHoverAlways { inside in
                     if inside {
                         wheel.start { steps in zoom = min(max(zoom * pow(1.09, Double(steps)), 1), 6) }
@@ -155,7 +157,7 @@ private struct GlobeCanvas: View, Animatable {
                 if let ring { context.stroke(Path(ellipseIn: rect.insetBy(dx: -ring, dy: -ring)), with: .color(color), lineWidth: 1.2) }
             }
             for place in places where place != selected { pin(place, 6, CardInk.sun(style)) }
-            pin(home, 6, CardInk.red(style))
+            pin(home, 6, CardInk.red(style, 3))
             if let selected { pin(selected, 7, CardInk.sun(style), ring: 3.5) }
             if let pointed { pin(pointed, 5, style.fg, ring: 3) }
         }

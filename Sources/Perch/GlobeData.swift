@@ -4,7 +4,8 @@ import Foundation
 // anywhere when a place is chosen. Made by Scripts/make-globe-data.py; do not edit by hand.
 //
 // Land and cities: Natural Earth (public domain). Time zones: Timezone Boundary Builder, from
-// OpenStreetMap data (c) OpenStreetMap contributors, ODbL 1.0.
+// OpenStreetMap data (c) OpenStreetMap contributors, ODbL 1.0. The main places of the zones
+// without a city: the tz database (public domain).
 
 enum GlobeData {
     /// Land as one bit for each square degree, from 90 N 180 W, row by row, in base 64.
@@ -85,1450 +86,1575 @@ AAAAAH///////////+A/A/wAA///////////////////////////////8AAAAAAAf//////////////g
 
     /// The zones the grid counts in. The empty one is open sea.
     static let zones = """
-- America/Nuuk America/Rankin_Inlet America/Iqaluit Europe/Moscow Arctic/Longyearbyen Asia/Krasnoyarsk America/Cambridge_Bay America/Danmarkshavn
-America/Edmonton America/Thule America/Inuvik Asia/Yakutsk America/Resolute Asia/Yekaterinburg Asia/Vladivostok Asia/Srednekolymsk Asia/Anadyr
-America/Anchorage America/Scoresbysund Europe/Oslo America/Nome America/Dawson Europe/Helsinki America/Whitehorse Europe/Stockholm Atlantic/Reykjavik
-America/Atikokan Asia/Khandyga Asia/Ust-Nera Asia/Magadan Asia/Kamchatka Asia/Irkutsk America/Toronto Atlantic/Faroe Europe/London Europe/Mariehamn
-Europe/Kirov Asia/Tomsk America/Yakutat America/Vancouver America/Juneau America/Fort_Nelson America/Regina America/Winnipeg America/Goose_Bay
+- America/Iqaluit America/Nuuk America/Rankin_Inlet Europe/Moscow Asia/Krasnoyarsk America/Cambridge_Bay Arctic/Longyearbyen America/Edmonton
+America/Thule America/Danmarkshavn America/Inuvik Asia/Yakutsk America/Resolute Asia/Yekaterinburg Asia/Vladivostok Asia/Srednekolymsk Asia/Anadyr
+America/Anchorage America/Scoresbysund Europe/Oslo America/Nome America/Dawson America/Whitehorse Europe/Helsinki Europe/Stockholm Atlantic/Reykjavik
+America/Atikokan Asia/Khandyga Asia/Ust-Nera Asia/Magadan Asia/Kamchatka Asia/Irkutsk America/Toronto Atlantic/Faroe Europe/London America/Goose_Bay
+Europe/Mariehamn Europe/Kirov Asia/Tomsk America/Yakutat America/Vancouver America/Juneau America/Fort_Nelson America/Regina America/Winnipeg
 Europe/Tallinn America/Sitka America/Dawson_Creek Europe/Copenhagen Europe/Riga Europe/Samara Asia/Omsk Asia/Chita Asia/Novosibirsk Asia/Novokuznetsk
-Europe/Dublin Europe/Vilnius Europe/Minsk America/Swift_Current Europe/Isle_of_Man Europe/Berlin Europe/Warsaw Europe/Kaliningrad Europe/Ulyanovsk
-Asia/Qostanay Asia/Almaty Asia/Sakhalin America/St_Johns Europe/Amsterdam Asia/Barnaul Asia/Shanghai America/Adak Europe/Saratov America/Blanc-Sablon
-Europe/Kiev Asia/Oral Asia/Ulaanbaatar Europe/Paris Europe/Brussels Europe/Prague Europe/Volgograd Asia/Aqtobe Asia/Hovd Europe/Guernsey
+Europe/Dublin Europe/Kaliningrad Europe/Vilnius Europe/Minsk America/Swift_Current Europe/Isle_of_Man Europe/Berlin Europe/Warsaw Europe/Ulyanovsk
+Asia/Qostanay Asia/Almaty Asia/Sakhalin America/Adak America/St_Johns Europe/Amsterdam Asia/Barnaul Asia/Shanghai Europe/Saratov America/Blanc-Sablon
+Europe/Brussels Europe/Kiev Asia/Oral Asia/Ulaanbaatar Europe/Paris Europe/Prague Europe/Volgograd Asia/Aqtobe Asia/Hovd Europe/Guernsey
 Europe/Bratislava America/Los_Angeles America/Denver America/Chicago America/Halifax Europe/Vienna Europe/Budapest Europe/Astrakhan Asia/Atyrau
 Asia/Urumqi America/North_Dakota/Beulah America/Detroit America/Moncton America/Glace_Bay Europe/Zurich Europe/Bucharest Europe/Chisinau
-Asia/Qyzylorda America/Menominee America/New_York Europe/Rome Europe/Ljubljana Asia/Aqtau America/Boise Europe/Zagreb Europe/Belgrade
-Europe/Simferopol Asia/Samarkand Asia/Tokyo Europe/Sarajevo Europe/Madrid Europe/Sofia Asia/Tbilisi Europe/Andorra Europe/Podgorica Asia/Ashgabat
-Asia/Bishkek Asia/Pyongyang America/Indiana/Indianapolis Europe/Lisbon Europe/Tirane Europe/Skopje Europe/Athens Europe/Istanbul Asia/Baku
-Asia/Tashkent Asia/Yerevan Asia/Dushanbe Atlantic/Azores Asia/Tehran America/Indiana/Vincennes America/Kentucky/Louisville Asia/Seoul Asia/Kabul
-America/Phoenix Africa/Algiers Africa/Tunis Asia/Damascus Asia/Baghdad Asia/Karachi Africa/Casablanca Asia/Famagusta Asia/Nicosia Asia/Kolkata
-Asia/Beirut America/Tijuana Atlantic/Bermuda Atlantic/Madeira Africa/Tripoli Asia/Jerusalem Asia/Amman America/Hermosillo America/Ciudad_Juarez
-Africa/Cairo Asia/Gaza Asia/Riyadh America/Chihuahua America/Ojinaga America/Matamoros Atlantic/Canary Asia/Kuwait Asia/Kathmandu Pacific/Midway
-America/Mazatlan America/Monterrey Africa/El_Aaiun Asia/Thimphu Asia/Yangon America/Nassau Africa/Nouakchott Asia/Bahrain Asia/Muscat Asia/Dhaka
-Pacific/Honolulu Asia/Qatar Asia/Dubai Asia/Taipei America/Mexico_City Africa/Bamako America/Merida America/Havana Africa/Niamey Africa/Ndjamena
-Asia/Bangkok America/Cancun America/Grand_Turk Africa/Khartoum Asia/Vientiane America/Santo_Domingo Asia/Manila America/Cayman America/Port-au-Prince
-Pacific/Saipan America/Jamaica America/Puerto_Rico America/Tortola America/Anguilla Asia/Aden America/Guatemala America/Belize Africa/Asmara
-America/Tegucigalpa America/Guadeloupe Atlantic/Cape_Verde Africa/Dakar Asia/Ho_Chi_Minh America/Dominica America/Managua Africa/Ouagadougou
-Asia/Phnom_Penh America/El_Salvador America/Bogota America/Barbados Africa/Banjul Africa/Lagos Africa/Addis_Ababa Pacific/Guam America/Grenada
-Africa/Bissau Africa/Conakry Africa/Douala Africa/Djibouti America/Caracas America/Port_of_Spain Africa/Porto-Novo Africa/Juba Africa/Mogadishu
-Pacific/Majuro America/Costa_Rica Africa/Abidjan Africa/Accra Africa/Lome Africa/Bangui America/Panama Africa/Freetown Asia/Colombo Pacific/Kwajalein
-Pacific/Chuuk America/Guyana Africa/Monrovia Pacific/Palau Pacific/Pohnpei Indian/Maldives Asia/Kuala_Lumpur Asia/Kuching America/Paramaribo
-America/Cayenne Asia/Jakarta Asia/Makassar America/Boa_Vista America/Belem Africa/Kinshasa Africa/Lubumbashi Africa/Nairobi Asia/Brunei Africa/Malabo
-Africa/Brazzaville Africa/Kampala Asia/Jayapura Pacific/Galapagos America/Manaus America/Santarem Africa/Sao_Tome Africa/Libreville Asia/Singapore
-Asia/Pontianak America/Guayaquil Pacific/Tarawa America/Lima America/Fortaleza Africa/Kigali Africa/Dar_es_Salaam Pacific/Port_Moresby
-Africa/Bujumbura Pacific/Kanton Pacific/Bougainville America/Eirunepe Indian/Mahe Africa/Luanda Pacific/Guadalcanal America/Araguaina
-America/Rio_Branco America/Recife Pacific/Funafuti Pacific/Fakaofo America/Porto_Velho Africa/Lusaka Asia/Dili America/Cuiaba America/Bahia
-America/Maceio Australia/Brisbane Pacific/Marquesas America/La_Paz Africa/Blantyre Africa/Maputo Indian/Mauritius Indian/Christmas Pacific/Rarotonga
-Indian/Comoro Australia/Darwin Indian/Antananarivo Pacific/Apia America/Sao_Paulo Pacific/Efate Pacific/Tahiti Australia/Perth Pacific/Tongatapu
-Pacific/Fiji Africa/Harare America/Campo_Grande Africa/Windhoek America/Santiago Africa/Gaborone Pacific/Noumea America/Asuncion America/Noronha
-Pacific/Gambier Indian/Reunion America/Argentina/Jujuy America/Argentina/Salta Africa/Johannesburg America/Argentina/Cordoba Pacific/Pitcairn
-America/Argentina/Catamarca Pacific/Easter America/Argentina/Tucuman Africa/Mbabane Australia/Adelaide America/Argentina/San_Juan
-America/Argentina/La_Rioja Australia/Sydney Africa/Maseru Pacific/Auckland America/Montevideo Australia/Eucla America/Argentina/Mendoza
-America/Argentina/San_Luis America/Argentina/Buenos_Aires Australia/Melbourne Atlantic/St_Helena Australia/Hobart Pacific/Chatham
-America/Argentina/Rio_Gallegos Indian/Kerguelen America/Punta_Arenas Atlantic/Stanley America/Argentina/Ushuaia Atlantic/South_Georgia
-Antarctica/Palmer Antarctica/Syowa Antarctica/Mawson Antarctica/Vostok Antarctica/Casey Antarctica/Davis Antarctica/DumontDUrville Antarctica/McMurdo
-Antarctica/Rothera Antarctica/Troll
+Asia/Qyzylorda America/Menominee America/New_York America/Miquelon Europe/Rome Europe/Ljubljana Asia/Aqtau America/Boise Europe/Zagreb Europe/Belgrade
+Europe/Simferopol Asia/Samarkand Asia/Tokyo Europe/Sarajevo Europe/Madrid Europe/Sofia Asia/Tbilisi Europe/Andorra Europe/Podgorica Europe/Istanbul
+Asia/Ashgabat Asia/Bishkek Asia/Pyongyang America/Indiana/Indianapolis Europe/Lisbon Europe/Tirane Europe/Skopje Europe/Athens Asia/Baku Asia/Tashkent
+Asia/Yerevan Asia/Dushanbe Atlantic/Azores Asia/Tehran America/Indiana/Vincennes America/Kentucky/Louisville Asia/Seoul Africa/Algiers Africa/Tunis
+Asia/Kabul America/Phoenix Asia/Damascus Asia/Baghdad Asia/Karachi Africa/Casablanca Europe/Malta Asia/Nicosia Asia/Famagusta Asia/Beirut Asia/Kolkata
+Atlantic/Madeira Africa/Tripoli America/Tijuana Atlantic/Bermuda Asia/Jerusalem Asia/Amman America/Hermosillo America/Ciudad_Juarez Africa/Cairo
+Asia/Gaza Asia/Riyadh America/Chihuahua America/Ojinaga America/Matamoros Atlantic/Canary Asia/Kuwait Asia/Kathmandu Pacific/Midway Pacific/Honolulu
+America/Mazatlan America/Monterrey America/Nassau Africa/El_Aaiun Asia/Thimphu Asia/Yangon Africa/Nouakchott Asia/Bahrain Asia/Qatar Asia/Muscat
+Asia/Dhaka Asia/Dubai Asia/Taipei America/Mexico_City Africa/Bamako America/Havana America/Merida America/Grand_Turk Africa/Niamey Africa/Ndjamena
+Asia/Bangkok America/Cancun America/Santo_Domingo Africa/Khartoum Asia/Vientiane Asia/Manila America/Port-au-Prince Pacific/Saipan America/Cayman
+Pacific/Wake America/Jamaica America/Puerto_Rico America/Tortola America/Anguilla Asia/Aden America/Guatemala America/Belize America/Tegucigalpa
+America/St_Thomas America/Kralendijk America/St_Kitts America/Antigua Atlantic/Cape_Verde Africa/Asmara Asia/Ho_Chi_Minh America/Montserrat
+America/Guadeloupe Africa/Dakar America/Bogota America/Caracas America/Dominica America/Managua America/Martinique Africa/Ouagadougou Asia/Phnom_Penh
+Pacific/Majuro America/El_Salvador America/St_Vincent America/St_Lucia America/Barbados Africa/Banjul Africa/Lagos Africa/Addis_Ababa Pacific/Guam
+America/Curacao America/Grenada Africa/Bissau Africa/Conakry Africa/Douala Africa/Djibouti Africa/Mogadishu America/Port_of_Spain Africa/Porto-Novo
+Africa/Juba America/Costa_Rica Africa/Abidjan Africa/Accra Africa/Lome Africa/Bangui Pacific/Chuuk America/Panama Africa/Freetown Asia/Colombo
+Pacific/Kwajalein America/Guyana Asia/Kuching Pacific/Palau Pacific/Pohnpei Africa/Monrovia Indian/Maldives America/Paramaribo Asia/Jakarta
+Asia/Kuala_Lumpur America/Cayenne Asia/Brunei Asia/Makassar Pacific/Kosrae Pacific/Kiritimati America/Boa_Vista America/Belem Africa/Kinshasa
+Africa/Lubumbashi Africa/Nairobi Africa/Malabo Africa/Brazzaville Africa/Kampala Asia/Jayapura Pacific/Tarawa Pacific/Galapagos America/Guayaquil
+America/Manaus America/Santarem America/Noronha Africa/Sao_Tome Africa/Libreville Asia/Singapore Asia/Pontianak America/Lima America/Fortaleza
+Pacific/Port_Moresby Pacific/Nauru Africa/Kigali Africa/Dar_es_Salaam Pacific/Kanton Africa/Bujumbura Pacific/Bougainville Indian/Mahe
+America/Eirunepe Africa/Luanda Indian/Chagos Pacific/Guadalcanal Pacific/Funafuti America/Araguaina Pacific/Marquesas America/Rio_Branco
+America/Recife Atlantic/St_Helena Pacific/Fakaofo Pacific/Rarotonga America/Porto_Velho Africa/Lusaka Asia/Dili America/Cuiaba America/Bahia
+America/Maceio Australia/Brisbane Pacific/Pago_Pago America/La_Paz Africa/Blantyre Africa/Maputo Indian/Mauritius Indian/Christmas Australia/Darwin
+Indian/Comoro Indian/Antananarivo Indian/Cocos Indian/Mayotte Pacific/Efate Pacific/Fiji Pacific/Wallis Pacific/Apia Pacific/Tahiti America/Sao_Paulo
+Australia/Perth Pacific/Tongatapu Africa/Harare America/Campo_Grande Africa/Windhoek Pacific/Noumea Pacific/Niue America/Santiago Africa/Gaborone
+America/Asuncion Indian/Reunion Pacific/Gambier America/Argentina/Jujuy America/Argentina/Salta Africa/Johannesburg Pacific/Pitcairn
+America/Argentina/Cordoba America/Argentina/Catamarca Pacific/Easter America/Argentina/Tucuman Africa/Mbabane Australia/Adelaide
+America/Argentina/San_Juan America/Argentina/La_Rioja Australia/Sydney Pacific/Norfolk Pacific/Auckland Africa/Maseru America/Montevideo
+Australia/Eucla Australia/Lord_Howe America/Argentina/Mendoza America/Argentina/San_Luis America/Argentina/Buenos_Aires Australia/Melbourne
+Indian/Kerguelen Australia/Hobart Pacific/Chatham America/Argentina/Rio_Gallegos America/Punta_Arenas Atlantic/Stanley America/Argentina/Ushuaia
+Atlantic/South_Georgia Antarctica/Macquarie Antarctica/Palmer Antarctica/Syowa Antarctica/Mawson Antarctica/Vostok Antarctica/Casey Antarctica/Davis
+Antarctica/DumontDUrville Antarctica/McMurdo Antarctica/Rothera Antarctica/Troll
 """
 
     /// The zone of each square degree in the order of the land, as "zone*times" runs.
     static let grid = """
-0*2297 1*19 0*297 2*2 3*25 0*4 1*38 0*283 2*10 3*21 1*54 0*63 4*12 0*197 2*13 3*17 1*55 0*30 5*10 0*5 5 0*11 4*20 0*26 6*9 0*154 7*5 2*17 3*13 0*3
-1*46 8*6 0 8 0*25 5*17 0*48 6*4 0*10 6*15 0*141 9*5 7*8 2*17 3*11 10*8 1*43 8*6 0*27 5*13 0*3 5*2 0*69 6*10 0*133 9*10 7*8 2*17 3*8 0*3 10*9 1*42 8*6
-0*30 5*12 0*56 6*3 0*5 6*4 0*4 6*11 0*128 11*4 9*10 7*8 2*17 3*8 0*4 10 0 10*7 1*41 8*5 0*33 5*3 0*6 5*2 0*37 4*7 0*23 6*21 0*34 12*2 0*86 11*4 9*10
-7*8 2*6 13*2 2*9 3*7 0*15 1*46 0*73 4*8 0*17 6*2 0*3 6*29 0*20 12*14 0*86 11*5 9*10 7*8 2*17 3*6 0*20 1*41 0*36 5*2 0*35 4*6 0*18 6 0*3 6*28 12*3 0
-12*2 0*21 12*5 0*92 11*5 9*10 7*8 2*17 3*9 0*18 1*38 0*73 4*5 0*11 14*3 0*3 14*3 6*33 12*9 0*2 12*7 0*10 12*5 0*90 11*6 9*10 7*14 2*11 3*11 0*17 1*36
-0*72 4*5 0*12 14*11 6*32 12*19 0*9 15*6 16*4 0*31 17*3 0 17 0*18 18 0*28 11*8 9*10 7*18 2*7 3*14 0*15 1*32 19*3 0*72 4*6 0*10 14*12 6*33 12*19 0 15*11
-16*9 0*27 17 0*18 18*15 0*17 11*10 9*10 7*20 2*5 3*17 0*12 1*32 19*3 0*40 20*13 0*21 4*7 0*6 14*15 6*29 12*22 15*9 16*22 0*33 21*2 18*21 22*3 0*2
-11*15 7*32 2*4 3*19 0*11 1*32 0*39 20*10 23*3 20 4*5 0*13 4*2 0*8 4 0 4*5 14*15 6*26 12*27 15*9 16*20 17*17 0 17*3 0*10 21*5 18*21 22*3 24*2 11*15
-7*32 2*4 3*19 0*12 1*28 0*39 20*5 25 20 25*2 23*6 4*11 0*2 4*6 0*2 4*17 14*17 6*24 12*26 15*8 16*22 17*23 0*9 21*3 18*21 22*3 24*2 11*16 9 7*30 2*4
-3*22 0*8 1*23 0*43 20*5 25*7 23*7 4*36 14*16 6*25 12*24 15*8 16*19 17*32 0*4 21*4 18*21 22*3 24*4 11*14 9*5 7*13 2*17 3*24 0*7 1*20 0*10 26*3 0*2 26*5
-0*25 20*4 25*9 23*6 4*34 14*19 6*23 12*24 15*10 16*18 17*32 0 21*7 18*21 22*3 24*6 11*12 9*9 7*9 2*16 27*2 3*22 0*8 1*18 0*11 26*12 0*24 20*3 25*10
-23*6 4*32 14*22 6*23 12*25 15*3 28*5 29 16*12 30*7 17*20 0*5 17*3 0*5 21*5 18*21 22*3 24*6 11*12 9*15 7*3 2*15 27*6 3*18 0*10 1*13 0*16 26*11 0*22
-20*5 25*8 0 23*7 4*29 14*27 6*20 12*27 28*7 29*5 16*3 30 16*3 30*11 31*4 17*12 0*9 21*3 0*6 21 18*21 22*3 24*8 11*10 9*18 2*15 27*7 3*17 0*11 1*12
-0*16 26*7 0*24 20*5 25*9 23*9 4*29 14*26 6*22 32*2 12*24 28*7 29*5 30*18 31*6 17*10 0*15 21*4 18*21 22*3 24*9 11*9 9*18 2*17 27*4 3*3 33 3*13 0*13
-1*10 0*34 34 0*11 20*7 25*6 0*3 23*10 4*29 14*25 6*22 32*2 12*26 28*6 29*4 30*18 31*7 17*3 31 17*6 0*13 21*5 18*21 22*3 24*11 11*7 9*18 2*17 27*2 3*5
-33*6 3*8 0*14 1*8 0*35 34 0*10 20*9 25*5 0*3 23*9 4*27 14 4 14*27 6*19 32*5 12*25 28*5 15*7 30*11 0 30*3 31*12 0*13 21 0*5 21*5 18*21 22*3 24*14 11*4
-9*18 2*17 3*7 33*8 3*6 0*16 1*6 0*40 35*2 0*4 20*9 25*6 36*2 23*7 4*19 37*2 4*3 14*25 38*8 6*20 32*5 12*5 32 12*16 28*6 15*8 30*10 0*4 30 31*11 0*25
-21 18*13 0*2 18 0*6 39*2 40*2 41 40*8 42*7 9*10 43*8 44*7 2*10 3*7 33*8 3*4 33*2 45 0*60 35*2 0*6 20*7 25*8 36 23 0*2 46*4 4*19 37*2 4 37*3 14*23
-38*12 6*17 32*4 12*5 32*3 12*15 28*5 15*10 30*9 0*4 31*6 0*32 18*10 0*14 41*4 40*8 42*6 9*10 43*8 44*9 2*8 3*7 33*10 3 33*3 45*2 0*55 35*4 0*8 20*4
-0*2 25*7 0 25 0 46*6 4*20 37*7 14*21 38*13 6*14 32*17 12*13 15*10 0*17 31*5 0*38 18*6 0*15 47*2 41*2 40*9 48*4 9*10 43*8 44*10 2*7 3*8 33*13 45*3 0*47
-35 0*5 35*7 0*10 49*2 25*6 0 25 0*2 50*2 0 50*4 4*19 37*5 51*2 14*17 52*5 38*13 6*9 32*19 53*2 12*13 15*8 0*17 31*7 0*26 21 0*9 18*3 0*2 18 0*19 47*4
-40*7 48*4 9*10 43*8 44*12 33*2 2*3 3*8 33*13 45*4 0*52 35*6 0*10 49*4 25*5 0*4 50*7 4*23 51*3 14*17 52*5 54*4 38*6 55*3 6*9 32*18 53*4 12*11 15*8 0*4
-15 0*12 31*8 0*32 21*2 18*3 0*25 47*4 40*7 48*3 9*10 43*8 44*12 33*4 2 3*8 33*13 45*5 0*51 56 35*6 0*9 49*5 25*2 0*6 57*6 58*4 4*23 14*17 52*4 54*10
-55*4 6*8 32*19 53*6 12*11 15*5 0*17 31*8 0*32 21*3 0*29 47 40*11 48 9*10 59*2 43*5 44*13 33*8 3*2 33*13 45*10 0*47 56*2 35*3 60 35*4 0*8 61*3 0 61*2
-0*2 62*4 63*3 57*3 58*5 4*15 64*4 4 51 4 14*12 65 66*5 52*5 54*9 55*4 6*7 32*21 53*5 12*9 15*9 0*2 67 0*12 31*7 0*29 21*3 0*33 40*13 9*10 59*4 43*4
-44*14 33*6 3*3 33*12 45*11 68 0*44 56*5 0 35*6 0*4 69*2 61*7 62*10 58*9 4*13 64*2 51*4 14*10 65*4 66*7 52 66*4 70*4 54 70*4 55*2 6*8 32*17 53*8 12 71
-12*7 15*2 12*2 15*7 67 0*13 31*5 0*24 72 0 72*3 0*38 40*14 9*8 59*3 43*5 44*12 33*8 3*3 33*13 45*9 68*2 0*45 56*4 0*2 35*6 0*2 69*3 61*8 62*8 58*9
-4*12 73 4 73*3 51*2 14*10 65*5 66*13 70*8 55*2 6*10 32*15 53*7 71*5 12*7 15 12 15*7 67*2 0*12 31*3 0*14 72*2 0*6 72*3 0*45 40*13 9*8 59*3 43*5 44*11
-27 33*27 74*6 68*2 0*44 56*3 0*3 35*7 0 69*3 61*9 62*9 75*5 58*2 75*3 4*9 73*8 14 76 14*8 65*5 66*14 70*8 6*10 77*4 32*8 53*10 71*7 12*4 15*10 0 67*2
-0*12 31*2 0*20 72*2 0*51 40*12 9*7 59*3 43*6 44*11 33*27 74*5 68*3 0*50 35*4 0*2 78*2 79*3 61*7 80*3 62*8 75*11 4*6 81*6 73*2 76*6 82*8 65*4 66*17
-70*6 6 83*3 6*4 77*5 32*6 53*10 71*8 12*4 15*10 0 67*2 0*11 16*2 0*76 40*10 9*7 59*2 43*7 44*11 33*28 74*2 68*7 0*50 84 78*8 61*7 80*6 85 62*3 75*17
-4*2 81*5 76*7 82*8 65*5 66*20 70*2 83*6 77*13 53*4 77*4 71*13 12*3 15*9 0 67*3 0*9 16 0*80 40*2 86*7 87*12 88*11 44 27 33*27 89*4 68*7 0*48 78*13 61*5
-90*4 85*4 91 75*18 4*2 81*3 92*2 76*4 93*4 82*9 66*22 94*2 83*6 77*22 71*15 15*9 0*2 67 0 67 0*90 86*9 87*14 95 88*11 96*4 33*18 97*4 89*3 98 68*8
-0*48 78*12 99*2 90*7 91*5 100*5 101*2 75*9 4*5 81 4*2 92*2 93*7 82*6 102 82*2 66*22 94*4 83*4 77*25 71*16 15*4 0*3 67 0*9 16 0*83 86*10 87*13 88*11
-103 96*4 33*15 104*2 97*4 89*2 98*2 0*6 68 0*51 78*8 99*4 105*4 90 106*2 91*4 100*7 101*2 75*6 0*2 4*9 92*2 93 0*3 93*2 107 82*4 102*5 66*18 94*8 83*3
-77*23 71*17 15*5 0*3 67*2 0*6 30 0*85 86*7 108 86 108 87*14 88*12 103 96*4 33*12 104*4 97*2 89*3 98*2 0*59 78*8 105*6 109*6 110*2 100*7 101 75 0*2
-111*5 4*11 92 0*2 107*6 82 112 102*8 66*15 94*9 83*2 77*23 71*17 15*5 0*3 113 0*6 30*2 0*86 86*7 108*4 87 108 87*10 88*14 96*5 33*6 104*9 97 89*3 0*61
-78*9 105*6 0 109*2 114*3 110*4 100*6 0*4 111*2 0*2 4*11 0*2 107*6 112*5 102*7 66*12 94*14 77*17 71*20 15*5 0*5 113*3 0 113 30*2 0*87 86*7 108*7 87*10
-88*14 96*5 33*3 104*9 0*4 89 0*56 115*7 78*9 0*3 105*4 0 109*2 114*2 110*4 116*6 0*10 4 117 4*7 0*3 107*5 112*9 102*3 66*13 94*15 77*16 71*19 15*4 0*5
-113*6 30 0*88 86*7 108*7 87*10 88*14 96*4 33*3 104*10 0*61 115*10 118 78 0*5 78*2 105*5 0 109 0 119*2 110*3 116*5 0*13 117*5 4*2 0*4 107*4 112*2 120
-112*7 66*5 121*8 66 94*16 71*6 77*8 71*20 122 15*2 0*6 113*5 0*92 86*10 87*13 88*14 123*2 104*15 0*61 124*3 115*9 0*6 78 0*2 105*5 0*2 125 126*3 116
-127 116 127 128*2 0*2 128*6 0*4 128 117*4 129 4 129 0*3 120*3 107 112 120*3 112*7 66*2 130 121*9 94*16 71*33 122*2 0*9 113*3 0*93 86*11 87*13 88*13
-123*3 104*12 0*64 124*2 115*8 0*7 105*2 0*4 105*5 125*2 127*3 0 127 128*18 131 129*6 0 120*10 112*5 130*2 132 130*2 121*3 94 121 94*16 71*32 122*5 0*9
-113*3 0*94 86*10 87*13 88*13 123*3 104*11 0*42 133 0*21 124*3 115*7 0*2 115*2 0*4 105*2 0*6 105*2 0*2 127*3 0*3 128*18 134 129 131 129*3 0*3 120*10
-112*4 132*5 121*2 94*19 71*30 0 122*4 0*11 113*3 0*94 86*10 87*12 88*14 135 123 136 104*10 0*46 133 0*18 124*3 115*7 0 115 0*12 105*3 0*3 127*4 0 127
-128*18 134*5 0*5 120*11 112*3 132*6 94*16 71*32 0*3 122*3 137 0*9 113*4 0*95 86*9 87*12 88*16 104*11 0*49 133 0*16 124*2 115*7 0*12 105*3 0*6 127*6
-128*18 134*5 0*4 120 134*4 120*8 112 132 138*3 132*3 94*16 71*32 0*2 137*4 0*8 113*4 0*97 86*8 139*2 87*9 88*18 104*9 0*69 115*5 0*3 140*7 141*3 0*11
-127 0*2 127*2 0*2 128*8 142*4 143*4 134*16 120*4 138*7 144*4 94*15 71*31 0*3 137*5 0*6 113*5 0*98 86*6 139*4 87*8 88*18 104*10 0*69 145 0*3 140*10
-141*3 0 105 0*10 127 0*9 146*2 142*6 143*5 134*15 120*2 138*9 144*5 94*5 71 94 71*37 0*5 137*4 0*2 113*9 0*98 86*7 139*5 87*6 88*17 104*10 0*69 145*5
-140*10 141*4 0*20 147 0*3 142*5 143*5 134*15 138*10 144*3 148*5 94 71*41 0*4 137*4 113*11 0*101 86*4 139*6 87*6 88*18 104*6 0*70 145*7 140*10 141*3
-0*24 149 142*3 143*7 134*15 138*9 144*4 148*5 71*43 0*4 137 0*2 113*7 0*106 150*3 139*6 87*6 88*18 104*5 0*15 151 0*47 152 0*6 145*9 140*9 141*4
-153*11 0*12 154 142 155*2 143*8 134*14 138*8 144*6 148*3 71*44 0*6 113*5 0*110 150*2 156*3 139*3 87 157*2 87 88*20 104*4 0*71 145*6 140*13 141 153*15
-158*3 0*2 158*2 0*2 159 155*2 160*4 143*7 134*13 138*7 144*7 148*4 71*43 0*7 113*3 0*112 150*2 156*5 157 161*2 157 88*20 104*4 0*71 145*6 140*13 141
-153*15 158*10 155*3 160*5 143*5 134*13 138*5 144*8 148*6 71*43 0*7 113 0*9 113 0*103 150*3 156*4 161*4 162 88 163*2 88*7 0 88*4 0*5 104*3 0*67 164 0*3
-145*3 140*17 153*15 158*10 155*2 160*7 143*3 165*2 0 134*11 144 138*2 144*9 148*7 166*3 71*40 0*6 113 0*51 167 0*62 150 0 150 156*4 161*5 163*4 88*4
-0*13 104*3 0*63 164 0*4 145*3 140*19 153*15 158*10 160*14 0*2 134*11 144*10 148*9 166*4 71*8 148*4 71*25 0*7 113 0*115 168*3 0 156*2 161*5 169 163
-169*2 88*3 0*14 104*3 0*67 170*4 140*19 153*15 158*9 0 160*15 0*2 134*11 144*7 148*13 166*5 148 171*3 148*5 172*2 71*22 0*7 113 0*118 168*2 0 156 168
-161*2 169 161 169*5 88*2 0*15 104*2 0 173*2 0*63 170*5 174*2 140*17 153*15 158*9 0*2 160*14 175 0*2 134*3 176 134*5 144*8 148*17 166 177 148*6 172*4
-71*22 0*6 113 0*61 178 0*58 168 0 168*3 169*8 163*2 0*16 104 173*4 0*61 170*3 174*6 140*16 153*15 158*10 0 160*15 179*2 0*2 180*2 0 134*4 144*9 148*18
-177 148*5 172*3 71*22 0 181 0*126 168*2 0*2 168 169*5 182 169*4 0*15 104 0 173*5 0*60 170*3 174*5 183*3 140*15 153*14 158*11 0 160*15 180*4 176 0*10
-144*4 148*17 177*4 148*2 172*4 71*20 181 0 181*2 0*2 113 0*70 178 0*53 168*2 0*2 168 169*2 182*4 169*2 0*18 173*6 0*58 170*4 174*6 183*3 140*15 153*13
-158*12 0 160*14 180*3 176*4 0*9 148*21 177*2 148*2 172*6 71*19 0 181*3 0*132 168 169 182*5 169 0*8 184 0*4 185*7 173*5 0*56 170*4 174*7 183*5 140*11
-186*5 187*3 153*7 158*12 0*2 160*16 176*5 0*9 148*20 177*4 172*6 71*3 188*5 71*9 0*4 181*2 0*77 178 0*53 168*3 182*7 0*7 184*2 189 0*3 185*8 173*3
-190*2 0*54 170*4 174*7 183*7 140*8 186*6 187*5 153*5 191*12 0*2 160*16 176*5 0*9 148*20 177*4 172*7 71*2 192 188*5 71*5 0*90 178 0*50 182*9 0*6 184*3
-189 0*8 185*5 0*2 193*3 0*52 174*11 183*8 140*5 186*9 187*6 153*3 191*12 0*2 160*16 176*4 0*12 148*16 0*5 172*8 192*4 188*3 0*2 71*3 0*9 194 0*82 178
-0*50 182*9 0*5 184*2 189*2 0*5 195 0*7 196*2 193*4 0*51 174*11 183*9 140*3 186*10 187*8 191*14 0*2 160*13 176*5 0*14 148*14 0*7 172*5 188*3 192*3
-188*2 0*3 71*2 0*10 194 0*23 197 0*110 182*9 0 182*2 184*3 189*2 0*9 198 0*2 196*3 193*4 199*3 200 201 0*47 174*10 183*10 186*12 187*8 191*15 0 160*9
-202*3 176*5 0*16 148*12 0*9 172*4 188*3 192*4 188 0*2 71*3 0*9 194*3 0*135 182*11 203*2 204*2 0*9 198*2 0*4 193 0*55 174*10 183*10 186*12 187*8 191*14
-205 0*2 160*2 202 160*4 202*5 176*4 0*16 148*10 0*11 172*4 188*7 192 188 0*13 194*3 0*137 182*9 203*2 204 0 206*2 0*23 207 0*36 208*2 0*6 174 209*2
-174*8 183*10 186*11 187*9 191*13 205*3 0 160*2 202*10 0*20 148*10 0*11 172*5 188*6 192*2 210 0*3 71*2 0*7 194*3 0*22 197 0*117 182 0*2 182*2 203*4
-206*5 0*21 211 0*36 208*2 0*6 209*4 174 183 174*5 183*10 186*10 187*9 191*14 205*4 0 202*10 0*21 148*8 0*13 172*5 188*7 192 210*2 0*11 194*3 0*145
-203*3 206*4 212*2 0*65 209*6 183*10 213*2 186*14 187*8 191*15 205*5 0 202*7 0*24 148*6 0*17 172*2 188*6 192 214*2 210 0*11 194*4 0*146 215*2 206 212*4
-0 216 0*21 217 0*42 218*3 209*2 183*9 213*4 186*3 219*3 186*6 219 187*8 191*14 220*5 205*2 202*5 0*26 148*7 0*17 172 188*3 214*6 210*2 0*10 194*5 0*19
-221 0*127 212*5 0 216 0*9 216 0*9 222 0*44 209 223*2 224 209*2 183*7 213*6 186*2 219*10 225 187*7 191*14 220*6 226*2 202 0*8 202*2 0*20 148*5 0*12 148
-0*5 172 188*4 214*5 210*2 0*10 194*6 0*147 212*4 0*9 216*2 0*2 227 0*8 228 0*43 223*2 224*6 183*4 213*7 229 219*12 187*8 191*9 230 191*2 220*7 226 231
-0*4 231*3 0*21 148 0*2 148*5 0*12 148 0*4 172*2 188 0*2 188 214*3 210*4 0*4 194 0*4 194*7 0*36 232 0*2 232*3 0*106 233*3 0*7 216*3 227*7 0 227*3 228
-0*45 224*8 183 234 183 213*2 235*3 236 229*3 219*10 225 187*7 237 191*9 230*2 220*9 231*9 0*20 148*2 0*2 148*4 0*12 148 0*4 172*2 188 0*3 214*2 210*4
-0*5 210 0*4 194*7 0*40 232 0*2 232*2 0*104 233*2 238 0 238*3 0*2 216*3 227*12 0*47 224 239*2 224*3 234*5 235*3 236 229*2 219*10 225 187*7 237*3 230*10
-220*9 231*8 0*21 148*2 0*2 148*3 240*2 0*11 148 0*5 188*2 0*3 210*6 0*9 194*8 0*39 232 241*2 0 232*2 0*105 233 238*6 216*4 227*13 0*46 239*3 224*3
-234*5 235*4 236 229 219*9 225*3 187*4 237*5 230*10 220*12 231*5 0*26 148 0*2 240*2 0*11 148 0*3 188*4 0*3 210*3 0*10 194*10 0*10 242 0*6 242 0*4 242*3
-0*15 232 0*2 232 0*106 238*5 216*6 227*11 243*3 0*45 239*2 244*3 234*5 235*4 236 229 219*9 225*3 237*10 230*9 220*13 231*3 0*30 240*2 0*11 148 0*4
-188*4 0*15 194*10 0*7 245 0*11 242 0*2 242 0 242 0*3 246 0*12 232 0*2 232 0*110 216*8 227*9 243*4 0*46 244*2 234*6 235*4 236 229 219*7 225*5 237*11
-230*9 220*11 231*3 0*23 247*2 0*6 240*2 0*17 188 248 188 0*14 249*2 194*9 0*6 245 0*35 232 0 232 0*110 216*10 227*7 243*4 250*3 251 0*43 244*3 234*4
-235*3 0*5 219*4 225*6 237*12 230*8 220*10 231*4 0*23 247*2 0*21 252*2 0*2 248*4 0*12 249*4 194*2 0*4 194 253 0*5 245*2 0*19 242 0*15 232 0*112 216*10
-227*7 254 243*2 250*4 251*2 255 0*42 244 234 0*12 219*3 225*7 237*4 256 237*3 257*5 230 257 230*4 258*2 220*7 231*5 0*25 247 0*21 252*4 248*5 0*3 252
-0*6 259 249*4 194 0*5 253*2 0*5 245 0*35 232 0*113 216*11 227*3 254*4 243*2 250*4 251*2 255 0*59 260 225*6 237*2 261*2 256*4 257*8 262*3 258*5 220
-258*2 231*5 0*26 247 0*21 252*5 248*4 0*2 252*3 0*4 249*3 253*2 0*7 253*3 0*3 245 0*149 216*12 227*3 254*4 243*3 250*3 251 255*3 0*60 225*6 261*2
-256*5 257*8 262*4 258*6 231*5 0*27 247 0*22 252*5 248*4 252*5 0 249*4 253*4 0*6 253*2 263*2 0*139 264 0*12 216*9 265*3 227*3 265 254*4 243 266*4 255*5
-0*56 267 0 260*2 268*2 261*5 256*4 257*9 262*4 258*6 231*4 0*28 247 0*23 252*6 248 269 252*4 270 249*2 270 249*2 253*5 0 253 0*2 253*2 263*3 0*139
-264*2 0*10 271*2 216*8 265*7 254*4 266*6 255*5 0*54 267 0*2 268*5 261*4 256*5 257*7 262*4 258*7 231*3 0*29 247 0*23 252*11 270*7 253*11 263*6 0 263*2
-0*38 272 0*94 264*3 0*8 271*6 273 216*4 265*8 254*2 265 266*6 255*6 0*56 268*5 261*4 256*6 257*6 262*4 258*7 231*2 0*30 247 0*24 252*10 270*7 253*10
-263*11 0*38 272 0*94 264*2 0*8 271*5 273*3 216*4 265*11 266*6 255*6 274*2 0*49 260 0*3 268*5 261*3 256*7 257*5 275*2 276*4 258*6 231 0*57 252*9 270*7
-253*9 263*15 0*4 277*3 0*3 277*2 0*24 272*2 0*102 271*4 273*7 265*14 266*4 255*6 274*4 0*51 268*3 261*4 256*6 257*7 275 278 276*6 258*4 0*58 252*10
-270*6 253*9 263*17 0 277*10 0*36 279 0*87 273*4 271*2 273*7 216 265*13 266*5 255*5 274*9 0*48 268*2 261*4 256*5 257*8 278*2 276*7 258*2 0*60 252*9
-270*5 253*11 263*16 277*13 280 0*30 279 0*89 273*5 271 273*7 281*2 265*13 266*4 255*5 274*11 0*48 261*4 256*5 257*9 276*10 258 0*15 282 0*45 252*9
-270*4 253*11 263*16 277*13 280*2 0*3 280 0*115 273*12 281*4 265*11 266*5 255*5 274*13 0*47 283 256*7 257*10 276*10 0*13 282 0*48 252*14 253*10 263*9
-0*2 263*4 277*11 0*2 280*2 0*3 284 0*116 273*11 281*4 265*11 266*6 255*3 285*2 274*12 0*47 283*5 256*3 257*10 276*10 0*65 252*11 253*10 263*9 0*3
-263*3 277*9 0*5 280 284 0*119 273*10 286 281*5 265*10 266*5 255*4 285*2 274*6 287*2 274 287 274 287 0*48 283*4 256*2 283*3 257*8 276*10 0*66 252*9
-253*11 263*6 0*6 263*3 277*7 0*7 284*4 0*19 288 0*8 289 0*88 273*11 286*4 281 265*4 290*2 265*4 266*5 255*4 285*2 274*6 287*6 0*48 283*9 257*7 291*2
-276*9 0*71 252*4 253*10 292*3 263 0 263 0*6 263*4 277*3 0*2 277*3 0 277*2 0*4 284*5 0*116 273*11 286*4 265*2 290*4 293*7 266*3 255*2 285*3 274*3 294*6
-295*3 0*48 283*9 257*7 291*4 276*7 0*6 282*2 0*71 253*6 0*16 296 0 296 0*3 277*7 0*5 284*3 0*59 297 0*56 273*11 286*3 298*3 290*4 293*10 285*5 294 274
-294*6 295*2 0*49 283*9 257*7 291*5 299 276*5 300 0*15 301 0*48 302 0*14 253*4 0*18 296*2 0*5 277*4 0*8 284*2 0*3 284 0*27 303 0*84 273*12 298*4 290*5
-293*9 285*5 294*8 295 0*51 283*10 291 257*3 291*5 299*2 276*3 300*3 0*2 304 0*86 305*4 0*2 305 0*5 296*2 0*8 277*3 0*5 284 0*5 284 0*112 273*12 298*5
-290*4 293*9 285*5 294*8 0*51 283*11 291*4 257*2 291*3 299 300*7 0*2 304*2 0*3 306*2 0*80 305*7 0*4 296*3 0*16 284 0*26 307 0*91 273*12 298*7 290
-293*10 308*5 294*7 0*51 283*10 291*11 299*2 300*6 0*7 306*2 0*80 305*7 0*4 296*3 0*22 309*2 0*45 310 0*66 273*11 298*9 293*9 308*5 294 308 294*5 0*51
-283*10 291*10 300*2 299*2 300*5 0*6 306*3 0*75 311*4 305*7 0*5 296*5 0*20 309*2 0*16 312 0*27 310*3 0*66 273*10 298*9 293*8 308*11 294*2 0*51 283*10
-291*8 300*4 299*2 300*5 0*5 306*5 0*72 311*6 305*8 0*4 296*5 0*20 309*2 0*12 313 0*24 310 0*2 310 0*5 310*3 0*64 273*10 298*11 293*5 308*13 294 0*50
-283*11 291*7 314*3 300*8 0*4 306*6 0*9 301 0*63 311*6 305*9 0 296 0 296*5 0*4 296 0*16 309*2 0*8 313*5 0*27 310*2 0*3 310 0 310*3 0*2 310 0*60 273*9
-298*11 293 315*3 293 308*13 294 0*51 316*7 283*4 291*4 314*6 300*5 0*6 306*6 0*69 311 0*2 311*7 305*9 296*9 0 296 0*2 296 0*16 309 0*8 313*5 0*37 310
-0*3 310 0*59 273*5 0 317*2 298*11 315*5 308*13 0*52 316*9 318*5 314*7 300*4 0*7 306*6 0*72 311*7 305*9 296*9 0*17 319 0*3 309 0*8 313*5 0*3 312 0*33
-310 0 310 0*63 273*2 0*3 317*2 298*7 320*2 298 315*7 308*11 0*53 316*8 318*5 314*7 300*3 0*8 306*5 0*14 301 0*57 311*8 305*9 296*10 0 296 0*8 319 0*4
-319 0*5 309 0*11 313 0*2 312*2 0*30 310 0*73 317 298*7 320*4 315*7 308*11 0*10 321 0*42 316*8 318*7 314*5 300*2 0*9 306*5 0*8 301 0*57 311*14 305*9
-296*11 0*15 319 0 319 0*52 310 0*3 322*2 0*65 317*2 298*6 320*4 315*6 308*11 0*55 316*7 318*7 314*4 300*4 0*7 306*6 0*6 323 0*58 311*15 305*9 296*15
-0*6 319 0*5 319*3 0*40 310 0*81 317*2 298 324*2 325*3 320*6 315*3 308*12 0*55 316*6 318*9 326*2 300*5 0*7 306*5 0*65 311*16 305*9 296*13 0 296 0*13
-319*2 0*42 310 0*14 322 0*63 317*4 324*2 325*3 327 320*5 315*2 308*10 0*58 316*6 318*7 326*5 300*4 0*7 306*5 0*65 311*16 305*9 296*14 0*79 328 0*57
-317*3 325*3 324 325*2 327*3 320*5 308*8 0*60 316*6 318*7 326*5 300*3 0*9 306*4 0*65 311*16 305*9 296*14 0*137 317*2 329*2 325*4 327*5 320*3 308*7 0*63
-316*5 326 318*2 326 318*2 326*6 300 0*11 306*2 0*67 311*16 305*9 296*15 0*101 330 0*34 317*2 329*3 331 327*7 320*3 327 308*6 0*63 316*5 326 318 326*9
-332 300 0*80 311*16 333*12 296*12 0*62 310 0*73 317*2 329*3 331 327*8 320 327 308*7 0*63 316*5 326*13 0*81 311*15 333*12 296*13 0*134 317*2 334 335*2
-329*2 327*9 308*8 0*64 316*4 326*13 0*80 311*16 333*12 296*11 336*2 0*134 317*2 334 335*3 329 327*8 308*7 0*67 326*10 337*2 326*3 0*83 311*14 333*12
-336*13 0*27 338 0*106 317*2 334*3 335 327*8 339*2 308*6 0*67 326*14 0*84 311*14 333*12 336*12 0*135 317 334*4 335 327*8 339*3 308*4 0*69 326*12 0*85
-311*11 340*3 333*12 336*12 0*135 317*2 341*3 342*2 327*7 339*5 308 0*70 326*11 0*86 311*11 0*7 333*8 336*12 0*135 317*2 341*3 342*2 327*7 339*4 308
-0*71 326*10 0*87 311*9 0*10 333*7 336*11 0*136 317*2 341*3 342*2 327*2 343*5 339*4 0*72 326*4 0*93 311*5 0*3 311 0*11 333*6 344 336*9 0*21 338 0*114
-317*3 341*3 342*2 325*2 343*7 339 0*191 333*5 344*3 336*7 0*22 338*2 0*112 317*2 325 341*2 325*5 343*7 0*196 333 344*7 336*2 0*24 338*2 0*110 317*3
-325*8 343*6 0*44 345 0*152 333 344*9 0*24 338*3 0 338 0*107 317*3 325*8 343*5 0*199 344*3 0 344*2 0*27 338*5 0*107 317*2 325*9 343 0*208 346*2 0*26
-338*3 0*109 317*2 325*9 343 0*206 346 0*3 346 0*23 338 0*2 338*2 0*109 317*2 325*9 0*207 346*5 0*23 338*4 0*109 317*3 329*9 0*208 346*4 0*22 338*3
-0*111 317*3 329*7 0*211 346*2 0*21 338*4 0*10 347 0*101 317*4 329*6 0*232 338*5 0*113 317*4 329*6 0*231 338*5 0*113 317*4 348*7 0*115 349*3 0*114
-338*3 0*114 317*4 348*7 0*349 317*4 348*6 0*134 349*2 0*214 350*2 348*7 0*135 349*3 0*213 350*3 348*4 0*235 338 0*117 350*4 348*3 0*7 351*5 0*342
-350*6 348 0*8 351 0*228 338 0*115 350*6 352 0*354 350*5 352*4 0*27 353*2 0*326 350*4 0*357 350 0*40 353 0*720 353 0*358 353 0*340 352*4 0*701 350*4
-352*3 0*351 350*6 352*4 0*349 354 352*9 0*106 355*4 356*3 0*34 357*5 358*12 0*185 352*11 0*99 355*11 356*8 0*22 359 357*11 358*23 360*40 361*2 0*118
-362*13 352*12 0*91 355*19 356*14 0*13 359*4 357*11 358*23 360*40 361*6 0*114 362*13 352*11 0*85 355*26 356*20 0*4 359*7 357*11 358*23 360*40 361*10
-0*110 362*13 352*11 0*53 326*3 363*25 355*30 356*23 359*8 357*11 358*23 360*40 361*14 0*106 362*13 352*11 0*51 326*5 363*25 355*30 356*23 359*8 357*11
-358*23 360*40 361*18 0*102 362*13 352*10 0*52 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*20 0*100 362*13 352*10 0*38 362*2 0*12 326*5 363*25
-355*30 356*23 359*8 357*29 311*45 361*20 0*100 362*13 352*10 0*33 362*7 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*20 0*100 362*13 352*9
-0*30 362*11 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*20 0*100 362*13 352*21 0*13 362*16 0*12 326*5 363*25 355*30 356*23 359*8 357*29
-311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30
-356*23 359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12
-326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*50 0*70 362*13
-352*32 362*18 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45
-361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30 356*23
-359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5 363*25 355*30 356*23 359*8 357*29 311*45 361*50 0*70 362*13 352*32 362*18 0*12 326*5
-363*25 355*30 356*23 359*8 357*29 311*45 361*1460
+0*2258 1*19 0*13 2*30 0*288 3*7 1*25 2*46 0*72 4*2 0*203 3*12 1*21 2*54 0*57 4*20 0*11 5*3 0*7 5*11 0*158 6 3*17 1*17 2*57 0*21 7*25 4*3 0*5 4*24 0*10
+5*5 0*7 5*12 0*148 8 6*8 3*17 1*15 9 2*46 10*9 0*23 7*25 0*2 4*2 0*8 4*16 0*13 5*4 0*10 5*17 0*137 8*7 6*8 3*17 1*11 9*8 2*43 10*7 0*25 7*23 0*59 5*18
+0*129 11*2 8*10 6*8 3*17 1*11 9*9 2*42 10*7 0*28 7*15 0*39 4*4 0*11 5*3 0*3 5*23 0*45 12*3 0*78 11*4 8*10 6*8 3*17 1*9 0 9*11 2*41 10*6 0*31 7*5 0 7*7
+0*31 4*12 0*11 5*3 0*3 5*28 0*20 12*9 0*3 12*7 0 12*4 0*76 11*5 8*10 6*8 3*6 13*2 3*9 1*7 0*8 9*6 2*48 0*71 4*13 0*12 5*35 0*19 12*20 0*80 11*6 8*10
+6*8 3*17 1*7 0*18 2*44 0*34 7*2 0*33 4*9 0*16 5*33 12*6 0*5 12*4 0*6 12*20 0*82 11*6 8*10 6*8 3*17 1*10 0*16 2*40 0*71 4*7 0*9 14*10 5*33 12*20 0 12*2
+0 12*2 0*2 12*6 0*88 11*7 8*10 6*14 3*11 1*12 0*15 2*38 0*70 4*8 0*10 14*11 5*32 12*20 0 15*2 0*4 15*7 16*6 0*29 17*6 0*14 18*8 0*23 11*9 8*10 6*18
+3*7 1*16 0*12 2*33 19*4 0*10 20*3 0*29 20*8 0*20 4*8 0*8 14*13 5*33 12*19 15*12 16*19 0*16 17*5 0*13 21*2 18*21 0*8 11*13 8*10 6*20 3*5 1*19 0*10 2*32
+19*4 0*10 20*3 0*24 20*15 4 0*19 4*10 0*3 14*16 5*29 12*22 15*9 16*23 0*3 17*10 0 17*3 0*12 21*5 18*21 22*3 23 11*16 6*32 3*4 1*19 0*10 2*35 0*35
+20*12 24*3 20 4*8 0*9 4*4 0*2 4*3 0 4*8 14*15 5*26 12*27 15*9 16*20 17*23 0*7 21*6 18*21 22*3 23*2 11*15 6*32 3*4 1*21 0*9 2*31 0*36 20*6 25 20 25*2
+24*6 4*38 14*17 5*24 12*26 15*8 16*22 17*26 0*4 21*5 18*21 22*3 23*2 11*16 8 6*30 3*4 1*24 0*6 2*26 0*9 26*2 0*29 20*5 25*7 24*7 4*36 14*16 5*25 12*24
+15*8 16*19 17*33 0 21*6 18*21 22*3 23*4 11*14 8*5 6*13 3*17 1*25 0*5 2*23 0*7 26*12 0*24 20*4 25*9 24*6 4*34 14*19 5*23 12*24 15*10 16*18 17*33 21*7
+18*21 22*3 23*6 11*12 8*9 6*9 3*16 27*2 1*23 0*6 2*20 0*10 26*12 0*23 20*4 25*10 24*6 4*32 14*22 5*23 12*25 15*3 28*5 29 16*12 30*7 17*21 0*2 17*6 0*2
+21*7 18*21 22*3 23*6 11*12 8*15 6*3 3*15 27*6 1*19 0*8 2*16 0*13 26*13 0*20 20*6 25*8 24*8 4*29 14*27 5*20 12*27 28*7 29*5 16*3 30 16*3 30*11 31*4
+17*13 0*7 21*5 0*2 21*4 18*21 22*3 23*8 11*10 8*18 3*15 27*7 1*17 0*10 2*14 0*15 26*9 0*21 20*6 25*9 24*9 4*29 14*26 5*22 32*2 12*24 28*7 29*5 30*18
+31*6 17*12 0*8 21*3 0 21*5 18*21 22*3 23*9 11*9 8*18 3*17 27*4 1*3 33 1*14 0*11 2*12 0*31 34*4 0*9 20*8 25*8 24*11 4*29 14*25 5*22 32*2 12*26 28*6
+29*4 30*18 31*7 17*3 31 17*6 0*13 21*5 18*21 22*3 23*11 11*7 8*18 3*17 27*2 1*5 33*6 1*8 0*13 2*10 0*33 34*2 0*5 35 0*4 20*9 25*6 0 24*10 4*27 14 4
+14*27 5*19 32*5 12*25 28*5 15*7 30*15 31*13 17 0*10 21*3 0*3 21*6 18*21 22*3 23*14 11*4 8*18 3*17 1*7 33*8 1*6 36 0*13 2*8 0*39 35*3 0*4 20*9 25*6
+37*2 24*7 4*19 38*2 4*3 14*25 39*8 5*20 32*5 12*5 32 12*16 28*6 15*8 30*11 0*2 30*2 31*12 0*19 21*6 18*20 40*4 41*2 42 41*8 43*7 8*10 44*8 45*7 3*10
+1*7 33*8 1*4 33*2 36*2 0*15 2*5 0*35 35*7 0*4 20*8 25*8 37 24*2 46*5 4*19 38*2 4 38*3 14*23 39*12 5*17 32*4 12*5 32*3 12*15 28*5 15*10 30*9 0*3 31*8
+0*2 31*2 0*26 21 18*11 0*12 40 42*4 41*8 43*6 8*10 44*8 45*9 3*8 1*7 33*10 1 33*3 36*3 0*52 35*7 0*7 20*5 25*10 0 46*6 4*20 38*7 14*21 39*13 5*14
+32*17 12*13 15*11 0*2 15*2 0 30*7 0 31*10 0*23 21*2 0*9 18*9 0*14 47*2 42*2 41*9 48*4 8*10 44*8 45*10 3*7 1*8 33*13 36*4 0*46 35 0*4 35*8 0*7 20*2
+49*3 25*9 50*8 4*19 38*5 51*2 14*17 52*5 39*13 5*9 32*19 53*2 12*13 15*9 0*15 31*8 0*25 21*2 0*7 18*10 0*15 47*6 41*7 48*4 8*10 44*8 45*12 33*2 3*3
+1*8 33*13 36*5 0*51 35*7 0*8 49*5 25*7 0 50*8 4*23 51*3 14*17 52*5 54*4 39*6 55*3 5*9 32*18 53*4 12*11 15*9 0*3 15 0*11 31*9 0*31 21*3 18*7 0*20 47*5
+41*7 48*3 8*10 44*8 45*12 33*4 3 1*8 33*13 36*7 0*48 56*2 35*6 0*8 49*6 25*2 49 25 0*2 57*2 58*6 59*4 4*23 14*17 52*4 54*10 55*4 5*8 32*19 53*6 12*11
+15*6 0*16 31*9 0 31*3 0*23 21*7 18*4 0*24 47*2 41*11 48 8*10 60*2 44*5 45*13 33*8 1*2 33*13 36*11 0*45 56*3 35*3 61 35*5 0*6 62*7 63*6 57*3 58*3 59*5
+4*15 64*4 4 51 4 14*12 65 66*5 52*5 54*9 55*4 5*7 32*21 53*5 12*9 15*10 67*3 0*11 31*8 0*2 31*4 0*20 68*2 21*5 0*30 41*14 8*10 60*4 44*4 45*14 33*6
+1*3 33*12 36*11 69 0*44 56*6 35*7 0*2 70*3 62*7 63*10 59*9 4*13 64*2 51*4 14*10 65*4 66*7 52 66*4 71*4 54 71*4 55*2 5*8 32*17 53*8 12 72 12*7 15*2
+12*2 15*7 67*2 0*11 31*7 0*10 68*2 0*6 68*11 21 0*35 41*15 8*8 60*3 44*5 45*12 33*8 1*3 33*13 36*9 69*2 0*44 56*6 35*8 70*4 62*8 63*8 59*9 4*12 73 4
+73*3 51*2 14*10 65*5 66*13 71*8 55*2 5*10 32*15 53*7 72*5 12*7 15 12 15*7 67*2 0*11 31*6 0*11 68*16 0*40 41*14 8*8 60*3 44*5 45*11 27 33*27 74*6 69*2
+0*44 56*5 35*8 75 70*3 62*9 63*9 76*5 59*2 76*3 4*9 73*8 14 77 14*8 65*5 66*14 71*8 5*10 78*4 32*8 53*10 72*7 12*4 15*10 67*3 0*11 16 31*3 0*17 68*4
+0*50 41*13 8*7 60*3 44*6 45*11 33*27 74*5 69*4 0*47 35*8 79*2 75*3 62*7 80*3 63*8 76*11 4*6 81*6 73*2 77*6 82*8 65*4 66*17 71*6 5 83*3 5*4 78*5 32*6
+53*10 72*8 12*4 15*10 67*4 0*9 16*3 31 0*73 41*12 8*7 60*2 44*7 45*11 33*28 74*2 69*8 0*45 35*3 79 84 79*8 62*7 80*6 85 63*3 76*17 4*2 81*5 77*7 82*8
+65*5 66*20 71*2 83*6 78*13 53*4 78*4 72*13 12*3 15*9 67*4 0*8 16*3 0*77 41*4 86*7 87*12 88*11 45 27 33*27 89*4 69*8 0*46 79*14 62*5 90*4 85*4 91 76*18
+4*2 81*3 92*2 77*4 93*4 82*9 66*22 94*2 83*6 78*22 72*15 15*10 67*5 0*6 16*3 0*80 86*9 87*14 95 88*11 96*4 33*18 97*4 89*3 98 69*8 0*46 79*14 99*2
+90*7 91*5 100*5 101*2 76*9 4*5 81 4*2 92*2 93*7 82*6 102 82*2 66*22 94*4 83*4 78*25 72*16 15*5 0 67*3 0*7 30 16*2 0*81 86*11 87*13 88*11 103 96*4
+33*15 104*2 97*4 89*2 98*3 0*2 105 69*4 0*49 79*9 99*4 106*4 90 107*2 91*4 100*7 101*2 76*7 4*10 92*2 93*6 108 82*4 102*5 66*18 94*8 83*3 78*23 72*17
+15*5 0 67*4 0*5 30*4 0*82 86*8 109 86 109 87*14 88*12 103 96*4 33*12 104*4 97*2 89*3 98*3 0*57 79*9 106*6 110*6 111*2 100*7 101 76*2 0 112*5 4*11 92*2
+108*7 82 113 102*8 66*15 94*9 83*2 78*23 72*17 15*6 0 114*3 67 0*3 30*4 0*84 86*8 109*4 87 109 87*10 88*14 96*5 33*6 104*9 97 89*4 98 89*2 0*57 79*9
+106*6 110*3 115*3 111*4 100*7 0*3 112*4 4*12 108*7 113*5 102*7 66*12 94*14 78*17 72*20 15*6 0*3 114*6 30*3 0*86 86*7 109*7 87*10 88*14 96*5 33*3
+104*12 89*3 0*3 89*2 0*49 116*8 79*10 106*6 110*3 115*2 111*4 117*6 0*9 4*2 118 4*8 0 108*6 113*9 102*3 66*13 94*15 78*16 72*19 15*5 0*3 114*7 30*2
+0*87 86*7 109*7 87*10 88*14 96*4 33*3 104*11 0*59 116*11 119 79 116 0 79*2 0 79*2 106*6 110*2 120*2 111*3 117*6 0*3 121*4 0*4 118*6 4*3 0*2 108*5
+113*2 122 113*7 66*5 123*8 66 94*16 72*6 78*8 72*20 124 15*4 0*4 114*7 0*89 86*11 87*13 88*14 125*2 104*16 0*59 126*4 116*10 0*3 106 79*2 0 106*7 120
+127 128*3 117 129 117 129 121*15 118*4 130 4 130*2 0*2 122*3 108 113 122*3 113*7 66*2 131 123*9 94*16 72*33 124*3 0*8 114*5 0*91 86*11 87*13 88*13
+125*3 104*14 0*61 126*3 116*12 0*2 106*4 0 106*7 127*2 129*5 121*18 132 130*7 122*10 113*5 131*2 133 131*2 123*3 94 123 94*16 72*32 124*5 0*9 114*4
+0*92 86*11 87*13 88*13 125*3 104*12 0*41 134*2 0 134*2 0*17 126*3 116*12 0*2 106*3 0*5 106*4 129*7 121*18 135 130 132 130*3 0*2 122*11 113*4 133*5
+123*2 94*19 72*31 124*5 0*10 114*4 0*93 86*10 87*12 88*14 136 125 137 104*11 0*44 134*5 0*15 126*3 116*11 0*4 106*2 0 106*7 0*2 129*6 121*18 135*5 130
+0*2 122*13 113*3 133*6 94*16 72*34 124*4 138 0*7 114*7 0*93 86*10 87*12 88*16 104*11 0*48 134*3 0*14 126*3 116*7 0*3 139*5 140*4 106*5 0*3 129*7
+121*18 135*6 0*2 122*2 135*4 122*8 113 133 141*3 133*3 94*16 72*32 0 138*9 0*3 114*6 0*95 86*9 142*2 87*9 88*18 104*10 0*49 134*2 0*14 126*3 116*6
+139*9 140*4 106*4 0*5 129*7 121*9 143*4 144*4 135*16 122*4 141*7 145*4 94*15 72*32 0*2 138*5 0*2 114*2 0 114*7 0*96 86*7 142*4 87*8 88*18 104*10 0*68
+146*5 139*10 140*4 106*2 147 0*8 129*6 121 0*2 148 149*2 143*6 144*5 135*15 122*2 141*9 145*5 94*5 72 94 72*38 0*3 138*5 0 114*11 0*97 86*7 142*5 87*6
+88*17 104*11 0*67 146*6 139*10 140*4 0*11 129*4 0*5 148*3 150 143*5 144*5 135*15 141*10 145*3 151*5 94 72*41 0*3 138*5 114*12 0*98 86*6 142*6 87*6
+88*18 104*8 0*59 152*2 0*7 146*7 139*10 140*4 153*2 0*7 153*2 0*11 150*2 143*3 144*7 135*15 141*9 145*4 151*5 72*43 0*2 138*4 114*9 0 114*3 0*100 86
+154*3 142*6 87*6 88*18 104*6 0*13 155*2 0*46 152*2 0*6 146*9 139*9 140*4 153*14 0*8 156*2 143 157*2 144*8 135*14 141*8 145*6 151*3 72*45 0*3 138 114*7
+0*5 114*2 0*101 154*3 158*3 142*3 87 159*2 87 88*20 104*5 0*69 146*7 139*13 140 153*15 160*9 161 157*2 162*4 144*7 135*13 141*7 145*7 151*4 72*45 0*4
+114*4 0*7 114*2 0*102 154*3 158*5 159 163*2 159 88*20 104*4 0*64 152*2 0*4 146*7 139*13 140 153*15 160*10 157*3 162*5 144*5 135*13 141*5 145*8 151*6
+72*44 0*5 114*3 0*8 114 0*100 154 0*2 154*3 158*4 163*4 164 88 165*2 88*13 0*2 104*6 0*62 166 152*2 166*2 0*2 146*4 139*17 153*15 160*10 157*2 162*7
+144*3 167*2 135*12 145 141*2 145*9 151*7 168*3 72*41 0*5 114*2 0*9 114 0*40 169*2 170*2 0*56 154 0*2 154*3 158*4 163*5 165*4 88*6 0*2 88*4 0*4 104*4
+0*61 166*6 146*4 139*19 153*15 160*10 162*15 135*12 145*10 151*9 168*4 72*8 151*4 72*26 0*5 114*3 0*52 170*2 0*59 171*5 158*2 163*5 172 165 172*2 88*4
+0*12 104*4 173*3 0*58 166*5 174*5 139*19 153*15 160*10 162*16 135*12 145*7 151*13 168*5 151 175*3 151*5 176*2 72*23 0*5 114*3 0*10 114*3 0*42 170*2
+0*58 171*4 158*2 171 163*2 172 163 172*5 88*3 0*13 104*3 173*4 0*61 174*6 177*2 139*17 153*15 160*10 162*15 178 179 135*4 180 135*5 145*8 151*17 168
+181 151*6 176*4 72*23 0*4 114*3 0*2 114 0*9 114*2 0*42 170*2 0 170*2 0 170*2 0*51 171 0*2 171*6 172*8 165*3 0*14 104*2 173*5 0*59 174*4 177*6 139*16
+153*15 160*11 162*15 179*2 182*4 135*5 145*9 151*18 181 151*5 176*3 72*23 183*2 0*2 114 0 114 0*3 114 0*9 114 0*49 170*3 0*50 171 0*2 171*6 172*5 184
+172*4 0*13 104*4 173*6 0*58 174*4 177*5 185*3 139*15 153*14 160*11 162*16 182*4 180*3 0*2 145*10 151*17 181*4 151*2 176*4 72*20 183 72 183*2 114*4 0*5
+114 0*9 114 0*11 114*2 0*38 170*3 0 170*2 0*49 171*3 0 171*2 172*2 184*4 172*3 0*13 186*4 173*7 0*56 174*5 177*6 185*3 139*15 153*13 160*12 162*15
+182*3 180*5 0*7 145 151*21 181*2 151*2 176*6 72*20 183*3 0 114 0*73 170*4 0*48 171*2 0*2 171*2 172 184*5 172*2 0*5 187 0 187 0*3 186*8 173*6 188 0*53
+174*5 177*7 185*5 139*11 189*5 190*3 153*7 160*13 162*17 180*6 0*7 151*21 181*4 176*6 72*3 191*5 72*11 0 183*3 0*77 170*5 0*49 171*3 184*7 0*4 187*5
+192*2 186*10 173*3 188*2 193*2 0*51 174*5 177*7 185*7 139*8 189*6 190*5 153*5 194*13 162*17 180*5 0*8 151*21 181*4 176*7 72*2 195 191*5 72*7 0*5 183*2
+196 0*79 170*3 0*49 184*10 0*3 187*5 192*2 0*6 186*6 173 197 193*4 0*50 177*12 185*8 139*5 189*9 190*6 153*3 194*13 162*17 180*5 0*10 151*19 0*3 176*8
+195*4 191*4 72*5 0*3 183*2 0*3 196*2 0*12 114*2 0*7 198*2 0*57 170*3 0*41 171*3 0*4 184*11 0*3 187*3 192*2 0*5 199*3 186*5 197*2 193*4 0*51 177*11
+185*9 139*3 189*10 190*8 194*15 162*14 180*6 0*12 151*16 0*5 176*6 191*3 195*3 191*4 72*4 0*8 196*3 0*22 198 0*20 200 0*36 170*2 0*40 171 0 171*3 0*5
+184*13 187*3 192*2 0*8 201*3 197*4 193*4 202*3 203 204*2 0*45 177*11 185*10 189*12 190*8 194*16 162*9 205*3 180*7 0*13 151*14 0*7 176*5 191*3 195*4
+191*2 0 72*3 0*9 196*3 0*22 198 0*111 184*12 206*2 207*2 0*2 208*2 0*4 201*4 197*3 193*2 0 193 202*3 209 210 211 212 0*35 213*2 0 213 0*5 177*11
+185*10 189*12 190*8 194*14 214*2 162*3 205 162*4 205*5 180*4 0*15 151*12 0*9 176*5 191*7 195 191 215 0*3 72*2 0*6 196*4 0*22 198*2 0*43 170 0*68
+184*10 206*2 207*2 208*5 0*3 201*2 0*14 216 217*2 0*34 213*4 0*5 177 218*2 177*8 185*10 189*11 190*9 194*13 214*4 162*2 205*10 180*3 0*17 151*10 0*11
+176*5 191*6 195*2 215*2 0*2 72*2 0 72 0*4 196*4 0*22 198*2 0*114 184*7 206*4 208*6 0 219*3 0*14 220 0 221 0*36 213*3 0*4 218*5 177 185 177*5 185*10
+189*10 190*9 194*14 214*4 205*12 0*20 151*9 0*11 176*6 191*7 195 215*3 0 72*4 0*2 72*2 196*4 0*22 198*2 0*120 184 206*3 208*4 222*3 219*3 0*17 223*2
+0*35 213*2 0*5 218*6 185*10 224*2 189*14 190*8 194*15 214*5 205*10 0*21 151*8 0*12 176 0 176*4 191*6 195 225*2 215*2 0*7 72 0 196*6 0*19 198*2 0*22
+226*2 0*98 206*2 227*2 208 222*5 219*3 0*17 228 229 230 0*42 231*3 218*2 185*9 224*4 189*3 232*3 189*6 232 190*8 194*14 233*5 214*2 205*6 0*25 151*7
+0*11 151*3 0*2 176*2 191*3 225*6 215*2 0*9 196*7 0*18 234*2 0*126 222*6 219 0*7 219*3 220 235 210 220*2 0 220 0*2 236 228 230 0*42 218 237*2 238 218*2
+185*7 224*6 189*2 232*10 239 190*7 194*14 233*6 240*2 205*2 0*4 241 205*4 0*16 151*2 0 151*7 0*11 151*3 0*2 176*2 191*4 225*5 215*2 0*9 196*7 0*43
+226*2 0*102 222*5 0*6 219*4 220*10 242*2 0*43 237*2 238*6 185*4 224*7 243 232*12 190*8 194*9 244 194*2 233*7 240 241 0 241*7 0 205 0*17 151*3 0 151*6
+0*11 151*2 0*3 176*2 191*2 0 191 225*3 215*4 0*3 72 196*2 0*2 196*9 0*34 226*2 0*2 226*3 0 226*2 0*102 245*5 0*5 219*4 220*11 242*2 0*43 237 238*8 185
+246 185 224*2 247*3 248 243*3 232*10 239 190*7 249 194*9 244*2 233*9 241*9 0*19 151*3 0 151*6 0*11 151 0*4 176*2 191*2 0 225*3 215*5 0*3 215*2 196 0*2
+196*9 0*12 250*2 0*19 226 0*4 226*2 0 226*4 0*102 245*3 251*6 219*4 220*13 0*45 238*2 252*2 238*3 246*5 247*3 248 243*2 232*10 239 190*7 249*3 244*10
+233*9 241*9 0*20 151*2 0*2 151*3 253*3 0*10 151 0*4 191*4 0 225 215*7 0*2 72 215*2 72 0 196*10 0*10 250*4 0*4 250 0*3 250*2 0*9 226*2 0*3 226 254*2
+226*4 0*103 245*2 251*6 219*4 220*13 255*2 0*44 252*3 238*3 246*5 247*4 248 243 232*9 239*3 190*4 249*5 244*10 233*12 241*5 0*21 151*2 0*2 151*3 253*3
+0*10 151*2 0*3 191*5 0 215*5 0*3 215*3 256 0 196*11 0*7 257 0*2 250 0*2 250 0*3 250 0 250*2 0 250*4 0 258 0*10 226*7 0*104 245 251*5 219*6 220*11
+255*3 0*44 252*3 259*3 246*5 247*4 248 243 232*9 239*3 249*10 244*9 233*13 241*4 0*21 260*2 0*3 151 0 253*4 0*10 151*2 0*3 191*5 0*9 215 256*2 0 256
+196*10 0*6 257*2 0*5 250 0*2 250*5 0 250 0 250*2 0 258*2 0 258*2 0*8 226*6 0*109 219*8 220*9 255*4 261*3 0*42 259*3 246*6 247*4 248 243 232*7 239*5
+249*11 244*9 233*11 241*4 0*22 260*2 0*5 253*4 0*10 151*2 262 0*3 191 263 191 263 0*12 256*3 196*9 0*5 257*3 0*7 250*2 0*5 250 0 250*3 0*3 258*4 0*7
+226*5 0*99 245 0*9 219*10 220*7 255*4 261*3 264*2 0*41 259*4 246*4 247*5 0*2 232*5 239*6 249*12 244*8 233*10 241*5 0*22 260*2 0*6 253*2 0*12 262*4
+263*6 0*10 265 256*4 196*4 0 196*2 266*2 0*3 257*3 0*18 250*2 0*3 258 0*4 267*2 0*3 226*3 0 226*2 0*26 268*2 0*77 219 0*3 219*10 220*7 269 255*2 261*4
+264*2 270*2 0*40 259*2 246*5 247*2 0*6 232*3 239*7 249*4 271 249*3 272*5 244 272 244*4 273*2 233*7 241*6 0*23 260*2 0*21 262*4 263*5 0*3 262*2 0*4 256
+265 256*4 196*2 0*4 266*3 0*3 257*3 0*20 258*2 0*12 226*2 0*30 268 0*77 219 0*2 219*12 220*3 269*4 255*2 261*4 264*2 270*2 0*58 274 239*6 249*2 275*2
+271*4 272*8 276*3 273*5 233 273*2 241*6 0*24 260*2 0*21 262*5 263*5 262*5 0 256*5 266*3 0*6 266*3 277 0 257*3 0*21 258*2 0*16 278*2 0*28 268 0*78
+219*12 220*3 269*4 255*3 261*3 264 270*3 0*59 239*7 275*2 271*5 272*8 276*4 273*6 241*6 0*25 260*2 0*21 262*6 263*4 262*5 256*5 266*5 0*4 266*3 277*2
+0 257*3 0*39 278*2 0*28 268 0*64 279*3 0*9 280*2 219*9 281*3 220*3 281 269*4 255 282*4 270*5 0*19 283 0*35 284*2 0 274*2 285*2 275*5 271*4 272*9 276*4
+273*6 241*5 0*26 260*2 0*22 262*7 263 286 262*4 287 256*2 287 256*2 266*11 277*6 0*2 277 0*19 258 0*17 278*2 0*93 279*4 0*8 280*3 219*8 281*7 269*4
+282*6 270*5 0*18 283 0*35 284*2 285*6 275*4 271*5 272*7 276*4 273*7 241*4 0*27 260*2 0*23 262*11 287*7 266*11 277*10 0*18 258 0*17 278*3 0*93 279*3
+0*7 280*7 288 219*4 281*8 269*2 281 282*6 270*7 289 0*51 284 0 285*6 275*4 271*6 272*6 276*4 273*7 241*3 0*28 260*2 0*23 262*11 287*7 266*10 277*12
+0*7 290*2 0*20 291*2 0 278 0*3 278*3 0*92 279*3 0*7 280*6 288*3 219*4 281*11 282*6 270*6 289*3 0*48 274 0*2 285*6 275*3 271*7 272*5 292*2 293*4 273*6
+241*2 0*55 262*10 287*7 266*9 277*16 0*2 290*10 0*17 278 0*4 278*3 0*11 294 0*89 280*5 288*7 281*14 282*4 270*6 289*7 0*48 285*3 275*4 271*6 272*7 292
+295 293*6 273*5 0*57 262*10 287*6 266*9 277*17 290*13 296 0*20 278*2 0*8 294*2 0 294*2 0*14 268*2 0*69 288*5 280*2 288*7 219 281*13 282*5 270*5 289*9
+0*4 289 283 0*42 285*2 275*4 271*5 272*8 295*2 293*7 273*3 0*14 297 0*43 262*10 287*5 266*11 277*16 290*13 296*2 0*29 294 0 294*2 0*15 268*2 0*69
+288*5 280 288*7 298*2 281*13 282*4 270*5 289*13 0 289 283 0*42 285 275*4 271*5 272*9 293*10 273 293 0*12 297 0 297*2 0*43 262*10 287*4 266*11 277*16
+290*13 296*4 0 296 0*43 268*2 0*70 288*12 298*4 281*11 282*5 270*5 289*14 0*45 299*2 271*7 272*10 293*11 0*11 297*2 0 297 0*15 300*2 0*28 262*15
+266*10 277*15 290*13 296*2 0*3 301 0*15 302*3 0*97 288*12 298*4 281*11 282*6 270*3 303*2 289*13 0*46 299*5 271*3 272*10 293*11 0*11 297*2 0 297*2 0*14
+300 0*32 262*12 266*10 277*10 0 277*4 290*11 0*2 296*2 301*2 0 301 0*16 302*2 0*41 304 0*55 288*11 305 298*5 281*10 282*5 270*4 303*2 289*6 306*2 289
+306 289 306 289 0*19 307 0*26 299*5 271*2 299*3 272*8 293*11 0*11 297 0*3 297 0*15 300 0*32 262*10 266*11 277*7 0 277 0*2 277*4 290*8 0*6 301*6 0*15
+302*3 0*8 308*2 0*12 309*2 0*16 304*2 0*55 288*11 305*4 298 281*4 310*2 281*4 282*5 270*4 303*2 289*6 306*7 0*19 307 0*26 299*10 272*7 311*2 293*9
+0*69 262*6 266*10 312*3 277*4 0*5 277*4 290*13 0 301*9 0*14 302*3 0*6 308*2 0*9 309*2 0 309*2 0*4 268 0 268 0*9 304*3 0*54 288*12 305*4 281*2 310*4
+313*7 282*3 270*2 303*3 289*3 314*6 315*3 0*47 299*10 272*7 311*4 293*8 0*5 297*2 0*2 297*2 0*63 266*10 312*2 0*13 277 316*4 0 290*8 0*3 301*6 0*2
+301*3 0*11 302 0*8 317*2 0*3 309*2 0*3 309*2 0*7 268 0 268 0*10 304*2 0*56 288*11 305*3 318*3 310*4 313*10 303*5 314 289 314*6 315*3 0*48 299*9 272*7
+311*5 319 293*5 320 0*6 297 0*2 297*2 0*4 321 0*48 322 0*13 266*6 0*5 323*4 0*2 323 0*4 316*4 0*2 290*7 0 290*2 0*3 301*3 0*2 301*3 0*11 302 0*8 317*2
+0*3 309*2 0*13 268 0*69 288*13 318*4 310*5 313*9 303*5 314*8 315*2 0*49 299*11 311 272*3 311*5 319*2 293*3 320*3 0 324*3 0*3 325*2 0*46 326 0*25 266*2
+0*5 323*9 0*3 316*4 0*5 290*6 0*3 301*2 0 301 0*2 301*3 0 301*2 0*107 288*13 318*5 310*4 313*9 303*5 314*9 0*49 299*12 311*4 272*2 311*3 319 320*7 0*2
+324*2 327 0*2 325*3 0*45 326*2 0*31 323*9 0*3 316*4 0*14 301*2 0*5 328 0 301 0 301 0*5 329*2 0*5 330*2 0*2 331*2 0*7 309*2 0*20 332 0*60 288*12 318*7
+310 313*10 333*5 314*8 0*50 299*10 311*11 319*2 320*6 0*3 327*2 0 325*4 0*70 334*3 0 334*3 0 323*9 0*3 316*4 0*15 301 0*5 328*3 0*12 330*2 0*4 331*2
+317*4 0*18 332*5 0*2 332 0 332*2 0*57 288*12 318*9 313*9 333*5 314 333 314*6 0*50 299*10 311*10 320*2 319*2 320*6 0*4 325*5 0*70 334*8 323*9 0*3 316*5
+0*20 328*3 0*11 329 0*3 335 0 335 0*18 332 0*5 332*5 0 332*4 0*59 288*11 318*9 313*8 333*11 314*3 0*32 307 0*16 299*11 311*8 320*4 319*2 320*5 0*3
+325*7 0*71 334*7 323*9 0*3 316*5 0*3 316*2 0*15 328*3 0*10 329*3 0*4 335 0*18 332*7 0 332*8 0*59 288*11 318*11 313*5 333*13 314*2 0*32 307 0*16 299*11
+311*7 336*3 320*9 0*2 325*8 0*8 321 0*61 334*8 323*9 316*15 0*13 328*3 0*7 329*6 0*3 335 0*10 309*2 0*8 332 0 332*5 0 332*6 0 332 0*59 288*10 318*11
+313 337*3 313 333*13 314*2 0*49 338*8 299*4 311*4 336*6 320*7 0*3 325*8 0*67 334*2 0 334*8 323*9 316*15 0*2 316*2 0*5 339*2 0*3 328*2 0*7 329*6 0*3
+335*2 0*2 340*2 0*5 309*2 0 309*2 0*9 332*3 0*3 332*8 0*58 288*7 341*2 318*11 337*5 333*14 314 0*49 338*10 342*5 336*7 320*5 0*5 325*7 0*71 334*8
+323*9 316*11 0*3 316 0*5 339*2 0*2 339*3 0*3 328*2 0*7 329*5 0*2 335*3 0*2 340*2 0*9 309*3 0*11 332*2 0*2 332*4 0*62 288*4 0 341*3 318*7 343*2 318
+337*7 333*12 0*51 338*9 342*5 336*7 320*4 0*7 325*6 0*7 321 0*5 321 0*54 334*11 323*9 316*12 0*2 316 0*5 339*2 0*2 339*5 0 328*3 0*6 329*5 0*2 335*2
+0*15 309*2 0*11 332*4 0*2 332*2 0*64 288 0*2 341*2 318*7 343*4 337*7 333*12 0*9 283*2 0*40 338*9 342*7 336*5 320*3 0*7 325*6 0*6 344 0 321 0*57 334*14
+323*9 316*15 0 316*2 0*2 339 0*4 339*5 0 328*2 0*9 329*2 0*2 335*2 0*14 309*3 0*2 332 0*13 332*3 0 345*2 0*64 341*3 318*6 343*4 337*6 333*12 0*53
+338*8 342*7 336*4 320*4 0*7 325*6 0*6 344 0*57 334*16 323*9 316*18 0*2 339*2 0*4 339*5 0*5 329 0*8 335 0*17 309*2 0*4 332*2 0*11 332*2 345*4 0*63
+341*3 318 346*2 347*3 343*6 337*3 333*13 0*53 338*7 342*9 348*2 320*5 0*7 325*6 0*64 334*16 323*9 316*18 0*3 339 0*5 339*5 0 339*2 0*7 335*2 0*28 332
+0 332 0*9 345*4 0*3 349 0*59 341*4 346*2 347*3 350 343*5 337*2 333*13 0*55 338*6 342*7 348*5 320*4 0*7 325*5 0*65 334*16 323*9 316*15 0*2 316 0*10
+339*2 0*12 335*2 0*30 332 0*16 349*3 0*3 349 0*53 341*3 347*3 346 347*2 350*3 343*5 333*9 0*59 338*6 342*7 348*5 320*4 0*7 325*5 0*64 334*17 323*9
+316*16 0*75 349*2 0*58 341*2 351*2 347*4 350*5 343*3 333*8 0*61 338*6 348 342*2 348 342*2 348*6 320*3 0*8 325*5 0*64 334*17 323*9 316*16 0*96 352 0*3
+352 0*24 341*2 0*7 341*3 351*3 353 350*7 343*3 350 333*6 0*62 338*6 348 342 348*9 354 320*2 0*78 334*17 355*12 316*13 0*61 332*2 0*33 352 0*37 341*3
+351*3 353 350*8 343 350 333*7 0*63 338*5 348*14 0*79 334*16 355*12 316*13 0*62 332 0*71 341*2 356 357*2 351*2 350*9 333*8 0*63 338*5 348*13 0*80
+334*16 355*12 316*11 358*2 0*13 359*2 0*12 360*2 0*105 341*2 356 357*3 351 350*8 333*8 0*65 348*11 361*2 348*4 0*80 334*16 355*12 358*13 0*13 359*2
+0*12 360 0*106 341*2 356*3 357 350*8 362*2 333*7 0*65 348*16 0*82 334*15 355*12 358*13 0*26 360*2 0*106 341 356*4 357 350*8 362*3 333*5 0*67 348*14
+0*84 334*11 363*3 355*12 358*13 0*4 364*2 0*128 341*2 365*3 366*2 350*7 362*5 333*2 0*68 348*13 0*85 334*11 363*3 0*2 355*10 358*12 0*125 341*4 0*5
+341*3 365*3 366*2 350*7 362*4 333*2 0*69 348*12 0*85 334*11 0*8 355*8 358*11 0*20 360 0*114 341*3 365*3 366*2 350*2 367*5 362*5 0*71 348*9 0*87 334*11
+0*9 355*7 368 358*10 0*19 360*4 0*112 341*3 365*3 366*2 347*2 367*7 362*2 0*169 334*4 0*16 355*6 368*3 358*8 0*20 360*4 0*110 341*3 347 365*2 347*5
+367*7 0*43 307 0*148 355*5 368*7 358*3 0*22 360*4 0*109 341*3 347*8 367*7 0*43 307 0*89 369 0*61 355*2 368*9 358 0*23 360*5 0*106 341*4 347*8 367*6
+0*134 369 0*62 355 368*8 0*24 360*6 0*107 341*2 347*9 367*4 0*202 370*2 368 370*3 0*24 360*6 0*106 341*3 347*9 367*2 0*50 307*2 0*152 370*6 0*22 360*7
+0*107 341*3 347*10 0*206 370*5 0*22 360*6 0*108 341*3 351*9 0*207 370*5 0*21 360*5 0*7 371*3 0*99 341*4 351*9 0*208 370*4 0*19 360*6 0*8 371*3 0*99
+341*5 351*7 0*210 370*2 0*18 360*8 0*110 341*5 351*6 0*115 369 0*115 360*6 0*112 341*4 372*7 0*102 348*2 0*10 369*4 0*113 360*5 0*113 341*4 372*7
+0*102 348*2 0*127 360*3 0*9 360*2 0*104 341*4 372*7 0*133 369*3 0*95 360 0*117 373*2 372*7 0*134 369*4 0*107 360*2 0*104 373*3 372*6 0*5 374*2 0*127
+369*3 0*95 360*2 0*117 373*4 372*4 0*6 374*5 0*222 360*2 0*117 373*7 372 375 0*5 374*5 0*225 360*2 0*115 373*6 375*3 0*6 374*2 0*15 376*2 0*2 376*3
+0*322 373*5 375*6 0*24 376*5 0*192 377*2 0*128 373*6 375*2 0*27 376*3 0*192 377 0*131 373*4 0*37 376*3 0*358 376*2 0*358 376*3 0*357 376*2 0*338 375*5
+0*343 373 375*3 0*9 375*4 0*339 373*6 375*4 0*350 373*6 375*4 0*348 378*2 375*10 0*101 379*8 380*6 0*25 381*11 382*22 0*173 375*14 0*94 379*15 380*11
+0*17 383*3 381*11 382*23 384*40 385*4 0*116 386*13 375*12 0*87 379*23 380*17 0*8 383*6 381*11 382*23 384*40 385*8 0*112 386*13 375*12 0*80 379*30
+380*22 383*9 381*11 382*23 384*40 385*12 0*108 386*13 375*12 0*49 348*6 387*25 379*30 380*23 383*8 381*11 382*23 384*40 385*16 0*104 386*13 375*11
+0*50 348*6 387*25 379*30 380*23 383*8 381*11 382*23 384*40 385*20 0*100 386*13 375*11 0*50 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*20 0*100
+386*13 375*11 0*34 386*5 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*20 0*100 386*13 375*10 0*31 386*9 0*11 348*6 387*25 379*30 380*23
+383*8 381*29 334*45 385*20 0*100 386*13 375*10 0*26 386*14 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*20 0*100 386*13 375*31 0 386*18
+0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70
+386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29
+334*45 385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30
+380*23 383*8 381*29 334*45 385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70 386*13 375*32 386*18 0*11
+348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70 386*13
+375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45
+385*50 0*70 386*13 375*32 386*18 0*11 348*6 387*25 379*30 380*23 383*8 381*29 334*45 385*1460
 """
 
     static let countries = """
-Afghanistan|Aland|Albania|Algeria|American Samoa|Andorra|Angola|Antigua and Barbuda|Argentina|Armenia|Aruba|Australia|Austria|Azerbaijan|Bahrain|Bangladesh|Barbados|Belarus|Belgium|Belize|Benin|Bermuda|Bhutan|Bolivia|Bosnia and Herzegovina|Botswana|Brazil|Brunei|Bulgaria|Burkina Faso|Burundi|Cambodia|Cameroon|Canada|Cape Verde|Cayman Islands|Central African Republic|Chad|Chile|China|Colombia|Comoros|Congo (Brazzaville)|Congo (Kinshasa)|Costa Rica|Croatia|Cuba|Curacao|Cyprus|Czechia|Denmark|Djibouti|Dominica|Dominican Republic|East Timor|Ecuador|Egypt|El Salvador|Equatorial Guinea|Eritrea|Estonia|Ethiopia|Falkland Islands|Federated States of Micronesia|Fiji|Finland|France|French Polynesia|Gabon|Georgia|Germany|Ghana|Gibraltar|Greece|Greenland|Grenada|Guam|Guatemala|Guinea|Guinea Bissau|Guyana|Haiti|Honduras|Hong Kong S.A.R.|Hungary|Iceland|India|Indonesia|Iran|Iraq|Ireland|Isle of Man|Israel|Italy|Ivory Coast|Jamaica|Japan|Jordan|Kazakhstan|Kenya|Kiribati|Kosovo|Kuwait|Kyrgyzstan|Laos|Latvia|Lebanon|Lesotho|Liberia|Libya|Liechtenstein|Lithuania|Luxembourg|Macau S.A.R|Madagascar|Malawi|Malaysia|Maldives|Mali|Malta|Marshall Islands|Mauritania|Mauritius|Mexico|Moldova|Monaco|Mongolia|Montenegro|Morocco|Mozambique|Myanmar|Namibia|Nepal|Netherlands|New Caledonia|New Zealand|Nicaragua|Niger|Nigeria|North Korea|North Macedonia|Norway|Oman|Pakistan|Palau|Palestine|Panama|Papua New Guinea|Paraguay|Peru|Philippines|Poland|Portugal|Puerto Rico|Qatar|Romania|Russia|Rwanda|Saint Kitts and Nevis|Saint Lucia|Saint Vincent and the Grenadines|Samoa|San Marino|Sao Tome and Principe|Saudi Arabia|Senegal|Serbia|Seychelles|Sierra Leone|Singapore|Slovakia|Slovenia|Solomon Islands|Somalia|Somaliland|South Africa|South Korea|South Sudan|Spain|Sri Lanka|Sudan|Suriname|Svalbard and Jan Mayen Islands|Sweden|Switzerland|Syria|Taiwan|Tajikistan|Tanzania|Thailand|The Bahamas|The Gambia|Togo|Tonga|Trinidad and Tobago|Tunisia|Turkey|Turkmenistan|Turks and Caicos Islands|Tuvalu|Uganda|Ukraine|United Arab Emirates|United Kingdom|United States of America|Uruguay|Uzbekistan|Vanuatu|Vatican|Venezuela|Vietnam|Western Sahara|Yemen|Zambia|Zimbabwe|eSwatini
+Afghanistan|Aland|Albania|Algeria|American Samoa|Andorra|Angola|Anguilla|Antigua and Barbuda|Argentina|Armenia|Aruba|Australia|Austria|Azerbaijan|Bahrain|Bangladesh|Barbados|Belarus|Belgium|Belize|Benin|Bermuda|Bhutan|Bolivia|Bosnia and Herzegovina|Botswana|Brazil|British Indian Ocean Territory|Brunei|Bulgaria|Burkina Faso|Burundi|Cambodia|Cameroon|Canada|Cape Verde|Caribbean NL|Cayman Islands|Central African Republic|Chad|Chile|China|Christmas Island|Cocos (Keeling) Islands|Colombia|Comoros|Congo (Brazzaville)|Congo (Kinshasa)|Cook Islands|Costa Rica|Croatia|Cuba|Curacao|Cyprus|Czechia|Denmark|Djibouti|Dominica|Dominican Republic|East Timor|Ecuador|Egypt|El Salvador|Equatorial Guinea|Eritrea|Estonia|Ethiopia|Falkland Islands|Faroe Islands|Federated States of Micronesia|Fiji|Finland|France|French Polynesia|French S. Terr.|Gabon|Georgia|Germany|Ghana|Gibraltar|Greece|Greenland|Grenada|Guam|Guatemala|Guernsey|Guinea|Guinea Bissau|Guyana|Haiti|Honduras|Hong Kong S.A.R.|Hungary|Iceland|India|Indonesia|Iran|Iraq|Ireland|Isle of Man|Israel|Italy|Ivory Coast|Jamaica|Japan|Jersey|Jordan|Kazakhstan|Kenya|Kiribati|Kosovo|Kuwait|Kyrgyzstan|Laos|Latvia|Lebanon|Lesotho|Liberia|Libya|Liechtenstein|Lithuania|Luxembourg|Macau S.A.R|Madagascar|Malawi|Malaysia|Maldives|Mali|Malta|Marshall Islands|Mauritania|Mauritius|Mayotte|Mexico|Moldova|Monaco|Mongolia|Montenegro|Montserrat|Morocco|Mozambique|Myanmar|Namibia|Nauru|Nepal|Netherlands|New Caledonia|New Zealand|Nicaragua|Niger|Nigeria|Niue|Norfolk Island|North Korea|North Macedonia|Northern Mariana Islands|Norway|Oman|Pakistan|Palau|Palestine|Panama|Papua New Guinea|Paraguay|Peru|Philippines|Pitcairn|Poland|Portugal|Puerto Rico|Qatar|Romania|Russia|Rwanda|Saint Kitts and Nevis|Saint Lucia|Saint Vincent and the Grenadines|Samoa|San Marino|Sao Tome and Principe|Saudi Arabia|Senegal|Serbia|Seychelles|Sierra Leone|Singapore|Slovakia|Slovenia|Solomon Islands|Somalia|Somaliland|South Africa|South Georgia & the South Sandwich Islands|South Korea|South Sudan|Spain|Sri Lanka|St Barthelemy|St Helena|St Maarten (Dutch)|St Martin (French)|St Pierre & Miquelon|Sudan|Suriname|Svalbard and Jan Mayen Islands|Sweden|Switzerland|Syria|Taiwan|Tajikistan|Tanzania|Thailand|The Bahamas|The Gambia|Togo|Tokelau|Tonga|Trinidad and Tobago|Tunisia|Turkey|Turkmenistan|Turks and Caicos Islands|Tuvalu|US minor outlying islands|Uganda|Ukraine|United Arab Emirates|United Kingdom|United States of America|Uruguay|Uzbekistan|Vanuatu|Vatican|Venezuela|Vietnam|Virgin Islands (UK)|Virgin Islands (US)|Wallis & Futuna|Western Sahara|Yemen|Zambia|Zimbabwe|eSwatini
 """
 
     static let cityZones = """
 Africa/Abidjan Africa/Accra Africa/Addis_Ababa Africa/Algiers Africa/Asmara Africa/Bamako Africa/Bangui Africa/Banjul Africa/Bissau Africa/Blantyre
-Africa/Brazzaville Africa/Bujumbura Africa/Cairo Africa/Casablanca Africa/Conakry Africa/Dakar Africa/Dar_es_Salaam Africa/Djibouti Africa/Douala
-Africa/El_Aaiun Africa/Freetown Africa/Gaborone Africa/Harare Africa/Johannesburg Africa/Juba Africa/Kampala Africa/Khartoum Africa/Kigali
-Africa/Kinshasa Africa/Lagos Africa/Libreville Africa/Lome Africa/Luanda Africa/Lubumbashi Africa/Lusaka Africa/Malabo Africa/Maputo Africa/Maseru
-Africa/Mbabane Africa/Mogadishu Africa/Monrovia Africa/Nairobi Africa/Ndjamena Africa/Niamey Africa/Nouakchott Africa/Ouagadougou Africa/Porto-Novo
-Africa/Sao_Tome Africa/Tripoli Africa/Tunis Africa/Windhoek America/Anchorage America/Antigua America/Araguaina America/Argentina/Buenos_Aires
-America/Argentina/Catamarca America/Argentina/Cordoba America/Argentina/Mendoza America/Argentina/Rio_Gallegos America/Argentina/Salta
-America/Argentina/San_Juan America/Argentina/Tucuman America/Aruba America/Asuncion America/Bahia America/Barbados America/Belem America/Belize
-America/Boa_Vista America/Bogota America/Boise America/Cambridge_Bay America/Campo_Grande America/Cancun America/Caracas America/Cayenne
-America/Cayman America/Chicago America/Chihuahua America/Costa_Rica America/Cuiaba America/Curacao America/Dawson America/Dawson_Creek America/Denver
-America/Detroit America/Dominica America/Edmonton America/El_Salvador America/Fortaleza America/Glace_Bay America/Goose_Bay America/Grand_Turk
-America/Grenada America/Guadeloupe America/Guatemala America/Guayaquil America/Guyana America/Halifax America/Havana America/Hermosillo
-America/Indiana/Indianapolis America/Inuvik America/Iqaluit America/Jamaica America/Juneau America/La_Paz America/Lima America/Los_Angeles
-America/Maceio America/Managua America/Manaus America/Martinique America/Matamoros America/Mazatlan America/Merida America/Mexico_City
-America/Monterrey America/Montevideo America/Nassau America/New_York America/Nome America/Nuuk America/Panama America/Paramaribo America/Phoenix
-America/Port-au-Prince America/Port_of_Spain America/Porto_Velho America/Puerto_Rico America/Punta_Arenas America/Rankin_Inlet America/Recife
-America/Regina America/Resolute America/Rio_Branco America/Santarem America/Santiago America/Santo_Domingo America/Sao_Paulo America/Sitka
-America/St_Johns America/St_Kitts America/St_Lucia America/St_Vincent America/Tegucigalpa America/Thule America/Tijuana America/Toronto
-America/Vancouver America/Whitehorse America/Winnipeg Arctic/Longyearbyen Asia/Aden Asia/Almaty Asia/Amman Asia/Anadyr Asia/Aqtobe Asia/Ashgabat
-Asia/Atyrau Asia/Baghdad Asia/Bahrain Asia/Baku Asia/Bangkok Asia/Barnaul Asia/Beirut Asia/Bishkek Asia/Brunei Asia/Chita Asia/Colombo Asia/Damascus
-Asia/Dhaka Asia/Dili Asia/Dubai Asia/Dushanbe Asia/Gaza Asia/Hebron Asia/Ho_Chi_Minh Asia/Hong_Kong Asia/Hovd Asia/Irkutsk Asia/Jakarta Asia/Jayapura
-Asia/Jerusalem Asia/Kabul Asia/Kamchatka Asia/Karachi Asia/Kathmandu Asia/Kolkata Asia/Krasnoyarsk Asia/Kuala_Lumpur Asia/Kuching Asia/Kuwait
-Asia/Macau Asia/Magadan Asia/Makassar Asia/Manila Asia/Muscat Asia/Nicosia Asia/Novokuznetsk Asia/Novosibirsk Asia/Omsk Asia/Phnom_Penh Asia/Pyongyang
-Asia/Qatar Asia/Qostanay Asia/Qyzylorda Asia/Riyadh Asia/Sakhalin Asia/Samarkand Asia/Seoul Asia/Shanghai Asia/Singapore Asia/Srednekolymsk
-Asia/Taipei Asia/Tashkent Asia/Tbilisi Asia/Tehran Asia/Thimphu Asia/Tokyo Asia/Tomsk Asia/Ulaanbaatar Asia/Urumqi Asia/Ust-Nera Asia/Vientiane
-Asia/Vladivostok Asia/Yakutsk Asia/Yangon Asia/Yekaterinburg Asia/Yerevan Atlantic/Azores Atlantic/Bermuda Atlantic/Canary Atlantic/Cape_Verde
-Atlantic/Madeira Atlantic/Reykjavik Atlantic/Stanley Australia/Adelaide Australia/Brisbane Australia/Broken_Hill Australia/Darwin Australia/Hobart
-Australia/Melbourne Australia/Perth Australia/Sydney Europe/Amsterdam Europe/Andorra Europe/Astrakhan Europe/Athens Europe/Belgrade Europe/Berlin
-Europe/Bratislava Europe/Brussels Europe/Bucharest Europe/Budapest Europe/Chisinau Europe/Copenhagen Europe/Dublin Europe/Gibraltar Europe/Helsinki
-Europe/Isle_of_Man Europe/Istanbul Europe/Kaliningrad Europe/Kiev Europe/Kirov Europe/Lisbon Europe/Ljubljana Europe/London Europe/Luxembourg
-Europe/Madrid Europe/Malta Europe/Mariehamn Europe/Minsk Europe/Moscow Europe/Oslo Europe/Paris Europe/Podgorica Europe/Prague Europe/Riga Europe/Rome
-Europe/Samara Europe/San_Marino Europe/Sarajevo Europe/Saratov Europe/Simferopol Europe/Skopje Europe/Sofia Europe/Stockholm Europe/Tallinn
-Europe/Tirane Europe/Ulyanovsk Europe/Vaduz Europe/Vatican Europe/Vienna Europe/Vilnius Europe/Volgograd Europe/Warsaw Europe/Zagreb Europe/Zurich
-Indian/Antananarivo Indian/Comoro Indian/Mahe Indian/Maldives Indian/Mauritius Indian/Reunion Pacific/Apia Pacific/Auckland Pacific/Efate Pacific/Fiji
-Pacific/Funafuti Pacific/Galapagos Pacific/Guadalcanal Pacific/Guam Pacific/Honolulu Pacific/Majuro Pacific/Noumea Pacific/Pago_Pago Pacific/Palau
-Pacific/Pohnpei Pacific/Port_Moresby Pacific/Tahiti Pacific/Tarawa Pacific/Tongatapu
+Africa/Brazzaville Africa/Bujumbura Africa/Cairo Africa/Casablanca Africa/Ceuta Africa/Conakry Africa/Dakar Africa/Dar_es_Salaam Africa/Djibouti
+Africa/Douala Africa/El_Aaiun Africa/Freetown Africa/Gaborone Africa/Harare Africa/Johannesburg Africa/Juba Africa/Kampala Africa/Khartoum
+Africa/Kigali Africa/Kinshasa Africa/Lagos Africa/Libreville Africa/Lome Africa/Luanda Africa/Lubumbashi Africa/Lusaka Africa/Malabo Africa/Maputo
+Africa/Maseru Africa/Mbabane Africa/Mogadishu Africa/Monrovia Africa/Nairobi Africa/Ndjamena Africa/Niamey Africa/Nouakchott Africa/Ouagadougou
+Africa/Porto-Novo Africa/Sao_Tome Africa/Tripoli Africa/Tunis Africa/Windhoek America/Adak America/Anchorage America/Anguilla America/Antigua
+America/Araguaina America/Argentina/Buenos_Aires America/Argentina/Catamarca America/Argentina/Cordoba America/Argentina/Jujuy
+America/Argentina/La_Rioja America/Argentina/Mendoza America/Argentina/Rio_Gallegos America/Argentina/Salta America/Argentina/San_Juan
+America/Argentina/San_Luis America/Argentina/Tucuman America/Argentina/Ushuaia America/Aruba America/Asuncion America/Atikokan America/Bahia
+America/Bahia_Banderas America/Barbados America/Belem America/Belize America/Blanc-Sablon America/Boa_Vista America/Bogota America/Boise
+America/Cambridge_Bay America/Campo_Grande America/Cancun America/Caracas America/Cayenne America/Cayman America/Chicago America/Chihuahua
+America/Ciudad_Juarez America/Costa_Rica America/Creston America/Cuiaba America/Curacao America/Danmarkshavn America/Dawson America/Dawson_Creek
+America/Denver America/Detroit America/Dominica America/Edmonton America/Eirunepe America/El_Salvador America/Fort_Nelson America/Fortaleza
+America/Glace_Bay America/Goose_Bay America/Grand_Turk America/Grenada America/Guadeloupe America/Guatemala America/Guayaquil America/Guyana
+America/Halifax America/Havana America/Hermosillo America/Indiana/Indianapolis America/Indiana/Knox America/Indiana/Marengo America/Indiana/Petersburg
+America/Indiana/Tell_City America/Indiana/Vevay America/Indiana/Vincennes America/Indiana/Winamac America/Inuvik America/Iqaluit America/Jamaica
+America/Juneau America/Kentucky/Louisville America/Kentucky/Monticello America/Kralendijk America/La_Paz America/Lima America/Los_Angeles
+America/Lower_Princes America/Maceio America/Managua America/Manaus America/Marigot America/Martinique America/Matamoros America/Mazatlan
+America/Menominee America/Merida America/Metlakatla America/Mexico_City America/Miquelon America/Moncton America/Monterrey America/Montevideo
+America/Montserrat America/Nassau America/New_York America/Nome America/Noronha America/North_Dakota/Beulah America/North_Dakota/Center
+America/North_Dakota/New_Salem America/Nuuk America/Ojinaga America/Panama America/Paramaribo America/Phoenix America/Port-au-Prince
+America/Port_of_Spain America/Porto_Velho America/Puerto_Rico America/Punta_Arenas America/Rankin_Inlet America/Recife America/Regina America/Resolute
+America/Rio_Branco America/Santarem America/Santiago America/Santo_Domingo America/Sao_Paulo America/Scoresbysund America/Sitka America/St_Barthelemy
+America/St_Johns America/St_Kitts America/St_Lucia America/St_Thomas America/St_Vincent America/Swift_Current America/Tegucigalpa America/Thule
+America/Tijuana America/Toronto America/Tortola America/Vancouver America/Whitehorse America/Winnipeg America/Yakutat Antarctica/Macquarie
+Arctic/Longyearbyen Asia/Aden Asia/Almaty Asia/Amman Asia/Anadyr Asia/Aqtau Asia/Aqtobe Asia/Ashgabat Asia/Atyrau Asia/Baghdad Asia/Bahrain Asia/Baku
+Asia/Bangkok Asia/Barnaul Asia/Beirut Asia/Bishkek Asia/Brunei Asia/Chita Asia/Colombo Asia/Damascus Asia/Dhaka Asia/Dili Asia/Dubai Asia/Dushanbe
+Asia/Famagusta Asia/Gaza Asia/Hebron Asia/Ho_Chi_Minh Asia/Hong_Kong Asia/Hovd Asia/Irkutsk Asia/Jakarta Asia/Jayapura Asia/Jerusalem Asia/Kabul
+Asia/Kamchatka Asia/Karachi Asia/Kathmandu Asia/Khandyga Asia/Kolkata Asia/Krasnoyarsk Asia/Kuala_Lumpur Asia/Kuching Asia/Kuwait Asia/Macau
+Asia/Magadan Asia/Makassar Asia/Manila Asia/Muscat Asia/Nicosia Asia/Novokuznetsk Asia/Novosibirsk Asia/Omsk Asia/Oral Asia/Phnom_Penh Asia/Pontianak
+Asia/Pyongyang Asia/Qatar Asia/Qostanay Asia/Qyzylorda Asia/Riyadh Asia/Sakhalin Asia/Samarkand Asia/Seoul Asia/Shanghai Asia/Singapore
+Asia/Srednekolymsk Asia/Taipei Asia/Tashkent Asia/Tbilisi Asia/Tehran Asia/Thimphu Asia/Tokyo Asia/Tomsk Asia/Ulaanbaatar Asia/Urumqi Asia/Ust-Nera
+Asia/Vientiane Asia/Vladivostok Asia/Yakutsk Asia/Yangon Asia/Yekaterinburg Asia/Yerevan Atlantic/Azores Atlantic/Bermuda Atlantic/Canary
+Atlantic/Cape_Verde Atlantic/Faroe Atlantic/Madeira Atlantic/Reykjavik Atlantic/South_Georgia Atlantic/St_Helena Atlantic/Stanley Australia/Adelaide
+Australia/Brisbane Australia/Broken_Hill Australia/Darwin Australia/Eucla Australia/Hobart Australia/Lindeman Australia/Lord_Howe Australia/Melbourne
+Australia/Perth Australia/Sydney Europe/Amsterdam Europe/Andorra Europe/Astrakhan Europe/Athens Europe/Belgrade Europe/Berlin Europe/Bratislava
+Europe/Brussels Europe/Bucharest Europe/Budapest Europe/Busingen Europe/Chisinau Europe/Copenhagen Europe/Dublin Europe/Gibraltar Europe/Guernsey
+Europe/Helsinki Europe/Isle_of_Man Europe/Istanbul Europe/Jersey Europe/Kaliningrad Europe/Kiev Europe/Kirov Europe/Lisbon Europe/Ljubljana
+Europe/London Europe/Luxembourg Europe/Madrid Europe/Malta Europe/Mariehamn Europe/Minsk Europe/Monaco Europe/Moscow Europe/Oslo Europe/Paris
+Europe/Podgorica Europe/Prague Europe/Riga Europe/Rome Europe/Samara Europe/San_Marino Europe/Sarajevo Europe/Saratov Europe/Simferopol Europe/Skopje
+Europe/Sofia Europe/Stockholm Europe/Tallinn Europe/Tirane Europe/Ulyanovsk Europe/Vaduz Europe/Vatican Europe/Vienna Europe/Vilnius Europe/Volgograd
+Europe/Warsaw Europe/Zagreb Europe/Zurich Indian/Antananarivo Indian/Chagos Indian/Christmas Indian/Cocos Indian/Comoro Indian/Kerguelen Indian/Mahe
+Indian/Maldives Indian/Mauritius Indian/Mayotte Indian/Reunion Pacific/Apia Pacific/Auckland Pacific/Bougainville Pacific/Chatham Pacific/Chuuk
+Pacific/Easter Pacific/Efate Pacific/Fakaofo Pacific/Fiji Pacific/Funafuti Pacific/Galapagos Pacific/Gambier Pacific/Guadalcanal Pacific/Guam
+Pacific/Honolulu Pacific/Kanton Pacific/Kiritimati Pacific/Kosrae Pacific/Kwajalein Pacific/Majuro Pacific/Marquesas Pacific/Midway Pacific/Nauru
+Pacific/Niue Pacific/Norfolk Pacific/Noumea Pacific/Pago_Pago Pacific/Palau Pacific/Pitcairn Pacific/Pohnpei Pacific/Port_Moresby Pacific/Rarotonga
+Pacific/Saipan Pacific/Tahiti Pacific/Tarawa Pacific/Tongatapu Pacific/Wake Pacific/Wallis
 """
 
-    /// Cities, largest first: name, country, latitude, longitude, zone.
+    /// Cities, largest first, then the main places of the other time zones: name, country, latitude, longitude, zone.
     static let cities = """
-Tokyo|96|35.69|139.75|219
-New York|204|40.75|-73.98|120
-Mexico City|123|19.44|-99.13|116
-Mumbai|86|19.02|72.86|188
-São Paulo|26|-23.56|-46.63|139
-Delhi|86|28.67|77.23|188
-Shanghai|39|31.22|121.43|211
-Kolkata|86|22.50|88.32|188
-Dhaka|15|23.73|90.41|171
-Buenos Aires|8|-34.60|-58.40|54
-Los Angeles|204|33.99|-118.18|108
-Karachi|143|24.87|66.99|186
-Cairo|56|30.05|31.25|12
-Rio de Janeiro|26|-22.92|-43.23|139
-Ōsaka|96|34.75|135.46|219
-Beijing|39|39.93|116.39|211
-Manila|150|14.61|120.98|196
-Moscow|156|55.75|37.61|273
-Istanbul|196|41.11|29.01|261
-Paris|66|48.87|2.33|275
-Seoul|176|37.57|127.00|210
-Lagos|138|6.45|3.39|29
-Jakarta|87|-6.17|106.83|181
-Chicago|204|41.83|-87.75|77
-Guangzhou|39|23.15|113.32|211
-London|203|51.50|-0.12|267
-Lima|149|-12.05|-77.05|107
-Tehran|88|35.67|51.42|217
-Kinshasa|43|-4.33|15.31|28
-Bogota|40|4.60|-74.09|69
-Shenzhen|39|22.55|114.12|211
-Wuhan|39|30.58|114.27|211
-Hong Kong|83|22.31|114.18|178
-Tianjin|39|39.13|117.20|211
-Chennai|86|13.09|80.28|188
-Taipei|186|25.04|121.57|214
-Bengaluru|86|12.97|77.56|188
-Bangkok|189|13.75|100.51|163
-Lahore|143|31.56|74.35|186
-Chongqing|39|29.57|106.59|211
-Hyderabad|86|17.40|78.48|188
-Amaravati|86|16.53|80.52|188
-Santiago|38|-33.45|-70.67|137
-Miami|204|25.79|-80.23|120
-Belo Horizonte|26|-19.91|-43.92|139
-Madrid|178|40.40|-3.69|269
-Philadelphia|204|40.00|-75.17|120
-Ahmedabad|86|23.03|72.58|188
-Ho Chi Minh City|210|10.78|106.69|177
-Toronto|33|43.70|-79.42|148
-Singapore|169|1.29|103.85|212
-Luanda|6|-8.84|13.23|32
-Baghdad|89|33.34|44.39|160
-Barcelona|178|41.39|2.18|269
-Dallas|204|32.82|-96.84|77
-Shenyeng|39|41.81|123.45|211
-Khartoum|180|15.59|32.53|26
-Pune|86|18.53|73.85|188
-Sydney|11|-33.92|151.18|244
-St.  Petersburg|156|59.94|30.31|273
-Chattogram|15|22.33|91.80|171
-Dongguan|39|23.05|113.74|211
-Atlanta|204|33.83|-84.40|120
-Boston|204|42.33|-71.07|120
-Riyadh|164|24.64|46.77|207
-Houston|204|29.82|-95.34|77
-Hanoi|210|21.04|105.85|163
-Washington  D.C.|204|38.90|-77.01|120
-Guadalajara|123|20.67|-103.33|116
-Melbourne|11|-37.82|144.97|242
-Alexandria|56|31.20|29.95|12
-Chengdu|39|30.67|104.07|211
-Detroit|204|42.33|-83.08|85
-Yangon|130|16.79|96.16|227
-Xian|39|34.28|108.89|211
-Porto Alegre|26|-30.05|-51.20|139
-Surat|86|21.20|72.84|188
-Abidjan|94|5.32|-4.04|0
-Brasília|26|-15.78|-47.92|139
-Ankara|196|39.93|32.86|261
-Monterrey|123|25.67|-100.33|117
-Nanjing|39|32.05|118.78|211
-Montréal|33|45.50|-73.59|148
-Guiyang|39|26.58|106.72|211
-Recife|26|-8.07|-34.92|132
-Harbin|39|45.75|126.65|211
-Fortaleza|26|-3.75|-38.58|89
-Ürümqi|39|43.81|87.57|222
-Phoenix|204|33.54|-112.07|125
-Salvador|26|-12.97|-38.48|64
-Busan|176|35.10|129.01|210
-San Francisco|204|37.77|-122.42|108
-Johannesburg|175|-26.17|28.03|23
-Berlin|70|52.52|13.40|250
+Tokyo|105|35.69|139.75|268
+New York|229|40.75|-73.98|152
+Mexico City|134|19.44|-99.13|145
+Mumbai|95|19.02|72.86|235
+São Paulo|27|-23.56|-46.63|176
+Delhi|95|28.67|77.23|235
+Shanghai|42|31.22|121.43|260
+Kolkata|95|22.50|88.32|235
+Dhaka|16|23.73|90.41|216
+Buenos Aires|9|-34.60|-58.40|57
+Los Angeles|229|33.99|-118.18|133
+Karachi|159|24.87|66.99|232
+Cairo|62|30.05|31.25|12
+Rio de Janeiro|27|-22.92|-43.23|176
+Osaka|105|34.75|135.46|268
+Beijing|42|39.93|116.39|260
+Manila|166|14.61|120.98|243
+Moscow|173|55.75|37.61|332
+Istanbul|220|41.11|29.01|318
+Paris|73|48.87|2.33|334
+Seoul|194|37.57|127.00|259
+Lagos|151|6.45|3.39|30
+Jakarta|96|-6.17|106.83|227
+Chicago|229|41.83|-87.75|87
+Guangzhou|42|23.15|113.32|260
+London|228|51.50|-0.12|325
+Lima|165|-12.05|-77.05|132
+Tehran|97|35.67|51.42|266
+Kinshasa|48|-4.33|15.31|29
+Bogota|45|4.60|-74.09|79
+Shenzhen|42|22.55|114.12|260
+Wuhan|42|30.58|114.27|260
+Hong Kong|92|22.31|114.18|224
+Tianjin|42|39.13|117.20|260
+Chennai|95|13.09|80.28|235
+Taipei|209|25.04|121.57|263
+Bengaluru|95|12.97|77.56|235
+Bangkok|212|13.75|100.51|208
+Lahore|159|31.56|74.35|232
+Chongqing|42|29.57|106.59|260
+Hyderabad|95|17.40|78.48|235
+Amaravati|95|16.53|80.52|235
+Santiago|41|-33.45|-70.67|174
+Miami|229|25.79|-80.23|152
+Belo Horizonte|27|-19.91|-43.92|176
+Madrid|196|40.40|-3.69|327
+Philadelphia|229|40.00|-75.17|152
+Ahmedabad|95|23.03|72.58|235
+Ho Chi Minh City|235|10.78|106.69|223
+Toronto|35|43.70|-79.42|189
+Singapore|186|1.29|103.85|261
+Luanda|6|-8.84|13.23|33
+Baghdad|98|33.34|44.39|205
+Barcelona|196|41.39|2.18|327
+Dallas|229|32.82|-96.84|87
+Shenyeng|42|41.81|123.45|260
+Khartoum|203|15.59|32.53|27
+Pune|95|18.53|73.85|235
+Sydney|12|-33.92|151.18|299
+St. Petersburg|173|59.94|30.31|332
+Chattogram|16|22.33|91.80|216
+Dongguan|42|23.05|113.74|260
+Atlanta|229|33.83|-84.40|152
+Boston|229|42.33|-71.07|152
+Riyadh|181|24.64|46.77|256
+Houston|229|29.82|-95.34|87
+Hanoi|235|21.04|105.85|208
+Washington D.C.|229|38.90|-77.01|152
+Guadalajara|134|20.67|-103.33|145
+Melbourne|12|-37.82|144.97|297
+Alexandria|62|31.20|29.95|12
+Chengdu|42|30.67|104.07|260
+Detroit|229|42.33|-83.08|98
+Yangon|142|16.79|96.16|276
+Xian|42|34.28|108.89|260
+Porto Alegre|27|-30.05|-51.20|176
+Surat|95|21.20|72.84|235
+Abidjan|103|5.32|-4.04|0
+Brasília|27|-15.78|-47.92|176
+Ankara|220|39.93|32.86|318
+Monterrey|134|25.67|-100.33|148
+Nanjing|42|32.05|118.78|260
+Montréal|35|45.50|-73.59|189
+Guiyang|42|26.58|106.72|260
+Recife|27|-8.07|-34.92|169
+Harbin|42|45.75|126.65|260
+Fortaleza|27|-3.75|-38.58|104
+Ürümqi|42|43.81|87.57|271
+Phoenix|229|33.54|-112.07|162
+Salvador|27|-12.97|-38.48|72
+Busan|194|35.10|129.01|259
+San Francisco|229|37.77|-122.42|133
+Johannesburg|192|-26.17|28.03|24
+Berlin|78|52.52|13.40|305
 Algiers|3|36.77|3.05|3
-Rome|93|41.90|12.48|279
-Pyongyang|139|39.02|125.75|203
-Medellín|40|6.28|-75.58|69
-Kabul|0|34.52|69.18|184
-Athens|73|37.99|23.73|248
-Nagoya|96|35.16|136.91|219
-Cape Town|175|-33.92|18.43|23
-Changchun|39|43.87|125.34|211
-Casablanca|128|33.60|-7.62|13
-Dalian|39|38.92|121.63|211
-Kanpur|86|26.46|80.32|188
-Kano|138|12.00|8.52|29
-Tel Aviv|92|32.08|34.77|183
-Addis Ababa|61|9.04|38.70|2
-Curitiba|26|-25.42|-49.32|139
-Seattle|204|47.57|-122.34|108
-Zibo|39|36.80|118.05|211
-Jeddah|164|21.52|39.22|207
-Nairobi|99|-1.28|36.81|41
-Hangzhou|39|30.25|120.17|211
-Caracas|209|10.50|-66.92|74
-Milan|93|45.47|9.20|279
-Kunming|39|25.07|102.68|211
-Dar es Salaam|188|-6.80|39.27|16
-Jaipur|86|26.92|75.81|188
-San Diego|204|32.82|-117.18|108
-Taiyuan|39|37.88|112.54|211
-Frankfurt|70|50.10|8.68|250
-Qingdao|39|36.09|120.33|211
-Surabaya|87|-7.25|112.75|181
-Lisbon|152|38.72|-9.15|265
-Jinan|39|36.68|116.99|211
-Fukuoka|96|33.60|130.41|219
-Campinas|26|-22.90|-47.10|139
-Kaohsiung|186|22.63|120.27|214
-Aleppo|185|36.23|37.17|170
-Durban|175|-29.86|30.98|23
-Kyiv|201|50.44|30.51|263
-Lucknow|86|26.86|80.91|188
-Zhengzhou|39|34.76|113.66|211
-Taichung|186|24.15|120.68|214
-Ibadan|138|7.38|3.93|29
-Minneapolis|204|44.98|-93.25|77
-Fuzhou|39|26.08|119.30|211
-Changsha|39|28.20|112.97|211
-Dakar|165|14.72|-17.48|15
-İzmir|196|38.44|27.15|261
-Lanzhou|39|36.06|103.79|211
-Incheon|176|37.48|126.64|210
-Sapporo|96|43.08|141.34|219
-Xiamen|39|24.45|118.08|211
-Guayaquil|55|-2.22|-79.92|96
-George Town|116|5.41|100.33|190
-San Juan|153|18.44|-66.13|129
-Mashhad|88|36.27|59.57|217
-Damascus|185|33.50|36.30|170
-Nagpur|86|21.17|79.09|188
-Jinxi|39|40.75|120.83|211
-Shijiazhuang|39|38.05|114.48|211
-Tunis|195|36.80|10.18|49
-Vienna|12|48.20|16.36|293
-Jilin|39|43.85|126.55|211
-Omdurman|180|15.62|32.48|26
-Bandung|87|-6.95|107.57|181
-Nanchang|39|28.68|115.88|211
-Wenzhou|39|28.02|120.65|211
-Tampa|204|27.95|-82.46|120
-Vancouver|33|49.28|-123.12|149
-Denver|204|39.74|-104.99|84
-Birmingham|203|52.48|-1.92|267
-Baltimore|204|39.30|-76.62|120
-Cali|40|3.40|-76.50|69
-Naples|93|40.84|14.24|279
-Sendai|96|38.29|141.02|219
-Manchester|203|53.50|-2.25|267
-St. Louis|204|38.64|-90.24|77
-Puebla|123|19.05|-98.20|116
-Tripoli|109|32.89|13.18|48
-Tashkent|206|41.31|69.29|215
-Havana|46|23.13|-82.37|99
-Nanchong|39|30.78|106.13|211
-Belém|26|-1.45|-48.48|66
-Nanning|39|22.82|108.32|211
-Patna|86|25.63|85.13|188
-Santo Domingo|53|18.47|-69.90|138
-Zaozhuang|39|34.88|117.57|211
-Baku|13|40.40|49.86|162
-Accra|71|5.55|-0.22|1
-Yantai|39|37.53|121.40|211
-Medan|87|3.58|98.65|181
-Santa Cruz|23|-17.75|-63.23|106
-Xuzhou|39|34.28|117.18|211
-Linyi|39|35.08|118.33|211
-Maracaibo|209|10.73|-71.66|74
-Kuwait City|102|29.37|47.98|192
-Hiroshima|96|34.39|132.44|219
-Baotou|39|40.65|109.82|211
-Hefei|39|31.85|117.28|211
-Indore|86|22.72|75.86|188
-Goiânia|26|-16.72|-49.30|139
-Sanaa|212|15.36|44.20|153
-Port-au-Prince|81|18.54|-72.34|126
-Haiphong|210|20.83|106.68|163
-Suzhou|39|33.64|116.98|211
-Nanyang|39|33.00|112.53|211
-Bucharest|155|44.44|26.10|253
-Ningbo|39|29.88|121.55|211
-Douala|32|4.06|9.71|18
-Cleveland|204|41.47|-81.70|120
-Portland|204|45.52|-122.68|108
-Asunción|148|-25.29|-57.64|63
-Brisbane|11|-27.45|153.03|238
-Beirut|106|33.87|35.51|165
-Pittsburgh|204|40.43|-80.00|120
-Las Vegas|204|36.21|-115.22|108
-Kyoto|96|35.03|135.75|219
-Minsk|17|53.90|27.56|272
-Barranquilla|40|10.96|-74.80|69
-Valencia|209|10.23|-67.98|74
-Hamburg|70|53.55|10.00|250
-Vadodara|86|22.31|73.18|188
-Manaus|26|-3.10|-60.00|111
-Palembang|87|-2.98|104.75|181
-Wuxi|39|31.58|120.30|211
-San Bernardino|204|34.12|-117.30|108
-Brussels|18|50.84|4.33|252
-Bhopal|86|23.25|77.41|188
-Hohhot|39|40.82|111.66|211
-Warsaw|151|52.25|21.00|296
-Rabat|128|34.03|-6.84|13
-Quito|55|-0.21|-78.50|96
-Antananarivo|114|-18.91|47.51|299
-Coimbatore|86|11.00|76.95|188
-Daqing|39|46.58|125.00|211
-Budapest|84|47.50|19.08|254
-San Jose|204|37.30|-121.85|108
-Turin|93|45.07|7.67|279
-Suzhou|39|31.30|120.62|211
-Ludhiana|86|30.93|75.87|188
-Qiqihar|39|47.35|123.99|211
-Anshan|39|41.12|122.94|211
-Cincinnati|204|39.16|-84.46|120
-Handan|39|36.58|114.48|211
-Isfahan|88|32.70|51.70|217
-Yaoundé|32|3.87|11.51|18
-Sacramento|204|38.58|-121.47|108
-Shantou|39|23.37|116.67|211
-Agra|86|27.17|78.01|188
-La Paz|23|-16.50|-68.15|106
-Zhanjiang|39|21.20|110.38|211
-Abuja|138|9.09|7.53|29
-Harare|214|-17.82|31.04|22
-Khulna|15|22.84|89.56|171
-Tijuana|123|32.50|-117.08|147
-Santiago|53|19.50|-70.67|138
-Perth|11|-31.95|115.84|243
-Vishakhapatnam|86|17.73|83.30|188
-Multan|143|30.20|71.45|186
-Kochi|86|10.02|76.22|188
-Gujranwala|143|32.16|74.18|186
-Montevideo|205|-34.86|-56.17|118
-Florence|93|43.78|11.25|279
-Bamako|118|12.65|-8.00|5
-Conakry|78|9.53|-13.68|14
-Bursa|196|40.20|29.07|261
-León|123|21.15|-101.70|116
-Nasik|86|20.00|73.78|188
-San Antonio|204|29.49|-98.51|77
-Kansas City|204|39.11|-94.61|77
-Daejeon|176|36.34|127.42|210
-Neijiang|39|29.58|105.05|211
-Phnom Penh|31|11.55|104.91|202
-Quanzhou|39|24.90|118.58|211
-Kharkiv|201|50.00|36.25|263
-Hyderabad|143|25.38|68.37|186
-Córdoba|8|-31.40|-64.18|56
-Lomé|192|6.13|1.22|31
-Huainan|39|32.63|116.98|211
-Doha|154|25.29|51.53|204
-Kuala Lumpur|116|3.17|101.70|190
-Maputo|129|-25.95|32.59|36
-Kaduna|138|10.52|7.44|29
-Ft.  Worth|204|32.74|-97.34|77
-Gwangju|176|35.17|126.91|210
-Indianapolis|204|39.75|-86.17|101
-San Salvador|57|13.71|-89.20|88
-Lyon|66|45.77|4.83|275
-Kampala|200|0.32|32.58|25
-Tabriz|88|38.09|46.30|217
-The Hague|133|52.08|4.27|245
-Davao|150|7.11|125.63|196
-Marseille|66|43.29|5.37|275
-Meerut|86|29.00|77.70|188
-Mianyang|39|31.47|104.77|211
-Semarang|87|-6.96|110.42|181
-Faridabad|86|28.44|77.31|188
-Novosibirsk|156|55.03|82.96|200
-Milwaukee|204|43.05|-87.92|77
-Makkah|164|21.43|39.82|207
-Dubai|202|25.23|55.28|173
-Auckland|135|-36.85|174.76|306
-Brazzaville|42|-4.26|15.28|10
-Lubumbashi|43|-11.68|27.48|33
-Varanasi|86|25.33|83.00|188
-Orlando|204|28.51|-81.38|120
-Ghaziabad|86|28.66|77.41|188
-Pretoria|175|-25.70|28.23|23
-Asansol|86|23.69|86.98|188
-Lusaka|213|-15.41|28.28|34
-Mosul|89|36.35|43.14|160
-Yekaterinburg|156|56.85|60.60|228
-Peshawar|143|34.01|71.53|186
-Jamshedpur|86|22.79|86.20|188
-Mandalay|130|21.97|96.08|227
-Mbuji-Mayi|43|-6.15|23.60|33
-Madurai|86|9.92|78.12|188
-Adana|196|37.00|35.32|261
-Jabalpur|86|23.18|79.95|188
-San José|44|9.94|-84.09|79
-Panama City|146|8.97|-79.53|123
-Nizhny Novgorod|156|56.33|44.00|273
-Chifeng|39|42.27|118.95|211
-Munich|70|48.13|11.57|250
-Huaiyin|39|33.58|119.03|211
-Stockholm|183|59.35|18.10|287
-Makassar|87|-5.14|119.43|195
-Rajkot|86|22.31|70.80|188
-Dhanbad|86|23.80|86.42|188
-Geneva|184|46.21|6.14|298
-Shiraz|88|29.63|52.57|217
-Tianshui|39|34.60|105.92|211
-Liupanshui|39|26.60|104.83|211
-Seville|178|37.41|-5.98|269
-Amritsar|86|31.64|74.87|188
-Vila Velha|26|-20.37|-40.32|139
-Almaty|98|43.33|76.91|154
-Rosario|8|-32.95|-60.67|56
-Allahabad|86|25.46|81.84|188
-Benin City|138|6.34|5.62|29
-Maceió|26|-9.62|-35.73|109
-Sofia|28|42.69|23.31|286
-Banghazi|109|32.12|20.06|48
-Raleigh|204|35.82|-78.64|120
-Prague|49|50.09|14.46|277
-Austin|204|30.27|-97.74|77
-Glasgow|203|55.88|-4.25|267
-Ouagadougou|29|12.37|-1.53|45
-Adelaide|11|-34.93|138.60|237
-Ottawa|33|45.42|-75.70|148
-Torreón|123|25.57|-103.42|117
-Srinagar|86|34.10|74.81|188
-Samara|156|53.20|50.15|280
-Vijayawada|86|16.52|80.63|188
-Omsk|156|54.99|73.40|201
-Yulin|39|22.63|110.15|211
-Helsinki|65|60.18|24.93|259
-Kazan|156|55.75|49.12|273
-Aurangabad|86|19.90|75.32|188
-Calgary|33|51.08|-114.08|87
-Zürich|184|47.38|8.55|298
-Yerevan|9|40.18|44.51|229
-Ankang|39|32.68|109.02|211
-Huambo|6|-12.75|15.76|32
-Mogadishu|173|2.07|45.36|39
-Tbilisi|69|41.73|44.79|216
-Belgrade|166|44.82|20.47|249
-Bhilai|86|21.22|81.43|188
-Chelyabinsk|156|55.16|61.44|228
-Natal|26|-5.78|-35.24|89
-Dushanbe|187|38.56|68.77|174
-København|50|55.68|12.56|256
-Memphis|204|35.12|-90.00|77
-Amman|97|31.95|35.93|155
-Dublin|90|53.34|-6.25|257
-Edmonton|33|53.55|-113.50|87
-Sholapur|86|17.67|75.90|188
-Rostov|156|47.24|39.71|273
-Dnipro|201|48.48|35.00|263
-Xining|39|36.62|101.77|211
-Norfolk|204|36.85|-76.28|120
-Lille|66|50.65|3.08|275
-Ranchi|86|23.37|85.33|188
-Monrovia|108|6.31|-10.80|40
-São Luís|26|-2.51|-44.27|89
-Amsterdam|133|52.35|4.91|245
-Jerusalem|92|31.78|35.21|183
-Guatemala City|77|14.62|-90.53|95
-Florianópolis|26|-27.58|-48.52|139
-Port Elizabeth|175|-33.97|25.60|23
-Jiamusi|39|46.83|130.35|211
-Port Harcourt|138|4.81|7.01|29
-Bridgeport|204|41.18|-73.20|120
-Ufa|156|54.79|56.04|228
-Buffalo|204|42.88|-78.88|120
-Hengyang|39|26.88|112.59|211
-Medina|164|24.50|39.58|207
-Fez|128|34.06|-5.00|13
-Aden|212|12.78|45.01|153
-Baoshan|39|25.12|99.15|211
-Da Nang|210|16.06|108.25|177
-Perm|156|58.00|56.25|228
-Ahvaz|88|31.28|48.72|217
-Jodhpur|86|26.29|73.01|188
-San Luis Potosí|123|22.17|-101.00|116
-Odessa|201|46.49|30.71|263
-Yinchuan|39|38.47|106.27|211
-N'Djamena|37|12.12|15.05|42
-Donetsk|201|48.00|37.83|263
-Jacksonville|204|30.33|-81.67|120
-Guilin|39|25.28|110.28|211
-Volgograd|156|48.71|44.50|295
-Guwahati|86|26.16|91.77|188
-Chandigarh|86|30.72|76.78|188
-Gwalior|86|26.23|78.18|188
-Salt Lake City|204|40.78|-111.93|84
-Jixi|39|45.30|130.97|211
-Mérida|123|20.97|-89.62|115
-Pingxiang|39|27.62|113.85|211
-Thiruvananthapuram|86|8.50|76.95|188
-Kozhikode|86|11.25|75.77|188
-Ogbomosho|138|8.13|4.24|29
-Tiruchirappalli|86|10.81|78.69|188
-General Santos|150|6.11|125.17|196
-Tulsa|204|36.12|-95.93|77
-Tegucigalpa|82|14.10|-87.22|145
-Kingston|95|17.98|-76.77|104
-Naypyidaw|130|19.77|96.12|227
-Krasnoyarsk|156|56.02|92.86|189
-Djibouti|51|11.60|43.15|17
-Managua|136|12.15|-86.27|110
-Konya|196|37.88|32.47|261
-Niamey|137|13.52|2.11|43
-Richmond|204|37.55|-77.45|120
-Teresina|26|-5.09|-42.78|89
-Naha|96|26.21|127.67|219
-Albuquerque|204|35.10|-106.64|84
-Maiduguri|138|11.85|13.16|29
-Tirana|2|41.33|19.82|289
-Kathmandu|132|27.72|85.31|187
-Mendoza|8|-32.88|-68.82|57
-Hubballi|86|15.36|75.12|188
-Concepción|38|-36.83|-73.05|137
-Cartagena|40|10.40|-75.52|69
-Mysuru|86|12.31|76.66|188
-Mexicali|123|32.65|-115.48|147
-Ulaanbaatar|126|47.92|106.91|221
-Tongliao|39|43.62|122.27|211
-Mombasa|99|-4.04|39.69|41
-Omaha|204|41.24|-96.01|77
-Nashville|204|36.17|-86.78|77
-Bilbao|178|43.25|-2.93|269
-Raipur|86|21.24|81.63|188
-Salem|86|11.67|78.18|188
-Marrakesh|128|31.63|-8.00|13
-Basra|89|30.52|47.81|160
-Bandar Lampung|87|-5.43|105.27|181
-Palermo|93|38.13|13.35|279
-Cardiff|203|51.50|-3.23|267
-Kigali|157|-1.95|30.06|27
-Tampico|123|22.30|-97.87|117
-Jullundur|86|31.34|75.57|188
-Padang|87|-0.96|100.36|181
-Valparaíso|38|-33.05|-71.62|137
-Shache|39|38.43|77.25|222
-Toulouse|66|43.62|1.45|275
-Bhubaneswar|86|20.27|85.83|188
-Voronezh|156|51.73|39.27|273
-Saratov|156|51.58|46.03|283
-Bishkek|103|42.88|74.58|166
-Oslo|141|59.92|10.75|274
-Bangui|36|4.37|18.56|6
-Warri|138|5.52|5.76|29
-Tucumán|8|-26.81|-65.22|61
-Thessaloniki|73|40.70|22.88|248
-Freetown|168|8.47|-13.24|20
-Kota|86|25.18|75.83|188
-Yueyang|39|29.38|113.10|211
-Tucson|204|32.21|-110.89|125
-Arequipa|149|-16.42|-71.53|107
-Cebu|150|10.32|123.90|196
-Rajshahi|15|24.38|88.60|171
-Culiacán|123|24.83|-107.38|114
-Valencia|178|39.49|-0.40|269
-Cuiabá|26|-15.57|-56.09|80
-Aligarh|86|27.89|78.06|188
-Malang|87|-7.98|112.61|181
-Lviv|201|49.83|24.03|263
-Bordeaux|66|44.85|-0.60|275
+Rome|102|41.90|12.48|338
+Pyongyang|154|39.02|125.75|252
+Medellín|45|6.28|-75.58|79
+Kabul|0|34.52|69.18|230
+Athens|81|37.99|23.73|303
+Nagoya|105|35.16|136.91|268
+Cape Town|192|-33.92|18.43|24
+Changchun|42|43.87|125.34|260
+Casablanca|140|33.60|-7.62|13
+Dalian|42|38.92|121.63|260
+Kanpur|95|26.46|80.32|235
+Kano|151|12.00|8.52|30
+Tel Aviv|101|32.08|34.77|229
+Addis Ababa|67|9.04|38.70|2
+Curitiba|27|-25.42|-49.32|176
+Seattle|229|47.57|-122.34|133
+Zibo|42|36.80|118.05|260
+Jeddah|181|21.52|39.22|256
+Nairobi|109|-1.28|36.81|42
+Hangzhou|42|30.25|120.17|260
+Caracas|234|10.50|-66.92|84
+Milan|102|45.47|9.20|338
+Kunming|42|25.07|102.68|260
+Dar es Salaam|211|-6.80|39.27|17
+Jaipur|95|26.92|75.81|235
+San Diego|229|32.82|-117.18|133
+Taiyuan|42|37.88|112.54|260
+Frankfurt|78|50.10|8.68|305
+Qingdao|42|36.09|120.33|260
+Surabaya|96|-7.25|112.75|227
+Lisbon|169|38.72|-9.15|323
+Jinan|42|36.68|116.99|260
+Fukuoka|105|33.60|130.41|268
+Campinas|27|-22.90|-47.10|176
+Kaohsiung|209|22.63|120.27|263
+Aleppo|208|36.23|37.17|215
+Durban|192|-29.86|30.98|24
+Kyiv|226|50.44|30.51|321
+Lucknow|95|26.86|80.91|235
+Zhengzhou|42|34.76|113.66|260
+Taichung|209|24.15|120.68|263
+Ibadan|151|7.38|3.93|30
+Minneapolis|229|44.98|-93.25|87
+Fuzhou|42|26.08|119.30|260
+Changsha|42|28.20|112.97|260
+Dakar|182|14.72|-17.48|16
+İzmir|220|38.44|27.15|318
+Lanzhou|42|36.06|103.79|260
+Incheon|194|37.48|126.64|259
+Sapporo|105|43.08|141.34|268
+Xiamen|42|24.45|118.08|260
+Guayaquil|61|-2.22|-79.92|111
+George Town|126|5.41|100.33|237
+San Juan|170|18.44|-66.13|166
+Mashhad|97|36.27|59.57|266
+Damascus|208|33.50|36.30|215
+Nagpur|95|21.17|79.09|235
+Jinxi|42|40.75|120.83|260
+Shijiazhuang|42|38.05|114.48|260
+Tunis|219|36.80|10.18|50
+Vienna|13|48.20|16.36|352
+Jilin|42|43.85|126.55|260
+Omdurman|203|15.62|32.48|27
+Bandung|96|-6.95|107.57|227
+Nanchang|42|28.68|115.88|260
+Wenzhou|42|28.02|120.65|260
+Tampa|229|27.95|-82.46|152
+Vancouver|35|49.28|-123.12|191
+Denver|229|39.74|-104.99|97
+Birmingham|228|52.48|-1.92|325
+Baltimore|229|39.30|-76.62|152
+Cali|45|3.40|-76.50|79
+Naples|102|40.84|14.24|338
+Sendai|105|38.29|141.02|268
+Manchester|228|53.50|-2.25|325
+St. Louis|229|38.64|-90.24|87
+Puebla|134|19.05|-98.20|145
+Tripoli|119|32.89|13.18|49
+Tashkent|231|41.31|69.29|264
+Havana|52|23.13|-82.37|114
+Nanchong|42|30.78|106.13|260
+Belém|27|-1.45|-48.48|75
+Nanning|42|22.82|108.32|260
+Patna|95|25.63|85.13|235
+Santo Domingo|59|18.47|-69.90|175
+Zaozhuang|42|34.88|117.57|260
+Baku|14|40.40|49.86|207
+Accra|79|5.55|-0.22|1
+Yantai|42|37.53|121.40|260
+Medan|96|3.58|98.65|227
+Santa Cruz|24|-17.75|-63.23|131
+Xuzhou|42|34.28|117.18|260
+Linyi|42|35.08|118.33|260
+Maracaibo|234|10.73|-71.66|84
+Kuwait City|112|29.37|47.98|239
+Hiroshima|105|34.39|132.44|268
+Baotou|42|40.65|109.82|260
+Hefei|42|31.85|117.28|260
+Indore|95|22.72|75.86|235
+Goiânia|27|-16.72|-49.30|176
+Sanaa|240|15.36|44.20|197
+Port-au-Prince|90|18.54|-72.34|163
+Haiphong|235|20.83|106.68|208
+Suzhou|42|33.64|116.98|260
+Nanyang|42|33.00|112.53|260
+Bucharest|172|44.44|26.10|308
+Ningbo|42|29.88|121.55|260
+Douala|34|4.06|9.71|19
+Cleveland|229|41.47|-81.70|152
+Portland|229|45.52|-122.68|133
+Asunción|164|-25.29|-57.64|70
+Brisbane|12|-27.45|153.03|290
+Beirut|116|33.87|35.51|210
+Pittsburgh|229|40.43|-80.00|152
+Las Vegas|229|36.21|-115.22|133
+Kyoto|105|35.03|135.75|268
+Minsk|18|53.90|27.56|330
+Barranquilla|45|10.96|-74.80|79
+Valencia|234|10.23|-67.98|84
+Hamburg|78|53.55|10.00|305
+Vadodara|95|22.31|73.18|235
+Manaus|27|-3.10|-60.00|137
+Palembang|96|-2.98|104.75|227
+Wuxi|42|31.58|120.30|260
+San Bernardino|229|34.12|-117.30|133
+Brussels|19|50.84|4.33|307
+Bhopal|95|23.25|77.41|235
+Hohhot|42|40.82|111.66|260
+Warsaw|168|52.25|21.00|355
+Rabat|140|34.03|-6.84|13
+Quito|61|-0.21|-78.50|111
+Antananarivo|124|-18.91|47.51|358
+Coimbatore|95|11.00|76.95|235
+Daqing|42|46.58|125.00|260
+Budapest|93|47.50|19.08|309
+San Jose|229|37.30|-121.85|133
+Turin|102|45.07|7.67|338
+Suzhou|42|31.30|120.62|260
+Ludhiana|95|30.93|75.87|235
+Qiqihar|42|47.35|123.99|260
+Anshan|42|41.12|122.94|260
+Cincinnati|229|39.16|-84.46|152
+Handan|42|36.58|114.48|260
+Isfahan|97|32.70|51.70|266
+Yaoundé|34|3.87|11.51|19
+Sacramento|229|38.58|-121.47|133
+Shantou|42|23.37|116.67|260
+Agra|95|27.17|78.01|235
+La Paz|24|-16.50|-68.15|131
+Zhanjiang|42|21.20|110.38|260
+Abuja|151|9.09|7.53|30
+Harare|242|-17.82|31.04|23
+Khulna|16|22.84|89.56|216
+Tijuana|134|32.50|-117.08|188
+Santiago|59|19.50|-70.67|175
+Perth|12|-31.95|115.84|298
+Vishakhapatnam|95|17.73|83.30|235
+Multan|159|30.20|71.45|232
+Kochi|95|10.02|76.22|235
+Gujranwala|159|32.16|74.18|232
+Montevideo|230|-34.86|-56.17|149
+Florence|102|43.78|11.25|338
+Bamako|128|12.65|-8.00|5
+Conakry|87|9.53|-13.68|15
+Bursa|220|40.20|29.07|318
+León|134|21.15|-101.70|145
+Nasik|95|20.00|73.78|235
+San Antonio|229|29.49|-98.51|87
+Kansas City|229|39.11|-94.61|87
+Daejeon|194|36.34|127.42|259
+Neijiang|42|29.58|105.05|260
+Phnom Penh|33|11.55|104.91|250
+Quanzhou|42|24.90|118.58|260
+Kharkiv|226|50.00|36.25|321
+Hyderabad|159|25.38|68.37|232
+Córdoba|9|-31.40|-64.18|59
+Lomé|215|6.13|1.22|32
+Huainan|42|32.63|116.98|260
+Doha|171|25.29|51.53|253
+Kuala Lumpur|126|3.17|101.70|237
+Maputo|141|-25.95|32.59|37
+Kaduna|151|10.52|7.44|30
+Fort Worth|229|32.74|-97.34|87
+Gwangju|194|35.17|126.91|259
+Indianapolis|229|39.75|-86.17|116
+San Salvador|63|13.71|-89.20|102
+Lyon|73|45.77|4.83|334
+Kampala|225|0.32|32.58|26
+Tabriz|97|38.09|46.30|266
+The Hague|146|52.08|4.27|300
+Davao|166|7.11|125.63|243
+Marseille|73|43.29|5.37|334
+Meerut|95|29.00|77.70|235
+Mianyang|42|31.47|104.77|260
+Semarang|96|-6.96|110.42|227
+Faridabad|95|28.44|77.31|235
+Novosibirsk|173|55.03|82.96|247
+Milwaukee|229|43.05|-87.92|87
+Makkah|181|21.43|39.82|256
+Dubai|227|25.23|55.28|218
+Auckland|148|-36.85|174.76|370
+Brazzaville|47|-4.26|15.28|10
+Lubumbashi|48|-11.68|27.48|34
+Varanasi|95|25.33|83.00|235
+Orlando|229|28.51|-81.38|152
+Ghaziabad|95|28.66|77.41|235
+Pretoria|192|-25.70|28.23|24
+Asansol|95|23.69|86.98|235
+Lusaka|241|-15.41|28.28|35
+Mosul|98|36.35|43.14|205
+Yekaterinburg|173|56.85|60.60|277
+Peshawar|159|34.01|71.53|232
+Jamshedpur|95|22.79|86.20|235
+Mandalay|142|21.97|96.08|276
+Porto|169|41.15|-8.61|323
+Mbuji-Mayi|48|-6.15|23.60|34
+Madurai|95|9.92|78.12|235
+Adana|220|37.00|35.32|318
+Jabalpur|95|23.18|79.95|235
+San José|50|9.94|-84.09|90
+Panama City|162|8.97|-79.53|160
+Nizhny Novgorod|173|56.33|44.00|332
+Chifeng|42|42.27|118.95|260
+Munich|78|48.13|11.57|305
+Huaiyin|42|33.58|119.03|260
+Stockholm|206|59.35|18.10|346
+Makassar|96|-5.14|119.43|242
+Rajkot|95|22.31|70.80|235
+Dhanbad|95|23.80|86.42|235
+Geneva|207|46.21|6.14|357
+Shiraz|97|29.63|52.57|266
+Tianshui|42|34.60|105.92|260
+Liupanshui|42|26.60|104.83|260
+Seville|196|37.41|-5.98|327
+Amritsar|95|31.64|74.87|235
+Vila Velha|27|-20.37|-40.32|176
+Almaty|108|43.33|76.91|198
+Rosario|9|-32.95|-60.67|59
+Allahabad|95|25.46|81.84|235
+Can Tho|235|10.03|105.79|223
+Benin City|151|6.34|5.62|30
+Maceió|27|-9.62|-35.73|135
+Sofia|30|42.69|23.31|345
+Banghazi|119|32.12|20.06|49
+Raleigh|229|35.82|-78.64|152
+Prague|55|50.09|14.46|336
+Austin|229|30.27|-97.74|87
+Glasgow|228|55.88|-4.25|325
+Ouagadougou|31|12.37|-1.53|46
+Adelaide|12|-34.93|138.60|289
+Ottawa|35|45.42|-75.70|189
+Torreón|134|25.57|-103.42|148
+Srinagar|95|34.10|74.81|235
+Samara|173|53.20|50.15|339
+Vijayawada|95|16.52|80.63|235
+Omsk|173|54.99|73.40|248
+Yulin|42|22.63|110.15|260
+Helsinki|72|60.18|24.93|316
+Kazan|173|55.75|49.12|332
+Aurangabad|95|19.90|75.32|235
+Calgary|35|51.08|-114.08|100
+Zürich|207|47.38|8.55|357
+Yerevan|10|40.18|44.51|278
+Ankang|42|32.68|109.02|260
+Huambo|6|-12.75|15.76|33
+Mogadishu|190|2.07|45.36|40
+Tbilisi|77|41.73|44.79|265
+Belgrade|183|44.82|20.47|304
+Bhilai|95|21.22|81.43|235
+Chelyabinsk|173|55.16|61.44|277
+Natal|27|-5.78|-35.24|104
+Dushanbe|210|38.56|68.77|219
+Copenhagen|56|55.68|12.56|312
+Memphis|229|35.12|-90.00|87
+Amman|107|31.95|35.93|199
+Dublin|99|53.34|-6.25|313
+Edmonton|35|53.55|-113.50|100
+Sholapur|95|17.67|75.90|235
+Rostov|173|47.24|39.71|332
+Dnipro|226|48.48|35.00|321
+Xining|42|36.62|101.77|260
+Norfolk|229|36.85|-76.28|152
+Lille|73|50.65|3.08|334
+Ranchi|95|23.37|85.33|235
+Monrovia|118|6.31|-10.80|41
+São Luís|27|-2.51|-44.27|104
+Amsterdam|146|52.35|4.91|300
+Jerusalem|101|31.78|35.21|229
+Guatemala City|85|14.62|-90.53|110
+Florianópolis|27|-27.58|-48.52|176
+Port Elizabeth|192|-33.97|25.60|24
+Jiamusi|42|46.83|130.35|260
+Port Harcourt|151|4.81|7.01|30
+Bridgeport|229|41.18|-73.20|152
+Ufa|173|54.79|56.04|277
+Buffalo|229|42.88|-78.88|152
+Hengyang|42|26.88|112.59|260
+Medina|181|24.50|39.58|256
+Fez|140|34.06|-5.00|13
+Aden|240|12.78|45.01|197
+Baoshan|42|25.12|99.15|260
+Cologne|78|50.94|6.96|305
+Da Nang|235|16.06|108.25|223
+Perm|173|58.00|56.25|277
+Ahvaz|97|31.28|48.72|266
+Jodhpur|95|26.29|73.01|235
+San Luis Potosí|134|22.17|-101.00|145
+Odessa|226|46.49|30.71|321
+Yinchuan|42|38.47|106.27|260
+N'Djamena|40|12.12|15.05|43
+Donetsk|226|48.00|37.83|321
+Jacksonville|229|30.33|-81.67|152
+Guilin|42|25.28|110.28|260
+Volgograd|173|48.71|44.50|354
+Guwahati|95|26.16|91.77|235
+Chandigarh|95|30.72|76.78|235
+Gwalior|95|26.23|78.18|235
+Salt Lake City|229|40.78|-111.93|97
+Jixi|42|45.30|130.97|260
+Mérida|134|20.97|-89.62|143
+Pingxiang|42|27.62|113.85|260
+Thiruvananthapuram|95|8.50|76.95|235
+Kozhikode|95|11.25|75.77|235
+Ogbomosho|151|8.13|4.24|30
+Tiruchirappalli|95|10.81|78.69|235
+General Santos|166|6.11|125.17|243
+Tulsa|229|36.12|-95.93|87
+Tegucigalpa|91|14.10|-87.22|186
+Kingston|104|17.98|-76.77|126
+Naypyidaw|142|19.77|96.12|276
+Krasnoyarsk|173|56.02|92.86|236
+Djibouti|57|11.60|43.15|18
+Managua|149|12.15|-86.27|136
+Konya|220|37.88|32.47|318
+Niamey|150|13.52|2.11|44
+Richmond|229|37.55|-77.45|152
+Teresina|27|-5.09|-42.78|104
+Naha|105|26.21|127.67|268
+Denpasar|96|-8.65|115.22|242
+Albuquerque|229|35.10|-106.64|97
+Maiduguri|151|11.85|13.16|30
+Tirana|2|41.33|19.82|348
+Kathmandu|145|27.72|85.31|233
+Mendoza|9|-32.88|-68.82|62
+Hubballi|95|15.36|75.12|235
+Concepción|41|-36.83|-73.05|174
+Cartagena|45|10.40|-75.52|79
+Mysuru|95|12.31|76.66|235
+Mexicali|134|32.65|-115.48|188
+Ulaanbaatar|137|47.92|106.91|270
+Tongliao|42|43.62|122.27|260
+Mombasa|109|-4.04|39.69|42
+Omaha|229|41.24|-96.01|87
+Nashville|229|36.17|-86.78|87
+Bilbao|196|43.25|-2.93|327
+Raipur|95|21.24|81.63|235
+Salem|95|11.67|78.18|235
+Marrakesh|140|31.63|-8.00|13
+Basra|98|30.52|47.81|205
+Bandar Lampung|96|-5.43|105.27|227
+Palermo|102|38.13|13.35|338
+Cardiff|228|51.50|-3.23|325
+Kigali|174|-1.95|30.06|28
+Tampico|134|22.30|-97.87|148
+Jullundur|95|31.34|75.57|235
+Padang|96|-0.96|100.36|227
+Valparaíso|41|-33.05|-71.62|174
+Shache|42|38.43|77.25|271
+Toulouse|73|43.62|1.45|334
+Bhubaneswar|95|20.27|85.83|235
+Voronezh|173|51.73|39.27|332
+Saratov|173|51.58|46.03|342
+Bishkek|113|42.88|74.58|211
+Oslo|157|59.92|10.75|333
+Bangui|39|4.37|18.56|6
+Warri|151|5.52|5.76|30
+Tucumán|9|-26.81|-65.22|67
+Thessaloniki|81|40.70|22.88|303
+Freetown|185|8.47|-13.24|21
+Kota|95|25.18|75.83|235
+Yueyang|42|29.38|113.10|260
+Tucson|229|32.21|-110.89|162
+Arequipa|165|-16.42|-71.53|132
+Cebu|166|10.32|123.90|243
+Rajshahi|16|24.38|88.60|216
+Culiacán|134|24.83|-107.38|141
+Valencia|196|39.49|-0.40|327
+Cuiabá|27|-15.57|-56.09|92
+Aligarh|95|27.89|78.06|235
+Malang|96|-7.98|112.61|227
+Lviv|226|49.83|24.03|321
+Bordeaux|73|44.85|-0.60|334
 Oran|3|35.71|-0.62|3
-Chihuahua|123|28.65|-106.09|78
-Jammu|86|32.71|74.84|188
-Oklahoma City|204|35.47|-97.52|77
-Moradabad|86|28.84|78.75|188
-Honolulu|204|21.31|-157.86|313
-New Orleans|204|30.00|-90.04|77
-Islamabad|143|33.70|73.16|186
-Campo Grande|26|-20.45|-54.62|72
-Mangaluru|86|12.90|74.85|188
-Zamboanga|150|6.92|122.08|196
-Quetta|143|30.22|67.02|186
-Trujillo|149|-8.12|-79.02|107
-Kananga|43|-5.89|22.40|33
-Cotonou|20|6.40|2.52|46
-Kraków|151|50.06|19.96|296
-Rochester|204|43.17|-77.62|120
-Vientiane|104|17.97|102.60|224
-El Paso|204|31.78|-106.51|84
-Taizz|212|13.61|44.04|153
-Kolhapur|86|16.70|74.22|188
-Ciudad Guayana|209|8.37|-62.62|74
-Riga|105|56.95|24.10|278
-Nouakchott|121|18.09|-15.98|44
-Gdańsk|151|54.36|18.64|296
-St.  Paul|204|44.94|-93.08|77
-Muscat|142|23.61|58.59|197
-Sokoto|138|13.06|5.24|29
-Ashgabat|197|37.95|58.38|158
-Zagreb|45|45.80|16.00|297
-Shaoguan|39|24.80|113.58|211
-Acapulco|123|16.85|-99.92|116
-Kandahar|0|31.61|65.69|184
-Samarkand|206|39.67|66.94|209
-Bulawayo|214|-20.17|28.58|22
-Sarajevo|24|43.85|18.38|282
-Enugu|138|6.45|7.50|29
-Chișinău|124|47.01|28.86|255
-Catania|93|37.50|15.08|279
-Najaf|89|32.00|44.34|160
-Syracuse|204|43.05|-76.15|120
-Pointe-Noire|42|-4.77|11.88|10
-Knoxville|204|35.97|-83.92|120
-Andijan|206|40.79|72.34|215
-Krasnodar|156|45.02|39.00|273
-Genoa|93|44.41|8.93|279
-Lilongwe|115|-13.98|33.78|9
-Ulyanovsk|156|54.33|48.41|290
-Kikwit|43|-5.03|18.85|28
-Winnipeg|33|49.88|-97.17|151
-Québec|33|46.84|-71.25|148
-Bur Said|56|31.26|32.29|12
-Nanded|86|19.17|77.30|188
-Asmara|59|15.33|38.93|4
-Dresden|70|51.05|13.75|250
-Fresno|204|36.75|-119.77|108
-Samsun|196|41.28|36.34|261
-Luxor|56|25.70|32.65|12
-Yaroslavl|156|57.62|39.87|273
+Chihuahua|134|28.65|-106.09|88
+Jammu|95|32.71|74.84|235
+Oklahoma City|229|35.47|-97.52|87
+Moradabad|95|28.84|78.75|235
+Honolulu|229|21.31|-157.86|383
+New Orleans|229|30.00|-90.04|87
+Islamabad|159|33.70|73.16|232
+Campo Grande|27|-20.45|-54.62|82
+Mangaluru|95|12.90|74.85|235
+Zamboanga|166|6.92|122.08|243
+Quetta|159|30.22|67.02|232
+Trujillo|165|-8.12|-79.02|132
+Kananga|48|-5.89|22.40|34
+Cotonou|21|6.40|2.52|47
+Kraków|168|50.06|19.96|355
+Rochester|229|43.17|-77.62|152
+Vientiane|114|17.97|102.60|273
+El Paso|229|31.78|-106.51|97
+Taizz|240|13.61|44.04|197
+Kolhapur|95|16.70|74.22|235
+Ciudad Guayana|234|8.37|-62.62|84
+Riga|115|56.95|24.10|337
+Nouakchott|131|18.09|-15.98|45
+Gdańsk|168|54.36|18.64|355
+St. Paul|229|44.94|-93.08|87
+Muscat|158|23.61|58.59|244
+Sokoto|151|13.06|5.24|30
+Ashgabat|221|37.95|58.38|203
+Zagreb|51|45.80|16.00|356
+Shaoguan|42|24.80|113.58|260
+Acapulco|134|16.85|-99.92|145
+Kandahar|0|31.61|65.69|230
+Samarkand|231|39.67|66.94|258
+Bulawayo|242|-20.17|28.58|23
+Sarajevo|25|43.85|18.38|341
+Enugu|151|6.45|7.50|30
+Chișinău|135|47.01|28.86|311
+Catania|102|37.50|15.08|338
+Najaf|98|32.00|44.34|205
+Syracuse|229|43.05|-76.15|152
+Pointe-Noire|47|-4.77|11.88|10
+Knoxville|229|35.97|-83.92|152
+Andijan|231|40.79|72.34|264
+Krasnodar|173|45.02|39.00|332
+Genoa|102|44.41|8.93|338
+Lilongwe|125|-13.98|33.78|9
+Ulyanovsk|173|54.33|48.41|349
+Kikwit|48|-5.03|18.85|29
+Winnipeg|35|49.88|-97.17|193
+Québec|35|46.84|-71.25|189
+Bur Said|62|31.26|32.29|12
+Nanded|95|19.17|77.30|235
+Asmara|65|15.33|38.93|4
+Dresden|78|51.05|13.75|305
+Fresno|229|36.75|-119.77|133
+Samsun|220|41.28|36.34|318
+Luxor|62|25.70|32.65|12
+Yaroslavl|173|57.62|39.87|332
 Constantine|3|36.36|6.60|3
-Bandjarmasin|87|-3.33|114.58|195
-Abu Dhabi|202|24.47|54.37|173
-Kirkuk|89|35.47|44.39|160
-Barnaul|156|53.35|83.75|164
-Hermosillo|123|29.10|-110.95|100
-Port Louis|122|-20.17|57.50|303
-Nagano|96|36.65|138.17|219
-Vladivostok|156|43.13|131.91|225
-Irkutsk|156|52.32|104.25|180
-Blantyre|115|-15.79|34.99|9
-Cuttack|86|20.47|85.89|188
-Hami|39|42.83|93.52|222
-Khabarovsk|156|48.45|135.12|225
-Veracruz|123|19.18|-96.16|116
-Kisangani|43|0.52|25.22|33
-Libreville|68|0.39|9.46|30
-Quetzaltenango|77|14.83|-91.52|95
-Kuching|116|1.53|110.33|191
-Macau|113|22.20|113.55|193
-Bouaké|94|7.69|-5.03|0
-Manama|14|26.24|50.58|161
-Uberlândia|26|-18.90|-48.28|139
-Sorocaba|26|-23.49|-47.47|139
-Mar del Plata|8|-38.00|-57.58|54
-Santiago de Cuba|46|20.03|-75.82|99
-Surakarta|87|-7.56|110.83|181
-Ribeirão Preto|26|-21.17|-47.83|139
-Orenburg|156|51.78|55.11|228
-Tabuk|164|28.38|36.55|207
-Yining|39|43.90|81.35|222
-Vilnius|111|54.68|25.32|294
-Cancún|123|21.17|-86.83|73
-Newcastle|11|-32.85|151.82|244
-Novokuznetsk|156|53.75|87.11|199
-Matamoros|123|25.88|-97.50|113
-Tomsk|156|56.49|84.98|220
-Matsuyama|96|33.85|132.77|219
-Rouen|66|49.43|1.08|275
-Oaxaca|123|17.08|-96.67|116
-Beira|129|-19.82|34.87|36
-Hamadan|88|34.80|48.52|217
-Gold Coast|11|-28.08|153.45|238
-Vancouver|204|45.63|-122.64|108
-Ryazan|156|54.62|39.72|273
-Tyumen|156|57.14|65.53|228
-Banda Aceh|87|5.55|95.32|181
-Salta|8|-24.78|-65.42|59
-Penza|156|53.18|45.00|273
-Suez|56|30.00|32.55|12
-Kashgar|39|39.48|75.97|222
-Gaza City|145|31.53|34.45|175
-Edinburgh|203|55.95|-3.22|267
+Bandjarmasin|96|-3.33|114.58|242
+Abu Dhabi|227|24.47|54.37|218
+Kirkuk|98|35.47|44.39|205
+Gothenburg|206|57.71|11.97|346
+Barnaul|173|53.35|83.75|209
+Hermosillo|134|29.10|-110.95|115
+Port Louis|132|-20.17|57.50|366
+Nagano|105|36.65|138.17|268
+Vladivostok|173|43.13|131.91|274
+Irkutsk|173|52.32|104.25|226
+Blantyre|125|-15.79|34.99|9
+Cuttack|95|20.47|85.89|235
+Hami|42|42.83|93.52|271
+Khabarovsk|173|48.45|135.12|274
+Veracruz|134|19.18|-96.16|145
+Kisangani|48|0.52|25.22|34
+Libreville|76|0.39|9.46|31
+Quetzaltenango|85|14.83|-91.52|110
+Kuching|126|1.53|110.33|238
+Macau|123|22.20|113.55|240
+Bouaké|103|7.69|-5.03|0
+Manama|15|26.24|50.58|206
+Uberlândia|27|-18.90|-48.28|176
+Sorocaba|27|-23.49|-47.47|176
+Mar del Plata|9|-38.00|-57.58|57
+Santiago de Cuba|52|20.03|-75.82|114
+Surakarta|96|-7.56|110.83|227
+Ribeirão Preto|27|-21.17|-47.83|176
+Orenburg|173|51.78|55.11|277
+Tabuk|181|28.38|36.55|256
+Yining|42|43.90|81.35|271
+Vilnius|121|54.68|25.32|353
+Cancún|134|21.17|-86.83|83
+Newcastle|12|-32.85|151.82|299
+Novokuznetsk|173|53.75|87.11|246
+Matamoros|134|25.88|-97.50|140
+Tomsk|173|56.49|84.98|269
+Matsuyama|105|33.85|132.77|268
+Rouen|73|49.43|1.08|334
+Oaxaca|134|17.08|-96.67|145
+Beira|141|-19.82|34.87|37
+Hamadan|97|34.80|48.52|266
+Gold Coast|12|-28.08|153.45|290
+Vancouver|229|45.63|-122.64|133
+Ryazan|173|54.62|39.72|332
+Tyumen|173|57.14|65.53|277
+Banda Aceh|96|5.55|95.32|227
+Salta|9|-24.78|-65.42|64
+Penza|173|53.18|45.00|332
+Suez|62|30.00|32.55|12
+Kashgar|42|39.48|75.97|271
+Gaza City|161|31.53|34.45|221
+Edinburgh|228|55.95|-3.22|325
 Annaba|3|36.92|7.76|3
-Akola|86|20.71|77.01|188
-Astrakhan|156|46.35|48.05|247
-Bari|93|41.11|16.87|279
-Macapá|26|0.03|-51.05|66
-Skopje|140|42.00|21.43|285
-Mwanza|188|-2.52|32.93|16
-Colorado Springs|204|38.86|-104.79|84
-Wuwei|39|37.93|102.64|211
-Port Sudan|180|19.62|37.22|26
-Santa Fe|8|-31.62|-60.69|56
-Bologna|93|44.50|11.34|279
-Saharanpur|86|29.97|77.55|188
-Kalaburagi|86|17.35|76.82|188
-Feira de Santana|26|-12.25|-38.97|64
-Tuxtla Gutiérrez|123|16.75|-93.15|116
-Herat|0|34.33|62.17|184
-Yazd|88|31.92|54.37|217
-Hargeisa|174|9.56|44.07|39
-Kemerovo|156|55.34|86.09|199
-Shymkent|98|42.32|69.60|154
-Pristina|101|42.67|21.17|249
-Bloemfontein|175|-29.12|26.23|23
-Bandar-e-Abbas|88|27.20|56.27|217
-Iquitos|149|-3.75|-73.25|107
-Mazar-i-Sharif|0|36.70|67.10|184
-Kirov|156|58.59|49.67|264
-Qaraghandy|98|49.88|73.12|154
-Belfast|203|54.60|-5.96|267
-Baguio|150|16.43|120.57|196
-San Juan|8|-31.55|-68.52|60
-Balikpapan|87|-1.25|116.83|195
-Bamenda|32|5.96|10.15|18
-Wuzhou|39|23.48|111.32|211
-Strasbourg|66|48.58|7.75|275
-San Cristóbal|209|7.77|-72.25|74
-Nantes|66|47.21|-1.59|275
-Garoua|32|9.30|13.39|18
-Nagasaki|96|32.76|129.89|219
-Kaliningrad|156|54.70|20.50|262
-Laredo|204|27.51|-99.51|77
-Welkom|175|-27.97|26.73|23
-Bryansk|156|53.26|34.43|273
-Bratislava|170|48.15|17.12|251
-Baton Rouge|204|30.46|-91.14|77
-Asyut|56|27.19|31.18|12
-Kolwezi|43|-10.72|25.47|33
-Magnitogorsk|156|53.42|58.98|228
-Gifu|96|35.42|136.76|219
-Huancayo|149|-12.08|-75.20|107
-Oujda|128|34.69|-1.91|13
-Hotan|39|37.10|79.93|222
-Kitwe|213|-12.81|28.22|34
-Zanzibar|188|-6.16|39.20|16
-Bissau|79|11.87|-15.60|8
-Mbale|200|1.09|34.17|25
-Kassala|180|15.46|36.39|26
-Tver|156|56.86|35.89|273
-Surgut|156|61.26|73.43|228
-Columbia|204|34.04|-80.90|120
-Chiang Mai|189|18.80|98.98|163
-Piura|149|-5.21|-80.63|107
-Tallinn|60|59.43|24.73|288
-Wellington|135|-41.30|174.78|306
-Al-Ubayyid|180|13.18|30.22|26
-Nyala|180|12.06|24.89|26
-Nampula|129|-15.14|39.29|36
-Iloilo|150|10.71|122.55|196
-Misrata|109|32.38|15.10|48
-Pasto|40|1.21|-77.28|69
-Caxias do Sul|26|-29.18|-51.17|139
-Nizhny Tagil|156|57.92|59.97|228
-Des Moines|204|41.58|-93.62|77
-Xichang|39|27.88|102.30|211
-Sevastopol|156|44.60|33.46|284
-Vigo|178|42.22|-8.73|269
-Las Palmas|178|28.10|-15.43|232
-Manizales|40|5.06|-75.52|69
-Manukau|135|-37.00|174.88|306
-Valletta|119|35.90|14.51|270
-Mazatlán|123|23.22|-106.42|114
-Gorontalo|87|0.55|123.07|195
-Larkana|143|27.56|68.21|186
-Christchurch|135|-43.54|172.63|306
-Stavropol|156|45.05|41.98|273
-Bhagalpur|86|25.23|86.98|188
-Maseru|107|-29.32|27.48|37
-Cusco|149|-13.53|-71.97|107
-Ulan-Ude|156|51.82|107.62|180
-Bobo Dioulasso|29|11.18|-4.29|45
-Halifax|33|44.65|-63.60|98
-Taraz|98|42.90|71.36|154
-Posadas|8|-27.36|-55.89|56
-Archangel|156|64.57|40.55|273
-Ambon|87|-3.72|128.20|182
-Safi|128|32.32|-9.24|13
-Eldoret|99|0.52|35.27|41
-Chimbote|149|-9.07|-78.57|107
-Nuevo Laredo|123|27.50|-99.55|113
-Spokane|204|47.67|-117.42|108
-Nur-Sultan|98|51.18|71.43|154
-Mérida|209|8.40|-71.13|74
-Arusha|188|-3.36|36.67|16
-Chitungwiza|214|-18.00|31.10|22
-East London|175|-32.97|27.87|23
-Boise|204|43.61|-116.23|70
-Kōchi|96|33.56|133.54|219
-Nakhon Ratchasima|189|15.00|102.10|163
-Montes Claros|26|-16.72|-43.86|139
-Bujumbura|30|-3.38|29.36|11
-Wonsan|139|39.16|127.43|203
-Pavlodar|98|52.30|76.95|154
-Reno|204|39.53|-119.82|108
-Canberra|11|-35.28|149.13|244
-Sochi|156|43.59|39.73|273
-Montpellier|66|43.61|3.87|275
-Sousse|195|35.83|10.63|49
-Iași|155|47.17|27.57|253
-Miyazaki|96|31.92|131.42|219
-Córdoba|178|37.88|-4.77|269
-Smolensk|156|54.78|32.05|273
-Ciudad del Este|148|-25.52|-54.62|63
-Pelotas|26|-31.75|-52.33|139
-Maroua|32|10.60|14.32|18
-Bukhara|206|39.78|64.43|209
-Murmansk|156|68.97|33.10|273
-Oskemen|98|49.99|82.61|154
-New Delhi|86|28.60|77.20|188
-El Faiyum|56|29.31|30.84|12
-Ljubljana|171|46.06|14.51|266
-Aswan|56|24.09|32.90|12
-Semey|98|50.43|80.28|154
-Pucallpa|149|-8.37|-74.53|107
-Antofagasta|38|-23.65|-70.40|137
-Chita|156|52.06|113.47|168
-Vitória da Conquista|26|-14.85|-40.84|64
-Nalchik|156|43.50|43.62|273
-Porto Velho|26|-8.75|-63.90|128
-Constanța|155|44.20|28.61|253
-Hakodate|96|41.79|140.74|219
-Jinja|200|0.44|33.20|25
-Brest|17|52.10|23.70|272
-Porto-Novo|20|6.48|2.62|46
-Qyzylorda|98|44.80|65.46|206
-Bandar Seri Begawan|27|4.88|114.93|167
-Port-of-Spain|194|10.65|-61.52|127
-Vologda|156|59.21|39.92|273
-Makurdi|138|7.73|8.53|29
-Ponta Grossa|26|-25.09|-50.16|139
-Mbeya|188|-8.89|33.43|16
-Cagliari|93|39.22|9.10|279
-Victoria|33|48.43|-123.35|149
-Sinuiju|139|40.09|124.42|203
-Cuenca|55|-2.90|-79.00|96
-Butembo|43|0.13|29.28|33
-Port Moresby|147|-9.46|147.19|319
-Kupang|87|-10.18|123.58|195
-Zhytomyr|201|50.25|28.66|263
-Bahía Blanca|8|-38.74|-62.27|54
-Tacna|149|-18.00|-70.25|107
-Ica|149|-14.07|-75.73|107
-Kaolack|165|14.15|-16.10|15
-Corpus Christi|204|27.74|-97.40|77
-Bern|184|46.92|7.47|298
-Mbandaka|43|0.04|18.26|28
-Venice|93|45.44|12.33|279
-Malmö|183|55.58|13.03|287
-Nancy|66|48.68|6.20|275
-Windhoek|131|-22.57|17.08|50
-Petrozavodsk|156|61.85|34.28|273
-Georgetown|80|6.80|-58.17|97
-Aqtobe|98|50.28|57.17|157
-Petrolina|26|-9.38|-40.51|132
-Anchorage|204|61.22|-149.90|51
-Tampere|65|61.50|23.75|259
-Rio Branco|26|-9.97|-67.80|135
-Paramaribo|181|5.84|-55.17|124
-Fort-de-France|66|14.61|-61.08|112
-El Fasher|180|13.63|25.35|26
-Dire Dawa|61|9.59|41.86|2
-Jackson|204|32.30|-90.18|77
-Morogoro|188|-6.82|37.66|16
-Arua|200|3.02|30.90|25
-Shreveport|204|32.50|-93.77|77
-Bratsk|156|56.16|101.62|180
-Matadi|43|-5.82|13.45|28
-Angarsk|156|52.56|103.92|180
-Berbera|174|10.44|45.02|39
-Le Havre|66|49.50|0.10|275
-Neuquén|8|-38.95|-68.06|59
-Ulan Hot|39|46.08|122.08|211
-Yakutsk|156|62.03|129.74|226
-Boa Vista|26|2.82|-60.67|68
-Türkmenabat|197|39.11|63.58|158
-Dili|54|-8.56|125.58|172
-Clermont-Ferrand|66|45.78|3.08|275
-Niamey|137|13.49|7.10|43
-Hailar|39|49.20|119.70|211
-Zhangye|39|38.93|100.45|211
-Santarém|26|-2.43|-54.70|136
-Zinder|137|13.80|8.98|43
-Nukus|206|42.47|59.62|209
-Salem|204|44.93|-123.02|108
-Nassau|190|25.08|-77.35|119
-Iquique|38|-20.25|-70.13|137
-Puducherry|86|11.93|79.83|188
-Grozny|156|43.32|45.70|273
-Novi Sad|166|45.25|19.85|249
-Sucre|23|-19.04|-65.26|106
-Nacala|129|-14.52|40.72|36
-Nicosia|48|35.17|33.37|198
-Colima|123|19.23|-103.72|116
-Banja Luka|24|44.78|17.18|282
-Formosa|8|-26.17|-58.18|56
-Blagoveshchensk|156|50.27|127.53|226
-Tallahassee|204|30.45|-84.28|120
-Lhasa|39|29.65|91.10|211
-Dodoma|188|-6.18|35.75|16
-Orléans|66|47.90|1.90|275
-Colombo|179|6.93|79.86|169
-Trieste|93|45.65|13.80|279
-Bergen|141|60.39|5.32|274
-Rennes|66|48.10|-1.67|275
-Gaborone|25|-24.65|25.91|21
-Laoag|150|18.20|120.59|196
-Bahir Dar|61|11.60|37.38|2
-Yamoussoukro|94|6.82|-5.28|0
-Kalemie|43|-5.93|29.20|33
-Campeche|123|19.83|-90.50|115
-Funchal|152|32.65|-16.88|234
-Pskov|156|57.83|28.33|273
-Saskatoon|33|52.17|-106.67|133
-Kushiro|96|42.97|144.37|219
-Montgomery|204|32.36|-86.28|77
-Reims|66|49.25|4.03|275
-Tarakan|87|3.30|117.63|195
-Bridgetown|16|13.10|-59.62|65
-Caen|66|49.18|-0.35|275
-St.-Denis|66|-20.88|55.45|304
-La Paz|123|24.14|-110.32|114
-Kabwe|213|-14.44|28.45|34
-Quelimane|129|-17.88|36.89|36
-Parakou|20|9.34|2.62|46
-Laayoune|128|27.15|-13.20|19
-Ternate|87|0.79|127.36|182
-Petropavlovsk-Kamchatsky|156|53.06|158.62|185
-Gibraltar|72|36.13|-5.38|258
-Arica|38|-18.50|-70.29|137
-Fianarantsoa|114|-21.43|47.08|299
-Atyrau|98|47.11|51.92|159
-Amarillo|204|35.23|-101.83|77
-Santa Barbara|204|34.43|-119.72|108
-Zuwara|109|32.93|12.08|48
-Savannah|204|32.02|-81.11|120
-Sittwe|130|20.14|92.88|227
-Mary|197|37.60|61.83|158
-Nogales|123|31.30|-110.94|100
-Yuzhno Sakhalinsk|156|46.96|142.74|208
-Regina|33|50.45|-104.62|133
-Suva|64|-18.13|178.44|308
-Bose|39|23.90|106.61|211
-Puerto Montt|38|-41.47|-72.93|137
-George|175|-33.95|22.45|23
-Dijon|66|47.33|5.03|275
-Jayapura|87|-2.53|140.70|182
-Nzérékoré|78|7.76|-8.83|14
-Abakan|156|53.70|91.45|189
-Reykjavík|85|64.15|-21.95|235
-Marabá|26|-5.35|-49.12|66
-Norilsk|156|69.34|88.22|189
-Livingstone|213|-17.86|25.86|34
-Geneina|180|13.45|22.44|26
-Fargo|204|46.88|-96.79|77
-Wilmington|204|34.23|-77.95|120
-Malakal|177|9.54|31.66|24
-Bumba|43|2.19|22.46|28
-Valdivia|38|-39.80|-73.25|137
-Tarija|23|-21.52|-64.75|106
-Abéché|37|13.84|20.83|42
-Barreiras|26|-12.14|-45.00|64
-Surat Thani|189|9.15|99.34|163
-Olympia|204|47.04|-122.90|108
-Moundou|37|8.55|16.09|42
-Gondar|61|12.61|37.46|2
-Malabo|58|3.75|8.78|35
-Yulin|39|38.28|109.73|211
-Sioux Falls|204|43.55|-96.73|77
-Batumi|69|41.60|41.63|216
-Bei'an|39|48.24|126.48|211
-Battambang|31|13.10|103.20|202
-Mahajanga|114|-15.67|46.35|299
-La Serena|38|-29.90|-71.25|137
-Cairns|11|-16.89|145.76|238
-Mufulira|213|-12.55|28.26|34
-Limoges|66|45.83|1.25|275
-Benguela|6|-12.58|13.41|32
-Perugia|93|43.11|12.39|279
-Gejiu|39|23.38|103.15|211
-Jiayuguan|39|39.82|98.30|211
-Hamilton|135|-37.78|175.29|306
-Trondheim|141|63.42|10.42|274
-Gulu|200|2.78|32.28|25
-Willemstad|47|12.20|-69.02|81
-Podgorica|127|42.47|19.27|276
-Los Angeles|38|-37.46|-72.36|137
-Goma|43|-1.68|29.22|33
-Amiens|66|49.90|2.30|275
-Altay|39|47.87|88.12|222
-Comodoro Rivadavia|8|-45.87|-67.50|55
-Dunhuang|39|40.14|94.66|211
-Townsville|11|-19.25|146.77|238
-Shizuishan|39|39.23|106.77|211
-Caxias|26|-4.83|-43.35|89
-Moçâmedes|6|-15.19|12.16|32
-Topeka|204|39.05|-95.67|77
-Papeete|67|-17.53|-149.57|320
-St. John's|33|47.58|-52.68|141
-Lae|147|-6.73|146.99|319
-Tete|129|-16.17|33.58|36
-Copiapó|38|-27.36|-70.34|137
-Xai-Xai|129|-25.04|33.64|36
-Moroni|41|-11.70|43.24|300
-Besançon|66|47.23|6.03|275
-Ekibastuz|98|51.73|75.32|154
-Worcester|175|-33.64|19.44|23
-Wau|177|7.70|27.99|24
-Malanje|6|-9.54|16.34|32
-Lubango|6|-14.91|13.49|32
+Akola|95|20.71|77.01|235
+Astrakhan|173|46.35|48.05|302
+Bari|102|41.11|16.87|338
+Macapá|27|0.03|-51.05|75
+Skopje|155|42.00|21.43|344
+Mwanza|211|-2.52|32.93|17
+Colorado Springs|229|38.86|-104.79|97
+Wuwei|42|37.93|102.64|260
+Port Sudan|203|19.62|37.22|27
+Santa Fe|9|-31.62|-60.69|59
+Bologna|102|44.50|11.34|338
+Saharanpur|95|29.97|77.55|235
+Kalaburagi|95|17.35|76.82|235
+Feira de Santana|27|-12.25|-38.97|72
+Tuxtla Gutiérrez|134|16.75|-93.15|145
+Herat|0|34.33|62.17|230
+Yazd|97|31.92|54.37|266
+Hargeisa|191|9.56|44.07|40
+Kemerovo|173|55.34|86.09|246
+Shymkent|108|42.32|69.60|198
+Pristina|111|42.67|21.17|304
+Bloemfontein|192|-29.12|26.23|24
+Bandar-e-Abbas|97|27.20|56.27|266
+Iquitos|165|-3.75|-73.25|132
+Mazar-i-Sharif|0|36.70|67.10|230
+Kirov|173|58.59|49.67|322
+Qaraghandy|108|49.88|73.12|198
+Belfast|228|54.60|-5.96|325
+Hue|235|16.46|107.59|223
+Baguio|166|16.43|120.57|243
+San Juan|9|-31.55|-68.52|65
+Balikpapan|96|-1.25|116.83|242
+Bamenda|34|5.96|10.15|19
+Wuzhou|42|23.48|111.32|260
+Strasbourg|73|48.58|7.75|334
+San Cristóbal|234|7.77|-72.25|84
+Nantes|73|47.21|-1.59|334
+Garoua|34|9.30|13.39|19
+Nagasaki|105|32.76|129.89|268
+Kaliningrad|173|54.70|20.50|320
+Laredo|229|27.51|-99.51|87
+Welkom|192|-27.97|26.73|24
+Bryansk|173|53.26|34.43|332
+Bratislava|187|48.15|17.12|306
+Baton Rouge|229|30.46|-91.14|87
+Asyut|62|27.19|31.18|12
+Nha Trang|235|12.24|109.20|223
+Kolwezi|48|-10.72|25.47|34
+Magnitogorsk|173|53.42|58.98|277
+Gifu|105|35.42|136.76|268
+Huancayo|165|-12.08|-75.20|132
+Oujda|140|34.69|-1.91|13
+Hotan|42|37.10|79.93|271
+Kitwe|241|-12.81|28.22|35
+Zanzibar|211|-6.16|39.20|17
+Bissau|88|11.87|-15.60|8
+Mbale|225|1.09|34.17|26
+Kassala|203|15.46|36.39|27
+Tver|173|56.86|35.89|332
+Phuket|212|7.88|98.39|208
+Surgut|173|61.26|73.43|277
+Columbia|229|34.04|-80.90|152
+Chiang Mai|212|18.80|98.98|208
+Piura|165|-5.21|-80.63|132
+Tallinn|66|59.43|24.73|347
+Wellington|148|-41.30|174.78|370
+Al-Ubayyid|203|13.18|30.22|27
+Nyala|203|12.06|24.89|27
+Nampula|141|-15.14|39.29|37
+Iloilo|166|10.71|122.55|243
+Misrata|119|32.38|15.10|49
+Pasto|45|1.21|-77.28|79
+Caxias do Sul|27|-29.18|-51.17|176
+Nizhny Tagil|173|57.92|59.97|277
+Des Moines|229|41.58|-93.62|87
+Xichang|42|27.88|102.30|260
+Sevastopol|173|44.60|33.46|343
+Vigo|196|42.22|-8.73|327
+Las Palmas|196|28.10|-15.43|281
+Manizales|45|5.06|-75.52|79
+Manukau|148|-37.00|174.88|370
+Valletta|129|35.90|14.51|328
+Mazatlán|134|23.22|-106.42|141
+Gorontalo|96|0.55|123.07|242
+Larkana|159|27.56|68.21|232
+Christchurch|148|-43.54|172.63|370
+Stavropol|173|45.05|41.98|332
+Bhagalpur|95|25.23|86.98|235
+Maseru|117|-29.32|27.48|38
+Cusco|165|-13.53|-71.97|132
+Ulan-Ude|173|51.82|107.62|226
+Bobo Dioulasso|31|11.18|-4.29|46
+Halifax|35|44.65|-63.60|113
+Taraz|108|42.90|71.36|198
+Posadas|9|-27.36|-55.89|59
+Archangel|173|64.57|40.55|332
+Ambon|96|-3.72|128.20|228
+Safi|140|32.32|-9.24|13
+Eldoret|109|0.52|35.27|42
+Chimbote|165|-9.07|-78.57|132
+Nuevo Laredo|134|27.50|-99.55|140
+Spokane|229|47.67|-117.42|133
+Nur-Sultan|108|51.18|71.43|198
+Mérida|234|8.40|-71.13|84
+Arusha|211|-3.36|36.67|17
+Chitungwiza|242|-18.00|31.10|23
+East London|192|-32.97|27.87|24
+Boise|229|43.61|-116.23|80
+Kōchi|105|33.56|133.54|268
+Nakhon Ratchasima|212|15.00|102.10|208
+Montes Claros|27|-16.72|-43.86|176
+Bujumbura|32|-3.38|29.36|11
+Wonsan|154|39.16|127.43|252
+Pavlodar|108|52.30|76.95|198
+Reno|229|39.53|-119.82|133
+Canberra|12|-35.28|149.13|299
+Sochi|173|43.59|39.73|332
+Montpellier|73|43.61|3.87|334
+Sousse|219|35.83|10.63|50
+Iași|172|47.17|27.57|308
+Miyazaki|105|31.92|131.42|268
+Córdoba|196|37.88|-4.77|327
+Smolensk|173|54.78|32.05|332
+Ciudad del Este|164|-25.52|-54.62|70
+Pelotas|27|-31.75|-52.33|176
+Maroua|34|10.60|14.32|19
+Bukhara|231|39.78|64.43|258
+Murmansk|173|68.97|33.10|332
+Oskemen|108|49.99|82.61|198
+New Delhi|95|28.60|77.20|235
+El Faiyum|62|29.31|30.84|12
+Ljubljana|188|46.06|14.51|324
+Aswan|62|24.09|32.90|12
+Semey|108|50.43|80.28|198
+Pucallpa|165|-8.37|-74.53|132
+Antofagasta|41|-23.65|-70.40|174
+Chita|173|52.06|113.47|213
+Vitória da Conquista|27|-14.85|-40.84|72
+Nalchik|173|43.50|43.62|332
+Porto Velho|27|-8.75|-63.90|165
+Constanța|172|44.20|28.61|308
+Hakodate|105|41.79|140.74|268
+Jinja|225|0.44|33.20|26
+Brest|18|52.10|23.70|330
+Porto-Novo|21|6.48|2.62|47
+Qyzylorda|108|44.80|65.46|255
+Bandar Seri Begawan|29|4.88|114.93|212
+Port-of-Spain|218|10.65|-61.52|164
+Vologda|173|59.21|39.92|332
+Makurdi|151|7.73|8.53|30
+Ponta Grossa|27|-25.09|-50.16|176
+Mbeya|211|-8.89|33.43|17
+Cagliari|102|39.22|9.10|338
+Victoria|35|48.43|-123.35|191
+Sinuiju|154|40.09|124.42|252
+Cuenca|61|-2.90|-79.00|111
+Butembo|48|0.13|29.28|34
+Port Moresby|163|-9.46|147.19|399
+Kupang|96|-10.18|123.58|242
+Zhytomyr|226|50.25|28.66|321
+Bahía Blanca|9|-38.74|-62.27|57
+Tacna|165|-18.00|-70.25|132
+Ica|165|-14.07|-75.73|132
+Kaolack|182|14.15|-16.10|16
+Corpus Christi|229|27.74|-97.40|87
+Bern|207|46.92|7.47|357
+Mbandaka|48|0.04|18.26|29
+Venice|102|45.44|12.33|338
+Malmö|206|55.58|13.03|346
+Nancy|73|48.68|6.20|334
+Windhoek|143|-22.57|17.08|51
+Petrozavodsk|173|61.85|34.28|332
+Georgetown|89|6.80|-58.17|112
+Aqtobe|108|50.28|57.17|202
+Petrolina|27|-9.38|-40.51|169
+Anchorage|229|61.22|-149.90|53
+Tampere|72|61.50|23.75|316
+Rio Branco|27|-9.97|-67.80|172
+Paramaribo|204|5.84|-55.17|161
+Fort-de-France|73|14.61|-61.08|139
+El Fasher|203|13.63|25.35|27
+Dire Dawa|67|9.59|41.86|2
+Jackson|229|32.30|-90.18|87
+Morogoro|211|-6.82|37.66|17
+Arua|225|3.02|30.90|26
+Shreveport|229|32.50|-93.77|87
+Bratsk|173|56.16|101.62|226
+Matadi|48|-5.82|13.45|29
+Angarsk|173|52.56|103.92|226
+Berbera|191|10.44|45.02|40
+Le Havre|73|49.50|0.10|334
+Neuquén|9|-38.95|-68.06|64
+Ulan Hot|42|46.08|122.08|260
+Yakutsk|173|62.03|129.74|275
+Boa Vista|27|2.82|-60.67|78
+Türkmenabat|221|39.11|63.58|203
+Dili|60|-8.56|125.58|217
+Clermont-Ferrand|73|45.78|3.08|334
+Niamey|150|13.49|7.10|44
+Hailar|42|49.20|119.70|260
+Zhangye|42|38.93|100.45|260
+Santarém|27|-2.43|-54.70|173
+Zinder|150|13.80|8.98|44
+Nukus|231|42.47|59.62|258
+Salem|229|44.93|-123.02|133
+Nassau|213|25.08|-77.35|151
+Iquique|41|-20.25|-70.13|174
+Puducherry|95|11.93|79.83|235
+Grozny|173|43.32|45.70|332
+Novi Sad|183|45.25|19.85|304
+Sucre|24|-19.04|-65.26|131
+Nacala|141|-14.52|40.72|37
+Nicosia|54|35.17|33.37|245
+Colima|134|19.23|-103.72|145
+Banja Luka|25|44.78|17.18|341
+Formosa|9|-26.17|-58.18|59
+Blagoveshchensk|173|50.27|127.53|275
+Tallahassee|229|30.45|-84.28|152
+Lhasa|42|29.65|91.10|260
+Dodoma|211|-6.18|35.75|17
+Orléans|73|47.90|1.90|334
+Colombo|197|6.93|79.86|214
+Trieste|102|45.65|13.80|338
+Bergen|157|60.39|5.32|333
+Rennes|73|48.10|-1.67|334
+Gaborone|26|-24.65|25.91|22
+Laoag|166|18.20|120.59|243
+Bahir Dar|67|11.60|37.38|2
+Yamoussoukro|103|6.82|-5.28|0
+Kalemie|48|-5.93|29.20|34
+Campeche|134|19.83|-90.50|143
+Funchal|169|32.65|-16.88|284
+Pskov|173|57.83|28.33|332
+Saskatoon|35|52.17|-106.67|170
+Kushiro|105|42.97|144.37|268
+Montgomery|229|32.36|-86.28|87
+Reims|73|49.25|4.03|334
+Tarakan|96|3.30|117.63|242
+Bridgetown|17|13.10|-59.62|74
+Caen|73|49.18|-0.35|334
+St.-Denis|73|-20.88|55.45|368
+La Paz|134|24.14|-110.32|141
+Kabwe|241|-14.44|28.45|35
+Quelimane|141|-17.88|36.89|37
+Parakou|21|9.34|2.62|47
+Laayoune|140|27.15|-13.20|20
+Ternate|96|0.79|127.36|228
+Petropavlovsk-Kamchatsky|173|53.06|158.62|231
+Gibraltar|80|36.13|-5.38|314
+Arica|41|-18.50|-70.29|174
+Fianarantsoa|124|-21.43|47.08|358
+Atyrau|108|47.11|51.92|204
+Amarillo|229|35.23|-101.83|87
+Santa Barbara|229|34.43|-119.72|133
+Zuwara|119|32.93|12.08|49
+Savannah|229|32.02|-81.11|152
+Sittwe|142|20.14|92.88|276
+Mary|221|37.60|61.83|203
+Nogales|134|31.30|-110.94|115
+Yuzhno Sakhalinsk|173|46.96|142.74|257
+Regina|35|50.45|-104.62|170
+Suva|71|-18.13|178.44|377
+Bose|42|23.90|106.61|260
+Puerto Montt|41|-41.47|-72.93|174
+George|192|-33.95|22.45|24
+Dijon|73|47.33|5.03|334
+Jayapura|96|-2.53|140.70|228
+Nzérékoré|87|7.76|-8.83|15
+Abakan|173|53.70|91.45|236
+Reykjavík|94|64.15|-21.95|285
+Marabá|27|-5.35|-49.12|75
+Norilsk|173|69.34|88.22|236
+Livingstone|241|-17.86|25.86|35
+Geneina|203|13.45|22.44|27
+Fargo|229|46.88|-96.79|87
+Wilmington|229|34.23|-77.95|152
+Malakal|195|9.54|31.66|25
+Bumba|48|2.19|22.46|29
+Valdivia|41|-39.80|-73.25|174
+Tarija|24|-21.52|-64.75|131
+Abéché|40|13.84|20.83|43
+Barreiras|27|-12.14|-45.00|72
+Surat Thani|212|9.15|99.34|208
+Olympia|229|47.04|-122.90|133
+Moundou|40|8.55|16.09|43
+Gondar|67|12.61|37.46|2
+Malabo|64|3.75|8.78|36
+Yulin|42|38.28|109.73|260
+Sioux Falls|229|43.55|-96.73|87
+Batumi|77|41.60|41.63|265
+Bei'an|42|48.24|126.48|260
+Battambang|33|13.10|103.20|250
+Mahajanga|124|-15.67|46.35|358
+La Serena|41|-29.90|-71.25|174
+Cairns|12|-16.89|145.76|290
+Mufulira|241|-12.55|28.26|35
+Limoges|73|45.83|1.25|334
+Benguela|6|-12.58|13.41|33
+Perugia|102|43.11|12.39|338
+Gejiu|42|23.38|103.15|260
+Jiayuguan|42|39.82|98.30|260
+Hamilton|148|-37.78|175.29|370
+Trondheim|157|63.42|10.42|333
+Gulu|225|2.78|32.28|26
+Willemstad|53|12.20|-69.02|93
+Podgorica|138|42.47|19.27|335
+Los Angeles|41|-37.46|-72.36|174
+Goma|48|-1.68|29.22|34
+Amiens|73|49.90|2.30|334
+Altay|42|47.87|88.12|271
+Comodoro Rivadavia|9|-45.87|-67.50|58
+Dunhuang|42|40.14|94.66|260
+Townsville|12|-19.25|146.77|290
+Shizuishan|42|39.23|106.77|260
+Caxias|27|-4.83|-43.35|104
+Moçâmedes|6|-15.19|12.16|33
+Topeka|229|39.05|-95.67|87
+Papeete|74|-17.53|-149.57|402
+St. John's|35|47.58|-52.68|180
+Lae|163|-6.73|146.99|399
+Tete|141|-16.17|33.58|37
+Copiapó|41|-27.36|-70.34|174
+Xai-Xai|141|-25.04|33.64|37
+Moroni|46|-11.70|43.24|362
+Besançon|73|47.23|6.03|334
+Ekibastuz|108|51.73|75.32|198
+Worcester|192|-33.64|19.44|24
+Wau|195|7.70|27.99|25
+Malanje|6|-9.54|16.34|33
+Lubango|6|-14.91|13.49|33
 Ghardaia|3|32.49|3.67|3
-Rudniy|98|52.95|63.13|205
-Charleston|204|38.35|-81.63|120
-Ségou|118|13.44|-6.26|5
-Agana|76|13.47|144.75|312
-Bandundu|43|-3.31|17.38|28
-Agadez|137|17.00|7.98|43
-Dunedin|135|-45.89|170.49|306
-Punta Arenas|38|-53.16|-70.94|130
-Gao|118|16.27|-0.05|5
-Port-Gentil|68|-0.72|8.78|30
-Tahoua|137|14.90|5.26|43
-Sri Jayawardenepura Kotte|179|6.90|79.95|169
-Toliara|114|-23.36|43.69|299
-Kankan|78|10.39|-9.31|14
-Praia|34|14.92|-23.52|233
-Malé|117|4.17|73.50|302
-Juba|177|4.83|31.58|24
-Kandy|179|7.28|80.67|169
-Santa Rosa|8|-36.62|-64.30|59
-Pemba|129|-12.98|40.53|36
-Mzuzu|115|-11.46|34.02|9
-David|146|8.43|-82.43|123
-Siem Reap|31|13.37|103.85|202
-Kyzyl|156|51.71|94.38|189
-Trento|93|46.08|11.12|279
-Luxembourg|112|49.61|6.13|268
-Golmud|39|36.42|94.88|211
-Raba|87|-8.45|118.77|195
-Assab|59|13.01|42.73|4
-Billings|204|45.79|-108.54|84
-Guaymas|123|27.93|-110.89|100
-Houma|39|35.62|111.21|211
-Ancona|93|43.60|13.50|279
-Sakata|96|38.92|139.85|219
-Ust-Ilimsk|156|57.99|102.63|180
-Sabha|109|27.03|14.43|48
-Thunder Bay|33|48.45|-89.27|148
-Thimphu|22|27.47|89.64|218
-Corumbá|26|-19.02|-57.65|72
-Mekele|61|13.50|39.47|2
-Bariloche|8|-41.15|-71.30|59
-Magadan|156|59.57|150.81|194
-Catanzaro|93|38.90|16.60|279
-Burlington|204|44.48|-73.21|120
-Darwin|11|-12.43|130.85|240
-Nouméa|134|-22.26|166.44|315
-Santa Fe|204|35.69|-105.94|84
-Mbabane|215|-26.32|31.13|38
-Francistown|25|-21.17|27.50|21
-São Tomé|163|0.33|6.73|47
-Ebolowa|32|2.90|11.15|18
-Parepare|87|-4.02|119.63|195
-Nouadhibou|121|20.90|-17.06|44
-Chipata|213|-13.63|32.64|34
-Poitier|66|46.58|0.33|275
-Río Gallegos|8|-51.63|-69.22|58
-Limón|44|10.00|-83.03|79
-Trinidad|23|-14.83|-64.90|106
-Sault Ste. Marie|204|46.50|-84.35|85
-Mbarara|200|-0.60|30.65|25
-Antsiranana|114|-12.28|49.31|299
-Bendigo|11|-36.76|144.28|242
-Sukhumi|69|43.02|41.02|216
-Hobart|11|-42.85|147.30|241
-Atakpamé|192|7.53|1.12|31
-Vorkuta|156|67.50|64.01|273
-Xigaze|39|29.25|88.88|211
-Erdenet|126|49.05|104.12|221
-Kayes|118|14.45|-11.44|5
-Honiara|172|-9.44|159.95|311
+Rudniy|108|52.95|63.13|254
+Charleston|229|38.35|-81.63|152
+Ségou|128|13.44|-6.26|5
+Agana|84|13.47|144.75|382
+Bandundu|48|-3.31|17.38|29
+Agadez|150|17.00|7.98|44
+Dunedin|148|-45.89|170.49|370
+Punta Arenas|41|-53.16|-70.94|167
+Gao|128|16.27|-0.05|5
+Port-Gentil|76|-0.72|8.78|31
+Tahoua|150|14.90|5.26|44
+Sri Jayawardenepura Kotte|197|6.90|79.95|214
+Toliara|124|-23.36|43.69|358
+Kankan|87|10.39|-9.31|15
+Praia|36|14.92|-23.52|282
+Malé|127|4.17|73.50|365
+Juba|195|4.83|31.58|25
+Kandy|197|7.28|80.67|214
+Santa Rosa|9|-36.62|-64.30|64
+Pemba|141|-12.98|40.53|37
+Mzuzu|125|-11.46|34.02|9
+David|162|8.43|-82.43|160
+Panaji|95|15.49|73.83|235
+Siem Reap|33|13.37|103.85|250
+Kyzyl|173|51.71|94.38|236
+Trento|102|46.08|11.12|338
+Luxembourg|122|49.61|6.13|326
+Golmud|42|36.42|94.88|260
+Raba|96|-8.45|118.77|242
+Assab|65|13.01|42.73|4
+Billings|229|45.79|-108.54|97
+Guaymas|134|27.93|-110.89|115
+Houma|42|35.62|111.21|260
+Ancona|102|43.60|13.50|338
+Sakata|105|38.92|139.85|268
+Ust-Ilimsk|173|57.99|102.63|226
+Sabha|119|27.03|14.43|49
+Thunder Bay|35|48.45|-89.27|189
+Thimphu|23|27.47|89.64|267
+Corumbá|27|-19.02|-57.65|82
+Mekele|67|13.50|39.47|2
+Bariloche|9|-41.15|-71.30|64
+Magadan|173|59.57|150.81|241
+Catanzaro|102|38.90|16.60|338
+Burlington|229|44.48|-73.21|152
+Darwin|12|-12.43|130.85|292
+Nouméa|147|-22.26|166.44|394
+Santa Fe|229|35.69|-105.94|97
+Mbabane|243|-26.32|31.13|39
+Francistown|26|-21.17|27.50|22
+São Tomé|180|0.33|6.73|48
+Ebolowa|34|2.90|11.15|19
+Parepare|96|-4.02|119.63|242
+Nouadhibou|131|20.90|-17.06|45
+Chipata|241|-13.63|32.64|35
+Poitier|73|46.58|0.33|334
+Río Gallegos|9|-51.63|-69.22|63
+Limón|50|10.00|-83.03|90
+Trinidad|24|-14.83|-64.90|131
+Sault Ste. Marie|229|46.50|-84.35|98
+Mbarara|225|-0.60|30.65|26
+Antsiranana|124|-12.28|49.31|358
+Bendigo|12|-36.76|144.28|297
+Sukhumi|77|43.02|41.02|265
+Hobart|12|-42.85|147.30|294
+Atakpamé|215|7.53|1.12|32
+Vorkuta|173|67.50|64.01|332
+Xigaze|42|29.25|88.88|260
+Erdenet|137|49.05|104.12|270
+Kayes|128|14.45|-11.44|5
+Honiara|189|-9.44|159.95|381
 Tamanrasset|3|22.79|5.52|3
-Bombo|200|0.58|32.53|25
-Riberalta|23|-10.98|-66.10|106
-Sundsvall|183|62.40|17.32|287
-Mandurah|11|-32.52|115.75|243
-Cheyenne|204|41.14|-104.82|84
-Missoula|204|46.87|-113.99|84
-Upington|175|-28.46|21.23|23
-Potenza|93|40.64|15.80|279
-Timbuktu|118|16.77|-3.02|5
-Oranjestad|10|12.53|-70.03|62
-L'Aquila|93|42.35|13.39|279
-Türkmenbaşy|197|40.02|52.97|158
-Putrajaya|116|2.91|101.70|190
-Great Falls|204|47.50|-111.30|84
-Rockhampton|11|-23.36|150.52|238
-Masaka|200|-0.33|31.73|25
-Ji-Paraná|26|-10.83|-61.97|128
-Flagstaff|204|35.20|-111.65|125
-Bismarck|204|46.81|-100.78|77
-Kristiansand|141|58.17|8.00|274
-Vilhena|26|-12.72|-60.12|128
-Kasongo|43|-4.45|26.66|33
-Kayes|42|-4.18|13.28|10
-Tanjung Pandan|87|-2.75|107.65|181
-Bambari|36|5.76|20.67|6
-Apia|161|-13.84|-171.74|305
-Cayenne|66|4.93|-52.33|75
-Ponta Delgada|152|37.75|-25.67|230
-Casper|204|42.87|-106.31|84
-Leticia|40|-4.20|-69.96|69
-Mt.  Hagen|147|-5.86|144.22|319
-Napier|135|-39.49|176.93|306
-Vaasa|65|63.10|21.60|259
-Fairbanks|204|64.84|-147.71|51
-Cruzeiro do Sul|26|-7.63|-72.67|135
-Ajaccio|66|41.93|8.73|275
-Andorra|5|42.50|1.52|246
-Puerto Ayacucho|209|5.66|-67.62|74
-Tromsø|141|69.64|18.99|274
-Hilo|204|19.70|-155.09|313
-Hamilton|21|32.29|-64.78|231
-Walvis Bay|131|-22.96|14.51|50
-Campobasso|93|41.56|14.66|279
-Mahalapye|25|-23.10|26.82|21
-North Bay|33|46.30|-79.45|148
-Kingstown|160|13.15|-61.21|144
-Luleå|183|65.60|22.16|287
-Serowe|25|-22.39|26.71|21
-Meru|99|0.06|37.64|41
-Coihaique|38|-45.57|-72.07|137
-Atar|121|20.52|-13.05|44
-Port Vila|207|-17.73|168.32|307
-Banjul|191|13.45|-16.59|7
-Franceville|68|-1.63|13.58|30
-Fort Portal|200|0.67|30.28|25
-Nuku'alofa|193|-21.14|-175.22|322
-Charlottetown|33|46.25|-63.13|98
-Eureka|204|40.80|-124.15|108
-Alta Floresta|26|-9.90|-55.91|80
-Mirny|156|62.54|113.96|226
-Goroka|147|-6.08|145.39|319
-Minot|204|48.23|-101.30|77
-Orange|11|-33.28|149.10|244
-Helena|204|46.59|-112.04|84
-Castries|159|14.00|-61.00|143
-Sydney|33|46.07|-60.18|90
-Kalgoorlie|11|-30.74|121.46|243
-Monaco|125|43.74|7.41|275
-Vaduz|110|47.13|9.52|291
-Douglas|91|54.15|-4.48|260
-Saint John's|7|17.12|-61.85|52
-Timmins|33|48.47|-81.33|148
-Rovaniemi|65|66.50|25.72|259
-Aosta|93|45.74|7.32|279
-Durazno|205|-33.41|-56.51|118
-Saint George's|75|12.05|-61.74|93
-Victoria|167|-4.62|55.45|301
-Choibalsan|126|48.07|114.51|221
-Mount Isa|11|-20.72|139.49|238
-Djenné|118|13.90|-4.55|5
-Dubbo|11|-32.26|148.60|244
-Leh|86|34.16|77.57|188
-Juneau|204|58.31|-134.42|105
-Dund-Us|126|48.02|91.63|179
-Blenheim|135|-41.51|173.95|306
-San Marino|162|43.94|12.44|281
-Swakopmund|131|-22.67|14.54|50
-Cottica|181|3.85|-54.23|124
-Tarawa|100|1.34|173.02|321
-Brandon|33|49.83|-99.95|151
-Alice Springs|11|-23.70|133.88|240
-Geraldton|11|-28.77|114.60|243
-Colíder|26|-10.82|-55.45|80
-Okha|156|53.57|142.95|208
-Albany|11|-35.02|117.89|243
-Dongola|180|19.17|30.48|26
-Rawson|8|-43.30|-65.10|55
-Lensk|156|60.73|114.95|226
-Majuro|120|7.10|171.38|314
-Freeport|190|26.53|-78.70|119
-Otjiwarongo|131|-20.46|16.64|50
-Ramallah|145|31.90|35.21|176
-Aldan|156|58.60|125.39|226
-Saint-Laurent-du-Maroni|66|5.50|-54.03|75
-Al Jawf|109|24.20|23.29|48
-Grootfontein|131|-19.57|18.12|50
-Augusta|204|44.31|-69.78|120
-Roseau|52|15.30|-61.39|86
-Whitehorse|33|60.72|-135.05|150
-Armidale|11|-30.51|151.67|244
-Whyalla|11|-33.03|137.56|237
-Basseterre|158|17.30|-62.72|142
-Fort McMurray|33|56.73|-111.38|87
-Kaédi|165|16.15|-13.50|44
-Devonport|11|-41.19|146.33|241
-Elko|204|40.83|-115.76|108
-Yellowknife|33|62.44|-114.40|87
-Fort St. John|33|56.25|-120.83|83
-Middelburg|175|-31.50|25.01|23
-Keetmanshoop|131|-26.57|18.13|50
-Broken Hill|11|-31.95|141.43|239
-Karratha|11|-20.73|116.87|243
-Dispur|86|26.14|91.77|188
-Griffith|11|-34.29|146.04|244
-International Falls|204|48.60|-93.41|77
-Belmopan|19|17.25|-88.77|67
-Lüderitz|131|-26.65|15.16|50
-Dalandzadgad|126|43.58|104.44|221
-Nuuk|74|64.20|-51.73|122
-Prince Rupert|33|54.32|-130.33|149
-Port Hedland|11|-20.31|118.61|243
-Wangaratta|11|-36.36|146.30|242
-Pierre|204|44.37|-100.35|77
-Thompson|33|55.75|-97.87|151
-Port Lincoln|11|-34.73|135.87|237
-Broome|11|-17.96|122.23|243
-Menongue|6|-14.67|17.70|32
-Obo|36|5.40|26.50|6
-Pago Pago|4|-14.28|-170.71|316
-Portland|11|-38.34|141.59|242
-N'Délé|36|8.41|20.65|6
-Santa Cruz|55|-0.53|-90.35|310
-Mariehamn|1|60.10|19.95|271
-Springbok|175|-29.67|17.88|23
-Anadyr|156|64.74|177.47|156
-Labrador City|33|52.94|-66.92|91
-Alvorada|26|-12.47|-49.08|53
-Busselton|11|-33.66|115.35|243
-Katherine|11|-14.47|132.27|240
-Hammerfest|141|70.66|23.69|274
-Lobamba|215|-26.47|31.20|38
-Kodiak|204|57.79|-152.41|51
-Ust-Nera|156|64.57|143.20|223
-Sitka|204|57.06|-135.33|140
-Dalnegorsk|156|44.54|135.52|225
-Rabaul|147|-4.21|152.14|319
-El Calafate|8|-50.33|-72.30|58
-Melekeok|144|7.49|134.63|317
-Bethel|204|60.79|-161.76|51
-Iqaluit|33|63.75|-68.50|103
-Mitú|40|1.20|-70.17|69
-Grand Turk|198|21.47|-71.14|92
-Tiksi|156|71.63|128.83|226
-Okhotsk|156|59.38|143.22|225
-Peace River|33|56.23|-117.28|87
-Sisimiut|74|66.95|-53.67|122
-Funafuti|199|-8.52|179.22|309
-Palikir|63|6.92|158.15|318
-Utqiaġvik|204|71.29|-156.79|51
-George Town|35|19.28|-81.33|76
-Batagay|156|67.66|134.64|225
-Valdez|204|61.14|-146.35|51
-Palana|156|59.08|159.95|185
-Nome|204|64.51|-165.41|121
-Bukachacha|156|52.98|116.92|168
-Ugolnye Kopi|156|64.73|177.70|156
-Puerto Deseado|8|-47.75|-65.90|58
-Zhigansk|156|66.77|123.37|226
-Khatanga|156|72.04|102.47|189
-Chokurdakh|156|70.62|147.89|213
-Prudhoe Bay|204|70.29|-148.67|51
-Stanley|62|-51.70|-57.85|236
-Arviat|33|61.11|-94.06|131
-Igloolik|33|69.26|-81.79|103
-Cambridge Bay|33|69.12|-105.03|71
-Ayoun el Atrous|121|16.67|-9.62|44
-Dawson City|33|64.07|-139.42|82
-Kugluktuk|33|67.80|-115.13|71
-Kuujjuaq|33|58.10|-68.40|148
-Kuujjuarapik|33|55.28|-77.77|148
-Longyearbyen|182|78.22|15.55|152
-Nain|33|56.55|-61.69|91
-Upernavik|74|72.71|-56.14|122
-Dikson|156|73.51|80.55|189
-Churchill|33|58.77|-94.17|151
-Naujaat|33|66.53|-86.28|131
-Vatican City|208|41.90|12.45|292
-Taloyoak|33|69.53|-93.53|71
-Qaanaaq|74|77.48|-69.33|146
-Arctic Bay|33|73.03|-85.17|131
-Fort Good Hope|33|66.27|-128.63|102
-Fort Smith|33|60.00|-111.88|87
-Bir Lehlou|211|26.12|-9.65|19
-Tmassa|109|26.37|15.80|48
-Point Hope|204|68.35|-166.81|121
-Nizhneyansk|156|71.43|136.07|225
-Chesterfield Inlet|33|63.34|-90.70|131
-Moroto|200|2.54|34.64|25
-Basse-terre|66|16.01|-61.71|94
-Resolute|33|74.68|-94.90|134
-Cold Bay|204|55.20|-162.72|121
-Windorah|11|-25.43|142.65|238
-Narsarsuaq|74|61.17|-45.42|122
-Fort Severn|33|55.98|-87.65|148
-Dulan|39|36.17|98.27|211
-Ambarchik|156|69.65|162.33|213
+Bombo|225|0.58|32.53|26
+Riberalta|24|-10.98|-66.10|131
+Sundsvall|206|62.40|17.32|346
+Mandurah|12|-32.52|115.75|298
+Cheyenne|229|41.14|-104.82|97
+Missoula|229|46.87|-113.99|97
+Upington|192|-28.46|21.23|24
+Potenza|102|40.64|15.80|338
+Timbuktu|128|16.77|-3.02|5
+Oranjestad|11|12.53|-70.03|69
+L'Aquila|102|42.35|13.39|338
+Türkmenbaşy|221|40.02|52.97|203
+Putrajaya|126|2.91|101.70|237
+Great Falls|229|47.50|-111.30|97
+Rockhampton|12|-23.36|150.52|290
+Masaka|225|-0.33|31.73|26
+Ji-Paraná|27|-10.83|-61.97|165
+Flagstaff|229|35.20|-111.65|162
+Bismarck|229|46.81|-100.78|87
+Kristiansand|157|58.17|8.00|333
+Vilhena|27|-12.72|-60.12|165
+Kasongo|48|-4.45|26.66|34
+Kayes|47|-4.18|13.28|10
+Tanjung Pandan|96|-2.75|107.65|227
+Bambari|39|5.76|20.67|6
+Apia|178|-13.84|-171.74|369
+Cayenne|73|4.93|-52.33|85
+Ponta Delgada|169|37.75|-25.67|279
+Casper|229|42.87|-106.31|97
+Leticia|45|-4.20|-69.96|79
+Mount Hagen|163|-5.86|144.22|399
+Napier|148|-39.49|176.93|370
+Vaasa|72|63.10|21.60|316
+Fairbanks|229|64.84|-147.71|53
+Cruzeiro do Sul|27|-7.63|-72.67|172
+Ajaccio|73|41.93|8.73|334
+Andorra|5|42.50|1.52|301
+Puerto Ayacucho|234|5.66|-67.62|84
+Tromsø|157|69.64|18.99|333
+Hilo|229|19.70|-155.09|383
+Hamilton|22|32.29|-64.78|280
+Walvis Bay|143|-22.96|14.51|51
+Campobasso|102|41.56|14.66|338
+Mahalapye|26|-23.10|26.82|22
+North Bay|35|46.30|-79.45|189
+Kingstown|177|13.15|-61.21|184
+Luleå|206|65.60|22.16|346
+Serowe|26|-22.39|26.71|22
+Meru|109|0.06|37.64|42
+Coihaique|41|-45.57|-72.07|174
+Atar|131|20.52|-13.05|45
+Port Vila|232|-17.73|168.32|375
+Banjul|214|13.45|-16.59|7
+Franceville|76|-1.63|13.58|31
+Fort Portal|225|0.67|30.28|26
+Nuku'alofa|217|-21.14|-175.22|404
+Charlottetown|35|46.25|-63.13|113
+Eureka|229|40.80|-124.15|133
+Alta Floresta|27|-9.90|-55.91|92
+Mirny|173|62.54|113.96|275
+Goroka|163|-6.08|145.39|399
+Minot|229|48.23|-101.30|87
+Orange|12|-33.28|149.10|299
+Helena|229|46.59|-112.04|97
+Castries|176|14.00|-61.00|182
+Sydney|35|46.07|-60.18|105
+Kalgoorlie|12|-30.74|121.46|298
+Monaco|136|43.74|7.41|331
+Vaduz|120|47.13|9.52|350
+Douglas|100|54.15|-4.48|317
+Saint John's|8|17.12|-61.85|55
+Timmins|35|48.47|-81.33|189
+Rovaniemi|72|66.50|25.72|316
+Aosta|102|45.74|7.32|338
+Durazno|230|-33.41|-56.51|149
+Saint George's|83|12.05|-61.74|108
+Victoria|184|-4.62|55.45|364
+Choibalsan|137|48.07|114.51|270
+Mount Isa|12|-20.72|139.49|290
+Djenné|128|13.90|-4.55|5
+Dubbo|12|-32.26|148.60|299
+Leh|95|34.16|77.57|235
+Juneau|229|58.31|-134.42|127
+Dund-Us|137|48.02|91.63|225
+Blenheim|148|-41.51|173.95|370
+Queenstown|148|-45.03|168.66|370
+San Marino|179|43.94|12.44|340
+Swakopmund|143|-22.67|14.54|51
+Cottica|204|3.85|-54.23|161
+Tarawa|110|1.34|173.02|403
+Brandon|35|49.83|-99.95|193
+Alice Springs|12|-23.70|133.88|292
+Geraldton|12|-28.77|114.60|298
+Colíder|27|-10.82|-55.45|92
+Okha|173|53.57|142.95|257
+Albany|12|-35.02|117.89|298
+Dongola|203|19.17|30.48|27
+Rawson|9|-43.30|-65.10|58
+Lensk|173|60.73|114.95|275
+Majuro|130|7.10|171.38|388
+Freeport|213|26.53|-78.70|151
+Otjiwarongo|143|-20.46|16.64|51
+Ramallah|161|31.90|35.21|222
+Aldan|173|58.60|125.39|275
+Saint-Laurent-du-Maroni|73|5.50|-54.03|85
+Al Jawf|119|24.20|23.29|49
+Grootfontein|143|-19.57|18.12|51
+Augusta|229|44.31|-69.78|152
+Roseau|58|15.30|-61.39|99
+Whitehorse|35|60.72|-135.05|192
+Armidale|12|-30.51|151.67|299
+Whyalla|12|-33.03|137.56|289
+Basseterre|175|17.30|-62.72|181
+Fort McMurray|35|56.73|-111.38|100
+Kaédi|182|16.15|-13.50|45
+Devonport|12|-41.19|146.33|294
+Elko|229|40.83|-115.76|133
+Yellowknife|35|62.44|-114.40|100
+Fort St. John|35|56.25|-120.83|96
+Middelburg|192|-31.50|25.01|24
+Keetmanshoop|143|-26.57|18.13|51
+Broken Hill|12|-31.95|141.43|291
+Karratha|12|-20.73|116.87|298
+Dispur|95|26.14|91.77|235
+Griffith|12|-34.29|146.04|299
+International Falls|229|48.60|-93.41|87
+Belmopan|20|17.25|-88.77|76
+Lüderitz|143|-26.65|15.16|51
+Dalandzadgad|137|43.58|104.44|270
+Nuuk|82|64.20|-51.73|158
+Prince Rupert|35|54.32|-130.33|191
+Port Hedland|12|-20.31|118.61|298
+Wangaratta|12|-36.36|146.30|297
+Pierre|229|44.37|-100.35|87
+Thompson|35|55.75|-97.87|193
+Port Lincoln|12|-34.73|135.87|289
+Broome|12|-17.96|122.23|298
+Menongue|6|-14.67|17.70|33
+Obo|39|5.40|26.50|6
+Pago Pago|4|-14.28|-170.71|395
+Portland|12|-38.34|141.59|297
+N'Délé|39|8.41|20.65|6
+Santa Cruz|61|-0.53|-90.35|379
+Mariehamn|1|60.10|19.95|329
+Springbok|192|-29.67|17.88|24
+Anadyr|173|64.74|177.47|200
+Labrador City|35|52.94|-66.92|106
+Alvorada|27|-12.47|-49.08|56
+Busselton|12|-33.66|115.35|298
+Katherine|12|-14.47|132.27|292
+Hammerfest|157|70.66|23.69|333
+Lobamba|243|-26.47|31.20|39
+Kodiak|229|57.79|-152.41|53
+Ust-Nera|173|64.57|143.20|272
+Sitka|229|57.06|-135.33|178
+Dalnegorsk|173|44.54|135.52|274
+Rabaul|163|-4.21|152.14|399
+El Calafate|9|-50.33|-72.30|63
+Melekeok|160|7.49|134.63|396
+Bethel|229|60.79|-161.76|53
+Iqaluit|35|63.75|-68.50|125
+Mitú|45|1.20|-70.17|79
+Grand Turk|222|21.47|-71.14|107
+Tiksi|173|71.63|128.83|275
+Okhotsk|173|59.38|143.22|274
+Peace River|35|56.23|-117.28|100
+Sisimiut|82|66.95|-53.67|158
+Funafuti|223|-8.52|179.22|378
+Palikir|70|6.92|158.15|398
+Utqiaġvik|229|71.29|-156.79|53
+George Town|38|19.28|-81.33|86
+Batagay|173|67.66|134.64|274
+Valdez|229|61.14|-146.35|53
+Palana|173|59.08|159.95|231
+Nome|229|64.51|-165.41|153
+Bukachacha|173|52.98|116.92|213
+Ugolnye Kopi|173|64.73|177.70|200
+Puerto Deseado|9|-47.75|-65.90|63
+Zhigansk|173|66.77|123.37|275
+Khatanga|173|72.04|102.47|236
+Chokurdakh|173|70.62|147.89|262
+Prudhoe Bay|229|70.29|-148.67|53
+Stanley|68|-51.70|-57.85|288
+Arviat|35|61.11|-94.06|168
+Igloolik|35|69.26|-81.79|125
+Cambridge Bay|35|69.12|-105.03|81
+Ayoun el Atrous|131|16.67|-9.62|45
+Dawson City|35|64.07|-139.42|95
+Kugluktuk|35|67.80|-115.13|81
+Kuujjuaq|35|58.10|-68.40|189
+Kuujjuarapik|35|55.28|-77.77|189
+Longyearbyen|205|78.22|15.55|196
+Nain|35|56.55|-61.69|106
+Upernavik|82|72.71|-56.14|158
+Dikson|173|73.51|80.55|236
+Churchill|35|58.77|-94.17|193
+Naujaat|35|66.53|-86.28|168
+Vatican City|233|41.90|12.45|351
+Taloyoak|35|69.53|-93.53|81
+Qaanaaq|82|77.48|-69.33|187
+Arctic Bay|35|73.03|-85.17|168
+Fort Good Hope|35|66.27|-128.63|124
+Fort Smith|35|60.00|-111.88|100
+Bir Lehlou|239|26.12|-9.65|20
+Tmassa|119|26.37|15.80|49
+Point Hope|229|68.35|-166.81|153
+Nizhneyansk|173|71.43|136.07|274
+Chesterfield Inlet|35|63.34|-90.70|168
+Moroto|225|2.54|34.64|26
+Basse-terre|73|16.01|-61.71|109
+Resolute|35|74.68|-94.90|171
+Cold Bay|229|55.20|-162.72|153
+Windorah|12|-25.43|142.65|290
+Narsarsuaq|82|61.17|-45.42|158
+Fort Severn|35|55.98|-87.65|189
+Dulan|42|36.17|98.27|260
+Ambarchik|173|69.65|162.33|262
+Adak|229|51.88|-176.66|52
+Anguilla|7|18.20|-63.07|54
+Aqtau|108|44.52|50.27|201
+Atikokan|35|48.76|-91.62|71
+Bahia Banderas|134|20.80|-105.25|73
+Beulah|229|47.26|-101.78|155
+Blanc-Sablon|35|51.42|-57.12|77
+Bougainville|163|-6.22|155.57|371
+Busingen|78|47.70|8.68|310
+Center|229|47.12|-101.30|156
+Ceuta|196|35.88|-5.32|14
+Chagos|28|-7.33|72.42|359
+Chatham Islands|148|-43.95|-176.55|372
+Christmas Island|43|-10.42|105.72|360
+Chuuk|70|7.42|151.78|373
+Ciudad Juarez|134|31.73|-106.48|89
+Cocos Islands|44|-12.17|96.92|361
+Creston|35|49.10|-116.52|91
+Danmarkshavn|82|76.77|-18.67|94
+Easter Island|41|-27.15|-109.43|374
+Eirunepe|27|-6.67|-69.87|101
+Eucla|12|-31.72|128.87|293
+Fakaofo|216|-9.37|-171.23|376
+Famagusta|54|35.12|33.95|220
+Faroe Islands|69|62.02|-6.77|283
+Fort Nelson|35|58.80|-122.70|103
+Gambier Islands|74|-23.13|-134.95|380
+Guernsey|86|49.45|-2.54|315
+Jersey|106|49.18|-2.11|319
+Jujuy|9|-24.18|-65.30|60
+Kanton|110|-2.78|-171.72|384
+Kerguelen|75|-49.35|70.22|363
+Khandyga|173|62.66|135.55|234
+Kiritimati|110|1.87|-157.33|385
+Knox|229|41.30|-86.62|117
+Kosrae|70|5.32|162.98|386
+Kralendijk|37|12.15|-68.28|130
+Kwajalein|130|9.08|167.33|387
+La Rioja|9|-29.43|-66.85|61
+Lindeman|12|-20.27|149.00|295
+Lord Howe|12|-31.55|159.08|296
+Louisville|229|38.25|-85.76|128
+Lower Princes|200|18.05|-63.05|134
+Macquarie|12|-54.50|158.95|195
+Marengo|229|38.38|-86.34|118
+Marigot|201|18.07|-63.08|138
+Marquesas Islands|74|-9.00|-139.50|389
+Mayotte|133|-12.78|45.23|367
+Menominee|229|45.11|-87.61|142
+Metlakatla|229|55.13|-131.58|144
+Midway Island|224|28.22|-177.37|390
+Miquelon|202|47.05|-56.33|146
+Moncton|35|46.10|-64.78|147
+Monticello|229|36.83|-84.85|129
+Montserrat|139|16.72|-62.22|150
+Nauru|144|-0.52|166.92|391
+New Salem|229|46.84|-101.41|157
+Niue|152|-19.02|-169.92|392
+Norfolk Island|153|-29.05|167.97|393
+Noronha|27|-3.85|-32.42|154
+Ojinaga|134|29.57|-104.42|159
+Oral|108|51.22|51.35|249
+Petersburg|229|38.49|-87.28|119
+Pitcairn|167|-25.07|-130.08|397
+Pontianak|96|-0.03|109.33|251
+Rarotonga|49|-21.23|-159.77|400
+Saipan|156|15.20|145.75|401
+San Luis|9|-33.32|-66.35|66
+Scoresbysund|82|70.48|-21.97|177
+South Georgia|193|-54.27|-36.53|286
+St Barthelemy|198|17.88|-62.85|179
+St Helena|199|-15.92|-5.70|287
+St Thomas|237|18.35|-64.93|183
+Swift Current|35|50.28|-107.83|185
+Tell City|229|37.95|-86.76|120
+Tortola|236|18.45|-64.62|190
+Ushuaia|9|-54.80|-68.30|68
+Vevay|229|38.75|-85.07|121
+Vincennes|229|38.68|-87.53|122
+Wake Island|224|19.28|166.62|405
+Wallis|238|-13.30|-176.17|406
+Winamac|229|41.05|-86.60|123
+Yakutat|229|59.55|-139.73|194
 """
 }

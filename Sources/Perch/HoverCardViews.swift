@@ -1,17 +1,33 @@
 import AppKit
+import EventKit
 import SwiftUI
 
 // What the cards of HoverCards.swift hold. Each is laid out for the one size its kind has.
 
 /// The few signs that keep a color of their own on a card: the sun, the moon and today.
 enum CardInk {
-    static func sun(_ t: TileStyle) -> Color { Color(hex: t.isLight ? "#B06A00" : "#FFD60A") }
-    static func moon(_ t: TileStyle) -> Color { Color(hex: t.isLight ? "#4A55D0" : "#8E9BFF") }
-    static func red(_ t: TileStyle) -> Color { Color(hex: t.isLight ? "#D3203B" : "#FF4B68") }
+    // A sign needs a contrast of 3 with the bar behind it, a word 4.5.
+    static func sun(_ t: TileStyle, _ contrast: Double = 3) -> Color { clear(t.isLight ? "#B06A00" : "#FFD60A", t, contrast) }
+    static func moon(_ t: TileStyle) -> Color { clear(t.isLight ? "#4A55D0" : "#8E9BFF", t, 3) }
+    static func red(_ t: TileStyle, _ contrast: Double = 4.5) -> Color { clear(t.isLight ? "#D3203B" : "#FF4B68", t, contrast) }
+
+    /// The color, moved toward the ink until it stands out from the bar.
+    private static func clear(_ hex: String, _ t: TileStyle, _ contrast: Double) -> Color {
+        let color = Color(hex: hex), bar = t.look.barColors[0]
+        for step in 0..<10 {
+            let mixed = color.blended(with: t.fg, by: Double(step) / 10)
+            if SongTheme.contrast(mixed, bar) >= contrast { return mixed }
+        }
+        return t.fg
+    }
+
+    /// True for a bar of middle brightness under white ink: a colored one, not graphite.
+    static func deep(_ t: TileStyle) -> Bool { !t.isLight && SongTheme.contrast(.white, t.look.barColors[0]) < 12 }
+
     /// The line of a graph: the look's accent, or yellow where the accent is only the ink.
     static func line(_ t: TileStyle) -> Color {
         let accent = NSColor(t.accent).usingColorSpace(.sRGB) ?? .white
-        return accent.saturationComponent > 0.1 ? t.accent : sun(t)
+        return accent.saturationComponent > 0.1 ? t.accent : sun(t, 4.5)
     }
 }
 
@@ -24,8 +40,9 @@ private struct CardCell: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            // On a bright bar a field is lighter than the bar, on a deep one it is a wash of the ink.
-            .background(t.isLight ? Color.white.opacity(0.5) : t.fg.opacity(0.075), in: shape)
+            // On a bright bar a field is lighter than the bar and on graphite too; on a deep color it
+            // is darker, as the tiles are, so the small print stays clear.
+            .background(t.isLight ? Color.white.opacity(0.5) : CardInk.deep(t) ? Color.black.opacity(0.26) : t.fg.opacity(0.075), in: shape)
             .overlay { if let ring { shape.strokeBorder(ring, lineWidth: 1.2).allowsHitTesting(false) } }
             .contentShape(shape)
     }
@@ -56,7 +73,8 @@ struct WorldClockCard: View {
     @State private var pointed: WorldPlace?
     @State private var query = ""
     @State private var offset = 0
-    @State private var scrubStart: Int?
+    /// The time and the pointer's way when the curve began to be dragged.
+    @State private var scrubStart: (offset: Int, x: CGFloat)?
     @FocusState private var typing: Bool
 
     private static let most = 4
@@ -133,17 +151,21 @@ struct WorldClockCard: View {
                 .frame(width: 104, height: 54)
                 .contentShape(Rectangle())
                 .gesture(
-                    DragGesture(minimumDistance: 1)
+                    // A drag once it has moved a little, else a click.
+                    DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            let start = scrubStart ?? offset
-                            if scrubStart == nil { scrubStart = offset }
+                            guard scrubStart != nil || abs(value.translation.width) >= 3 else { return }
+                            let start = scrubStart ?? (offset: offset, x: value.translation.width)
+                            if scrubStart == nil { scrubStart = start }
                             // The width of the curve is one day; the time moves in quarter hours.
-                            let quarters = (Double(value.translation.width) / 104 * 96).rounded()
-                            offset = min(max(start + Int(quarters) * 15, -2880), 2880)
+                            let quarters = (Double(value.translation.width - start.x) / 104 * 96).rounded()
+                            offset = min(max(start.offset + Int(quarters) * 15, -2880), 2880)
                         }
-                        .onEnded { _ in scrubStart = nil }
+                        .onEnded { _ in
+                            if scrubStart == nil { withAnimation(Motion.release) { offset = 0 } }
+                            scrubStart = nil
+                        }
                 )
-                .onTapGesture { withAnimation(Motion.release) { offset = 0 } }
                 .help("Drag to try another time. Click to go back to now.")
                 .accessibilityLabel("Try another time")
                 .accessibilityAdjustableAction { offset += $0 == .increment ? 15 : -15 }
@@ -153,7 +175,7 @@ struct WorldClockCard: View {
 
     private func cities(_ list: [WorldPlace], _ moment: Date) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            ForEach(Array(list.enumerated()), id: \.element.id) { index, place in
+            ForEach(Array(list.enumerated()), id: \.offset) { index, place in
                 CityCell(
                     place: place, moment: moment, chosen: target == index,
                     remove: list.count > 3 ? {
@@ -413,13 +435,15 @@ struct WeatherCard: View {
 struct CalendarCard: View {
     @ObservedObject private var service = CalendarService.shared
     @Environment(\.tile) private var t
+    // Its own day, apart from the one chosen in the notch panel's Calendar tab.
+    @State private var day = Calendar.current.startOfDay(for: Date())
+    @State private var events: [CalendarService.DayEvent] = []
     @State private var month = Date()
     @State private var busy: Set<Int> = []
 
     private var calendar: Calendar { Calendar.current }
 
     var body: some View {
-        let day = service.dayShown
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased()).foregroundStyle(CardInk.red(t))
@@ -433,7 +457,7 @@ struct CalendarCard: View {
             .font(.system(size: 12, weight: .bold))
             .frame(height: 16)
             HStack(alignment: .top, spacing: 16) {
-                events.frame(width: 176).frame(maxHeight: .infinity, alignment: .top)
+                agenda.frame(width: 176).frame(maxHeight: .infinity, alignment: .top)
                 grid.frame(maxWidth: .infinity)
             }
         }
@@ -442,14 +466,19 @@ struct CalendarCard: View {
             service.start()
             show(Date())
         }
-        .onChange(of: service.access) { show(service.dayShown) }
-        .onDisappear { service.loadDay(Date()) }
+        .onChange(of: service.access) { read() }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged).receive(on: DispatchQueue.main)) { _ in read() }
     }
 
     private func show(_ date: Date) {
-        service.loadDay(date)
+        day = calendar.startOfDay(for: date)
         month = date
-        busy = service.busyDays(inMonthOf: date)
+        read()
+    }
+
+    private func read() {
+        events = service.events(on: day)
+        busy = service.busyDays(inMonthOf: month)
     }
 
     private func turn(_ by: Int) {
@@ -467,15 +496,15 @@ struct CalendarCard: View {
     }
 
     @ViewBuilder
-    private var events: some View {
+    private var agenda: some View {
         switch service.access {
         case .granted:
-            if service.day.isEmpty {
+            if events.isEmpty {
                 Text("Nothing on this day").font(.system(size: 12)).foregroundStyle(t.dim)
                     .frame(maxWidth: .infinity, minHeight: 40).cardCell()
             } else {
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 6) { ForEach(service.day) { row($0) } }
+                    VStack(spacing: 6) { ForEach(events) { row($0) } }
                 }
             }
         case .notAsked:
@@ -544,8 +573,11 @@ struct CalendarCard: View {
 
     private func dayButton(_ number: Int, _ date: Date) -> some View {
         let today = calendar.isDateInToday(date)
-        let shown = calendar.isDate(date, inSameDayAs: service.dayShown)
-        return Button { service.loadDay(date) } label: {
+        let shown = calendar.isDate(date, inSameDayAs: day)
+        return Button {
+            day = date
+            events = service.events(on: date)
+        } label: {
             Text(String(number))
                 .font(.system(size: 11, weight: .semibold))
                 .monospacedDigit()
@@ -570,6 +602,8 @@ struct CalendarCard: View {
 
 struct MusicHoverCard: View {
     @ObservedObject private var media = MediaController.shared
+    /// Watched for the popover of the volume.
+    @ObservedObject private var ui = DockUI.shared
     @Environment(\.tile) private var t
     @State private var lyrics = false
 
@@ -589,8 +623,10 @@ struct MusicHoverCard: View {
                 TrackLine(now: now).padding(.top, 5)
                 Spacer(minLength: 0)
                 HStack(spacing: 0) {
-                    button("speaker.wave.2.fill", "Volume", 12) { DockUI.shared.toggle("card.volume") }
-                        .tilePopover("card.volume") { VolumePopover() }
+                    button("speaker.wave.2.fill", "Volume", 12) { ui.toggle(HoverCards.volume) }
+                        .tilePopover(HoverCards.volume) { VolumePopover() }
+                        // The player may quit while it is open.
+                        .onDisappear { if ui.popover == HoverCards.volume { ui.popover = nil } }
                     button("shuffle", now.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On", 12, dim: !now.shuffle) { media.toggleShuffle() }
                     button("backward.fill", "Previous Track", 18) { media.send(.previous) }
                     button(now.playing ? "pause.fill" : "play.fill", now.playing ? "Pause" : "Play", 25) { media.send(.playPause) }

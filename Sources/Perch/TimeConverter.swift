@@ -90,7 +90,7 @@ struct TimeConverterTile: View {
         let zone = place.timeZone
         let p = ClockText.parts(moment, zone: zone, twentyFour: ClockText.twentyFour)
         return HStack(alignment: .firstTextBaseline, spacing: 3.5 * t.u) {
-            Image(systemName: Self.daytime(moment, zone) ? "sun.max.fill" : "moon.fill")
+            Image(systemName: Globe.isDay(place, at: moment) ? "sun.max.fill" : "moon.fill")
                 .font(.system(size: 6.5 * t.u, weight: .semibold))
                 .foregroundStyle(here ? t.fg : t.dim)
                 .frame(width: 8 * t.u)
@@ -122,7 +122,7 @@ struct TimeConverterTile: View {
         let p = ClockText.parts(moment, zone: zone, twentyFour: ClockText.twentyFour)
         return VStack(alignment: .leading, spacing: 1.5 * t.u) {
             HStack(spacing: 3 * t.u) {
-                Image(systemName: Self.daytime(moment, zone) ? "sun.max.fill" : "moon.fill")
+                Image(systemName: Globe.isDay(place, at: moment) ? "sun.max.fill" : "moon.fill")
                     .font(.system(size: 6 * t.u, weight: .semibold))
                 Text(name(place, here: here)).font(t.mono(6.5, .semibold))
             }
@@ -224,13 +224,6 @@ struct TimeConverterTile: View {
         let h = abs(minutes) / 60, m = abs(minutes) % 60
         if h == 0 { return sign + String(m) + "M" }
         return sign + String(h) + "H" + (m == 0 ? "" : " " + String(m) + "M")
-    }
-
-    static func daytime(_ date: Date, _ zone: TimeZone) -> Bool {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        let hour = calendar.component(.hour, from: date)
-        return hour >= 7 && hour < 19
     }
 
     private static let weekday: DateFormatter = {
