@@ -213,6 +213,21 @@ enum SwoopEyes {
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return packed(context)
+    }
+
+    /// A red square on white, to learn a model's aim by (SwoopAim). Its place counts from the top.
+    static func square(_ place: CGRect, width: Int, height: Int) -> Data? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(red: 0.85, green: 0.1, blue: 0.1, alpha: 1)
+        context.fill(CGRect(x: place.minX, y: CGFloat(height) - place.maxY, width: place.width, height: place.height))
+        return packed(context)
+    }
+
+    private static func packed(_ context: CGContext) -> Data? {
         let data = NSMutableData()
         guard let small = context.makeImage(), let target = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(target, small, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
@@ -232,6 +247,7 @@ final class SwoopHands: SwoopWorld {
     var waits: () -> Bool = { false }
 
     private let asks: Bool
+    private let sight: SwoopSight
     private var frame: SwoopFrame?
     private(set) var display = CGMainDisplayID()
     private let source = Synthetic.source()
@@ -245,7 +261,10 @@ final class SwoopHands: SwoopWorld {
     private var woken = Set<pid_t>()
     private var met = Set<pid_t>()
 
-    init(asks: Bool) { self.asks = asks }
+    init(asks: Bool, sight: SwoopSight = SwoopSight()) {
+        self.asks = asks
+        self.sight = sight
+    }
 
     /// Lets go of everything. Called when a request is over, however it ended.
     func finish() {
@@ -271,6 +290,8 @@ final class SwoopHands: SwoopWorld {
     }
 
     func show(_ step: String) { self.step(step) }
+
+    func agrees(_ words: String) async throws -> Bool { try await question(words, .confirm) == .yes }
 
     // MARK: Looking
 
@@ -307,14 +328,20 @@ final class SwoopHands: SwoopWorld {
         }
         let size: (width: Int, height: Int)
         if part == nil {
-            let now = SwoopFrame(display: CGDisplayBounds(display))
+            let now = SwoopFrame(display: CGDisplayBounds(display), sight: sight)
             frame = now
             size = (now.width, now.height)
         } else {
-            size = SwoopFrame.fit(CGSize(width: image.width, height: image.height), longest: 1568)
+            size = SwoopFrame.fit(CGSize(width: image.width, height: image.height), SwoopSight(longest: 1568, tiles: sight.tiles))
         }
         guard let jpeg = await Task.detached(operation: { SwoopEyes.jpeg(image, width: size.width, height: size.height) }).value else { throw SwoopNo("No picture of the screen could be made.") }
-        return SwoopPicture(jpeg: jpeg)
+        return SwoopPicture(jpeg: jpeg, width: size.width, height: size.height)
+    }
+
+    func target() throws -> SwoopPicture {
+        let (width, height) = SwoopAim.picture
+        guard let jpeg = SwoopEyes.square(SwoopAim.square, width: width, height: height) else { throw SwoopNo("No test picture could be made.") }
+        return SwoopPicture(jpeg: jpeg, width: width, height: height)
     }
 
     /// The display to look at: where the app in front has its window, or else the pointer.
@@ -351,11 +378,11 @@ final class SwoopHands: SwoopWorld {
             try await clear(point, asking: button != .right)
             typed = ""
             await click(button, at: point, times: times, flags: Self.flags(holding))
-        case .drag(let from, let to, let holding):
-            let start = try place(from), end = try place(to)
+        case .drag(let from, let to, let through, let holding):
+            let start = try place(from), end = try place(to), between = try through.map(place)
             try await clear(start, asking: false)
             try await clear(end, asking: true)
-            await drag(from: start, to: end, flags: Self.flags(holding))
+            await drag(from: start, along: between + [end], flags: Self.flags(holding))
         case .move(let at):
             await glide(to: try place(at), flags: [])
         case .press(let down):
@@ -538,21 +565,26 @@ final class SwoopHands: SwoopWorld {
         }
     }
 
-    private func drag(from start: CGPoint, to end: CGPoint, flags: CGEventFlags) async {
+    private func drag(from start: CGPoint, along path: [CGPoint], flags: CGEventFlags) async {
         await SwoopStage.shared.aside {
             await self.glide(to: start, flags: flags)
             guard !Task.isCancelled else { return }
             self.mouse(.leftMouseDown, at: start, flags: flags)
             self.held = true
             await Self.pause(0.12)
-            let steps = 24
-            for index in 1...steps where !Task.isCancelled {
-                let t = CGFloat(index) / CGFloat(steps)
-                self.mouse(.leftMouseDragged, at: CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t), flags: flags)
-                await Self.pause(0.014)
+            var last = start
+            // Slow enough for an app to follow, and no slower for a path of many places.
+            let steps = max(24 / path.count, 4)
+            for next in path {
+                for index in 1...steps where !Task.isCancelled {
+                    let t = CGFloat(index) / CGFloat(steps)
+                    self.mouse(.leftMouseDragged, at: CGPoint(x: last.x + (next.x - last.x) * t, y: last.y + (next.y - last.y) * t), flags: flags)
+                    await Self.pause(0.014)
+                }
+                last = next
             }
             await Self.pause(0.15)
-            self.mouse(.leftMouseUp, at: Task.isCancelled ? Self.pointer : end, flags: flags)
+            self.mouse(.leftMouseUp, at: Task.isCancelled ? Self.pointer : last, flags: flags)
             self.held = false
         }
     }

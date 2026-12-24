@@ -213,8 +213,8 @@ final class Swoop: ObservableObject {
             refresh()
             return
         }
-        guard let key = KeyVault.read(.claude) else {
-            end(words, .failed, "Swoop needs a key for Claude. Add it in Settings, Swoop.")
+        guard let key = KeyVault.read(model.service) else {
+            end(words, .failed, "Swoop needs a key for " + model.service.title + ". Add it in Settings, Swoop.")
             return
         }
         guard AX.trusted, CGPreflightScreenCaptureAccess() else {
@@ -229,12 +229,12 @@ final class Swoop: ObservableObject {
             end(words, .failed, "Perch cannot see the Esc key that stops Swoop, so it does not start. Switch Accessibility for Perch off and on in System Settings.")
             return
         }
-        let hands = SwoopHands(asks: asks)
+        let hands = SwoopHands(asks: asks, sight: model.service.sight)
         hands.question = { words, kind in try await Swoop.shared.put(words, kind) }
         hands.step = { step in Swoop.shared.show(step) }
         hands.waits = { Swoop.shared.typing || Swoop.shared.voice == .listening }
         var before = SwoopTalk(model: model, asks: asks)
-        if let talk, talk.asks == asks, talk.talk.model == model, talk.talk.pictures < 40, Date().timeIntervalSince(talk.talk.touched) < 180 { before = talk.talk }
+        if let talk, talk.asks == asks, talk.talk.model == model, talk.talk.goesOn, talk.talk.pictures < 40, Date().timeIntervalSince(talk.talk.touched) < 180 { before = talk.talk }
         let run = SwoopRun(talk: before, key: key, world: hands) { request in
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -473,13 +473,17 @@ final class Swoop: ObservableObject {
     /// picture without keeping or sending it, then quits. It clicks and types nothing.
     func check() {
         print("accessibility: " + (AX.trusted ? "yes" : "no") + ", screen recording: " + (CGPreflightScreenCaptureAccess() ? "yes" : "no") + ", microphone: " + (Dictation.microphoneAllowed ? "yes" : "no"))
-        print("key for Claude: " + (KeyVault.has(.claude) ? "yes" : "no") + ", model: " + model.rawValue + ", speech model: " + (SpeechModel.shared.state == .ready ? "yes" : "no"))
+        let keys = AIService.allCases.map { service in service.title + (KeyVault.has(service) ? " yes" : " no") }
+        print("keys: " + keys.joined(separator: ", "))
+        print("model: " + model.rawValue + ", speech model: " + (SpeechModel.shared.state == .ready ? "yes" : "no"))
         Task {
-            let hands = SwoopHands(asks: true)
+            let hands = SwoopHands(asks: true, sight: self.model.service.sight)
             do {
                 let started = Date()
                 let picture = try await hands.look(at: nil)
-                print("picture: " + String(picture.jpeg.count / 1024) + " KB in " + String(Int(Date().timeIntervalSince(started) * 1000)) + " ms")
+                let size = String(picture.width) + " by " + String(picture.height)
+                let took = String(Int(Date().timeIntervalSince(started) * 1000)) + " ms"
+                print("picture: " + size + ", " + String(picture.jpeg.count / 1024) + " KB in " + took)
                 hands.finish()
                 exit(0)
             } catch {
@@ -794,9 +798,16 @@ struct SwoopPane: View {
     @ObservedObject private var prefs = SystemPrefs.shared
     @ObservedObject private var hotkeys = HotkeyCenter.shared
     @ObservedObject private var speech = SpeechModel.shared
-    @State private var hasKey = KeyVault.has(.claude)
+    @State private var hasKey = KeyVault.has(Swoop.shared.model.service)
     @State private var draft = ""
     @State private var keyNote = ""
+
+    private var service: AIService { swoop.model.service }
+
+    private var leaving: String {
+        let all = "One for each step while it works, with your request, under your own key. Password managers are left out of them. Everything else on that display is in them."
+        return service == .deepseek ? all + " DeepSeek keeps what it is sent in China." : all
+    }
 
     var body: some View {
         // Permissions are given outside Perch.
@@ -816,7 +827,7 @@ struct SwoopPane: View {
                     permissions
                 }
                 SettingsSection("What Leaves This Mac") {
-                    SettingsLabel(title: "Pictures of your screen go to Anthropic", caption: "One for each step while it works, with your request, under your own key. Password managers are left out of them. Everything else on that display is in them.")
+                    SettingsLabel(title: "Pictures of your screen go to " + service.company, caption: leaving)
                     SettingsLabel(title: "Your voice stays here", caption: "Speech is written down on this Mac.")
                 }
                 if let last = swoop.last {
@@ -826,7 +837,7 @@ struct SwoopPane: View {
                 }
             }
         }
-        .onAppear { hasKey = KeyVault.has(.claude) }
+        .onAppear { hasKey = KeyVault.has(service) }
     }
 
     private var asking: some View {
@@ -872,24 +883,47 @@ struct SwoopPane: View {
 
     private var model: some View {
         SettingsSection("Model") {
-            PickerRow("Model", selection: $swoop.modelName) {
-                ForEach(SwoopModel.allCases) { Text($0.title).tag($0.rawValue) }
+            PickerRow("Ask", selection: Binding(
+                get: { service },
+                set: { chosen in
+                    guard chosen != service, let first = SwoopModel.of(chosen).first else { return }
+                    swoop.modelName = first.rawValue
+                    // A key typed for the one is not saved for the other.
+                    draft = ""
+                    keyNote = ""
+                    hasKey = KeyVault.has(chosen)
+                }
+            )) {
+                ForEach(AIService.allCases) { Text($0.title).tag($0) }
+            }
+            PickerRow("Model", selection: Binding(get: { swoop.model.rawValue }, set: { swoop.modelName = $0 })) {
+                ForEach(SwoopModel.of(service)) { Text($0.title).tag($0.rawValue) }
             }
             if hasKey {
-                SettingsStatus(text: "A key for Claude is in the Keychain", symbol: "key.fill")
+                HStack(spacing: 8) {
+                    SettingsStatus(text: "A key for " + service.title + " is in the Keychain", symbol: "key.fill")
+                    Spacer(minLength: 8)
+                    Button("Remove") {
+                        KeyVault.remove(service)
+                        hasKey = KeyVault.has(service)
+                    }
+                }
             } else {
                 HStack(spacing: 8) {
-                    SecureField("Claude API key", text: $draft)
+                    SecureField(service.title + " API key", text: $draft)
                         .textFieldStyle(PaneFieldStyle())
                         .multilineTextAlignment(.leading)
                         .onSubmit(saveKey)
                     Button("Save", action: saveKey)
                         .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                Button("Get a key from Anthropic…") {
-                    if let url = URL(string: AIProvider.claude.keyPage) { NSWorkspace.shared.open(url) }
+                Button("Get a key from " + service.company + "…") {
+                    if let url = URL(string: service.keyPage) { NSWorkspace.shared.open(url) }
                 }
                 .buttonStyle(FilmButtonStyle(kind: .quiet, height: 22))
+                if service == .openai {
+                    SettingsLabel(title: "A ChatGPT plan does not include this", caption: "The key needs credit of its own at OpenAI.")
+                }
             }
             if !keyNote.isEmpty { SettingsStatus(text: keyNote, symbol: "exclamationmark.triangle") }
         }
@@ -911,7 +945,7 @@ struct SwoopPane: View {
     private func saveKey() {
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return }
-        let saved = KeyVault.save(typed, for: .claude)
+        let saved = KeyVault.save(typed, for: service)
         // A key that was pasted in does not stay on the clipboard.
         if saved, NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) == typed {
             NSPasteboard.general.clearContents()
@@ -920,6 +954,6 @@ struct SwoopPane: View {
         // The field is emptied either way: the key does not stay in the window.
         draft = ""
         keyNote = saved ? "" : "The Keychain did not take the key."
-        hasKey = KeyVault.has(.claude)
+        hasKey = KeyVault.has(service)
     }
 }

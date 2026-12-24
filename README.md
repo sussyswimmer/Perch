@@ -131,7 +131,8 @@ waits, so two wheels never open on one drag.
 
 Say or type what you want done, and Swoop does it on the screen in front of you: it looks at the display, clicks,
 types, scrolls, and opens apps and pages until it is done or has the answer. The switch is in Settings, Swoop, and
-it is off until you turn it on. It needs an API key for Claude, Screen Recording and Accessibility.
+it is off until you turn it on. It works with Claude, ChatGPT or DeepSeek, whichever you choose there and have an API
+key for, and it needs Screen Recording and Accessibility.
 
 - Hold Control and Option and speak, or press Control-Option-S and type. In the launcher there are Ask Swoop and
   Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
@@ -146,9 +147,18 @@ it is off until you turn it on. It needs an API key for Claude, Screen Recording
   the pictures and never clicked. It does not click Perch's own windows.
 - Only you can ask it. The AI answers in the launcher cannot start it.
 
-Each step sends a picture of the display and your request to Anthropic, under your own key and at your own cost. The
-sound of your voice stays on the Mac. Claude Opus 5.6 is the default model; Anthropic keeps what is sent to it for 30
-days. Sonnet and Haiku cost less. DeepSeek cannot drive it.
+Each step sends a picture of the display and your request to the service you chose, under your own key and at your own
+cost. The sound of your voice stays on the Mac.
+
+- Claude (Anthropic): Opus 5.6 is the default; Sonnet and Haiku cost less. Anthropic keeps what is sent to Opus for 30
+  days.
+- ChatGPT (OpenAI): GPT-6.2 Sol, GPT-6.3 Astra, GPT-6.1 Terra or GPT-6 Luna. The key needs credit of its own at
+  OpenAI: a ChatGPT plan does not include it. OpenAI may keep what is sent for up to 30 days to look for abuse.
+- DeepSeek: DeepSeek Flash. Its guide does not say how it counts places in a picture, so the first time after Perch
+  starts it is shown a square and asked to click it, and gets no pointer when it misses. DeepSeek keeps what it is sent
+  in China.
+
+The keys are in the Keychain. Claude's and DeepSeek's are the ones the launcher's AI answers use.
 
 The idea is [Freefall](https://github.com/walidboulanouar/freefall)'s (MIT license). The code is Perch's own, and
 Freefall does not have to be installed. `Perch --swoop-check` prints what is allowed and what is missing, and takes
@@ -369,7 +379,8 @@ Perch keeps everything on the Mac, with these exceptions:
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 - Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
-- Swoop, off unless you turn it on, sends a picture of the display and your request to Anthropic for each step it takes.
+- Swoop, off unless you turn it on, sends a picture of the display and your request to Anthropic,
+  OpenAI or DeepSeek, whichever you chose for it, for each step it takes.
 - A sum that turns one currency into another or adds two of them, in the launcher or the calculator, asks
   open.er-api.com for the rates and, once it has them, not again for twelve hours. The request is the same every time
   and holds nothing you wrote.
