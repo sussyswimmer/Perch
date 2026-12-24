@@ -9,23 +9,14 @@ concurrency:
   group: icon-check
   cancel-in-progress: true
 jobs:
-  build:
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: xcrun swiftc --version
-      - run: ./build.sh 2>&1 | tee build.log | grep -vE "^\s*[|\`]" | tail -60; test -x build/Perch.app/Contents/MacOS/Perch
-      - name: Warnings in the changed files
-        if: always()
-        run: grep -E "(IconFilm|IconFilmCheck|AssistantServer|AssistantDoor|Icons|DockModel)\.swift:.*(warning|error)" build.log || true
   check:
+    name: ${{ matrix.on }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { on: macos-26, arch: arm64, flags: "-Xfrontend -solver-scope-threshold=50000000 -Xfrontend -solver-trail-threshold=2000000000" }
+          - { on: macos-15, arch: arm64, flags: "" }
           - { on: macos-15-intel, arch: x86_64, flags: "" }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
@@ -40,6 +31,7 @@ jobs:
           # The newest compiler gives up on long lines of older files, which the older one builds. They are not
           # part of what is checked, so its limits are raised here.
           sed -i '' '1636s/.*/print("stills")/' t/src/Screenshot.swift
+          sed -i '' -e '988s/.*/print("release", newer)/' -e '989d' t/src/Updates.swift; sed -n '985,990p' t/src/Updates.swift
           # Reduce Motion is on for the runner's user, and only System Settings can switch it off.
           sed -i '' 's/NSWorkspace.shared.accessibilityDisplayShouldReduceMotion/reducedForCheck/' t/src/Icons.swift t/src/AssistantDoor.swift
           sed -i '' 's/@Environment(.\.accessibilityReduceMotion) private var reduceMotion$/private var reduceMotion: Bool { reducedForCheck }/' t/src/IconFilm.swift
@@ -64,4 +56,4 @@ jobs:
           tail -30 out/stderr.log; ! grep -q "^FAIL" out/ui.log
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "out-${{ matrix.arch }}", path: out, retention-days: 3 }
+        with: { name: "out-${{ matrix.on }}", path: out, retention-days: 3 }
