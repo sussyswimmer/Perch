@@ -210,7 +210,9 @@ enum Globe {
         if let best { return best.city.place }
         let found = zone(latitude: latitude, longitude: longitude)
         // Named after its time and not after the zone's city, which may be a thousand kilometers away.
-        let name = found.sea ? "At sea" : zoneName(found.id) + " time"
+        // Only Antarctica has land without a zone.
+        let bare = latitude < -60 && isLand(latitude: latitude, longitude: longitude) ? "Antarctica" : "At sea"
+        let name = found.sea ? bare : zoneName(found.id) + " time"
         return WorldPlace(zone: found.id, name: name, latitude: latitude, longitude: longitude)
     }
 
@@ -266,18 +268,19 @@ enum Globe {
         "Panaji": "goa", "Bengaluru": "bangalore",
     ]
 
-    /// Cities for typed text: names that start with it, then names with a word that does, then countries.
+    /// Cities for typed text: names that start with it, then names with a word that does, then the
+    /// small main places of the time zones, then countries.
     static func search(_ text: String, limit: Int) -> [GlobeCity] {
         let key = fold(text)
         guard !key.isEmpty else { return [] }
-        var ranked: [[GlobeCity]] = [[], [], []]
-        for city in cities where TimeZone(identifier: city.zone) != nil {
+        var ranked: [[GlobeCity]] = [[], [], [], []]
+        for (index, city) in cities.enumerated() where TimeZone(identifier: city.zone) != nil {
             if city.key.hasPrefix(key) || otherNames[city.name]?.hasPrefix(key) == true {
-                ranked[0].append(city)
+                ranked[index < GlobeData.sized ? 0 : 2].append(city)
             } else if city.key.contains(" " + key) {
                 ranked[1].append(city)
             } else if fold(city.country).hasPrefix(key) {
-                ranked[2].append(city)
+                ranked[3].append(city)
             }
         }
         return Array(ranked.joined().prefix(limit))

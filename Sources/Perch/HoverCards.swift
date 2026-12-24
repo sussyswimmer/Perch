@@ -107,11 +107,20 @@ final class HoverCards: ObservableObject {
     private var host: CardHost?
     private var tile = CGRect.zero
     private var moveTask: Task<Void, Never>?
-    private var inCard = false
+    /// The tile the pointer is on whose card has to wait, as while another card is in use.
+    private var waiting: Arrival?
     private var showTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
     private var generation = 0
     private var lastNear = Date()
+
+    private struct Arrival {
+        let spec: TileSpec
+        let kind: HoverCardKind
+        let tile: CGRect
+        let look: Look
+        let host: CardHost
+    }
 
     private init() {}
 
@@ -119,6 +128,7 @@ final class HoverCards: ObservableObject {
 
     func entered(_ spec: TileSpec, tile: CGRect, look: Look, host: CardHost) {
         hovered = spec.id
+        waiting = nil
         hideTask?.cancel()
         showTask?.cancel()
         let ui = DockUI.shared
@@ -126,35 +136,51 @@ final class HoverCards: ObservableObject {
             close()
             return
         }
-        // A card in use stays, whatever the pointer crosses.
-        if open, held || card?.spec.id == spec.id { return }
-        guard ui.popover == nil, NSEvent.pressedMouseButtons == 0 else { return }
+        if open, card?.spec.id == spec.id { return }
         if kind == .music, MediaController.shared.now == nil {
             // It has no card now, so it is like a tile that never has one.
             hovered = nil
             scheduleHide()
             return
         }
+        begin(Arrival(spec: spec, kind: kind, tile: tile, look: look, host: host))
+    }
+
+    /// Shows a tile's card after a moment. A card in use stays, whatever the pointer crosses, and
+    /// the new one waits for it.
+    private func begin(_ arrival: Arrival) {
+        guard !blocked else {
+            waiting = arrival
+            return
+        }
         // Long enough that a pointer on its way elsewhere opens nothing, and that crossing a
         // neighbor on the way up to an open card does not change it.
+        let pause: UInt64 = open ? 170_000_000 : 240_000_000
         showTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: self?.open == true ? 170_000_000 : 240_000_000)
-            guard !Task.isCancelled, let self, self.hovered == spec.id, !ui.editing, ui.draggingTile == nil, ui.popover == nil,
-                  NSEvent.pressedMouseButtons == 0
-            else { return }
-            self.show(spec, kind: kind, tile: tile, look: look, host: host)
+            try? await Task.sleep(nanoseconds: pause)
+            guard !Task.isCancelled, let self, self.hovered == arrival.spec.id else { return }
+            let ui = DockUI.shared
+            guard !ui.editing, ui.draggingTile == nil else { return }
+            if self.blocked {
+                self.waiting = arrival
+            } else {
+                self.show(arrival.spec, kind: arrival.kind, tile: arrival.tile, look: arrival.look, host: arrival.host)
+            }
         }
     }
+
+    /// No card may open now.
+    private var blocked: Bool { typing || DockUI.shared.popover != nil || NSEvent.pressedMouseButtons != 0 }
 
     func exited(_ id: String) {
         guard hovered == id else { return }
         hovered = nil
+        waiting = nil
         showTask?.cancel()
         scheduleHide()
     }
 
     func cardHover(_ inside: Bool) {
-        inCard = inside
         if inside {
             showTask?.cancel()
             hideTask?.cancel()
@@ -163,12 +189,23 @@ final class HoverCards: ObservableObject {
         }
     }
 
+    /// Whether a point of the screen is on the open card, or on the strip between it and the tiles.
+    private func onCard(_ mouse: CGPoint) -> Bool {
+        guard let card, let panel else { return false }
+        let fit = card.place.fit(card.kind.size.width)
+        let line = panel.frame.maxY - Self.headroom
+        return CGRect(
+            x: panel.frame.minX + fit.x, y: line - 8, width: card.kind.size.width, height: card.kind.size.height + (fit.floating ? 16 : 8)
+        ).contains(mouse)
+    }
+
     private func scheduleHide() {
         hideTask?.cancel()
         guard open else { return }
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 280_000_000)
-            guard !Task.isCancelled, let self, !self.held else { return }
+            // The tile may report that the pointer left after the card has reported that it came.
+            guard !Task.isCancelled, let self, !self.held, !self.onCard(NSEvent.mouseLocation) else { return }
             self.close()
         }
     }
@@ -180,12 +217,16 @@ final class HoverCards: ObservableObject {
     /// was never reported, and answers whether the dock must stay on the screen.
     @discardableResult
     func tick(_ mouse: CGPoint) -> Bool {
+        if let arrival = waiting, !blocked {
+            waiting = nil
+            if hovered == arrival.spec.id { begin(arrival) }
+        }
         guard open, let card, let panel else { return false }
         let place = card.place
         let x = place.fit(card.kind.size.width).x
         let area = CGRect(x: panel.frame.minX + x, y: panel.frame.maxY - Self.headroom, width: card.kind.size.width, height: card.kind.size.height)
         let bar = CGRect(x: panel.frame.minX + place.bar.minX, y: panel.frame.maxY - Self.headroom - place.bar.height, width: place.bar.width, height: place.bar.height)
-        if held || area.insetBy(dx: -14, dy: -14).contains(mouse) || (hovered != nil && bar.insetBy(dx: -8, dy: -8).contains(mouse)) {
+        if held || area.insetBy(dx: -14, dy: -14).contains(mouse) || (hovered == card.spec.id && bar.insetBy(dx: -8, dy: -8).contains(mouse)) {
             lastNear = Date()
         } else if Date().timeIntervalSince(lastNear) > 0.6 {
             close()
@@ -264,7 +305,7 @@ final class HoverCards: ObservableObject {
         showTask?.cancel()
         hideTask?.cancel()
         typing = false
-        inCard = false
+        waiting = nil
         // Its popover hangs on a view in the card, which is about to go.
         if DockUI.shared.popover == Self.volume { DockUI.shared.popover = nil }
         guard card != nil else { return }
@@ -306,7 +347,7 @@ final class HoverCards: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.typing = false
-                if self.hovered == nil, !self.inCard { self.scheduleHide() }
+                if self.hovered == nil { self.scheduleHide() }
             }
         }
         return panel
@@ -458,7 +499,7 @@ struct HoverCardView: View {
                 .frame(width: size.width, height: size.height)
                 .background {
                     // The pointer may cross the strip between the card and the widget.
-                    Color.clear.onHoverAlways { HoverCards.shared.cardHover($0) }.padding(.bottom, fit.floating ? -18 : -10)
+                    Color.clear.onHoverAlways { HoverCards.shared.cardHover($0) }.padding(.bottom, fit.floating ? -16 : -8)
                 }
                 .opacity(open ? 1 : 0)
                 .blur(radius: open || reduceMotion ? 0 : 6)

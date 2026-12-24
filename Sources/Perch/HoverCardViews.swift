@@ -154,7 +154,7 @@ struct WorldClockCard: View {
                     // A drag once it has moved a little, else a click.
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            guard scrubStart != nil || abs(value.translation.width) >= 3 else { return }
+                            guard scrubStart != nil || hypot(value.translation.width, value.translation.height) >= 3 else { return }
                             let start = scrubStart ?? (offset: offset, x: value.translation.width)
                             if scrubStart == nil { scrubStart = start }
                             // The width of the curve is one day; the time moves in quarter hours.
@@ -448,7 +448,7 @@ struct CalendarCard: View {
             HStack(spacing: 6) {
                 Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased()).foregroundStyle(CardInk.red(t))
                 Text(day.formatted(.dateTime.day()))
-                Text("W" + String(calendar.component(.weekOfYear, from: day))).foregroundStyle(CardInk.red(t).opacity(0.7))
+                Text("W" + String(calendar.component(.weekOfYear, from: day))).foregroundStyle(t.dim)
                 Spacer()
                 arrow("chevron.left", "The month before") { turn(-1) }
                 Text(month.formatted(.dateTime.month(.abbreviated)).uppercased()).foregroundStyle(CardInk.red(t)).frame(minWidth: 32)

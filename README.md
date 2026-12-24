@@ -18,8 +18,8 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
-- Look: Dark or Light, or greys matched to the wallpaper, with the border of the bar and the strength of the tiles;
-  a picture of your own for any app or folder in the dock, and folders in a color with a symbol or an emoji
+- Also yours to set: the border of the bar and the strength of the tiles; a picture of your own for any app or folder in the
+  dock, and folders in a color with a symbol or an emoji
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard

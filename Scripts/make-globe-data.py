@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # Makes Sources/Perch/GlobeData.swift: land, time zones and cities for the globe of the world clock.
 # Needs: pip install shapely timezonefinder numpy
-# Run it from a folder that holds ne_110m_land.geojson and ne_50m_populated_places_simple.geojson
+# Run it from a folder that holds ne_110m_land.geojson, ne_50m_populated_places_simple.geojson and
+# ne_10m_populated_places_simple.geojson
 # (github.com/nvkelso/natural-earth-vector, geojson/), and zone.tab and iso3166.tab of the tz database
 # (public domain; the Python package tzdata has them). It writes GlobeData.swift there.
 import json, base64, re, numpy as np
@@ -10,7 +11,7 @@ from shapely.ops import unary_union
 from shapely import contains_xy
 from timezonefinder import TimezoneFinder
 tf=TimezoneFinder()
-remap={'America/Coyhaique':'America/Santiago','Europe/Kyiv':'Europe/Kiev'}  # names every macOS knows
+remap={'America/Coyhaique':'America/Punta_Arenas','Europe/Kyiv':'Europe/Kiev'}  # names every macOS knows
 land=unary_union([shape(f['geometry']).buffer(0) for f in json.load(open('ne_110m_land.geojson'))['features']])
 # land mask 1 degree, cell centres, row 0 = north
 lon=np.arange(-179.5,180); lat=np.arange(89.5,-90,-1)
@@ -43,7 +44,7 @@ for la in lat:
 runs.append((prev,c)); assert sum(r[1] for r in runs)==64800
 rl=' '.join(f'{a}*{b}' if b>1 else str(a) for a,b in runs)
 # Names as people type them in English, where Natural Earth has another or an abbreviation.
-rename={'Ōsaka':'Osaka','Kyōto':'Kyoto','Kōbe':'Kobe','København':'Copenhagen','Kiev':'Kyiv','Göteborg':'Gothenburg','Ft. Worth':'Fort Worth','Mt. Hagen':'Mount Hagen'}
+rename={'Ōsaka':'Osaka','Kōbe':'Kobe','Kyōto':'Kyoto','København':'Copenhagen','Kiev':'Kyiv','Göteborg':'Gothenburg','Ft. Worth':'Fort Worth','Mt. Hagen':'Mount Hagen'}
 C=[]; iso={}
 for f in json.load(open('ne_50m_populated_places_simple.geojson'))['features']:
     p=f['properties']; la,lo=p['latitude'],p['longitude']
@@ -54,6 +55,14 @@ for f in json.load(open('ne_50m_populated_places_simple.geojson'))['features']:
     nm=rename.get(nm,nm)
     iso.setdefault(p['iso_a2'],p['adm0name'].replace('|',' '))
     C.append((max(p['pop_max'],0),nm,p['adm0name'].replace('|',' '),la,lo,z))
+# the larger cities that only the detailed set has
+near=lambda la,lo,nm: any(abs(c[3]-la)<0.6 and abs(c[4]-lo)<0.6 and (c[1]==nm or abs(c[3]-la)+abs(c[4]-lo)<0.12) for c in C)
+for f in json.load(open('ne_10m_populated_places_simple.geojson'))['features']:
+    p=f['properties']; la,lo=p['latitude'],p['longitude']
+    nm=' '.join(p['name'].replace(',','').replace('|',' ').split()); nm=rename.get(nm,nm)
+    if p['pop_max']<400000 or near(la,lo,nm): continue
+    z=zone_at(la,lo)
+    if z: C.append((p['pop_max'],nm,iso.get(p['iso_a2'],p['adm0name'].replace('|',' ')),la,lo,z))
 # add a few that Perch already offers or people expect
 extra=[('Honolulu','United States of America',21.307,-157.858,'Pacific/Honolulu',400000),('Gothenburg','Sweden',57.707,11.967,'Europe/Stockholm',600000),
        ('Porto','Portugal',41.150,-8.611,'Europe/Lisbon',1300000),('Cologne','Germany',50.938,6.960,'Europe/Berlin',1000000),
@@ -84,7 +93,7 @@ for l in open('zone.tab'):
     twin=next((i for i,c in enumerate(C) if c[1]==nm and abs(c[3]-la)<1 and abs(c[4]-lo)<1),None)
     if twin is not None: C[twin]=C[twin][:5]+(z,); continue
     C.append((-1,nm,iso.get(code,country[code]),la,lo,z))
-C.sort(key=lambda c:(-c[0],c[1]))
+C.sort(key=lambda c:(-c[0],c[1])); sized=sum(c[0]>=0 for c in C)
 zs=sorted({c[5] for c in C}); zi={z:i for i,z in enumerate(zs)}
 cc=sorted({c[2] for c in C}); ci={z:i for i,z in enumerate(cc)}
 rows='\n'.join(f'{c[1]}|{ci[c[2]]}|{c[3]:.2f}|{c[4]:.2f}|{zi[c[5]]}' for c in C)
@@ -128,6 +137,9 @@ enum GlobeData {{
     static let cityZones = {q}
 {chunk(' '.join(zs))}
 {q}
+
+    /// How many of the cities have a known size. The rest are the main places of a time zone.
+    static let sized = {sized}
 
     /// Cities, largest first, then the main places of the other time zones: name, country, latitude, longitude, zone.
     static let cities = {q}
