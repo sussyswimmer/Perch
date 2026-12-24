@@ -190,8 +190,15 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         prefs.dim = false
         print("delay read from settings:", prefs.openDelay, "| screen", NSScreen.screens[0].frame, "| reduce motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         off()
+        if CommandLine.arguments.contains("--time") {
+            let start = CACurrentMediaTime()
+            _ = LineFieldRenderer.shared
+            print(String(format: "      line renderer made on the main thread in %.0f ms", (CACurrentMediaTime() - start) * 1000))
+            exit(0)
+        }
         await rest(0.5)
         c.apply()
+        if CommandLine.arguments.contains("--warm") { LineFieldRenderer.warm() }
         var fade: [String] = []
         let born = CACurrentMediaTime()
         while CACurrentMediaTime() - born < 0.4 { fade.append(String(format: "%.0f:%.2f", (CACurrentMediaTime() - born) * 1000, surface.panel.alphaValue)); await rest(0.03) }

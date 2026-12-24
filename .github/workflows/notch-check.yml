@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { on: macos-15, arch: arm64 }
-          - { on: macos-14, arch: arm64 }
+          - { on: macos-26, arch: arm64 }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
@@ -24,7 +24,6 @@ jobs:
       - name: Build with the harness in place of the app's entry
         run: |
           set -eo pipefail
-          if [ "${{ matrix.on }}" = macos-14 ]; then sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"; fi
           xcrun swiftc --version
           mkdir -p t/src && cp Sources/Perch/*.swift .github/notch-check/Harness.swift t/src/
           sed -i '' 's/^@main$//' t/src/App.swift
@@ -42,10 +41,15 @@ jobs:
       - name: A real pointer
         run: |
           mkdir -p out
-          (sleep 180; pkill -x Perch) &
+          (sleep 240; pkill -x Perch) &
           "$PWD/t/Perch.app/Contents/MacOS/Perch" --out "$PWD/out" 2>out/stderr.log | tee out/pointer.log
-          # Again, twice each: with the picture of the desktop read on opening, and without.
-          for how in --as-is --no-wallpaper --as-is --no-wallpaper; do echo "      $how"; "$PWD/t/Perch.app/Contents/MacOS/Perch" --out "$PWD/out" --brief $how 2>/dev/null | grep -E "first|  [0-9]+ ms" || true; done
+          # Again, each with Metal's saved shaders thrown away first, as on a Mac that has just been given this build.
+          cache="$(getconf DARWIN_USER_CACHE_DIR)"; ls "$cache" | grep -i -E "perch|metal" || true
+          for how in "--time" "--brief --cold" "--brief --warm" "--time" "--brief --cold" "--brief --warm" "--brief --cold --no-wallpaper"; do
+            rm -rf "$cache"/dev.perch.Perch "$cache"/com.apple.metal* 2>/dev/null || true
+            echo "      $how"; "$PWD/t/Perch.app/Contents/MacOS/Perch" --out "$PWD/out" $how 2>/dev/null | grep -E "first|made on|  [0-9]+ ms" || true
+          done
+          echo "      where the main thread was"; sed -n '/Thread_/,/Thread_/p' out/sample.txt 2>/dev/null | grep -E "Perch|Metal|Wallpaper|CGImage" | head -70 || true
           tail -20 out/stderr.log; grep -q "^DONE" out/pointer.log; ! grep -q "^FAIL" out/pointer.log
       - uses: actions/upload-artifact@v4
         if: always()
