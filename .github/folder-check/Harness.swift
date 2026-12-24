@@ -77,6 +77,25 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A click whose pointer moves a little between down and up, as a hand does, or that is held for a moment.
+    private func slip(_ p: CGPoint, by d: CGFloat, hold: Double = 0.05) async {
+        let y = (NSScreen.screens.first?.frame.maxY ?? 0) - p.y
+        func post(_ type: CGEventType, _ dx: CGFloat) {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x + dx, y: y), mouseButton: .left)
+            if type != .mouseMoved { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
+            event?.post(tap: .cghidEventTap)
+        }
+        post(.mouseMoved, 0)
+        await pause(0.03)
+        post(.leftMouseDown, 0)
+        await pause(hold)
+        if d > 0 {
+            for step in 1...4 { post(.leftMouseDragged, d * CGFloat(step) / 4); await pause(0.012) }
+        }
+        post(.leftMouseUp, d)
+        await pause(0.03)
+    }
+
     private func shot(_ name: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -233,6 +252,32 @@ final class Delegate: NSObject, NSApplicationDelegate {
         window.orderOut(nil)
         await quit(chess)
         await shut()
+        // Many plain clicks, then clicks that slip or are held: does any of them get lost?
+        var opened = 0, shutAgain = 0
+        for _ in 0..<12 {
+            await click(middle); await pause(0.65)
+            if open { opened += 1 }
+            await click(middle); await pause(0.65)
+            if !open { shutAgain += 1 }
+            await shut()
+        }
+        say(opened == 12 && shutAgain == 12, "12 rounds of plain clicks", "opened \(opened) closed \(shutAgain)")
+        for (d, hold) in [(CGFloat(2), 0.05), (4, 0.05), (7, 0.05), (12, 0.05), (0, 0.6)] {
+            await slip(middle, by: d, hold: hold)
+            await pause(0.6)
+            say(open, "a click on the tile that slips \(Int(d)) pt, held \(hold) s")
+            await shut()
+        }
+        for (d, hold) in [(CGFloat(2), 0.05), (4, 0.05), (7, 0.05), (12, 0.05), (0, 0.6)] {
+            await quit(chess)
+            await click(middle)
+            await pause(0.9)
+            await slip(cell(1, of: 3, tile: tile), by: d, hold: hold)
+            await pause(2.5)
+            say(running(chess) != nil, "a click on an app in the group that slips \(Int(d)) pt, held \(hold) s", "open \(open)")
+            await shut()
+        }
+        await quit(chess)
         #if NEW
         if let id = store.space(onDisplay: "check")?.tiles.first(where: { $0.kind == .appGroup })?.id {
             store.ungroup(chess, from: id)
