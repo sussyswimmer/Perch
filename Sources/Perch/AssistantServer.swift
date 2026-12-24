@@ -271,7 +271,8 @@ enum CodexConfig {
         guard !taken else { return nil }
         while let last = rest.last, last.isWhitespace { rest.removeLast() }
         let escaped = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        return (rest.isEmpty ? "" : rest + "\n\n") + "[mcp_servers.perch]\ncommand = \"" + escaped + "\"\nargs = [\"--mcp\"]\n"
+        if !rest.isEmpty { rest += "\n\n" }
+        return rest + "[mcp_servers.perch]\ncommand = \"\(escaped)\"\nargs = [\"--mcp\"]\n"
     }
 
     static func removing(from text: String) -> String {

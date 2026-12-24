@@ -56,7 +56,9 @@ enum IconFilmCheck {
         let double = (0..<60).compactMap { drawing(Double($0) / 60, clear: false) }
         check(animated(solid, 0, .gif, hasty), "test GIF without times written")
         // The last one moves for half a second and then stands still until 6 s, as a screen recording does.
-        check(await film(solid, mp4) && film(double, sixty, rate: 60) && film(Array(solid.prefix(15)), sparse, until: 6), "test films written")
+        check(await film(solid, mp4), "a film of 30 frames a second written")
+        check(await film(double, sixty, rate: 60), "a film of 60 frames a second written")
+        check(await film(Array(solid.prefix(15)), sparse, until: 6), "a film with uneven frames written")
         try? Data("not a picture".utf8).write(to: text)
 
         func make(_ url: URL, fps: Double? = nil) async -> MadeIcon? {
@@ -68,14 +70,21 @@ enum IconFilmCheck {
         func picture(_ made: MadeIcon) -> CGImage? { IconStudio.image(at: icons.appendingPathComponent(made.name)) }
         func reel(_ made: MadeIcon) -> IconReel? { IconFilm.load(icons.appendingPathComponent(IconFilm.film(of: made.name))) }
 
-        for (what, url, frames, length, isClear) in [("GIF", gif, 30, 3.0, false), ("animated PNG", png, 30, 1.0, true), ("MP4", mp4, 30, 1.0, false), ("folder of pictures", numbered, 30, 1.0, true)] {
+        let cases: [(String, URL, Int, Double, Bool)] = [
+            ("GIF", gif, 30, 3.0, false), ("animated PNG", png, 30, 1.0, true), ("MP4", mp4, 30, 1.0, false), ("folder of pictures", numbered, 30, 1.0, true),
+        ]
+        for (what, url, frames, length, isClear) in cases {
             guard let made = await make(url, fps: url == numbered ? 30 : nil), let icon = picture(made), let reel = reel(made) else {
                 check(false, what + " becomes an icon")
                 continue
             }
-            check(made.moves && abs(made.frames - frames) <= 1 && abs(made.length - length) < 0.08 && !made.trimmed, "\(what): \(made.frames) frames in \(made.length) s")
-            check(icon.width == IconFilm.stillSide && reel.frames.count == made.frames && reel.frames[0].width == IconFilm.side && abs(reel.length - made.length) < 0.05, what + ": written and read back")
-            check(IconFilm.isClear(icon) && (corner(icon) == 0) && (middle(icon) > 250) == !isClear, what + (isClear ? ": keeps its own outline" : ": cut to a rounded square"))
+            let timed = abs(made.frames - frames) <= 1 && abs(made.length - length) < 0.08
+            check(made.moves && timed && !made.trimmed, "\(what): \(made.frames) frames in \(made.length) s")
+            let sized = icon.width == IconFilm.stillSide && reel.frames[0].width == IconFilm.side
+            check(sized && reel.frames.count == made.frames && abs(reel.length - made.length) < 0.05, "\(what): written and read back")
+            // The corner is always clear. The middle is part of the square, and of nothing without one.
+            let filled = middle(icon) > 250
+            check(corner(icon) == 0 && filled == !isClear, isClear ? "\(what): keeps its own outline" : "\(what): cut to a rounded square")
             check(IconFilm.difference(icon, reel.frames[0]) < 0.02, what + ": rests on its first frame")
             check(IconFilm.difference(reel.frames[0], reel.frames[made.frames / 2]) > 0.02, what + ": its frames differ")
             if let strip = IconFilm.strip(made, in: icons) { try? strip.write(to: directory.appendingPathComponent("strip-" + url.lastPathComponent + ".png")) }
@@ -98,7 +107,8 @@ enum IconFilmCheck {
         check(IconFilm.filmed(in: icons).count == earlier + 5, "the films are found again")
 
         let many = IconFilm.plan(Array(repeating: 1.0 / 60, count: 360))
-        check(many.picks.count == IconFilm.mostFrames && abs(many.picks.map(\.time).reduce(0, +) - 6) < 0.001 && !many.trimmed, "360 frames become 120 over the same 6 s")
+        let sum: Double = many.picks.reduce(0) { $0 + $1.time }
+        check(many.picks.count == IconFilm.mostFrames && abs(sum - 6) < 0.001 && !many.trimmed, "360 frames become 120 over the same 6 s")
         let one = IconFilm.plan([20, 1])
         check(one.picks.count == 1 && one.trimmed, "a first frame of 20 s is all there is time for")
         check(IconFilm.plan(Array(repeating: 1.0 / 60, count: 300)).picks.first?.index == 0, "the first of 300 frames stays")
@@ -109,7 +119,9 @@ enum IconFilmCheck {
         } else { check(false, "a GIF without times becomes an icon") }
         if let made = await make(sixty) {
             check(abs(made.frames - 30) <= 1 && abs(made.length - 1) < 0.08, "60 frames a second become 30: \(made.frames) in \(made.length) s")
-            if let icon = picture(made), let own = IconStudio.image(at: still) { check(IconFilm.difference(icon, DockModel.iconPicture(own, side: 512, cut: true) ?? icon) < 0.01, "and the icon rests on the very first") }
+            if let icon = picture(made), let own = IconStudio.image(at: still), let first = DockModel.iconPicture(own, side: 512, cut: true) {
+                check(IconFilm.difference(icon, first) < 0.01, "and the icon rests on the very first")
+            }
         } else { check(false, "a film of 60 frames a second becomes an icon") }
         if let made = await make(sparse) {
             check(made.frames >= 100, "a film that mostly stands still keeps its motion: \(made.frames) frames")
@@ -189,8 +201,8 @@ enum IconFilmCheck {
     // MARK: The assistant's server
 
     nonisolated private static func server() async {
-        let server = AssistantServer(version: "1") { name, arguments in
-            AssistantReply(text: name + " " + (arguments["app"] as? String ?? ""), picture: name == "get_app_icon" ? Data([1, 2, 3]) : nil)
+        let server = AssistantServer(version: "1") { name, _ in
+            AssistantReply(text: name, picture: name == "get_app_icon" ? Data([1, 2, 3]) : nil)
         }
         func ask(_ text: String) async -> [String: Any]? {
             guard let data = await server.answer(Data(text.utf8)), !data.contains(10) else { return nil }

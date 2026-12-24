@@ -69,11 +69,10 @@ final class AssistantDoor: ObservableObject {
             // Changed icons that are not in sight count too: "put them all back" means these as well.
             let listed = Set((dock.map(\.path) + others.map(\.path)))
             let rest = DockModel.shared.customIcons.keys.filter { !listed.contains($0) && FileManager.default.fileExists(atPath: $0) }.sorted()
-            return [
-                "dock": dock.map { ["name": $0.name, "path": $0.path, "icon": state(of: $0.path)] },
-                "others": others.map { IconStudio.shared.isCustom($0.path) ? $0.name + " (icon: " + state(of: $0.path) + ")" : $0.name }
-                    + rest.map { $0 + " (icon: " + state(of: $0) + ")" },
-            ]
+            let inSight: [[String: String]] = dock.map { ["name": $0.name, "path": $0.path, "icon": state(of: $0.path)] }
+            let names: [String] = others.map { IconStudio.shared.isCustom($0.path) ? "\($0.name) (icon: \(state(of: $0.path)))" : $0.name }
+            let hidden: [String] = rest.map { "\($0) (icon: \(state(of: $0)))" }
+            return ["dock": inSight, "others": names + hidden]
         }
 
         let name = asked["app"] as? String ?? ""
@@ -217,9 +216,11 @@ enum AssistantDesk {
 
     private static func list() async throws -> AssistantReply {
         let reply = try await knock(["do": "apps"])
-        let dock = (reply["dock"] as? [[String: String]] ?? []).map { "- " + ($0["name"] ?? "") + " (icon: " + ($0["icon"] ?? "") + "), " + ($0["path"] ?? "") }
+        let tiles = reply["dock"] as? [[String: String]] ?? []
+        let dock: [String] = tiles.map { tile in "- \(tile["name"] ?? "") (icon: \(tile["icon"] ?? "")), \(tile["path"] ?? "")" }
         let others = reply["others"] as? [String] ?? []
-        return AssistantReply(text: "In the dock:\n" + (dock.isEmpty ? "nothing" : dock.joined(separator: "\n")) + "\n\nOther apps on this Mac:\n" + others.joined(separator: ", "))
+        let first = dock.isEmpty ? "nothing" : dock.joined(separator: "\n")
+        return AssistantReply(text: "In the dock:\n\(first)\n\nOther apps on this Mac:\n\(others.joined(separator: ", "))")
     }
 
     private static func look(_ arguments: [String: Any]) async throws -> AssistantReply {
@@ -227,9 +228,11 @@ enum AssistantDesk {
         let name = reply["name"] as? String ?? ""
         if let film = reply["film"] as? String {
             guard let reel = IconFilm.load(URL(fileURLWithPath: film)) else { throw IconFilm.Problem(text: "The icon of " + name + " cannot be read.") }
-            return AssistantReply(text: name + " has an animated icon: " + spoken(reel.frames.count, reel.length) + ". Some of its frames, first to last:", picture: IconFilm.strip(reel.frames))
+            return AssistantReply(text: "\(name) has an animated icon: \(spoken(reel.frames.count, reel.length)). Some of its frames, first to last:", picture: IconFilm.strip(reel.frames))
         }
-        return AssistantReply(text: name + " shows this icon (" + (reply["icon"] as? String ?? "its own") + ").", picture: (reply["png"] as? String).flatMap { Data(base64Encoded: $0) })
+        let state = reply["icon"] as? String ?? "its own"
+        let picture = (reply["png"] as? String).flatMap { Data(base64Encoded: $0) }
+        return AssistantReply(text: "\(name) shows this icon (\(state)).", picture: picture)
     }
 
     private static func change(_ arguments: [String: Any]) async throws -> AssistantReply {
@@ -402,7 +405,9 @@ final class AssistantLinks: ObservableObject {
         let find = "path=(~/.local/bin ~/.claude/local $path /opt/homebrew/bin /usr/local/bin ~/.npm-global/bin ~/.bun/bin ~/.nvm/versions/node/*/bin(N)); whence -p claude >/dev/null || exit 127; "
         let remove = "claude mcp remove --scope user perch"
         let add = "claude mcp add --scope user --transport stdio perch -- \"$0\" --mcp"
-        let script = find + remove + " >/dev/null 2>&1; " + (on ? add + " >/dev/null 2>&1; " : "") + "print -r -- \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\""
+        let place = "print -r -- \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\""
+        let steps: [String] = on ? [remove, add, place] : [remove, place]
+        let script = find + steps.joined(separator: " >/dev/null 2>&1; ")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-lc", script, program]
