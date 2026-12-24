@@ -44,7 +44,8 @@ jobs:
           mkdir -p t/src && cp Sources/Perch/*.swift .github/notch-check/Harness.swift t/src/
           sed -i '' 's/^@main$//' t/src/App.swift
           # Reduce Motion is on for the runner's user, and only System Settings can switch it off.
-          sed -i '' 's/@Environment(.\.accessibilityReduceMotion) private var reduceMotion$/private var reduceMotion: Bool { false }/' t/src/NotchView.swift t/src/MusicStyles.swift
+          sed -i '' 's/NSHostingView(rootView: NotchRoot(surface: self))/NSHostingView(rootView: NotchRoot(surface: self).environment(\\._accessibilityReduceMotion, false))/' t/src/Notch.swift
+          grep -n _accessibilityReduceMotion t/src/Notch.swift
           sed -i '' 's/@Published private(set) var now: Now?/@Published var now: Now?/' t/src/Widgets.swift
           xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep "error" | sort -u | head -60 || true
           test -x t/Perch

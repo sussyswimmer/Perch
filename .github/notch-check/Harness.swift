@@ -43,6 +43,39 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
     func on() { point(pill) }
     func off() { let f = NSScreen.screens[0].frame; point(CGPoint(x: f.midX, y: f.minY + 200)) }
 
+    /// The first hover of a fresh panel, look by look.
+    func first(_ name: String) async {
+        let start = CACurrentMediaTime()
+        var log: [String] = [], last = "", opened: Double?, seen: Double?
+        on()
+        while CACurrentMediaTime() - start < 3 {
+            let t = CACurrentMediaTime() - start, m = NSEvent.mouseLocation
+            if seen == nil, surface.hovering || surface.expanded { seen = t }
+            let state = "(\(Int(m.x)),\(Int(m.y))) buttons \(NSEvent.pressedMouseButtons) hover \(surface.hovering) open \(surface.expanded) mode \(RunLoop.current.currentMode?.rawValue ?? "-")"
+            if state != last { log.append(String(format: "%.0f ms ", t * 1000) + state); last = state }
+            if surface.expanded { opened = t; break }
+            await rest(0.002)
+        }
+        print("      " + name + ", pill at \(pill), canvas \(surface.panel.frame)\n        " + log.joined(separator: "\n        "))
+        say(opened != nil && seen != nil && opened! - seen! < 0.2, name + ": seen after " + (seen.map { String(format: "%.0f ms", $0 * 1000) } ?? "never") + ", open after " + (opened.map { String(format: "%.0f ms", $0 * 1000) } ?? "never"))
+        await rest(0.6)
+        off()
+        await rest(1)
+    }
+
+    /// Seconds from the moment Perch sees the pointer arrive or leave until the panel has answered.
+    func answer(_ open: Bool, within limit: Double) async -> Double? {
+        let start = CACurrentMediaTime()
+        var seen: Double?
+        while CACurrentMediaTime() - start < limit {
+            let now = CACurrentMediaTime()
+            if open, seen == nil, surface.hovering { seen = now }
+            if surface.expanded == open { return now - (seen ?? start) }
+            await rest(0.001)
+        }
+        return nil
+    }
+
     /// Seconds until the panel is open or closed, or nil.
     func until(_ open: Bool, within limit: Double) async -> Double? {
         let start = CACurrentMediaTime()
@@ -133,6 +166,15 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         say(surface.panel.alphaValue == 1, "the panel has faded in")
         await rest(0.6)
 
+        await first("first hover")
+        prefs.enabled = false
+        c.apply()
+        await rest(0.5)
+        prefs.enabled = true
+        c.apply()
+        await rest(1)
+        await first("first hover of a new panel")
+
         for notch in [false, true] {
             let kind = notch ? "notch" : "pill"
             if notch {
@@ -143,7 +185,7 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
                 await rest(0.8)
             }
             for i in 1...3 {
-                on(); check("\(kind) opens \(i)", await until(true, within: 1.5), 0.118...0.165)
+                on(); check("\(kind) opens \(i)", await answer(true, within: 1.5), 0.110...0.160)
                 await rest(0.6)
                 off(); check("\(kind) closes \(i)", await until(false, within: 1.5), 0.248...0.300)
                 await rest(0.6)
@@ -177,9 +219,9 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         await rest(0.8)
         shot("title-0")
         MediaController.shared.now?.title = "An Ending"
-        for i in 1...5 { await rest(0.05); shot("title-\(i)") }
+        for i in 1...8 { await rest(0.02); shot("title-\(i)") }
         await rest(0.6)
-        shot("title-6-after")
+        shot("title-9-after")
         off(); _ = await until(false, within: 1)
         print("DONE")
         exit(0)
