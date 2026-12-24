@@ -138,7 +138,8 @@ private struct GlobeCanvas: View, Animatable {
 
             var day = Path(), night = Path()
             let near = zoom > 1.5
-            let dot = CGFloat(near ? min(0.9 + zoom * 0.35, 2.6) : 1.9)
+            // Nearer, the dots stand farther apart, so they grow with the globe.
+            let dot = CGFloat(near ? min(reach * 0.0086, 4.5) : 1.9)
             for point in near ? Globe.fineDots : Globe.coarseDots {
                 guard let at = spot(point) else { continue }
                 let rect = CGRect(x: at.x - dot / 2, y: at.y - dot / 2, width: dot, height: dot)
