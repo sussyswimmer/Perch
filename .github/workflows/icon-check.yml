@@ -1,0 +1,53 @@
+# Temporary: builds Perch on a Mac and checks the animated icons and the assistants' server.
+name: Icon check
+on:
+  push:
+    branches: [claude/admiring-keller-538mg7]
+permissions:
+  contents: read
+concurrency:
+  group: icon-check
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: xcrun swiftc --version
+      - run: ./build.sh 2>&1 | tee build.log | grep -vE "^\s*[|\`]" | tail -60; test -x build/Perch.app/Contents/MacOS/Perch
+      - name: Warnings in the changed files
+        if: always()
+        run: grep -E "(IconFilm|IconFilmCheck|AssistantServer|AssistantDoor|Icons|DockModel)\.swift:.*(warning|error)" build.log || true
+  check:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build with the harness in place of the app's entry
+        run: |
+          set -eo pipefail
+          mkdir -p t/src && cp Sources/Perch/*.swift .github/icon-check/Harness.swift t/src/
+          sed -i '' 's/^@main$//' t/src/App.swift
+          sdk=$(xcrun --show-sdk-path)
+          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
+          test -x t/Perch
+          app="t/Perch.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp t/Perch "$app/Contents/MacOS/Perch"; cp Resources/Info.plist "$app/Contents/Info.plist"; cp Resources/AppIcon.icns "$app/Contents/Resources/" || true
+          codesign --force --sign - "$app"
+          npm i -g @openai/codex @anthropic-ai/claude-code 2>&1 | tail -3; mkdir -p ~/.codex; printf 'model = "gpt-5"\n\n# keep me\n[tui]\n' > ~/.codex/config.toml
+      - name: Films, server, names, config
+        run: |
+          mkdir -p out/check
+          "$PWD/t/Perch.app/Contents/MacOS/Perch" --icon-film-check "$PWD/out/check"
+      - name: Door, dock, settings, clients
+        if: always()
+        run: |
+          mkdir -p out
+          "$PWD/t/Perch.app/Contents/MacOS/Perch" --ui "$PWD/out" --tests "$PWD/.github/icon-check" 2>out/stderr.log | tee out/ui.log
+          tail -30 out/stderr.log; ! grep -q "^FAIL" out/ui.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: out, path: out, retention-days: 3 }
