@@ -231,6 +231,7 @@ final class LockScreenMusic: ObservableObject {
         panel.canBecomeVisibleWithoutLogin = true
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
+        // Perch is never the app in front while the Mac is locked, so the first click must count.
         let host = FirstClickHostingView(rootView: LockScreenCard(size: size))
         host.sizingOptions = []
         panel.contentView = host
@@ -290,11 +291,6 @@ final class LockScreenMusic: ObservableObject {
 private final class LockScreenPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-}
-
-/// Perch is never the app in front while the Mac is locked, so the first click must count.
-private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private struct LockScreenCard: View {
