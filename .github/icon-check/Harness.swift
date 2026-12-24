@@ -124,21 +124,17 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         await rest(0.3)
         if let f = shot(window, "stage-6-pointer-left") { say(IconFilm.difference(still, f) > 0.005, "it plays to the end when the pointer has left") }
         await rest(3)
-        hover.on = true
-        await rest(0.05)
-        hover.on = false
-        await rest(0.8)
-        if let h = shot(window, "stage-7-brushed") { say(IconFilm.difference(still, h) < 0.002, "a pointer that passes by starts nothing") }
-        await rest(3.2)
-        for brush in [0.02, 0.05, 0.08, 0.3] {
-            note("brush \(brush)")
+        // The runner's timers can be late, so what counts is how long the pointer really was there.
+        for brush in [0.02, 0.05, 0.05, 0.3] {
+            let came = Date()
             hover.on = true
-            note("on")
             await rest(brush)
             hover.on = false
-            note("off")
+            let stayed = Date().timeIntervalSince(came)
             await rest(0.6)
-            if let h = shot(window, "stage-8-\(brush)") { note("moved \(IconFilm.difference(still, h) >= 0.002)") }
+            if let h = shot(window, "stage-7-brush-\(brush)"), stayed < 0.09 || stayed > 0.2 {
+                say((IconFilm.difference(still, h) > 0.002) == (stayed > 0.2), String(format: "a pointer that stays %.3f s starts ", stayed) + (stayed > 0.2 ? "it" : "nothing"))
+            }
             await rest(3.2)
         }
         reducedForCheck = true
