@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { on: macos-15, arch: arm64 }
-          - { on: macos-15-intel, arch: x86_64 }
+          - { on: macos-14, arch: arm64 }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
@@ -24,11 +24,15 @@ jobs:
       - name: Build with the harness in place of the app's entry
         run: |
           set -eo pipefail
+          if [ "${{ matrix.on }}" = macos-14 ]; then sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"; fi
+          xcrun swiftc --version
           mkdir -p t/src && cp Sources/Perch/*.swift .github/notch-check/Harness.swift t/src/
           sed -i '' 's/^@main$//' t/src/App.swift
           # Reduce Motion is on for the runner's user, and only System Settings can switch it off.
           sed -i '' 's/NSHostingView(rootView: NotchRoot(surface: self))/NSHostingView(rootView: NotchRoot(surface: self).environment(\\._accessibilityReduceMotion, false))/' t/src/Notch.swift
           grep -n _accessibilityReduceMotion t/src/Notch.swift
+          sed -i '' 's/^        Wallpaper.shared.load()$/        if !CommandLine.arguments.contains("--no-wallpaper") { Wallpaper.shared.load() }/' t/src/Notch.swift
+          grep -n no-wallpaper t/src/Notch.swift
           sed -i '' 's/@Published private(set) var now: Now?/@Published var now: Now?/' t/src/Widgets.swift
           xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep "error" | sort -u | head -60 || true
           test -x t/Perch
@@ -40,7 +44,9 @@ jobs:
           mkdir -p out
           (sleep 180; pkill -x Perch) &
           "$PWD/t/Perch.app/Contents/MacOS/Perch" --out "$PWD/out" 2>out/stderr.log | tee out/pointer.log
+          # Again, twice each: with the picture of the desktop read on opening, and without.
+          for how in --as-is --no-wallpaper --as-is --no-wallpaper; do echo "      $how"; "$PWD/t/Perch.app/Contents/MacOS/Perch" --out "$PWD/out" --brief $how 2>/dev/null | grep -E "first|  [0-9]+ ms" || true; done
           tail -20 out/stderr.log; grep -q "^DONE" out/pointer.log; ! grep -q "^FAIL" out/pointer.log
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "pointer-${{ matrix.arch }}", path: out, retention-days: 3 }
+        with: { name: "pointer-${{ matrix.on }}", path: out, retention-days: 3 }

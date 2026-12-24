@@ -6,11 +6,44 @@ import SwiftUI
 @MainActor
 struct Harness {
     static func main() {
+        // Reduce Motion is on for the runner's user. The system's transitions ask for it themselves.
+        if let method = class_getInstanceMethod(NSWorkspace.self, #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)) {
+            let off: @convention(block) (AnyObject) -> Bool = { _ in false }
+            method_setImplementation(method, imp_implementationWithBlock(off))
+        }
         let app = NSApplication.shared
         let delegate = HarnessDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+final class ProbeModel: ObservableObject { @Published var title = "Weightless" }
+
+/// The system's own push beside one made by hand, to know what the runner does to transitions.
+struct Probe: View {
+    @ObservedObject var model: ProbeModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Slide: ViewModifier {
+        let y: CGFloat, alpha: Double
+        func body(content: Content) -> some View { content.offset(y: y).opacity(alpha) }
+    }
+
+    var body: some View {
+        HStack(spacing: 20) {
+            ZStack { Text(model.title).id(model.title).transition(.push(from: .bottom)) }
+                .frame(width: 130, height: 24).clipped().animation(.spring(duration: 0.4), value: model.title)
+            ZStack {
+                Text(model.title).id(model.title).transition(.asymmetric(
+                    insertion: .modifier(active: Slide(y: 24, alpha: 0), identity: Slide(y: 0, alpha: 1)),
+                    removal: .modifier(active: Slide(y: -24, alpha: 0), identity: Slide(y: 0, alpha: 1))))
+            }
+            .frame(width: 130, height: 24).clipped().animation(.spring(duration: 0.4), value: model.title)
+            Text(reduceMotion ? "reduced" : "full")
+        }
+        .font(.system(size: 16, weight: .bold)).foregroundStyle(.white).frame(width: 400, height: 40).background(.black)
     }
 }
 
@@ -166,7 +199,14 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         say(surface.panel.alphaValue == 1, "the panel has faded in")
         await rest(0.6)
 
+        // Where the time of the first opening goes.
+        let sampler = Process()
+        sampler.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        sampler.arguments = ["/usr/bin/sample", String(ProcessInfo.processInfo.processIdentifier), "4", "1", "-mayDie", "-file", out + "/sample.txt"]
+        if !CommandLine.arguments.contains("--brief") { try? sampler.run(); await rest(1.5) }
         await first("first hover")
+        if CommandLine.arguments.contains("--brief") { print("DONE"); exit(0) }
+        sampler.waitUntilExit()
         prefs.enabled = false
         c.apply()
         await rest(0.5)
@@ -223,6 +263,15 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         await rest(0.6)
         shot("title-9-after")
         off(); _ = await until(false, within: 1)
+
+        let model = ProbeModel()
+        let window = NSWindow(contentRect: CGRect(x: 100, y: 200, width: 400, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Probe(model: model))
+        window.orderFrontRegardless()
+        await rest(0.5)
+        model.title = "An Ending"
+        for i in 1...6 { await rest(0.02); AppDelegate.captureWindow(window, to: out + "/probe-\(i).png") }
 
         // The slider in Settings.
         perch.showSettings(pane: .notch)
