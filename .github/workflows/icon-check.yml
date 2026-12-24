@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +21,13 @@ jobs:
         if: always()
         run: grep -E "(IconFilm|IconFilmCheck|AssistantServer|AssistantDoor|Icons|DockModel)\.swift:.*(warning|error)" build.log || true
   check:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: macos-26, arch: arm64 }
+          - { on: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +41,7 @@ jobs:
           sed -i '' '1636s/.*/print("stills")/' t/src/Screenshot.swift
           xcrun swiftc --version
           sdk=$(xcrun --show-sdk-path)
-          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
+          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
           test -x t/Perch
           app="t/Perch.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp t/Perch "$app/Contents/MacOS/Perch"; cp Resources/Info.plist "$app/Contents/Info.plist"; cp Resources/AppIcon.icns "$app/Contents/Resources/" || true
@@ -53,4 +59,4 @@ jobs:
           tail -30 out/stderr.log; ! grep -q "^FAIL" out/ui.log
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: out, path: out, retention-days: 3 }
+        with: { name: "out-${{ matrix.arch }}", path: out, retention-days: 3 }
