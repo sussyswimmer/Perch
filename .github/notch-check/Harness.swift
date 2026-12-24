@@ -223,6 +223,11 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         await rest(0.6)
         shot("title-9-after")
         off(); _ = await until(false, within: 1)
+
+        // The slider in Settings.
+        perch.showSettings(pane: .notch)
+        await rest(2.5)
+        if let settings = NSApp.windows.first(where: { $0.title == "Perch Settings" }) { AppDelegate.captureWindow(settings, to: out + "/settings-notch.png") }
         print("DONE")
         exit(0)
     }

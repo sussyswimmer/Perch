@@ -9,31 +9,14 @@ concurrency:
   group: notch-check
   cancel-in-progress: true
 jobs:
-  release:
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - name: Release build
-        run: |
-          ./build.sh > build.log 2>&1 || true
-          grep -A6 "error:" build.log | head -120 || true
-          grep -E "(Notch|NotchView|NotchStore|NotchSettings|Motion|MusicStyles)\.swift:[0-9]+:[0-9]+: warning" build.log | sort -u | head -40 || true
-          test -x build/Perch.app/Contents/MacOS/Perch
-      - name: Pictures
-        run: |
-          mkdir -p out
-          (sleep 240; pkill -x Perch) &
-          build/Perch.app/Contents/MacOS/Perch --snapshot "$PWD/out" --demo --shots notch- --notch-tiles music:medium,weather:compact,monthGrid:compact || true
-          build/Perch.app/Contents/MacOS/Perch --snapshot "$PWD/out" --demo --shots island- --notch-tiles music:medium,weather:compact || true
-          build/Perch.app/Contents/MacOS/Perch --snapshot "$PWD/out" --demo --shots settings-notch || true
-          ls -la out
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: pictures, path: out, retention-days: 3 }
   pointer:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: macos-15, arch: arm64 }
+          - { on: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +30,7 @@ jobs:
           sed -i '' 's/NSHostingView(rootView: NotchRoot(surface: self))/NSHostingView(rootView: NotchRoot(surface: self).environment(\\._accessibilityReduceMotion, false))/' t/src/Notch.swift
           grep -n _accessibilityReduceMotion t/src/Notch.swift
           sed -i '' 's/@Published private(set) var now: Now?/@Published var now: Now?/' t/src/Widgets.swift
-          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep "error" | sort -u | head -60 || true
+          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep "error" | sort -u | head -60 || true
           test -x t/Perch
           app="t/Perch.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp t/Perch "$app/Contents/MacOS/Perch"; cp Resources/Info.plist "$app/Contents/Info.plist"
@@ -60,4 +43,4 @@ jobs:
           tail -20 out/stderr.log; grep -q "^DONE" out/pointer.log; ! grep -q "^FAIL" out/pointer.log
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pointer, path: out, retention-days: 3 }
+        with: { name: "pointer-${{ matrix.arch }}", path: out, retention-days: 3 }
