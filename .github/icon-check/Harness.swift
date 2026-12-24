@@ -4,6 +4,9 @@ import SwiftUI
 /// Stands in for Reduce Motion, which is on for the runner.
 nonisolated(unsafe) var reducedForCheck = false
 
+private let began = Date()
+func note(_ text: String) { print(String(format: "note %8.3f ", Date().timeIntervalSince(began)) + text) }
+
 // Only for the temporary check on GitHub's Mac. It takes the place of App.swift's entry point.
 @main
 @MainActor
@@ -126,6 +129,18 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         hover.on = false
         await rest(0.8)
         if let h = shot(window, "stage-7-brushed") { say(IconFilm.difference(still, h) < 0.002, "a pointer that passes by starts nothing") }
+        await rest(3.2)
+        for brush in [0.02, 0.05, 0.08, 0.3] {
+            note("brush \(brush)")
+            hover.on = true
+            note("on")
+            await rest(brush)
+            hover.on = false
+            note("off")
+            await rest(0.6)
+            if let h = shot(window, "stage-8-\(brush)") { note("moved \(IconFilm.difference(still, h) >= 0.002)") }
+            await rest(3.2)
+        }
         reducedForCheck = true
         hover.on = true
         await rest(0.8)

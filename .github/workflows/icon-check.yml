@@ -36,6 +36,18 @@ jobs:
           sed -i '' 's/NSWorkspace.shared.accessibilityDisplayShouldReduceMotion/reducedForCheck/' t/src/Icons.swift t/src/AssistantDoor.swift
           sed -i '' 's/@Environment(.\.accessibilityReduceMotion) private var reduceMotion$/private var reduceMotion: Bool { reducedForCheck }/' t/src/IconFilm.swift
           grep -n reducedForCheck t/src/*.swift
+          python3 - <<'E'
+          p = 't/src/IconFilm.swift'; t = open(p).read()
+          for a, b in [
+              ('            if now { play() } else if reel == nil { stop() }', '            note("change \\(now) reel \\(reel != nil) run \\(run != nil)")\n'),
+              ('            started = Date()\n', '            note("starts")\n'),
+              ('    private func stop() {\n', '        note("stop run \\(run != nil)")\n'),
+              ('    private func play() {\n', '        note("play run \\(run != nil)")\n'),
+          ]:
+              assert t.count(a) == 1, a
+              t = t.replace(a, b + a if a.startswith('            ') else a + b)
+          open(p, 'w').write(t)
+          E
           xcrun swiftc --version
           sdk=$(xcrun --show-sdk-path)
           xcrun swiftc -Onone -j 4 ${{ matrix.flags }} -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
