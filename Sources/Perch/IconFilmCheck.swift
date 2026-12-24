@@ -52,13 +52,15 @@ enum IconFilmCheck {
         check(animated(solid, 0.1, .gif, gif) && animated(clear, 1.0 / 30, .png, png) && animated(solid + solid + solid, 0.1, .gif, long) && savePNG(solid[0], to: still), "test pictures written")
         let hasty = sources.appendingPathComponent("no-times.gif")
         let sixty = sources.appendingPathComponent("sixty.mp4")
-        let sparse = sources.appendingPathComponent("sparse.mp4")
+        let uneven = sources.appendingPathComponent("uneven.mp4")
+        let short = sources.appendingPathComponent("short.mp4")
         let double = (0..<60).compactMap { drawing(Double($0) / 60, clear: false) }
         check(animated(solid, 0, .gif, hasty), "test GIF without times written")
-        // The last one moves for half a second and then stands still until 6 s, as a screen recording does.
         check(await film(solid, mp4), "a film of 30 frames a second written")
         check(await film(double, sixty, rate: 60), "a film of 60 frames a second written")
-        check(await film(Array(solid.prefix(15)), sparse, until: 6), "a film with uneven frames written")
+        // It moves for half a second and then stands still, as a screen recording does.
+        check(await film(Array(solid.prefix(16)), uneven, last: 5.9, until: 6), "a film with uneven frames written")
+        check(await film(Array(solid.prefix(15)), short, until: 6), "a film that says it is longer than it is written")
         try? Data("not a picture".utf8).write(to: text)
 
         func make(_ url: URL, fps: Double? = nil) async -> MadeIcon? {
@@ -119,12 +121,18 @@ enum IconFilmCheck {
         } else { check(false, "a GIF without times becomes an icon") }
         if let made = await make(sixty) {
             check(abs(made.frames - 30) <= 1 && abs(made.length - 1) < 0.08, "60 frames a second become 30: \(made.frames) in \(made.length) s")
-            if let icon = picture(made), let own = IconStudio.image(at: still), let first = DockModel.iconPicture(own, side: 512, cut: true) {
-                check(IconFilm.difference(icon, first) < 0.01, "and the icon rests on the very first")
+            // The film has other colors than the drawings, all of its frames alike.
+            let near = double.prefix(4).compactMap { DockModel.iconPicture($0, side: 512, cut: true) }
+            if let icon = picture(made), near.count == 4 {
+                let far = near.map { IconFilm.difference(icon, $0) }
+                check(far[0] < far[1] && far[1] < far[2] && far[2] < far[3], "and the icon rests on the very first")
             }
         } else { check(false, "a film of 60 frames a second becomes an icon") }
-        if let made = await make(sparse) {
-            check(made.frames >= 100, "a film that mostly stands still keeps its motion: \(made.frames) frames")
+        if let made = await make(short) {
+            check(made.frames >= 10 && abs(made.length - 0.5) < 0.06, "a film ends with its last picture: \(made.frames) frames in \(made.length) s")
+        } else { check(false, "a film that says it is longer than it is becomes an icon") }
+        if let made = await make(uneven) {
+            check(made.frames >= 100 && abs(made.length - 6) < 0.1, "a film that mostly stands still keeps its motion: \(made.frames) frames in \(made.length) s")
         } else { check(false, "a film with uneven frames becomes an icon") }
         let bare = sources.appendingPathComponent("still")
         try? files.removeItem(at: bare)
@@ -155,7 +163,7 @@ enum IconFilmCheck {
         return CGImageDestinationFinalize(destination)
     }
 
-    nonisolated private static func film(_ frames: [CGImage], _ url: URL, rate: CMTimeScale = 30, until end: Double? = nil) async -> Bool {
+    nonisolated private static func film(_ frames: [CGImage], _ url: URL, rate: CMTimeScale = 30, last: Double? = nil, until end: Double? = nil) async -> Bool {
         try? FileManager.default.removeItem(at: url)
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 512, AVVideoHeightKey: 512])
@@ -175,7 +183,9 @@ enum IconFilmCheck {
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
             )?.draw(frame, in: CGRect(x: 0, y: 0, width: 512, height: 512))
             CVPixelBufferUnlockBaseAddress(buffer, [])
-            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: rate)) else { return false }
+            var time = CMTime(value: CMTimeValue(index), timescale: rate)
+            if let last, index == frames.count - 1 { time = CMTime(seconds: last, preferredTimescale: 600) }
+            guard adaptor.append(buffer, withPresentationTime: time) else { return false }
         }
         input.markAsFinished()
         writer.endSession(atSourceTime: end.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? CMTime(value: CMTimeValue(frames.count), timescale: rate))

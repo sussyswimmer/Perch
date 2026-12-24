@@ -208,11 +208,14 @@ enum IconFilm {
             if index == 0 { first = image }
             found[index] = less
         }
-        // A film can end a moment before it says it does. A missing frame leaves the one before it up for longer.
-        guard let first, found[0] != nil, found.count * 10 >= count * 9 else { throw Problem(text: "The frames of that film cannot be read.") }
+        // A film can say that it is longer than its pictures go. It ends with the last of them. A frame
+        // missing before that leaves the one before it up for longer.
+        guard let first, found[0] != nil, let last = found.keys.max(), found.count * 10 >= (last + 1) * 9 else {
+            throw Problem(text: "The frames of that film cannot be read.")
+        }
         var small: [CGImage] = []
         var stays: [Double] = []
-        for index in 0..<count {
+        for index in 0...last {
             if let image = found[index] {
                 small.append(image)
                 stays.append(step)
@@ -220,7 +223,7 @@ enum IconFilm {
                 stays[stays.count - 1] += step
             }
         }
-        return Source(first: first, small: small, times: stays, trimmed: range.duration.seconds > longest + 0.05)
+        return Source(first: first, small: small, times: stays, trimmed: last == count - 1 && range.duration.seconds > longest + 0.05)
     }
 
     /// Which frames are kept, and how long each of them stays: all of them while they fit, else as
