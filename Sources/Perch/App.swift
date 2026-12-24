@@ -117,6 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Wheel.shared.check()
             return
         }
+        // Prints whether Freefall is here and answers. It is given nothing to do.
+        if args.contains("--freefall-check") {
+            Freefall.shared.check()
+            return
+        }
         // Runs the Daylight engine on fixed dates and prints PASS or FAIL for each case.
         if args.contains("--daylight-check") {
             DaylightCheck.run()
@@ -400,6 +405,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if SystemPrefs.shared.launcher {
             menu.addItem(ActionItem("Launcher") { Launcher.shared.show() })
+        }
+        if Freefall.shared.working {
+            menu.addItem(ActionItem("Stop Freefall") { Freefall.shared.stop() })
         }
         menu.addItem(ActionItem("Full-Screen Player") { PlayerWindow.shared.open() })
         menu.addItem(ActionItem("Floating Player", checked: FloatingPlayer.shared.isOpen) {

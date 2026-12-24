@@ -127,6 +127,28 @@ GPL program and stays a separate executable, with its license texts in the helpe
 it when no other Perch is open. While the same wheel is open as an app of its own (Grape.app), the one in Perch
 waits, so two wheels never open on one drag.
 
+### Freefall
+
+[Freefall](https://github.com/walidboulanouar/freefall) is an app of its own that does what you tell it on this Mac:
+it looks at the screen, and clicks and types. Perch can ask it. Turn on Ask Freefall in Settings, Freefall (it is off
+until you do), and the launcher has two more commands: Ask Freefall, which takes one line of text, and Stop Freefall.
+Words already typed in the launcher have Ask Freefall under them too. Perch opens Freefall when it is closed, and
+a notice says when it has begun, when it asks you something, and how it ended. The notice at the start has a Stop
+button, and so do the pane and the menu bar menu while it works.
+
+- Freefall is not part of Perch. Install it, set it up and choose its model in Freefall itself. The pane shows what it
+  still lacks.
+- While it works, pictures of the whole display go to the model you chose there. Its Private mode shows that model one
+  app only, and a model on this Mac keeps everything here. Perch gives it your words and nothing else.
+- It asks before it sends, deletes or pays, and Esc twice stops it. Those are Freefall's own, and Perch changes neither.
+- Only you can ask it. The launcher's AI has no command for it.
+- Perch's snippets leave the text Freefall types alone.
+
+The two talk over the socket Freefall keeps in `~/.freefall`, which only your user can open. Freefall does not
+promise to keep that socket as it is: if an update changes it, asking fails with a notice and the rest of Perch goes on.
+Written for Freefall 0.3.1. `Perch --freefall-check` prints whether Freefall is here and answers, and gives it nothing
+to do.
+
 ## Editing the dock
 
 Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
@@ -251,6 +273,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |
 | Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder |
 | Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
+| Freefall | The switch for Ask Freefall in the launcher, whether Freefall is here and ready, what it still needs, the last request and how it ended, what leaves this Mac |
 | Shortcuts | Your own keys for apps, files, commands, scripts and Perch's features |
 | Mouse & Keyboard | The wheel, the extra buttons, held keys, ⌘Q and ⌘W pressed twice or with ⇧, Caps Lock without its wait, keys for the keyboard light, the pointer after waking and at rest, trackpad taps |
 | Sound | A volume for each app, outputs, the microphone, media keys sent to one player, the next input, the microphone muted while typing, the volume after waking |
@@ -415,6 +438,8 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
   the pointer and the trackpad (the multitouch library is looked up by name, like Hardware.swift does)
 - `Sources/Perch/SystemTweaks.swift`: Notification Center, AirDrop and Downloads, the system's switches, Apple's apps
 - `Sources/Perch/TweakPanes.swift`: their settings, in the panes they belong to, and the Apps & System pane
+- `Sources/Perch/Freefall.swift`, `FreefallLink.swift`: asking Freefall from the launcher, its notice and its pane, and the socket the
+  two talk over
 - `Sources/Perch/Tally*.swift`: Calculator, still named Tally in the code. `TallyEngine.swift` reads a line (with
   `TallyUnits`, `TallyDates`, `TallyFunctions` and `TallyFormat`), `TallyStore.swift` keeps the sheets, `TallyEditor.swift` and
   `TallyWindow.swift` are the sheet and its two windows, `TallyReferences.swift` the answers used in other lines,

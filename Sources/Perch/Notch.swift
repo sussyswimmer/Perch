@@ -421,7 +421,7 @@ final class NotchController: ObservableObject {
                 // Files open the Shelf, unless that tab was switched off in Settings.
                 if files, NotchPrefs.shared.shows(.shelf) {
                     expand(surface, tab: .shelf)
-                } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0 {
+                } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0, NoticeCenter.shared.current?.toPress != true {
                     if let since = surface.hoverSince {
                         if now.timeIntervalSince(since) > wait { expand(surface) }
                     } else {
