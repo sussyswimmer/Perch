@@ -252,9 +252,7 @@ private struct StaticAppIcon: View {
     var body: some View {
         let item = DockItem(id: path, kind: .app, path: path, pinned: false)
         let running = model.isRunning(item)
-        Image(nsImage: model.icon(for: path))
-            .resizable()
-            .interpolation(.high)
+        MovingIcon(path: path, image: model.icon(for: path), hovering: hovering)
             .frame(width: size, height: size)
             .scaleEffect(hovering && prefs.magnify && !reduceMotion ? min(prefs.magnifyScale, 1.2) : 1, anchor: .bottom)
             .animation(Motion.release, value: hovering)

@@ -56,6 +56,8 @@ final class DockModel: ObservableObject {
     @Published private(set) var customIcons: [String: String] = UserDefaults.standard.dictionary(forKey: "customIcons") as? [String: String] ?? [:] {
         didSet { UserDefaults.standard.set(customIcons, forKey: "customIcons") }
     }
+    /// The pictures in customIcons that have a film beside them: icons that move (IconFilm.swift).
+    private var filmed = IconFilm.filmed()
     /// App bundle paths and spacer markers, in dock order.
     @Published var pinned: [String] {
         didSet {
@@ -239,7 +241,7 @@ final class DockModel: ObservableObject {
     func icon(for path: String) -> NSImage {
         if let cached = iconCache[path] { return cached }
         var image = NSWorkspace.shared.icon(forFile: path)
-        if IconStudio.shared.enabled, let name = customIcons[path], let custom = NSImage(contentsOf: Self.iconFolder.appendingPathComponent(name)) {
+        if IconStudio.shared.enabled, let name = customIcons[path], let custom = NSImage(contentsOf: IconFilm.folder.appendingPathComponent(name)) {
             image = custom
         }
         iconCache[path] = image
@@ -254,7 +256,11 @@ final class DockModel: ObservableObject {
 
     // MARK: Custom icons
 
-    private static var iconFolder: URL { LayoutStore.directory.appendingPathComponent("Icons", isDirectory: true) }
+    /// The film of an app's or folder's icon, when it has one that moves.
+    func film(for path: String) -> URL? {
+        guard IconStudio.shared.enabled, let name = customIcons[path], filmed.contains(name) else { return nil }
+        return IconFilm.folder.appendingPathComponent(IconFilm.film(of: name))
+    }
 
     /// Replaces an app's icon in the dock with a picture.
     @discardableResult
@@ -268,19 +274,25 @@ final class DockModel: ObservableObject {
 
     @discardableResult
     func setCustomIcon(image: CGImage, for path: String) -> Bool {
-        guard let result = Self.iconPicture(image, side: 512) else { return false }
-        try? FileManager.default.createDirectory(at: Self.iconFolder, withIntermediateDirectories: true)
+        guard let result = Self.iconPicture(image, side: IconFilm.stillSide, cut: !IconFilm.isClear(image)) else { return false }
+        try? FileManager.default.createDirectory(at: IconFilm.folder, withIntermediateDirectories: true)
         let name = UUID().uuidString + ".png"
-        guard savePNG(result, to: Self.iconFolder.appendingPathComponent(name)) else { return false }
-        clearCustomIcon(for: path)
-        customIcons[path] = name
-        iconCache[path] = nil
+        guard savePNG(result, to: IconFilm.folder.appendingPathComponent(name)) else { return false }
+        adoptIcon(name, moves: false, for: path)
         return true
     }
 
-    /// A picture placed as a Mac icon on a square of side pixels. A picture with transparency is
-    /// used as it is; one without (a JPEG, say) is cut to the rounded square of a Mac app icon.
-    nonisolated static func iconPicture(_ image: CGImage, side: Int) -> CGImage? {
+    /// Takes an icon that is already written in the icons folder (IconFilm.make).
+    func adoptIcon(_ name: String, moves: Bool, for path: String) {
+        clearCustomIcon(for: path)
+        if moves { filmed.insert(name) }
+        customIcons[path] = name
+        iconCache[path] = nil
+    }
+
+    /// A picture placed as a Mac icon on a square of side pixels: as it is, or cut to the rounded
+    /// square of a Mac app icon when nothing can be seen through it (a JPEG, say).
+    nonisolated static func iconPicture(_ image: CGImage, side: Int, cut: Bool) -> CGImage? {
         let unit = CGFloat(side) / 512
         guard
             let context = CGContext(
@@ -290,11 +302,10 @@ final class DockModel: ObservableObject {
             )
         else { return nil }
         context.interpolationQuality = .high
-        let opaque = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
         let canvas = CGRect(x: 0, y: 0, width: side, height: side)
         let width = CGFloat(image.width)
         let height = CGFloat(image.height)
-        if opaque {
+        if cut {
             let box = canvas.insetBy(dx: 50 * unit, dy: 50 * unit)
             context.addPath(CGPath(roundedRect: box, cornerWidth: 92 * unit, cornerHeight: 92 * unit, transform: nil))
             context.clip()
@@ -309,7 +320,8 @@ final class DockModel: ObservableObject {
 
     func clearCustomIcon(for path: String) {
         guard let name = customIcons[path] else { return }
-        try? FileManager.default.removeItem(at: Self.iconFolder.appendingPathComponent(name))
+        IconFilm.remove(name)
+        filmed.remove(name)
         customIcons[path] = nil
         iconCache[path] = nil
     }

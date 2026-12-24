@@ -325,7 +325,7 @@ final class LayoutStore: ObservableObject {
     var persists = true
     private var saveWork: DispatchWorkItem?
 
-    static var directory: URL {
+    nonisolated static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
         return base.appendingPathComponent("Perch", isDirectory: true)
