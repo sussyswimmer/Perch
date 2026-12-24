@@ -67,6 +67,8 @@ else:
     check(failed, "no file at all")
     failed, text, _ = tool("set_app_icon", app="Zebra Quux", file=sources + "/disc.gif")
     check(failed and "no app called" in text, "an unknown app")
+    failed, text, _ = tool("set_app_icon", app="Arc", file=sources + "/disc.gif")
+    check(failed and "Archive Utility" in text, "Arc is not Archive Utility")
     failed, text, _ = tool("set_app_icon", app="Downloads", file=sources + "/still.png")
     check(not failed, "a folder")
     failed, text, _ = tool("reset_app_icon", app="Downloads")

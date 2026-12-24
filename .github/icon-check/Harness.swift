@@ -164,8 +164,11 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
             await rest(1.5)
             _ = shot(settings, "settings-icons")
             // Connecting the assistants of this Mac.
+            let asked = Date()
             for client in AssistantLinks.Client.allCases { AssistantLinks.shared.set(client, connected: true) }
             for _ in 0..<80 where !AssistantLinks.shared.busy.isEmpty { await rest(0.5) }
+            print(String(format: "      connected in %.1f s, with a login file that leaves something running", Date().timeIntervalSince(asked)))
+            say(Date().timeIntervalSince(asked) < 29, "connecting does not wait for it")
             await rest(1)
             for client in AssistantLinks.Client.allCases { print("     ", client.title, "|", AssistantLinks.shared.notes[client] ?? "-", "|", AssistantLinks.shared.connected.contains(client)) }
             say(AssistantLinks.shared.connected.count == 2, "both assistants are connected")
@@ -175,6 +178,17 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
             for _ in 0..<80 where !AssistantLinks.shared.busy.isEmpty { await rest(0.5) }
             await rest(1)
             say(AssistantLinks.shared.connected.isEmpty, "both assistants are disconnected")
+        }
+        // Without the command, the person gets it to run by hand.
+        if let settings = NSApp.windows.first(where: { $0.title == "Perch Settings" }) {
+            _ = await shell("mv ~/.zprofile ~/.zprofile-away; printf 'whence() { return 1 }\\n' > ~/.zprofile")
+            AssistantLinks.shared.set(.claude, connected: true)
+            for _ in 0..<80 where !AssistantLinks.shared.busy.isEmpty { await rest(0.5) }
+            await rest(1)
+            print("      note:", AssistantLinks.shared.notes[.claude] ?? "-", "|", AssistantLinks.Client.claude.command)
+            say(AssistantLinks.shared.stuck == [.claude], "a missing claude is said")
+            _ = shot(settings, "settings-icons-stuck")
+            _ = await shell("mv ~/.zprofile-away ~/.zprofile")
         }
         IconPicker.shared.open(finder)
         await rest(1.5)
@@ -195,6 +209,20 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         IconStudio.shared.reset(IconTarget(path: finder))
         let left = (try? FileManager.default.contentsOfDirectory(atPath: IconFilm.folder.path)) ?? []
         say(left.isEmpty, "no file is left behind: \(left)")
+
+        // One app under two paths, as Safari is.
+        let link = "/Applications/Safari.app"
+        let place = URL(fileURLWithPath: link).resolvingSymlinksInPath().path
+        print("      Safari:", place)
+        let own = DockModel.shared.icon(for: place)
+        IconStudio.shared.apply(url: URL(fileURLWithPath: out + "/check/sources/disc.gif"), to: IconTarget(path: link), source: "file")
+        await rest(3)
+        say(place != link && DockModel.shared.film(for: place) != nil && IconStudio.shared.isCustom(place) && DockModel.shared.icon(for: place) !== own, "an icon shows under both paths of an app")
+        say(IconStudio.shared.sourceTitle(place) == "Animated", "and is known there")
+        IconStudio.shared.reset(IconTarget(path: place))
+        say(DockModel.shared.film(for: link) == nil && DockModel.shared.customIcons.isEmpty && !IconStudio.shared.isCustom(link), "and goes under both")
+        // A picture whose name does not say what it is, and a text.
+        say(IconFilm.reads(URL(fileURLWithPath: out + "/check/sources/still")) && !IconFilm.reads(URL(fileURLWithPath: tests + "/clients.sh")), "files are judged by what is in them")
 
         IconStudio.shared.enabled = false
         say(await shell("python3 '\(tests)/client.py' '\(binary)' shut '\(out)'") == 0, "client while custom icons are off")

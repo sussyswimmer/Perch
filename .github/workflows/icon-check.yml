@@ -25,8 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { on: macos-26, arch: arm64 }
-          - { on: macos-15-intel, arch: x86_64 }
+          - { on: macos-26, arch: arm64, flags: "-Xfrontend -solver-scope-threshold=50000000 -Xfrontend -solver-trail-threshold=2000000000" }
+          - { on: macos-15-intel, arch: x86_64, flags: "" }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
@@ -46,12 +46,12 @@ jobs:
           grep -n reducedForCheck t/src/*.swift
           xcrun swiftc --version
           sdk=$(xcrun --show-sdk-path)
-          xcrun swiftc -Onone -j 4 -Xfrontend -solver-scope-threshold=50000000 -Xfrontend -solver-trail-threshold=2000000000 -Xfrontend -solver-memory-threshold -Xfrontend 4000000000 -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
+          xcrun swiftc -Onone -j 4 ${{ matrix.flags }} -parse-as-library -swift-version 5 -module-name Perch -target ${{ matrix.arch }}-apple-macos14.4 -sdk "$sdk" t/src/*.swift -o t/Perch 2>&1 | tee t/build.log | grep -E "error" | sort -u | head -60 || true
           test -x t/Perch
           app="t/Perch.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp t/Perch "$app/Contents/MacOS/Perch"; cp Resources/Info.plist "$app/Contents/Info.plist"; cp Resources/AppIcon.icns "$app/Contents/Resources/" || true
           codesign --force --sign - "$app"
-          npm i -g @openai/codex @anthropic-ai/claude-code 2>&1 | tail -3; mkdir -p ~/.codex; printf 'model = "gpt-5"\n\n# keep me\n[tui]\n' > ~/.codex/config.toml
+          npm i -g @openai/codex @anthropic-ai/claude-code 2>&1 | tail -3; mkdir -p ~/.codex; printf '(sleep 100 &)\n' >> ~/.zprofile; printf 'model = "gpt-5"\n\n# keep me\n[tui]\n' > ~/.codex/config.toml
       - name: Films, server, names, config
         run: |
           mkdir -p out/check
