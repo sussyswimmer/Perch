@@ -41,6 +41,8 @@ final class NotchPrefs: ObservableObject {
     /// False keeps the panel on the built-in display only.
     @AppStorage("notch.allScreens") var allScreens: Bool = true
     @AppStorage("notch.openOnHover") var openOnHover: Bool = true
+    /// Seconds the pointer rests on the pill before the panel opens.
+    @AppStorage("notch.openDelay") var openDelay: Double = 0.12
     /// Size of the pill on a display without a notch.
     @AppStorage("notch.islandWidth") var islandWidth: Double = 180
     @AppStorage("notch.islandHeight") var islandHeight: Double = 26
@@ -209,8 +211,8 @@ final class NotchStore: ObservableObject {
 
     /// The colors of the panel: the film's black and white, whatever the material setting says
     /// (its storage is kept). Black panel, tiles in the grey of a raised card, white as the accent
-    /// and every gauge in it. The radius gives a tile 16 pt corners and stands for the 30 pt corner
-    /// of the open panel. The tiles' hairline edge is drawn by the Widgets tab, so there is none here.
+    /// and every gauge in it. The radius gives a tile 16 pt corners, inside the 24 pt corner of
+    /// the open panel. The tiles' hairline edge is drawn by the Widgets tab, so there is none here.
     var look: Look {
         Look(palette: "Notch", barHex: "#000000", barOpacity: 1, blur: false, tileHex: "#262626",
              tileOpacity: 1, accentHex: "#FFFFFF", mono: true, radius: 15, border: 0)

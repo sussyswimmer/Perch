@@ -181,9 +181,12 @@ The panel is on by default (Settings > Notch, or the menu bar icon, turns it off
 the size of the notch, so it reads as part of the display. Rest the pointer on it, or click it, and it opens.
 Move the pointer away or press Escape and it closes. Dragging files onto it opens the shelf.
 
-- Resting the pointer on it makes the pill swell, then the panel springs open and its tiles pop in one by one.
-- At rest: while music plays, the artwork and moving bars sit beside the notch; a running timer or Pomodoro shows a
-  ring, the time left, and buttons to pause and to stop it. A Pomodoro started in the dock shows here, because both read the same timer.
+- The panel springs open once the pointer has rested on it for 0.12 seconds (Settings > Notch, from 0 to 0.5), and
+  closes 0.25 seconds after the pointer leaves. Both start over when the pointer crosses the edge, so brushing past
+  the notch moves nothing. While a timer runs it waits 0.55 seconds, so its buttons can be reached.
+- At rest: the artwork and moving bars of the music sit beside the notch, and dim once it has been paused for two
+  seconds; a running timer or Pomodoro shows a ring, the time left, and buttons to pause and to stop it. A Pomodoro
+  started in the dock shows here, because both read the same timer.
 - Notices drop in for a few seconds: the charger was connected, the battery is at 20%, Bluetooth headphones became
   the sound output (with their battery level when macOS reports it), a download finished (off until you turn it on).
   A click on the battery notice turns on Low Power Mode; macOS asks for an administrator's password, because the setting is the system's.

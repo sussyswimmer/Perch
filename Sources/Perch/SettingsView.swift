@@ -164,7 +164,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
         case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
         case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]
-        case .notch: return ["Notch", "Show the panel", "Panel on every display", "Open when the pointer rests on it", "Pill width", "Pill height", "Dim the screen", "Tabs", "Live activities", "Claude Code"]
+        case .notch: return ["Notch", "Show the panel", "Panel on every display", "Open when the pointer rests on it", "Delay before the panel opens", "Pill width", "Pill height", "Dim the screen", "Tabs", "Live activities", "Claude Code"]
         case .notices: return ["Power", "Bluetooth headphones", "Finished downloads"]
         case .clipboard: return ["Clipboard history", "Screenshots", "Link previews", "Apps left out of the history", "Clear history", "Text from the screen"]
         case .music: return ["Music", "Music tile", "Hide the tile when nothing is playing", "Card in the panel", "Floating player", "Full-screen player", "Particles", "Song colors", "Listening log", "Spotify queue", "Lyrics"]
