@@ -1,0 +1,40 @@
+name: cards-check
+on:
+  push:
+    branches: [claude/sleepy-heisenberg-6nuzf6]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Globe test
+        run: |
+          swiftc -O Sources/Perch/Globe.swift Sources/Perch/GlobeData.swift .github/globe/main.swift -o /tmp/gt
+          /tmp/gt
+      - name: Build
+        if: always()
+        run: |
+          set -o pipefail
+          sw_vers; swiftc --version
+          ./build.sh 2>&1 | grep -v "warning:" | tee build.log | tail -150
+      - name: Layout check
+        run: build/Perch.app/Contents/MacOS/Perch --layout-check
+      - name: Pictures
+        if: success() || failure()
+        run: |
+          mkdir -p shots
+          P=build/Perch.app/Contents/MacOS/Perch
+          for w in card- look- settings-appearance settings-dock; do
+            $P --snapshot "$PWD/shots" --demo --drawn --shots $w & pid=$!
+            for i in $(seq 90); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            kill $pid 2>/dev/null || true
+          done
+          ls -la shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
