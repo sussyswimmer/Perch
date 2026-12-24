@@ -54,8 +54,13 @@ struct CalendarTab: View {
         .foregroundStyle(Film.ink)
         .onAppear {
             service.start()
-            service.loadDay(service.dayShown)
-            shownMonth = service.dayShown
+            // A day chosen earlier today is kept. One chosen on a day before gives way to today.
+            if calendar.isDateInToday(service.dayChosenOn) {
+                service.loadDay(service.dayShown)
+                shownMonth = service.dayShown
+            } else {
+                show(Date())
+            }
         }
         .onChange(of: service.access) { service.loadDay(service.dayShown) }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in service.loadDay(service.dayShown) }
@@ -120,6 +125,7 @@ struct CalendarTab: View {
     }
 
     private func show(_ date: Date) {
+        service.dayChosenOn = Date()
         service.loadDay(date)
         shownMonth = date
     }
