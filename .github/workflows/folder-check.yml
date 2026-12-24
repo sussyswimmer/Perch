@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   release:
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -23,8 +23,8 @@ jobs:
           test -x build/Perch.app/Contents/MacOS/Perch
           codesign --verify --deep build/Perch.app
   harness:
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -36,7 +36,7 @@ jobs:
             if [ $CODE = before ]; then git checkout -q origin/main -- Sources/Perch; FLAGS=""; fi
             rm -rf t/src; mkdir -p t/src apps/$CODE.app/Contents/MacOS && cp Sources/Perch/*.swift .github/folder-check/Harness.swift t/src/
             sed -i '' 's/^@main$//' t/src/App.swift
-            swiftc -Onone -j 4 $FLAGS -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 t/src/*.swift -o apps/$CODE.app/Contents/MacOS/Perch > t/build.log 2>&1 || true
+            swiftc -Onone -j 4 $FLAGS -parse-as-library -swift-version 5 -module-name Perch -target x86_64-apple-macos14.4 t/src/*.swift -o apps/$CODE.app/Contents/MacOS/Perch > t/build.log 2>&1 || true
             grep -A4 "error:" t/build.log | head -60 || true
             cp Resources/Info.plist apps/$CODE.app/Contents/Info.plist
             codesign --force --sign - apps/$CODE.app
@@ -57,7 +57,7 @@ jobs:
   newest:
     needs: harness
     if: always()
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
