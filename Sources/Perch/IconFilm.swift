@@ -208,11 +208,10 @@ enum IconFilm {
             if index == 0 { first = image }
             found[index] = less
         }
-        // A film can say that it is longer than its pictures go. It ends with the last of them. A frame
-        // missing before that leaves the one before it up for longer.
-        guard let first, found[0] != nil, let last = found.keys.max(), found.count * 10 >= (last + 1) * 9 else {
-            throw Problem(text: "The frames of that film cannot be read.")
-        }
+        // A film where nothing moves for a while, a screen recording say, can have no picture for that
+        // time. The one before it stays up. A film can also say that it is longer than its pictures go.
+        // It ends with the last of them.
+        guard let first, found[0] != nil, let last = found.keys.max() else { throw Problem(text: "The frames of that film cannot be read.") }
         var small: [CGImage] = []
         var stays: [Double] = []
         for index in 0...last {

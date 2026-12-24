@@ -132,7 +132,7 @@ enum IconFilmCheck {
             check(made.frames >= 10 && abs(made.length - 0.5) < 0.06, "a film ends with its last picture: \(made.frames) frames in \(made.length) s")
         } else { check(false, "a film that says it is longer than it is becomes an icon") }
         if let made = await make(uneven) {
-            check(made.frames >= 100 && abs(made.length - 6) < 0.1, "a film that mostly stands still keeps its motion: \(made.frames) frames in \(made.length) s")
+            check(made.frames >= 10 && abs(made.length - 6) < 0.1, "a film that mostly stands still keeps its motion: \(made.frames) frames in \(made.length) s")
         } else { check(false, "a film with uneven frames becomes an icon") }
         let bare = sources.appendingPathComponent("still")
         try? files.removeItem(at: bare)
