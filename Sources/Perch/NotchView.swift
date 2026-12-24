@@ -15,6 +15,8 @@ struct NotchRoot: View {
     @ObservedObject private var live = LiveStatus.shared
     @ObservedObject private var daylight = Daylight.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// True once the music has been paused for two seconds.
+    @State private var musicRests = false
 
     var body: some View {
         let g = surface.geometry
@@ -23,19 +25,19 @@ struct NotchRoot: View {
         let activity = NotchActivity.current
         let rest = NotchLayout.size(display, g, activity, notice)
         let shift = NotchLayout.shift(display, g, activity)
-        // The pill swells a little the moment the pointer arrives, before it opens.
-        let nudged = display == .compact && surface.hovering && !reduceMotion
+        // A pill that opens on a click swells a little when the pointer arrives. One that opens by
+        // itself stays still, so a pointer that only brushes past moves nothing.
+        let nudged = display == .compact && surface.hovering && !prefs.openOnHover && !reduceMotion
         let size = nudged ? CGSize(width: rest.width + 20, height: rest.height + (g.hasNotch ? 6 : 4)) : rest
         let look = NotchStore.shared.look
         let shape = Self.shape(display, g, size)
-        // The panel opens many times a day, so it glides open without overshoot. Closing is quick and firm.
-        let motion: Animation = reduceMotion ? .easeOut(duration: 0.12)
-            : display == .expanded || display == .notice ? Motion.smooth
-            : Motion.snappy
+        let shade: Double = display == .expanded ? 0.35 : 0
+        // One spring opens the panel and closes it.
+        let motion: Animation = reduceMotion ? .easeOut(duration: 0.12) : display == .notice ? Motion.smooth : Motion.notch
         ZStack {
             switch display {
             case .compact:
-                CompactNotch(surface: surface, activity: activity).transition(.opacity)
+                CompactNotch(surface: surface, activity: activity, musicRests: musicRests).transition(.opacity)
             case .notice:
                 if let notice {
                     NoticeView(notice: notice, accent: Color(hex: look.accentHex))
@@ -47,14 +49,18 @@ struct NotchRoot: View {
                     .padding(.top, g.top)
                     .padding(.horizontal, NotchLayout.inset)
                     .padding(.bottom, NotchLayout.inset)
-                    .transition(Self.arrive)
+                    .transition(Self.unfold)
             }
         }
         .frame(width: size.width, height: size.height)
-        // Room for the shoulders: where the open panel meets the top edge it flares outward.
+        // Room for the shoulders: where a notice meets the top edge it flares outward.
         .padding(.horizontal, Self.ear(display, g))
         .background(NotchBackground(look: look, plain: display != .expanded))
         .clipShape(shape)
+        // The open panel casts a shadow. A plain copy of the shape casts it, not the tiles.
+        .background {
+            shape.fill(Color.black).shadow(color: Color.black.opacity(shade), radius: 12, y: 6)
+        }
         // Open, the black shape gets the film's hairline edge. At rest it has none, like the hardware.
         .overlay(
             shape.stroke(Film.hairline, lineWidth: 1)
@@ -78,9 +84,24 @@ struct NotchRoot: View {
         .animation(motion, value: display)
         .animation(motion, value: size)
         .animation(motion, value: shift)
+        .task(id: media.now?.playing) { await watchPause() }
     }
 
-    /// The content arrives with the shape in one short fade, and leaves at once.
+    /// Lets the marks of the music dim after two seconds of pause. Starts over when it plays again.
+    private func watchPause() async {
+        musicRests = false
+        guard media.now?.playing == false else { return }
+        try? await Task.sleep(for: .seconds(2))
+        if !Task.isCancelled { musicRests = true }
+    }
+
+    /// What the open panel holds fades in once the shape is on its way, and is gone early on the way back.
+    private static let unfold = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeIn(duration: 0.2).delay(0.1)),
+        removal: .opacity.animation(.easeOut(duration: 0.1))
+    )
+
+    /// A notice arrives with the shape in one short fade, and leaves at once.
     private static let arrive = AnyTransition.asymmetric(
         insertion: .opacity.animation(Film.ease),
         removal: .opacity.animation(.easeOut(duration: 0.08))
@@ -88,25 +109,25 @@ struct NotchRoot: View {
 
     /// How far the shoulders of the shape reach out at the top, under a camera housing.
     static func ear(_ display: NotchDisplay, _ g: NotchGeometry) -> CGFloat {
-        g.hasNotch && display != .compact ? 12 : 0
+        g.hasNotch && display == .notice ? 12 : 0
     }
 
     static func shape(_ display: NotchDisplay, _ g: NotchGeometry, _ size: CGSize) -> AnyShape {
         let bottom: CGFloat
         switch display {
-        case .compact: bottom = g.hasNotch ? min(11, size.height / 2) : size.height / 2
+        case .compact: bottom = g.hasNotch ? min(10, size.height / 2) : size.height / 2
         case .notice: bottom = g.hasNotch ? 26 : size.height / 2
-        case .expanded: bottom = 30
+        case .expanded: bottom = 24
         }
         // Under a camera housing the top corners stay square, flush with the edge of the display.
         if g.hasNotch { return AnyShape(NotchOutline(bottom: bottom, ear: ear(display, g))) }
-        let top = display == .expanded ? 30 : bottom
-        return AnyShape(UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous))
+        // Without one the panel hangs free of the edge, so all four corners are round.
+        return AnyShape(UnevenRoundedRectangle(topLeadingRadius: bottom, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: bottom, style: .continuous))
     }
 }
 
-/// The outline of the panel under a camera housing: square against the top edge, round at the
-/// bottom, and with shoulders that curve outward into the edge when it is open.
+/// The outline of the panel under a camera housing: square against the top edge, with continuous
+/// corners at the bottom, and for a notice shoulders that curve outward into the edge.
 struct NotchOutline: Shape {
     var bottom: CGFloat
     var ear: CGFloat
@@ -120,15 +141,26 @@ struct NotchOutline: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        // A continuous corner starts to bend this many radii before the corner. The other numbers
+        // are the points of the system's own continuous corner, in radii too.
+        let reach: CGFloat = 1.528665
         let e = max(min(ear, rect.width / 4), 0)
-        let b = max(min(bottom, (rect.width - 2 * e) / 2, rect.height), 0)
+        let room = min((rect.width - 2 * e) / 2, rect.height - e)
+        let b = max(min(bottom, room / reach), 0)
+        // Points measured from each bottom corner: inward along the edge, and up.
+        func left(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + e + x * b, y: rect.maxY - y * b) }
+        func right(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.maxX - e - x * b, y: rect.maxY - y * b) }
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addQuadCurve(to: CGPoint(x: rect.minX + e, y: rect.minY + e), control: CGPoint(x: rect.minX + e, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX + e, y: rect.maxY - b))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + e + b, y: rect.maxY), control: CGPoint(x: rect.minX + e, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.maxX - e - b, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX - e, y: rect.maxY - b), control: CGPoint(x: rect.maxX - e, y: rect.maxY))
+        path.addLine(to: left(0, reach))
+        path.addCurve(to: left(0.074911, 0.631494), control1: left(0, 1.088493), control2: left(0, 0.868407))
+        path.addCurve(to: left(0.631494, 0.074911), control1: left(0.169060, 0.372824), control2: left(0.372824, 0.169060))
+        path.addCurve(to: left(reach, 0), control1: left(0.868407, 0), control2: left(1.088493, 0))
+        path.addLine(to: right(reach, 0))
+        path.addCurve(to: right(0.631494, 0.074911), control1: right(1.088493, 0), control2: right(0.868407, 0))
+        path.addCurve(to: right(0.074911, 0.631494), control1: right(0.372824, 0.169060), control2: right(0.169060, 0.372824))
+        path.addCurve(to: right(0, reach), control1: right(0, 0.868407), control2: right(0, 1.088493))
         path.addLine(to: CGPoint(x: rect.maxX - e, y: rect.minY + e))
         path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: rect.maxX - e, y: rect.minY))
         path.closeSubpath()
@@ -155,6 +187,8 @@ struct NotchBackground: View {
 struct CompactNotch: View {
     let surface: NotchSurface
     let activity: NotchActivity
+    /// True once the music has been paused for a while. Its marks dim.
+    let musicRests: Bool
     @ObservedObject private var media = MediaController.shared
     @ObservedObject private var countdown = Countdown.shared
     @ObservedObject private var pomodoro = Pomodoro.shared
@@ -170,10 +204,15 @@ struct CompactNotch: View {
         let g = surface.geometry
         let side = max(g.pill.height - 10, 12)
         let wings = NotchLayout.wings(g, activity)
+        let playing = media.now?.playing == true
+        let rest = MusicRest(on: musicRests)
         HStack(spacing: 0) {
             HStack(spacing: 6) {
                 LiveChipsLeft(side: side)
-                if activity.music { ArtView(side: side, radius: ArtView.corner(side)) }
+                if activity.music {
+                    let art = NotchLayout.artSide(g)
+                    ArtView(side: art, radius: ArtView.corner(art)).modifier(rest)
+                }
                 if activity.timer {
                     RingGauge(value: timerValue.progress, color: ink, width: 2.5, animated: false).frame(width: side, height: side)
                 }
@@ -201,7 +240,7 @@ struct CompactNotch: View {
                 }
                 if activity.music {
                     // The bars stay white: the song's colour is kept for the artwork itself.
-                    WaveBars(playing: media.now?.playing == true, color: .white).frame(width: 18, height: side * 0.8)
+                    WaveBars(playing: playing, color: .white).frame(width: 18, height: side * 0.8).modifier(rest)
                 }
             }
             .padding(.leading, g.hasNotch ? NotchLayout.wingGap : 0)
@@ -213,12 +252,21 @@ struct CompactNotch: View {
         .contentShape(Rectangle())
         .onTapGesture {
             // A focus session is shown in the Now tab.
-            let tab: NotchTab? = FocusSession.shared.active ? .live : activity.timer && !activity.music ? .timer : nil
+            let tab: NotchTab? = FocusSession.shared.active ? .live : activity.timer && !(activity.music && playing) ? .timer : nil
             NotchController.shared.expand(surface, tab: tab)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Perch panel")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Dims the marks of music that has been paused for a while.
+private struct MusicRest: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content.opacity(on ? 0.4 : 1).animation(.easeInOut(duration: 0.4), value: on)
     }
 }
 

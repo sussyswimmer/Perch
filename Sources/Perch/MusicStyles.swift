@@ -589,6 +589,7 @@ struct MusicCard: View {
     @ObservedObject private var media = MediaController.shared
     @State private var lyrics = false
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The song's colours are no longer chrome: the tint is fed white, so every card is drawn in
     /// black and white and only the artwork itself carries colour.
@@ -678,6 +679,17 @@ struct MusicCard: View {
         .help(now.title + " by " + now.artist)
     }
 
+    /// The title. On a track change the new one pushes the old one up and out.
+    private func title(_ s: CGFloat) -> some View {
+        ZStack {
+            MarqueeText(text: now.title, font: .system(size: 16 * s, weight: .bold), active: hovering)
+                .id(now.title)
+                .transition(.push(from: .bottom))
+        }
+        .clipped()
+        .animation(reduceMotion ? nil : .spring(duration: 0.4), value: now.title)
+    }
+
     private func chip(s: CGFloat) -> some View {
         HStack(spacing: 6 * s) {
             ArtView(side: 24 * s, radius: ArtView.corner(24 * s))
@@ -697,7 +709,7 @@ struct MusicCard: View {
             if lyrics {
                 LyricsLines(now: now, size: 11 * s).frame(height: 44 * s)
             } else {
-                MarqueeText(text: now.title, font: .system(size: 16 * s, weight: .bold), active: hovering).foregroundStyle(.white)
+                title(s).foregroundStyle(.white)
             }
             TrackProgress(now: now, fontSize: 8.5 * s, stacked: false)
             MusicControls(now: now, size: 11 * s, lyrics: $lyrics, full: w > h * 2.6).frame(maxWidth: .infinity)
@@ -713,7 +725,7 @@ struct MusicCard: View {
                 if lyrics {
                     LyricsLines(now: now, ink: ink, size: 11 * s).frame(maxHeight: .infinity)
                 } else {
-                    MarqueeText(text: now.title, font: .system(size: 16 * s, weight: .bold), active: hovering)
+                    title(s)
                     Text(now.artist).font(.system(size: 11 * s, weight: .medium)).opacity(0.7).lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -755,7 +767,7 @@ struct MusicCard: View {
             if lyrics {
                 LyricsLines(now: now, ink: ink, size: 12 * s, alignment: .center).frame(height: 58 * s)
             } else {
-                MarqueeText(text: now.title, font: .system(size: 16 * s, weight: .bold), active: hovering)
+                title(s)
                 Text(now.artist).font(.system(size: 12 * s, weight: .medium)).opacity(0.7).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
             TrackProgress(now: now, ink: ink, fontSize: 9.5 * s)
