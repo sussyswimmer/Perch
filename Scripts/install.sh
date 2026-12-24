@@ -47,14 +47,22 @@ requirement() { codesign -d -r- "$1" 2>/dev/null | sed -n 's/^designated => //p'
 STALE=0
 if [ -d "$TARGET" ] && [ "$(requirement "$TARGET")" != "$(requirement "$STAGED")" ]; then STALE=1; fi
 
-# Perch quits the normal way, so it puts the system Dock back before the new copy starts.
-if pgrep -x Perch >/dev/null 2>&1; then
+# Perch quits the normal way, so it puts the system Dock back before the new copy starts. An
+# assistant such as Claude Code keeps a `Perch --mcp` of its own, which is no dock and may stay.
+running() {
+  local pid
+  for pid in $(pgrep -x Perch); do
+    case "$(ps -o args= -p "$pid")" in *" --mcp" | "") ;; *) return 0 ;; esac
+  done
+  return 1
+}
+if running; then
   osascript -e 'quit app id "dev.perch.Perch"' >/dev/null 2>&1 || true
   for _ in $(seq 1 50); do
-    pgrep -x Perch >/dev/null 2>&1 || break
+    running || break
     sleep 0.2
   done
-  if pgrep -x Perch >/dev/null 2>&1; then
+  if running; then
     echo "Perch is still running. Quit it, then run this again." >&2
     exit 1
   fi

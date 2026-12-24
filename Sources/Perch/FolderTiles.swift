@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 struct IconCluster: View {
     let paths: [String]
     @Environment(\.tile) private var t
+    // Seen here, so a new icon shows at once and not only when the apps of the tile change.
+    @ObservedObject private var model = DockModel.shared
 
     var body: some View {
         let shown = Array(paths.prefix(9))
@@ -21,7 +23,7 @@ struct IconCluster: View {
             ForEach(0..<Int(ceil(Double(shown.count) / Double(perRow))), id: \.self) { row in
                 HStack(spacing: gap) {
                     ForEach(shown.dropFirst(row * perRow).prefix(perRow), id: \.self) { path in
-                        Image(nsImage: DockModel.shared.icon(for: path))
+                        Image(nsImage: model.icon(for: path))
                             .resizable()
                             .interpolation(.high)
                             .frame(width: side, height: side)
@@ -170,9 +172,7 @@ struct FolderTile: View {
         // Downloads is drawn like the Trash beside it: the system's own icon, with no box.
         TileShell(spec.size, bare: spec.kind == .downloads) {
             if spec.kind == .downloads {
-                Image(nsImage: PerchIcon.image(for: url.path))
-                    .resizable()
-                    .interpolation(.high)
+                MovingIcon(path: url.path, image: PerchIcon.image(for: url.path), hovering: hovering)
                     .frame(width: t.h, height: t.h)
                     // The icon dips when a file lands.
                     .phaseAnimator([false, true], trigger: watch.fresh) { icon, down in
@@ -181,9 +181,7 @@ struct FolderTile: View {
                         down ? Motion.press : Motion.release
                     }
             } else {
-                Image(nsImage: PerchIcon.image(for: url.path))
-                    .resizable()
-                    .interpolation(.high)
+                MovingIcon(path: url.path, image: PerchIcon.image(for: url.path), hovering: hovering)
                     .padding(6 * t.u)
             }
         }

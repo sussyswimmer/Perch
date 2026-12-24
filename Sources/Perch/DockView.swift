@@ -374,9 +374,7 @@ struct AppTile: View {
         let launching = model.launching.contains(item.id)
         let scale = hovering && prefs.magnify ? prefs.magnifyScale : 1
 
-        Image(nsImage: model.icon(for: item.path))
-            .resizable()
-            .interpolation(.high)
+        MovingIcon(path: item.path, image: model.icon(for: item.path), hovering: hovering)
             .frame(width: size, height: size)
             .scaleEffect(scale, anchor: .bottom)
             // A launching app rests dimmed until it is up: no bounce, no loop.

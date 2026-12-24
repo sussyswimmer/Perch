@@ -128,6 +128,16 @@ enum FeatureCatalog {
             set: { IconStudio.shared.enabled = $0 }
         ),
         FeatureSwitch(
+            id: "icons.motion", title: "Play animated icons under the pointer", needs: "icons",
+            isOn: { IconStudio.shared.motion },
+            set: { IconStudio.shared.motion = $0 }
+        ),
+        FeatureSwitch(
+            id: "icons.assistants", title: "Let assistants change icons", needs: "icons",
+            isOn: { AssistantDoor.shared.isOpen },
+            set: { AssistantDoor.shared.isOpen = $0 }
+        ),
+        FeatureSwitch(
             id: "dock.perDisplay", title: "A dock on every display", needs: "dock",
             isOn: { Prefs.shared.perDisplay },
             set: {
@@ -551,6 +561,7 @@ struct FeatureToggle: View {
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var icons = IconStudio.shared
+    @ObservedObject private var assistants = AssistantDoor.shared
     @ObservedObject private var daylight = Daylight.shared
     @AppStorage("music.songTheme") private var songTheme = false
 
@@ -580,6 +591,7 @@ struct FeaturesPane: View {
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var icons = IconStudio.shared
+    @ObservedObject private var assistants = AssistantDoor.shared
     @ObservedObject private var daylight = Daylight.shared
     @AppStorage("music.songTheme") private var songTheme = false
 

@@ -189,7 +189,7 @@ final class InstalledApps: ObservableObject {
     }
 
     @Published private(set) var apps: [Entry] = []
-    private var loading = false
+    private(set) var loading = false
     private var loaded: Date?
 
     private init() {}
@@ -280,9 +280,7 @@ struct SoloAppTile: View {
         let inDock = t.h < 100 && !t.preview
         // Only the dock's own magnification, where it is turned on. Nothing else grows.
         let scale = hovering && !reduceMotion && inDock && prefs.magnify ? prefs.magnifyScale : 1
-        return Image(nsImage: model.icon(for: path))
-            .resizable()
-            .interpolation(.high)
+        return MovingIcon(path: path, image: model.icon(for: path), hovering: hovering)
             .frame(width: t.h, height: t.h)
             .scaleEffect(scale, anchor: .bottom)
             // A launching app rests dimmed until it is up: no bounce, no loop.
