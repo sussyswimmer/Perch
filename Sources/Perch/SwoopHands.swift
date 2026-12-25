@@ -1,0 +1,825 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import ImageIO
+import UniformTypeIdentifiers
+
+// Swoop's eyes and hands on this Mac: the picture of the display, the clicks and keys, what lies
+// under them, and the watch that ends it all when the person takes a hand in. What needs a
+// question first is decided in SwoopRules.swift.
+
+/// The answer to a question put to the person.
+enum SwoopAnswer: Equatable {
+    case yes, no
+    case words(String)
+}
+
+// MARK: Eyes
+
+/// What apps say through Accessibility about what is on the screen. All of it is asked away from
+/// the main thread: an app that hangs answers late or not at all.
+enum SwoopEyes {
+    struct Spot {
+        var thing: SwoopThing?
+        /// The spot belongs to an app Swoop stays out of.
+        var closed = false
+    }
+
+    struct Hand {
+        var focus: SwoopThing?
+        /// The button Return presses in the window in front.
+        var standard: SwoopThing?
+    }
+
+    private static let patience: Float = 0.6
+
+    private static func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &ref) == .success else { return nil }
+        return ref
+    }
+
+    private static func other(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let ref = value(element, name), CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        let found = ref as! AXUIElement
+        AXUIElementSetMessagingTimeout(found, patience)
+        return found
+    }
+
+    private static func application(_ pid: pid_t) -> AXUIElement {
+        let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, patience)
+        return element
+    }
+
+    private static func name(of pid: pid_t) -> (app: String, name: String) {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return ("", "") }
+        return (app.bundleIdentifier ?? "", app.localizedName ?? "")
+    }
+
+    private static func describe(_ element: AXUIElement, app: String, name: String) -> SwoopThing {
+        var thing = SwoopThing(app: app, appName: name)
+        thing.role = axString(element, "AXRole") ?? ""
+        switch axString(element, "AXSubrole") ?? "" {
+        case "AXSecureTextField": thing.secure = true
+        case "AXSearchField": thing.role = "AXSearchField"
+        case "AXSwitch": thing.role = "AXSwitch"
+        default: break
+        }
+        var words: [String] = []
+        for attribute in ["AXTitle", "AXDescription"] {
+            let text = (axString(element, attribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, !words.contains(text) { words.append(text) }
+        }
+        if words.isEmpty, let title = other(element, "AXTitleUIElement"), let text = axString(title, "AXValue") ?? axString(title, "AXTitle"), !text.isEmpty { words.append(text) }
+        // The value of a field is what the person wrote in it. It is nobody's name.
+        if words.isEmpty, thing.role == "AXStaticText", let text = axString(element, "AXValue") { words.append(text) }
+        if words.isEmpty, !thing.isText, let inside = value(element, "AXChildren") as? [AXUIElement] {
+            for child in inside.prefix(3) {
+                AXUIElementSetMessagingTimeout(child, patience)
+                if let text = axString(child, "AXValue") ?? axString(child, "AXTitle") ?? axString(child, "AXDescription"), !text.isEmpty { words.append(text) }
+            }
+        }
+        if words.isEmpty, let help = axString(element, "AXHelp") { words.append(help) }
+        thing.label = String(words.joined(separator: " ").prefix(300))
+        if thing.isText {
+            thing.hint = ["AXPlaceholderValue", "AXIdentifier", "AXDOMIdentifier", "AXRoleDescription"].compactMap { axString(element, $0) }.joined(separator: " ")
+        }
+        return thing
+    }
+
+    /// What a click at this place would hit.
+    static func spot(at point: CGPoint) -> Spot {
+        let below = owner(at: point)
+        if let below, SwoopRules.isClosed(app: name(of: below.pid).app, name: below.name) { return Spot(closed: true) }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, patience)
+        var hit: AXUIElement?
+        var pid = pid_t(0)
+        if AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, let hit { AXUIElementGetPid(hit, &pid) }
+        // A clear pane of Perch may lie over the place and let the click through to this app.
+        if hit == nil || pid == getpid() {
+            hit = nil
+            guard let below else { return Spot() }
+            pid = below.pid
+            AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &hit)
+        }
+        guard let first = hit else { return Spot() }
+        AXUIElementSetMessagingTimeout(first, patience)
+        let (app, title) = name(of: pid)
+        if SwoopRules.isClosed(app: app, name: title) { return Spot(closed: true) }
+        let own = describe(first, app: app, name: title)
+        let pressed: Set<String> = ["AXButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink", "AXCheckBox", "AXSwitch", "AXRadioButton", "AXSlider", "AXDockItem"]
+        if own.isText || own.secure || pressed.contains(own.role) { return Spot(thing: own) }
+        // The words or the picture on a button are found before the button is.
+        var element = first
+        for _ in 0..<4 {
+            guard let up = other(element, "AXParent") else { break }
+            if pressed.contains(axString(up, "AXRole") ?? "") {
+                var button = describe(up, app: app, name: title)
+                if button.label.isEmpty { button.label = own.label }
+                return Spot(thing: button)
+            }
+            element = up
+        }
+        return Spot(thing: own)
+    }
+
+    /// What the keys go to.
+    static func hand(pid: pid_t) -> Hand {
+        let (app, title) = name(of: pid)
+        let element = application(pid)
+        var hand = Hand()
+        if let focus = other(element, "AXFocusedUIElement") { hand.focus = describe(focus, app: app, name: title) }
+        if let window = other(element, "AXFocusedWindow"), let button = other(window, "AXDefaultButton") { hand.standard = describe(button, app: app, name: title) }
+        return hand
+    }
+
+    static func windowTitle(pid: pid_t) -> String {
+        other(application(pid), "AXFocusedWindow").flatMap { axString($0, "AXTitle") } ?? ""
+    }
+
+    // MARK: Windows
+
+    private static func windows() -> [[String: Any]] {
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    }
+
+    private static func frame(_ window: [String: Any]) -> CGRect? {
+        (window[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+    }
+
+    /// The app whose window is the first under a place, Perch's own left out.
+    private static func owner(at point: CGPoint) -> (pid: pid_t, name: String)? {
+        for window in windows() {
+            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != getpid(),
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0.01,
+                  let frame = frame(window), frame.contains(point) else { continue }
+            let name = window[kCGWindowOwnerName as String] as? String ?? ""
+            // The menu bar and the pointer. Clicks there go to the app in front.
+            if name == "Window Server" { continue }
+            return (pid, name)
+        }
+        return nil
+    }
+
+    /// Windows no picture may show.
+    static func closedWindows() -> Set<CGWindowID> {
+        var known: [pid_t: Bool] = [:]
+        var found = Set<CGWindowID>()
+        for window in windows() {
+            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { continue }
+            let closed = known[pid] ?? SwoopRules.isClosed(app: name(of: pid).app, name: window[kCGWindowOwnerName as String] as? String ?? "")
+            known[pid] = closed
+            if closed { found.insert(id) }
+        }
+        return found
+    }
+
+    /// The middle of the largest window of an app, to find the display it is on.
+    static func middle(of pid: pid_t) -> CGPoint? {
+        let frames = windows().compactMap { window -> CGRect? in
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid, (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 else { return nil }
+            return frame(window)
+        }
+        guard let largest = frames.max(by: { $0.width * $0.height < $1.width * $1.height }), largest.width > 60, largest.height > 60 else { return nil }
+        return CGPoint(x: largest.midX, y: largest.midY)
+    }
+
+    // MARK: Names in browsers
+
+    /// Browsers made from Chromium and apps made with Electron name what is in their windows only
+    /// when an app asks for it. True when this turned it on, so it can be turned off again.
+    static func wake(_ pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        let chromium: Set<String> = ["com.google.Chrome", "com.google.Chrome.canary", "org.chromium.Chromium", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "company.thebrowser.dia", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"]
+        let electron = app.bundleURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
+        guard electron || chromium.contains(app.bundleIdentifier ?? "") else { return false }
+        let element = application(pid)
+        if (value(element, "AXManualAccessibility") as? NSNumber)?.boolValue == true { return false }
+        return AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+    }
+
+    static func rest(_ pid: pid_t) {
+        AXUIElementSetAttributeValue(application(pid), "AXManualAccessibility" as CFString, kCFBooleanFalse)
+    }
+
+    // MARK: Pictures
+
+    /// The picture in the size it is sent in.
+    static func jpeg(_ image: CGImage, width: Int, height: Int) -> Data? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return packed(context)
+    }
+
+    /// A red square on white, to learn a model's aim by (SwoopAim). Its place counts from the top.
+    static func square(_ place: CGRect, width: Int, height: Int) -> Data? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(red: 0.85, green: 0.1, blue: 0.1, alpha: 1)
+        context.fill(CGRect(x: place.minX, y: CGFloat(height) - place.maxY, width: place.width, height: place.height))
+        return packed(context)
+    }
+
+    private static func packed(_ context: CGContext) -> Data? {
+        let data = NSMutableData()
+        guard let small = context.makeImage(), let target = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(target, small, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+        return CGImageDestinationFinalize(target) ? data as Data : nil
+    }
+}
+
+// MARK: Hands
+
+@MainActor
+final class SwoopHands: SwoopWorld {
+    /// Puts a question to the person and waits.
+    var question: (String, SwoopAct.Question) async throws -> SwoopAnswer = { _, _ in .no }
+    /// Tells the person what it is at.
+    var step: (String) -> Void = { _ in }
+    /// True while the person writes or says something more. The keyboard is theirs then.
+    var waits: () -> Bool = { false }
+
+    private let asks: Bool
+    private let sight: SwoopSight
+    private var frame: SwoopFrame?
+    private(set) var display = CGMainDisplayID()
+    private let source = Synthetic.source()
+    private var held = false
+    /// What was typed since the last Return, to show before a line runs in a terminal.
+    private var typed = ""
+    /// Sorts of steps that one yes covers for the whole request.
+    private var granted = Set<SwoopStake>()
+    /// A yes to the model's own question. It covers one step of that sort, soon after.
+    private var pass: (groups: Set<SwoopStake>, left: Int)?
+    private var woken = Set<pid_t>()
+    private var met = Set<pid_t>()
+
+    init(asks: Bool, sight: SwoopSight = SwoopSight()) {
+        self.asks = asks
+        self.sight = sight
+    }
+
+    /// Lets go of everything. Called when a request is over, however it ended.
+    func finish() {
+        if held { mouse(.leftMouseUp, at: Self.pointer) }
+        held = false
+        let pids = woken
+        woken = []
+        met = []
+        DispatchQueue.global(qos: .utility).async { pids.forEach(SwoopEyes.rest) }
+    }
+
+    static var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
+
+    static var locked: Bool {
+        guard let info = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (info["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue ?? false
+    }
+
+    private func ready() throws {
+        guard AX.trusted else { throw SwoopNo("Perch is not allowed to click and type. Turn it on in System Settings, Privacy & Security, Accessibility.") }
+        guard CGPreflightScreenCaptureAccess() else { throw SwoopNo("Perch is not allowed to see the screen. Turn it on in System Settings, Privacy & Security, Screen Recording.") }
+        guard !Self.locked else { throw SwoopNo("The screen is locked.") }
+    }
+
+    func show(_ step: String) { self.step(step) }
+
+    func agrees(_ words: String) async throws -> Bool { try await question(words, .confirm) == .yes }
+
+    // MARK: Looking
+
+    private var front: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
+
+    func scene() async -> String {
+        var line = "The time is " + Date().formatted(date: .complete, time: .shortened) + "."
+        if let app = front, let name = app.localizedName {
+            let pid = app.processIdentifier
+            line += " In front is " + name
+            if !SwoopRules.isClosed(app: app.bundleIdentifier ?? "", name: name) {
+                let title = await Task.detached { SwoopEyes.windowTitle(pid: pid) }.value
+                if !title.isEmpty { line += ", with the window “" + String(title.prefix(120)) + "”" }
+            }
+            line += "."
+        }
+        return "(" + line + " The picture shows the display in use.)"
+    }
+
+    func look(at box: [Double]?) async throws -> SwoopPicture {
+        try ready()
+        var part: CGRect?
+        if let box {
+            guard let frame, let found = frame.part(box) else { throw SwoopNo("That region is not in the picture.") }
+            part = found
+        } else {
+            await find()
+        }
+        let hidden = SwoopStage.shared.windows.union(await Task.detached { SwoopEyes.closedWindows() }.value)
+        let scale = NSScreen.screens.first { $0.displayID == display }?.backingScaleFactor ?? 2
+        guard let image = await Screenshotter.grab(display: display, rect: part, scale: scale, hiding: hidden, pointer: true) else {
+            try Task.checkCancellation()
+            throw SwoopNo("No picture of the screen could be taken.")
+        }
+        let size: (width: Int, height: Int)
+        if part == nil {
+            let now = SwoopFrame(display: CGDisplayBounds(display), sight: sight)
+            frame = now
+            size = (now.width, now.height)
+        } else {
+            size = SwoopFrame.fit(CGSize(width: image.width, height: image.height), SwoopSight(longest: 1568, tiles: sight.tiles))
+        }
+        guard let jpeg = await Task.detached(operation: { SwoopEyes.jpeg(image, width: size.width, height: size.height) }).value else { throw SwoopNo("No picture of the screen could be made.") }
+        return SwoopPicture(jpeg: jpeg, width: size.width, height: size.height)
+    }
+
+    func target() throws -> SwoopPicture {
+        let (width, height) = SwoopAim.picture
+        guard let jpeg = SwoopEyes.square(SwoopAim.square, width: width, height: height) else { throw SwoopNo("No test picture could be made.") }
+        return SwoopPicture(jpeg: jpeg, width: width, height: height)
+    }
+
+    /// The display to look at: where the app in front has its window, or else the pointer.
+    private func find() async {
+        var place = Self.pointer
+        if let pid = front?.processIdentifier, pid != getpid() {
+            // Asked for once for each app, before anything in it is clicked.
+            if met.insert(pid).inserted, await Task.detached(operation: { SwoopEyes.wake(pid) }).value { woken.insert(pid) }
+            if let middle = await Task.detached(operation: { SwoopEyes.middle(of: pid) }).value { place = middle }
+        }
+        var found = CGDirectDisplayID(0)
+        var count: UInt32 = 0
+        if CGGetDisplaysWithPoint(place, 1, &found, &count) == .success, count > 0 { display = found }
+    }
+
+    // MARK: Acting
+
+    func act(_ act: SwoopAct) async throws -> String {
+        while waits() { try await Task.sleep(for: .seconds(0.1)) }
+        try ready()
+        if let left = pass?.left {
+            if left > 0 { pass?.left = left - 1 } else { pass = nil }
+        }
+        switch act {
+        case .look, .zoom:
+            return "OK"
+        case .pointer:
+            guard let frame else { throw SwoopNo("There is no picture yet.") }
+            let at = frame.pixel(Self.pointer)
+            return "X=" + String(at.x) + ", Y=" + String(at.y)
+        case .click(let button, let times, let at, let holding):
+            let point = try place(at)
+            // The right button only opens a menu.
+            try await clear(point, asking: button != .right)
+            typed = ""
+            await click(button, at: point, times: times, flags: Self.flags(holding))
+        case .drag(let from, let to, let through, let holding):
+            let start = try place(from), end = try place(to), between = try through.map(place)
+            try await clear(start, asking: false)
+            try await clear(end, asking: true)
+            await drag(from: start, along: between + [end], flags: Self.flags(holding))
+        case .move(let at):
+            await glide(to: try place(at), flags: [])
+        case .press(let down):
+            let point = Self.pointer
+            if down {
+                try await clear(point, asking: true)
+                await SwoopStage.shared.aside {
+                    self.mouse(.leftMouseDown, at: point)
+                    self.held = true
+                    await Self.pause(0.05)
+                }
+            } else {
+                mouse(.leftMouseUp, at: point)
+                held = false
+            }
+        case .scroll(let way, let amount, let at, let holding):
+            let point = try at.map(place) ?? Self.pointer
+            guard !isPerch(at: point) else { throw Self.perch }
+            if at != nil { await glide(to: point, flags: []) }
+            await scroll(way, amount, at: point, flags: Self.flags(holding))
+        case .type(let text):
+            try await type(text)
+        case .keys(let strokes, let times):
+            for stroke in strokes { try await press(stroke, times: times) }
+        case .hold(let strokes, let seconds):
+            try await hold(strokes, seconds)
+        case .wait(let seconds):
+            try await Task.sleep(for: .seconds(seconds))
+        case .openApp(let name):
+            return try await open(name)
+        case .openPage(let page):
+            typed = ""
+            guard NSWorkspace.shared.open(page) else { throw SwoopNo("The page could not be opened.") }
+            try await Task.sleep(for: .seconds(1.2))
+            return "Opened. The page may still be loading."
+        case .ask(let words, let kind):
+            return try await ask(words, kind)
+        }
+        return "OK"
+    }
+
+    private static let perch = SwoopNo("That is a part of Perch, which cannot be clicked. Use open_app to open an app or bring it to the front.")
+
+    private func place(_ at: CGPoint?) throws -> CGPoint {
+        guard let at else { return Self.pointer }
+        guard let frame else { throw SwoopNo("There is no picture yet. Take a screenshot first.") }
+        guard let point = frame.point(Double(at.x), Double(at.y)) else {
+            throw SwoopNo("That place is outside the picture, which is " + String(frame.width) + " by " + String(frame.height) + ".")
+        }
+        return point
+    }
+
+    /// Makes sure a click may land here, and asks the person first when it has to.
+    private func clear(_ point: CGPoint, asking: Bool) async throws {
+        guard !isPerch(at: point) else { throw Self.perch }
+        let spot = await Task.detached { SwoopEyes.spot(at: point) }.value
+        guard !spot.closed else { throw SwoopNo("A password manager or a question from macOS is there. It is kept out of the pictures and cannot be clicked. The user has to do that part.") }
+        guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing) else { return }
+        guard try await consent(stake, SwoopRules.question(stake, thing)) else { return }
+        // Time went by while the person read it.
+        let now = await Task.detached { SwoopEyes.spot(at: point) }.value
+        guard now.thing == thing, !isPerch(at: point) else { throw SwoopNo("The user agreed, but the screen has changed since. Look again before you click.") }
+    }
+
+    /// True when a question was asked and answered with yes, false when none was needed.
+    @discardableResult
+    private func consent(_ stake: SwoopStake, _ words: String) async throws -> Bool {
+        guard asks || stake.always, !granted.contains(stake) else { return false }
+        if let pass, pass.groups.contains(stake.group) {
+            self.pass = nil
+            return false
+        }
+        switch try await question(words, .confirm) {
+        case .yes:
+            if stake.once { granted.insert(stake) }
+            return true
+        case .no:
+            throw SwoopNo("The user said no to this.")
+        case .words(let said):
+            throw SwoopNo("The user did not agree to this. They said: " + said)
+        }
+    }
+
+    private func ask(_ words: String, _ kind: SwoopAct.Question) async throws -> String {
+        let answer = try await question(words, kind)
+        switch (kind, answer) {
+        case (.confirm, .yes):
+            pass = (SwoopRules.about(words), 6)
+            return "The user said yes."
+        case (_, .yes): return "The user said yes."
+        case (.confirm, .no): return "The user said no."
+        case (.answer, .no): return "The user gave no answer."
+        case (_, .words(let said)): return "The user said: " + said
+        }
+    }
+
+    /// True when a click here would land in a window of Perch: the dock, the panel, the settings.
+    private func isPerch(at point: CGPoint) -> Bool {
+        let spot = NSPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
+        let own = SwoopStage.shared.windows
+        return NSApp.windows.contains { window in
+            guard window.isVisible, window.alphaValue > 0.01, !window.ignoresMouseEvents, window.frame.contains(spot),
+                  !own.contains(CGWindowID(max(window.windowNumber, 0))) else { return false }
+            if window.isOpaque || window.styleMask.contains(.titled) { return true }
+            // A clear window lets a click through where nothing is drawn.
+            guard let content = window.contentView else { return false }
+            let inside = window.convertPoint(fromScreen: spot)
+            return content.hitTest(content.superview?.convert(inside, from: nil) ?? inside) != nil
+        }
+    }
+
+    private func open(_ name: String) async throws -> String {
+        typed = ""
+        // The first time, the list of apps is still being read.
+        for _ in 0..<12 {
+            let outcome = Launcher.shared.controlOpenApp(name)
+            if !outcome.failed {
+                try await Task.sleep(for: .seconds(0.8))
+                return outcome.text
+            }
+            guard outcome.text.hasPrefix("The list of apps") else { throw SwoopNo(outcome.text) }
+            try await Task.sleep(for: .seconds(0.4))
+        }
+        throw SwoopNo("The list of apps could not be read.")
+    }
+
+    // MARK: Pointer
+
+    /// Waits a moment. It never throws, so what was pressed is always let go again.
+    private static func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+
+    private static func flags(_ mods: Set<SwoopStroke.Mod>) -> CGEventFlags {
+        var flags: CGEventFlags = []
+        if mods.contains(.command) { flags.insert(.maskCommand) }
+        if mods.contains(.option) { flags.insert(.maskAlternate) }
+        if mods.contains(.control) { flags.insert(.maskControl) }
+        if mods.contains(.shift) { flags.insert(.maskShift) }
+        if mods.contains(.function) { flags.insert(.maskSecondaryFn) }
+        return flags
+    }
+
+    private func mouse(_ type: CGEventType, at point: CGPoint, button: CGMouseButton = .left, clicks: Int = 1, flags: CGEventFlags = []) {
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+        if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+    }
+
+    /// Moves the pointer there in a few steps, so an app sees it come and the person sees where.
+    private func glide(to end: CGPoint, flags: CGEventFlags) async {
+        let start = Self.pointer
+        SwoopStage.shared.point(at: end)
+        let distance = hypot(end.x - start.x, end.y - start.y)
+        let steps = min(max(Int(distance / 60), 2), 14)
+        for index in 1...steps {
+            let t = CGFloat(index) / CGFloat(steps)
+            let ease = t * t * (3 - 2 * t)
+            mouse(held ? .leftMouseDragged : .mouseMoved, at: CGPoint(x: start.x + (end.x - start.x) * ease, y: start.y + (end.y - start.y) * ease), flags: flags)
+            await Self.pause(0.011)
+        }
+        await Self.pause(0.06)
+    }
+
+    private func click(_ button: SwoopAct.Button, at point: CGPoint, times: Int, flags: CGEventFlags) async {
+        let down: CGEventType, up: CGEventType, which: CGMouseButton
+        switch button {
+        case .left: (down, up, which) = (.leftMouseDown, .leftMouseUp, .left)
+        case .right: (down, up, which) = (.rightMouseDown, .rightMouseUp, .right)
+        case .middle: (down, up, which) = (.otherMouseDown, .otherMouseUp, .center)
+        }
+        await SwoopStage.shared.aside {
+            await self.glide(to: point, flags: flags)
+            guard !Task.isCancelled else { return }
+            for count in 1...times {
+                self.mouse(down, at: point, button: which, clicks: count, flags: flags)
+                await Self.pause(0.03)
+                self.mouse(up, at: point, button: which, clicks: count, flags: flags)
+                await Self.pause(0.04)
+            }
+        }
+    }
+
+    private func drag(from start: CGPoint, along path: [CGPoint], flags: CGEventFlags) async {
+        await SwoopStage.shared.aside {
+            await self.glide(to: start, flags: flags)
+            guard !Task.isCancelled else { return }
+            self.mouse(.leftMouseDown, at: start, flags: flags)
+            self.held = true
+            await Self.pause(0.12)
+            var last = start
+            // Slow enough for an app to follow, and no slower for a path of many places.
+            let steps = max(24 / path.count, 4)
+            for next in path {
+                for index in 1...steps where !Task.isCancelled {
+                    let t = CGFloat(index) / CGFloat(steps)
+                    self.mouse(.leftMouseDragged, at: CGPoint(x: last.x + (next.x - last.x) * t, y: last.y + (next.y - last.y) * t), flags: flags)
+                    await Self.pause(0.014)
+                }
+                last = next
+            }
+            await Self.pause(0.15)
+            self.mouse(.leftMouseUp, at: Task.isCancelled ? Self.pointer : last, flags: flags)
+            self.held = false
+        }
+    }
+
+    private func scroll(_ way: SwoopAct.Way, _ amount: Int, at point: CGPoint, flags: CGEventFlags) async {
+        let step: Int32 = 80
+        let (down, across): (Int32, Int32)
+        switch way {
+        case .up: (down, across) = (step, 0)
+        case .down: (down, across) = (-step, 0)
+        case .left: (down, across) = (0, step)
+        case .right: (down, across) = (0, -step)
+        }
+        await SwoopStage.shared.aside {
+            for _ in 0..<amount where !Task.isCancelled {
+                guard let event = CGEvent(scrollWheelEvent2Source: self.source, units: .pixel, wheelCount: 2, wheel1: down, wheel2: across, wheel3: 0) else { return }
+                event.location = point
+                event.flags = flags
+                event.post(tap: .cghidEventTap)
+                await Self.pause(0.016)
+            }
+        }
+    }
+
+    // MARK: Keys
+
+    /// Where the keys go now. Throws when that is a place Swoop does not type in.
+    private func hand() async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
+        // A launcher left open would take the keys.
+        if Launcher.shared.shown {
+            Launcher.shared.hide()
+            await Self.pause(0.15)
+        }
+        guard let app = front else { return (nil, SwoopEyes.Hand()) }
+        if SwoopRules.isClosed(app: app.bundleIdentifier ?? "", name: app.localizedName ?? "") { throw SwoopNo("A password manager is in front. Nothing is typed there. The user has to do that part.") }
+        if app.processIdentifier == getpid() { throw SwoopNo("A window of Perch is in front. Use open_app to bring the app to the front that you want to type in.") }
+        let pid = app.processIdentifier
+        return (app, await Task.detached { SwoopEyes.hand(pid: pid) }.value)
+    }
+
+    private static let secret = SwoopNo("A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). Nothing was typed. Ask the user to do this part.")
+
+    private func type(_ text: String) async throws {
+        let (app, hand) = try await hand()
+        guard hand.focus?.secure != true, !FocusCheck.secureInput else { throw Self.secret }
+        let bundle = app?.bundleIdentifier ?? ""
+        let place = SwoopThing(app: bundle, appName: app?.localizedName ?? "")
+        if SwoopRules.hasCard(text) { try await consent(.card, SwoopRules.question(.card, place)) }
+        // A line break at the end is a press of Return, and is treated like one.
+        var body = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var returns = 0
+        while body.hasSuffix("\n") {
+            body.removeLast()
+            returns += 1
+        }
+        if SwoopRules.isTerminal(bundle), body.contains("\n") { try await consent(.run, SwoopRules.question(.run, place, typed: typed + body)) }
+        if !body.isEmpty {
+            await insert(body)
+            typed += body
+        }
+        if returns > 0 {
+            await Self.pause(0.1)
+            try await press(SwoopStroke(key: .code(SwoopStroke.returnKey), name: "Return"), times: min(returns, 5))
+        }
+    }
+
+    /// Typed or pasted, as the snippets do it. It waits on the app in front.
+    private func insert(_ text: String) async {
+        let paste = KeyNames.code(for: "v").map { CGKeyCode($0) } ?? CGKeyCode(kVK_ANSI_V)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInteractive).async {
+                SnippetExpander.insert(text, key: paste, source: Synthetic.source())
+                done.resume()
+            }
+        }
+        await Self.pause(0.05)
+    }
+
+    private func code(_ stroke: SwoopStroke) -> CGKeyCode? {
+        switch stroke.key {
+        case .code(let code): return CGKeyCode(code)
+        case .character(let sign): return KeyNames.code(for: sign).map { CGKeyCode($0) }
+        }
+    }
+
+    /// The flags a real keyboard sends with this key. The arrows and their neighbours carry two more.
+    private static func flags(_ stroke: SwoopStroke) -> CGEventFlags {
+        var flags = flags(stroke.mods)
+        if case .code(let code) = stroke.key {
+            if (123...126).contains(code) { flags.formUnion([.maskSecondaryFn, .maskNumericPad]) }
+            if [115, 116, 117, 119, 121].contains(code) || KeyNames.functionKeys.contains(Int(code)) { flags.insert(.maskSecondaryFn) }
+        }
+        return flags
+    }
+
+    private func press(_ stroke: SwoopStroke, times: Int) async throws {
+        let (app, hand) = try await hand()
+        // Return and Space would press the button of a password question.
+        if FocusCheck.secureInput || hand.focus?.secure == true, stroke.isReturn || stroke.mods.isEmpty && stroke.key == .code(49) { throw Self.secret }
+        let code = code(stroke)
+        if let code {
+            var mods: UInt32 = 0
+            if stroke.mods.contains(.command) { mods |= KeyCombo.command }
+            if stroke.mods.contains(.option) { mods |= KeyCombo.option }
+            if stroke.mods.contains(.control) { mods |= KeyCombo.control }
+            if stroke.mods.contains(.shift) { mods |= KeyCombo.shift }
+            if let owner = HotkeyCenter.shared.owner(of: KeyCombo(Int(code), mods)) {
+                throw SwoopNo(stroke.display + " belongs to Perch here (" + owner + "). Do it another way. Apps open with open_app.")
+            }
+        }
+        let bundle = app?.bundleIdentifier ?? ""
+        if let stake = SwoopRules.key(stroke, front: bundle, focus: hand.focus, standard: hand.standard) {
+            var place = hand.focus ?? SwoopThing(app: bundle)
+            place.appName = app?.localizedName ?? ""
+            if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed)), front?.processIdentifier != app?.processIdentifier {
+                throw SwoopNo("The user agreed, but another app is in front now. Look again before you press it.")
+            }
+        }
+        guard let code else {
+            // No key of this layout types it by itself.
+            guard case .character(let sign) = stroke.key, stroke.mods.subtracting([.shift]).isEmpty else { throw SwoopNo("This keyboard has no key for " + stroke.display + ".") }
+            for _ in 0..<times { await insert(sign) }
+            return
+        }
+        for _ in 0..<times where !Task.isCancelled {
+            Synthetic.press(code, flags: Self.flags(stroke), source: source)
+            await Self.pause(0.025)
+        }
+        if stroke.isReturn { typed = "" }
+    }
+
+    private func hold(_ strokes: [SwoopStroke], _ seconds: Double) async throws {
+        let (_, hand) = try await hand()
+        guard hand.focus?.secure != true, !FocusCheck.secureInput else { throw Self.secret }
+        guard !strokes.contains(where: { $0.isReturn || $0.mods.contains(.command) }) else { throw SwoopNo("Return and shortcuts with Command are pressed with the key action, not held.") }
+        let codes = strokes.compactMap { stroke in code(stroke).map { ($0, Self.flags(stroke)) } }
+        for down in [true, false] {
+            for (code, flags) in codes {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+                event.flags = flags
+                event.post(tap: .cgSessionEventTap)
+            }
+            if down { await Self.pause(seconds) }
+        }
+    }
+}
+
+// MARK: The person's own hand
+
+/// Watches for a key or a click that is not Swoop's while it works. Esc ends it, and so does any
+/// other: two hands on one mouse only get in each other's way.
+final class SwoopWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tap: KeyTap?
+    private var waiting = false
+    private var own = CGRect.null
+    private var combo: KeyCombo?
+    private var swallowed = false
+    /// On the main thread. True for Esc.
+    private let noticed: @MainActor (Bool) -> Void
+
+    init(noticed: @escaping @MainActor (Bool) -> Void) { self.noticed = noticed }
+
+    /// While a question is up, the person clicks and types where they like. Esc still counts.
+    var paused: Bool {
+        get { lock.withLock { waiting } }
+        set { lock.withLock { waiting = newValue } }
+    }
+
+    /// Where Swoop's box is, counted from the top left. A click on its button is no interruption.
+    var box: CGRect {
+        get { lock.withLock { own } }
+        set { lock.withLock { own = newValue } }
+    }
+
+    /// The key that opens the line to write in. It brings a word in and stops nothing.
+    var key: KeyCombo? {
+        get { lock.withLock { combo } }
+        set { lock.withLock { combo = newValue } }
+    }
+
+    /// False when macOS does not let Perch see the keys. Nothing starts that Esc cannot stop.
+    func start() -> Bool {
+        guard tap == nil else { return true }
+        let made = KeyTap(name: "perch.swoop", events: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] type, event in
+            self?.handle(type, event) ?? false
+        }
+        guard made.start() else { return false }
+        tap = made
+        return true
+    }
+
+    func stop() {
+        tap?.stop()
+        tap = nil
+    }
+
+    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        // Other programs send keys and clicks too. Only a hand on the keyboard has no sender.
+        guard !Synthetic.isOurs(event), event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return false }
+        let esc = event.getIntegerValueField(.keyboardEventKeycode) == 53
+        switch type {
+        case .keyDown:
+            // The Return that began it may still be down.
+            guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return esc && lock.withLock { swallowed } }
+            if esc {
+                lock.withLock { swallowed = true }
+                tell(true)
+                return true
+            }
+            let held = event.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift])
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            let free: Bool = lock.withLock { waiting || combo.map { Int64($0.code) == code && $0.flags == held } ?? false }
+            if !free { tell(false) }
+        case .keyUp:
+            guard esc else { return false }
+            let ours: Bool = lock.withLock {
+                let was = swallowed
+                swallowed = false
+                return was
+            }
+            return ours
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            let free: Bool = lock.withLock { waiting || own.contains(event.location) }
+            if !free { tell(false) }
+        default:
+            break
+        }
+        return false
+    }
+
+    private func tell(_ esc: Bool) {
+        let noticed = noticed
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { noticed(esc) }
+        }
+    }
+}

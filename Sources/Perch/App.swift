@@ -121,6 +121,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Wheel.shared.check()
             return
         }
+        // Prints what Swoop has and lacks, and takes one picture it neither keeps nor sends.
+        if args.contains("--swoop-check") {
+            Swoop.shared.check()
+            return
+        }
         // Runs the Daylight engine on fixed dates and prints PASS or FAIL for each case.
         if args.contains("--daylight-check") {
             DaylightCheck.run()
@@ -406,6 +411,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if SystemPrefs.shared.launcher {
             menu.addItem(ActionItem("Launcher") { Launcher.shared.show() })
+        }
+        if Swoop.shared.working {
+            menu.addItem(ActionItem("Stop Swoop") { Swoop.shared.stop() })
+        } else if Swoop.shared.enabled {
+            menu.addItem(ActionItem("Ask Swoop") { Swoop.shared.open() })
         }
         menu.addItem(ActionItem("Full-Screen Player") { PlayerWindow.shared.open() })
         menu.addItem(ActionItem("Floating Player", checked: FloatingPlayer.shared.isOpen) {

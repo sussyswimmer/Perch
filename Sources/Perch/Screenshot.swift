@@ -275,9 +275,9 @@ final class Screenshotter: ObservableObject {
     }
 
     /// A picture of a display, or of a part of it in the display's own points from its top left.
-    nonisolated static func grab(display id: CGDirectDisplayID, rect: CGRect?, scale: CGFloat, hiding: Set<CGWindowID>) async -> CGImage? {
+    nonisolated static func grab(display id: CGDirectDisplayID, rect: CGRect?, scale: CGFloat, hiding: Set<CGWindowID>, pointer: Bool? = nil) async -> CGImage? {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return nil }
-        return await grab(display: id, rect: rect, scale: scale, hiding: hiding, pointer: ShotExtras.pointer, in: content)
+        return await grab(display: id, rect: rect, scale: scale, hiding: hiding, pointer: pointer ?? ShotExtras.pointer, in: content)
     }
 
     /// A picture of each display, with one look at what is on the screen for all of them. The
