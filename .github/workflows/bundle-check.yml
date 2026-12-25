@@ -55,7 +55,7 @@ jobs:
         if: always()
         run: |
           P="$PWD/t/Perch.app/Contents/MacOS/Perch"; mkdir -p out/film; bad=0
-          for c in "--layout-check" "--daylight-check" "--tally-check" "--icon-film-check $PWD/out/film"; do
+          for c in "--layout-check" "--daylight-check" "--calc-check" "--icon-film-check $PWD/out/film"; do
             echo "== $c"; perl -e 'alarm 240; exec @ARGV' "$P" $c > out/check.log 2>&1; code=$?
             grep -E "FAIL|passed|failed" out/check.log | head -20; tail -2 out/check.log; echo "exit $code"; [ $code = 0 ] || bad=1
           done; exit $bad
