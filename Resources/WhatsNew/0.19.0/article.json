@@ -76,6 +76,7 @@
     {
       "list": [
         "A double click on an app group no longer opens it and closes it again.",
+        "On macOS 26, a click on an app group or an app in it counts even when the pointer slips a little.",
         "An app group in the dock of a second display shows its apps.",
         "An app group keeps its automatic name when you add or remove an app.",
         "When an app in the dock cannot be opened, the notch panel says so.",
