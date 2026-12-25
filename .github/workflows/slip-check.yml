@@ -1,0 +1,22 @@
+# Temporary: which ways to take a click survive a slip, on each macOS.
+name: Slip check
+on:
+  push:
+    branches: [claude/sweet-hamilton-3k03l7]
+    paths: ['.github/bundle-check/slip.swift', '.github/workflows/slip-check.yml']
+permissions:
+  contents: read
+jobs:
+  slip:
+    name: slip on ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix: { on: [macos-15, macos-26, macos-27] }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          xcrun swiftc -parse-as-library -swift-version 5 .github/bundle-check/slip.swift -o slip
+          perl -e 'alarm 400; exec @ARGV' ./slip

@@ -47,7 +47,7 @@ jobs:
         run: |
           set -eo pipefail
           mkdir -p t/src out && cp Sources/Perch/*.swift .github/bundle-check/Harness.swift .github/bundle-check/Clicks.swift t/src/
-          sed -i '' 's/^@main$//; s/static private(set) var shared: AppDelegate/static var shared: AppDelegate/; s/private func prepareSnapshot/func prepareSnapshot/; s/private func runSnapshot/func runSnapshot/; s/let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: 40, y: 40)/let window = SharpWindow(contentRect: NSRect(origin: CGPoint(x: 40, y: 40)/' t/src/App.swift
+          sed -i '' 's/^@main$//; s/static private(set) var shared: AppDelegate/static var shared: AppDelegate/; s/private func prepareSnapshot/func prepareSnapshot/; s/private func runSnapshot/func runSnapshot/; s/let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: 40, y: 40)/let window = SharpWindow(contentRect: NSRect(origin: CGPoint(x: 40, y: 40)/; s/NSWindow(contentViewController: hosting)/SharpWindow(contentViewController: hosting)/' t/src/App.swift
           sed -i '' 's/let window = NSWindow(contentRect: CGRect(x: 40, y: 40/let window = SharpWindow(contentRect: CGRect(x: 40, y: 40/' t/src/WhatsNew.swift
           grep -c SharpWindow t/src/App.swift t/src/WhatsNew.swift
           xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 t/src/*.swift -o t/Perch > t/build.log 2>&1 || true
@@ -73,6 +73,7 @@ jobs:
         run: |
           P="$PWD/t/Perch.app/Contents/MacOS/Perch"; mkdir -p out/shots out/pages
           perl -e 'alarm 120; exec @ARGV' "$P" --whats-new-shot "$PWD/out/pages" 2>/dev/null | head -5
+          perl -e 'alarm 60; exec @ARGV' "$P" --snapshot "$PWD/out/pages" --demo --shots settings-swoop --drawn > /dev/null 2>&1; ls out/pages | grep settings
           TZ=Europe/Lisbon perl -e 'alarm 900; exec @ARGV' "$P" --snapshot "$PWD/out/shots" --demo > out/shots.log 2>&1; echo "exit $?"; tail -5 out/shots.log
           ls out/shots | wc -l; ls out/shots | head -200
       - uses: actions/upload-artifact@v4
