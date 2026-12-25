@@ -84,6 +84,22 @@ final class ClickDelegate: NSObject, NSApplicationDelegate {
         await pause(0.03)
     }
 
+    /// A drag, as slow as a hand's.
+    private func pull(_ from: CGPoint, to: CGPoint) async {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        func post(_ type: CGEventType, _ k: CGFloat) {
+            let at = CGPoint(x: from.x + (to.x - from.x) * k, y: top - (from.y + (to.y - from.y) * k))
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
+            if type != .mouseMoved { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
+            event?.post(tap: .cghidEventTap)
+        }
+        post(.mouseMoved, 0); await pause(0.1)
+        post(.leftMouseDown, 0); await pause(0.2)
+        for step in 1...40 { post(.leftMouseDragged, CGFloat(step) / 40); await pause(0.03) }
+        await pause(0.5)
+        post(.leftMouseUp, 1)
+    }
+
     private func shot(_ name: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -263,6 +279,18 @@ final class ClickDelegate: NSObject, NSApplicationDelegate {
             await slip(cell(1, of: 3, tile: tile), by: d, hold: hold)
             await pause(2.5)
             say(running(chess) != nil, "a click on an app in the group that slips \(Int(d)) pt, held \(hold) s", "open \(open)")
+            await shut()
+        }
+        // A real drag still takes an app out of the group.
+        if let id = store.tiles.first(where: { $0.kind == .appGroup })?.id {
+            await click(middle)
+            await pause(0.9)
+            await pull(cell(2, of: 3, tile: tile), to: CGPoint(x: screen.minX + 90, y: screen.midY - 90))
+            await pause(1.5)
+            let left = store.tiles.first { $0.id == id }?.paths ?? []
+            say(left == [calculator, chess], "an app dragged out of the open group leaves it", left.map { ($0 as NSString).lastPathComponent }.joined(separator: " "))
+            shot("5-dragged-out")
+            store.edit(id) { $0.paths = apps }
             await shut()
         }
         await quit(chess)

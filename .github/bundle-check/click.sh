@@ -17,5 +17,6 @@ for CODE in after; do
   echo "== $CODE"; cat out/clicks/log.txt; tail -n 15 out/clicks/stderr.log
   if [ -f out/clicks/sample.txt ]; then sed -n '/Call graph/,/Total number/p' out/clicks/sample.txt | head -n 70; fi
 done
+sleep 3; for R in $(ls -t ~/Library/Logs/DiagnosticReports/Perch*.ips 2>/dev/null | head -1); do python3 .github/bundle-check/stack.py "$R"; done
 kill $GUARD 2>/dev/null || true
 grep -q "^ALL PASS" out/clicks/log.txt
