@@ -39,6 +39,43 @@ final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// How far the pointer may slip between down and up and still click. macOS 26 gives up a tap
+    /// after less than 5 points and makes it a drag, so the click on an app would be lost.
+    private static let slip: CGFloat = 12.5
+    /// Where the button went down, for as long as the pointer has not left that place.
+    private var pressed: NSPoint?
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            pressed = event.locationInWindow
+        case .leftMouseDragged:
+            if let pressed {
+                if Self.near(pressed, event.locationInWindow) { return }
+                self.pressed = nil
+            }
+        case .leftMouseUp:
+            let down = pressed
+            pressed = nil
+            if let down, down != event.locationInWindow, Self.near(down, event.locationInWindow),
+               let still = NSEvent.mouseEvent(
+                   with: .leftMouseUp, location: down, modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+                   windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
+                   clickCount: event.clickCount, pressure: event.pressure
+               ) {
+                super.sendEvent(still)
+                return
+            }
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
+    private static func near(_ a: NSPoint, _ b: NSPoint) -> Bool {
+        hypot(a.x - b.x, a.y - b.y) <= slip
+    }
+
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 53: MainActor.assumeIsolated { FolderOverlay.shared.close() }

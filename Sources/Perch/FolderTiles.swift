@@ -39,20 +39,28 @@ extension View {
     @MainActor
     func opensFolder(_ spec: TileSpec, _ source: FolderOverlay.Source, anchor: ScreenAnchor, radius: CGFloat,
                      before: @escaping () -> Void = {}, onLoaded: (() -> Void)? = nil) -> some View {
-        background(AnchorView(anchor: anchor))
-            .onTapGesture {
-                if case .folder(let url, _) = source, DockExtras.revealFolder(url) { return }
-                before()
-                guard let origin = anchor.rect else { return }
-                FolderOverlay.shared.toggle(
-                    FolderOverlay.Request(
-                        id: spec.id, source: source, origin: origin,
-                        aboveDock: !NotchStore.shared.has(spec.id), radius: radius
-                    ),
-                    onLoaded: onLoaded
-                )
-            }
+        // A button and not a tap: on macOS 26 a tap is lost as soon as the pointer slips 5 points.
+        Button {
+            if case .folder(let url, _) = source, DockExtras.revealFolder(url) { return }
+            before()
+            guard let origin = anchor.rect else { return }
+            FolderOverlay.shared.toggle(
+                FolderOverlay.Request(
+                    id: spec.id, source: source, origin: origin,
+                    aboveDock: !NotchStore.shared.has(spec.id), radius: radius
+                ),
+                onLoaded: onLoaded
+            )
+        } label: {
+            background(AnchorView(anchor: anchor)).contentShape(Rectangle())
+        }
+        .buttonStyle(StillButtonStyle())
     }
+}
+
+/// A button that looks the same while it is pressed.
+private struct StillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 struct ActiveAppsTile: View {
