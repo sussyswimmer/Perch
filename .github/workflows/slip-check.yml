@@ -11,7 +11,7 @@ jobs:
     name: slip on ${{ matrix.on }}
     strategy:
       fail-fast: false
-      matrix: { on: [macos-15, macos-26, macos-27] }
+      matrix: { on: [macos-15-intel, macos-26-intel, macos-27] }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 15
     steps:

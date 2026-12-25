@@ -13,7 +13,7 @@ jobs:
     name: build.sh on ${{ matrix.on }}
     strategy:
       fail-fast: false
-      matrix: { on: [macos-15, macos-26] }
+      matrix: { on: [macos-15-intel, macos-26-intel] }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
     steps:
@@ -37,7 +37,7 @@ jobs:
     name: checks on ${{ matrix.on }}
     strategy:
       fail-fast: false
-      matrix: { on: [macos-15, macos-26] }
+      matrix: { on: [macos-15-intel, macos-26-intel] }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -50,7 +50,7 @@ jobs:
           sed -i '' 's/^@main$//; s/static private(set) var shared: AppDelegate/static var shared: AppDelegate/; s/private func prepareSnapshot/func prepareSnapshot/; s/private func runSnapshot/func runSnapshot/; s/let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: 40, y: 40)/let window = SharpWindow(contentRect: NSRect(origin: CGPoint(x: 40, y: 40)/; s/NSWindow(contentViewController: hosting)/SharpWindow(contentViewController: hosting)/' t/src/App.swift
           sed -i '' 's/let window = NSWindow(contentRect: CGRect(x: 40, y: 40/let window = SharpWindow(contentRect: CGRect(x: 40, y: 40/' t/src/WhatsNew.swift
           grep -c SharpWindow t/src/App.swift t/src/WhatsNew.swift
-          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 t/src/*.swift -o t/Perch > t/build.log 2>&1 || true
+          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target $(uname -m)-apple-macos14.4 t/src/*.swift -o t/Perch > t/build.log 2>&1 || true
           grep -A6 "error:" t/build.log | head -120 || true
           test -x t/Perch
           app="t/Perch.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
