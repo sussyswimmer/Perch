@@ -17,34 +17,53 @@ struct Box: View {
     var body: some View { Color.blue.frame(width: 56, height: 56).contentShape(Rectangle()) }
 }
 
-/// The candidate: a press that ends on the view counts, however it wandered.
+/// The candidate: a press that ends on the view, and not far from where it began, is a click.
 struct Press: ViewModifier {
+    var far: CGFloat = 16
+    var plain = false
     let action: () -> Void
     @State private var size = CGSize.zero
     func body(content: Content) -> some View {
-        content
-            .background(GeometryReader { g in Color.clear.onAppear { size = g.size }.onChange(of: g.size) { _, s in size = s } })
-            .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).onEnded { v in
-                if CGRect(origin: .zero, size: size).contains(v.location) { action() }
+        let press = DragGesture(minimumDistance: 0, coordinateSpace: .local).onEnded { v in
+            if hypot(v.translation.width, v.translation.height) <= far, CGRect(origin: .zero, size: size).contains(v.location) { action() }
+        }
+        let sized = content.background(GeometryReader { g in Color.clear.onAppear { size = g.size }.onChange(of: g.size) { _, s in size = s } })
+        if plain { sized.gesture(press) } else { sized.simultaneousGesture(press) }
+    }
+}
+
+let names = ["tap+onDrag", "press+onDrag", "gesturepress+onDrag", "onDrag+press", "tap+drag6", "press+simdrag6", "drag6+press", "combined", "press", "tap"]
+@MainActor func item(_ i: Int) -> NSItemProvider { dragged(names[i]); return NSItemProvider(object: "x" as NSString) }
+@MainActor func six(_ i: Int) -> some Gesture {
+    DragGesture(minimumDistance: 6, coordinateSpace: .global).onEnded { _ in dragged(names[i]) }
+}
+
+struct Combined: ViewModifier {
+    @State private var moved = false
+    func body(content: Content) -> some View {
+        content.gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .onChanged { v in if hypot(v.translation.width, v.translation.height) > 6 { moved = true } }
+            .onEnded { v in
+                if moved { dragged(names[7]) }
+                if hypot(v.translation.width, v.translation.height) <= 16 { hit(names[7]) }
+                moved = false
             })
     }
 }
 
-let names = ["tap", "tap+onDrag", "tap+drag4", "tap+drag12", "press", "press+onDrag", "press+drag4", "button", "button+onDrag", "longpress"]
-
 struct Row: View {
     var body: some View {
         HStack(spacing: 14) {
-            Box(n: "0").onTapGesture { hit(names[0]) }
-            Box(n: "1").onTapGesture { hit(names[1]) }.onDrag { dragged(names[1]); return NSItemProvider(object: "x" as NSString) }
-            Box(n: "2").onTapGesture { hit(names[2]) }.gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onEnded { _ in dragged(names[2]) })
-            Box(n: "3").onTapGesture { hit(names[3]) }.gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onEnded { _ in dragged(names[3]) })
-            Box(n: "4").modifier(Press { hit(names[4]) })
-            Box(n: "5").modifier(Press { hit(names[5]) }).onDrag { dragged(names[5]); return NSItemProvider(object: "x" as NSString) }
-            Box(n: "6").modifier(Press { hit(names[6]) }).gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onEnded { _ in dragged(names[6]) })
-            Button { hit(names[7]) } label: { Box(n: "7") }.buttonStyle(.plain)
-            Button { hit(names[8]) } label: { Box(n: "8") }.buttonStyle(.plain).onDrag { dragged(names[8]); return NSItemProvider(object: "x" as NSString) }
-            Box(n: "9").onLongPressGesture(minimumDuration: 0, maximumDistance: 40) { hit(names[9]) }
+            Box(n: "0").onTapGesture { hit(names[0]) }.onDrag { item(0) }
+            Box(n: "1").modifier(Press { hit(names[1]) }).onDrag { item(1) }
+            Box(n: "2").modifier(Press(plain: true) { hit(names[2]) }).onDrag { item(2) }
+            Box(n: "3").onDrag { item(3) }.modifier(Press { hit(names[3]) })
+            Box(n: "4").onTapGesture { hit(names[4]) }.gesture(six(4))
+            Box(n: "5").modifier(Press { hit(names[5]) }).simultaneousGesture(six(5))
+            Box(n: "6").gesture(six(6)).modifier(Press { hit(names[6]) })
+            Box(n: "7").modifier(Combined())
+            Box(n: "8").modifier(Press { hit(names[8]) })
+            Box(n: "9").onTapGesture { hit(names[9]) }
         }
     }
 }
@@ -65,20 +84,19 @@ func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e
     await pause(1.5)
     let top = NSScreen.screens[0].frame.maxY
     print("macOS", ProcessInfo.processInfo.operatingSystemVersionString)
-    for (label, hold) in [("fast", 0.05), ("slow", 0.35)] {
-        for d in [0, 2, 4, 5, 6, 8, 12, 18] {
-            Tally.shared.hits = [:]; Tally.shared.drags = [:]
-            for i in names.indices {
-                for _ in 0..<2 {
-                    let p = CGPoint(x: panel.frame.minX + CGFloat(i) * 70 + 20, y: top - panel.frame.midY)
-                    post(.mouseMoved, p); await pause(0.04)
-                    post(.leftMouseDown, p); await pause(hold)
-                    if d > 0 { for s in 1...4 { post(.leftMouseDragged, CGPoint(x: p.x + CGFloat(d * s) / 4, y: p.y)); await pause(0.012) } }
-                    post(.leftMouseUp, CGPoint(x: p.x + CGFloat(d), y: p.y)); await pause(0.6)
-                }
+    // How far, over how many steps, and how long each step lasts. The pointer goes up, off the row.
+    for (label, d, steps, each) in [("still", 0, 0, 0.0), ("slip", 5, 4, 0.012), ("slip", 8, 4, 0.012), ("slip", 12, 4, 0.012), ("slow slip", 8, 8, 0.03), ("pull", 20, 8, 0.03), ("pull", 60, 12, 0.04), ("pull", 140, 14, 0.05)] {
+        Tally.shared.hits = [:]; Tally.shared.drags = [:]
+        for i in names.indices {
+            for _ in 0..<2 {
+                let p = CGPoint(x: panel.frame.minX + CGFloat(i) * 70 + 28, y: top - panel.frame.midY)
+                post(.mouseMoved, p); await pause(0.05)
+                post(.leftMouseDown, p); await pause(0.08)
+                if steps > 0 { for s in 1...steps { post(.leftMouseDragged, CGPoint(x: p.x, y: p.y - CGFloat(d) * CGFloat(s) / CGFloat(steps))); await pause(each) } }
+                post(.leftMouseUp, CGPoint(x: p.x, y: p.y - CGFloat(d))); await pause(0.9)
             }
-            print(label, "slip \(d)pt:", names.map { "\($0) \(Tally.shared.hits[$0] ?? 0)/2" + ((Tally.shared.drags[$0] ?? 0) > 0 ? " (drag \(Tally.shared.drags[$0]!))" : "") }.joined(separator: " | "))
         }
+        print(label, "\(d)pt:", names.map { "\($0) \(Tally.shared.hits[$0] ?? 0)/2" + ((Tally.shared.drags[$0] ?? 0) > 0 ? " (drag \(Tally.shared.drags[$0]!))" : "") }.joined(separator: " | "))
     }
     exit(0)
 }

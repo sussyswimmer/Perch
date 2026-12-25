@@ -3,6 +3,7 @@ name: Bundle check
 on:
   push:
     branches: [claude/sweet-hamilton-3k03l7]
+    paths: ['Sources/**', 'Resources/**', '.github/bundle-check/Clicks.swift', '.github/bundle-check/Harness.swift', '.github/bundle-check/click.sh']
 permissions:
   contents: read
 concurrency:
