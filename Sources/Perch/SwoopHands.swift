@@ -692,8 +692,8 @@ final class SwoopHands: SwoopWorld {
 
     private func press(_ stroke: SwoopStroke, times: Int) async throws {
         let (app, hand) = try await hand()
-        // Return and Space would press the button of a password question.
-        if FocusCheck.secureInput || hand.focus?.secure == true, stroke.isReturn || stroke.mods.isEmpty && stroke.key == .code(49) { throw Self.secret }
+        // Return and Space would press the button of a password question, and letters would fill it in.
+        if FocusCheck.secureInput || hand.focus?.secure == true, stroke.isReturn || stroke.writes { throw Self.secret }
         let code = code(stroke)
         if let code {
             var mods: UInt32 = 0

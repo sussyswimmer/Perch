@@ -814,7 +814,7 @@ struct SwoopPane: View {
     private var service: AIService { swoop.model.service }
 
     private var leaving: String {
-        let all = "One for each step while it works, with your request and the name of the app and window in front, under your own key. The windows of password managers are left out. Everything else on that display is in them."
+        let all = "One for each step while it works, with your request, the time and the name of the app and window in front, under your own key. The windows of password managers are left out. Everything else on that display is in them."
         return service == .deepseek ? all + " DeepSeek keeps what it is sent in China." : all
     }
 
@@ -830,7 +830,7 @@ struct SwoopPane: View {
                     model
                     SettingsSection("Safety") {
                         ToggleRow(title: "Ask before it sends, deletes or quits", caption: "It goes by the name of the button it is about to press, so a button without a name can get by. Before it pays, it always asks.", isOn: $swoop.asks)
-                        SettingsLabel(title: "Esc stops it", caption: "So does any click or key of your own.")
+                        SettingsLabel(title: "Esc stops it", caption: "So does any click or key of your own. While it asks you something, Esc means no and nothing else stops it.")
                         SettingsLabel(title: "What it stays out of", caption: "Password fields, password managers, and the questions macOS asks about permissions.")
                     }
                     permissions

@@ -330,6 +330,15 @@ struct SwoopStroke: Equatable {
     static let returnKey: UInt16 = 36
     var isReturn: Bool { key == .code(Self.returnKey) || key == .code(76) }
 
+    /// True when it puts something in the field that has the keyboard: a letter, a space or a paste.
+    var writes: Bool {
+        let plain = mods.isDisjoint(with: [.command, .control])
+        switch key {
+        case .code(let code): return plain && code == 49
+        case .character(let sign): return plain || mods.contains(.command) && sign.lowercased() == "v"
+        }
+    }
+
     static func mod(_ word: String) -> Mod? {
         switch word.lowercased() {
         case "super", "cmd", "command", "meta", "win", "super_l", "super_r": return .command

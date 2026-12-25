@@ -144,13 +144,14 @@ key for, and it needs Screen Recording and Accessibility.
   Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
 - A box at the bottom of the display shows what it is at, and a ring shows where it clicks. Speak or press the key
   again while it works to tell it more. A request within three minutes of the last one goes on from there.
-- Esc stops it. So does any click or key of your own.
+- Esc stops it. So does any click or key of your own. While it asks you something, Esc means no, and your clicks and
+  keys stop nothing.
 - Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
   Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
   thinks. A button without a name, or one painted on a canvas, can get by. The switch for these questions leaves the
   one before it pays in place.
-- It types in no password field, and password managers and the questions macOS asks about permissions are left out of
-  the pictures and never clicked. It does not click Perch's own windows.
+- It does not type, paste or press Return in a password field. Password managers and the questions macOS asks about
+  permissions are left out of the pictures and never clicked. It does not click Perch's own windows.
 - Only you can ask it. The AI answers in the launcher cannot start it.
 
 Each step sends a picture of the display, your request, the time, and the name of the app and window in front to the
@@ -179,9 +180,9 @@ and colors of the current Space; Undo puts them back). Right-click a tile for it
 onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Customize Icon.
 
 Rest the pointer on a clock or the time converter to open its card. Drag the globe to turn it, scroll to come nearer,
-and click a place to add it; on open land or at sea the time zone of that spot is used. Click a city first to replace
-it, or type a name in Add City. Drag the small curve to try another time. The globe works without a connection. The
-cards can be turned off in Settings, Behavior.
+and click a place to add it; on open land or at sea the time zone of that spot is used. A card holds four cities, and a
+new one takes the place of the last. Click a city first to replace that one, or type a name in Add City. Drag the small
+curve to try another time. The globe works without a connection. The cards can be turned off in Settings, Behavior.
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder.
 
