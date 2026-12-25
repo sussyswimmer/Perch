@@ -9,7 +9,8 @@ struct Harness {
     static func main() {
         if CommandLine.arguments.contains("--mcp") { AssistantDesk.run() }
         let app = NSApplication.shared
-        let delegate = HarnessDelegate()
+        let delegate: NSObject & NSApplicationDelegate = CommandLine.arguments.contains("--clicks") ? ClickDelegate() : HarnessDelegate()
+        setvbuf(stdout, nil, _IONBF, 0)
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate) { app.run() }
@@ -32,4 +33,9 @@ final class HarnessDelegate: NSObject, NSApplicationDelegate {
         DockController.shared.show()
         perch.runSnapshot(directory: out)
     }
+}
+
+/// Draws at two pixels a point on a display that has one.
+final class SharpWindow: NSWindow {
+    override var backingScaleFactor: CGFloat { 2 }
 }
