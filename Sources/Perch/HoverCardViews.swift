@@ -262,6 +262,8 @@ private struct CityCell: View {
                     Spacer(minLength: 2)
                     Image(systemName: day ? "sun.max.fill" : "moon.fill")
                         .font(.system(size: 11, weight: .semibold))
+                        // Left to itself, the sun is drawn white and cannot be seen on a bright look.
+                        .symbolRenderingMode(.monochrome)
                         .foregroundStyle(day ? CardInk.sun(t) : CardInk.moon(t))
                         .opacity(hovering && remove != nil ? 0 : 1)
                         .accessibilityLabel(day ? "Day" : "Night")
