@@ -38,7 +38,7 @@ jobs:
     name: checks on ${{ matrix.on }}
     strategy:
       fail-fast: false
-      matrix: { on: [macos-15, macos-15-intel, macos-26-intel] }
+      matrix: { on: [macos-15, macos-26] }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -74,7 +74,7 @@ jobs:
         run: |
           P="$PWD/t/Perch.app/Contents/MacOS/Perch"; mkdir -p out/shots out/pages
           perl -e 'alarm 120; exec @ARGV' "$P" --whats-new-shot "$PWD/out/pages" 2>/dev/null | head -5
-          perl -e 'alarm 60; exec @ARGV' "$P" --snapshot "$PWD/out/pages" --demo --shots settings-swoop --drawn > /dev/null 2>&1; ls out/pages | grep settings
+          perl -e 'alarm 60; exec @ARGV' "$P" --snapshot "$PWD/out/pages" --demo --shots settings-swoop --drawn -swoop.enabled YES > /dev/null 2>&1; ls out/pages | grep settings
           TZ=Europe/Lisbon perl -e 'alarm 900; exec @ARGV' "$P" --snapshot "$PWD/out/shots" --demo > out/shots.log 2>&1; echo "exit $?"; tail -5 out/shots.log
           ls out/shots | wc -l; ls out/shots | head -200
       - uses: actions/upload-artifact@v4
