@@ -15,7 +15,9 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
 - Look: Dark or Light, or greys matched to the wallpaper, with the border of the bar and the strength of the tiles;
-  a picture of your own for any app or folder in the dock, and folders in a color with a symbol or an emoji
+  a picture of your own for any app or folder in the dock, still or animated, and folders in a color with a symbol or
+  an emoji
+- Assistants: ChatGPT, Codex and Claude Code can draw an icon, animated if you like, and put it in the dock
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
@@ -138,6 +140,38 @@ The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom
 
 The notch panel's + menu has Presets for the panel.
 
+## Icons
+
+Right-click an app or a folder in the dock and choose Customize Icon, or use Settings > Icons. Choose File, Paste, or
+drop a file on the picture. Only Perch shows the new icon: Finder, Launchpad and the app itself stay as they are.
+Paste takes an animated picture as a file copied in Finder. A GIF copied from a web page comes in still, so save it first.
+
+A GIF, an animated PNG, WebP or HEIC, or a film (MP4, MOV, M4V) becomes an animated icon. It rests on its first frame,
+plays once when the pointer comes to it, and rests again. In an app group and in Active Apps it plays once the tile is
+open. Up to 6 seconds and 120 frames are kept. A square that fills its frame is cut to the rounded square of a Mac icon;
+one with a transparent background keeps its own outline. The film is made into small pictures once, when you choose it,
+so an icon at rest takes no processor time. Reduce Motion keeps every icon still, and so does switching off Settings >
+Icons > Play animated icons under the pointer.
+
+### Icons from an assistant
+
+Settings > Icons > Assistants connects ChatGPT, Codex or Claude Code. Then ask, for example, "Make an animated icon for
+Finder and put it in my Perch dock". The assistant draws the icon with code of its own and hands Perch the file; it can do
+one app or all of them, and put the originals back.
+
+- ChatGPT and Codex: Perch adds a table to `~/.codex/config.toml`, which both read, and keeps a copy of the file as it
+  was in `config.toml.before-perch`. Open them again after connecting. ChatGPT in a browser cannot reach a Mac.
+- Claude Code: Perch runs `claude mcp add` for you, at the user scope. If you set `CLAUDE_CONFIG_DIR` in `~/.zshrc`, Perch
+  does not see it. Run `claude mcp add --scope user perch -- "/Applications/Perch.app/Contents/MacOS/Perch" --mcp` in
+  Terminal then, and turn on "Let assistants change icons" yourself.
+- Anything else that starts local MCP servers: Copy Command gives the line, `"/Applications/Perch.app/Contents/MacOS/Perch" --mcp`.
+
+"Let assistants change icons" is off until you turn it on or connect one. While it is off, Perch answers nobody. While
+it is on, a program on this Mac can read from Perch the names, places and icons of your apps, of the folders in your dock
+and of any other folder whose icon you changed or that it names, and change these icons in Perch, nothing else. Perch
+sends nothing anywhere for this, but the assistant sees what it asks for, and what an assistant sees goes to its maker. An
+icon it replaces is not kept: a picture you chose yourself is gone from Perch once an assistant puts another in its place.
+
 ## Apps, links and spacers
 
 A dock does not need the row of pinned apps. Right-click the bar for Add App, Add Link and Add Spacer, or drag an
@@ -240,6 +274,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
 | Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
+| Icons | New icons for apps and folders, whether animated ones play, the assistants that may change them |
 | Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
 | Widgets | The tiles of this Space and their sizes, clock format, weather by location or city, units |
 | Spaces | Spaces and the keys that switch them |
@@ -380,6 +415,10 @@ the Dock as it found it on quit.
 
 - `Sources/Perch/DockController.swift`: dock window, placement, auto-hide
 - `Sources/Perch/DockModel.swift`: pinned apps, spacers, open apps, custom icons
+- `Sources/Perch/Icons.swift`: the picker, the folder maker and the Icons pane. `IconFilm.swift`: icons that move, from
+  the file to the frames in the dock. `IconFilmCheck.swift`: their checks
+- `Sources/Perch/AssistantServer.swift`: what an assistant sees of Perch, an MCP server (`Perch --mcp`).
+  `AssistantDoor.swift`: its way to the running Perch, and the buttons that connect an assistant
 - `Sources/Perch/Layout.swift`: tiles, Spaces, palettes and presets as data, saved as JSON
 - `Sources/Perch/Migrations.swift`: the legacy tile table, so a saved layout or notch panel still reads after a tile
   kind is retired, `--layout-check`, and the heal that runs once at launch: it puts back what features that left
@@ -488,6 +527,9 @@ prints each row that fails and the time a sheet of 300 lines takes, and exits 1 
 made-up sheets with fixed rates, never your own, and writes pictures of the window, of a copied picture and of the
 Dock tile. The pictures are drawn from the window itself, so nothing of the desktop is in them. With `--press` it
 takes fewer pictures of the window, the ones the website and the What's New page are made from.
+
+`--icon-film-check /some/folder` draws small films, makes icons of them in that folder and reads them back, then asks the
+assistants' server its questions. It prints PASS or FAIL for each and exits 1 if any failed. No icon of Perch changes.
 
 ## Live status, focus and more
 

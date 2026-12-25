@@ -325,7 +325,7 @@ final class LayoutStore: ObservableObject {
     var persists = true
     private var saveWork: DispatchWorkItem?
 
-    static var directory: URL {
+    nonisolated static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
         return base.appendingPathComponent("Perch", isDirectory: true)
@@ -534,6 +534,9 @@ final class LayoutStore: ObservableObject {
     }
 
     // MARK: Other displays
+
+    /// The Spaces that are on a display now, the one on the main display first.
+    var shown: [DockSpace] { [space] + liveDisplays.sorted().compactMap { space(onDisplay: $0) } }
 
     /// The Space a display other than the main one shows, if it has one.
     func space(onDisplay key: String) -> DockSpace? {

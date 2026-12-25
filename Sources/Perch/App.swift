@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 struct PerchMain {
     static func main() {
+        // Started by an assistant and not by a person: no app, only answers on standard output.
+        if CommandLine.arguments.contains("--mcp") { AssistantDesk.run() }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -100,6 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if LockScreenCheck.run() { return }
         // Icons: the folder maker and the picker.
         if IconCheck.run() { return }
+        // Icons that move, made and read back, and the assistant's server asked every question.
+        if IconFilmCheck.run() { return }
         // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
         if UpdateCheck.run() { return }
         // Pictures of the What's New pages.
@@ -201,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Carrier.shared.apply()
         Wheel.shared.apply()
         LockScreenMusic.shared.apply()
+        AssistantDoor.shared.apply()
         if prefs.dockEnabled {
             DockController.shared.show()
             SecondaryDocks.shared.apply()

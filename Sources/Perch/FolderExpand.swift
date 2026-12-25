@@ -541,9 +541,7 @@ private struct OverlayAppCell: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(nsImage: model.icon(for: path))
-                .resizable()
-                .interpolation(.high)
+            MovingIcon(path: path, image: model.icon(for: path), hovering: hovering)
                 .frame(width: side, height: side)
             Text(model.name(for: path))
                 .font(.system(size: 11.5, weight: .medium))
