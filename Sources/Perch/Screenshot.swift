@@ -275,9 +275,9 @@ final class Screenshotter: ObservableObject {
     }
 
     /// A picture of a display, or of a part of it in the display's own points from its top left.
-    nonisolated static func grab(display id: CGDirectDisplayID, rect: CGRect?, scale: CGFloat, hiding: Set<CGWindowID>) async -> CGImage? {
+    nonisolated static func grab(display id: CGDirectDisplayID, rect: CGRect?, scale: CGFloat, hiding: Set<CGWindowID>, pointer: Bool? = nil) async -> CGImage? {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return nil }
-        return await grab(display: id, rect: rect, scale: scale, hiding: hiding, pointer: ShotExtras.pointer, in: content)
+        return await grab(display: id, rect: rect, scale: scale, hiding: hiding, pointer: pointer ?? ShotExtras.pointer, in: content)
     }
 
     /// A picture of each display, with one look at what is on the screen for all of them. The
@@ -1633,7 +1633,8 @@ enum FreezeCheck {
             var failed = false
             let began = Date()
             let stills = await Screenshotter.grabStills(displays, hiding: [])
-            print("stills: " + String(stills.count) + " of " + String(displays.count) + " displays in " + String(Int(Date().timeIntervalSince(began) * 1000)) + " ms")
+            let took = Int(Date().timeIntervalSince(began) * 1000)
+            print("stills: \(stills.count) of \(displays.count) displays in \(took) ms")
             for screen in screens {
                 guard let id = screen.displayID else { continue }
                 guard let still = stills[id] else {
@@ -1644,7 +1645,7 @@ enum FreezeCheck {
                 let wide = Int((screen.frame.width * screen.backingScaleFactor).rounded())
                 let high = Int((screen.frame.height * screen.backingScaleFactor).rounded())
                 let sized = still.width == wide && still.height == high
-                print("display " + String(id) + ": " + (sized ? "PASS" : "FAIL") + " still " + String(still.width) + "x" + String(still.height) + " px for " + String(wide) + "x" + String(high))
+                print("display \(id): \(sized ? "PASS" : "FAIL") still \(still.width)x\(still.height) px for \(wide)x\(high)")
                 if !sized { failed = true }
                 // An area 200 by 120 points, 40 from the left and 30 from the top.
                 let area = CGRect(x: 40, y: 30, width: 200, height: 120)
@@ -1658,7 +1659,7 @@ enum FreezeCheck {
                     continue
                 }
                 let off = zip(a, b).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
-                print("display " + String(id) + ": " + (off <= 1 ? "PASS" : "FAIL") + " cut " + String(image.width) + "x" + String(image.height) + " px, largest pixel difference " + String(off))
+                print("display \(id): \(off <= 1 ? "PASS" : "FAIL") cut \(image.width)x\(image.height) px, largest pixel difference \(off)")
                 if off > 1 { failed = true }
             }
             // The clear covers. A click at the middle of each display must land on its cover. A clear

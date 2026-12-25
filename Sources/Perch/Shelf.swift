@@ -10,7 +10,9 @@ final class Shelf: ObservableObject {
     @Published var paths: [String] {
         didSet { UserDefaults.standard.set(paths, forKey: "shelf") }
     }
-    @Published var popoverOpen = false
+    @Published var popoverOpen = false {
+        didSet { if popoverOpen { HoverCards.shared.close() } }
+    }
 
     private init() {
         paths = UserDefaults.standard.stringArray(forKey: "shelf") ?? []
@@ -52,6 +54,7 @@ struct ShelfTile: View {
         .popover(isPresented: $shelf.popoverOpen, arrowEdge: .top) {
             ShelfList().environmentObject(shelf)
         }
+        .onDisappear { shelf.popoverOpen = false }
         .help("File Shelf")
     }
 }

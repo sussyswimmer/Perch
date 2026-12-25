@@ -16,7 +16,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case general, features
     case dock, appearance, layout, icons, widgets, spaces
     case notch, notices, clipboard, music, focus, daylight
-    case windows, launcher, dictation, screenshots, finder, wheel, shortcuts, carrier, portal
+    case windows, launcher, dictation, swoop, screenshots, finder, wheel, shortcuts, carrier, portal
     case panel, tools, tally, input, sound, appsSystem
     case permissions
     case cleaner
@@ -28,7 +28,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         SidebarSection(title: nil, panes: [.general, .features, .cleaner]),
         SidebarSection(title: "Dock", panes: [.dock, .appearance, .layout, .icons, .widgets, .spaces]),
         SidebarSection(title: "Notch", panes: [.notch, .notices, .clipboard, .music, .focus, .daylight]),
-        SidebarSection(title: "System", panes: [.windows, .launcher, .dictation, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
+        SidebarSection(title: "System", panes: [.windows, .launcher, .dictation, .swoop, .screenshots, .finder, .shortcuts, .input, .sound, .appsSystem]),
         SidebarSection(title: "Extras", panes: [.panel, .tools, .tally, .wheel, .carrier, .portal]),
         SidebarSection(title: "Privacy", panes: [.permissions]),
     ]
@@ -56,6 +56,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return "Windows"
         case .launcher: return "Launcher"
         case .dictation: return "Dictation"
+        case .swoop: return "Swoop"
         case .screenshots: return "Screenshots"
         case .finder: return "Finder"
         case .wheel: return "Wheel"
@@ -92,6 +93,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return "macwindow.on.rectangle"
         case .launcher: return "magnifyingglass"
         case .dictation: return "mic.fill"
+        case .swoop: return "cursorarrow.motionlines"
         case .screenshots: return "camera.viewfinder"
         case .finder: return "folder.fill"
         case .wheel: return "circle.grid.cross.fill"
@@ -121,7 +123,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .dock: return "The size of the dock, when it hides, and what it shows for open apps."
         case .appearance: return "The colors of the bar and its tiles."
         case .layout: return "The apps in the dock, their order, and the gaps between them."
-        case .icons: return "New icons for apps and folders in the dock."
+        case .icons: return "New icons for apps and folders in the dock, still or animated."
         case .widgets: return "The tiles in the dock, the clocks and the weather."
         case .spaces: return "Whole docks you switch between."
         case .notch: return "The panel at the top of the display."
@@ -133,6 +135,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return "The window switcher on ⌘ Tab, and the ring that moves windows to halves, quarters and thirds."
         case .launcher: return "Search, commands, snippets and AI answers on ⌘ Space, in place of Spotlight."
         case .dictation: return "Hold a key, speak, and the words are typed where you write."
+        case .swoop: return "Say or type what you want, and it is done on the screen in front of you."
         case .screenshots: return "Capture, annotate, pin and read the screen, in place of ⌘⇧3, 4 and 5."
         case .finder: return "Cut and paste for files, and New File in the right-click menu."
         case .wheel: return "A wheel at the pointer that converts the file you are dragging."
@@ -155,9 +158,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Icon in the menu bar", "Screen time count"]
         case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Tabs of the panel", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
         case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Applications", "Uninstall", "Reset an app", "App updates", "Full Disk Access", "Places Perch Cleaner skips"]
-        case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "A dock on every display"]
-        case .appearance: return ["Palette", "Match the wallpaper", "Border", "Tile strength", "Gauge colors"]
-        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Folder color", "Reset icon"]
+        case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "Widgets open into a card under the pointer", "A dock on every display"]
+        case .appearance: return ["Palette", "Match the wallpaper", "Border", "Tile strength", "Gauge colors", "Bright colors"]
+        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Folder color", "Reset icon", "Animated icons", "GIF", "Assistants", "ChatGPT", "Codex", "Claude Code", "MCP"]
         case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
         case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
         case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]
@@ -170,6 +173,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
         case .launcher: return ["Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets"]
         case .dictation: return ["Dictation", "Speech to text", "Voice typing", "Speak", "Microphone", "Hold to speak", "Speech model", "Parakeet", "Download the model", "Remove the model", "Credits"]
+        case .swoop: return ["Ask Swoop", "Stop Swoop", "Computer use", "Agent", "Click and type for me", "Hold a key and speak", "Ask before it sends", "Claude, ChatGPT or DeepSeek", "API key", "Model", "What leaves this Mac"]
         case .screenshots: return ["Screenshot tool", "Screenshot keys", "Freeze the screen", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved", "Open editor after capture", "Pointer in screenshots", "Old screenshots", "Open latest screenshot"]
         case .finder: return ["Cut and paste files", "New File in Finder's menu", "Return opens", "Delete moves to Trash", "Esc goes up", "Paste as file", "Reopen closed window", "Middle click sidebar", "Fit columns", "Finder on a key", "Terminal on a key", "Invert selection", "Move to folder", "Copy to folder"]
         case .wheel: return ["File wheel", "Convert a file while dragging", "File converter", "Compress", "Remove metadata", "Merge PDFs", "AirDrop", "Copy Path", "Shortcuts wheel", "Settings of the wheel"]
@@ -426,6 +430,7 @@ struct SettingsView: View {
         case .windows: WindowsPane()
         case .launcher: LauncherPane()
         case .dictation: DictationPane()
+        case .swoop: SwoopPane()
         case .screenshots: ScreenshotsPane()
         case .finder: FinderPane()
         case .wheel: WheelPane()

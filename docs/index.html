@@ -323,7 +323,7 @@ code{font-family:var(--mono);font-size:.9em}
     </div>
     <dl class="facts">
       <div><dt>Spaces</dt><dd>Several whole docks, each with its own tiles, apps and colors. Switch with <kbd>⌃⌘←</kbd> and <kbd>⌃⌘→</kbd>.</dd></div>
-      <div><dt>Three looks</dt><dd>Dark and Light, from the Perch film, or greys taken from the wallpaper. The border and the strength of the tiles are yours to set.</dd></div>
+      <div><dt>Looks</dt><dd>Dark and Light, from the Perch film, six bright colors, four deep ones, or the colors of the wallpaper. The border and the strength of the tiles are yours to set.</dd></div>
       <div><dt>Every display</dt><dd>Each extra display can have a dock that shows a Space of its own.</dd></div>
       <div><dt>Window previews</dt><dd>Hover an open app to see its windows. Click one to bring it forward.</dd></div>
     </dl>
@@ -432,7 +432,7 @@ code{font-family:var(--mono);font-size:.9em}
     <div>
       <p class="label">Privacy</p>
       <h2>What leaves your Mac.</h2>
-      <p>Perch has no account and no server of its own. Your layout, clips and logs are files in your own Library folder. Only the features listed here use the network.</p>
+      <p>Perch has no account. Its one server only checks your license. Your layout, clips and logs are files in your own Library folder. Only the features listed here use the network.</p>
       <p>Clipboard history, link previews and location are off until you turn them on. macOS asks before Perch can use a permission, and Perch asks only when a feature needs it. <a href="https://github.com/sussyswimmer/Perch#permissions">See every permission</a>.</p>
     </div>
     <div>
@@ -443,6 +443,11 @@ code{font-family:var(--mono);font-size:.9em}
         <li><b>Spotify</b><span>The artwork of a Spotify track. Up Next too, if you sign in with a Client ID of your own.</span></li>
         <li><b>open.er-api.com</b><span>Currency rates, when the launcher or the calculator has to turn one currency into another. Rates are kept for twelve hours, and nothing you wrote is sent.</span></li>
         <li><b>Sites you add</b><span>A link tile fetches the picture of its site once. Link previews in the clipboard open the copied address, and are off by default.</span></li>
+        <li><b>Anthropic, OpenAI, DeepSeek</b><span>Swoop, off by default, sends a picture of your display, your request, the time and the name of the app and window in front to the one you chose, for each step. AI answers in the launcher send your question to Anthropic or DeepSeek. Both need an API key of your own.</span></li>
+        <li><b>Apple</b><span>The speed test in the menu bar panel, when you press it, sends and fetches test data with the tool built into macOS.</span></li>
+        <li><b>GitHub</b><span>New versions of Perch, and the speech model when you download it for dictation.</span></li>
+        <li><b>App makers</b><span>App Updates, when you use it, asks the App Store and the makers of your apps for their newest versions.</span></li>
+        <li><b>maxwellolander.site</b><span>Your license, when you enter it and once a day. It gets the key, the model of your Mac and a hash of its hardware ID.</span></li>
       </ul>
     </div>
   </div>
@@ -463,7 +468,7 @@ code{font-family:var(--mono);font-size:.9em}
       </ol>
       <div class="side">
         <h3>Or build it yourself</h3>
-        <p>Perch is about 70,000 lines of Swift with no dependencies. It needs the Xcode Command Line Tools, not Xcode.</p>
+        <p>Perch is about 80,000 lines of Swift with no dependencies. It needs the Xcode Command Line Tools, not Xcode.</p>
         <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/sussyswimmer/Perch.git
 cd Perch
 ./build.sh
@@ -482,7 +487,7 @@ open build/Perch.app</code></pre>
 
 <footer class="foot">
   <div class="wrap">
-    <p class="meta">Perch 0.18.1. This page loads no fonts, scripts or trackers from other sites.</p>
+    <p class="meta">Perch 0.19.0. This page loads no fonts, scripts or trackers from other sites.</p>
     <nav aria-label="Project links">
       <a href="https://github.com/sussyswimmer/Perch">Source</a>
       <a href="https://github.com/sussyswimmer/Perch#readme">Manual</a>

@@ -102,9 +102,9 @@ private func hourly() -> PeriodicTimelineSchedule {
     .periodic(from: Calendar.current.startOfDay(for: Date()), by: 3600)
 }
 
-/// The color of a weekday name and of today: the ink at full strength, never calendar red.
+/// The color of a weekday name and of today: the accent of a look in color, else the ink at full strength.
 private func dayColor(_ t: TileStyle) -> Color {
-    t.fg
+    t.vivid ? t.accent : t.fg
 }
 
 struct DateTile: View {
@@ -304,12 +304,15 @@ final class CalendarService: ObservableObject {
     func loadDay(_ date: Date) {
         let from = Calendar.current.startOfDay(for: date)
         if from != dayShown { dayShown = from }
-        guard !demo else { return }
-        guard access == .granted, let to = Calendar.current.date(byAdding: .day, value: 1, to: from) else {
-            day = []
-            return
-        }
-        day = store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil))
+        if !demo { day = events(on: from) }
+    }
+
+    /// The events of one day, for a view that chooses its own day.
+    func events(on date: Date) -> [DayEvent] {
+        let from = Calendar.current.startOfDay(for: date)
+        if demo { return Calendar.current.isDateInToday(date) ? day : [] }
+        guard access == .granted, let to = Calendar.current.date(byAdding: .day, value: 1, to: from) else { return [] }
+        return store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil))
             .sorted { $0.startDate < $1.startDate }
             .map { event in
                 DayEvent(
@@ -322,6 +325,25 @@ final class CalendarService: ObservableObject {
                     place: event.location ?? ""
                 )
             }
+    }
+
+    /// The days of a month, by number, that have an event in them.
+    func busyDays(inMonthOf date: Date) -> Set<Int> {
+        let calendar = Calendar.current
+        if demo { return calendar.isDate(date, equalTo: Date(), toGranularity: .month) ? [2, 5, 9, 10, 16, 18, 24, 27] : [] }
+        guard access == .granted, let month = calendar.dateInterval(of: .month, for: date) else { return [] }
+        var days = Set<Int>()
+        for event in store.events(matching: store.predicateForEvents(withStart: month.start, end: month.end, calendars: nil)) {
+            // An event that runs over several days marks each of them. It ends before its last moment.
+            var day = calendar.startOfDay(for: max(event.startDate, month.start))
+            let end = min(event.endDate, month.end)
+            repeat {
+                days.insert(calendar.component(.day, from: day))
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next
+            } while day < end
+        }
+        return days
     }
 
     @Published private(set) var access: Access = .notAsked
