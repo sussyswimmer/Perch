@@ -728,7 +728,7 @@ struct PermissionsPane: View {
                     )
                 }
                 SettingsSection("Privacy") {
-                    Text("Leaves this Mac only for: weather (Open-Meteo), Spotify artwork and queue, lyrics (LRCLIB), link previews when on, the pictures of link tiles, AI answers (your provider, your key), Swoop when on (pictures of your screen and your request, to the service you chose), web searches, currency rates, your license, updates of Perch and your apps, and the speech model.")
+                    Text("Leaves this Mac only for: weather (Open-Meteo), Spotify artwork and queue, lyrics (LRCLIB), link previews when on, the pictures of link tiles, AI answers (your provider, your key), Swoop when on (pictures of your screen and your request, to the service you chose), web searches, currency rates, the speed test (Apple), your license, updates of Perch and your apps, and the speech model.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

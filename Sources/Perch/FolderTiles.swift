@@ -55,6 +55,8 @@ extension View {
             background(AnchorView(anchor: anchor)).contentShape(Rectangle())
         }
         .buttonStyle(StillButtonStyle())
+        // The pictures of bars and the edit modes take the mouse from their tiles, not the Tab key.
+        .focusable(false)
     }
 }
 
@@ -199,7 +201,6 @@ struct FolderTile: View {
                     .fill(t.fg)
                     .frame(width: 7 * t.u, height: 7 * t.u)
                     .padding(5 * t.u)
-                    .accessibilityLabel("New files")
             }
         }
         .onHoverAlways { hovering = $0 }
@@ -219,6 +220,7 @@ struct FolderTile: View {
             TileMenu(spec: spec)
         }
         .accessibilityLabel(name)
+        .accessibilityValue(watch.fresh > 0 ? "New files" : "")
         .accessibilityAddTraits(.isButton)
         .help(name)
     }
