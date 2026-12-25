@@ -8,8 +8,8 @@ import SwiftUI
 // SwoopBrain.swift, the clicks and keys are in SwoopHands.swift, and what it asks about first is
 // in SwoopRules.swift.
 //
-// Only a person asks. None of its rows is among the commands the launcher's AI model may run
-// (Launcher.controlEntries), so an answer there never turns into clicks.
+// None of its rows is among the commands the launcher's AI model may run
+// (Launcher.controlEntries).
 
 @MainActor
 final class Swoop: ObservableObject {
@@ -681,12 +681,22 @@ struct SwoopBox: View {
         case .working(let step):
             pill {
                 DictationLines(level: 0, writing: true).frame(width: 46, height: 16)
-                Text(step)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Film.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(width: 300, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(step)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Film.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    // macOS keeps the keys from Perch while a password field has them, Esc as well.
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        if FocusCheck.secureInput {
+                            Text("Esc cannot stop it now. A click does.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Film.secondary)
+                        }
+                    }
+                }
+                .frame(width: 300, alignment: .leading)
                 Button("Stop") { swoop.stop() }
                     .buttonStyle(FilmButtonStyle(kind: .secondary, height: 24))
             }
@@ -829,8 +839,8 @@ struct SwoopPane: View {
                     asking
                     model
                     SettingsSection("Safety") {
-                        ToggleRow(title: "Ask before it sends, deletes or quits", caption: "It goes by the name of the button it is about to press, so a button without a name can get by. Before it pays, it always asks.", isOn: $swoop.asks)
-                        SettingsLabel(title: "Esc stops it", caption: "So does any click or key of your own. While it asks you something, Esc means no and nothing else stops it.")
+                        ToggleRow(title: "Ask before it sends, deletes or quits", caption: "It goes by the name of the button it is about to press, so a button without a name can get by. One yes to quitting an app holds for the rest of the request. Before it pays, it always asks.", isOn: $swoop.asks)
+                        SettingsLabel(title: "Esc stops it", caption: "So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from Perch, and only a click or Stop ends it. While it asks you something, Esc means no and nothing else stops it.")
                         SettingsLabel(title: "What it stays out of", caption: "Password fields, password managers, and the questions macOS asks about permissions.")
                     }
                     permissions

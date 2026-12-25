@@ -29,6 +29,8 @@ enum SwoopEyes {
         var focus: SwoopThing?
         /// The button Return presses in the window in front.
         var standard: SwoopThing?
+        /// The app is too busy to say what has the keyboard.
+        var silent = false
     }
 
     private static let patience: Float = 0.6
@@ -84,6 +86,8 @@ enum SwoopEyes {
         thing.label = String(words.joined(separator: " ").prefix(300))
         if thing.isText {
             thing.hint = ["AXPlaceholderValue", "AXIdentifier", "AXDOMIdentifier", "AXRoleDescription"].compactMap { axString(element, $0) }.joined(separator: " ")
+        } else if thing.role == "AXMenuItem" {
+            thing.hint = axString(element, "AXMenuItemCmdChar") ?? ""
         }
         return thing
     }
@@ -130,7 +134,15 @@ enum SwoopEyes {
         let (app, title) = name(of: pid)
         let element = application(pid)
         var hand = Hand()
-        if let focus = other(element, "AXFocusedUIElement") { hand.focus = describe(focus, app: app, name: title) }
+        var ref: CFTypeRef?
+        let answer = AXUIElementCopyAttributeValue(element, "AXFocusedUIElement" as CFString, &ref)
+        if answer == .success, let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() {
+            let focus = ref as! AXUIElement
+            AXUIElementSetMessagingTimeout(focus, patience)
+            hand.focus = describe(focus, app: app, name: title)
+        }
+        hand.silent = answer == .cannotComplete
+        if hand.silent { return hand }
         if let window = other(element, "AXFocusedWindow"), let button = other(window, "AXDefaultButton") { hand.standard = describe(button, app: app, name: title) }
         return hand
     }
@@ -254,6 +266,8 @@ final class SwoopHands: SwoopWorld {
     private var held = false
     /// What was typed since the last Return, to show before a line runs in a terminal.
     private var typed = ""
+    /// When a click or a key last could have given the keyboard to another field.
+    private var moved = Date.distantPast
     /// Sorts of steps that one yes covers for the whole request.
     private var granted = Set<SwoopStake>()
     /// A yes to the model's own question. It covers one step of that sort, soon after.
@@ -391,7 +405,7 @@ final class SwoopHands: SwoopWorld {
         case .drag(let from, let to, let through, let holding):
             let start = try place(from), end = try place(to), between = try through.map(place)
             try await clear(start, asking: false)
-            try await clear(end, asking: true)
+            try await clear(end, asking: true, dropping: true)
             await drag(from: start, along: between + [end], flags: Self.flags(holding))
         case .move(let at):
             await glide(to: try place(at), flags: [])
@@ -407,6 +421,7 @@ final class SwoopHands: SwoopWorld {
             } else {
                 mouse(.leftMouseUp, at: point)
                 held = false
+                moved = Date()
             }
         case .scroll(let way, let amount, let at, let holding):
             let point = try at.map(place) ?? Self.pointer
@@ -446,10 +461,13 @@ final class SwoopHands: SwoopWorld {
     }
 
     /// Makes sure a click may land here, and asks the person first when it has to.
-    private func clear(_ point: CGPoint, asking: Bool) async throws {
+    private func clear(_ point: CGPoint, asking: Bool, dropping: Bool = false) async throws {
         guard !isPerch(at: point) else { throw Self.perch }
         let spot = await Task.detached { SwoopEyes.spot(at: point) }.value
         guard !spot.closed else { throw SwoopNo("A password manager or a question from macOS is there. It is kept out of the pictures and cannot be clicked. The user has to do that part.") }
+        // Text dropped on a password field, and Paste chosen from a menu, would fill it in.
+        if dropping, spot.thing?.secure == true { throw Self.secret }
+        if let thing = spot.thing, SwoopRules.pastes(thing) { _ = try await writing() }
         guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing) else { return }
         guard try await consent(stake, SwoopRules.question(stake, thing)) else { return }
         // Time went by while the person read it.
@@ -570,6 +588,7 @@ final class SwoopHands: SwoopWorld {
                 self.mouse(down, at: point, button: which, clicks: count, flags: flags)
                 await Self.pause(0.03)
                 self.mouse(up, at: point, button: which, clicks: count, flags: flags)
+                self.moved = Date()
                 await Self.pause(0.04)
             }
         }
@@ -596,6 +615,7 @@ final class SwoopHands: SwoopWorld {
             await Self.pause(0.15)
             self.mouse(.leftMouseUp, at: Task.isCancelled ? Self.pointer : last, flags: flags)
             self.held = false
+            self.moved = Date()
         }
     }
 
@@ -637,12 +657,33 @@ final class SwoopHands: SwoopWorld {
 
     private static let secret = SwoopNo("A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). Nothing was typed. Ask the user to do this part.")
 
+    /// The same for something that would be written there. Throws when that is a password field.
+    private func writing() async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
+        // An app needs a moment to say that a click or a Tab went to another field.
+        let left = 0.25 - Date().timeIntervalSince(moved)
+        if left > 0 { await Self.pause(left) }
+        var now = try await hand()
+        if now.hand.silent {
+            await Self.pause(0.5)
+            now = try await hand()
+        }
+        guard now.hand.focus?.secure != true, !FocusCheck.secureInput else { throw Self.secret }
+        guard !now.hand.silent else { throw SwoopNo("The app in front is busy and does not say which field has the keyboard, so nothing was typed. Wait a little and look again.") }
+        return now
+    }
+
+    /// Time went by while the person read a question, and they may have clicked elsewhere.
+    private func still(_ app: NSRunningApplication?, writes: Bool) async throws {
+        await makeRoom()
+        let now = try await writes ? writing() : hand()
+        guard now.app?.processIdentifier == app?.processIdentifier else { throw SwoopNo("The user agreed, but another app is in front now. Look again before you go on.") }
+    }
+
     private func type(_ text: String) async throws {
-        let (app, hand) = try await hand()
-        guard hand.focus?.secure != true, !FocusCheck.secureInput else { throw Self.secret }
+        let (app, _) = try await writing()
         let bundle = app?.bundleIdentifier ?? ""
         let place = SwoopThing(app: bundle, appName: app?.localizedName ?? "")
-        if SwoopRules.hasCard(text) { try await consent(.card, SwoopRules.question(.card, place)) }
+        if SwoopRules.hasCard(text), try await consent(.card, SwoopRules.question(.card, place)) { try await still(app, writes: true) }
         // A line break at the end is a press of Return, and is treated like one.
         var body = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var returns = 0
@@ -650,7 +691,7 @@ final class SwoopHands: SwoopWorld {
             body.removeLast()
             returns += 1
         }
-        if SwoopRules.isTerminal(bundle), body.contains("\n") { try await consent(.run, SwoopRules.question(.run, place, typed: typed + body)) }
+        if SwoopRules.isTerminal(bundle), body.contains("\n"), try await consent(.run, SwoopRules.question(.run, place, typed: typed + body)) { try await still(app, writes: true) }
         if !body.isEmpty {
             await insert(body)
             typed += body
@@ -691,9 +732,9 @@ final class SwoopHands: SwoopWorld {
     }
 
     private func press(_ stroke: SwoopStroke, times: Int) async throws {
-        let (app, hand) = try await hand()
         // Return and Space would press the button of a password question, and letters would fill it in.
-        if FocusCheck.secureInput || hand.focus?.secure == true, stroke.isReturn || stroke.writes { throw Self.secret }
+        let writes = stroke.isReturn || stroke.writes
+        let (app, hand) = try await writes ? writing() : hand()
         let code = code(stroke)
         if let code {
             var mods: UInt32 = 0
@@ -706,12 +747,11 @@ final class SwoopHands: SwoopWorld {
             }
         }
         let bundle = app?.bundleIdentifier ?? ""
-        if let stake = SwoopRules.key(stroke, front: bundle, focus: hand.focus, standard: hand.standard) {
+        let stake = SwoopRules.key(stroke, front: bundle, focus: hand.focus, standard: hand.standard)
+        if let stake {
             var place = hand.focus ?? SwoopThing(app: bundle)
             place.appName = app?.localizedName ?? ""
-            if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed)), front?.processIdentifier != app?.processIdentifier {
-                throw SwoopNo("The user agreed, but another app is in front now. Look again before you press it.")
-            }
+            if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed)) { try await still(app, writes: writes) }
         }
         guard let code else {
             // No key of this layout types it by itself.
@@ -723,12 +763,12 @@ final class SwoopHands: SwoopWorld {
             Synthetic.press(code, flags: Self.flags(stroke), source: source)
             await Self.pause(0.025)
         }
-        if stroke.isReturn { typed = "" }
+        if stroke.isReturn || stake == .run { typed = "" }
+        if !stroke.writes { moved = Date() }
     }
 
     private func hold(_ strokes: [SwoopStroke], _ seconds: Double) async throws {
-        let (_, hand) = try await hand()
-        guard hand.focus?.secure != true, !FocusCheck.secureInput else { throw Self.secret }
+        _ = try await writing()
         guard !strokes.contains(where: { $0.isReturn || $0.mods.contains(.command) }) else { throw SwoopNo("Return and shortcuts with Command are pressed with the key action, not held.") }
         let codes = strokes.compactMap { stroke in code(stroke).map { ($0, Self.flags(stroke)) } }
         for down in [true, false] {

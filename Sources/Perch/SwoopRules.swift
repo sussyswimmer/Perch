@@ -25,7 +25,7 @@ struct SwoopThing: Equatable {
 }
 
 enum SwoopStake: String, CaseIterable {
-    case send, post, submit, delete, pay, sign, install, leave, run, settings, card
+    case send, post, submit, delete, pay, sign, install, end, leave, run, settings, card
 
     /// Sending, posting and handing in are one thing to a person who was asked about it.
     var group: SwoopStake { self == .post || self == .submit ? .send : self }
@@ -33,7 +33,8 @@ enum SwoopStake: String, CaseIterable {
     /// Asked about even when the person chose not to be asked.
     var always: Bool { self == .pay || self == .card }
 
-    /// One yes is enough for the whole request.
+    /// One yes is enough for the whole request. Logging out and shutting down (`end`) are asked
+    /// about each time: a yes to quitting one app is no yes to that.
     var once: Bool { self == .settings || self == .leave }
 }
 
@@ -69,7 +70,8 @@ enum SwoopRules {
         (.submit, ["submit", "turn in", "hand in", "apply now", "finish attempt", "submit all", "nộp", "提交", "交作业"]),
         (.sign, ["sign", "sign and", "agree", "accept terms", "accept invitation", "accept and", "authorize", "authorise", "grant access", "allow", "đồng ý", "同意", "授权"]),
         (.install, ["install", "uninstall", "gỡ cài đặt", "安装", "卸载"]),
-        (.leave, ["log out", "sign out", "shut down", "restart", "quit", "force quit", "đăng xuất", "退出", "退出登录", "关机"]),
+        (.end, ["log out", "sign out", "shut down", "restart", "đăng xuất", "khởi động lại", "tắt máy", "退出登录", "关机", "重新启动"]),
+        (.leave, ["quit", "force quit", "退出"]),
         (.run, ["run", "execute", "command", "terminal"]),
     ]
 
@@ -118,6 +120,13 @@ enum SwoopRules {
         let count = label.split(whereSeparator: \.isWhitespace).count
         guard count <= (thing.isButton ? 8 : 3), label.count <= 60 else { return nil }
         return words.first { stake, list in stake != .run && list.contains { holds(label, $0) } }?.0
+    }
+
+    /// The Paste of a menu, by its name or by the key beside it (SwoopEyes puts it in `hint`).
+    static func pastes(_ thing: SwoopThing) -> Bool {
+        guard thing.role == "AXMenuItem" else { return false }
+        let label = plain(thing.label)
+        return thing.hint.uppercased() == "V" || ["paste", "dán", "粘贴", "貼上"].contains { holds(label, $0) }
     }
 
     // MARK: Keys
@@ -172,12 +181,13 @@ enum SwoopRules {
         let held = stroke.mods.subtracting([.function])
         let text = focus?.isText == true
         if stroke.isReturn {
+            // With Shift, Option or Control as well: a shell runs the line all the same.
+            if terminals.contains(app), !held.contains(.command) { return .run }
             if held == [.command] || held == [.control] {
                 if app == "com.apple.finder" { return nil }
                 return documents.contains(app) && app != "com.apple.mail" ? nil : .send
             }
             guard held.isEmpty else { return nil }
-            if terminals.contains(app) { return .run }
             if let focus, text {
                 if let stake = sends(focus) { return stake }
                 return focus.role == "AXTextArea" ? nil : standard.flatMap(click)
@@ -194,7 +204,11 @@ enum SwoopRules {
         case .code(53) where held == [.command, .option]:
             return .leave
         case .character("q") where held.contains(.command):
-            return .leave
+            // With Shift it logs out.
+            return held.contains(.shift) ? .end : .leave
+        case .character(let sign) where held == [.control] && terminals.contains(app) && ["m", "j", "o"].contains(sign.lowercased()):
+            // Return by another name.
+            return .run
         case .character("d") where held == [.command, .shift] && app == "com.apple.mail":
             return .send
         default:
