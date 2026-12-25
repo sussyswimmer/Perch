@@ -555,7 +555,7 @@ struct MusicControls: View {
     }
 }
 
-private struct VolumePopover: View {
+struct VolumePopover: View {
     @ObservedObject private var media = MediaController.shared
     @State private var level = 50.0
 
@@ -815,6 +815,8 @@ struct FloatOnDrag: ViewModifier {
                         let out = upward ? min(value.translation.height, 0) : max(value.translation.height, 0)
                         // A drag that goes mostly sideways is the progress bar being moved, not this.
                         guard pull != .zero || abs(out) > abs(value.translation.width) * 1.2 else { return }
+                        // The card of the tile would hide where the player is going.
+                        if upward, pull == .zero { HoverCards.shared.close() }
                         pull = CGSize(width: value.translation.width, height: out)
                     }
                     .onEnded { _ in

@@ -420,9 +420,10 @@ struct MusicTile: View {
         }
     }
 
-    /// The "tint" style in the film's look: a dark grey as light as the artwork, never its hue.
+    /// The "tint" style: the artwork's color, deep enough for white type, or in a look of greys a
+    /// dark grey as light as the artwork.
     private func artGrey(_ tint: Color) -> Color {
-        Color(white: 0.06 + 0.24 * min(max(tint.luminance, 0), 1))
+        t.vivid ? tint.blended(with: .black, by: 0.5) : Color(white: 0.06 + 0.24 * min(max(tint.luminance, 0), 1))
     }
 
     var body: some View {

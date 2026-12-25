@@ -123,6 +123,14 @@ enum FeatureCatalog {
             set: { Prefs.shared.previews = $0 }
         ),
         FeatureSwitch(
+            id: "dock.cards", title: "Widgets that open into cards", needs: "dock",
+            isOn: { Prefs.shared.hoverCards },
+            set: {
+                Prefs.shared.hoverCards = $0
+                if !$0 { HoverCards.shared.close() }
+            }
+        ),
+        FeatureSwitch(
             id: "icons", title: "Custom icons",
             isOn: { IconStudio.shared.enabled },
             set: { IconStudio.shared.enabled = $0 }

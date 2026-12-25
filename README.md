@@ -11,12 +11,15 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Widgets: dot-matrix, digital and Numerals clocks and a time converter; date, month, days left, Daylight, next events;
   a system monitor (CPU, GPU, memory, temperature and fan); CPU, memory, network, disk, battery, memory and CPU by app;
   now playing (Music and Spotify); Pomodoro, Focus and background sound; weather; the total of a Calculator sheet
+- Widgets that open: rest the pointer on a clock, date, weather, music or system widget and it grows into a card out of
+  the bar. The card of the time converter has a globe: click any place on Earth to put its time on the tile. The other
+  clocks have the globe too, and share one list of cities
+- Looks: dark and light, six bright colors, four deep ones, or the colors of the wallpaper
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
-- Look: Dark or Light, or greys matched to the wallpaper, with the border of the bar and the strength of the tiles;
-  a picture of your own for any app or folder in the dock, still or animated, and folders in a color with a symbol or
-  an emoji
+- Also yours to set: the border of the bar and the strength of the tiles; a picture of your own for any app or folder in the
+  dock, still or animated, and folders in a color with a symbol or an emoji
 - Assistants: ChatGPT, Codex and Claude Code can draw an icon, animated if you like, and put it in the dock
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
@@ -132,9 +135,14 @@ waits, so two wheels never open on one drag.
 ## Editing the dock
 
 Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
-place. Add Widgets opens the library: every tile with a live preview, and nine presets (a preset replaces the tiles
+place. Add Widgets opens the library: every tile with a live preview, and twelve presets (a preset replaces the tiles
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
 onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Customize Icon.
+
+Rest the pointer on a clock or the time converter to open its card. Drag the globe to turn it, scroll to come nearer,
+and click a place to add it; on open land or at sea the time zone of that spot is used. Click a city first to replace
+it, or type a name in Add City. Drag the small curve to try another time. The globe works without a connection. The
+cards can be turned off in Settings, Dock.
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder.
 
@@ -272,7 +280,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
 | Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
-| Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
+| Dock | Size, magnification, auto-hide, widgets that open into cards, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
 | Icons | New icons for apps and folders, whether animated ones play, the assistants that may change them |
 | Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
@@ -426,6 +434,10 @@ the Dock as it found it on quit.
 - `Sources/Perch/DockView.swift`: the bar. `TileChrome.swift`: what every tile shares (colors, shell, gauges, edit mode)
 - `Sources/Perch/DotMatrix.swift`: the dot renderer behind the clock, the day grids and the dot glyphs
 - `Sources/Perch/SystemStats.swift`, `StatsWidgets.swift`: sensors and the system tiles
+- `Sources/Perch/HoverCards.swift`, `HoverCardViews.swift`: the cards that widgets open into: their window and shape,
+  and what each holds
+- `Sources/Perch/Globe.swift`, `GlobeView.swift`, `GlobeData.swift`: places, time zones and the sun as plain
+  calculation; the globe; its data, written by `Scripts/make-globe-data.py`
 - `Sources/Perch/TimeWidgets.swift`, `Widgets.swift` (music), `Pomodoro.swift`, `Weather.swift`, `Extras.swift` (background sound)
 - `Sources/Perch/FolderTiles.swift`, `Tiles.swift`, `Shelf.swift`: apps, folders and utility tiles
 - `Sources/Perch/Spaces.swift`, `Library.swift`: Space switcher and keys, widget library
@@ -483,7 +495,7 @@ each style, an open folder and a focus session (`*-focus.png` the pill, `*-focus
 | `--edit` | Edit mode |
 | `--dock-only` | Only `dock.png` |
 | `--demo-focus` | A focus session under way, for the Focus tile (`--tiles focus,focus:wide --dock-only`) |
-| `--shots focus` | Only the notch, music and folder pictures whose name has that text in it |
+| `--shots focus` | Only the notch, music, card and folder pictures whose name has that text in it (`--shots card-`, `--shots look-`) |
 
 Any plain setting can be tried without saving it: `-iconSize 44`, `-showSpaces NO`.
 

@@ -1,0 +1,10 @@
+The globe of the world clock (Sources/Perch/GlobeData.swift)
+
+Land and cities: made with Natural Earth, naturalearthdata.com. Public domain.
+
+Time zones: derived from Timezone Boundary Builder, github.com/evansiroky/timezone-boundary-builder,
+made from OpenStreetMap data, (c) OpenStreetMap contributors, openstreetmap.org/copyright.
+Available under the Open Database License 1.0, opendatacommons.org/licenses/odbl/1-0/.
+
+The main places of the time zones without a city: the tz database (zone.tab), iana.org/time-zones.
+Public domain.

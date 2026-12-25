@@ -113,6 +113,9 @@ final class SecondaryDocks {
         return dock
     }
 
+    func panel(for key: String) -> NSWindow? { docks[key]?.panel }
+    func screenFrame(for key: String) -> CGRect { docks[key]?.screenFrame ?? .zero }
+
     /// Auto-hide, the same way the main dock does it.
     private func tick() {
         let prefs = Prefs.shared
@@ -131,7 +134,7 @@ final class SecondaryDocks {
                 continue
             }
             let bar = NSRect(x: frame.minX, y: dock.screenFrame.minY, width: frame.width, height: max(frame.height - 30, 20))
-            if DockUI.shared.popover != nil || FolderOverlay.shared.isOpen || bar.insetBy(dx: -16, dy: -16).contains(mouse) {
+            if DockUI.shared.popover != nil || HoverCards.shared.open || FolderOverlay.shared.isOpen || bar.insetBy(dx: -16, dy: -16).contains(mouse) {
                 dock.lastInside = Date()
             } else if Date().timeIntervalSince(dock.lastInside) > prefs.hideDelay {
                 set(dock, hidden: true)
@@ -158,6 +161,15 @@ struct SecondaryDockView: View {
     @ObservedObject private var store = LayoutStore.shared
     @ObservedObject private var prefs = Prefs.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var cardHost: CardHost
+
+    init(displayKey: String) {
+        self.displayKey = displayKey
+        _cardHost = State(initialValue: CardHost(
+            window: { SecondaryDocks.shared.panel(for: displayKey) },
+            screen: { SecondaryDocks.shared.screenFrame(for: displayKey) }
+        ))
+    }
 
     var body: some View {
         if let space = store.space(onDisplay: displayKey) {
@@ -176,6 +188,7 @@ struct SecondaryDockView: View {
                         StaticAppsRow(pinned: space.pinned, size: size)
                     } else {
                         TileContent(spec: tile).contextMenu { TileMenu(spec: tile) }
+                            .modifier(HoverCardTile(spec: tile, look: look, host: cardHost))
                     }
                 }
             }
@@ -183,6 +196,7 @@ struct SecondaryDockView: View {
             .padding(.top, 8)
             .padding(.bottom, 11)
             .background(BarSurface(look: look, radius: CGFloat(look.radius) * size / 56))
+            .modifier(CardBar(host: cardHost, radius: CGFloat(look.radius) * size / 56))
             .environment(\.tile, TileStyle(h: size, look: look))
             .foregroundStyle(Prefs.foreground(tint: Color(hex: look.barHex), opacity: look.barOpacity, blur: look.blur))
             .contextMenu { menu(space) }
