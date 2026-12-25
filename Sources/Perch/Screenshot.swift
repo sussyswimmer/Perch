@@ -1633,7 +1633,8 @@ enum FreezeCheck {
             var failed = false
             let began = Date()
             let stills = await Screenshotter.grabStills(displays, hiding: [])
-            print("stills: " + String(stills.count) + " of " + String(displays.count) + " displays in " + String(Int(Date().timeIntervalSince(began) * 1000)) + " ms")
+            let took = Int(Date().timeIntervalSince(began) * 1000)
+            print("stills: \(stills.count) of \(displays.count) displays in \(took) ms")
             for screen in screens {
                 guard let id = screen.displayID else { continue }
                 guard let still = stills[id] else {
