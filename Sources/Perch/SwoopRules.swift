@@ -104,7 +104,11 @@ enum SwoopRules {
     // MARK: Clicks
 
     static func click(_ thing: SwoopThing) -> SwoopStake? {
-        if thing.app.lowercased() == "com.apple.systempreferences", ["AXCheckBox", "AXSwitch", "AXButton", "AXPopUpButton", "AXRadioButton", "AXSlider"].contains(thing.role) { return .settings }
+        if thing.app.lowercased() == "com.apple.systempreferences", ["AXCheckBox", "AXSwitch", "AXButton", "AXPopUpButton", "AXRadioButton", "AXSlider"].contains(thing.role) {
+            // Restart Now is more than a setting.
+            let label = plain(thing.label)
+            return words.contains { stake, list in stake == .end && list.contains { holds(label, $0) } } ? .end : .settings
+        }
         guard !thing.isText else { return nil }
         let label = plain(thing.label)
         // "Delete…" opens a window that asks again.
@@ -258,6 +262,9 @@ enum SwoopRules {
         switch stake {
         case .run:
             let line = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let press, press.hasPrefix("⌃"), press.count == 2 {
+                return "Press " + press + place + "?" + (line.isEmpty ? "" : " It may run what is typed there.\n" + String(line.prefix(300)))
+            }
             return line.isEmpty ? "Press Return" + place + "?" : "Run this" + place + "?\n" + String(line.prefix(300))
         case .card: return "Type a card number" + place + "?"
         case .settings: return "Change something in System Settings?"

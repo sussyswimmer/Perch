@@ -655,7 +655,7 @@ final class SwoopHands: SwoopWorld {
         return (app, await Task.detached { SwoopEyes.hand(pid: pid) }.value)
     }
 
-    private static let secret = SwoopNo("A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). Nothing was typed. Ask the user to do this part.")
+    private static let secret = SwoopNo("A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). This was not done. Ask the user to do this part.")
 
     /// The same for something that would be written there. Throws when that is a password field.
     private func writing() async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
@@ -667,8 +667,10 @@ final class SwoopHands: SwoopWorld {
             await Self.pause(0.5)
             now = try await hand()
         }
+        // The person may have taken over during the wait.
+        try Task.checkCancellation()
         guard now.hand.focus?.secure != true, !FocusCheck.secureInput else { throw Self.secret }
-        guard !now.hand.silent else { throw SwoopNo("The app in front is busy and does not say which field has the keyboard, so nothing was typed. Wait a little and look again.") }
+        guard !now.hand.silent else { throw SwoopNo("The app in front is busy and does not say which field has the keyboard, so this was not done. Wait a little and look again.") }
         return now
     }
 
@@ -691,14 +693,19 @@ final class SwoopHands: SwoopWorld {
             body.removeLast()
             returns += 1
         }
-        if SwoopRules.isTerminal(bundle), body.contains("\n"), try await consent(.run, SwoopRules.question(.run, place, typed: typed + body)) { try await still(app, writes: true) }
+        let lines = SwoopRules.isTerminal(bundle) && body.contains("\n")
+        if lines, try await consent(.run, SwoopRules.question(.run, place, typed: typed + body)) { try await still(app, writes: true) }
         if !body.isEmpty {
             await insert(body)
             typed += body
         }
         if returns > 0 {
             await Self.pause(0.1)
-            try await press(SwoopStroke(key: .code(SwoopStroke.returnKey), name: "Return"), times: min(returns, 5))
+            do {
+                try await press(SwoopStroke(key: .code(SwoopStroke.returnKey), name: "Return"), times: min(returns, 5), agreed: lines)
+            } catch let no as SwoopNo where !body.isEmpty {
+                throw SwoopNo("The text was typed, but Return was not pressed. Do not type it again. " + no.text)
+            }
         }
     }
 
@@ -731,7 +738,8 @@ final class SwoopHands: SwoopWorld {
         return flags
     }
 
-    private func press(_ stroke: SwoopStroke, times: Int) async throws {
+    /// `agreed`: the person was asked about running these lines a moment ago.
+    private func press(_ stroke: SwoopStroke, times: Int, agreed: Bool = false) async throws {
         // Return and Space would press the button of a password question, and letters would fill it in.
         let writes = stroke.isReturn || stroke.writes
         let (app, hand) = try await writes ? writing() : hand()
@@ -748,7 +756,7 @@ final class SwoopHands: SwoopWorld {
         }
         let bundle = app?.bundleIdentifier ?? ""
         let stake = SwoopRules.key(stroke, front: bundle, focus: hand.focus, standard: hand.standard)
-        if let stake {
+        if let stake, !(agreed && stake == .run) {
             var place = hand.focus ?? SwoopThing(app: bundle)
             place.appName = app?.localizedName ?? ""
             if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed)) { try await still(app, writes: writes) }
@@ -768,8 +776,11 @@ final class SwoopHands: SwoopWorld {
     }
 
     private func hold(_ strokes: [SwoopStroke], _ seconds: Double) async throws {
-        _ = try await writing()
-        guard !strokes.contains(where: { $0.isReturn || $0.mods.contains(.command) }) else { throw SwoopNo("Return and shortcuts with Command are pressed with the key action, not held.") }
+        let (app, hand) = try await writing()
+        let bundle = app?.bundleIdentifier ?? ""
+        guard !strokes.contains(where: { $0.isReturn || $0.mods.contains(.command) || SwoopRules.key($0, front: bundle, focus: hand.focus, standard: hand.standard) != nil }) else {
+            throw SwoopNo("Return, shortcuts with Command and keys that need a question first are pressed with the key action, not held.")
+        }
         let codes = strokes.compactMap { stroke in code(stroke).map { ($0, Self.flags(stroke)) } }
         for down in [true, false] {
             for (code, flags) in codes {
