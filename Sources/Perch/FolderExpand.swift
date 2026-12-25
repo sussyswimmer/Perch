@@ -85,6 +85,8 @@ final class FolderOverlay: ObservableObject {
     private(set) var screenFrame = CGRect.zero
     private var panel: OverlayPanel?
     private var token = 0
+    /// The last click on a tile that opened or closed its folder.
+    private var lastToggle: (id: String, at: Date) = ("", .distantPast)
     private var backdropURL: URL?
 
     private init() {}
@@ -92,11 +94,16 @@ final class FolderOverlay: ObservableObject {
     var isOpen: Bool { shown }
 
     func toggle(_ request: Request, onLoaded: (() -> Void)? = nil) {
+        // The second half of a double click would undo the first: the folder would only flash.
+        let now = Date()
+        if lastToggle.id == request.id, now.timeIntervalSince(lastToggle.at) < NSEvent.doubleClickInterval { return }
         if shown, self.request?.id == request.id {
             close()
         } else {
             open(request, onLoaded: onLoaded)
         }
+        // After close(), which forgets the last click.
+        lastToggle = (request.id, now)
     }
 
     func open(_ request: Request, onLoaded: (() -> Void)? = nil) {
@@ -119,7 +126,9 @@ final class FolderOverlay: ObservableObject {
             panel.hasShadow = false
             panel.hidesOnDeactivate = false
             panel.isMovable = false
-            let host = NSHostingView(rootView: FolderOverlayView())
+            // Another app can take the keys while a folder is open, such as one still launching.
+            // The next click must count all the same.
+            let host = FirstClickHostingView(rootView: FolderOverlayView())
             host.sizingOptions = []
             panel.contentView = host
             self.panel = panel
@@ -139,6 +148,8 @@ final class FolderOverlay: ObservableObject {
 
     func close() {
         guard request != nil else { return }
+        // Closed by a click elsewhere or a key: the next click on the tile opens it at once.
+        lastToggle = ("", .distantPast)
         shown = false
         token += 1
         let mine = token
@@ -245,7 +256,7 @@ private struct FolderSheet: View {
 
     private var groupTile: TileSpec? {
         guard case .group(let id) = request.source else { return nil }
-        return store.tiles.first { $0.id == id } ?? notch.tiles.first { $0.id == id }
+        return store.tile(id) ?? notch.tiles.first { $0.id == id }
     }
 
     private var folderURL: URL? {
@@ -570,10 +581,7 @@ private struct OverlayAppCell: View {
             Button("Hide") { NSRunningApplication.runningApplications(withBundleIdentifier: Bundle(path: path)?.bundleIdentifier ?? "").forEach { $0.hide() } }
             Button("Quit") { model.quit(path: path) }
         case .group(let id):
-            Button("Move Back to the Dock") {
-                LayoutStore.shared.edit(id) { $0.paths?.removeAll { $0 == path } }
-                LayoutStore.shared.keepApp(path)
-            }
+            Button("Move Back to the Dock") { LayoutStore.shared.ungroup(path, from: id) }
             Button("Remove from Group") { LayoutStore.shared.edit(id) { $0.paths?.removeAll { $0 == path } } }
         case .folder:
             EmptyView()
