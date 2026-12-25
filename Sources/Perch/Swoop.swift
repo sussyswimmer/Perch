@@ -229,6 +229,11 @@ final class Swoop: ObservableObject {
             end(words, .failed, "Perch cannot see the Esc key that stops Swoop, so it does not start. Switch Accessibility for Perch off and on in System Settings.")
             return
         }
+        // What Perch itself has open would be in the pictures, and in the way of the clicks.
+        let folder = FolderOverlay.shared.isOpen
+        FolderOverlay.shared.close()
+        HoverCards.shared.close()
+        PreviewController.shared.close()
         let hands = SwoopHands(asks: asks, sight: model.service.sight)
         hands.question = { words, kind in try await Swoop.shared.put(words, kind) }
         hands.step = { step in Swoop.shared.show(step) }
@@ -248,8 +253,9 @@ final class Swoop: ObservableObject {
         working = true
         refresh()
         task = Task {
-            // A moment for the app that was in use to be the one in front again.
-            try? await Task.sleep(for: .seconds(0.2))
+            // A moment for the app that was in use to be the one in front again, and for what was
+            // open to be gone.
+            try? await Task.sleep(for: .seconds(folder ? 0.4 : 0.3))
             let ending = await run.go(words)
             finished(words, run, ending)
         }
@@ -545,6 +551,9 @@ final class SwoopStage {
     func show(_ face: Swoop.Face, on display: CGDirectDisplayID?) {
         guard face != .hidden else {
             panel?.orderOut(nil)
+            // The lines stop, and the field goes, so it is empty the next time.
+            host?.rootView = SwoopBox(face: .hidden)
+            host?.layoutSubtreeIfNeeded()
             Swoop.shared.boxMoved()
             return
         }
@@ -805,7 +814,7 @@ struct SwoopPane: View {
     private var service: AIService { swoop.model.service }
 
     private var leaving: String {
-        let all = "One for each step while it works, with your request, under your own key. Password managers are left out of them. Everything else on that display is in them."
+        let all = "One for each step while it works, with your request and the name of the app and window in front, under your own key. The windows of password managers are left out. Everything else on that display is in them."
         return service == .deepseek ? all + " DeepSeek keeps what it is sent in China." : all
     }
 

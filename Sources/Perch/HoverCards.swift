@@ -170,7 +170,11 @@ final class HoverCards: ObservableObject {
     }
 
     /// No card may open now.
-    private var blocked: Bool { typing || DockUI.shared.popover != nil || NSEvent.pressedMouseButtons != 0 }
+    private var blocked: Bool {
+        // A card would lie over an open folder, and in the pictures Swoop works from.
+        if FolderOverlay.shared.isOpen || Shelf.shared.popoverOpen || Swoop.shared.working { return true }
+        return typing || DockUI.shared.popover != nil || NSEvent.pressedMouseButtons != 0
+    }
 
     func exited(_ id: String) {
         guard hovered == id else { return }
@@ -178,6 +182,18 @@ final class HoverCards: ObservableObject {
         waiting = nil
         showTask?.cancel()
         scheduleHide()
+    }
+
+    /// A tile has left its bar. Its card goes with it.
+    func gone(_ id: String, _ host: CardHost) {
+        exited(id)
+        if open, card?.spec.id == id, self.host === host { close() }
+    }
+
+    /// The bar has taken other colors, such as those of the next song. The open card takes them too.
+    func recolor(_ id: String, _ look: Look, _ host: CardHost) {
+        guard open, self.host === host, let card, card.spec.id == id, card.look != look else { return }
+        withAnimation(Self.motion) { self.card?.look = look }
     }
 
     func cardHover(_ inside: Bool) {
@@ -558,7 +574,8 @@ struct HoverCardTile: ViewModifier {
                         HoverCards.shared.exited(spec.id)
                     }
                 }
-                .onDisappear { HoverCards.shared.exited(spec.id) }
+                .onChange(of: look) { _, new in HoverCards.shared.recolor(spec.id, new, host) }
+                .onDisappear { HoverCards.shared.gone(spec.id, host) }
         } else {
             content
         }

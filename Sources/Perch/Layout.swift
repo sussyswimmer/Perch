@@ -816,6 +816,7 @@ final class LayoutStore: ObservableObject {
 
     func select(_ index: Int) {
         guard spaces.indices.contains(index), index != current else { return }
+        HoverCards.shared.close()
         // A Space is on one display at a time: the display that showed it takes the one the main display leaves.
         if let other = displays.first(where: { $0.value == spaces[index].id })?.key { displays[other] = space.id }
         current = index

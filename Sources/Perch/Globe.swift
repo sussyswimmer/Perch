@@ -60,6 +60,8 @@ struct GlobeCity {
     let zone: String
     /// The name without accents, in lower case, to search in.
     let key: String
+    /// The country's name, folded the same way.
+    let countryKey: String
 
     var place: WorldPlace { WorldPlace(zone: zone, name: name, latitude: latitude, longitude: longitude) }
 }
@@ -130,13 +132,17 @@ enum Globe {
 
     static let cities: [GlobeCity] = {
         let countries = GlobeData.countries.split(separator: "|").map(String.init)
+        let countryKeys = countries.map { fold($0) }
         let zones = GlobeData.cityZones.split(whereSeparator: \.isWhitespace).map(String.init)
         return GlobeData.cities.split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 5, let country = Int(parts[1]), let latitude = Double(parts[2]), let longitude = Double(parts[3]),
                   let zone = Int(parts[4]), countries.indices.contains(country), zones.indices.contains(zone)
             else { return nil }
-            return GlobeCity(name: parts[0], country: countries[country], latitude: latitude, longitude: longitude, zone: zones[zone], key: fold(parts[0]))
+            return GlobeCity(
+                name: parts[0], country: countries[country], latitude: latitude, longitude: longitude, zone: zones[zone],
+                key: fold(parts[0]), countryKey: countryKeys[country]
+            )
         }
     }()
 
@@ -279,7 +285,7 @@ enum Globe {
                 ranked[index < GlobeData.sized ? 0 : 2].append(city)
             } else if city.key.contains(" " + key) {
                 ranked[1].append(city)
-            } else if fold(city.country).hasPrefix(key) {
+            } else if city.countryKey.hasPrefix(key) {
                 ranked[3].append(city)
             }
         }

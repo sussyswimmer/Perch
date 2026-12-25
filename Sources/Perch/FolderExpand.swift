@@ -108,6 +108,7 @@ final class FolderOverlay: ObservableObject {
 
     func open(_ request: Request, onLoaded: (() -> Void)? = nil) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(request.origin) }) ?? NSScreen.main else { return }
+        HoverCards.shared.close()
         token += 1
         self.onLoaded = onLoaded
         screenFrame = screen.frame

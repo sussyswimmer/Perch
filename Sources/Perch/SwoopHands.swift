@@ -295,6 +295,14 @@ final class SwoopHands: SwoopWorld {
 
     // MARK: Looking
 
+    /// A folder of the dock covers the whole display and takes every click. The person can open one
+    /// while a question waits.
+    private func makeRoom() async {
+        guard FolderOverlay.shared.isOpen else { return }
+        FolderOverlay.shared.close()
+        await Self.pause(0.4)
+    }
+
     private var front: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
 
     func scene() async -> String {
@@ -318,6 +326,7 @@ final class SwoopHands: SwoopWorld {
             guard let frame, let found = frame.part(box) else { throw SwoopNo("That region is not in the picture.") }
             part = found
         } else {
+            await makeRoom()
             await find()
         }
         let hidden = SwoopStage.shared.windows.union(await Task.detached { SwoopEyes.closedWindows() }.value)
@@ -361,6 +370,7 @@ final class SwoopHands: SwoopWorld {
 
     func act(_ act: SwoopAct) async throws -> String {
         while waits() { try await Task.sleep(for: .seconds(0.1)) }
+        await makeRoom()
         try ready()
         if let left = pass?.left {
             if left > 0 { pass?.left = left - 1 } else { pass = nil }
