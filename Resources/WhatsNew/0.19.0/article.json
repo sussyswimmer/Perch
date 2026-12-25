@@ -50,7 +50,7 @@
       "text": "Right-click an app in the dock, choose **Customize Icon** and give it a GIF, an animated picture or a short film. The icon rests on its first frame and plays once when the pointer comes to it."
     },
     {
-      "text": "ChatGPT, Codex and Claude Code can draw icons for you. Connect one in Settings, Icons, and ask it for an animated icon for Finder. This is off until you connect one. While it is on, programs on this Mac can read from Perch the names and icons of your apps, and change those icons in Perch."
+      "text": "ChatGPT, Codex and Claude Code can draw icons for you. Connect one in Settings, Icons, and ask it for an animated icon for Finder. This is off until you connect one. While it is on, programs on this Mac can read from Perch the names, places and icons of your apps and of the folders in your dock, and change those icons in Perch. What an assistant reads goes to its maker."
     },
     {
       "heading": "Swoop"
@@ -60,13 +60,13 @@
     },
     {
       "image": "settings-swoop.png",
-      "alt": "The Swoop pane in Settings. Swoop is off. Below are the key to write a request and the keys to hold while speaking."
+      "alt": "The Swoop pane in Settings. Swoop is on. Below are the key to write a request and the keys to hold while speaking."
     },
     {
       "list": [
         "It is off until you turn it on in Settings, Swoop. It needs your own API key for Claude, ChatGPT or DeepSeek, and Screen Recording and Accessibility. Speaking also needs the microphone and the speech model from Settings, Dictation.",
         "For each step, a picture of your display, your request, the time and the name of the app and window in front go to the service you chose.",
-        "**Esc** stops it, and so does any click or key of your own. While it asks you something, **Esc** means no.",
+        "**Esc** stops it, and so does any click or key of your own. While a password field has the keyboard, only a click or Stop does. While it asks you something, **Esc** means no.",
         "It asks before it sends, deletes, pays or installs. It goes by the name of the button, so a button without a name can get past it. Watch it while it works."
       ]
     },

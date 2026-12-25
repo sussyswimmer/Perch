@@ -144,15 +144,17 @@ key for, and it needs Screen Recording and Accessibility.
   Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
 - A box at the bottom of the display shows what it is at, and a ring shows where it clicks. Speak or press the key
   again while it works to tell it more. A request within three minutes of the last one goes on from there.
-- Esc stops it. So does any click or key of your own. While it asks you something, Esc means no, and your clicks and
-  keys stop nothing.
+- Esc stops it. So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from
+  Perch, and only a click or the Stop button ends it; the box says so. While it asks you something, Esc means no, and
+  your clicks and keys stop nothing.
 - Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
   Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
-  thinks. A button without a name, or one painted on a canvas, can get by. The switch for these questions leaves the
-  one before it pays in place.
-- It does not type, paste or press Return in a password field. Password managers and the questions macOS asks about
+  thinks. A button without a name, or one painted on a canvas, can get by. One yes to quitting an app, or to a change in
+  System Settings, holds for the rest of the request; logging out, restarting and shutting down are asked about each
+  time. The switch for these questions leaves the one before it pays in place.
+- It does not type, paste or press Return in a password field, as far as the app says that it is one. Password managers and the questions macOS asks about
   permissions are left out of the pictures and never clicked. It does not click Perch's own windows.
-- Only you can ask it. The AI answers in the launcher cannot start it.
+- Swoop is not among the commands the AI answers in the launcher can run.
 
 Each step sends a picture of the display, your request, the time, and the name of the app and window in front to the
 service you chose, under your own key and at your own cost. A password manager in front is named, but its window is not.
@@ -444,6 +446,8 @@ Perch keeps everything on the Mac, with these exceptions:
   Dictation, from GitHub when you say so.
 - Updates in Perch Cleaner asks the App Store and the makers of your apps for their newest versions, when it is opened or
   when its weekly notice is on.
+- The speed test in the menu bar panel, when you press it, sends and fetches test data at Apple, with the tool built
+  into macOS.
 - The license is checked at maxwellolander.site, see License.
 
 A connected assistant is the other way out: Perch sends nothing for it, but what the assistant reads from Perch goes to
