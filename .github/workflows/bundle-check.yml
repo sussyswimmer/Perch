@@ -1,0 +1,70 @@
+# Temporary: builds the merged branches on a Mac, runs the built-in checks and draws the pictures.
+name: Bundle check
+on:
+  push:
+    branches: [claude/sweet-hamilton-3k03l7]
+permissions:
+  contents: read
+concurrency:
+  group: bundle-check
+  cancel-in-progress: true
+jobs:
+  release:
+    name: build.sh on ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix: { on: [macos-15, macos-26] }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Globe
+        run: |
+          mkdir -p /tmp/g && cp Sources/Perch/Globe.swift Sources/Perch/GlobeData.swift /tmp/g/ && cp .github/bundle-check/globe.swift /tmp/g/main.swift
+          swiftc -O /tmp/g/*.swift -o /tmp/gt && /tmp/gt | tail -25
+      - name: build.sh
+        if: always()
+        run: |
+          xcrun swiftc --version
+          ./build.sh > build.log 2>&1 || true
+          grep -A8 "error:" build.log | head -150 || true
+          echo "--- warnings"; grep -E "\.swift:[0-9]+:[0-9]+: warning" build.log | sort -u | head -60 || true
+          tail -2 build.log
+          test -x build/Perch.app/Contents/MacOS/Perch
+          codesign --verify --deep build/Perch.app
+  checks:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build with the harness in place of the app's entry
+        run: |
+          set -eo pipefail
+          mkdir -p t/src out && cp Sources/Perch/*.swift .github/bundle-check/Harness.swift t/src/
+          sed -i '' 's/^@main$//; s/static private(set) var shared: AppDelegate/static var shared: AppDelegate/; s/private func prepareSnapshot/func prepareSnapshot/; s/private func runSnapshot/func runSnapshot/' t/src/App.swift
+          xcrun swiftc -Onone -j 4 -parse-as-library -swift-version 5 -module-name Perch -target arm64-apple-macos14.4 t/src/*.swift -o t/Perch > t/build.log 2>&1 || true
+          grep -A6 "error:" t/build.log | head -120 || true
+          test -x t/Perch
+          app="t/Perch.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp t/Perch "$app/Contents/MacOS/Perch"; cp Resources/Info.plist "$app/Contents/Info.plist"
+          cp -R Resources/AppIcon.icns Resources/WhatsNew Resources/Licenses Resources/Cleaner "$app/Contents/Resources/"
+          codesign --force --sign - "$app"
+      - name: Built-in checks
+        if: always()
+        run: |
+          P="$PWD/t/Perch.app/Contents/MacOS/Perch"; mkdir -p out/film; bad=0
+          for c in "--layout-check" "--daylight-check" "--tally-check" "--icon-film-check $PWD/out/film"; do
+            echo "== $c"; perl -e 'alarm 240; exec @ARGV' "$P" $c > out/check.log 2>&1; code=$?
+            grep -E "FAIL|passed|failed" out/check.log | head -20; tail -2 out/check.log; echo "exit $code"; [ $code = 0 ] || bad=1
+          done; exit $bad
+      - name: Pictures
+        if: always()
+        run: |
+          P="$PWD/t/Perch.app/Contents/MacOS/Perch"; mkdir -p out/shots
+          perl -e 'alarm 900; exec @ARGV' "$P" --snapshot "$PWD/out/shots" --demo > out/shots.log 2>&1; echo "exit $?"; tail -5 out/shots.log
+          ls out/shots | wc -l; ls out/shots | head -200
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: out, retention-days: 3 }
