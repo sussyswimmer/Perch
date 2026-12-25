@@ -1,0 +1,87 @@
+{
+  "version": "0.19.0",
+  "date": "2026-12-25",
+  "title": "The dock opens up",
+  "dek": "Rest the pointer on a widget and it grows into a card. The dock comes in color, app icons can move, and Swoop does things on the screen for you.",
+  "hero": "hero.png",
+  "heroAlt": "A light blue dock. The time converter has grown into a card above it, with the times of London, New York and Tokyo and a globe made of dots.",
+  "blocks": [
+    {
+      "heading": "Widgets open into cards"
+    },
+    {
+      "text": "Rest the pointer on a clock, date, weather, music or system widget, and it grows out of the bar into a card. Move away and it goes back. It works in the dock of every display."
+    },
+    {
+      "image": "cards.png",
+      "alt": "Four cards that have grown out of the dock: the weather in Lisbon, a calendar with the events of the day, a song with its controls, and the readings of the Mac with a graph."
+    },
+    {
+      "list": [
+        "**Weather** has six readings and the next seven hours.",
+        "**Calendar** has the events of a day beside the month.",
+        "**Music** has the artwork, the controls, the volume and the lyrics.",
+        "**System** has nine readings and a graph of the last minute."
+      ]
+    },
+    {
+      "text": "To keep widgets closed, switch off **Widgets open into a card under the pointer** in Settings, Behavior."
+    },
+    {
+      "heading": "Any place on Earth"
+    },
+    {
+      "text": "The card of the time converter has a globe with day and night on it. Drag to turn it, scroll to come nearer, and click a place to add its time, up to four. Or type the name of a city. The globe is part of Perch and works without a connection."
+    },
+    {
+      "heading": "The dock in color"
+    },
+    {
+      "image": "looks.png",
+      "alt": "The same dock in ten colors: six bright ones and four deep ones."
+    },
+    {
+      "text": "There are six bright looks, four deep ones, and two that take the color of your wallpaper. Choose one in Settings, Appearance. Your dock stays as it is until you do."
+    },
+    {
+      "heading": "Icons that move"
+    },
+    {
+      "text": "Right-click an app in the dock, choose **Customize Icon** and give it a GIF, an animated picture or a short film. The icon rests on its first frame and plays once when the pointer comes to it."
+    },
+    {
+      "text": "ChatGPT, Codex and Claude Code can draw icons for you. Connect one in Settings, Icons, and ask it for an animated icon for Finder. This is off until you connect one. While it is on, programs on this Mac can read from Perch the names and icons of your apps, and change those icons in Perch."
+    },
+    {
+      "heading": "Swoop"
+    },
+    {
+      "text": "Say or type what you want done, and Swoop does it on the screen in front of you. It clicks, types and opens apps and pages until it is done. Hold **⌃⌥** and speak, or press **⌃⌥S** and type."
+    },
+    {
+      "image": "settings-swoop.png",
+      "alt": "The Swoop pane in Settings. Swoop is off. Below are the key to write a request and the keys to hold while speaking."
+    },
+    {
+      "list": [
+        "It is off until you turn it on in Settings, Swoop. It needs your own API key for Claude, ChatGPT or DeepSeek, and Screen Recording and Accessibility. Speaking also needs the microphone and the speech model from Settings, Dictation.",
+        "For each step, a picture of your display, your request, the time and the name of the app and window in front go to the service you chose.",
+        "**Esc** stops it, and so does any click or key of your own. While it asks you something, **Esc** means no.",
+        "It asks before it sends, deletes, pays or installs. It goes by the name of the button, so a button without a name can get past it. Watch it while it works."
+      ]
+    },
+    {
+      "heading": "Fixed"
+    },
+    {
+      "list": [
+        "A double click on an app group no longer opens it and closes it again.",
+        "An app group in the dock of a second display shows its apps.",
+        "An app group keeps its automatic name when you add or remove an app.",
+        "When an app in the dock cannot be opened, the notch panel says so.",
+        "The notch panel opens and closes with one soft spring. How long the pointer rests before it opens is in Settings, Panel.",
+        "The Calendar tab of the notch opens on today when the day has changed."
+      ]
+    }
+  ]
+}
