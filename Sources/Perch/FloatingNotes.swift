@@ -12,8 +12,9 @@ struct FloatingNote: Codable, Identifiable, Equatable {
 
     /// The first line that has something in it.
     var title: String {
-        let line = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let clean = line.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# ").union(.whitespaces)) } ?? ""
+        // Read no further than that line goes: a note has no limit, and this is asked at each letter typed.
+        let line = text.drop { $0.isWhitespace }.prefix(500).prefix { !$0.isNewline }
+        let clean = line.trimmingCharacters(in: CharacterSet(charactersIn: "# ").union(.whitespaces))
         return clean.isEmpty ? "New Note" : String(clean.prefix(60))
     }
 }
