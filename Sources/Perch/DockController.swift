@@ -132,7 +132,7 @@ final class DockController {
         DockUI.shared.hidden = value
         if value {
             PreviewController.shared.close()
-            HoverCards.shared.close()
+            HoverCards.shared.dockLeft(panel)
         }
         NSAnimationContext.runAnimationGroup { context in
             // Leaving is quicker than arriving, and each eases toward its resting place.
