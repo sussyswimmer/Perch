@@ -4,8 +4,9 @@ import Security
 
 // Saved layouts outlive the tiles in them. layout.json and notch.json read through here: a tile of
 // a kind Perch no longer has becomes the kept tile nearest to it or is left out, and a kind no
-// Perch ever had is left out. One tile never costs the rest of a layout. At the end of the file,
-// the heal that runs once at launch puts back what features that left Perch changed outside it.
+// Perch ever had is left out. One tile, or one value that cannot be read, never costs the rest of a
+// layout, and the file as it was is kept beside the new one. At the end of the file, the heal that
+// runs once at launch puts back what features that left Perch changed outside it.
 
 /// What a saved tile of a retired kind becomes.
 struct LegacyTile {
@@ -82,10 +83,31 @@ enum Migrations {
         return tiles.indices.filter { !joined.contains($0) }.map { tiles[$0] }
     }
 
-    /// True when a saved layout.json holds a tile that becomes another kind or is left out.
-    static func changes(layout data: Data) -> Bool {
-        let read = try? JSONDecoder().decode(SavedLayoutTiles.self, from: data)
-        return read?.spaces?.contains { $0.tiles?.changed ?? false } ?? false
+    /// True when saving a layout as it was read would drop something its file holds: a tile that
+    /// became another kind or was left out, a value that could not be read, a setting of a later Perch.
+    static func changes(layout data: Data, read: LayoutFile) -> Bool {
+        guard let saved = try? JSONSerialization.jsonObject(with: data),
+              let again = try? JSONEncoder().encode(read),
+              let now = try? JSONSerialization.jsonObject(with: again) else { return true }
+        return !holds(now, all: saved)
+    }
+
+    /// True when one piece of JSON holds everything another does. More is fine: a value that was
+    /// missing got its usual one.
+    private static func holds(_ now: Any?, all saved: Any) -> Bool {
+        if saved is NSNull { return true }
+        if let saved = saved as? [String: Any] {
+            guard let now = now as? [String: Any] else { return false }
+            return saved.allSatisfy { holds(now[$0.key], all: $0.value) }
+        }
+        if let saved = saved as? [Any] {
+            guard let now = now as? [Any], now.count == saved.count else { return false }
+            return zip(now, saved).allSatisfy { holds($0, all: $1) }
+        }
+        if let saved = saved as? String { return now as? String == saved }
+        // One number can be written in two ways, 0.06 and 0.059999999999999998, by two versions of macOS.
+        guard let saved = saved as? NSNumber, let now = now as? NSNumber else { return false }
+        return abs(saved.doubleValue - now.doubleValue) < 1e-9
     }
 
     /// The copies of layout.json and notch.json as they were, by the name they are kept under.
@@ -94,7 +116,7 @@ enum Migrations {
     /// Copies read at launch and not written yet, by name.
     @MainActor private static var waitingCopies: [String: Data] = [:]
 
-    /// Keeps a saved file as it was, once, beside the one Perch writes from now on, so the tiles the
+    /// Keeps a saved file as it was beside the one Perch writes from now on, so the tiles the
     /// table changed or left out can still be found. Written a moment later, as the app rows are in
     /// Layout.swift: a snapshot run says only after launch that nothing may be saved. A save over
     /// the file before then writes the copy first (writeCopy), so a quit right after launch keeps it.
@@ -110,55 +132,80 @@ enum Migrations {
     }
 
     /// Writes the copy kept under a name if it still waits. Called by the stores before they save
-    /// over the file it was read from, and never in a run that saves nothing.
-    @MainActor
-    static func writeCopy(_ name: String) {
-        guard let data = waitingCopies.removeValue(forKey: name) else { return }
-        let url = LayoutStore.directory.appendingPathComponent(name)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+    /// over the file it was read from, and never in a run that saves nothing. A copy from before
+    /// stays: a second one, from a layout of another version, goes beside it with a number. False
+    /// when it could not be written and still waits.
+    @MainActor @discardableResult
+    static func writeCopy(_ name: String) -> Bool {
+        guard let data = waitingCopies[name] else { return true }
         try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        if let url = freePlace(for: data, named: name, in: LayoutStore.directory) {
+            do { try data.write(to: url, options: .atomic) } catch { return false }
+        }
+        waitingCopies[name] = nil
+        return true
+    }
+
+    /// Where a file can be kept under a name without writing over one kept before: the name itself,
+    /// or the name with the first free number. Nil when one kept before holds the same data.
+    static func freePlace(for data: Data?, named name: String, in folder: URL) -> URL? {
+        let first = folder.appendingPathComponent(name)
+        var url = first
+        var number = 1
+        while FileManager.default.fileExists(atPath: url.path) {
+            if let data, (try? Data(contentsOf: url)) == data { return nil }
+            number += 1
+            url = folder.appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)-\(number).\(first.pathExtension)")
+        }
+        return url
     }
 }
 
 // MARK: - Reading saved tiles
 
-/// A tile as it was saved, every field optional, so a tile from any version of Perch reads.
-struct SavedTile: Decodable {
-    var id: String?
-    var kind: String?
-    var size: String?
-    var path: String?
-    var paths: [String]?
-    var label: String?
+/// Reads the fields of one saved thing. A field that holds something else than it should reads as
+/// missing, and is noted.
+struct SavedFields<Key: CodingKey> {
+    let saved: KeyedDecodingContainer<Key>
+    private(set) var damaged = false
+
+    init(_ decoder: Decoder, _ keys: Key.Type) throws { saved = try decoder.container(keyedBy: keys) }
+
+    mutating func read<Value: Decodable>(_ key: Key) -> Value? {
+        do {
+            return try saved.decodeIfPresent(Value.self, forKey: key)
+        } catch {
+            damaged = true
+            return nil
+        }
+    }
+
+    /// A list of texts, without the entries that are none.
+    mutating func texts(_ key: Key) -> [String]? {
+        guard let list: SavedList<String> = read(key) else { return nil }
+        if list.entries.contains(where: { $0 == nil }) { damaged = true }
+        return list.entries.compactMap { $0 }
+    }
 }
 
-/// A saved list of tiles. Each entry reads on its own, so one that is not a tile is stepped over
-/// and the rest stay.
-struct TileList: Decodable {
-    /// The tiles as they were saved.
-    let saved: [SavedTile]
-    /// The tiles as Perch reads them now.
-    var tiles: [TileSpec] { Migrations.tiles(saved) }
-    /// True when a tile became another kind or was left out as it was read.
-    var changed: Bool {
-        saved.contains { tile in tile.kind.flatMap { Migrations.kind(named: $0) }?.legacy ?? true }
-    }
+/// A saved list. Each entry reads on its own, so one that cannot be read is stepped over and the
+/// rest stay.
+struct SavedList<Entry: Decodable>: Decodable {
+    /// Every entry in its place, nil for one that could not be read.
+    let entries: [Entry?]
 
     init(from decoder: Decoder) throws {
         var list = try decoder.unkeyedContainer()
-        var saved: [SavedTile] = []
+        var entries: [Entry?] = []
         while !list.isAtEnd {
             let at = list.currentIndex
-            if let tile = try? list.decode(SavedTile.self) {
-                saved.append(tile)
-            } else if (try? list.decodeNil()) != true {
-                _ = try? list.decode(Skipped.self)
-            }
+            let entry = try? list.decode(Entry.self)
+            if entry == nil, (try? list.decodeNil()) != true { _ = try? list.decode(Skipped.self) }
             // An entry nothing can read ends the list rather than stopping here for ever.
             if list.currentIndex == at { break }
+            entries.append(entry)
         }
-        self.saved = saved
+        self.entries = entries
     }
 }
 
@@ -167,12 +214,52 @@ private struct Skipped: Decodable {
     init(from decoder: Decoder) throws {}
 }
 
-/// A Space as it was saved. Its tiles read through the legacy table.
-private struct SavedSpace: Decodable {
-    var id: String?
-    var tiles: TileList?
-    var pinned: [String]?
-    var look: Look
+/// A tile as it was saved, every field optional, so a tile from any version of Perch reads.
+struct SavedTile: Decodable {
+    let id: String?
+    let kind: String?
+    let size: String?
+    let path: String?
+    let paths: [String]?
+    let label: String?
+    /// True when a field held something else than it should and reads as missing.
+    let damaged: Bool
+
+    private enum Key: CodingKey { case id, kind, size, path, paths, label }
+
+    init(from decoder: Decoder) throws {
+        var fields = try SavedFields(decoder, Key.self)
+        id = fields.read(.id)
+        kind = fields.read(.kind)
+        size = fields.read(.size)
+        path = fields.read(.path)
+        paths = fields.texts(.paths)
+        label = fields.read(.label)
+        damaged = fields.damaged
+    }
+}
+
+/// A saved list of tiles.
+struct TileList: Decodable {
+    /// The tiles as they were saved.
+    let saved: [SavedTile]
+    /// True when an entry of the list was no tile and was left out.
+    private let skipped: Bool
+    /// The tiles as Perch reads them now.
+    var tiles: [TileSpec] { Migrations.tiles(saved) }
+    /// True when a tile became another kind, was left out or lost a value as it was read.
+    var changed: Bool {
+        skipped || saved.contains { tile in
+            tile.damaged || (tile.kind.flatMap { Migrations.kind(named: $0) }?.legacy ?? true)
+                || tile.size.map { TileSize(rawValue: $0) == nil } == true
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let entries = try SavedList<SavedTile>(from: decoder).entries
+        saved = entries.compactMap { $0 }
+        skipped = saved.count < entries.count
+    }
 }
 
 /// The tiles of each Space of a saved layout, the rest of it unread.
@@ -183,10 +270,53 @@ private struct SavedLayoutTiles: Decodable {
     var spaces: [Space]?
 }
 
-extension DockSpace {
+extension LayoutFile {
+    private enum Key: CodingKey { case version, current, spaces, displays }
+
+    /// Reads what can be read. A Space that is none is left out, and the current one stays the same
+    /// Space.
     init(from decoder: Decoder) throws {
-        let saved = try SavedSpace(from: decoder)
-        self.init(id: saved.id ?? UUID().uuidString, tiles: saved.tiles?.tiles ?? [], pinned: saved.pinned ?? [], look: saved.look)
+        var fields = try SavedFields(decoder, Key.self)
+        let read = try fields.saved.decode(SavedList<DockSpace>.self, forKey: .spaces).entries
+        let place: Int = fields.read(.current) ?? 0
+        let leftOut = read.prefix(max(place, 0)).filter { $0 == nil }.count
+        self.init(version: fields.read(.version) ?? 1, current: place - leftOut, spaces: read.compactMap { $0 }, displays: fields.read(.displays))
+    }
+}
+
+extension DockSpace {
+    private enum Key: CodingKey { case id, tiles, pinned, look }
+
+    /// A Space without a look gets the usual one. Without tiles and a look it is no Space.
+    init(from decoder: Decoder) throws {
+        var fields = try SavedFields(decoder, Key.self)
+        let list: TileList? = fields.read(.tiles)
+        let look: Look? = fields.read(.look)
+        guard list != nil || look != nil else {
+            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Not a Space"))
+        }
+        self.init(id: fields.read(.id) ?? UUID().uuidString, tiles: list?.tiles ?? [], pinned: fields.texts(.pinned) ?? [], look: look ?? Palette.all[0].look)
+    }
+}
+
+extension Look {
+    private enum Key: CodingKey {
+        case palette, barHex, barOpacity, blur, tileHex, tileOpacity, accentHex, mono, radius, border, barImage, vivid, barHex2
+    }
+
+    /// A value that is missing or cannot be read comes from the palette the look names. The last
+    /// three stay out when they are not there: a look saved before they came has none.
+    init(from decoder: Decoder) throws {
+        var fields = try SavedFields(decoder, Key.self)
+        let palette: String = fields.read(.palette) ?? Palette.all[0].name
+        let usual = Palette.named(palette).look
+        self.init(
+            palette: palette, barHex: fields.read(.barHex) ?? usual.barHex, barOpacity: fields.read(.barOpacity) ?? usual.barOpacity,
+            blur: fields.read(.blur) ?? usual.blur, tileHex: fields.read(.tileHex) ?? usual.tileHex,
+            tileOpacity: fields.read(.tileOpacity) ?? usual.tileOpacity, accentHex: fields.read(.accentHex) ?? usual.accentHex,
+            mono: fields.read(.mono) ?? usual.mono, radius: fields.read(.radius) ?? usual.radius, border: fields.read(.border) ?? usual.border,
+            barImage: fields.read(.barImage), vivid: fields.read(.vivid), barHex2: fields.read(.barHex2)
+        )
     }
 }
 
@@ -218,7 +348,8 @@ extension TileKind {
 /// "Perch --layout-check" reads a made-up layout.json and notch.json that hold every kind of the
 /// legacy table, a kind no Perch ever had and entries that are not tiles at all, and prints PASS or
 /// FAIL for each thing a saved layout must survive. It reads them as Perch reads them now, then as
-/// if every kind of the table were already gone. Nothing on disk is read or written.
+/// if every kind of the table were already gone. A second layout has damaged Spaces and values.
+/// Nothing on disk is read or written.
 enum LayoutCheck {
     static func run() -> Bool {
         guard CommandLine.arguments.contains("--layout-check") else { return false }
@@ -265,6 +396,20 @@ enum LayoutCheck {
         let saved = layout.flatMap { try? JSONEncoder().encode($0) }
         let again = saved.flatMap { try? decoder.decode(LayoutFile.self, from: $0) }
         report(again != nil && again?.spaces.map(\.tiles) == layout?.spaces.map(\.tiles), "Saving the layout and reading it again gives the same tiles")
+        report(layout.map { Migrations.changes(layout: Data(layoutFixture.utf8), read: $0) } == true
+                && again.map { Migrations.changes(layout: saved ?? Data(), read: $0) } == false,
+               "A layout with tiles Perch leaves out is kept as it was, and one Perch saved itself is not")
+        let torn = try? decoder.decode(LayoutFile.self, from: Data(tornFixture.utf8))
+        let plain = Palette.named("Sky").look
+        report(torn.map { $0.spaces.map(\.id) } == ["no-look", "bad-values", "whole"] && torn?.current == 2,
+               "Entries that are no Space are left out, and the current Space stays the same one", torn.map { $0.spaces.map(\.id).joined(separator: ", ") } ?? "unreadable")
+        report(torn?.spaces.first?.look == Palette.all[0].look && torn?.spaces.first.map { ids($0.tiles) } == ["a"],
+               "A Space without a look keeps its tiles and gets the usual look")
+        let mended = torn?.spaces.dropFirst().first
+        report(mended?.look.barHex == plain.barHex && mended?.look.radius == 12 && mended?.look.vivid == nil && mended?.look.barHex2 == nil,
+               "A value of a look that cannot be read comes from its palette, and the others stay")
+        report(mended.map { ids($0.tiles) } == ["b", "c"] && mended?.tiles.first?.label == nil && mended?.tiles.last?.paths == ["/System/Applications/Notes.app"],
+               "A tile with one value that cannot be read stays, with its other values")
         let lone = try? decoder.decode(TileSpec.self, from: Data(#"{"id": "x", "kind": "teleporter", "size": "compact"}"#.utf8))
         let one = try? decoder.decode(TileSpec.self, from: Data(#"{"id": "y", "kind": "dotClock", "size": "wide"}"#.utf8))
         report(lone == nil && one?.kind == .dotClock && one?.size == .wide, "A tile read on its own goes through the table too")
@@ -348,6 +493,23 @@ enum LayoutCheck {
       {"id": "keep-music", "kind": "music", "size": "wide"}
     ]
     """
+
+    /// A layout with a Space without a look, one with values of the wrong kind, two entries that are
+    /// no Space, and a whole one, the current Space.
+    private static var tornFixture: String {
+        """
+        {"current": 4, "displays": 7, "spaces": [
+          42,
+          {"id": "no-look", "tiles": [{"id": "a", "kind": "date", "size": "compact"}]},
+          {"id": "bad-values", "pinned": {}, "look": {"palette": "Sky", "barHex": 5, "radius": 12, "vivid": "yes"}, "tiles": [
+            {"id": "b", "kind": "music", "size": "wide", "label": 9},
+            {"id": "c", "kind": "appGroup", "size": "compact", "paths": [1, "/System/Applications/Notes.app"]}
+          ]},
+          {"id": "empty"},
+          {"id": "whole", "pinned": [], "look": \(look), "tiles": []}
+        ]}
+        """
+    }
 
     private static var layoutFixture: String {
         """

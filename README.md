@@ -194,7 +194,9 @@ and click a place to add it; on open land or at sea the time zone of that spot i
 new one takes the place of the last. Click a city first to replace that one, or type a name in Add City. Drag the small
 curve to try another time. The globe works without a connection. The cards can be turned off in Settings, Behavior.
 
-The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder.
+The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder. If Perch
+cannot read a part of the layout, or does not know a tile in it, the rest stays, and the file as it was is kept beside it as
+`layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number.
 
 The notch panel's + menu has Presets for the panel.
 
@@ -591,7 +593,8 @@ check once after each build before you trust its number: the first launch of a n
 
 `--layout-check` reads a made-up `layout.json` and `notch.json` that hold every retired tile kind, a kind Perch never
 had and entries that are not tiles, first as Perch reads them now and then as if every retired kind were already
-gone. It prints PASS or FAIL for each case and exits 1 if any failed. No file on disk is read or written.
+gone, and a layout with damaged Spaces and values. It prints PASS or FAIL for each case and exits 1 if any failed. No
+file on disk is read or written.
 
 Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
 Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
