@@ -9,7 +9,13 @@ for t in bin/hand bin/eye bin/kit bin/words bin/nt bin/wins libhook.dylib; do [ 
 osascript() { guard 15 /usr/bin/osascript "$@"; }
 # Every verdict goes through here: a step that was not seen is VOID and never a pass.
 TRIED=0; COUNTED=0; VOIDS=0
-v() { TRIED=$((TRIED+1)); case "$1" in PASS) COUNTED=$((COUNTED+1)); pass "${*:2}" ;; FAIL) COUNTED=$((COUNTED+1)); fail "${*:2}" ;; *) VOIDS=$((VOIDS+1)); echo "VOID ${*:2}" ;; esac; }
+# num TEXT [OTHERWISE] : the number at its beginning. A text without one must not end up in a sum
+num() { local s; s=$(echo "$1" | grep -oE '^-?[0-9]+' | head -1); echo "${s:-${2:-0}}"; }
+# what a part leaves behind for the next one, since each runs in a shell of its own
+KEPT="FAILS TRIED COUNTED VOIDS N SERVED HOOK EN"
+keep() { local k; for k in $KEPT; do echo "$k=$(eval echo "\${$k:-0}")"; done > /tmp/kept.new && mv /tmp/kept.new /tmp/kept; }
+v() { count_ "$@"; keep; }
+count_() { TRIED=$((TRIED+1)); case "$1" in PASS) COUNTED=$((COUNTED+1)); pass "${*:2}" ;; FAIL) COUNTED=$((COUNTED+1)); fail "${*:2}" ;; *) VOIDS=$((VOIDS+1)); echo "VOID ${*:2}" ;; esac; }
 # judge WHAT READY HAPPENED RIGHT WHY : READY, HAPPENED and RIGHT are 1 or 0
 judge() { if [ "$2" != 1 ]; then v VOID "$1: not ready. $5"; elif [ "$3" != 1 ]; then v VOID "$1: the step itself did not take place. $5"; elif [ "$4" = 1 ]; then v PASS "$1. $5"; else v FAIL "$1. $5"; fi; }
 is() { [ "$1" = "$2" ] && echo 1 || echo 0; }
@@ -43,7 +49,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -n "$(curl -s $U/state)" ] &&
 hand asker >> "$BOX" 2>/dev/null & ASKER=$!
 plan() { curl -s -X POST --data-binary "$1" $U/plan >/dev/null; }
 state() { curl -s $U/state; }
-nasks() { state | cut -d' ' -f3; }
+nasks() { num "$(state | cut -d' ' -f3)"; }
 nq() { grep -c '"kind":"question"' "$BOX"; }
 last() { python3 - "$EV" <<'P'
 import json,sys
@@ -69,7 +75,7 @@ P
 codesign -s - --force "$a" 2>/dev/null; }
 wopen() { local n="$1"; shift; [ -d "$APPS/$n.app" ] || mk "$n"; open -n -a "$APPS/$n.app" --args --log "$OUT/$n-keys.log" "$@"; sleep 1.5; }
 wfront() { open -a "$APPS/$1.app"; sleep 0.7; }
-downs() { local n; n=$(grep -c DOWN "$OUT/WinA-keys.log" 2>/dev/null); echo "${n:-0}"; }
+downs() { local n; n=$(grep -c DOWN "$OUT/WinA-keys.log" 2>/dev/null); num "$n"; }
 # a keychain of this test's own, so that its password is known
 mykeychain() { local k="$HOME/Library/Keychains/talk.keychain-db"; security create-keychain -p pw talk.keychain; security set-keychain-settings talk.keychain; security unlock-keychain -p pw talk.keychain; security list-keychains -d user -s "$k" "$HOME/Library/Keychains/login.keychain-db"; security default-keychain -d user -s "$k"; security default-keychain; }
 # typekey KEY : typed in Settings, Swoop, as a person does. Only then macOS lets Perch read it without a question

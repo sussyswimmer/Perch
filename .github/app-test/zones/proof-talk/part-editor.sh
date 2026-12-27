@@ -40,7 +40,7 @@ part_undo() {
   section "the editor: Undo and crop"; local a b c d e m0 m1 m2 m3 m4 g h dark ok px
   latest "$OUT/ed-white.png" 1000 600; tool Arrow; puppet drag $(at 100 100) $(at 300 180) 0.3; tool Box; puppet drag $(at 350 80) $(at 550 200) 0.3; m0=$(marks); tool Crop; puppet drag $(at 50 50) $(at 650 350) 0.4; sleep 0.4
   # a place outside the crop: white without a crop, dark with one
-  read -r a b <<< "$(at 900 500)"; spot() { screencapture -x -R"$a,$b,4,4" "$PWD/spot.png"; kit px "$PWD/spot.png" 1 1 | cut -d' ' -f1; }
+  read -r a b <<< "$(at 900 500)"; spot() { screencapture -x -R"$a,$b,4,4" "$PWD/spot.png"; kit px "$PWD/spot.png" 1 1 | cut -d' ' -f1 | grep -E '^[0-9]+$'; }
   dark=$(spot); shot undo-before; puppet key cmd+z; sleep 0.5; c=$(spot); m1=$(marks); shot undo-1; puppet key cmd+z; sleep 0.4; m2=$(marks); puppet key cmd+z; sleep 0.4; m3=$(marks); puppet key cmd+z; sleep 0.3; m4=$(marks)
   judge "arrow, box, crop, then Undo three times: crop, box, arrow" $(( ED == 1 && $(is "$m0" 2) )) $(( ${dark:-255} < 160 )) $(( ${c:-0} > 230 && $(is "$m1 $m2 $m3 $m4" "2 1 0 0") )) "outside the crop $dark, after one Undo $c; marks $m0, then $m1 $m2 $m3, once more $m4"
   latest "$OUT/ed-white.png" 1000 600; tool Crop; puppet drag $(at 50 50) $(at 650 350) 0.4; sleep 0.4; g=$(spot); puppet click $(at 800 450); sleep 0.5; h=$(spot); puppet key cmd+z; sleep 0.5; c=$(spot); ok=0; esave undo-crop && ok=1; judge "a crop taken away by a click comes back with Undo, also in the file" $(( ED == 1 && ${g:-255} < 160 )) $(( ${h:-0} > 230 )) $(( ${c:-255} < 160 && ok == 1 && $(about "$(size "$OUT/undo-crop.png")" 600 300) )) "outside: $g with it, $h after the click, $c after Undo; the file $(size "$OUT/undo-crop.png" 2>/dev/null)"
