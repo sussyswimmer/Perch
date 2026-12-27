@@ -34,5 +34,5 @@ for x in c[:int(sys.argv[2]) if len(sys.argv) > 2 else 12]:
 PY
 clips() { sleep 1.4; python3 clips.py "$IDX" "${1:-12}"; }
 
-closewin() { puppet click 560 92; sleep 0.6; }
+closewin() { puppet click 566 97; sleep 0.6; }
 back() { os -e 'tell application "TextEdit" to activate' >/dev/null; sleep 0.6; }
