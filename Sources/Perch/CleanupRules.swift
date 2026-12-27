@@ -69,12 +69,15 @@ enum CleanupRules {
     private static let precious = [
         ("virtualenvs", "Holds the Python environments of your projects"),
         ("LocalHistory", "Holds the local history of your projects"),
+        ("renv", "Holds the R packages your projects link to"),
+        ("location_data", "Holds what your Deno programs saved"),
     ]
     /// Caches of whole programs that come back only when somebody has the tool install them again.
     private static let installed: Set<String> = ["ms-playwright", "cypress"]
 
     /// Why a folder in Caches is more than a cache, or nil when it is only that. pypoetry has its
-    /// environments right inside it, JetBrains its history in a folder for each version.
+    /// environments right inside it and Deno what programs saved, JetBrains its history in a folder for
+    /// each version, and R its packages in a folder named R.
     static func beyondCache(_ url: URL) -> String? {
         if installed.contains(url.lastPathComponent.lowercased()) { return "Its tool has to be told to download these again" }
         guard CleanupFiles.isFolder(url) else { return nil }
