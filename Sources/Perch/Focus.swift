@@ -534,7 +534,7 @@ struct TogglesTile: View {
                 } else {
                     // There is no such shortcut, or it failed: nothing was switched.
                     dnd = UserDefaults.standard.bool(forKey: "toggles.dnd")
-                    NoticeCenter.shared.post(.info(symbol: "moon.fill", title: "Perch Focus did not run", detail: "Make a shortcut of that name with Set Focus"), hold: 5)
+                    NoticeCenter.shared.post(.info(symbol: "moon.fill", title: "Perch Focus did not run", detail: "Make it in Shortcuts, with Set Focus"), hold: 5)
                 }
             }
         }
