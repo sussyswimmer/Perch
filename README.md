@@ -65,6 +65,8 @@ sheet has its lines, an answer beside every line that has one, and a total at it
   `days between June 1 and June 20`, `9:30am + 2h 45m`, `3pm London in Tokyo`).
 - Names: `nights = 4` gives a name that the lines below can use, as far as the next divider (`---`). Rest the pointer
   on a name to see what it stands for. Escape finishes a name you have begun to write.
+- Counts and rates: `3x $25` and `$25 x3` are $75.00, and `40 hours x $25/hour` is $1,000.00. A hyphen inside a word is
+  part of the word (`T-shirt $20`, `3-night stay x $180`), and a sum goes on across a place (`4 nights at Hilton x $180`).
 - Going on: a line that starts with an operator goes on from the answer above it (`+ 8% tax`). A line that says
   `subtotal` adds the lines above it back to the last subtotal, total, heading or divider, and `total` adds the lines
   back to the last divider or total. Command-T puts a subtotal in.
@@ -144,17 +146,23 @@ key for, and it needs Screen Recording and Accessibility.
   Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
 - A box at the bottom of the display shows what it is at, and a ring shows where it clicks. Speak or press the key
   again while it works to tell it more. A request within three minutes of the last one goes on from there.
+- It waits while you speak and while your words are written down. Words you began before a question came up are no
+  answer to it: the question stays, and Swoop hears them as something you told it.
 - Esc stops it. So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from
   Perch, and only a click or the Stop button ends it; the box says so. While it asks you something, Esc means no, and
   your clicks and keys stop nothing.
 - Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
   Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
-  thinks. A button without a name, or one painted on a canvas, can get by. One yes to quitting an app, or to a change in
+  thinks. A button with a price on it counts as paying, and the terminal of a code editor or a web page as a terminal,
+  as far as its field says so. A button without a name, one painted on a canvas, or one in a language Perch has no
+  words for can get by. One yes to quitting an app, or to a change in
   System Settings, holds for the rest of the request; logging out, restarting and shutting down are asked about each
   time. The switch for these questions leaves the one before it pays in place.
 - It does not type, paste or press Return in a password field, as far as the app says that it is one. Password managers and the questions macOS asks about
   permissions are left out of the pictures and never clicked. It does not click Perch's own windows.
-- Swoop is not among the commands the AI answers in the launcher can run.
+- Swoop is not among the commands the AI answers in the launcher can run. Those answers can open and quit apps, tidy
+  folders and run your shortcuts or an AppleScript. Moving to the Trash, a shortcut, an AppleScript and commands such as
+  Restart ask first, unless you turn on Do everything without asking in Settings > Features.
 
 Each step sends a picture of the display, your request, the time, and the name of the app and window in front to the
 service you chose, under your own key and at your own cost. A password manager in front is named, but its window is not.
@@ -263,7 +271,8 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
-  or use the buttons that appear on it: star, preview, copy, delete.
+  or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card, the search and
+  the launcher look at its first 20,000 characters. A text or picture over 12 MB is not kept.
 - Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro.
 - The magnifying glass in the toolbar opens the launcher, for apps, files, sums and commands, even with the
   launcher's key off.
@@ -274,7 +283,7 @@ password managers use, see nspasteboard.org), any copy made while an app on the 
 in front a moment before, and text that is plainly a key or a token (a private key block, the common API key
 shapes). The list starts with the common password managers and is edited in Settings. This is a filter, not a
 guarantee: a password copied in an app that is not on the list, and that does not mark it, is kept like any text.
-The history is a JSON file and pictures in `~/Library/Application Support/Perch/Clips`, readable only by your
+The history is a JSON file, with pictures and long texts beside it, in `~/Library/Application Support/Perch/Clips`, readable only by your
 user, left out of backups, not encrypted. A clip that is not starred or in a folder goes after 30 days.
 Titles and pictures for copied links are off by default, because loading a page opens the link once. With the
 setting on, Perch still skips any address with a query or a fragment, where a one-time token would be.
@@ -321,7 +330,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
+| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. An app goes before its data, and if macOS will not let the app go, its data stays. With a second copy of the app on the Mac, the data both use starts unticked. Also the places it skips, which stay even inside a folder that is emptied, and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
 | Behavior | Size, magnification, auto-hide, widgets that open into cards, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
 | Icons | New icons for apps and folders, whether animated ones play, the assistants that may change them |
@@ -588,7 +597,7 @@ to look at a made-up home folder instead, with `/path/root` standing for the top
 another). `Scripts/make-cleanup-fixture.sh` builds such a home in `$TMPDIR/perch-fixture`: two apps from one team,
 their leftovers in every place the uninstaller looks, an app that is gone, broken files, Apple and iCloud folders
 that must never be offered, and a hard-linked pair of 50 MB files. With `--check` it runs both checks on it and
-compares the rows with the lists written in the script. Run the checks outside the sandbox.
+compares the rows with the lists written in the script, then adds a second copy of one app and looks again. Run the checks outside the sandbox.
 
 `--apps-check` lists the apps the Applications module reads on this Mac (name, version, source, what it runs on,
 last opened, size) and checks the Mach-O reader. `--updates-check` checks the version and appcast readers on
@@ -622,7 +631,8 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
   Other hooks stay; the file is written again in sorted form and a copy of it as it was is kept as
   `settings.json.before-perch`. The hooks write one small file per session in `Application Support/Perch/Claude`.
 - Focus session: 25, 50, 90 minutes or your own; a blocked app that comes to the front is hidden, and so is Safari
-  or Chrome on a blocked site. An app or site that is already in front when the session starts is treated the same.
+  or Chrome on a blocked site. `x.com` on the list is x.com and mobile.x.com, not netflix.com, and `youtube` alone is every
+  YouTube address. An app or site that is already in front when the session starts is treated the same.
   A session stays on until the time is up: nothing in Perch ends it early, short of quitting Perch. It cannot run
   beside the Pomodoro or the countdown. A click on the pill during a session opens the Now tab.
 - Focus tile (library, Focus; medium or wide; dock or panel): a switch that turns a session on, the time left,
