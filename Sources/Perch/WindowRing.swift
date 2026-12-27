@@ -813,8 +813,10 @@ final class WindowDragSnap {
         case .leftMouseDown:
             // On a busy Mac the press comes late, and the window has already gone along with the pointer.
             // It stands on whole points, rounded down.
-            let way = CGPoint(x: (mouse.x - place.x).rounded(.down), y: (place.y - mouse.y).rounded(.down))
-            let under = AXWindow.under(mouse).map { (number: $0.number, frame: $0.frame.offsetBy(dx: -way.x, dy: -way.y)) }
+            let gone = Self.way(from: place, to: mouse)
+            let under = AXWindow.under(mouse).map {
+                (number: $0.number, frame: $0.frame.offsetBy(dx: -gone.width.rounded(.down), dy: -gone.height.rounded(.down)))
+            }
             drag = Drag(start: place, under: under)
             turn += 1
         case .leftMouseDragged:
@@ -846,9 +848,13 @@ final class WindowDragSnap {
                     now.window = nil
                     return
                 }
-                guard abs(frame.minX - now.origin.minX) > 2 || abs(frame.minY - now.origin.minY) > 2 else { return }
+                // Or it had left its place before its app answered.
+                let pointer = NSEvent.mouseLocation
+                guard abs(frame.minX - now.origin.minX) > 2 || abs(frame.minY - now.origin.minY) > 2
+                    || now.placed && WindowMover.shared.wentAlong(window, at: frame, by: Self.way(from: now.start, to: pointer))
+                else { return }
                 now.moving = true
-                if now.placed { restoreSize(window, frame: frame, mouse: NSEvent.mouseLocation) }
+                if now.placed { restoreSize(window, frame: frame, mouse: pointer) }
             }
             guard now.snaps else { return }
             let screen = WindowMover.screen(at: mouse)
@@ -894,11 +900,16 @@ final class WindowDragSnap {
     private func hold(_ window: AXUIElement, at frame: CGRect, mouse: CGPoint, in now: inout Drag) {
         now.window = window
         now.origin = frame
-        now.placed = WindowMover.shared.wasPlaced(window, at: frame, dragged: CGSize(width: abs(mouse.x - now.start.x), height: abs(mouse.y - now.start.y)))
+        now.placed = WindowMover.shared.wasPlaced(window, at: frame, dragged: Self.way(from: now.start, to: mouse))
         // By now the window has moved a little. Where it was is what the press found.
         var first = frame
         if let under = now.under, under.number == AX.number(of: window), under.frame.size == frame.size { first = under.frame }
         now.before = WindowMover.shared.before(window, at: first, placed: now.placed)
+    }
+
+    /// How far the pointer went, the way Accessibility counts: down is more.
+    private static func way(from start: CGPoint, to mouse: CGPoint) -> CGSize {
+        CGSize(width: mouse.x - start.x, height: start.y - mouse.y)
     }
 
     /// The app under the pointer is busy and did not answer in time. It is asked again off the main thread
@@ -909,8 +920,10 @@ final class WindowDragSnap {
         asking = turn
         let mine = turn
         Task {
-            var done = 0
-            while done < looks {
+            // Looks after the drag: those that found the window in its place, and those with no answer.
+            var calm = 0
+            var missed = 0
+            while calm < looks, missed < 12 {
                 var mouse = drag == nil ? dropped : NSEvent.mouseLocation
                 let point = CGPoint(x: mouse.x, y: AXWindow.mainHeight - mouse.y)
                 let seen = await Task.detached { () -> (window: AXUIElement, frame: CGRect)? in
@@ -923,7 +936,7 @@ final class WindowDragSnap {
                 if let seen {
                     var now = drag ?? Drag(start: start)
                     hold(seen.window, at: seen.frame, mouse: mouse, in: &now)
-                    let left = now.placed && WindowMover.shared.hasLeft(seen.window, at: seen.frame)
+                    let left = now.placed && WindowMover.shared.wentAlong(seen.window, at: seen.frame, by: Self.way(from: start, to: mouse))
                     if drag != nil {
                         now.moving = left
                         now.late = !left
@@ -933,7 +946,9 @@ final class WindowDragSnap {
                     if left { restoreSize(seen.window, frame: seen.frame, mouse: mouse) }
                     if left || !now.placed || drag != nil { return }
                 }
-                if drag == nil { done += 1 }
+                if drag == nil {
+                    if seen == nil { missed += 1 } else { calm += 1 }
+                }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }

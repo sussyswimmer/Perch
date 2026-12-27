@@ -324,8 +324,8 @@ final class WindowMover {
     /// larger than its place, or a little smaller.
     func wasPlaced(_ window: AXUIElement, at frame: CGRect, dragged: CGSize) -> Bool {
         guard let spot = placed[window]?.frame else { return false }
-        let dx = -dragged.width - 3
-        let dy = -dragged.height - 3
+        let dx = -abs(dragged.width) - 3
+        let dy = -abs(dragged.height) - 3
         if let flight, CFEqual(flight.window, window) {
             // Edge by edge. With the pointer between two points, contains() can miss by a hair.
             func within(_ a: CGRect, _ b: CGRect) -> Bool {
@@ -337,9 +337,12 @@ final class WindowMover {
             && abs(spot.minX - frame.minX) < -dx && abs(spot.minY - frame.minY) < -dy
     }
 
-    /// True when a window is not at the corner Perch had put it at any more.
-    func hasLeft(_ window: AXUIElement, at frame: CGRect) -> Bool {
-        placed[window].map { abs($0.frame.minX - frame.minX) > 6 || abs($0.frame.minY - frame.minY) > 6 } ?? false
+    /// True when a window has left the place Perch had put it at together with the pointer. A slow app starts a
+    /// little late, so half the way will do. A window that was moved by other means before does not fit the way.
+    func wentAlong(_ window: AXUIElement, at frame: CGRect, by way: CGSize) -> Bool {
+        guard let spot = placed[window]?.frame else { return false }
+        func fits(_ gone: CGFloat, _ way: CGFloat) -> Bool { abs(gone) > 6 && gone * way > 0 && abs(gone) > abs(way) / 2 }
+        return fits(frame.minX - spot.minX, way.width) || fits(frame.minY - spot.minY, way.height)
     }
 
     func initialFrame(_ window: AXUIElement) -> CGRect? { initial[window] }
