@@ -490,6 +490,12 @@ final class SwoopHands: SwoopWorld {
         switch try await question(words, .confirm) {
         case .yes:
             if stake.once { granted.insert(stake) }
+            // "Make it two", said just before the yes. Their yes still counts for the step once the
+            // model has read it, unless it pays.
+            if unread() {
+                if !stake.always { pass = ([stake.group], 6) }
+                throw SwoopNo("The user agreed, and also said something. Their words come with this. Read them before you go on.")
+            }
             return true
         case .no:
             throw SwoopNo("The user said no to this.")

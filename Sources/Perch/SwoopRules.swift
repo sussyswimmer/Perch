@@ -62,22 +62,23 @@ enum SwoopRules {
     /// The words that give a step away, in the languages Perch meets most.
     private static let words: [(SwoopStake, [String])] = [
         (.pay, ["buy", "pay", "purchase", "place order", "place your order", "place my order", "order now", "confirm order", "complete order", "complete your order", "complete my order", "finish order",
-                "place the order", "confirm your order", "confirm my order", "confirm the order", "submit order", "submit your order", "pre-order", "preorder",
+                "place the order", "confirm your order", "confirm my order", "confirm the order", "submit order", "finalize order", "place sell order", "place buy order", "pre-order", "preorder",
                 "confirm payment", "make payment", "make a payment", "complete payment", "send payment", "submit payment", "approve payment", "authorize payment", "authorise payment", "checkout",
-                "donate", "subscribe", "start subscription", "confirm subscription", "resume subscription", "free trial", "day trial", "try free", "start trial", "start my trial", "start your trial",
-                "renew", "upgrade now", "upgrade plan", "upgrade to", "confirm upgrade", "confirm trade", "confirm swap", "cash out",
+                "donate", "subscribe", "start subscription", "confirm subscription", "resume subscription", "free trial", "day trial", "try free for", "start trial", "start my trial", "start your trial",
+                "renew", "upgrade now", "upgrade plan", "upgrade to pro", "upgrade to plus", "upgrade to premium", "upgrade to business", "upgrade to team", "upgrade to max", "upgrade to ultra",
+                "upgrade to enterprise", "upgrade to unlimited", "upgrade to paid", "upgrade to a paid", "confirm upgrade", "confirm trade", "confirm swap", "cash out",
                 "place bid", "place a bid", "bid now", "confirm bid", "send money", "transfer", "withdraw", "add funds", "add money", "top up",
                 "book now", "book flight", "request to book", "confirm booking", "confirm the booking", "complete booking", "confirm reservation", "reserve now",
                 "mua", "thanh toán", "đặt hàng", "đặt vé", "đặt phòng", "đặt cọc", "chuyển tiền", "chuyển khoản", "nạp tiền", "gia hạn",
                 "购买", "購買", "支付", "付款", "下单", "下單", "转账", "轉帳", "订阅", "訂閱", "结账", "結帳", "续费", "充值", "预订"]),
-        (.delete, ["delete", "remove", "erase", "trash", "bin", "discard", "don't save", "don’t save", "reset", "destroy", "clear history", "clear all history", "clear all data", "clear data", "clear browsing data", "clear cache", "revert",
-                   "cancel subscription", "cancel my subscription", "cancel membership", "cancel plan", "cancel order", "cancel my order", "cancel booking", "cancel reservation",
-                   "confirm deletion", "terminate instance", "drop database", "drop table", "deactivate", "close account", "close my account", "close your account", "overwrite", "wipe",
+        (.delete, ["delete", "remove", "erase", "trash", "bin", "discard", "don't save", "don’t save", "reset", "destroy", "clear history", "clear all", "clear data", "clear browsing data", "clear cache", "revert",
+                   "cancel subscription", "cancel my subscription", "cancel membership", "cancel plan", "cancel order", "cancel my order", "cancel booking", "cancel reservation", "end subscription",
+                   "confirm deletion", "terminate instance", "terminate instances", "drop database", "drop table", "deactivate", "close account", "close my account", "close your account", "overwrite", "wipe",
                    "xóa", "xoá", "hủy đơn", "huỷ đơn", "删除", "刪除", "清空", "移到废纸篓", "注销账号", "取消订单"]),
         (.send, ["send", "schedule send", "invite", "push origin", "force push", "gửi", "发送", "發送", "傳送"]),
         (.post, ["post", "share now", "publish", "tweet", "repost", "retweet", "comment", "go live", "đăng bài", "bình luận", "发布", "發布", "评论", "转发"]),
         (.submit, ["submit", "turn in", "hand in", "apply now", "finish attempt", "submit all", "merge pull request", "confirm merge", "squash and merge", "rebase and merge",
-                   "merge into", "merge when ready", "enable auto-merge", "confirm auto-merge", "create pull request", "commit and push", "commit & push", "deploy", "redeploy", "promote to production", "nộp", "提交", "交作业"]),
+                   "merge into", "merge when ready", "merge immediately", "enable auto-merge", "confirm auto-merge", "create pull request", "commit and push", "commit & push", "deploy", "redeploy", "promote to production", "nộp", "提交", "交作业"]),
         (.sign, ["sign", "sign and", "agree", "accept terms", "accept invitation", "accept and", "accept &", "approve", "authorize", "authorise", "grant access", "allow", "đồng ý", "phê duyệt", "同意", "授权", "批准"]),
         (.install, ["install", "uninstall", "gỡ cài đặt", "安装", "卸载"]),
         (.end, ["log out", "sign out", "shut down", "restart", "đăng xuất", "khởi động lại", "tắt máy", "退出登录", "关机", "重新启动"]),
@@ -89,8 +90,8 @@ enum SwoopRules {
     /// everybody at once, and "Confirm" is the last word on what came before it. In a longer label
     /// they mean little: "Check out our new look", "Replace the battery".
     private static let alone: [(SwoopStake, [String])] = [
-        (.pay, ["check out", "check out now", "bid", "order", "rent", "upgrade", "book", "reserve", "sell"]),
-        (.delete, ["replace", "replace all", "clear all"]),
+        (.pay, ["check out", "check out now", "bid", "order", "rent", "upgrade", "book", "reserve", "sell", "try free"]),
+        (.delete, ["replace", "replace all"]),
         (.post, answers),
         (.submit, ["confirm", "merge", "xác nhận", "确认", "確認"]),
     ]
@@ -99,23 +100,34 @@ enum SwoopRules {
     private static let asking: Set<String> = ["how", "what", "why", "when", "where", "who", "which", "can", "could", "do", "does", "is", "are", "will", "should"]
     private static let mailers: Set<String> = ["com.apple.mail", "com.microsoft.outlook", "com.readdle.smartemail-mac", "com.readdle.sparkdesktop", "com.mimestream.mimestream"]
 
+    private static let signs = "[$€£¥￥₫₹₩฿₱₺₽]"
+    private static let codes = "usd|eur|gbp|vnd|vnđ|cny|rmb|jpy|krw|chf|aud|sgd|hkd|inr"
     /// A sum of money: "$4.99", "20 €", "199.000đ".
-    private static func hasPrice(_ label: String) -> Bool {
-        label.range(of: #"[$€£¥￥₫₹₩฿₱₺₽]\s?[0-9]|[0-9]\s?([€£¥￥₫₹₩฿₱₺₽元円원]|(\#(codes)|đ|zł|kr)(?![\p{L}]))|\b(\#(codes))\s?[0-9]"#, options: .regularExpression) != nil
-    }
-    private static let codes = "usd|eur|gbp|vnd|vnđ|cny|rmb|jpy|krw|chf|aud|cad|sgd|hkd|inr"
+    private static let sum = #"(?:(?:\#(signs)|\b(?:\#(codes)))\s?[0-9][0-9.,]*|[0-9][0-9.,]*\s?(?:[€£¥￥₫₹₩฿₱₺₽元円원]|(?:\#(codes)|đ|zł|kr)(?![\p{L}])))"#
 
-    /// A price on a button that only puts something in the cart, opens the cart or narrows a search.
-    private static func onlyShows(_ label: String) -> Bool {
-        ["add to cart", "add to basket", "add to bag"].contains { holds(label, $0) }
-            || ["cart", "basket", "bag", "under", "over", "up to"].contains { label.hasPrefix($0 + " ") || label.hasPrefix($0 + ",") }
-            || label.range(of: #"[0-9]\s?(to|-|–)\s?[$€£¥₫]\s?[0-9]"#, options: .regularExpression) != nil
+    private static func matches(_ label: String, _ pattern: String) -> Bool {
+        label.range(of: pattern, options: .regularExpression) != nil
     }
+
+    /// Whether the price on a button is what a press of it costs. One that puts something in the cart,
+    /// opens the cart or narrows a search only shows it: "Under $25", "$25 to $50".
+    private static func costs(_ label: String, _ list: [Substring]) -> Bool {
+        guard matches(label, sum) else { return false }
+        if ["add to cart", "add to basket", "add to bag"].contains(where: { holds(label, $0) }) { return false }
+        if [#"^(?:shopping )?(?:cart|basket|bag)\b(?! of)"#, #"^(?:under|over|up to|less than|more than|below|above) \#(sum)$"#, #"\#(sum)\s?(?:to|-|–)\s?\#(sum)"#,
+            #"^\#(sum)\s?(?:-|–)\s?[0-9.,]+$"#, #"^\#(sum)\s?(?:\+|(?:&|and|or) (?:above|up|more|less|under))$"#].contains(where: { matches(label, $0) }) { return false }
+        // A card of a flight or a room has many words and a price, and only opens. A button says what to do.
+        return list.count <= 8 || (list.count <= 14 && getting.contains(String(list[0])))
+    }
+    private static let getting: Set<String> = ["get", "continue", "start", "try", "join", "unlock", "confirm", "sign", "go", "upgrade", "send", "order", "place", "proceed", "complete", "donate", "book", "reserve"]
 
     /// What the words on it say, or nil. `whole`: they have to be all it says.
     private static func stake(_ label: String, whole: Bool = false) -> SwoopStake? {
-        if let found = alone.first(where: { $0.1.contains(label) })?.0 { return found }
-        return words.first { stake, list in stake != .run && (whole ? list.contains(label) : list.contains { holds(label, $0) }) }?.0
+        // "Cancel your order" is "cancel order".
+        let bare = label.split(separator: " ").filter { !["my", "your", "the", "this"].contains($0) }.joined(separator: " ")
+        let forms = bare == label ? [label] : [label, bare]
+        if let found = alone.first(where: { entry in forms.contains { entry.1.contains($0) } })?.0 { return found }
+        return words.first { stake, list in stake != .run && forms.contains { form in whole ? list.contains(form) : list.contains { holds(form, $0) } } }?.0
     }
 
     private static func plain(_ text: String) -> String {
@@ -125,26 +137,39 @@ enum SwoopRules {
 
     /// True when the words stand in the text by themselves, not as part of another word. Chinese
     /// has no spaces between words, so there a part is enough.
-    static func holds(_ text: String, _ phrase: String) -> Bool {
+    static func holds(_ text: String, _ phrase: String) -> Bool { find(phrase, in: text) != nil }
+
+    /// Where they stand.
+    private static func find(_ phrase: String, in text: String) -> String.Index? {
         var start = text.startIndex
         while let found = text.range(of: phrase, range: start..<text.endIndex) {
-            if phrase.unicodeScalars.contains(where: { $0.value >= 0x4E00 && $0.value <= 0x9FFF }) { return true }
+            if phrase.unicodeScalars.contains(where: { $0.value >= 0x4E00 && $0.value <= 0x9FFF }) { return found.lowerBound }
             let before = found.lowerBound == text.startIndex || !isLetter(text[text.index(before: found.lowerBound)])
             let after = found.upperBound == text.endIndex || !isLetter(text[found.upperBound])
-            if before, after { return true }
+            if before, after { return found.lowerBound }
             start = text.index(after: found.lowerBound)
         }
-        return false
+        return nil
     }
 
     private static func isLetter(_ character: Character) -> Bool { character.isLetter || character.isNumber }
 
-    /// What a question put to the person is about. A yes to it covers a step of that sort. A price or
-    /// the word "order" in it is not enough to cover paying: "Shall I reply to Anna about the $20 order?"
+    /// What a question put to the person is about. A yes to it covers a step of that sort. The words
+    /// that come first count: "Shall I reply to Anna about the $20 order?" is about a reply, and a yes
+    /// to it is none to paying.
     static func about(_ question: String) -> Set<SwoopStake> {
         let text = plain(question)
-        let single = alone.filter { $0.0 != .pay }.map { ($0.0, $0.1.filter { !sure.contains($0) }) }
-        return Set((words + single).filter { entry in entry.1.contains { holds(text, $0) } }.map(\.0.group))
+        var first: (at: String.Index, length: Int, stake: SwoopStake)?
+        func look(_ stake: SwoopStake, _ phrase: String) {
+            guard let at = find(phrase, in: text) else { return }
+            if let first, first.at < at || (first.at == at && first.length >= phrase.count) { return }
+            first = (at, phrase.count, stake)
+        }
+        for (stake, list) in words { for phrase in list { look(stake, phrase) } }
+        for (stake, list) in alone where stake != .pay { for phrase in list where !sure.contains(phrase) { look(stake, phrase) } }
+        // "Book the 7:05 flight?", but not "Shall I add the book to the list?".
+        for phrase in ["book", "reserve", "sell", "bid", "rent", "upgrade"] where text.hasPrefix(phrase + " ") { look(.pay, phrase) }
+        return first.map { [$0.stake.group] } ?? []
     }
     /// They say that something goes ahead, not what.
     private static let sure: Set<String> = ["confirm", "xác nhận", "确认", "確認"]
@@ -165,8 +190,12 @@ enum SwoopRules {
             return thing.isButton && thing.role != "AXMenuBarItem" && stake(label) == .end ? .end : nil
         }
         let list = label.split(separator: " ")
-        // The price on it says that it costs that: "Continue · $49.99", "Send $20".
-        if thing.role == "AXButton", list.count <= 14, hasPrice(label), !onlyShows(label), ![.delete, .end].contains(stake(label)) { return .pay }
+        // One that asks something is a line to unfold: "How do I cancel my order?"
+        if asking.contains(String(list[0])), label.hasSuffix("?") || list.count > 8 { return nil }
+        if holds(label, "clear all"), ["filter", "filters", "selection"].contains(where: { holds(label, $0) }) { return nil }
+        // The price on it says that it costs that: "Continue · $49.99", "Send $20", "Remove ads – $2.99".
+        // "Delete invoice $20" deletes.
+        if thing.role == "AXButton", costs(label, list), holds(label, "ads") || ![.delete, .end].contains(stake(list.prefix(3).joined(separator: " "))) { return .pay }
         // A title in the menu bar only opens its menu, and signing in is not signing.
         guard thing.role != "AXMenuBarItem", !["sign in", "sign up", "log in"].contains(where: { holds(label, $0) }) else { return nil }
         // Bare text is mostly there to be read, such as the folder named Trash. It counts when it
@@ -178,13 +207,15 @@ enum SwoopRules {
             // In a mail app Reply only opens a draft, and its Send is asked about.
             if mailers.contains(thing.app.lowercased()), answers.contains(label) { return nil }
             if list.count <= 8, label.count <= 60 { return stake(label) }
-            // A long name of a button says first what it does: "Place your order. By placing it you agree to…".
-            // One that begins with a question is a line to unfold: "How do I pay my bill online?"
-            return asking.contains(String(list[0])) ? nil : stake(list.prefix(4).joined(separator: " "))
+            // A long name of a button says first what it does: "Place your order. By placing it you agree to…",
+            // "Yes, I want to delete my account…". The row of a chat is as long: "Anna can you send me the…".
+            let found = stake(list.prefix(6).joined(separator: " "))
+            return found == .pay || found == .delete ? found : stake(list.prefix(4).joined(separator: " "))
         }
         // Anything else that is long is there to be read: the headline "How to delete a file". A link
         // that pays can be a little longer: "Start your free trial".
-        guard list.count <= 5, label.count <= 60, let found = stake(label), list.count <= 3 || found == .pay else { return nil }
+        // On a link or a tab "Book" and "Sell" only lead there.
+        guard list.count <= 5, label.count <= 60, !["book", "reserve", "sell"].contains(label), let found = stake(label), list.count <= 3 || found == .pay else { return nil }
         return found
     }
 
@@ -228,8 +259,9 @@ enum SwoopRules {
         let app = app.lowercased()
         if terminals.contains(app) || app.contains("terminal") { return true }
         let label = plain(focus?.label ?? ""), name = plain(label + " " + (focus?.hint ?? ""))
-        // The file being edited, whatever it is called: "terminal.swift, Editor Group 1".
-        if holds(name, "editor group") || label.hasPrefix("editor for ") { return false }
+        // The file being edited, whatever it is called: "terminal.swift, Editor Group 1". With one group
+        // VS Code leaves that out, but it describes the field as an editor.
+        if holds(name, "editor group") || label.hasPrefix("editor for ") || holds(plain(focus?.hint ?? ""), "editor") { return false }
         if let focus, focus.role != "AXSearchField" {
             // "Terminal 1, search-service": what comes after the number is its title.
             let start = label.split(separator: " ").prefix(2).map { $0.trimmingCharacters(in: .punctuationCharacters) }
