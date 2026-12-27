@@ -197,7 +197,7 @@ struct PlayerView: View {
             ArtView(side: side * 0.56, radius: ArtView.corner(side * 0.56))
                 .offset(y: -size.height * 0.03)
         case .glow:
-            // No glow in the film: the record and the cover on the plain ground.
+            // Its saved name is still "glow", from before the film look: the cover, and the record less far out.
             ZStack {
                 RecordView(playing: now.playing).frame(width: side * 0.92, height: side * 0.92).offset(x: side * 0.36)
                 ArtView(side: side, radius: ArtView.corner(side))
