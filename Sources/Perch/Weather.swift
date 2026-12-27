@@ -824,7 +824,8 @@ enum CityLookup {
             var score = log10(Double(max(hit.people, 1))) + max(match(hit, name), 0.5)
             // A town of some size in the person's own country is meant before one abroad up to some fifty
             // times larger, as Perth in Scotland before the one in Australia, but not before a larger capital.
-            if let home, hit.code == home { score += hit.people >= max(30_000, capital) ? 1.75 : 1 }
+            // It has to have the name: Braga is in Portugal, also for someone in Brazil, where there is a Bragança.
+            if let home, hit.code == home { score += match(hit, name) > 0 && hit.people >= max(30_000, capital) ? 1.75 : 1 }
             if hit.kind == "PPLC" { score += 0.5 }
             // A country, an island or an airport is meant only when no town of the name is large.
             if !hit.kind.hasPrefix("PPL") { score -= 1.5 }
