@@ -114,6 +114,8 @@ struct CleanupItem: Identifiable, Equatable, Sendable {
     var locked: String?
     /// The app the row belongs to, for its icon.
     var ownerURL: URL?
+    /// Where the app itself lies, when the row is an app that is only a link to it.
+    var linkTo: URL?
     /// Set for a row that is a button rather than a checkbox.
     var action: CleanupAction?
     /// When it last changed, for the rows where that matters.
@@ -404,6 +406,9 @@ enum CleanupFiles {
     static func isLink(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
     }
+
+    /// The place a link leads to in the end, or nil for what is no link.
+    static func linked(_ url: URL) -> URL? { isLink(url) ? url.resolvingSymlinksInPath() : nil }
 
     static func modified(_ url: URL) -> Date? {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate

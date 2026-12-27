@@ -421,7 +421,8 @@ enum CleanupTrash {
 struct CleanupReviewLine: Identifiable, Sendable {
     let id: Int
     let path: String
-    /// Empty for a file listed under its row, whose size is in the row's own line.
+    /// Empty for a line that belongs to the row above it: a file of it, whose size is in the row's own
+    /// line, or a word about it.
     let size: String
 }
 
@@ -436,6 +437,9 @@ enum CleanupConfirm {
             let size = DiskSize.text(row.bytes)
             if going([row], context).isEmpty {
                 out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + " (stays: it is on your skip list, or something in it is)", size: ""))
+            } else if let real = row.linkTo {
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url), size: "Link"))
+                out.append(CleanupReviewLine(id: out.count, path: "Only the link goes. The app stays at " + context.shows(real), size: ""))
             } else if !row.members.isEmpty {
                 let going = row.members.filter { !context.keeps($0) }
                 for member in going { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
@@ -466,7 +470,8 @@ enum CleanupConfirm {
         let going = going(rows, context)
         // What stays inside a folder that is emptied was measured with the rest of it.
         let most = going.contains { context.holdsSkipped($0.url) }
-        return (most ? "At most " : "") + DiskSize.text(going.reduce(Int64(0)) { $0 + $1.bytes }) + " in all. It stays in the Trash until you empty it."
+        let bytes = going.reduce(Int64(0)) { $0 + $1.bytes }
+        return (bytes == 0 ? "" : (most ? "At most " : "") + DiskSize.text(bytes) + " in all. ") + "It stays in the Trash until you empty it."
     }
 }
 

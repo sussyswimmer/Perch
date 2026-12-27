@@ -48,6 +48,12 @@ struct AppEntry: Identifiable, Equatable, Sendable {
     let kind: AppKind
     let teamID: String?
     let executable: String?
+    /// Where the app itself lies, when what is in the app folder is only a link to it.
+    var linkTo: URL? = nil
+
+    /// Its size in words, or nil until it is measured. A link takes no room, and the app it leads to
+    /// does not go with it.
+    var size: String? { linkTo == nil ? bytes.map(DiskSize.text) : "Link" }
 
     var record: AppRecord { AppRecord(url: url, name: name, bundleID: bundleID, executable: executable, teamID: teamID) }
 
@@ -116,7 +122,7 @@ enum AppInventory {
         return AppEntry(
             url: url, name: url.deletingPathExtension().lastPathComponent, bundleID: id, version: version, bytes: nil,
             source: source, cask: cask, lastOpened: lastOpened(url), kind: kind(of: url, executable: executable),
-            teamID: AppLeftovers.teamID(of: url), executable: executable
+            teamID: AppLeftovers.teamID(of: url), executable: executable, linkTo: CleanupFiles.linked(url)
         )
     }
 
@@ -138,6 +144,18 @@ enum AppInventory {
             text += ", apart from the " + (unticked == 1 ? "part that was" : String(unticked) + " parts that were") + " not ticked"
         }
         return text + ". " + DiskSize.text(result.bytes) + " of its data is in the Trash." + result.keptNote + result.failedNote
+    }
+
+    /// What is said once the app is gone from its folder. Of an app that is a link only the link is.
+    static func goneNote(_ app: AppEntry, _ result: CleanupMoved, context: CleanupContext) -> String {
+        let text: String
+        if let real = app.linkTo {
+            text = "The link to " + app.name + " is in the Trash" + (result.bytes > 0 ? ", with " + DiskSize.text(result.bytes) + " of its data" : "")
+                + ". The app itself is still at " + context.shows(real) + "."
+        } else {
+            text = app.name + " is in the Trash, with " + DiskSize.text(result.bytes) + " in all."
+        }
+        return text + result.keptNote + result.failedNote
     }
 
     /// When the app was last opened, from Spotlight. Nil when Spotlight has no record of it.
@@ -464,13 +482,13 @@ final class AppCenter: ObservableObject {
             if !held { result.add(CleanupTrash.move(rows.filter { row in !first.contains { $0.id == row.id } }, context: context)) }
             let gone = !FileManager.default.fileExists(atPath: own)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { AppCenter.shared.moved(app, result, gone: gone, held: held, reset: reset, unticked: unticked) }
+                MainActor.assumeIsolated { AppCenter.shared.moved(app, result, context: context, gone: gone, held: held, reset: reset, unticked: unticked) }
             }
         }
     }
 
     /// `held`: the app was to go and is still there, so nothing went.
-    private func moved(_ app: AppEntry, _ result: CleanupMoved, gone: Bool, held: Bool, reset: Bool, unticked: Int) {
+    private func moved(_ app: AppEntry, _ result: CleanupMoved, context: CleanupContext, gone: Bool, held: Bool, reset: Bool, unticked: Int) {
         busy = false
         // When nothing went, the ticks stay as they are.
         if reset {
@@ -484,7 +502,7 @@ final class AppCenter: ObservableObject {
             apps.removeAll { $0.id == app.id }
             selected = nil
             parts = []
-            note = app.name + " is in the Trash, with " + DiskSize.text(result.bytes) + " in all." + result.keptNote + result.failedNote
+            note = AppInventory.goneNote(app, result, context: context)
         } else {
             // An App Store app can belong to the system's own user, and macOS asks for a password to move it.
             // Nothing went, so the ticks stay as they are for the next try.
