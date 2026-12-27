@@ -257,9 +257,25 @@ func switches(_ w: AXUIElement) -> [Found] {
     }
 }
 func dead() -> Bool { let p = pidNow; if p != startPid { print("CRASHED OR GONE: pid \(startPid) -> \(p)"); return true }; return false }
+/// Scrolls the pane with the wheel, the pointer in its left margin, until e is in view. False when it cannot.
+@discardableResult func reveal(_ e: AXUIElement) -> Bool {
+    guard let w = settingsWindow() else { return false }
+    let b = frame(w), top = b.minY + 140, low = min(b.maxY, 940) - 30
+    var still = 0
+    for _ in 0..<60 {
+        let y = frame(e).midY
+        if y > top && y < low { nap(0.05); return true }
+        let want = y < top ? min(top + 120 - y, 600) : -min(y - (low - 220), 600)
+        mouse(.mouseMoved, CGPoint(x: b.minX + 256, y: b.midY)); nap(0.03)
+        for _ in 0..<6 { CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: Int32(want / 6), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); nap(0.012) }
+        nap(0.15)
+        if abs(frame(e).midY - y) < 1 { still += 1; if still > 3 { return false } } else { still = 0 }
+    }
+    return false
+}
 /// A real click on the knob. The knob stands at the right end of the row.
 func flip(_ e: AXUIElement) {
-    AXUIElementPerformAction(e, "AXScrollToVisible" as CFString); nap(0.12)
+    guard reveal(e) else { print("    OUT OF REACH \(label(e)) \(frame(e))"); return }
     let f = frame(e); click(CGPoint(x: f.maxX - 17, y: f.midY)); nap(0.35)
 }
 func visible(_ e: AXUIElement, _ w: AXUIElement) -> Bool { let f = frame(e), b = frame(w); return f.midY > b.minY + 118 && f.midY < b.maxY - 4 }
@@ -315,7 +331,7 @@ func walkValues(_ pane: String) {
     for i in 0..<n where sliders().indices.contains(i) && !dead() {
         let s = sliders()[i], name = label(s), was = attr(s, "AXValue") as? Double ?? 0, spoken = text(s, "AXValueDescription")
         guard (attr(s, "AXEnabled") as? Bool) ?? true else { print("  \(pane) slider \(name) disabled"); continue }
-        AXUIElementPerformAction(s, "AXScrollToVisible" as CFString); nap(0.15)
+        reveal(s)
         let f = frame(s); let lo = attr(s, "AXMinValue") as? Double ?? 0, hi = attr(s, "AXMaxValue") as? Double ?? 1
         let target = (was - lo) / max(hi - lo, 0.0001) < 0.5 ? 0.8 : 0.2
         click(CGPoint(x: f.minX + f.width * target, y: f.midY)); nap(0.4)
@@ -330,7 +346,7 @@ func walkValues(_ pane: String) {
     let m = popups().count
     for i in 0..<m where popups().indices.contains(i) && !dead() {
         let p = popups()[i], name = label(p), was = say(p)
-        AXUIElementPerformAction(p, "AXScrollToVisible" as CFString); nap(0.15)
+        reveal(p)
         let f = frame(p), at = CGPoint(x: f.midX, y: f.midY)
         click(at); nap(0.5); chord("down"); nap(0.1); chord("return"); nap(0.5)
         var now = popups().indices.contains(i) ? say(popups()[i]) : "gone"; var way = "up"
@@ -354,7 +370,7 @@ func walkButtons(_ pane: String) {
         guard let b = buttons().filter({ label($0) == name }).dropFirst(n).first else { print("  \(pane) button \(name) #\(n + 1): gone by now"); continue }
         let on = (attr(b, "AXEnabled") as? Bool) ?? true
         if !on { print("  \(pane) button \"\(name)\" disabled"); continue }
-        AXUIElementPerformAction(b, "AXScrollToVisible" as CFString); nap(0.15)
+        reveal(b)
         let was = words(w), f = frame(b)
         click(CGPoint(x: f.midX, y: f.midY)); nap(0.9)
         let cg = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter { ($0["kCGWindowOwnerPID"] as? pid_t) == startPid }.map { "\($0["kCGWindowName"] as? String ?? "")" }.filter { !$0.isEmpty && $0 != "Perch Settings" }
@@ -368,7 +384,7 @@ func walkButtons(_ pane: String) {
 switch opt(0) ?? "" {
 case "pictures":
     guard let w = open("General") else { exit(1) }
-    shape(w, CGRect(x: 60, y: 40, width: 840, height: 930))
+    shape(w, CGRect(x: 60, y: 40, width: 840, height: 880))
     for p in (args.count > 1 ? Array(args.dropFirst()) : panes) {
         guard let w = open(p) else { continue }
         let b = frame(w), list = panePart(w)
@@ -388,15 +404,15 @@ case "pictures":
         if dead() { exit(2) }
     }
 case "flip":
-    if let w = open("General") { shape(w, CGRect(x: 60, y: 40, width: 840, height: 930)) }
+    if let w = open("General") { shape(w, CGRect(x: 60, y: 40, width: 840, height: 880)) }
     for p in args.dropFirst() { walkSwitches(p); if dead() { break } }
     print("FLIPS \(flips)\nSTUCK \(stuck)\nLEFT BEHIND \(stays.count)"); stays.forEach { print("  " + $0) }
 case "turn": // one flip each, left that way
-    if let w = open("General") { shape(w, CGRect(x: 60, y: 40, width: 840, height: 930)) }
+    if let w = open("General") { shape(w, CGRect(x: 60, y: 40, width: 840, height: 880)) }
     for p in args.dropFirst() { walkSwitches(p, keepOn: true); if dead() { break } }
 case "values": for p in args.dropFirst() { walkValues(p); if dead() { break } }
 case "buttons":
-    if let w = open("General") { shape(w, CGRect(x: 60, y: 40, width: 840, height: 930)) }
+    if let w = open("General") { shape(w, CGRect(x: 60, y: 40, width: 840, height: 880)) }
     for p in args.dropFirst() { print("\(p) buttons"); walkButtons(p); if dead() { break } }
 case "state": // every switch, slider and menu of the panes, one on a line
     for p in args.dropFirst() {
@@ -419,7 +435,7 @@ case "one": // one PANE NAME [BUTTON]: a click on one switch, what comes up, and
     }
 case "search": // every name of a control on every pane, typed into the search field
     guard let w0 = open("General") else { exit(1) }
-    shape(w0, CGRect(x: 60, y: 40, width: 840, height: 930))
+    shape(w0, CGRect(x: 60, y: 40, width: 840, height: 880))
     var names: [(String, String)] = []
     for p in panes { guard let w = open(p) else { continue }
         names += switches(w).map { (p, $0.key.components(separatedBy: " #")[0]) }
