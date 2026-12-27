@@ -20,7 +20,8 @@ hoverpill() { puppet move 700 300; puppet move 960 14; sleep 0.9; }
 panel() { shot "$1" 540 0 840 260; }
 tab() { isopen || hoverpill; puppet clickon "$1" --role AXButton --exact >/dev/null || echo "no tab $1"; sleep 0.7; }
 perms() { stat -f '%Sp %N' "$@" 2>&1 | sed "s|$HOME|~|"; }
-textedit() { echo "a document" > /tmp/doc.txt; open -e /tmp/doc.txt; sleep 2.5; os -e 'tell application "TextEdit" to activate'; sleep 0.8; echo "front: $(puppet front)"; }
+DOC=0
+textedit() { DOC=$((DOC+1)); echo "a document" > /tmp/doc-$RANDOM-$DOC.txt; osascript -e 'tell application "TextEdit" to close every window saving no' >/dev/null 2>&1; open -e /tmp/doc-*-$DOC.txt; sleep 2; os -e 'tell application "TextEdit" to activate'; sleep 0.8; echo "front: $(puppet front)"; }
 finder() { os -e 'tell application "Finder" to activate' >/dev/null; sleep 0.6; }
 IDX="$SUP/Clips/index.json"
 cat > clips.py <<'PY'
@@ -32,3 +33,6 @@ for x in c[:int(sys.argv[2]) if len(sys.argv) > 2 else 12]:
     t = x.get("text"); print("  ", x["kind"], "len", len(t) if t is not None else None, repr((t or "")[:46]), [p.split("/")[-1] for p in x.get("paths") or []], x.get("image", ""), (x.get("app") or "").split("/")[-1])
 PY
 clips() { sleep 1.4; python3 clips.py "$IDX" "${1:-12}"; }
+
+closewin() { puppet click 560 92; sleep 0.6; }
+back() { os -e 'tell application "TextEdit" to activate' >/dev/null; sleep 0.6; }

@@ -66,17 +66,18 @@ func name(_ c: (UInt8, UInt8, UInt8, UInt8)) -> String {
 }
 
 switch a.first ?? "" {
-case "text": board.clearContents(); board.setString(a[1], forType: .string)
+case "text": let t0 = Date(); board.clearContents(); let t1 = Date(); board.setString(a[1], forType: .string); if a.count > 2 { print("clear \(Int(t1.timeIntervalSince(t0) * 1000)) ms, write \(Int(Date().timeIntervalSince(t1) * 1000)) ms") }
 case "textfile": board.clearContents(); board.setString((try? String(contentsOfFile: a[1], encoding: .utf8)) ?? "", forType: .string)
 case "marked": // marked TEXT type…
     let item = NSPasteboardItem(); item.setString(a[1], forType: .string)
     for t in a.dropFirst(2) { item.setString("", forType: NSPasteboard.PasteboardType(t)) }
     board.clearContents(); board.writeObjects([item])
 case "files": board.clearContents(); board.writeObjects(a.dropFirst().map { URL(fileURLWithPath: $0) as NSURL })
-case "picture": // picture png|tiff|both W H
-    let rep = NSBitmapImageRep(cgImage: noise(Int(n(2)), Int(n(3)))); board.clearContents()
-    if a[1] != "tiff" { let d = rep.representation(using: .png, properties: [:])!; print("png bytes", d.count); board.setData(d, forType: .png) }
-    if a[1] != "png" { let d = rep.tiffRepresentation!; print("tiff bytes", d.count); board.setData(d, forType: .tiff) }
+case "picture": // picture png|tiff|both W H ; the data is ready before the pasteboard is cleared
+    let rep = NSBitmapImageRep(cgImage: noise(Int(n(2)), Int(n(3))))
+    let png = a[1] != "tiff" ? rep.representation(using: .png, properties: [:]) : nil, tiff = a[1] != "png" ? rep.tiffRepresentation : nil
+    let types = (png != nil ? [NSPasteboard.PasteboardType.png] : []) + (tiff != nil ? [.tiff] : [])
+    board.declareTypes(types, owner: nil); if let png { print("png bytes", png.count); board.setData(png, forType: .png) }; if let tiff { print("tiff bytes", tiff.count); board.setData(tiff, forType: .tiff) }
 case "count": print(board.changeCount)
 case "length": print((board.string(forType: .string) ?? "").count)
 case "series": // series N delay prefix
@@ -146,6 +147,15 @@ case "submenu": // submenu TEXT : an item of a submenu beside the pointer
     guard let found else { print("no submenu item \(a[1]); saw", seen); exit(1) }
     let f = box(found.0), p = CGPoint(x: f.midX, y: f.midY); slide(.mouseMoved, m, CGPoint(x: p.x, y: m.y), 0.2); slide(.mouseMoved, CGPoint(x: p.x, y: m.y), p, 0.2); nap(0.2)
     post(.leftMouseDown, p); nap(0.05); post(.leftMouseUp, p); print("submenu", found.1, "| saw", seen)
+case "brush": // brush x1 x2 y seconds : passes over the pill at an even pace and says how long it was on it
+    let from = n(1), to = n(2), y = n(3), secs = Double(a[4])!, begin = Date(); var into: Date?, out: Date?
+    while true {
+        let k = min(Date().timeIntervalSince(begin) / secs, 1), x = from + (to - from) * CGFloat(k)
+        post(.mouseMoved, CGPoint(x: x, y: y)); let on = x >= 868 && x <= 1052
+        if on, into == nil { into = Date() }; if !on, into != nil, out == nil { out = Date() }
+        if k >= 1 { break }; nap(0.004)
+    }
+    print("on the pill for", Int((out ?? Date()).timeIntervalSince(into ?? Date()) * 1000), "ms")
 case "events": // events add | list ; asks EventKit
     let store = EKEventStore(); let sem = DispatchSemaphore(value: 0); var ok = false
     store.requestFullAccessToEvents { g, e in ok = g; if let e { print("events:", e.localizedDescription) }; sem.signal() }
