@@ -38,6 +38,10 @@ final class FloatingNotes: ObservableObject {
     @Published private(set) var isOpen = false
     private var panel: NotesPanel?
     private var pending: DispatchWorkItem?
+    /// When the first change not yet on disk was made. Saving waits for a pause in typing, but
+    /// never more than a few seconds, so a long stretch of typing is not all held in memory.
+    private var dirtySince: Date?
+    private var file: ListFile
     private var closeObserver: NSObjectProtocol?
 
     private static var fileURL: URL { LayoutStore.directory.appendingPathComponent("notes.json") }
@@ -47,25 +51,12 @@ final class FloatingNotes: ObservableObject {
     private var demo = false
 
     private init() {
-        let url = Self.fileURL
-        if FileManager.default.fileExists(atPath: url.path) {
-            if let data = try? Data(contentsOf: url), let read = try? JSONDecoder().decode([FloatingNote].self, from: data) {
-                notes = read
-            } else {
-                // A file that cannot be read is put beside the new one, never written over.
-                notes = []
-                let kept = url.deletingLastPathComponent().appendingPathComponent("notes-unreadable-" + String(Int(Date().timeIntervalSince1970)) + ".json")
-                do {
-                    try FileManager.default.moveItem(at: url, to: kept)
-                    NSLog("Perch: notes.json could not be read. It was kept as %@", kept.lastPathComponent)
-                } catch {
-                    NSLog("Perch: notes.json could not be read or moved: %@", error.localizedDescription)
-                }
-            }
-        } else {
-            notes = []
-        }
+        var file = ListFile(url: Self.fileURL)
+        notes = file.read(FloatingNote.self) ?? []
+        self.file = file
         current = notes.first?.id
+        // A damaged file has another name now: what still read of it is written at once.
+        if file.kept != nil { save() }
     }
 
     var shownNote: FloatingNote? { notes.first { $0.id == current } }
@@ -74,7 +65,7 @@ final class FloatingNotes: ObservableObject {
 
     func setText(_ text: String, of id: String) {
         guard let index = notes.firstIndex(where: { $0.id == id }), notes[index].text != text else { return }
-        notes[index].text = String(text.prefix(200_000))
+        notes[index].text = text
         notes[index].date = Date()
         saveSoon()
     }
@@ -106,18 +97,33 @@ final class FloatingNotes: ObservableObject {
     }
 
     private func saveSoon() {
+        let now = Date()
+        let since = dirtySince ?? now
+        dirtySince = since
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.save() }
         }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(0.6, max(0, since.timeIntervalSince(now) + 5)), execute: work)
+    }
+
+    /// Saves only what is not on disk yet, as when Perch quits.
+    func saveIfNeeded() {
+        if dirtySince != nil { save() }
     }
 
     func save() {
         pending?.cancel()
         pending = nil
-        guard !demo else { return }
+        guard !demo else {
+            dirtySince = nil
+            return
+        }
+        // Until it is on disk it is still to be saved: with the next change, or when Perch quits.
+        dirtySince = Date()
+        file.tryAgain()
+        guard !file.blocked else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(notes) else { return }
@@ -133,7 +139,9 @@ final class FloatingNotes: ObservableObject {
         if rename(temp.path, url.path) != 0 {
             NSLog("Perch: the notes could not be saved (%d).", errno)
             try? FileManager.default.removeItem(at: temp)
+            return
         }
+        dirtySince = nil
     }
 
     // MARK: The window

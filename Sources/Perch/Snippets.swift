@@ -43,13 +43,24 @@ final class SnippetStore: ObservableObject {
     @Published private(set) var note: String?
 
     private static var fileURL: URL { LayoutStore.directory.appendingPathComponent("snippets.json") }
+    private var file: ListFile
 
     private init() {
-        items = (try? Data(contentsOf: Self.fileURL)).flatMap { try? JSONDecoder().decode([Snippet].self, from: $0) } ?? []
+        var file = ListFile(url: Self.fileURL)
+        items = file.read(Snippet.self) ?? []
+        self.file = file
+        note = file.note
+        // A damaged file has another name now: what still read of it is written at once.
+        if file.kept != nil { save() }
         SnippetExpander.shared.load(items)
     }
 
     private func save() {
+        if file.blocked {
+            file.tryAgain()
+            note = file.note
+        }
+        guard !file.blocked else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(items) else { return }
