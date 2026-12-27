@@ -9,3 +9,4 @@ room 60 "tiling" && source "$Z/part-tile.sh"
 room 60 "what dictation says" && source "$Z/part-notes.sh"
 room 200 "Mail" && source "$Z/part-mail.sh"
 section "end"; kill $WATCH $WEB 2>/dev/null; quit; crashes; tail -5 "$OUT/perch-err.log"; tally 40
+# run 1798387836
