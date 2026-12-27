@@ -60,29 +60,16 @@ enum LauncherUtilities {
         switch id {
         case "upper": result = text.uppercased()
         case "lower": result = text.lowercased()
-        case "titlecase": result = text.capitalized
-        case "trim":
-            let lines = text.components(separatedBy: .newlines).map { line in
-                line.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            }
-            var kept: [String] = []
-            for line in lines where !(line.isEmpty && (kept.last?.isEmpty ?? true)) { kept.append(line) }
-            result = kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        case "sortlines":
-            result = text.components(separatedBy: .newlines).sorted { $0.localizedStandardCompare($1) == .orderedAscending }.joined(separator: "\n")
+        case "titlecase": result = TextChange.titleCase(text)
+        case "trim": result = TextChange.cleanUp(text)
+        case "sortlines": result = TextChange.sortLines(text)
         case "json":
-            guard let data = text.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-                  let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            else { return ("The copied text is not JSON", true) }
-            result = String(decoding: pretty, as: UTF8.self)
+            guard let pretty = TextChange.formatJSON(text) else { return ("The copied text is not JSON", true) }
+            result = pretty
         case "base64":
             result = Data(text.utf8).base64EncodedString()
         case "unbase64":
-            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let data = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters), let decoded = String(data: data, encoding: .utf8) else {
-                return ("The copied text is not Base64 of text", true)
-            }
+            guard let decoded = TextChange.decodeBase64(text) else { return ("The copied text is not Base64 of text", true) }
             result = decoded
         case "urlencode":
             var allowed = CharacterSet.alphanumerics
@@ -92,7 +79,7 @@ enum LauncherUtilities {
             result = text.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
         case "count":
             let words = text.split { $0.isWhitespace || $0.isNewline }.count
-            let lines = text.components(separatedBy: .newlines).count
+            let lines = TextChange.lineCount(text)
             return (String(words) + " words, " + String(text.count) + " characters, " + String(lines) + " lines", false)
         default:
             return ("Unknown tool", true)
@@ -185,5 +172,125 @@ enum LauncherUtilities {
               let port = Int(text[range]), (1...65535).contains(port)
         else { return nil }
         return port
+    }
+}
+
+/// The changes to the copied text that take more than one call.
+enum TextChange {
+    /// The lines of a text. The \r\n that Windows writes is one break, not two.
+    private static func lines(_ text: Substring) -> [String] {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// The line break the text uses.
+    private static func lineBreak(of text: String) -> String {
+        text.first { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }.map(String.init) ?? "\n"
+    }
+
+    /// The break at the end of a text ends its last line; it does not begin another.
+    static func lineCount(_ text: String) -> Int {
+        let all = lines(text[...])
+        return all.last == "" ? all.count - 1 : all.count
+    }
+
+    static func cleanUp(_ text: String) -> String {
+        var kept: [String] = []
+        for line in lines(text[...]) {
+            let clean = line.split(separator: " ").joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            if !(clean.isEmpty && (kept.last?.isEmpty ?? true)) { kept.append(clean) }
+        }
+        return kept.joined(separator: lineBreak(of: text)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The breaks at the end stay there. Sorted with the lines, they would be empty lines on top.
+    static func sortLines(_ text: String) -> String {
+        let end = text.lastIndex { !$0.isNewline }.map { text.index(after: $0) } ?? text.startIndex
+        let sorted = lines(text[..<end]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return sorted.joined(separator: lineBreak(of: text)) + text[end...]
+    }
+
+    static func titleCase(_ text: String) -> String {
+        // Text in capitals from one end to the other is brought down first.
+        guard text.contains(where: \.isLowercase) else { return text.capitalized }
+        var out = "", word = ""
+        func endWord() {
+            // A name with a capital further in, such as iPhone or McDonald, is written that way.
+            if let first = word.unicodeScalars.first, !word.dropFirst().contains(where: \.isUppercase) {
+                out += first.properties.titlecaseMapping
+                out.unicodeScalars += word.unicodeScalars.dropFirst()
+            } else {
+                out += word
+            }
+            word = ""
+        }
+        for sign in text {
+            if sign.isLetter || sign.isNumber || (!word.isEmpty && (sign == "'" || sign == "’")) {
+                word.append(sign)
+            } else {
+                endWord()
+                out.append(sign)
+            }
+        }
+        endWord()
+        return out
+    }
+
+    /// The same JSON with a line for each value, or nil for text that is not JSON. Only the space
+    /// between the values changes: the numbers, the texts and the order of the keys stay as they
+    /// were written. Read and printed again, 1.10 would come back as 1.1000000000000001.
+    static func formatJSON(_ text: String) -> String? {
+        guard (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) != nil else { return nil }
+        let bytes = Array(text.utf8)
+        var out: [UInt8] = []
+        var depth = 0
+        func newLine() { out += [10] + [UInt8](repeating: 32, count: depth * 2) }
+        // Where the object or list ends, when that is all that follows.
+        func closing(after at: Int) -> Int? {
+            let next = JSONText.skip(bytes, at + 1)
+            return next < bytes.count && "}]".utf8.contains(bytes[next]) ? next : nil
+        }
+        var at = JSONText.start(of: bytes)
+        while at < bytes.count {
+            let byte = bytes[at]
+            switch byte {
+            case JSONText.quote:
+                let end = JSONText.end(of: bytes, at: at) ?? bytes.count
+                out += bytes[at ..< end]
+                at = end
+                continue
+            case JSONText.object, JSONText.list:
+                out.append(byte)
+                if let end = closing(after: at) {
+                    out.append(bytes[end])
+                    at = end
+                } else {
+                    depth += 1
+                    newLine()
+                }
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth = max(depth - 1, 0)
+                newLine()
+                out.append(byte)
+            case UInt8(ascii: ","):
+                out.append(byte)
+                if closing(after: at) == nil { newLine() }
+            case UInt8(ascii: ":"):
+                out += [byte, 32]
+            default:
+                if !JSONText.isSpace(byte) { out.append(byte) }
+            }
+            at += 1
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Links and web tokens write - and _ for + and /, and leave the = at the end away.
+    static func decodeBase64(_ text: String) -> String? {
+        let plain = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        var clean = plain.filter { $0.isASCII && ($0.isLetter || $0.isNumber) || $0 == "+" || $0 == "/" || $0 == "=" }
+        while clean.hasSuffix("=") { clean.removeLast() }
+        guard clean.count % 4 != 1 else { return nil }
+        clean += String(repeating: "=", count: (4 - clean.count % 4) % 4)
+        return Data(base64Encoded: clean).flatMap { String(data: $0, encoding: .utf8) }
     }
 }
