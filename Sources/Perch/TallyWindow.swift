@@ -111,7 +111,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         if let wanted { setCompact(wanted, panel) }
         panel.makeKeyAndOrderFront(nil)
         isOpen = true
-        TallyEditorView.active?.focus()
+        TallyEditorView.active?.windowShown()
     }
 
     /// The sheet of a number in the compact window.
@@ -503,6 +503,7 @@ struct TallyView: View {
                 } else {
                     header
                 }
+                if let trouble = store.trouble { TallyTroubleRow(text: trouble.text) }
                 if let id = store.current {
                     TallyEditor(sheetID: id, compact: window.compact)
                 } else {
@@ -532,6 +533,26 @@ struct TallyView: View {
         .padding(.horizontal, 8)
         .frame(height: TallyMetrics.header)
         .background(TallyDragArea())
+    }
+}
+
+/// A line over the sheet for as long as what is on it cannot be saved.
+struct TallyTroubleRow: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Film.ink)
+        .padding(.horizontal, TallyEditorView.leftInset)
+        .padding(.vertical, 8)
+        .background(Film.control)
+        .overlay(alignment: .bottom) { TallyRule() }
+        .accessibilityElement(children: .combine)
     }
 }
 

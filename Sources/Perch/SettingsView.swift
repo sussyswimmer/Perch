@@ -152,41 +152,167 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The names of the settings in the pane, for the search field.
+    /// Where the switches of FeatureCatalog stand beside what belongs to them, by group or by
+    /// switch. A switch that is not here is only in Features.
+    private static let homes: [String: SettingsPane] = [
+        "icons": .icons, "icons.motion": .icons, "icons.assistants": .icons,
+        "menuBar": .general, "screenTime": .general, "updates": .general,
+        "notch.claude": .notch, "clips.grabKey": .clipboard, "music.log": .music, "music.lockScreen": .music,
+        "launcher": .launcher, "dictation": .dictation, "swoop": .swoop, "wheel": .wheel, "tally": .tally,
+        "tool.panel": .panel, "tool.windows": .tools, "tool.files": .tools, "tool.energy": .tools, "tool.keys": .tools,
+        "tool.dockMiddle": .dock, "tool.dockShiftNew": .dock, "tool.dockFolderReveal": .dock, "tool.dockFinderAlt": .dock,
+        "tool.tallyKey": .tally, "tool.finder": .finder, "tool.shots": .screenshots,
+        "tool.mouse": .input, "tool.keyboard": .input, "tool.sound": .sound,
+        "tool.apps": .appsSystem, "tool.notify": .appsSystem, "tool.system": .appsSystem, "tool.appleApps": .appsSystem,
+    ]
+
+    static func home(of id: String, in group: String) -> SettingsPane {
+        id.hasPrefix("notch.tab.") ? .notch : homes[id] ?? homes[group] ?? .features
+    }
+
+    /// The names of the settings in the pane, for the search field. The switches of FeatureCatalog
+    /// are not here: the search takes their names from the catalogue. For every other row
+    /// Scripts/check-settings-search.py says when its name is missing.
     var keywords: [String] {
         switch self {
-        case .general: return ["Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Icon in the menu bar", "Screen time count"]
-        case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Icon in the menu bar", "Tabs of the panel", "Claude Code sessions", "Screen time count", "Listening log", "Text from the screen", "AI answers", "Keys that switch Spaces"]
-        case .cleaner: return ["Perch Cleaner", "Cleaner", "Clean Up", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode", "Applications", "Uninstall", "Reset an app", "App updates", "Full Disk Access", "Places Perch Cleaner skips"]
-        case .dock: return ["Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after", "Open apps that are not in the dock", "Dots under open apps", "Window previews", "Widgets open into a card under the pointer", "A dock on every display"]
-        case .appearance: return ["Palette", "Match the wallpaper", "Border", "Tile strength", "Gauge colors", "Bright colors"]
-        case .icons: return ["Custom icons", "App icons", "Folder icons", "Customize Icon", "Folder color", "Reset icon", "Animated icons", "GIF", "Assistants", "ChatGPT", "Codex", "Claude Code", "MCP"]
-        case .layout: return ["Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock"]
-        case .widgets: return ["Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units"]
-        case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces"]
-        case .notch: return ["Notch", "Show the panel", "Panel on every display", "Open when the pointer rests on it", "Delay before the panel opens", "Pill width", "Pill height", "Dim the screen", "Tabs", "Live activities", "Claude Code"]
+        case .general: return [
+            "Use Perch as the dock", "Hide the system Dock", "Startup", "Open Perch at login", "Start at login", "Launch at login", "Features", "Updates",
+            "Check for updates", "Check Now", "Install the new version", "Version", "What's New", "License", "Key", "Deactivate on This Mac",
+        ]
+        case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Tabs of the panel", "Tiles in the dock and the panel"]
+        case .cleaner: return [
+            "Perch Cleaner", "Cleaner", "Clean Up", "Caches", "Logs", "Leftovers", "Trash", "Empty Trash", "Purgeable space", "Homebrew", "Xcode",
+            "Applications", "Uninstall", "Reset an app", "App updates", "Full Disk Access", "Places Perch Cleaner skips",
+        ]
+        case .dock: return [
+            "Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after",
+            "Open apps that are not in the dock", "Dots under open apps", "Window previews", "Widgets open into a card under the pointer",
+            "A dock on every display", "Magnify the icon under the pointer", "Autohide", "Auto-hide", "Auto hide",
+            "Show open apps that are not in the dock", "Middle click", "Opens",
+        ]
+        case .appearance: return ["Palette", "Match the wallpaper", "Border", "Tile strength", "Gauge colors", "Bright colors", "One color for every gauge", "Theme"]
+        case .icons: return [
+            "Custom icons", "App icons", "Folder icons", "Customize Icon", "Folder color", "Reset icon", "Animated icons", "GIF", "Assistants",
+            "ChatGPT", "Codex", "Claude Code", "MCP", "Another folder", "Another assistant",
+        ]
+        case .layout: return [
+            "Add app", "Remove app", "Search apps", "Pinned apps", "Spacer", "Line", "Groups", "Shortcuts tile", "Copy the apps of the system Dock",
+            "Add an empty group", "Add Spacer", "Add Line",
+        ]
+        case .widgets: return [
+            "Tiles", "Add widgets", "Presets", "Edit dock", "Time format", "Second hand", "Weather", "City", "Location", "Units",
+            "Second hand on Numerals", "Use this Mac's location",
+        ]
+        case .spaces: return ["New Space", "Duplicate Space", "Numbered switcher", "Keys that switch Spaces", "Show the numbered switcher above the dock", "Switch with"]
+        case .notch: return [
+            "Notch", "Show the panel", "Panel on every display", "Open when the pointer rests on it", "Delay before the panel opens", "Pill width",
+            "Pill height", "Dim the screen", "Tabs", "Live activities", "Claude Code", "On every display", "After the pointer rests for",
+            "Dim the screen behind the open panel", "Music beside the notch", "Timer and Pomodoro beside the notch", "Daylight beside the notch",
+            "Open and close with the keyboard", "Sessions beside the notch",
+        ]
         case .notices: return ["Power", "Bluetooth headphones", "Finished downloads"]
-        case .clipboard: return ["Clipboard history", "Screenshots", "Link previews", "Apps left out of the history", "Clear history", "Text from the screen"]
-        case .music: return ["Music", "Music tile", "Hide the tile when nothing is playing", "Card in the panel", "Floating player", "Full-screen player", "Particles", "Song colors", "Listening log", "Spotify queue", "Lyrics"]
-        case .focus: return ["Apps kept away", "Sites kept away"]
-        case .daylight: return ["Ranges", "Workday", "Remaining", "Elapsed", "Menu bar", "Shortcut", "Automation"]
-        case .windows: return ["Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold", "Right Option", "Globe", "Hyper", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash", "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview"]
-        case .launcher: return ["Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets"]
-        case .dictation: return ["Dictation", "Speech to text", "Voice typing", "Speak", "Microphone", "Hold to speak", "Speech model", "Parakeet", "Download the model", "Remove the model", "Credits"]
-        case .swoop: return ["Ask Swoop", "Stop Swoop", "Computer use", "Agent", "Click and type for me", "Hold a key and speak", "Ask before it sends", "Claude, ChatGPT or DeepSeek", "API key", "Model", "What leaves this Mac"]
-        case .screenshots: return ["Screenshot tool", "Screenshot keys", "Freeze the screen", "Scrolling capture", "Annotate", "Pin a screenshot", "Where screenshots are saved", "Open editor after capture", "Pointer in screenshots", "Old screenshots", "Open latest screenshot"]
-        case .finder: return ["Cut and paste files", "New File in Finder's menu", "Return opens", "Delete moves to Trash", "Esc goes up", "Paste as file", "Reopen closed window", "Middle click sidebar", "Fit columns", "Finder on a key", "Terminal on a key", "Invert selection", "Move to folder", "Copy to folder"]
-        case .wheel: return ["File wheel", "Convert a file while dragging", "File converter", "Compress", "Remove metadata", "Merge PDFs", "AirDrop", "Copy Path", "Shortcuts wheel", "Settings of the wheel"]
-        case .shortcuts: return ["Custom shortcuts", "Record keys", "Import shortcuts", "Export shortcuts", "Shell script"]
-        case .carrier: return ["Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved"]
-        case .portal: return ["Arrival animation", "Courier", "Signal", "Comet", "Clay", "Glass", "A different one each time", "Show each arrival on the whole screen", "Play on Screen"]
-        case .panel: return ["Menu Bar Panel", "Menu bar panel", "Tabs of the menu bar panel", "Readings in the menu bar", "CPU in the menu bar", "Alerts", "Temperature alert", "Disk full alert"]
-        case .tools: return ["Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text", "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Color picker", "Camera mirror", "Bluetooth on sleep", "Keep awake", "Yellow button hides", "Red button hides", "Red button blocked", "Move windows with keys", "Resize windows with keys", "Unminimize", "Universal Clipboard", "Clear on lock", "AirDrop", "Old downloads", "Calendar invites", "Capture and Translate", "QR code"]
-        case .tally: return ["Tally", "How to Use", "Tutorial", "Examples", "Open This Sheet in Calculator", "Sheets", "Keep the calculator above other windows", "Key for the calculator", "Open Calculator", "Show in Finder", "Show the total", "Dividers reset variables", "Definition sheet", "Sheet on the Dock tile", "Subtotal", "Variables", "Scratchpad"]
-        case .input: return ["Reverse scrolling", "Invert scroll", "Smooth scrolling", "Linear scrolling", "Scroll sideways", "Side buttons", "Mouse buttons", "Double click filter", "Key debounce", "Hyper key", "Caps Lock", "Hold to quit", "Hold to close", "Press twice to quit", "Shift to quit", "Caps Lock delay", "Keyboard light", "Center pointer", "Hide pointer", "Three finger middle click"]
-        case .sound: return ["Volume mixer", "Volume for each app", "System Audio Recording", "Output switcher", "Preferred devices", "Device priority", "Mute microphone", "Music app"]
-        case .appsSystem: return ["Quit apps left unused", "Hide apps left unused", "Quit all apps", "Disk image licenses", "Shortcuts banners", "Text clippings", "Safari Delete key", "TextEdit blank document"]
-        case .permissions: return ["Screen Recording", "Accessibility", "Automation", "Calendar", "Files and Folders", "Privacy"]
+        case .clipboard: return [
+            "Clipboard history", "Screenshots", "Link previews", "Apps left out of the history", "Clear history", "Text from the screen",
+            "Keep clipboard history", "Collect new screenshots", "Copy new screenshots", "Load a title and picture for copied links",
+        ]
+        case .music: return [
+            "Music", "Music tile", "Hide the tile when nothing is playing", "Card in the panel", "Floating player", "Full-screen player",
+            "Particles", "Song colors", "Listening log", "Spotify queue", "Lyrics", "Lock screen", "Style", "Shape", "Place", "Preview",
+            "Particles follow the real sound", "Take the colors from the album art", "Control of Spotify and Music", "Up Next", "Client ID",
+        ]
+        case .focus: return ["Apps kept away", "Sites kept away", "Block apps", "Block sites", "Websites"]
+        case .daylight: return [
+            "Ranges", "Workday", "Remaining", "Elapsed", "Menu bar", "Shortcut", "Automation", "Show remaining or elapsed",
+            "Readout in the menu bar", "Style", "Graphic", "Text in the menu bar", "Show while idle", "Notice when a range ends",
+            "Same time every day", "Hours", "When it ends, run shortcut",
+        ]
+        case .windows: return [
+            "Window switcher", "⌘ Tab", "Command Tab", "Window ring", "Radial menu", "Move windows with the ring", "Trigger key", "Hold",
+            "Right Option", "Globe", "Hyper", "Tiling", "Tile windows", "Snap a window dragged to an edge", "Back to its own size when dragged away", "Stash",
+            "Cycle", "Gap", "Halves", "Quarters", "Thirds", "Maximize", "Center", "Next display", "Undo", "Window keys", "Preview",
+            "Show windows on ⌘ Tab", "Wait before showing", "Middle of the ring", "Show the ring", "Show where the window will land",
+            "Move the window under the pointer", "Go to the display with the pointer", "Tick on the trackpad", "Corners of the preview",
+            "Stashed window showing", "Stop above Perch's dock", "Glide windows into place",
+        ]
+        case .launcher: return [
+            "Use the launcher", "Spotlight", "⌘ Space", "AI answers", "API key", "Model", "Web search", "Commands", "Snippets",
+            "Search the clipboard history", "Ask", "Quicklinks", "Favorites, Aliases and Hot Keys", "Switched-Off Commands",
+            "Expand snippets as I type",
+        ]
+        case .dictation: return [
+            "Dictation", "Speech to text", "Voice typing", "Speak", "Microphone", "Hold to speak", "Speech model", "Parakeet", "Download the model",
+            "Remove the model", "Credits", "Parakeet Ultra", "FluidAudio", "Permissions", "Accessibility",
+        ]
+        case .swoop: return [
+            "Ask Swoop", "Stop Swoop", "Computer use", "Agent", "Click and type for me", "Hold a key and speak", "Ask before it sends",
+            "Claude, ChatGPT or DeepSeek", "API key", "Model", "What leaves this Mac", "Write a request", "Ask before it sends, deletes or quits",
+            "Last Request", "Permissions", "Screen Recording", "Accessibility", "Microphone",
+        ]
+        case .screenshots: return [
+            "Screenshot tool", "Screenshot keys", "Freeze the screen", "Scrolling capture", "Annotate", "Pin a screenshot",
+            "Where screenshots are saved", "Open editor after capture", "Pointer in screenshots", "Old screenshots", "Open latest screenshot",
+            "Use Perch for screenshots", "Full screen", "Area", "Choose a mode", "Freeze the screen while choosing",
+            "Keep every capture in the clipboard history", "Save goes to", "Older than", "Open Latest Screenshot opens it in",
+        ]
+        case .finder: return [
+            "Cut and paste files", "New File in Finder's menu", "Return opens", "Delete moves to Trash", "Esc goes up", "Paste as file",
+            "Reopen closed window", "Middle click sidebar", "Fit columns", "Finder on a key", "Terminal on a key", "Invert selection",
+            "Move to folder", "Copy to folder", "⌘X cuts files, ⌘V moves them", "Add New File to Finder's menu", "Key that renames",
+            "Fit them whenever a folder opens", "Key that fits the columns", "Key for Finder", "Key for the terminal", "Key that moves to a folder",
+            "Key that copies to a folder", "Key that inverts the selection",
+        ]
+        case .wheel: return [
+            "File wheel", "Convert a file while dragging", "File converter", "Compress", "Remove metadata", "Merge PDFs", "AirDrop", "Copy Path",
+            "Shortcuts wheel", "Settings of the wheel", "Wheel settings",
+        ]
+        case .shortcuts: return ["Custom shortcuts", "Record keys", "Import shortcuts", "Export shortcuts", "Shell script", "Use custom shortcuts", "Hot keys"]
+        case .carrier: return [
+            "Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved", "Save to", "Put arrivals on the Shelf",
+            "Use this Mac's address in the code", "Wifi", "iPhone", "Copy Link", "New Code",
+        ]
+        case .portal: return [
+            "Arrival animation", "Courier", "Signal", "Comet", "Clay", "Glass", "A different one each time", "Show each arrival on the whole screen",
+            "Play on Screen", "Try it on this screen",
+        ]
+        case .panel: return [
+            "Menu Bar Panel", "Menu bar panel", "Tabs of the menu bar panel", "Readings in the menu bar", "CPU in the menu bar", "Alerts",
+            "Temperature alert", "Disk full alert", "Keep Awake", "Volume Mixer", "System", "Network", "Disks", "Power", "Controls", "Tools tab", "Processor",
+            "Memory", "Temperature", "Network speed", "Battery", "Processor busy above", "Hotter than", "Disk room below",
+        ]
+        case .tools: return [
+            "Quit on close", "Green button", "Maximize", "Dock click minimizes", "Focus follows mouse", "Apps to leave alone", "Paste as plain text",
+            "Clean links", "Tracking parameters", "Empty the clipboard", "Rename with F2", "Disk images", "Color picker", "Camera mirror",
+            "Bluetooth on sleep", "Keep awake", "Yellow button hides", "Red button hides", "Red button blocked", "Move windows with keys",
+            "Resize windows with keys", "Unminimize", "Universal Clipboard", "Clear on lock", "AirDrop", "Old downloads", "Calendar invites",
+            "Capture and Translate", "QR code", "After the pointer rests for", "Key that pastes plain text", "Empty it after",
+            "Move the image to the Trash after installing", "Keys to hold", "Bring the window forward", "Bring back", "Move to", "Device name",
+            "Older than", "Without their alarms", "Key for scanning a code", "Key for the camera mirror", "Key for the color picker",
+            "Key for Capture and Translate", "Apps that hide", "Apps that stay open",
+        ]
+        case .tally: return [
+            "Tally", "How to Use", "Tutorial", "Examples", "Open This Sheet in Calculator", "Sheets", "Keep the calculator above other windows",
+            "Key for the calculator", "Open Calculator", "Show in Finder", "Show the total", "Dividers reset variables", "Definition sheet",
+            "Sheet on the Dock tile", "Subtotal", "Variables", "Scratchpad",
+        ]
+        case .input: return [
+            "Reverse scrolling", "Invert scroll", "Smooth scrolling", "Linear scrolling", "Scroll sideways", "Side buttons", "Mouse buttons",
+            "Double click filter", "Key debounce", "Hyper key", "Caps Lock", "Hold to quit", "Hold to close", "Press twice to quit", "Shift to quit",
+            "Caps Lock delay", "Keyboard light", "Center pointer", "Hide pointer", "Three finger middle click", "Lines for each notch",
+            "Key to hold", "Drop a second click within", "Drop a repeat within", "The key", "Hold for", "Key for a brighter light",
+            "Key for a dimmer light", "Hide after", "Key that hides it now", "Fingers",
+        ]
+        case .sound: return [
+            "Volume mixer", "Volume for each app", "System Audio Recording", "Output switcher", "Preferred devices", "Device priority",
+            "Mute microphone", "Music app", "Add a device", "Back on after", "Highest volume", "Player", "Media keys",
+        ]
+        case .appsSystem: return [
+            "Quit apps left unused", "Hide apps left unused", "Quit all apps", "Disk image licenses", "Shortcuts banners", "Text clippings",
+            "Safari Delete key", "TextEdit blank document", "Add an app", "Apps that stay open",
+        ]
+        case .permissions: return [
+            "Screen Recording", "Accessibility", "Automation", "Calendar", "Files and Folders", "Privacy", "Restart Perch", "Full Disk Access",
+            "Downloads, Desktop and Documents", "Microphone", "Control Spotify", "Control Music",
+        ]
         }
     }
 }
@@ -197,20 +323,28 @@ struct SettingsHit: Identifiable {
     let title: String
     var id: String { pane.rawValue + "/" + title }
 
-    static func all(for query: String) -> [SettingsHit] {
-        let text = query.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return [] }
-        var panes: [SettingsHit] = []
-        var settings: [SettingsHit] = []
-        for pane in SettingsPane.allCases {
-            if pane.title.localizedStandardContains(text) { panes.append(SettingsHit(pane: pane, title: pane.title)) }
-            for word in pane.keywords where word.localizedStandardContains(text) {
-                settings.append(SettingsHit(pane: pane, title: word))
-            }
+    /// Everything the search field can find, each name once for its pane.
+    @MainActor private static let everything: [SettingsHit] = {
+        var names: [SettingsPane: [String]] = [:]
+        for group in FeatureCatalog.groups {
+            for feature in group.switches { names[SettingsPane.home(of: feature.id, in: group.id), default: []].append(feature.title) }
         }
+        names[.appearance, default: []] += Palette.all.map(\.name)
+        names[.windows, default: []] += WindowAction.allCases.map(\.title)
         // Panes first, so Return on the name of a pane opens that pane and not a setting that
         // happens to hold the same word.
-        return panes + settings
+        let panes = SettingsPane.sidebarOrder.map { SettingsHit(pane: $0, title: $0.title) }
+        let settings = SettingsPane.sidebarOrder.flatMap { pane in
+            (pane.keywords + names[pane, default: []]).map { SettingsHit(pane: pane, title: $0) }
+        }
+        var seen = Set<String>()
+        return (panes + settings).filter { seen.insert($0.id.lowercased()).inserted }
+    }()
+
+    @MainActor
+    static func all(for query: String) -> [SettingsHit] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? [] : everything.filter { $0.title.localizedStandardContains(text) }
     }
 }
 
@@ -284,6 +418,8 @@ struct SettingsView: View {
     @ObservedObject private var router = SettingsRouter.shared
     @ObservedObject private var prefs = Prefs.shared
     @State private var search = SearchHandle()
+    /// True once something was typed in the search field.
+    @State private var searched = false
     @FocusState private var listFocused: Bool
 
     var body: some View {
@@ -359,7 +495,9 @@ struct SettingsView: View {
         .focusEffectDisabled()
         .onKeyPress(.upArrow) { step(-1); return .handled }
         .onKeyPress(.downArrow) { step(1); return .handled }
-        .onAppear { listFocused = true }
+        // Not when the list comes back because the search field was emptied: whoever did that is
+        // still typing there, and the next letters would go to the list.
+        .onAppear { if !searched || search.field?.currentEditor() == nil { listFocused = true } }
     }
 
     private func step(_ offset: Int) {
@@ -388,6 +526,7 @@ struct SettingsView: View {
             .padding(.top, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onAppear { searched = true }
     }
 
     // MARK: Pane
@@ -448,7 +587,7 @@ struct SettingsView: View {
     }
 
     /// Perch has no menu bar of its own, so the window's key commands need a home: Command-W,
-    /// Command-F for the search field, and Command-1 to 9 for the first nine panes.
+    /// Command-F for the search field, and Command-1 to 9 for the first nine panes of the sidebar.
     private var shortcuts: some View {
         Group {
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
@@ -459,7 +598,7 @@ struct SettingsView: View {
                 .keyboardShortcut("[", modifiers: .command)
             Button("Forward") { router.goForward() }
                 .keyboardShortcut("]", modifiers: .command)
-            ForEach(Array(SettingsPane.allCases.prefix(9).enumerated()), id: \.element) { index, pane in
+            ForEach(Array(SettingsPane.sidebarOrder.prefix(9).enumerated()), id: \.element) { index, pane in
                 Button(pane.title) { router.pane = pane }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
             }
@@ -960,7 +1099,10 @@ struct SettingsRow<Trailing: View>: View {
 
     var body: some View {
         LabeledContent {
+            // As wide as its buttons need: the row would give them half of itself and cut their
+            // words. A long name wraps instead.
             HStack(spacing: 8) { trailing }
+                .fixedSize(horizontal: true, vertical: false)
         } label: {
             SettingsLabel(title: title, caption: caption)
         }

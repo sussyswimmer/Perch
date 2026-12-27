@@ -1119,7 +1119,11 @@ enum TallyPhrases {
         // In the order the rules are written: the first that fits wins.
         for index in candidates.sorted() where rules[index].words.isSubset(of: present) {
             let rule = rules[index]
-            if let slots = fill(rule.parts, tokens, engine), let found = rule.make(slots, engine) { return found }
+            guard let slots = fill(rule.parts, tokens, engine), var found = rule.make(slots, engine) else { continue }
+            // "€5 as % of $20" is a plain share, and it needs the rates of both all the same.
+            let codes = Set(slots.flatMap(\.currencies))
+            if codes.count > 1 { found.currencies.formUnion(codes) }
+            return found
         }
         return nil
     }

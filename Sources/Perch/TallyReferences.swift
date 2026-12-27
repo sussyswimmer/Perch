@@ -3,13 +3,15 @@ import AppKit
 // References: a line that uses the answer of a line above it. In the sheet's file a reference is
 // written {ref:<line id>}; in the editor it is one attachment character that draws the answer it
 // points at, so it moves with its line and shows the new answer whenever that line changes. Line
-// ids stay with their lines through edits above them (TallySheet.lines(for:keeping:)), so a
-// reference keeps pointing at the same line.
+// ids stay with their lines while the text around them changes (TallyMemory.swift), so a reference
+// keeps pointing at the same line.
 
 enum TallyRefs {
     static let mark = "\u{FFFC}"
     /// Lines copied from a sheet, as stored, so references survive a copy and paste inside Tally.
     static let pasteboardType = NSPasteboard.PasteboardType("com.perch.tally.lines")
+    /// The lines behind the copied text and the figures of its references (TallyCopied).
+    static let copiedType = NSPasteboard.PasteboardType("com.perch.tally.copied")
 
     static func stored(_ id: UUID) -> String { "{ref:" + id.uuidString + "}" }
 
@@ -37,6 +39,25 @@ enum TallyRefs {
         }
         text += rest
         return (text, refs)
+    }
+
+    /// Stored text with some of its references changed: each becomes the text that change gives for
+    /// its id, and stays as it is when change gives none.
+    static func changed(_ stored: String, _ change: (UUID) -> String?) -> String {
+        guard stored.contains("{ref:") else { return stored }
+        let (text, refs) = split(stored)
+        guard !refs.isEmpty else { return stored }
+        var out = ""
+        var ordinal = 0
+        for scalar in text.unicodeScalars {
+            guard mark.unicodeScalars.first == scalar, ordinal < refs.count else {
+                out.unicodeScalars.append(scalar)
+                continue
+            }
+            out += change(refs[ordinal]) ?? Self.stored(refs[ordinal])
+            ordinal += 1
+        }
+        return out
     }
 
     /// Stored text as the editor shows it: each reference becomes what make gives for its id, an

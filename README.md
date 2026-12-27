@@ -72,8 +72,9 @@ sheet has its lines, an answer beside every line that has one, and a total at it
   back to the last divider or total. Command-T puts a subtotal in.
 - Tags: `$20 lunch #food`, then `total of #food` or `average of #food`.
 - Answers: double-click an answer to use it in a line below. It stays a reference, so it changes when that answer
-  does. Command-\ refers to the nearest answer above. Option-double-click copies an answer, and a right-click sets
-  the decimal places of its line.
+  does, also after the lines are moved or a change is undone. Lines copied together refer to each other where they are
+  pasted, in another sheet too. A reference pasted without its line becomes the figure it showed. Command-\ refers to
+  the nearest answer above. Option-double-click copies an answer, and a right-click sets the decimal places of its line.
 - The foot: the total of the sheet, or its average, count or median. A click on it chooses which.
 - The sheet's menu: Copy with Answers (Shift-Command-C), Copy as Image, and Export as plain text, PDF or HTML.
   Shorten Large Numbers writes 1.2M for 1,200,000. A Definition Sheet lends its names, and units of your own such
@@ -87,11 +88,13 @@ sheet has its lines, an answer beside every line that has one, and a total at it
   them. The launcher answers a single line the same way.
 
 The sheets are one file, `tally/sheets.json` in Application Support/Perch. A file the calculator cannot read is moved
-aside and never written over. Currency rates come from open.er-api.com and are kept twelve hours; nothing you write is
-sent. Settings > Calculator holds the switch, How to Use, the definition sheet, the sheet of the Dock tile and the key:
-Control-Option-Command-K opens the calculator once you turn the key on. How to Use shows a short sheet with the answers
-it gives, and the clicks and keys of the window; Open This Sheet in Calculator puts that sheet in the calculator to
-try. `Perch --calc '$100 in EUR'` prints one answer in a terminal.
+aside and never written over. While the sheets cannot be saved, a line in the window says so and Perch keeps trying.
+Currency rates come from open.er-api.com and are kept twelve hours; nothing you write is sent. Without them the line
+and the foot say that there are no rates yet, and the answers fill in once the network is back. Rest the pointer on a
+converted answer to see how old its rate is. Settings > Calculator holds the switch, How to Use, the definition sheet,
+the sheet of the Dock tile and the key: Control-Option-Command-K opens the calculator once you turn the key on. How to
+Use shows a short sheet with the answers it gives, and the clicks and keys of the window; Open This Sheet in
+Calculator puts that sheet in the calculator to try. `Perch --calc '$100 in EUR'` prints one answer in a terminal.
 
 ## Build and run
 
@@ -376,8 +379,9 @@ extras, the notch panel and each of its tabs, the live activities, each notice, 
 log, the window switcher, tiling, the launcher and its AI answers, snippets, Dictation, Swoop, the wheel, Daylight,
 custom icons and the assistants that may change them, the screenshot tool, the Finder additions, the calculator,
 Carrier, the small tools, the menu bar icon and the screen time count. The other panes show the same switches beside
-the rest of each part's settings. A new user sees the Features pane first. With the menu bar icon off, open Perch
-again (from Applications or Spotlight) to bring up Settings.
+the rest of each part's settings. A new user does not start here but with three short steps: a starting point for the
+dock, whether it hides, and where to find things. With the menu bar icon off, open Perch again (from Applications or
+Spotlight) to bring up Settings.
 
 The keys that switch Spaces are Control-Command-Left and Right by default. They are registered only while there is
 more than one Space. Command-Left and Right can be chosen too, but they then stop moving the cursor in text in every app.
@@ -397,6 +401,7 @@ Dock stays as it was. Closing that window quits Perch.
   `~/Library/Application Support/Perch/license.json`.
 - Perch asks the server again about once a day and renews the receipt. With no network it keeps running
   until the receipt ends. A key that was turned off, has ended or was removed locks Perch at the next check.
+- While the date on the Mac is wrong Perch waits at the license window, and opens by itself once the date is right.
 - Settings > General shows who the license is for and has "Deactivate on This Mac", which frees the seat.
 - From a terminal: `--license-status`, `--license-activate <key>`, `--license-check`, `--license-deactivate`, and
   `--license-shot <dir>` to write pictures of the license window. The other checks (`--snapshot` and the
@@ -567,6 +572,7 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/Tally*.swift`: Calculator, still named Tally in the code. `TallyEngine.swift` reads a line (with
   `TallyUnits`, `TallyDates`, `TallyFunctions` and `TallyFormat`), `TallyStore.swift` keeps the sheets, `TallyEditor.swift` and
   `TallyWindow.swift` are the sheet and its two windows, `TallyReferences.swift` the answers used in other lines,
+  `TallyMemory.swift` how a line that is moved, pasted or undone stays the line they point at,
   `TallyExport.swift` copying and saving, `TallyTile.swift` the Dock tile, `TallyCheck.swift` the checks
 - `Scripts/make-icon.sh`: regenerates the app icon
 
@@ -607,6 +613,9 @@ check once after each build before you trust its number: the first launch of a n
 had and entries that are not tiles, first as Perch reads them now and then as if every retired kind were already
 gone, and a layout with damaged Spaces and values. It prints PASS or FAIL for each case and exits 1 if any failed. No
 file on disk is read or written.
+
+`python3 Scripts/check-settings-search.py` reads the panes in the source and prints each row that the search field of
+the settings window would not find by its name. Run it after adding a row. It needs no build.
 
 Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
 Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
