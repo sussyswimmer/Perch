@@ -14,7 +14,7 @@ final class Phone: NSObject, WKNavigationDelegate {
         const c = document.createElement('canvas'); c.width = 900; c.height = 600; const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 900, 600); g.fillStyle = '#fff'; g.fillRect(100, 100, 300, 200);
         const b = await new Promise(r => c.toBlob(r, 'image/png')), t = new DataTransfer();
         t.items.add(new File([b, new Uint8Array(size * 1048576)], 'Large picture.png', { type: 'image/png' }));
-        const p = document.querySelector('input[type=file]'); p.files = t.files; p.dispatchEvent(new Event('change', { bubbles: true })); return 'sends ' + t.files[0].size + ' bytes';
+        const p = document.querySelector('input[type=file]'); const n = t.files[0].size; p.files = t.files; p.dispatchEvent(new Event('change', { bubbles: true })); return 'sends ' + n + ' bytes';
         """
         w.callAsyncJavaScript(js, arguments: ["size": Int(args[3]) ?? 30], in: nil, in: .page) { r in self.say("\(r)"); self.watch(w) }
     }

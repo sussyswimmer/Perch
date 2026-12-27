@@ -29,9 +29,9 @@ done
 mpress "Don’t protect"; mpress Continue --exact; sleep 4; shot mail-inbox; mlook 40; tail -3 "$OUT/smtp.txt"
 if AXAPP=$M puppet find "Random question" > "$W/found.txt" 2>&1; then
   section "Mail: words that are spoken"
-  hand frame Mail 200 60 1300 900; sleep 1; AXAPP=$M puppet clickon "Random question" | tail -1 | cut -c1-140; sleep 1; shot mail-list; copied "Mail with a message chosen in the list" saddle "front=Mail owner=Mail .*takes=0"
-  puppet key opt+cmd+f; sleep 1; typed "Mail's search field" pumpkin "front=Mail .*role=AXTextField" "see focus"; puppet key esc esc; sleep 0.5
-  puppet key cmd+n; sleep 2.5; see fields $M | cut -c1-150 | head -8; echo "  a new message: $(see focus)"; typed "the first line of a new message in Mail" trumpet "front=Mail .*role=AX(Text|Combo)" "see focus"
-  puppet key tab tab tab; sleep 0.5; FOC=$(see focus); echo "  after three tabs: $FOC"; typed "the text of a new message in Mail" rabbit "front=Mail .*role=AX(TextArea|WebArea|Group)" 'see focus; guard 15 puppet ax com.apple.mail 24 | grep -i rabbit | head -2'; shot mail-new
+  hand frame Mail 200 60 1300 900; sleep 1; AXAPP=$M puppet clickon "Random question" | tail -1 | cut -c1-140; sleep 1; shot mail-list; copied "Mail with a message chosen in the list" coffee "front=Mail owner=Mail .*takes=0"
+  puppet key opt+cmd+f; sleep 1; typed "Mail's search field" rocket "front=Mail .*role=AXTextField" "see focus"; puppet key esc esc; sleep 0.5
+  puppet key cmd+n; sleep 2.5; see fields $M | cut -c1-150 | head -8; echo "  a new message: $(see focus)"; typed "the first line of a new message in Mail" piano "front=Mail .*role=AX(Text|Combo)" "see focus"
+  puppet key tab tab tab; sleep 0.5; FOC=$(see focus); echo "  after three tabs: $FOC"; typed "the text of a new message in Mail" garden "front=Mail .*role=AX(TextArea|WebArea|Group)" 'see focus; guard 15 puppet ax com.apple.mail 24 | grep -i garden | head -2'; shot mail-new
 else note "Mail did not take the account, so its list could not be tested"; fi
 pkill -x Mail

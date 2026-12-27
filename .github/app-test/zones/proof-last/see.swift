@@ -156,5 +156,6 @@ case "hold": // hold FILE : right Command goes down and stays down until the fil
         let e = CGEvent(keyboardEventSource: keys, virtualKey: 54, keyDown: down)!; e.type = .flagsChanged; e.flags = CGEventFlags(rawValue: down ? 0x100010 : 0); e.post(tap: .cghidEventTap)
         while down, FileManager.default.fileExists(atPath: a[1]), Date() < until { usleep(15_000) }
     }
+    usleep(300_000); print(String(CGEventSource.flagsState(.combinedSessionState).rawValue, radix: 16)) // the keys that macOS says are down now
 default: print("?"); exit(2)
 }
