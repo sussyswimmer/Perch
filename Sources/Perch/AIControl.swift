@@ -435,12 +435,12 @@ enum AIControl {
                 return Outcome(text: "The user said no. The shortcut did not run.", failed: true)
             }
         }
-        let result = await Task.detached { execute("/usr/bin/shortcuts", ["run", name], timeout: 120) }.value
+        let result = await execute("/usr/bin/shortcuts", ["run", name], timeout: 120)
         if result.status == 0 {
             let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
             return Outcome(text: "The shortcut ran." + (output.isEmpty ? "" : " Output: " + String(output.prefix(2000))), step: "Ran " + name)
         }
-        let names = await Task.detached { execute("/usr/bin/shortcuts", ["list"], timeout: 15) }.value.output
+        let names = await execute("/usr/bin/shortcuts", ["list"], timeout: 15).output
         return Outcome(text: "The shortcut failed: " + String(result.output.prefix(500)) + " The user's shortcuts are: " + String(names.split(separator: "\n").prefix(80).joined(separator: "; ")), failed: true)
     }
 
@@ -453,7 +453,7 @@ enum AIControl {
                 return Outcome(text: "The user said no. The script did not run.", failed: true)
             }
         }
-        let result = await Task.detached { execute("/usr/bin/osascript", ["-e", script], timeout: 60) }.value
+        let result = await execute("/usr/bin/osascript", ["-e", script], timeout: 60)
         let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         if result.status == 0 {
             return Outcome(text: "The script ran." + (output.isEmpty ? "" : " It returned: " + String(output.prefix(3000))), step: String(why.prefix(80)))
@@ -477,9 +477,18 @@ enum AIControl {
         riskyPatterns.contains { script.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
-    /// Runs a program and gives back its exit status and what it printed. Stopped after the time.
-    nonisolated private static func execute(_ path: String, _ arguments: [String], timeout: Double) -> (status: Int32, output: String) {
+    /// Runs a program off the main thread. Stop in the launcher ends the program too.
+    private static func execute(_ path: String, _ arguments: [String], timeout: Double) async -> (status: Int32, output: String) {
         let task = Process()
+        return await withTaskCancellationHandler {
+            await Task.detached { finish(task, path, arguments, timeout: timeout) }.value
+        } onCancel: {
+            if task.isRunning { task.terminate() }
+        }
+    }
+
+    /// Runs a program and gives back its exit status and what it printed. Stopped after the time.
+    nonisolated private static func finish(_ task: Process, _ path: String, _ arguments: [String], timeout: Double) -> (status: Int32, output: String) {
         task.executableURL = URL(fileURLWithPath: path)
         task.arguments = arguments
         let pipe = Pipe()
