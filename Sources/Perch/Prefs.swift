@@ -194,6 +194,14 @@ enum DockMetrics {
         return max(plain, stripTop + 3 + nameHeight)
     }
 
+    /// How far to the side a name moves so that it is whole at the ends of a dock's window, which is
+    /// `room` wide. On a full dock these are the edges of the screen.
+    static func nameShift(middle: CGFloat, width: CGFloat, room: CGFloat) -> CGFloat {
+        let side = width / 2 + 2
+        guard room > side * 2 else { return 0 }
+        return min(max(middle, side), room - side) - middle
+    }
+
     /// How far above a tile the previews of its windows start: over the icon, and over the Space
     /// numbers, so that these can be read and clicked.
     @MainActor

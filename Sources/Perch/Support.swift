@@ -102,6 +102,15 @@ extension View {
     func onHoverAlways(_ action: @escaping (Bool) -> Void) -> some View {
         background(HoverTracker(onChange: action))
     }
+
+    /// Keeps a value at the width the view has.
+    func tellsWidth(_ width: Binding<CGFloat>) -> some View {
+        background(GeometryReader { g in
+            Color.clear
+                .onAppear { width.wrappedValue = g.size.width }
+                .onChange(of: g.size.width) { _, new in width.wrappedValue = new }
+        })
+    }
 }
 
 /// Hosting view for a panel of a fixed size that reacts to the first click even when its window is
