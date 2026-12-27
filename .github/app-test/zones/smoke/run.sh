@@ -21,3 +21,4 @@ cpu; quit && pass "quits" || fail "quits"
 defaults read com.apple.dock autohide-delay; defaults read com.apple.dock autohide
 crashes; head -40 "$OUT/perch-err.log"
 bin/vdisplay 1440 900 & V=$!; sleep 3; puppet screens; kill $V
+# run 1798353797
