@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreWLAN
 import IOKit.pwr_mgt
 import SwiftUI
@@ -34,6 +35,7 @@ final class FocusSession: ObservableObject {
     private var endsAt = Date()
     private var timer: Timer?
     private var watcher: NSObjectProtocol?
+    private var others: AnyCancellable?
     private var ticks = 0
 
     private init() {
@@ -50,9 +52,13 @@ final class FocusSession: ObservableObject {
         guard !active else { return }
         guard !Pomodoro.shared.running, !Countdown.shared.active else {
             note = "Stop the other timer first."
+            // The words go when that timer stops. A phase of the Pomodoro that follows another is no stop.
+            others = Publishers.Merge(Pomodoro.shared.$running, Countdown.shared.$active).receive(on: DispatchQueue.main).sink { _ in
+                if !Pomodoro.shared.running, !Countdown.shared.active { FocusSession.shared.forget() }
+            }
             return
         }
-        note = nil
+        forget()
         length = Double(minutes) * 60
         remaining = length
         endsAt = Date().addingTimeInterval(length)
@@ -68,6 +74,11 @@ final class FocusSession: ObservableObject {
         ticks = 0
         if let front = NSWorkspace.shared.frontmostApplication { came(front) }
         checkSite()
+    }
+
+    private func forget() {
+        note = nil
+        others = nil
     }
 
     /// A session under way for the snapshot development aid. No timer runs and nothing is watched.
