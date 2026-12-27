@@ -226,10 +226,10 @@ enum SwoopEyes {
     }
 
     /// All windows on the screen, the first in front.
-    static func panes() -> [SwoopPane] {
+    static func panes() -> [SwoopSurface] {
         windows().compactMap { window in
             guard let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value, let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, let frame = frame(window) else { return nil }
-            return SwoopPane(id: id, pid: pid, owner: window[kCGWindowOwnerName as String] as? String ?? "", layer: (window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0,
+            return SwoopSurface(id: id, pid: pid, owner: window[kCGWindowOwnerName as String] as? String ?? "", layer: (window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0,
                              alpha: (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1, frame: frame)
         }
     }

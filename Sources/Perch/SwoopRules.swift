@@ -39,7 +39,7 @@ struct SwoopForm: Equatable {
 }
 
 /// A window on the screen, whoever it belongs to, as macOS lists them.
-struct SwoopPane: Equatable {
+struct SwoopSurface: Equatable {
     var id: UInt32
     var pid: Int32
     var owner = ""
@@ -664,7 +664,7 @@ enum SwoopRules {
     /// The first window from the front that a click at this place lands in, when macOS does not say it.
     /// - Parameters:
     ///   - own: Perch, whose windows count only when they are among those `taking` the click.
-    static func pane(at point: CGPoint, in panes: [SwoopPane], displays: [CGRect], own: Int32, taking: Set<UInt32> = []) -> SwoopPane? {
+    static func pane(at point: CGPoint, in panes: [SwoopSurface], displays: [CGRect], own: Int32, taking: Set<UInt32> = []) -> SwoopSurface? {
         panes.first { pane in
             guard pane.alpha > 0.01, pane.frame.contains(point) else { return false }
             if pane.pid == own { return taking.contains(pane.id) }
