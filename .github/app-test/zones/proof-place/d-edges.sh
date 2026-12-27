@@ -10,14 +10,15 @@ for way in restore undo; do
   do_ $way 1.1; E=$(w WinM); echo "    $H, $R, $E"; did "it moved" not eq "$E" "$R"
   if [ $way = restore ]; then saw "it is where it was at first" eq "$E" "$HOME2"; else saw "it is back in the right half" near "$E" "$H"; do_ undo 1.1; saw "a second Undo: where it was at first" eq "$(w WinM)" "$HOME2"; fi; saw "its title bar is within reach" eye reach WinM Big
 done
-# A busy Mac: Perch stands still from before the press until the window is well on its way, so it hears of the press late.
-late() { local a=$1 e=$2 x=$3 y=$4 f D i; P=$(pid); f=($(w $a)); kill -STOP "$P"; puppet drag $((${f[0]%.*}+350)) $((${f[1]%.*}+14)) $x $y 1.4 0.4 & D=$!; for i in $(seq 1 40); do moved "${f[*]}" "$(w $a)" >/dev/null && break; done; sleep 0.1; M=$(w $a); PM=$(ps -o state= -p "$P"); kill -CONT "$P"; wait $D; sleep 1.2; }
+# A busy Mac: Perch's main thread stands still from before the press until the window is well on its way, so it hears of the press late.
+late() { local a=$1 x=$2 y=$3 f D i S go="$OUT/go.tmp"; rm -f "$go"; f=($(w $a)); sudo bin/still "$(pid)" "$go" 4 > "$OUT/still.txt" 2>&1 & S=$!; for i in $(seq 1 60); do grep -q still "$OUT/still.txt" 2>/dev/null && break; sleep 0.03; done
+  puppet drag $((${f[0]%.*}+350)) $((${f[1]%.*}+14)) $x $y 1.6 0.4 & D=$!; for i in $(seq 1 40); do moved "${f[*]}" "$(w $a)" >/dev/null && break; done; M=$(w $a); touch "$go"; wait $S; wait $D; sleep 1.2; HELD=$(tr '\n' ' ' < "$OUT/still.txt"); echo "    under way at $M, Perch: $HELD"; }
 for one in "topLeft undo" "left restore" "maximize undo" "bottomRight restore"; do set -- $one; T="$(where_ $1)"; time_left 1120 || break
-  try "Perch hears the press late, dragged to $T for $1, then $2"; begin WinA; had "it is where it began" eq "$F0" "$HOME1"; late WinA $1 $T; echo "    under way at $M, Perch was $PM"; did "Perch stood still" has "$PM" T; did "the window was under way before Perch heard of it" moved "$HOME1" "$M"; R=$(w WinA); did "it is in the place of that edge" placed WinA $1 0
-  do_ $2 1.0; E=$(w WinA); echo "    $R then $E"; did "it moved" not eq "$E" "$R"; saw "it is where it was when the drag began, 40 at most from there" near "$E" "$HOME1" 40; saw "its title bar is within reach" eye reach WinA "Alpha one"
+  try "Perch hears the press late, dragged to $T for $1, then $2"; begin WinA; had "it is where it began" eq "$F0" "$HOME1"; late WinA $T; did "Perch stood still and went on" has "$HELD" "still: 0.*goes on: 0"; did "the window was under way before Perch heard of it" moved "$HOME1" "$M"; R=$(w WinA); did "it is in the place of that edge" placed WinA $1 0
+  do_ $2 1.0; E=$(w WinA); echo "    $R then $E"; did "it moved" not eq "$E" "$R"; saw "it is where it was when the drag began, 1 at most from there" near "$E" "$HOME1" 1; saw "its title bar is within reach" eye reach WinA "Alpha one"
 done
-for r in 1 2; do time_left 1120 || break
-  try "Perch hears the press late, dragged out of the right half ($r)"; begin WinM; had "it is where it began" eq "$F0" "$HOME2"; do_ right 1.1; H=$(w WinM); had "it was placed" placed WinM right 0; late WinM right 1000 300; echo "    under way at $M, Perch was $PM"; did "Perch stood still" has "$PM" T; did "the window was under way before Perch heard of it" moved "$H" "$M"; E=$(w WinM); echo "    $H then $E"; did "it was dragged away" moved "$H" "$E"; saw "it has its first size again" has "$E" " 1200 760\$"
+for r in 1 2 3; do time_left 1120 || break
+  try "Perch hears the press late, dragged out of the right half ($r)"; begin WinM; had "it is where it began" eq "$F0" "$HOME2"; do_ right 1.1; H=$(w WinM); had "it was placed" placed WinM right 0; late WinM 1000 300; did "Perch stood still and went on" has "$HELD" "still: 0.*goes on: 0"; did "the window was under way before Perch heard of it" moved "$H" "$M"; E=$(w WinM); echo "    $H then $E"; did "it was dragged away" moved "$H" "$E"; saw "it has its first size again" has "$E" " 1200 760\$"
 done
 section "D2 the green button"
 defaults write $D windows.maximize -bool true; restart; shut

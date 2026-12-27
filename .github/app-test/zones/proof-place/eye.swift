@@ -250,6 +250,22 @@ case "press": // press CODE APP TITLE SECONDS : one press, then when the window 
     print(stamp(), "pressed, in front \(f0), window at \(whole(from))")
     while CFAbsoluteTimeGetCurrent() - at < Double(args[4])! { if began == nil, place(id) != from { began = CFAbsoluteTimeGetCurrent() - at }; let f = frontName(); if f != fronts.last { fronts.append(f) }; nap(0.01) }
     print(began.map { String(format: "moved after %.2f s", $0) } ?? "did not move", "ends at \(whole(place(id))), in front \(fronts.joined(separator: " then "))")
+case "early": // early APP TITLE CODE DELAY : opens Perch behind the window, then one single press that long after the program began, while it may still be starting
+    guard let w = window(args[1], args[2]) else { print("none"); exit(1) }
+    let id = CGWindowID(number(w)), from = place(id), opened = CFAbsoluteTimeGetCurrent()
+    let open = Process(); open.executableURL = URL(fileURLWithPath: "/usr/bin/open"); open.arguments = ["-g", "-a", "/Applications/Perch.app"]; try? open.run()
+    var its: pid_t = 0; while its == 0, CFAbsoluteTimeGetCurrent() - opened < 10 { its = pidOf("Perch") ?? 0; nap(0.01) }
+    guard its != 0 else { print("Perch did not begin"); exit(1) }
+    let birth = born(its); nap(birth + Double(args[4])! - CFAbsoluteTimeGetCurrent())
+    let f0 = frontName(); hot(CGKeyCode(args[3])!); let at = CFAbsoluteTimeGetCurrent(); var began: Double?, fronts = [f0]
+    print(stamp(), String(format: "pressed %.2f s after the program began,", at - birth), "in front \(f0), window at \(whole(from))")
+    let line = DispatchQueue(label: "answer"), here = its
+    line.async {
+        let e = AXUIElementCreateApplication(here); AXUIElementSetMessagingTimeout(e, 8); var v: CFTypeRef?; let r = AXUIElementCopyAttributeValue(e, "AXRole" as CFString, &v)
+        print(stamp(), String(format: "Perch was ready %.0f ms after the press, code %d", (CFAbsoluteTimeGetCurrent() - at) * 1000, r.rawValue))
+    }
+    while CFAbsoluteTimeGetCurrent() - at < 9 { if began == nil, place(id) != from { began = CFAbsoluteTimeGetCurrent() - at }; let f = frontName(); if f != fronts.last { fronts.append(f); print(stamp(), String(format: "in front %@ %.2f s after the press", f, CFAbsoluteTimeGetCurrent() - at)) }; nap(0.01) }
+    print(began.map { String(format: "moved %.2f s after the press", $0) } ?? "did not move", "ends at \(whole(place(id))), in front \(fronts.joined(separator: " then "))")
 case "first": // first APP TITLE CODE MARKCODE SECONDS : opens Perch behind the window, then presses until the window moves, five times in a row
     guard let w = window(args[1], args[2]), let a = running(args[1]) else { print("none"); exit(1) }
     let id = CGWindowID(number(w)), code = CGKeyCode(args[3])!, mark = CGKeyCode(args[4])!; var p = CGPoint(x: 303, y: 207), s = CGSize(width: 701, height: 503), n = 0, lost = 0, late = 0, good = 0, birth = 0.0, first = 0.0

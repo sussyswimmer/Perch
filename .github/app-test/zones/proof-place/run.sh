@@ -1,4 +1,4 @@
-# app: 4500634aee2ef34bb0de4e2a8c4a658258d1724a
+# app: c9e78e7a37b5f94914eecc679caa06a531280761
 # os: macos-15 macos-26
 # minutes: 25
 # Where windows go back to: tiles, drags to the edges, displays that go away. How soon after its start Perch takes a key. All windows into the Dock and back, other desktops.

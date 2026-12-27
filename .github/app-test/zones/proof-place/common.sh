@@ -1,5 +1,5 @@
 Z=.github/app-test/zones/proof-place; export OUT
-swiftc -O $Z/hand.swift -o bin/hand 2>&1 | grep -A4 error:; swiftc -O $Z/eye.swift -o bin/eye 2>&1 | grep -A4 error:; swiftc -O $Z/wins.swift -o bin/wins 2>&1 | grep -A4 error:
+swiftc -O $Z/hand.swift -o bin/hand 2>&1 | grep -A4 error:; swiftc -O $Z/eye.swift -o bin/eye 2>&1 | grep -A4 error:; swiftc -O $Z/wins.swift -o bin/wins 2>&1 | grep -A4 error:; clang -O1 $Z/still.c -o bin/still 2>&1 | grep -A4 error:
 APPS="$HOME/apps"; mkdir -p "$APPS"
 mk() { local a="$APPS/$1.app"; mkdir -p "$a/Contents/MacOS"; cp bin/wins "$a/Contents/MacOS/$1"
 cat > "$a/Contents/Info.plist" <<P
