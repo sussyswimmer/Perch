@@ -21,3 +21,4 @@ hoverpill; tab Timer; puppet click $((X+13)) $((Y+11)); sleep 1; away; sleep 2; 
 section "Q2 timed passes"
 for ms in 80 95 105 150 200; do s=$(python3 -c "print(800 / 184 * $ms / 1000)"); for i in 1 2 3; do puppet move 500 60 4; puppet move 500 14 4; sleep 0.3; nt brush 500 1300 14 $s; sleep 0.5; isopen && echo "$ms: opened" || echo "$ms: shut"; puppet move 1500 600 4; sleep 0.8; done; done
 crashes; echo "FAILS $FAILS"
+# run 1798373241
