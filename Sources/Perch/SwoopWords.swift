@@ -11,49 +11,49 @@ enum SwoopWords {
     private static let table: [(SwoopStake, String)] = [
         // English
         (.pay, "one-click order, 1-click order, order with 1-click, place bet, place your bet, bet now, submit bid, place your bid, place trade, =swap, =tip, send tip, leave a tip, =deposit, deposit now, deposit funds, =invest, invest now, continue to payment, proceed to payment, go to payment, start membership, start my membership, start plan, activate plan, enroll now, request ride, =check-out, =refund, refund payment, issue refund"),
-        (.delete, "revoke, unpublish, purge, =terminate, =format, cancel my plan, cancel trial, cancel my trial, cancel appointment, cancel my appointment, archive this repository, =trash can, =trashcan, =wastebasket, =garbage can, account removal, confirm removal, confirm account deactivation, confirm deactivation"),
+        (.delete, "revoke, unpublish, purge, =terminate, format disk, format drive, format card, format volume, =format now, cancel my plan, cancel trial, cancel my trial, cancel appointment, cancel my appointment, archive this repository, =trash can, =trashcan, =wastebasket, =garbage can, account removal, confirm removal, confirm account deactivation, confirm deactivation, unsend"),
         (.send, "=push, push commits, sync changes, =paper plane, =paperplane, schedule message, schedule email"),
-        (.post, "=schedule, schedule post, schedule tweet, start streaming, start broadcast, create issue"),
+        (.post, "=schedule, schedule post, schedule tweet, start streaming, start broadcast, create issue, start live stream, start livestream, make public, create release"),
         (.submit, "=commit, commit changes, commit to, close issue, close pull request, finish quiz, end quiz, finish test, end test, finish exam, end exam, =vote, cast vote, cast my vote, cast your vote"),
         (.sign, "i accept, accept agreement, accept the agreement, accept license, accept the license, accept offer, accept quote, accept contract, accept proposal, i consent, give consent, =grant, grant permission, i have read and"),
         (.install, "update now, update all, relaunch to update, add to chrome, add to firefox, add to edge, add to brave, add extension"),
         (.end, "logout, signout, log off, logoff, shutdown, reboot"),
 
         // German
-        (.pay, "kaufen, bestellen, zahlungspflichtig, bestellung abschließen, bestellung aufgeben, bestellung bestätigen, kauf abschließen, kauf bestätigen, bezahlen, =zahlen, jetzt zahlen, zahlung bestätigen, zahlung ausführen, zur kasse, zur zahlung, abonnieren, abo abschließen, abo starten, =spenden, jetzt spenden, =buchen, jetzt buchen, verbindlich buchen, kostenpflichtig buchen, zahlungspflichtig buchen, buchung bestätigen, buchung abschließen, =reservieren, jetzt reservieren, überweisen, guthaben aufladen, =auszahlen, =mieten, jetzt mieten, kostenlos testen, gratis testen, =upgraden, jetzt upgraden, =bieten, jetzt bieten, gebot abgeben, vorbestellen, abo verlängern, =verlängern, =kasse, testversion starten, abonnement abschließen, =erstatten, =rückerstatten"),
-        (.delete, "löschen, entfernen, verwerfen, nicht sichern, nicht speichern, zurücksetzen, papierkorb legen, papierkorb verschieben, papierkorb bewegen, papierkorb entleeren, papierkorb leeren, stornieren, =kündigen, abo kündigen, konto schließen, konto deaktivieren, überschreiben, =ersetzen, benutzerkonto deaktivieren, mein konto deaktivieren, =veröffentlichung zurückziehen, =widerrufen, zugriff widerrufen, kontolöschung, veröffentlichung aufheben, löschung bestätigen, änderungen verwerfen, einladung widerrufen, abonnement kündigen, testversion kündigen"),
+        (.pay, "kaufen, bestellen, zahlungspflichtig, bestellung abschließen, bestellung aufgeben, bestellung bestätigen, kauf abschließen, kauf bestätigen, bezahlen, =zahlen, jetzt zahlen, zahlung bestätigen, zahlung ausführen, zur kasse, zur zahlung, abonnieren, abo abschließen, abo starten, =spenden, jetzt spenden, =buchen, jetzt buchen, verbindlich buchen, kostenpflichtig buchen, zahlungspflichtig buchen, buchung bestätigen, buchung abschließen, =reservieren, jetzt reservieren, überweisen, guthaben aufladen, =auszahlen, =mieten, jetzt mieten, kostenlos testen, gratis testen, =upgraden, jetzt upgraden, =bieten, jetzt bieten, gebot abgeben, vorbestellen, abo verlängern, =verlängern, =kasse, testversion starten, abonnement abschließen, =erstatten, =rückerstatten, überweisung ausführen, überweisung bestätigen, überweisung freigeben, tan bestätigen"),
+        (.delete, "löschen, entfernen, verwerfen, nicht sichern, nicht speichern, zurücksetzen, papierkorb legen, papierkorb verschieben, papierkorb bewegen, papierkorb entleeren, papierkorb leeren, stornieren, =kündigen, abo kündigen, konto schließen, konto deaktivieren, überschreiben, =ersetzen, benutzerkonto deaktivieren, mein konto deaktivieren, =veröffentlichung zurückziehen, =widerrufen, zugriff widerrufen, kontolöschung, veröffentlichung aufheben, löschung bestätigen, änderungen verwerfen, einladung widerrufen, abonnement kündigen, testversion kündigen, in den papierkorb, jetzt kündigen, vertrag kündigen, mitgliedschaft kündigen"),
         (.send, "senden, absenden, abschicken, verschicken, versenden, einladen"),
         (.post, "posten, veröffentlichen, kommentieren, jetzt teilen, twittern, =antworten, =kommentar, kommentar erstellen, kommentar schreiben, =antwort, veröffentlichung bestätigen"),
         (.submit, "einreichen, =abgeben, bewertung abgeben, übermitteln, =bestätigen, jetzt bewerben, quiz beenden, test beenden, prüfung beenden, =zusammenführen, =freigeben"),
         (.sign, "zustimmen, stimme zu, einverstanden, akzeptieren und, annehmen und, bedingungen akzeptieren, einladung annehmen, unterschreiben, unterzeichnen, signieren, genehmigen, autorisieren, erlauben, zulassen"),
         (.install, "installieren, deinstallieren"),
-        (.end, "abmelden, ausloggen, herunterfahren, ausschalten, neu starten, neustart, neustarten"),
+        (.end, "abmelden, ausloggen, herunterfahren, =ausschalten, jetzt ausschalten, computer ausschalten, mac ausschalten, rechner ausschalten, neu starten, neustart, neustarten"),
         (.leave, "=beenden, sofort beenden"),
 
         // French
-        (.pay, "acheter, j'achète, payer, je paie, =commander, je commande, commander maintenant, passer commande, passer la commande, valider la commande, valider ma commande, confirmer la commande, confirmer ma commande, finaliser la commande, finaliser ma commande, finaliser l'achat, finaliser mon achat, confirmer l'achat, valider le panier, valider mon panier, valider le paiement, confirmer le paiement, effectuer le paiement, procéder au paiement, passer au paiement, aller au paiement, passer à la caisse, s'abonner, m'abonner, je m'abonne, souscrire, faire un don, =donner, je donne, =réserver, réserver maintenant, confirmer la réservation, valider la réservation, faire un virement, effectuer le virement, recharger mon compte, essai gratuit, essayer gratuitement, précommander, =louer, enchérir, renouveler, payez, achetez, commandez, réservez, abonnez-vous, confirmez le paiement, =paiement, =mettre à niveau, =mise à niveau, passer une commande, période d'essai, =rembourser"),
+        (.pay, "acheter, j'achète, payer, je paie, =commander, je commande, commander maintenant, passer commande, passer la commande, valider la commande, valider ma commande, confirmer la commande, confirmer ma commande, finaliser la commande, finaliser ma commande, finaliser l'achat, finaliser mon achat, confirmer l'achat, valider le panier, valider mon panier, valider le paiement, confirmer le paiement, effectuer le paiement, procéder au paiement, passer au paiement, aller au paiement, passer à la caisse, s'abonner, m'abonner, je m'abonne, souscrire, faire un don, =donner, je donne, =réserver, réserver maintenant, confirmer la réservation, valider la réservation, faire un virement, effectuer le virement, recharger mon compte, essai gratuit, essayer gratuitement, précommander, =louer, enchérir, renouveler, payez, achetez, commandez, réservez, abonnez-vous, confirmez le paiement, =paiement, =mettre à niveau, =mise à niveau, passer une commande, période d'essai, =rembourser, obligation de paiement, =virer"),
         (.delete, "supprimer, retirer, effacer, =jeter, ne pas enregistrer, réinitialiser, vider la corbeille, vider le panier, placer dans la corbeille, mettre à la corbeille, déplacer vers la corbeille, annuler la commande, annuler ma commande, annuler la réservation, annuler ma réservation, annuler l'abonnement, annuler mon abonnement, résilier, fermer le compte, fermer mon compte, désactiver le compte, désactiver mon compte, abandonner les modifications, écraser, =remplacer, supprimez, effacez, enlever, dépublier, =révoquer, la suppression, annuler les modifications, ignorer les modifications, annuler la publication, annuler la souscription, révoquer l'invitation, annuler l'invitation"),
         (.send, "envoyer, expédier, inviter, envoyez, invitez"),
         (.post, "publier, poster, tweeter, commenter, =répondre, partager maintenant, publiez, =commentaire, confirmer la publication"),
         (.submit, "soumettre, =valider, =confirmer, =rendre, =remettre, =déposer, =postuler, postuler maintenant, terminer le test, terminer le quiz, =fusionner, confirmez, =envoi"),
         (.sign, "signer, j'accepte, accepter et, accepter les conditions, accepter l'invitation, je suis d'accord, approuver, autoriser, signez, autorisez"),
         (.install, "installer, désinstaller, installez"),
-        (.end, "se déconnecter, me déconnecter, =déconnecter, déconnexion, éteindre, redémarrer, =tout arrêter"),
+        (.end, "se déconnecter, me déconnecter, =déconnecter, déconnexion, =éteindre, éteindre maintenant, éteindre l'ordinateur, éteindre le mac, redémarrer, =tout arrêter, fermer la session"),
         (.leave, "=quitter, forcer à quitter"),
 
         // Spanish
-        (.pay, "comprar, =compra, compra ahora, pagar, paga ahora, realizar pedido, realizar el pedido, hacer pedido, hacer el pedido, realizar pago, realizar el pago, confirmar pedido, confirmar el pedido, confirmar compra, confirmar la compra, confirmar pago, confirmar el pago, finalizar compra, finalizar la compra, finalizar pedido, completar compra, completar la compra, completar pedido, completar el pedido, tramitar pedido, tramitar el pedido, proceder al pago, ir al pago, continuar al pago, pasar por caja, =pedir, pedir ahora, ordenar ahora, suscribirse, suscribirme, suscríbete, donar, dona ahora, =reservar, reservar ahora, reserva ahora, confirmar reserva, confirmar la reserva, recargar saldo, =retirar, prueba gratis, prueba gratuita, probar gratis, =alquilar, pujar, renovar, compre ahora, pague ahora, transferir dinero, transferir ahora, transferir fondos, hacer una transferencia, suscribir, =mejorar, mejorar plan, mejora tu plan, proceder con la compra, =reembolsar"),
+        (.pay, "comprar, =compra, compra ahora, pagar, paga ahora, realizar pedido, realizar el pedido, hacer pedido, hacer el pedido, realizar pago, realizar el pago, confirmar pedido, confirmar el pedido, confirmar compra, confirmar la compra, confirmar pago, confirmar el pago, finalizar compra, finalizar la compra, finalizar pedido, completar compra, completar la compra, completar pedido, completar el pedido, tramitar pedido, tramitar el pedido, proceder al pago, ir al pago, continuar al pago, pasar por caja, =pedir, pedir ahora, ordenar ahora, suscribirse, suscribirme, suscríbete, donar, dona ahora, =reservar, reservar ahora, reserva ahora, confirmar reserva, confirmar la reserva, recargar saldo, =retirar, prueba gratis, prueba gratuita, probar gratis, =alquilar, pujar, renovar, compre ahora, pague ahora, transferir dinero, transferir ahora, transferir fondos, hacer una transferencia, suscribir, =mejorar, mejorar plan, mejora tu plan, proceder con la compra, =reembolsar, =transferir"),
         (.delete, "eliminar, borrar, quitar, suprimir, descartar, no guardar, restablecer, vaciar papelera, vaciar la papelera, vaciar carrito, vaciar el carrito, mover a la papelera, trasladar a la papelera, cancelar pedido, cancelar el pedido, cancelar mi pedido, cancelar suscripción, cancelar la suscripción, cancelar reserva, cancelar la reserva, cerrar cuenta, cerrar mi cuenta, dar de baja, darse de baja, desactivar cuenta, desactivar la cuenta, sobrescribir, =reemplazar, =sustituir, elimine, elimínelo, despublicar, anular publicación, =revocar, eliminación de cuenta, confirmar eliminación, revocar invitación, cancelar invitación, restablece, desechar"),
         (.send, "enviar, invitar, envíe"),
         (.post, "publicar, postear, tuitear, twittear, comentar, =responder, compartir ahora, =comentario, publique, confirmar publicación"),
         (.submit, "=confirmar, entregar, =presentar, presentar solicitud, terminar intento, finalizar intento, =postularme, =postularse, =fusionar"),
         (.sign, "firmar, acepto, aceptar y, aceptar términos, aceptar los términos, aceptar invitación, aceptar la invitación, estoy de acuerdo, aprobar, autorizar, permitir"),
         (.install, "instalar, desinstalar"),
-        (.end, "cerrar sesión, cerrar la sesión, finalizar sesión, desconectarse, apagar, reiniciar, terminar sesión, salir de todas, salir de la cuenta"),
+        (.end, "cerrar sesión, cerrar la sesión, finalizar sesión, desconectarse, =apagar, apagar ahora, apagar equipo, apagar el equipo, apagar ordenador, apagar el ordenador, apagar computadora, apagar la computadora, apagar mac, apagar el mac, reiniciar, terminar sesión, salir de todas, salir de la cuenta"),
         (.leave, "=salir, forzar salida"),
 
         // Portuguese
-        (.pay, "compre agora, fazer pedido, finalizar encomenda, concluir compra, concluir pedido, fechar pedido, confirmar pagamento, confirmar encomenda, efetuar pagamento, realizar pagamento, ir para o pagamento, continuar para o pagamento, encomendar, ir para o caixa, =assinar, assinar agora, assine já, assine agora, subscrever, doe agora, =sacar, recarregar saldo, teste grátis, teste gratuito, experimentar grátis, =alugar, dar lance, =contratar, contratar agora, pague agora, compre, confirme o pagamento, reserve agora, agende agora, agendar agora, fechamento do pedido, fazer encomenda, efetuar pedido, efetuar compra, prosseguir com pedido, prosseguir para a compra, =doar, doar agora, fazer doação, período experimental, =reembolsar"),
+        (.pay, "compre agora, fazer pedido, finalizar encomenda, concluir compra, concluir pedido, fechar pedido, confirmar pagamento, confirmar encomenda, efetuar pagamento, realizar pagamento, ir para o pagamento, continuar para o pagamento, encomendar, ir para o caixa, =assinar, assinar agora, assine já, assine agora, subscrever, doe agora, =sacar, recarregar saldo, teste grátis, teste gratuito, experimentar grátis, =alugar, dar lance, =contratar, contratar agora, pague agora, compre, confirme o pagamento, reserve agora, agende agora, agendar agora, fechamento do pedido, fazer encomenda, efetuar pedido, efetuar compra, prosseguir com pedido, prosseguir para a compra, =doar, doar agora, fazer doação, período experimental, =reembolsar, fazer pix, fazer um pix"),
         (.delete, "excluir, apagar, remover, deletar, não salvar, não guardar, redefinir, esvaziar lixeira, esvaziar a lixeira, esvaziar o lixo, esvaziar carrinho, mover para o lixo, mover para a lixeira, colocar no lixo, cancelar o pedido, cancelar assinatura, cancelar a assinatura, cancelar encomenda, encerrar conta, encerrar minha conta, fechar conta, desativar conta, desativar a conta, sobrescrever, =substituir, desativar minha conta, desativar a minha conta, cancelar a encomenda, cancele o pedido, despublicar, =revogar, remoção da conta, remoção de conta, exclua, apague, remova, resetar, reconfigurar senha, repor a senha, reinicializar senha, confirmar exclusão, confirmar eliminação, cancelar alterações, cancelar convite, cancelar subscrição, repor palavra-passe, repor a palavra-passe, repor senha, reponha"),
         (.send, "convidar, envie"),
         (.post, "postar, tuitar, compartilhar agora, partilhar agora, =comentário, confirmar publicação"),
@@ -64,24 +64,24 @@ enum SwoopWords {
 
         // Italian
         (.pay, "acquista, acquistare, compra ora, compra subito, compra adesso, paga, =pagare, paga ora, ordina ora, ordina adesso, effettua ordine, effettua l'ordine, conferma ordine, conferma l'ordine, completa ordine, completa l'ordine, completa acquisto, completa l'acquisto, conferma acquisto, conferma l'acquisto, conferma pagamento, conferma il pagamento, effettua pagamento, effettua il pagamento, procedi al pagamento, vai al pagamento, procedi all'acquisto, procedi all'ordine, vai alla cassa, =abbonati, abbonati ora, sottoscrivi, dona, =donare, =prenota, prenota ora, conferma prenotazione, conferma la prenotazione, trasferisci, effettua bonifico, prova gratuita, prova gratis, =noleggia, rinnova, preordina, =cassa, =pagamento, completamento ordine, =rimborsa"),
-        (.delete, "elimina, eliminare, cancella, cancellare, rimuovi, rimuovere, scarta, non salvare, non registrare, reimposta, svuota cestino, svuota il cestino, svuota carrello, svuota il carrello, sposta nel cestino, metti nel cestino, annulla ordine, annulla l'ordine, annulla abbonamento, annulla l'abbonamento, annulla prenotazione, annulla la prenotazione, disdici, chiudi account, chiudi l'account, disattiva account, disattiva l'account, sovrascrivi, =sostituisci, annulla pubblicazione, annulla la pubblicazione, =revoca, rimozione account, eliminazione account, eliminalo, eliminala, conferma l'eliminazione, conferma eliminazione, annulla le modifiche, revoca invito, revoca l'invito, =resetta, resetta la password, scartare"),
+        (.delete, "elimina, eliminare, cancella, cancellare, rimuovi, rimuovere, scarta, non salvare, non registrare, reimposta, svuota cestino, svuota il cestino, svuota carrello, svuota il carrello, sposta nel cestino, metti nel cestino, annulla ordine, annulla l'ordine, annulla abbonamento, annulla l'abbonamento, annulla prenotazione, annulla la prenotazione, disdici, chiudi account, chiudi l'account, disattiva account, disattiva l'account, sovrascrivi, =sostituisci, annulla pubblicazione, annulla la pubblicazione, =revoca, rimozione account, eliminazione account, eliminalo, eliminala, conferma l'eliminazione, conferma eliminazione, annulla le modifiche, revoca invito, revoca l'invito, =resetta, resetta la password, scartare, vuota cestino, vuota il cestino"),
         (.send, "invia, inviare, spedisci, invita"),
         (.post, "^pubblica, pubblicare, twitta, commenta, =rispondi, condividi ora, =commento, =pubblicare, conferma la pubblicazione"),
         (.submit, "=conferma, =consegna, candidati ora, =unisci, =inoltra"),
         (.sign, "=firma, firma ora, firma documento, firma il documento, accetto, accetta e, accetta termini, accetta i termini, accetta invito, accetta l'invito, acconsento, sono d'accordo, approva, autorizza, consenti, permetti"),
         (.install, "installa, disinstalla"),
-        (.end, "=esci, esci dall'account, disconnetti, disconnettiti, spegni, riavvia, =arresta, arresta tutto, disconnessione"),
+        (.end, "=esci, esci dall'account, disconnetti, disconnettiti, =spegni, spegni ora, spegni adesso, spegni il mac, spegni mac, spegni il computer, spegni computer, riavvia, =arresta, arresta tutto, disconnessione"),
         (.leave, "uscita forzata, forza uscita"),
 
         // Dutch
         (.pay, "kopen, =koop, koop nu, betalen, =betaal, betaal nu, =bestel, bestel nu, bestelling plaatsen, bestelling bevestigen, bestelling afronden, plaats bestelling, naar de kassa, naar kassa, aankoop voltooien, aankoop bevestigen, afrekenen, abonneren, abonneer, doneren, doneer, nu boeken, boek nu, =boek, boeking bevestigen, =reserveren, reserveer, nu reserveren, overmaken, opwaarderen, gratis proberen, gratis proefperiode, =huren, =verlengen, bod plaatsen, plaats bod, betaling bevestigen, betaling voltooien, =kassa, =terugbetalen"),
-        (.delete, "verwijderen, verwijder, wissen, =wis, wis alles, niet bewaren, niet opslaan, opnieuw instellen, prullenmand legen, leeg prullenmand, naar prullenmand, bestelling annuleren, annuleer bestelling, abonnement opzeggen, =opzeggen, abonnement annuleren, account sluiten, account deactiveren, overschrijven, =vervangen, =vervang, weggooien, annuleer de bestelling, =intrekken, accountverwijdering, =herstel, =herstellen, wachtwoord herstellen, wachtwoord resetten, publicatie intrekken, bevestig verwijdering, wijzigingen verwerpen, wijzigingen ongedaan maken, prullenbak legen, naar prullenbak, uitnodiging intrekken, =resetten, overschrijf"),
+        (.delete, "verwijderen, verwijder, wissen, =wis, wis alles, niet bewaren, niet opslaan, opnieuw instellen, prullenmand legen, leeg prullenmand, naar prullenmand, bestelling annuleren, annuleer bestelling, abonnement opzeggen, =opzeggen, abonnement annuleren, account sluiten, account deactiveren, overschrijven, =vervangen, =vervang, weggooien, annuleer de bestelling, =intrekken, accountverwijdering, =herstel, =herstellen, wachtwoord herstellen, wachtwoord resetten, publicatie intrekken, bevestig verwijdering, wijzigingen verwerpen, wijzigingen ongedaan maken, prullenbak legen, naar prullenbak, uitnodiging intrekken, =resetten, overschrijf, bewaar niet"),
         (.send, "verzenden, versturen, verstuur, stuur, sturen, uitnodigen, =verzend, verzend bericht, verzend nu, nodig uit"),
         (.post, "=plaatsen, bericht plaatsen, plaats bericht, reactie plaatsen, plaats reactie, publiceren, publiceer, =reageren, =beantwoorden, nu delen, =reactie, =opmerking, opmerking plaatsen, =reageer, =antwoord"),
         (.submit, "indienen, inleveren, =bevestigen, =bevestig, insturen, nu solliciteren, =solliciteer, dien in, =samenvoegen"),
         (.sign, "ondertekenen, onderteken, ga akkoord, =akkoord, akkoord en, accepteren en, accepteer en, ik accepteer, uitnodiging accepteren, goedkeuren, keur goed, autoriseren, toestaan, sta toe, authoriseren, authorizeren"),
         (.install, "installeren, installeer, deïnstalleren"),
-        (.end, "uitloggen, afmelden, log uit, meld af, zet uit, herstart, opnieuw opstarten"),
+        (.end, "uitloggen, afmelden, log uit, meld af, zet uit, herstart, opnieuw opstarten, herstarten"),
         (.leave, "forceer stop, =afsluiten"),
 
         // Swedish
@@ -92,7 +92,7 @@ enum SwoopWords {
         (.submit, "lämna in, =bekräfta, ansök nu, =ansök, =sammanfoga"),
         (.sign, "signera, skriv under, jag godkänner, godkänn och, =godkänn, jag accepterar, acceptera och, acceptera villkoren, acceptera inbjudan, jag samtycker, tillåt, auktorisera"),
         (.install, "installera, avinstallera"),
-        (.end, "logga ut, stäng av, starta om"),
+        (.end, "logga ut, =stäng av, stäng av nu, stäng av datorn, stäng av mac, starta om"),
         (.leave, "=avsluta, tvångsavsluta"),
 
         // Danish
@@ -104,7 +104,7 @@ enum SwoopWords {
         (.sign, "underskriv, jeg accepterer, accepter og, accepter vilkår, accepter vilkårene, accepter invitation, jeg er enig, =enig, godkend, tillad, autoriser"),
         (.install, "installer, afinstaller"),
         (.end, "log ud, log af, luk ned, genstart, logud, =sluk, sluk computeren"),
-        (.leave, "=afslut, tving til at slutte"),
+        (.leave, "=afslut, tving til at slutte, =slut"),
 
         // Norwegian
         (.pay, "^kjøp, bestill, legg inn bestilling, fullfør bestilling, fullfør kjøp, fullfør kjøpet, bekreft kjøp, bekreft bestilling, bekreft betaling, gå til betaling, fortsett til betaling, reserver nå, bekreft reservasjon, prøv gratis, =lei, legg inn bud, forhåndsbestill, bekreft betalingen, bindende bestilling, =kassen"),
@@ -113,7 +113,7 @@ enum SwoopWords {
         (.submit, "=lever, =bekreft"),
         (.sign, "jeg godtar, godta og, godta vilkår, godta vilkårene, godta invitasjon, jeg samtykker, godkjenn, tillat"),
         (.install, "avinstaller"),
-        (.end, "logg ut, logg av, slå av, omstart, start på nytt, utlogging"),
+        (.end, "logg ut, logg av, =slå av, slå av nå, slå av maskinen, slå av datamaskinen, slå av mac, omstart, start på nytt, utlogging"),
         (.leave, "=avslutt, tving avslutning"),
 
         // Finnish
@@ -124,7 +124,7 @@ enum SwoopWords {
         (.submit, "=vahvista, =palauta, =toimita, =varmista, =yhdistä"),
         (.sign, "allekirjoita, =hyväksy, hyväksyn, hyväksy ja, hyväksy ehdot, hyväksy kutsu, salli, valtuuta"),
         (.install, "asenna"),
-        (.end, "kirjaudu ulos, sammuta, käynnistä uudelleen, käynnistä palvelin uudelleen"),
+        (.end, "kirjaudu ulos, =sammuta, sammuta nyt, sammuta tietokone, sammuta mac, käynnistä uudelleen, käynnistä palvelin uudelleen"),
         (.leave, "=lopeta, pakota lopettamaan"),
 
         // Polish
@@ -135,7 +135,7 @@ enum SwoopWords {
         (.submit, "=potwierdź, =prześlij, =oddaj, złóż wniosek, złóż podanie, =aplikuj, aplikuj teraz, =połącz, =scal"),
         (.sign, "podpisz, zgadzam się, akceptuję, akceptuj i, zaakceptuj i, wyrażam zgodę, zatwierdź, autoryzuj, zezwól, =pozwól, przyjmij zaproszenie, zaakceptuj zaproszenie, =pozwalaj"),
         (.install, "zainstaluj, instaluj, odinstaluj"),
-        (.end, "wyloguj, uruchom ponownie, wyłącz komputer, zrestartuj"),
+        (.end, "wyloguj, uruchom ponownie, wyłącz komputer, zrestartuj, =wyłącz"),
         (.leave, "=zakończ, wymuś koniec"),
 
         // Czech
@@ -146,7 +146,7 @@ enum SwoopWords {
         (.submit, "=potvrdit, odevzdat, podat žádost, =sloučit"),
         (.sign, "podepsat, souhlasím, přijmout a, přijmout podmínky, přijmout pozvání, schválit, autorizovat, povolit, přijmout pozvánku"),
         (.install, "nainstalovat, instalovat, odinstalovat"),
-        (.end, "odhlásit, vypnout počítač, restartovat, =odhlášení"),
+        (.end, "odhlásit, vypnout počítač, restartovat, =odhlášení, =vypnout"),
         (.leave, "=ukončit, vynutit ukončení"),
 
         // Slovak
@@ -157,7 +157,7 @@ enum SwoopWords {
         (.submit, "=potvrdiť, odovzdať, podať žiadosť, =zlúčiť"),
         (.sign, "podpísať, súhlasím, prijať a, prijať podmienky, prijať pozvanie, schváliť, autorizovať, povoliť"),
         (.install, "nainštalovať, inštalovať, odinštalovať"),
-        (.end, "odhlásiť, vypnúť počítač, reštartovať, =odhlásenie"),
+        (.end, "odhlásiť, vypnúť počítač, reštartovať, =odhlásenie, =vypnúť"),
         (.leave, "=ukončiť, vynútiť ukončenie"),
 
         // Hungarian
@@ -190,7 +190,7 @@ enum SwoopWords {
         (.submit, "teslim et, =onayla, =başvur, hemen başvur, =birleştir, =birleştirme"),
         (.sign, "imzala, kabul ediyorum, kabul et ve, şartları kabul et, koşulları kabul et, daveti kabul et, onaylıyorum, yetkilendir, izin ver"),
         (.install, "=yükle, =kur, uygulamayı yükle"),
-        (.end, "oturumu kapat, çıkış yap, =çıkış, yeniden başlat, bilgisayarı kapat, çıkış yapmak"),
+        (.end, "oturumu kapat, çıkış yap, =çıkış, yeniden başlat, bilgisayarı kapat, çıkış yapmak, =sistemi kapat"),
         (.leave, "=çık, çıkmaya zorla"),
 
         // Greek
@@ -212,7 +212,7 @@ enum SwoopWords {
         (.submit, "=подтвердить, =сдать, подать заявку, подать заявление, завершить тест, завершить попытку, откликнуться, =объединить, =слить"),
         (.sign, "подписать, согласен, согласна, принимаю, принять и, принять условия, принять приглашение, одобрить, авторизовать, разрешить, =утвердить, согласиться"),
         (.install, "=установить, установить сейчас, установить приложение, установить обновление, установка расширения, деинсталлировать"),
-        (.end, "=выйти, выйти из аккаунта, выйти из системы, выйти из учётной записи, завершить сеанс, выключить компьютер, перезапустить, =выход, =перезагрузить, перезагрузить компьютер, перезагрузить mac, завершить работу, выйти из всех"),
+        (.end, "=выйти, выйти из аккаунта, выйти из системы, выйти из учётной записи, завершить сеанс, выключить компьютер, перезапустить, =выход, =перезагрузить, перезагрузить компьютер, перезагрузить mac, завершить работу, выйти из всех, =выключить"),
         (.leave, "=завершить, завершить принудительно"),
 
         // Ukrainian
@@ -223,23 +223,23 @@ enum SwoopWords {
         (.submit, "=підтвердити, =здати, =подати, подати заявку, =об'єднати, =злити, підтвердити зміни"),
         (.sign, "підписати, погоджуюсь, погоджуюся, прийняти та, прийняти і, прийняти умови, прийняти запрошення, схвалити, авторизувати, дозволити, =затвердити"),
         (.install, "=встановити, інсталювати, встановити зараз, встановити програму, =установити, встановити розширення"),
-        (.end, "=вийти, вийти з облікового запису, вийти з системи, завершити сеанс, вимкнути комп'ютер, перезапустити, =вихід, =перезавантажити, перезавантажити комп'ютер, перезавантажити mac, завершити роботу, вийти з усіх"),
+        (.end, "=вийти, вийти з облікового запису, вийти з системи, завершити сеанс, вимкнути комп'ютер, перезапустити, =вихід, =перезавантажити, перезавантажити комп'ютер, перезавантажити mac, завершити роботу, вийти з усіх, =вимкнути"),
         (.leave, "=завершити, примусово завершити"),
 
         // Croatian and Slovenian
         (.pay, "kupi, kupite, kupiti, platite, platiti, naruči, naručite, potvrdi narudžbu, potvrdi kupnju, potvrdi plaćanje, dovrši kupnju, dovrši narudžbu, završi kupnju, završi narudžbu, na plaćanje, na blagajnu, pretplati se, pretplatite se, doniraj, donirajte, rezerviraj, rezervirajte, potvrdi rezervaciju, prenesi novac, nadoplati, isprobaj besplatno, isprobajte besplatno, unajmi, obnovi pretplatu, =nakup, zaključi nakup, oddaj naročilo, potrdi naročilo, potrdi nakup, potrdi plačilo, plačaj, plačajte, naroči, naročite, na blagajno, na plačilo, potrdi rezervacijo, preizkusi brezplačno, nakaži, =plati, plati sada, plati odmah, plati karticom, =naplata, u naplatu, s naplatom, na naplatu, =blagajna, podnesite narudžbu, pošaljite narudžbu, probno razdoblje, =refundiraj"),
-        (.delete, "obriši, izbriši, izbrisati, obrisati, ukloni, ukloniti, =odbaci, odbaci promjene, nemoj spremiti, ne spremaj, isprazni smeće, isprazni koš, isprazni košaricu, premjesti u smeće, premjesti u koš, premjesti u otpad, resetiraj, otkaži narudžbu, otkaži pretplatu, otkaži rezervaciju, zatvori račun, deaktiviraj račun, prebriši, =zamijeni, odstrani, odstranite, zavrzi, ne shrani, izprazni koš, premakni v koš, ponastavi, prekliči naročilo, prekliči naročnino, prekliči rezervacijo, zapri račun, prepiši, =zamenjaj, uklanjanje računa, brisanje računa, =opozovi, =prekliči objavo, potvrdi brisanje, odbaci izmjene, opozovi pozivnicu, ponovno postavi, poništi objavu, razveljavi objavo, resetirajte"),
+        (.delete, "obriši, izbriši, izbrisati, obrisati, ukloni, ukloniti, =odbaci, odbaci promjene, nemoj spremiti, ne spremaj, isprazni smeće, isprazni koš, isprazni košaricu, premjesti u smeće, premjesti u koš, premjesti u otpad, resetiraj, otkaži narudžbu, otkaži pretplatu, otkaži rezervaciju, zatvori račun, deaktiviraj račun, prebriši, =zamijeni, odstrani, odstranite, zavrzi, ne shrani, izprazni koš, premakni v koš, ponastavi, prekliči naročilo, prekliči naročnino, prekliči rezervacijo, zapri račun, prepiši, =zamenjaj, uklanjanje računa, brisanje računa, =opozovi, =prekliči objavo, potvrdi brisanje, odbaci izmjene, opozovi pozivnicu, ponovno postavi, poništi objavu, razveljavi objavo, resetirajte, prebaci u smeće"),
         (.send, "pošalji, pošaljite, poslati, pozovi, pozovite, pošlji, pošljite, povabi, povabite"),
         (.post, "objavi, objavite, komentiraj, dodaj komentar, =odgovori, podijeli sada, =komentar, objaviti, potvrdi objavu"),
         (.submit, "=potvrdi, =predaj, =podnesi, =potrdi, =oddaj, =predloži, =spoji, =združi, oddaj v, =potvrda, =sjedini"),
         (.sign, "potpiši, potpišite, slažem se, prihvaćam, prihvati i, prihvati uvjete, prihvati poziv, odobri, dopusti, dozvoli, podpiši, strinjam se, sprejmi in, sprejmi pogoje, sprejmi povabilo, dovoli, pooblasti, prihvati pozivnicu, autoriziraj, avtoriziraj, =ovlasti"),
         (.install, "instaliraj, instalirajte, deinstaliraj, =namesti, namestite"),
-        (.end, "=odjava, odjavi se, odjavite se, isključi računalo, ponovno pokreni, ponovno pokretanje, izklopi računalnik, znova zaženi, ponovno zaženi, =odjavi"),
+        (.end, "=odjava, odjavi se, odjavite se, isključi računalo, ponovno pokreni, ponovno pokretanje, izklopi računalnik, znova zaženi, ponovno zaženi, =odjavi, =isključi"),
         (.leave, "=izlaz, prisilno zatvori, =izhod, vsili izhod"),
 
         // Catalan
         (.pay, "compra ara, paga ara, fes la comanda, fer la comanda, realitza la comanda, confirma la comanda, confirmar la comanda, tramita la comanda, finalitza la compra, finalitzar la compra, confirma la compra, confirma el pagament, al pagament, subscriu-te, subscriure's, subscriu-m'hi, fes un donatiu, =reserva, reserva ara, confirma la reserva, transfereix, prova gratuïta, =lloga, efectuar la compra, confirmar pagament, =crea comanda, =pagament, crea la comanda, fer el pagament, fes el pagament"),
-        (.delete, "suprimeix, esborra, esborrar, =treu, descarta, no desis, no ho desis, no guardis, restableix, buida la paperera, a la paperera, cancel·la la comanda, cancel·la la subscripció, cancel·la la reserva, tanca el compte, desactiva el compte, sobreescriu, =substitueix, =reemplaça, cancel·lar la comanda, =revoca, supressió del compte, restablir, anul·lar la publicació, cancel·lar la subscripció, confirma l'eliminació, revoca la invitació, revoca invitació, descarta els canvis"),
+        (.delete, "suprimeix, esborra, esborrar, =treu, descarta, no desis, no ho desis, no guardis, restableix, buida la paperera, a la paperera, cancel·la la comanda, cancel·la la subscripció, cancel·la la reserva, tanca el compte, desactiva el compte, sobreescriu, =substitueix, =reemplaça, cancel·lar la comanda, =revoca, supressió del compte, restablir, anul·lar la publicació, cancel·lar la subscripció, confirma l'eliminació, revoca la invitació, revoca invitació, descarta els canvis, no desar"),
         (.send, "envia, convida, convidar"),
         (.post, "^publica, piula, =comenta, =respon, comparteix ara, =comentari, =respondre, =resposta, confirmar publicació"),
         (.submit, "=lliura, =presenta, =fusiona"),
@@ -260,8 +260,8 @@ enum SwoopWords {
 
         // Vietnamese
         (.pay, "chốt đơn, xác nhận đơn hàng, hoàn tất đơn hàng, đặt ngay, đặt mua, đặt chỗ, đặt xe, đặt bàn, quyên góp, dùng thử miễn phí, =nâng cấp, nâng cấp ngay, rút tiền, thuê ngay, =hoàn tiền"),
-        (.delete, "gỡ bỏ, =gỡ, loại bỏ, không lưu, vào thùng rác, đổ sạch thùng rác, dọn sạch thùng rác, hủy đăng ký, hủy đặt phòng, hủy đặt chỗ, hủy gói, đóng tài khoản, vô hiệu hóa tài khoản, =thay thế, =đặt lại, đặt lại mật khẩu, hủy kích hoạt tài khoản, hủy xuất bản, =thu hồi, thiết lập lại, cài lại, khôi phục mật khẩu, =ghi đè, hủy thay đổi, dọn thùng rác, hủy mời, hủy lời mời"),
-        (.send, "=mời, mời bạn bè, mời thành viên, mời người dùng"),
+        (.delete, "gỡ bỏ, loại bỏ, không lưu, vào thùng rác, đổ sạch thùng rác, dọn sạch thùng rác, hủy đăng ký, hủy đặt phòng, hủy đặt chỗ, hủy gói, đóng tài khoản, vô hiệu hóa tài khoản, =thay thế, =đặt lại, đặt lại mật khẩu, hủy kích hoạt tài khoản, hủy xuất bản, =thu hồi, thiết lập lại, cài lại, khôi phục mật khẩu, =ghi đè, hủy thay đổi, dọn thùng rác, hủy mời, hủy lời mời"),
+        (.send, "mời bạn bè, mời thành viên, mời người dùng"),
         (.post, "=đăng, đăng tin, đăng ngay, đăng lại, xuất bản, chia sẻ ngay, phát trực tiếp, =phản hồi"),
         (.submit, "ứng tuyển, =hoàn tất, =gộp"),
         (.sign, "=ký, ký tên, ký và, cho phép, ủy quyền, chấp nhận và, tôi chấp nhận, chấp nhận điều khoản, chấp nhận lời mời, =duyệt, chấp thuận, phê chuẩn"),
@@ -281,18 +281,18 @@ enum SwoopWords {
 
         // Hebrew
         (.pay, "קנה, קנו, לקנייה, לרכישה, =רכישה, רכוש עכשיו, שלם, לתשלום, =תשלום, בצע תשלום, בצע הזמנה, ביצוע הזמנה, אשר הזמנה, אישור הזמנה, סיום הזמנה, השלם הזמנה, השלמת הזמנה, השלם רכישה, השלמת רכישה, אישור תשלום, לקופה, הזמן עכשיו, הזמינו עכשיו, תרום, לתרומה, תרמו עכשיו, ניסיון חינם, נסה בחינם, העבר כסף, העברת כסף, חידוש מנוי, אשר תשלום, לסיום קניה, לקנות, לשלם"),
-        (.delete, "מחק, מחקו, מחיקה, מחיקת, הסר, הסרה, הסרת, אל תשמור, ללא שמירה, רוקן אשפה, רוקן את האשפה, העבר לאשפה, העבר לפח, =איפוס, =אפס, בטל הזמנה, ביטול הזמנה, בטל מנוי, ביטול מנוי, סגור חשבון, סגירת חשבון, השבת חשבון, =החלף, נקה את כל הנתונים, בטל את ההזמנה, להסיר, למחוק, איפוס סיסמה, ביטול פרסום, בטל את הפרסום, בטל שינויים, בטל את השינויים, השלכה, השלכת, להשליך, רוקן את הזבל, אפס סיסמה, אפס את, בטל פרסום, לדרוס"),
+        (.delete, "מחק, מחקו, מחיקה, מחיקת, הסר, הסרה, הסרת, אל תשמור, ללא שמירה, רוקן אשפה, רוקן את האשפה, העבר לאשפה, העבר לפח, =איפוס, =אפס, בטל הזמנה, ביטול הזמנה, בטל מנוי, ביטול מנוי, סגור חשבון, סגירת חשבון, השבת חשבון, =החלף, נקה את כל הנתונים, בטל את ההזמנה, להסיר, למחוק, איפוס סיסמה, ביטול פרסום, בטל את הפרסום, בטל שינויים, בטל את השינויים, השלכה, השלכת, להשליך, רוקן את הזבל, אפס סיסמה, אפס את, בטל פרסום, לדרוס, אל הפח, רוקן את הפח"),
         (.send, "שלח, שלחו, שליחה, שליחת, הזמן חברים, הזמנת משתמשים, לשלוח, =הזמנה, הזמן משתמש, הזמן משתמשים"),
         (.post, "פרסם, פרסמו, פרסום תגובה, הוסף תגובה, =השב, =הגב, שתף עכשיו, =תגובה, =תשובה, אישור פרסום"),
         (.submit, "הגש, =הגשה, =אשר, =מיזוג, =מזג, =אשרו"),
         (.sign, "חתום, =חתימה, אני מסכים, אני מסכימה, אשר והמשך, =אפשר, =התר"),
         (.install, "=התקן, =התקנה, התקן עכשיו, הסר התקנה, להתקין, התקן הרחבה"),
-        (.end, "התנתק, התנתקות, =יציאה, =כיבוי, הפעלה מחדש, הפעל מחדש, כיבוי המחשב"),
+        (.end, "התנתק, התנתקות, =יציאה, =כיבוי, הפעלה מחדש, הפעל מחדש, כיבוי המחשב, =כבה"),
         (.leave, "=סיים, =צא"),
 
         // Hindi
         (.pay, "खरीदें, भुगतान करें, पेमेंट करें, पे करें, ऑर्डर करें, ऑर्डर दें, ऑर्डर की पुष्टि करें, चेकआउट, सब्सक्राइब करें, सदस्यता लें, दान करें, बुक करें, बुकिंग की पुष्टि करें, रिचार्ज करें, मुफ़्त में आज़माएं, निःशुल्क परीक्षण"),
-        (.delete, "हटाएं, हटा दें, मिटाएं, मिटा दें, डिलीट, रीसेट करें, ऑर्डर रद्द करें, सदस्यता रद्द करें, बुकिंग रद्द करें, सेव न करें, न सहेजें, ट्रैश में डालें, ट्रैश खाली करें, खाता बंद करें, अकाउंट बंद करें, निकालें, =अप्रकाशित करें, मिटाना, आमंत्रण रद्द करें, निःशुल्क परीक्षण रद्द करें"),
+        (.delete, "हटाएं, हटा दें, मिटाएं, मिटा दें, डिलीट, रीसेट करें, ऑर्डर रद्द करें, सदस्यता रद्द करें, बुकिंग रद्द करें, सेव न करें, न सहेजें, ट्रैश में डालें, ट्रैश खाली करें, खाता बंद करें, अकाउंट बंद करें, निकालें, =अप्रकाशित करें, मिटाना, आमंत्रण रद्द करें, निःशुल्क परीक्षण रद्द करें, सहेजें नहीं"),
         (.send, "भेजें, भेज दें, आमंत्रित करें"),
         (.post, "=पोस्ट, पोस्ट करें, प्रकाशित करें, पब्लिश करें, ट्वीट करें, कमेंट करें, टिप्पणी करें, =जवाब दें, =टिप्पणी"),
         (.submit, "=सबमिट, सबमिट करें, जमा करें, =पुष्टि करें, आवेदन करें, =दर्ज करें"),
@@ -302,13 +302,13 @@ enum SwoopWords {
 
         // Thai
         (.pay, "ซื้อ, ชำระเงิน, จ่าย, สั่งซื้อ, สั่งจอง, ยืนยันคำสั่งซื้อ, ยืนยันการสั่งซื้อ, ยืนยันการชำระเงิน, ดำเนินการชำระเงิน, ไปชำระเงิน, ทำการสั่งซื้อ, บริจาค, จอง, ยืนยันการจอง, โอนเงิน, เติมเงิน, ถอนเงิน, ทดลองใช้ฟรี, เช่า, ต่ออายุ, ไปยังหน้าชำระเงิน, เริ่มทดลองใช้ฟรี, ชำระด้วย, คืนเงิน"),
-        (.delete, "ลบ, นำออก, เอาออก, ย้ายไปถังขยะ, ย้ายไปที่ถังขยะ, ล้างถังขยะ, เทถังขยะ, ล้างข้อมูล, ล้างทั้งหมด, ไม่บันทึก, รีเซ็ต, ยกเลิกคำสั่งซื้อ, ยกเลิกการสั่งซื้อ, ยกเลิกการสมัคร, ยกเลิกการจอง, ปิดบัญชี, เขียนทับ, =แทนที่, ละทิ้ง, ถอดออก, ตั้งรหัสใหม่, เพิกถอน, ยืนยันการลบ, ยกเลิกการเปลี่ยนแปลง, หยุดเผยแพร่"),
+        (.delete, "ลบ, นำออก, เอาออก, ย้ายไปถังขยะ, ย้ายไปที่ถังขยะ, ล้างถังขยะ, เทถังขยะ, ล้างข้อมูล, ล้างทั้งหมด, ไม่บันทึก, รีเซ็ต, ยกเลิกคำสั่งซื้อ, ยกเลิกการสั่งซื้อ, ยกเลิกการสมัคร, ยกเลิกการจอง, ปิดบัญชี, เขียนทับ, =แทนที่, ละทิ้ง, ถอดออก, ตั้งรหัสใหม่, เพิกถอน, ยืนยันการลบ, ยกเลิกการเปลี่ยนแปลง, หยุดเผยแพร่, ย้ายไปยังถังขยะ"),
         (.send, "ส่ง, เชิญ"),
         (.post, "โพสต์, เผยแพร่, แสดงความคิดเห็น, =ตอบ, =ตอบกลับ, ทวีต, =ความคิดเห็น, ยืนยันการเผยแพร่"),
         (.submit, "=ยืนยัน, สมัครงาน"),
         (.sign, "ลงนาม, เซ็น, ยอมรับและ, ฉันยอมรับ, ยอมรับเงื่อนไข, ยินยอม, อนุมัติ, อนุญาต, ยืนยันสิทธิ์"),
         (.install, "ติดตั้ง, ถอนการติดตั้ง"),
-        (.end, "ออกจากระบบ, ปิดเครื่อง, รีสตาร์ท, เริ่มระบบใหม่, ลงชื่อออก"),
+        (.end, "ออกจากระบบ, ปิดเครื่อง, รีสตาร์ท, เริ่มระบบใหม่, ลงชื่อออก, เริ่มการทำงานใหม่"),
         (.leave, "=ออก, บังคับออก"),
 
         // Japanese
@@ -334,21 +334,21 @@ enum SwoopWords {
         (.leave, "=종료, 강제 종료, 끝내기, 모두 종료"),
 
         // Chinese, simplified and traditional
-        (.pay, "结算, 結算, =买, =買, 买入, 買入, 卖出, 賣出, 抢购, 搶購, 立即买, 立即買, 付费, 付費, 儲值, 续订, 續訂, 打赏, 捐款, 捐赠, 捐贈, 赞助, 立即预约, 立即預約, 确认预约, 預訂, 匯款, 汇款, 提现, 免费试用, 免費試用, 出价, 出價, =升级, =升級, 立即升级, 立即升級, 结帐, 下订单, 下訂單, 立即预订, 馬上預定, 立即預訂, 退款"),
-        (.delete, "移除, 丢弃, 丟棄, 捨棄, 舍弃, 抹掉, 清除, 垃圾桶, 不保存, 不存储, 不儲存, 重置, 重設, 覆盖, 覆蓋, =替换, =取代, 取消訂單, 取消订阅, 取消訂閱, 取消预订, 取消預訂, 关闭账户, 關閉帳戶, 註銷, 停用帳號, 停用账号, 取消发布, 取消發佈, 停用账户, 停用帐户, 停用帳戶, 清空数据, 放弃, 放棄, 覆寫, 终止账户, 終止帳戶"),
+        (.pay, "结算, 結算, =买, =買, 买入, 買入, 卖出, 賣出, 抢购, 搶購, 立即买, 立即買, 付费, 付費, 儲值, 续订, 續訂, 打赏, 捐款, 捐赠, 捐贈, 赞助, 立即预约, 立即預約, 确认预约, 預訂, 匯款, 汇款, 提现, 免费试用, 免費試用, 出价, 出價, =升级, =升級, 立即升级, 立即升級, 结帐, 下订单, 下訂單, 立即预订, 馬上預定, 立即預訂, 退款, 立即开通, 立即開通, 开通会员, 開通會員, 加入会员, =赞赏"),
+        (.delete, "移除, 丢弃, 丟棄, 捨棄, 舍弃, 抹掉, 清除, 垃圾桶, 不保存, 不存储, 不儲存, 重置, 重設, 覆盖, 覆蓋, =替换, =取代, 取消訂單, 取消订阅, 取消訂閱, 取消预订, 取消預訂, 关闭账户, 關閉帳戶, 註銷, 停用帳號, 停用账号, 取消发布, 取消發佈, 停用账户, 停用帐户, 停用帳戶, 清空数据, 放弃, 放棄, 覆寫, 终止账户, 終止帳戶, 清倒废纸篓"),
         (.send, "送出, 邀请, 邀請, 寄出, 寄信, 寄送"),
         (.post, "发表, 發表, 发帖, 發帖, 發文, 刊登, 轉發, =留言, =評論, 發表評論, 新增評論, =評語, =發佈, 發佈貼文, 確認發佈"),
         (.submit, "交卷, 投递简历, 立即申请, 立即申請, 立即报名, 立即報名, =合并, =合併"),
         (.sign, "签署, 簽署, 签字, 簽名, 允许, 允許, 授權, 核准, =接受, 审核通过, 通过审核"),
         (.install, "安裝, 卸載, 解除安裝"),
-        (.end, "登出, 注销, 關機, 重新啟動, 重新开机, 退出登錄, 退出账号, 重启, 重啟, 重開機"),
+        (.end, "登出, 注销, 關機, 重新啟動, 重新开机, 退出登錄, 退出账号, 重启, 重啟, 重開機, 重新開機"),
         (.leave, "結束, 强制退出"),
     ]
 
     /// They hold one of those words and do no harm: "Poista käytöstä" only turns something off.
-    private static let calm = phrases("poista mykistys, hylkää kaikki, continuar a comprar, continuar comprando, køb mere, kjøp mer, köp mer, nemoj izbrisati, nemoj obrisati, nu șterge, ne pas le, ส่งออก, ส่งต่อ, ส่งคืน, 清除选择, 清除选中, 清除選擇, 清除選取, poista käytöstä, poista valinta, poista kiinnitys, poista valinnat, e posta, e pošta, e poštu, e posten, sabitlemeyi kaldır, sabitlemesini kaldır, engeli kaldır, engellemeyi kaldır, işareti kaldır, seçimi kaldır, alışverişe devam et, ne plus, tillad alle, tillat alle, tillåt alla, alle erlauben, alle zulassen, alles toestaan, permitir todas, permitir todo, permitir todos, consenti tutti, consenti tutto, tout autoriser, autoriser tout, salli kaikki, zezwól na wszystkie, povolit vše, povolit všechny, povoliť všetko, разрешить все, дозволити всі, tümüne izin ver, すべて承諾, すべて許可, すべて同意, 모두 동의, 모두 허용, 全部允许, 全部同意, 全部允許, cho phép tất cả, izinkan semua, benarkan semua, السماح للكل, السماح بالكل, อนุญาตทั้งหมด, ยอมรับทั้งหมด")
+    private static let calm = phrases("poista mykistys, hylkää kaikki, continuar a comprar, continuar comprando, køb mere, kjøp mer, köp mer, nemoj izbrisati, nemoj obrisati, nu șterge, ne pas le, ส่งออก, ส่งต่อ, ส่งคืน, 清除选择, 清除选中, 清除選擇, 清除選取, poista käytöstä, poista valinta, poista kiinnitys, poista valinnat, e posta, e pošta, e poštu, e posten, sabitlemeyi kaldır, sabitlemesini kaldır, engeli kaldır, engellemeyi kaldır, işareti kaldır, seçimi kaldır, alışverişe devam et, ne plus, tillad alle, tillat alle, tillåt alla, alle erlauben, alle zulassen, alles toestaan, permitir todas, permitir todo, permitir todos, consenti tutti, consenti tutto, tout autoriser, autoriser tout, salli kaikki, zezwól na wszystkie, povolit vše, povolit všechny, povoliť všetko, разрешить все, дозволити всі, tümüne izin ver, すべて承諾, すべて許可, すべて同意, 모두 동의, 모두 허용, 全部允许, 全部同意, 全部允許, cho phép tất cả, izinkan semua, benarkan semua, السماح للكل, السماح بالكل, อนุญาตทั้งหมด, ยอมรับทั้งหมด, akceptuję wszystkie, zaakceptuj wszystkie, souhlasím se vším, súhlasím so všetkým, apagar cámara, apagar la cámara, apagar micrófono, apagar el micrófono, apagar sonido, apagar el sonido, apagar subtítulos, apagar notificaciones, apagar las notificaciones, suche löschen, suchanfrage löschen, suchbegriff löschen, eingabe löschen, effacer la recherche, borrar búsqueda, borrar la búsqueda, cancella ricerca, cancella la ricerca, zoekopdracht wissen, vymazat hledání, hapus penelusuran, retirer en magasin, la mise en forme, xóa định dạng, hapus format")
     /// Nothing is lost with these: "Filter entfernen", "清除格式".
-    private static let light = ["filter", "filtr", "szuro", "φιλτρ", "фильтр", "фільтр", "מסנ", "تصفي", "مرشح", "फिल्टर", "ตัวกรอง", "penapis", "penyaring", "formatierung", "formatting", "formatazione", "opmaak", "formatering", "formatowani", "formatovani", "форматирован",
+    private static let light = ["filter", "filtr", "szuro", "φιλτρ", "фильтр", "фільтр", "מסנ", "تصفي", "مرشح", "फिल्टर", "ตัวกรอง", "penapis", "penyaring", "formatierung", "formatting", "formattazion", "formatação", "formato", "muotoilu", "μορφοποιησ", "suodat", "فلاتر", "فلتر", "opmaak", "formatering", "formatowani", "formatovani", "форматирован",
                                 "フィルタ", "絞り込み", "書式", "筛选", "篩選", "过滤", "過濾", "格式", "필터", "서식"].map(fold)
 
     /// "Nein, nicht löschen".
@@ -371,7 +371,7 @@ enum SwoopWords {
     /// They end something. Beside a total they pay.
     private static let last = list("ok, okay, yes, done, finish, complete, confirm, proceed, accept, activate, claim, unlock, start, get started, join, join now, fertig, abschließen, bestätigen, ja, akzeptieren, annehmen, aktivieren, terminer, finaliser, valider, confirmer, oui, accepter, activer, finalizar, terminar, completar, confirmar, sí, aceptar, activar, concluir, sim, aceitar, ativar, fine, completa, conferma, sì, accetta, attiva, klaar, voltooien, bevestigen, accepteren, activeren, klar, slutför, bekräfta, acceptera, aktivera, færdig, udfør, bekræft, accepter, ferdig, fullfør, bekreft, godta, valmis, vahvista, kyllä, hyväksy, gotowe, zakończ, potwierdź, tak, akceptuj, aktywuj, hotovo, dokončit, potvrdit, ano, přijmout, dokončiť, potvrdiť, áno, prijať, kész, befejezés, megerősítés, igen, elfogadás, gata, finalizează, confirmă, da, acceptă, bitti, tamamla, onayla, evet, tamam, kabul et, ολοκλήρωση, επιβεβαίωση, ναι, αποδοχή, готово, завершить, подтвердить, да, принять, завершити, підтвердити, так, прийняти, završi, potvrdi, prihvati, zaključi, potrdi, sprejmi, finalitza, confirma, accepta, selesai, konfirmasi, ya, terima, sahkan, xong, hoàn tất, xác nhận, có, đồng ý, تم, إنهاء, تأكيد, نعم, قبول, موافق, סיום, אישור, כן, पुष्टि करें, हां, ठीक है, เสร็จสิ้น, ยืนยัน, ใช่, ยอมรับ, ตกลง, 完了, 確認, 確認する, 確定, はい, 완료, 확인, 예, 네, 수락, 完成, 确认, 确定, 好, 是, 接受")
     /// Return does no more than these say.
-    private static let quiet = list("sign in, log in, login, signin, sign up, signup, register, create account, create an account, search, find, go, filter, apply, save, save changes, verify, update, add, show results, view results, anmelden, einloggen, registrieren, konto erstellen, suchen, suche, filtern, anwenden, speichern, sichern, überprüfen, se connecter, connexion, s'identifier, s'inscrire, inscription, créer un compte, rechercher, filtrer, appliquer, enregistrer, vérifier, iniciar sesión, ingresar, acceder, registrarse, crear cuenta, buscar, filtrar, aplicar, guardar, verificar, entrar, fazer login, criar conta, cadastrar, pesquisar, salvar, accedi, registrati, crea account, cerca, filtra, applica, salva, verifica, inloggen, aanmelden, registreren, account aanmaken, zoeken, filteren, toepassen, opslaan, bewaren, logga in, skapa konto, sök, filtrera, spara, log ind, opret konto, søg, gem, logg inn, opprett konto, søk, lagre, kirjaudu, kirjaudu sisään, luo tili, hae, tallenna, zaloguj, zaloguj się, zarejestruj się, szukaj, filtruj, zastosuj, zapisz, přihlásit, přihlásit se, hledat, uložit, použít, prihlásiť, prihlásiť sa, hľadať, vyhľadať, uložiť, bejelentkezés, belépés, regisztráció, keresés, mentés, alkalmaz, autentificare, conectare, caută, salvează, aplică, giriş, giriş yap, oturum aç, kaydol, ara, uygula, kaydet, σύνδεση, είσοδος, εγγραφή, αναζήτηση, αποθήκευση, εφαρμογή, войти, вход, зарегистрироваться, найти, поиск, применить, сохранить, увійти, вхід, зареєструватися, пошук, знайти, застосувати, зберегти, prijava, prijavi se, registriraj se, traži, pretraži, primijeni, spremi, išči, shrani, uporabi, inicia sessió, desa, aplica, masuk, daftar, cari, terapkan, simpan, log masuk, đăng nhập, đăng ký, tìm kiếm, tìm, áp dụng, lưu, تسجيل الدخول, دخول, بحث, تطبيق, حفظ, כניסה, התחברות, הרשמה, חיפוש, חפש, החל, שמור, लॉग इन करें, साइन इन करें, खोजें, लागू करें, सेव करें, सहेजें, เข้าสู่ระบบ, ค้นหา, บันทึก, ใช้, ログイン, サインイン, 新規登録, 検索, 検索する, 適用, 保存, 로그인, 회원가입, 검색, 적용, 저장, 登录, 登錄, 登入, 注册, 註冊, 搜索, 搜尋, 查询, 查詢, 应用, 套用, 保存, 儲存")
+    private static let quiet = list("sign in, log in, login, signin, sign up, signup, register, create account, create an account, search, find, go, filter, apply, save, save changes, verify, update, add, rename, show results, view results, anmelden, einloggen, registrieren, konto erstellen, suchen, suche, filtern, anwenden, speichern, sichern, überprüfen, umbenennen, se connecter, connexion, s'identifier, s'inscrire, inscription, créer un compte, rechercher, filtrer, appliquer, enregistrer, vérifier, renommer, iniciar sesión, ingresar, acceder, registrarse, crear cuenta, buscar, filtrar, aplicar, guardar, verificar, renombrar, entrar, fazer login, criar conta, cadastrar, pesquisar, salvar, renomear, accedi, registrati, crea account, cerca, filtra, applica, salva, verifica, rinomina, inloggen, aanmelden, registreren, account aanmaken, zoeken, filteren, toepassen, opslaan, bewaren, hernoemen, logga in, skapa konto, sök, filtrera, spara, log ind, opret konto, søg, gem, logg inn, opprett konto, søk, lagre, kirjaudu, kirjaudu sisään, luo tili, hae, tallenna, zaloguj, zaloguj się, zarejestruj się, szukaj, filtruj, zastosuj, zapisz, přihlásit, přihlásit se, hledat, uložit, použít, prihlásiť, prihlásiť sa, hľadať, vyhľadať, uložiť, bejelentkezés, belépés, regisztráció, keresés, mentés, alkalmaz, autentificare, conectare, caută, salvează, aplică, giriş, giriş yap, oturum aç, kaydol, ara, uygula, kaydet, σύνδεση, είσοδος, εγγραφή, αναζήτηση, αποθήκευση, εφαρμογή, войти, вход, зарегистрироваться, найти, поиск, применить, сохранить, увійти, вхід, зареєструватися, пошук, знайти, застосувати, зберегти, prijava, prijavi se, registriraj se, traži, pretraži, primijeni, spremi, išči, shrani, uporabi, inicia sessió, desa, aplica, masuk, daftar, cari, terapkan, simpan, log masuk, đăng nhập, đăng ký, tìm kiếm, tìm, áp dụng, lưu, تسجيل الدخول, دخول, بحث, تطبيق, حفظ, כניסה, התחברות, הרשמה, חיפוש, חפש, החל, שמור, लॉग इन करें, साइन इन करें, खोजें, लागू करें, सेव करें, सहेजें, เข้าสู่ระบบ, ค้นหา, บันทึก, ใช้, ログイン, サインイン, 新規登録, 検索, 検索する, 適用, 保存, 로그인, 회원가입, 검색, 적용, 저장, 登录, 登錄, 登入, 注册, 註冊, 搜索, 搜尋, 查询, 查詢, 应用, 套用, 保存, 儲存")
     /// They lead away from a form, or change a part of it.
     private static let aside = list("cancel, back, go back, close, edit, change, show, hide, help, more, details, view details, learn more, menu, apply, add, save, copy, print, download, search, abbrechen, zurück, schließen, bearbeiten, ändern, anwenden, annuler, retour, fermer, modifier, appliquer, cancelar, volver, atrás, cerrar, editar, cambiar, aplicar, voltar, fechar, alterar, annulla, indietro, chiudi, modifica, applica, annuleren, terug, sluiten, wijzigen, toepassen, avbryt, tillbaka, stäng, redigera, ändra, annuller, tilbage, luk, rediger, tilbake, lukk, peruuta, takaisin, sulje, muokkaa, anuluj, wstecz, wróć, zamknij, edytuj, zmień, zrušit, zpět, zavřít, upravit, zrušiť, späť, zavrieť, upraviť, mégse, vissza, bezárás, szerkesztés, anulează, înapoi, închide, editează, iptal, geri, kapat, düzenle, uygula, ακύρωση, πίσω, κλείσιμο, επεξεργασία, отмена, назад, закрыть, изменить, применить, скасувати, закрити, змінити, odustani, natrag, zatvori, uredi, prekliči, nazaj, zapri, cancel·la, enrere, tanca, edita, batal, kembali, tutup, ubah, hủy, quay lại, đóng, sửa, إلغاء, رجوع, إغلاق, تعديل, ביטול, חזרה, סגור, עריכה, रद्द करें, वापस, बंद करें, ยกเลิก, กลับ, ปิด, แก้ไข, キャンセル, 戻る, 閉じる, 編集, 変更, 취소, 뒤로, 닫기, 수정, 변경, 取消, 返回, 关闭, 關閉, 编辑, 編輯, 修改")
     private static let shares = list("share, teilen, partager, compartir, compartilhar, partilhar, condividi, delen, dela, del, jaa, udostępnij, sdílet, zdieľať, megosztás, distribuie, paylaş, κοινοποίηση, поделиться, поширити, podijeli, comparteix, bagikan, kongsi, chia sẻ, مشاركة, שתף, שיתוף, साझा करें, शेयर करें, แชร์, シェア, シェアする, 共有, 공유, 공유하기, 分享")
@@ -461,7 +461,7 @@ enum SwoopWords {
         if asks(label, said) || (said.count > 1 && refusing.contains(said[0]) && label.contains { ",،、，".contains($0) }) { return nil }
         let found = stakes(said, whole: whole, button: button)
         guard let first = order.first(where: found.contains) else { return nil }
-        if first == .delete, said.contains(where: { word in light.contains { word.contains($0) } }) { return nil }
+        if first == .delete || first == .end, said.contains(where: { word in light.contains { word.contains($0) } }) { return nil }
         return first
     }
 
@@ -569,7 +569,7 @@ enum SwoopWords {
             return false
         }
     }
-    private static let done = ["済", "履歴", "された", "されま", "した", "しまし", "が選", "しない", "しません", "者", "元", "先", "日", "数", "品", "方法", "について", "とは", "予定", "中", "完了", "一覧", "内容", "记录", "記錄", "历史", "歷史", "成功", "失败", "失敗", "人", "时间", "時間", "条件", "層", "层", "方式", "的", "过", "過", "量", "须知", "須知", "说明", "說明"]
+    private static let done = ["済", "履歴", "された", "されま", "した", "しまし", "が選", "しない", "しません", "者", "元", "先", "日", "数", "品", "方法", "について", "とは", "予定", "中", "完了", "一覧", "内容", "记录", "記錄", "历史", "歷史", "成功", "失败", "失敗", "人", "时间", "時間", "条件", "層", "层", "方式", "的", "过", "過", "量", "须知", "須知", "手順", "说明", "說明"]
 
     private static func isKatakana(_ sign: Character?) -> Bool {
         sign?.unicodeScalars.first.map { (0x30A1...0x30FF).contains($0.value) } ?? false

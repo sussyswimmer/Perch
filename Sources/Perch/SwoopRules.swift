@@ -115,7 +115,8 @@ enum SwoopRules {
     /// they mean little: "Check out our new look", "Replace the battery".
     private static let alone: [(SwoopStake, [String])] = [
         (.pay, ["check out", "check out now", "bid", "order", "rent", "upgrade", "book", "reserve", "sell", "try free"]),
-        (.delete, ["replace", "replace all"]),
+        (.delete, ["replace", "replace all", "gỡ"]),
+        (.send, ["mời"]),
         (.post, answers),
         (.submit, ["confirm", "merge", "xác nhận", "确认", "確認"]),
     ]
