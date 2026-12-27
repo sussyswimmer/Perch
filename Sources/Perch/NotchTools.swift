@@ -301,8 +301,18 @@ enum ShelfActions {
 
     /// A picture Remove BG made: "cat cutout.png", and "cat cutout 2.png" the second time.
     static func isCutout(_ url: URL) -> Bool {
+        cutoutName(url.deletingPathExtension().lastPathComponent, url.pathExtension) && isResult(url)
+    }
+
+    private static func cutoutName(_ name: String, _ ext: String) -> Bool {
+        ext == "png" && name.range(of: " cutout( [0-9]+)?$", options: .regularExpression) != nil
+    }
+
+    /// What Convert calls a picture: its own name. A cutout that stays a PNG gets a word more, so it
+    /// is not taken for one of Remove BG's and converted again the next time.
+    static func convertedName(_ url: URL, to ext: String) -> String {
         let name = url.deletingPathExtension().lastPathComponent
-        return url.pathExtension == "png" && name.range(of: " cutout( [0-9]+)?$", options: .regularExpression) != nil && isResult(url)
+        return cutoutName(name, ext) ? name + " converted" : name
     }
 
     /// A picture Convert made: any other in the folder of the results.
@@ -344,7 +354,7 @@ enum ShelfActions {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }
-        let target = free(url.deletingPathExtension().lastPathComponent, format.ext)
+        let target = free(convertedName(url, to: format.ext), format.ext)
         guard let destination = CGImageDestinationCreateWithURL(target as CFURL, format.identifier as CFString, 1, nil) else { return nil }
         // Only the rotation is carried over. Where and with what a picture was taken stays behind.
         var properties: [CFString: Any] = [:]

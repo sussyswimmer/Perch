@@ -282,8 +282,8 @@ Dragging files onto it opens the shelf.
   buttons for the day before and after, and a month to pick a day from. App groups and folders open with the folder animation.
 - Shelf tab: drop files to park them, drag them out later. Four actions take the selected files, or files dropped
   on them: Remove BG (cuts the subject out of a picture), Convert (PNG, JPEG, HEIC, TIFF), Archive (a zip; the
-  second of two files with one name gets a number), AirDrop. With nothing selected they take the whole shelf;
-  Remove BG and Convert then leave out the pictures they made themselves. A picture that did not work is named.
+  second of two files with one name gets a number), AirDrop. With nothing selected they take the whole shelf,
+  but Remove BG not its own cutouts, and Convert not its own pictures. A picture that did not work is named.
   Results go to `~/Library/Application Support/Perch/Shelf Output` and onto the shelf, and stay there until you
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
