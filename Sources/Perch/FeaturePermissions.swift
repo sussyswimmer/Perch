@@ -10,11 +10,13 @@ import SwiftUI
 /// A permission of macOS that a switch waits for.
 enum FeaturePermission: String, CaseIterable, Identifiable {
     case accessibility, screenRecording, microphone, camera, calendar
-    /// What macOS calls Automation: commands to Finder, and to Spotify or Music.
-    case finder, players
+    /// What macOS calls Automation: commands to Finder, to whichever player is on, and to the one
+    /// chosen for the media keys.
+    case finder, players, chosenPlayer
 
     var id: String { rawValue }
 
+    @MainActor
     var need: String {
         switch self {
         case .accessibility: return "Needs Accessibility"
@@ -24,6 +26,7 @@ enum FeaturePermission: String, CaseIterable, Identifiable {
         case .calendar: return "Needs your calendars"
         case .finder: return "Needs control of Finder"
         case .players: return "Needs control of Spotify or Music"
+        case .chosenPlayer: return "Needs control of " + (ToolPrefs.shared.mediaApp == "spotify" ? "Spotify" : "Music")
         }
     }
 
@@ -43,7 +46,7 @@ enum FeaturePermission: String, CaseIterable, Identifiable {
         case .microphone: open("Privacy_Microphone")
         case .camera: open("Privacy_Camera")
         case .calendar: open("Privacy_Calendars")
-        case .finder, .players: open("Privacy_Automation")
+        case .finder, .players, .chosenPlayer: open("Privacy_Automation")
         }
     }
 
@@ -63,7 +66,7 @@ enum FeaturePermission: String, CaseIterable, Identifiable {
         case .microphone: return [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio))
         case .camera: return [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
         case .calendar: return ![.fullAccess, .notDetermined].contains(EKEventStore.authorizationStatus(for: .event))
-        case .finder, .players: return false
+        case .finder, .players, .chosenPlayer: return false
         }
     }
 
@@ -73,6 +76,7 @@ enum FeaturePermission: String, CaseIterable, Identifiable {
         switch self {
         case .finder: return [FinderKeys.finder]
         case .players: return MediaController.players
+        case .chosenPlayer: return [ToolPrefs.shared.mediaApp == "spotify" ? "com.spotify.client" : "com.apple.Music"]
         default: return []
         }
     }
@@ -156,8 +160,8 @@ final class PermissionWatch: ObservableObject {
         if gone { missing.insert(permission) } else { missing.remove(permission) }
     }
 
-    /// macOS asks by itself the first time Perch turns to an app, so only a no counts. One player
-    /// that listens is enough.
+    /// macOS asks by itself the first time Perch turns to an app, so only a no counts. Of the players
+    /// one that listens is enough, unless the switch is about one of them.
     private func askApps() {
         let asked = wanted.filter { !$0.apps.isEmpty }.map { (permission: $0, apps: $0.apps) }
         guard !asking, !asked.isEmpty else { return }

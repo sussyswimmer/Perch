@@ -132,7 +132,7 @@ enum ToolCatalog {
         tool("devicePriority", "Preferred devices first", \.devicePriority),
         tool("micKey", "Key that mutes the microphone", \.micKey),
         tool("musicBlock", "Keep Music closed", \.musicBlock, accessibility: "To tell a press of the play key from you opening Music, Perch has to see the key."),
-        tool("mediaKeysTarget", "Media keys go to a chosen player", \.mediaKeysTarget, accessibility: "To send the play keys to one player, Perch has to see them.", also: [.players]),
+        tool("mediaKeysTarget", "Media keys go to a chosen player", \.mediaKeysTarget, accessibility: "To send the play keys to one player, Perch has to see them.", also: [.chosenPlayer]),
         tool("muteWhileTyping", "Mute the microphone while typing", \.muteWhileTyping, accessibility: "To know when you type, Perch has to see the keys. It does not keep them."),
         tool("volumeCapOnWake", "Lower a loud volume after waking", \.volumeCapOnWake),
         tool("inputKey", "Key for the next input", \.inputKey),
