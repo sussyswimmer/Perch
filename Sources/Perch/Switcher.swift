@@ -796,12 +796,13 @@ final class WindowSwitcher: ObservableObject {
 
         let fallback = NSWorkspace.shared.icon(for: .application)
         func entry(_ app: NSRunningApplication, _ row: Row?) -> SwitchEntry {
-            SwitchEntry(
+            let calendar = app.bundleURL.flatMap { CalendarIcon.isCalendar($0.path) ? PerchIcon.image(for: $0.path) : nil }
+            return SwitchEntry(
                 id: row.map { "w" + String($0.id) } ?? "a" + String(app.processIdentifier),
                 windowID: row?.id,
                 pid: app.processIdentifier,
                 appName: app.localizedName ?? "App",
-                icon: app.icon ?? fallback,
+                icon: calendar ?? app.icon ?? fallback,
                 title: row?.title ?? "",
                 frame: row?.frame ?? .zero
             )

@@ -33,14 +33,14 @@ enum ClockText {
 }
 
 /// Counts the times a date or an hour on show may have become wrong before its next turn: a new
-/// day, another time zone, a clock that was set, and the Mac waking up.
+/// day, another time zone, a clock that was set, another language or region, and the Mac waking up.
 @MainActor
 final class DayWatch: ObservableObject {
     static let shared = DayWatch()
     @Published private(set) var turns = 0
 
     private init() {
-        for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, .NSCalendarDayChanged] {
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, .NSCalendarDayChanged, NSLocale.currentLocaleDidChangeNotification] {
             watch(name, NotificationCenter.default)
         }
         watch(NSWorkspace.didWakeNotification, NSWorkspace.shared.notificationCenter)
