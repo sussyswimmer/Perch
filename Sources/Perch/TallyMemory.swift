@@ -16,6 +16,8 @@ struct TallyMemory {
     /// The ids of the lines for each text the sheet has had, by the hash of the text. Undo and Redo
     /// bring back a text the sheet had, and with it every line it was made of.
     private var states: [Int: [UUID]] = [:]
+    /// The ids of the last text. Typing in a line changes none, so its texts all share one list.
+    private var latest: [UUID] = []
     private static let limit = 2_000
 
     /// The ids the lines had when the sheet last read like this.
@@ -25,7 +27,9 @@ struct TallyMemory {
     mutating func note(from old: [TallyLine], to new: [TallyLine], text: String) {
         if states.count > Self.limit { states = [:] }
         if states.isEmpty { states[old.map(\.text).joined(separator: "\n").hashValue] = old.map(\.id) }
-        states[text.hashValue] = new.map(\.id)
+        let ids = new.map(\.id)
+        if ids != latest { latest = ids }
+        states[text.hashValue] = latest
         arrived = []
         follow(old, to: new)
         // Typing in a line: every line is still there.
