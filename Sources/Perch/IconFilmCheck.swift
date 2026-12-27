@@ -265,5 +265,8 @@ enum IconFilmCheck {
             check(CodexConfig.adding(path, to: text) == nil, "left alone: " + text.replacingOccurrences(of: "\n", with: " "))
         }
         check(CodexConfig.adding(path, to: "[mcp_servers]\nother = { command = \"x\" }\n") != nil, "a server beside it is no hindrance")
+        let told = "notes = \"\"\"\nWrite this:\n[mcp_servers.perch]\ncommand = \"/old\"\n\"\"\"\n"
+        check(CodexConfig.removing(from: told) == told && CodexConfig.command(in: told) == nil && CodexConfig.adding(path, to: told)?.hasPrefix(told) == true,
+              "a text that holds such a table stays whole")
     }
 }

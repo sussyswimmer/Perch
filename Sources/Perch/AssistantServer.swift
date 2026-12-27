@@ -250,8 +250,9 @@ enum CodexConfig {
     static func command(in text: String) -> String? {
         let lines = text.components(separatedBy: "\n")
         guard let table = tables(in: lines).first else { return nil }
-        for line in lines[table] {
-            let halves = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+        let own = ownLines(of: lines).own
+        for index in table where own[index] {
+            let halves = lines[index].split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard halves.count == 2, halves[0] == "command" else { continue }
             return string(halves[1])
         }
@@ -263,7 +264,11 @@ enum CodexConfig {
     static func adding(_ path: String, to text: String) -> String? {
         var rest = removing(from: text)
         var table = ""
-        let taken = rest.components(separatedBy: "\n").contains { line in
+        let lines = rest.components(separatedBy: "\n")
+        let read = ownLines(of: lines)
+        guard read.whole else { return nil }
+        let taken = zip(lines, read.own).contains { line, own in
+            guard own else { return false }
             if let name = header(line) {
                 table = name + "."
                 return false
@@ -294,13 +299,67 @@ enum CodexConfig {
             while end > first + 1, lines[end - 1].allSatisfy(\.isWhitespace) || lines[end - 1].drop(while: \.isWhitespace).hasPrefix("#") { end -= 1 }
             found.append(first..<end)
         }
+        let own = ownLines(of: lines).own
         for (index, line) in lines.enumerated() {
-            guard let name = header(line) else { continue }
+            guard own[index], let name = header(line) else { continue }
             if let open = start { close(open, index) }
             start = name == "mcp_servers.perch" || name.hasPrefix("mcp_servers.perch.") ? index : nil
         }
         if let open = start { close(open, lines.count) }
         return found
+    }
+
+    /// Which lines stand on their own. The others are inside a text in triple quotes or a list that
+    /// runs over several lines, and a line in there that looks like a table is none. Not whole when
+    /// such a text or list never ends: whatever is added after it would be a part of it.
+    private static func ownLines(of lines: [String]) -> (own: [Bool], whole: Bool) {
+        var own: [Bool] = []
+        var quote: Character?
+        var depth = 0
+        for line in lines {
+            own.append(quote == nil && depth == 0)
+            // The brackets of a table's name open no list.
+            if own.last == true, header(line) != nil { continue }
+            var rest = line[...]
+            while let character = rest.first {
+                let three = rest.prefix(3)
+                if let open = quote {
+                    if character == "\\", open == "\"" {
+                        rest = rest.dropFirst(2)
+                    } else if three.count == 3, three.allSatisfy({ $0 == open }) {
+                        // One or two quotes more belong to the text: it can end in quotes of its own.
+                        rest = rest.dropFirst(3 + rest.dropFirst(3).prefix(2).prefix { $0 == open }.count)
+                        quote = nil
+                    } else {
+                        rest = rest.dropFirst()
+                    }
+                } else if character == "#" {
+                    break
+                } else if character == "\"" || character == "'" {
+                    if three.count == 3, three.allSatisfy({ $0 == character }) {
+                        quote = character
+                        rest = rest.dropFirst(3)
+                    } else {
+                        rest = afterString(rest)
+                    }
+                } else {
+                    if character == "[" || character == "{" { depth += 1 }
+                    if character == "]" || character == "}" { depth = max(depth - 1, 0) }
+                    rest = rest.dropFirst()
+                }
+            }
+        }
+        return (own, quote == nil && depth == 0)
+    }
+
+    /// What follows a string that begins and ends on one line.
+    private static func afterString(_ line: Substring) -> Substring {
+        guard let quote = line.first else { return line }
+        var rest = line.dropFirst()
+        while let character = rest.first, character != quote {
+            rest = rest.dropFirst(character == "\\" && quote == "\"" ? 2 : 1)
+        }
+        return rest.dropFirst()
     }
 
     /// The name in a line such as [mcp_servers.perch], without quotes and spaces.
