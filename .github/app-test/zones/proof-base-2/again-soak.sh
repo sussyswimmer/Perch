@@ -1,0 +1,3 @@
+section "five minutes of fast typing with every key feature on"
+only $ALL; defaults write $D keys.doubleTap -bool false; defaults write $D keys.shiftGuard -bool false; quit || force; start >/dev/null; closewin; back; echo "$(on) taps"; n=$(keysin WinA); hand soak 300 /tmp/sent.txt; sleep 1; grep " KEY " "$OUT/WinA-keys.log" | tail -n "+$((n+1))" | cut -d' ' -f3 > /tmp/got.txt; echo "sent $(grep -c . /tmp/sent.txt) arrived $(wc -l < /tmp/got.txt)"
+diff <(cat /tmp/sent.txt; echo) /tmp/got.txt > /tmp/soak.diff && pass "every letter arrived, in order" || { fail "letters are lost or swapped"; head -12 /tmp/soak.diff; }; feel; only; quit || force
