@@ -70,3 +70,4 @@ q "te" 0.4 9; for k in pagedown end home pageup; do puppet key $k; sleep 0.3; ec
 for t in "My Schedule" "Search Snippets" "AI Chat" "Search Emoji"; do go "$t" 1; echo "  $t:"; eye rows 5; shot "page-${t// /-}"; puppet key esc esc; lclose; done
 pane Launcher; puppet axpress "Hand Over ⌘ Space…" | head -1; sleep 1.2; shot handover; puppet windows Perch | head -3; puppet key esc; sleep 0.4; closewin
 crashes; alive && pass "still running" || fail "still running"; cpu; tail -8 "$OUT/perch-err.log"
+# run 1798376906
