@@ -712,7 +712,7 @@ private struct AppRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(app.bytes.map(DiskSize.text) ?? "…")
+                Text(app.size ?? "…")
                     .font(CleanerStyle.number)
                     .foregroundStyle(CleanerStyle.ink2)
             }
@@ -781,7 +781,7 @@ private struct AppDetailPane: View {
             Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 14) {
                 GridRow {
                     fact("Version", app.version.isEmpty ? "–" : app.version)
-                    fact("Size", app.bytes.map(DiskSize.text) ?? "Measuring")
+                    fact("Size", app.size ?? "Measuring")
                     fact("Source", app.source.title)
                 }
                 GridRow {

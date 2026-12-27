@@ -416,11 +416,6 @@ enum AppLeftovers {
         // Launch Services knows those outside the app folders too. It also remembers some that are gone.
         if pass.context.real { found += NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID) }
         var seen: Set<String> = [own]
-        // Of an app that is a link only the link goes. The app it leads to stays, and uses the data.
-        if CleanupFiles.isLink(app.url) {
-            seen = []
-            found.append(URL(fileURLWithPath: own))
-        }
         return found.filter { url in
             let path = url.resolvingSymlinksInPath().path
             // One inside the app goes with it.
@@ -503,8 +498,9 @@ enum AppLeftovers {
 
     /// The app, then everything it left: certain rows ticked, the rest unticked with the reason,
     /// and the parts only an administrator can move listed and locked. With another copy of the
-    /// app on the Mac nothing but the app itself is certain, because that copy uses the rest. What
-    /// another installed app owns more closely is not listed at all.
+    /// app on the Mac nothing but the app itself is certain, because that copy uses the rest. The same
+    /// for an app that is only a link: the link goes, and the app it leads to stays. What another
+    /// installed app owns more closely is not listed at all.
     static func leftovers(_ app: AppRecord, _ pass: CleanupPass) -> [CleanupItem] {
         let context = pass.context
         let id = app.bundleID
@@ -516,7 +512,9 @@ enum AppLeftovers {
         let parts = Set(nestedIDs(of: app.url))
         let tops = CleanupGuard.tops(.uninstall, in: context)
         var out: [CleanupItem] = []
-        let shared = copies(of: app, pass).first.map { "Used by the other copy too: " + context.shows($0) }
+        let real = CleanupFiles.linked(app.url)
+        let shared = real.map { "Used by the app at " + context.shows($0) + ", which stays" }
+            ?? copies(of: app, pass).first.map { "Used by the other copy too: " + context.shows($0) }
             ?? pass.apps.host(of: app).map { "Used by " + $0 + " too" }
 
         // `own`: no other copy of the app can need it.
@@ -531,10 +529,12 @@ enum AppLeftovers {
                 reason = shared
             }
             let bytes = members.isEmpty ? DiskSize.of(url) : members.reduce(Int64(0)) { $0 + DiskSize.of($1) }
+            let leads = url == app.url ? real : nil
             var item = CleanupItem(
-                url, title: what, detail: context.shows(url), bytes: bytes,
+                url, title: what, detail: context.shows(url) + (leads.map { " → " + context.shows($0) } ?? ""), bytes: bytes,
                 chosen: confidence == .certain && locked == nil, confidence: confidence, category: .uninstall, reason: reason
             )
+            item.linkTo = leads
             item.ownerApp = app.name
             item.ownerID = id
             item.ownerURL = app.url
@@ -555,7 +555,7 @@ enum AppLeftovers {
         }
 
         // The app itself is ticked though it is outside the home folder: it is what the user picked.
-        add(app.url, app.name + ".app", .certain, own: true)
+        add(app.url, real == nil ? app.name + ".app" : "Link to " + app.name + ".app", .certain, own: true)
 
         let exact: [(String, String)] = [
             ("Application Support/" + id, "Its data"), ("Caches/" + id, "Cache"), ("Containers/" + id, "Sandbox container"),
@@ -597,14 +597,13 @@ enum AppLeftovers {
         // Launch agents that start a program inside the app, or are named after it. One that starts a
         // program of another app that is there is that app's, and so is one with that app's name.
         let home = app.url.resolvingSymlinksInPath().path.lowercased()
-        let linked = CleanupFiles.isLink(app.url)
         for url in CleanupFiles.children(context.library("LaunchAgents")) where url.pathExtension == "plist" {
             let plist = CleanupFiles.plist(url)
             // One of the two can say /var and the other /private/var, or go through a link.
             let started = program(plist).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
             let names = [url.deletingPathExtension().lastPathComponent, plist?["Label"] as? String ?? ""]
             guard !names.contains(where: { pass.apps.closer(to: plain($0), than: app) != nil }) else { continue }
-            if let started, !linked, CleanupContext.path(started.lowercased(), isIn: home) {
+            if let started, real == nil, CleanupContext.path(started.lowercased(), isIn: home) {
                 add(url, "Starts at login", .certain, own: true)
             } else if started.flatMap(outerApp) == nil, let name = names.first(where: { says($0) == .whole }) ?? names.first(where: { says($0) != nil }) {
                 add(url, "Starts at login", named: name)

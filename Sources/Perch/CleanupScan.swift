@@ -262,6 +262,8 @@ final class Cleaner: ObservableObject {
 
     /// Moves rows the user has already confirmed, then scans again.
     func move(_ rows: [CleanupItem], context: CleanupContext) {
+        // A second click while the question goes away must not start it once more.
+        guard !moving else { return }
         moving = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = CleanupTrash.move(rows, context: context)
@@ -360,6 +362,7 @@ enum CleanupTrash {
     /// row comes from, and what an app left must not belong to another app that is installed now.
     static func move(_ rows: [CleanupItem], context: CleanupContext) -> CleanupMoved {
         var result = CleanupMoved()
+        var context = context
         let agents = context.library("LaunchAgents").standardizedFileURL.path
         var tops: [CleanupCategory: Set<String>] = [:]
         lazy var installed = AppLeftovers.installed(context)
@@ -377,13 +380,21 @@ enum CleanupTrash {
             return !signatures.contains { $0.id != own?.lowercased() && ($0.groups.contains(name) || (own == nil && $0.team == team)) }
         }
         for row in rows where row.selectable {
-            if row.category == .appCaches, context.user(of: row.url.lastPathComponent, ownerID: row.ownerID) != nil {
-                result.skipped += 1
-                continue
+            if row.category == .appCaches {
+                // Looked at for every row, since an app can open while the question is on the screen.
+                context.running = CleanupContext.openNow()
+                if context.user(of: row.url.lastPathComponent, ownerID: row.ownerID) != nil {
+                    result.skipped += 1
+                    continue
+                }
             }
             var any = false
             var stayed: Int64 = 0
             for target in targets(of: row) {
+                // Gone since the list was made: macOS clears the window positions of an app when it opens.
+                // Nothing of it stayed, so nothing is said about it.
+                var info = stat()
+                if lstat(target.path, &info) != 0, errno == ENOENT { continue }
                 if context.keeps(target) {
                     result.kept += 1
                     stayed += DiskSize.of(target)
@@ -416,7 +427,8 @@ enum CleanupTrash {
 struct CleanupReviewLine: Identifiable, Sendable {
     let id: Int
     let path: String
-    /// Empty for a file listed under its row, whose size is in the row's own line.
+    /// Empty for a line that belongs to the row above it: a file of it, whose size is in the row's own
+    /// line, or a word about it.
     let size: String
 }
 
@@ -431,6 +443,9 @@ enum CleanupConfirm {
             let size = DiskSize.text(row.bytes)
             if going([row], context).isEmpty {
                 out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + " (stays: it is on your skip list, or something in it is)", size: ""))
+            } else if let real = row.linkTo {
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url), size: "Link"))
+                out.append(CleanupReviewLine(id: out.count, path: "Only the link goes. The app stays at " + context.shows(real), size: ""))
             } else if !row.members.isEmpty {
                 let going = row.members.filter { !context.keeps($0) }
                 for member in going { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
@@ -461,7 +476,8 @@ enum CleanupConfirm {
         let going = going(rows, context)
         // What stays inside a folder that is emptied was measured with the rest of it.
         let most = going.contains { context.holdsSkipped($0.url) }
-        return (most ? "At most " : "") + DiskSize.text(going.reduce(Int64(0)) { $0 + $1.bytes }) + " in all. It stays in the Trash until you empty it."
+        let bytes = going.reduce(Int64(0)) { $0 + $1.bytes }
+        return (bytes == 0 ? "" : (most ? "At most " : "") + DiskSize.text(bytes) + " in all. ") + "It stays in the Trash until you empty it."
     }
 }
 
