@@ -117,11 +117,13 @@ final class FocusSession: ObservableObject {
 
     /// The site of an address without www and its port, and the path after it.
     nonisolated private static func place(_ address: String) -> (site: String, path: String) {
-        var text = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var text = String(address.trimmingCharacters(in: .whitespacesAndNewlines).prefix { $0 != "?" && $0 != "#" })
         if let scheme = text.range(of: "://") { text = String(text[scheme.upperBound...]) }
-        text = String(text.prefix { $0 != "?" && $0 != "#" })
+        // Browsers hand over a letter such as ü in its coded form.
+        if !text.allSatisfy(\.isASCII), let url = URL(string: "https://" + text), let host = url.host { text = host + url.path(percentEncoded: true) }
+        text = text.lowercased()
         let whole = text.prefix { $0 != "/" }
-        let path = text.dropFirst(whole.count).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let path = text.dropFirst(whole.count).trimmingCharacters(in: CharacterSet(charactersIn: "/*"))
         // A name and a password can stand before the site.
         let host = (whole.split(separator: "@").last ?? "").prefix { $0 != ":" }
         var site = host.trimmingCharacters(in: CharacterSet(charactersIn: ".*"))
