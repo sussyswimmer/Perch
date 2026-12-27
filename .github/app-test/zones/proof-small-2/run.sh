@@ -6,3 +6,4 @@ TOOLS="see kit hand eye tell"; source "$Z/common.sh"
 # Temporary: what the run before left open. A line in a pane of System Settings, the search of the App Store, a panel over another app.
 source "$Z/part-safari.sh"; source "$Z/part-apps.sh"
 section "end"; kill $WATCH 2>/dev/null; cp $M "$OUT/measure.txt"; force; crashes; tail -5 "$OUT/perch-err.log"; tally 13
+# run 1798407616
