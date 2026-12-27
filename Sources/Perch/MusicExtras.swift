@@ -581,11 +581,13 @@ enum Phase12 {
         SongTheme.shared.start()
         SpotifyQueue.shared.start()
         TextGrab.shared.apply()
+        Pomodoro.shared.start()
     }
 
     static func stop() {
         ScreenTime.shared.save()
         ListeningLog.shared.flush()
+        Pomodoro.shared.keep()
         KeepAwake.shared.release()
     }
 }

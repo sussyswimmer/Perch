@@ -283,7 +283,9 @@ Dragging files onto it opens the shelf.
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
   or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card and the search
   use its first 20,000 characters. A text over 12 MB is not kept, nor a picture over 30 MB (as a PNG); a notice says so.
-- Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro.
+- Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro. A Pomodoro goes on when Perch is
+  restarted or updated. A session that ended meanwhile, or while the Mac slept, counts once and at the time it ended,
+  and rings only if that was less than five minutes ago. Time asleep is not counted as focus.
 - The magnifying glass in the toolbar opens the launcher, for apps, files, sums and commands, even with the
   launcher's key off.
 - The window button in the corner opens the panel as a window of its own that stays where you put it.

@@ -8,7 +8,7 @@ import SwiftUI
 final class Pomodoro: ObservableObject {
     static let shared = Pomodoro()
 
-    enum Phase: String {
+    enum Phase: String, Codable {
         case focus, shortBreak, longBreak
 
         var title: String {
@@ -35,6 +35,24 @@ final class Pomodoro: ObservableObject {
         var day = ""
         var sessions = 0
         var focusSeconds = 0.0
+        /// Only in what is saved. The timer lies in one piece with the counts, so that however Perch
+        /// ends, a phase is never both counted and still to be counted. An older Perch skips it.
+        var timer: Kept?
+    }
+
+    /// The timer as the next start of Perch takes it up.
+    struct Kept: Codable, Equatable {
+        var phase: Phase
+        var done: Int
+        /// False for a phase that waits for its start.
+        var started: Bool
+        var length: Double
+        var remaining: Double
+        /// When the phase ends. Nil while it waits or is paused.
+        var endsAt: Date?
+        /// Up to when the focus time is in the counts, and for how long the Mac had been awake then.
+        var counted: Date
+        var awake: Double
     }
 
     @Published var settings: Settings {
@@ -56,8 +74,18 @@ final class Pomodoro: ObservableObject {
 
     private var started = false
     private var endsAt: Date?
-    private var lastTick = Date()
+    /// Up to when the focus time is counted, and two clocks read at that moment. The first stands still
+    /// while the Mac sleeps, so sleep is no focus time. The second goes on through sleep and knows no
+    /// date, so it shows when somebody set the clock.
+    private var counted = Date()
+    private var awake = ProcessInfo.processInfo.systemUptime
+    private var steady = ContinuousClock.now
+    private var ticks = 0
     private var timer: Timer?
+    /// True once start() has read what the last run left. Nothing is saved over it before that.
+    private var launched = false
+    /// An end longer ago than this no longer rings, and starts no focus by itself.
+    private static let recent: TimeInterval = 5 * 60
 
     private init() {
         let loaded: Settings = StoredJSON.load("pomodoro.settings") ?? Settings()
@@ -65,7 +93,67 @@ final class Pomodoro: ObservableObject {
         today = StoredJSON.load("pomodoro.today") ?? Today()
         length = Double(loaded.focus) * 60
         remaining = Double(loaded.focus) * 60
-        rollDay()
+        today.timer = nil
+        rollDay(at: Date())
+    }
+
+    /// Called once at launch: takes up the timer the last run left, and watches for a new day.
+    func start() {
+        guard !launched else { return }
+        launched = true
+        for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    // The time so far goes to the day it was spent on, then the new day starts at zero.
+                    Pomodoro.shared.tick()
+                    Pomodoro.shared.rollDay(at: Date())
+                }
+            }
+        }
+        guard var saved: Today = StoredJSON.load("pomodoro.today"), let kept = saved.timer else { return }
+        saved.timer = nil
+        today = saved
+        takeUp(kept)
+    }
+
+    /// Goes on with the timer of the last run. A running phase went on without Perch, and one that
+    /// came to its end meanwhile counts as finished then.
+    private func takeUp(_ kept: Kept) {
+        let now = Date()
+        phase = kept.phase
+        done = kept.done
+        started = kept.started
+        length = started ? kept.length : minutes(phase) * 60
+        remaining = started ? kept.remaining : length
+        if let end = kept.endsAt {
+            // The clock was set back while Perch was away: the phase keeps the time it had left.
+            let back = min(0, now.timeIntervalSince(kept.counted))
+            endsAt = end.addingTimeInterval(back)
+            counted = kept.counted.addingTimeInterval(back)
+            awake = kept.awake
+            run()
+            look(at: now)
+        }
+        // On a new day a start of Perch begins a new cycle, unless a phase is under way.
+        if !started, today.day != Self.dayKey(now) { reset() }
+        rollDay(at: now)
+        save()
+    }
+
+    /// Called when Perch quits: the next start goes on from here.
+    func keep() {
+        settle(at: Date())
+        save()
+    }
+
+    private func save() {
+        guard launched else { return }
+        var record = today
+        record.timer = Kept(
+            phase: phase, done: done, started: started, length: length, remaining: remaining,
+            endsAt: running ? endsAt : nil, counted: counted, awake: awake
+        )
+        StoredJSON.save(record, key: "pomodoro.today")
     }
 
     private func minutes(_ phase: Phase) -> Double {
@@ -80,14 +168,14 @@ final class Pomodoro: ObservableObject {
     var progress: Double { length > 0 ? 1 - remaining / length : 0 }
     var isIdle: Bool { !started }
 
-    private static func dayKey() -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+    private static func dayKey(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// Starts today's count from zero after midnight.
-    private func rollDay() {
-        let key = Self.dayKey()
+    /// Starts the day's count from zero after midnight.
+    private func rollDay(at date: Date) {
+        let key = Self.dayKey(date)
         if today.day != key { today = Today(day: key) }
     }
 
@@ -99,72 +187,115 @@ final class Pomodoro: ObservableObject {
         running ? pause() : resume()
     }
 
-    private func resume() {
+    /// Runs the phase from a moment on: now, or the end of the phase before it.
+    private func resume(from date: Date = Date()) {
         started = true
+        let end = date.addingTimeInterval(remaining)
+        endsAt = end
+        let now = Date()
+        mark(now)
+        remaining = max(0, end.timeIntervalSince(now))
+        run()
+        save()
+    }
+
+    private func run() {
         running = true
-        endsAt = Date().addingTimeInterval(remaining)
-        lastTick = Date()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
     }
 
-    private func pause() {
+    private func stop() {
         running = false
         timer?.invalidate()
         timer = nil
-        if let endsAt { remaining = max(0, endsAt.timeIntervalSinceNow) }
         endsAt = nil
-        StoredJSON.save(today, key: "pomodoro.today")
+    }
+
+    private func pause() {
+        settle(at: Date())
+        stop()
+        save()
     }
 
     private func tick() {
-        guard running, let endsAt else { return }
+        guard running, let end = endsAt else { return }
         let now = Date()
-        rollDay()
-        if phase == .focus {
-            // A long gap is the Mac asleep, not focus time.
-            today.focusSeconds += min(now.timeIntervalSince(lastTick), 5)
+        let gap = now.timeIntervalSince(counted)
+        let moved = gap - steady.duration(to: .now) / .seconds(1)
+        if abs(moved) > 1 {
+            // Somebody set the clock: the phase keeps the time it had left.
+            endsAt = end.addingTimeInterval(moved)
+            counted = counted.addingTimeInterval(moved)
         }
-        lastTick = now
-        remaining = max(0, endsAt.timeIntervalSince(now))
-        if remaining <= 0 { finish(playSound: true) }
+        look(at: now)
+        rollDay(at: now)
+        // Once a minute, so a crash or a power cut costs no more than that, and after a sleep or a new time.
+        ticks += 1
+        if running, ticks % 60 == 0 || abs(gap) > 5 { save() }
     }
 
-    private func finish(playSound: Bool) {
-        if playSound { Chimes.play(settings.sound, volume: settings.volume) }
-        var next = Phase.focus
-        if phase == .focus {
-            today.sessions += 1
-            done += 1
-            next = done % max(settings.cycle, 1) == 0 ? .longBreak : .shortBreak
-        }
-        StoredJSON.save(today, key: "pomodoro.today")
-        begin(next, start: next == .focus ? settings.autoFocus : settings.autoBreak)
+    /// Brings the counts and the time left up to a moment, and ends the phase when its time is up.
+    private func look(at now: Date) {
+        guard let end = endsAt else { return }
+        settle(at: now)
+        if now >= end { finish(at: end, now: now) }
     }
 
-    private func begin(_ next: Phase, start: Bool) {
-        timer?.invalidate()
-        timer = nil
-        running = false
-        endsAt = nil
+    /// Adds the focus time since the last look to the day it was spent on: what the clock says, but
+    /// no more than the Mac was awake.
+    private func settle(at now: Date) {
+        guard running, let end = endsAt else { return }
+        let date = min(now, end)
+        rollDay(at: date)
+        if phase == .focus {
+            let from = max(counted, Calendar.current.startOfDay(for: date))
+            today.focusSeconds += max(0, min(date.timeIntervalSince(from), ProcessInfo.processInfo.systemUptime - awake))
+        }
+        mark(now)
+        remaining = max(0, end.timeIntervalSince(now))
+    }
+
+    private func mark(_ now: Date) {
+        counted = now
+        awake = ProcessInfo.processInfo.systemUptime
+        steady = .now
+    }
+
+    /// The phase came to its end, which can be long ago: the Mac slept, or Perch was not running.
+    private func finish(at end: Date, now: Date) {
+        let fresh = now.timeIntervalSince(end) < Self.recent
+        if fresh { Chimes.play(settings.sound, volume: settings.volume) }
+        guard phase == .focus else { return begin(.focus, from: settings.autoFocus && fresh ? now : nil) }
+        today.sessions += 1
+        done += 1
+        // The break began when the focus ended, so it can be over by now too.
+        begin(done % max(settings.cycle, 1) == 0 ? .longBreak : .shortBreak, from: settings.autoBreak ? end : nil)
+        look(at: now)
+    }
+
+    /// Makes a phase the current one. It runs from a moment on, or waits to be started.
+    private func begin(_ next: Phase, from date: Date? = nil) {
+        stop()
         phase = next
         length = minutes(next) * 60
         remaining = length
         started = false
-        if start { resume() }
+        if let date { resume(from: date) } else { save() }
     }
 
     /// Ends the phase in progress now and moves to the next one, without counting it.
     func skip() {
-        let next: Phase = phase == .focus ? .shortBreak : .focus
-        begin(next, start: false)
+        settle(at: Date())
+        begin(phase == .focus ? .shortBreak : .focus)
     }
 
     func reset() {
+        settle(at: Date())
         done = 0
-        begin(.focus, start: false)
+        begin(.focus)
     }
 }
 
