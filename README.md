@@ -146,7 +146,7 @@ key for, and it needs Screen Recording and Accessibility.
   Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
 - A box at the bottom of the display shows what it is at, and a ring shows where it clicks. Speak or press the key
   again while it works to tell it more. A request within three minutes of the last one goes on from there.
-- It waits while you speak and while your words are written down. Words you began before a question came up are no
+- It waits while you speak and while your words are written down, and reads them before it does anything more. Words you began before a question came up are no
   answer to it: the question stays, and Swoop hears them as something you told it.
 - Esc stops it. So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from
   Perch, and only a click or the Stop button ends it; the box says so. While it asks you something, Esc means no, and
@@ -271,8 +271,8 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
-  or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card, the search and
-  the launcher look at its first 20,000 characters. A text or picture over 12 MB is not kept.
+  or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card and the search
+  use its first 20,000 characters. A text or picture over 12 MB is not kept.
 - Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro.
 - The magnifying glass in the toolbar opens the launcher, for apps, files, sums and commands, even with the
   launcher's key off.
@@ -330,7 +330,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. An app goes before its data, and if macOS will not let the app go, its data stays. With a second copy of the app on the Mac, the data both use starts unticked. Also the places it skips, which stay even inside a folder that is emptied, and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
+| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. An app goes before its data, and if macOS will not let the app go, its data stays. With a second copy of the app on the Mac, the data both use starts unticked. Also the places it skips, which stay even inside a folder that is emptied, and Full Disk Access. The buttons that run a command of Homebrew, Xcode or macOS go by the rules of that command. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
 | Behavior | Size, magnification, auto-hide, widgets that open into cards, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
 | Icons | New icons for apps and folders, whether animated ones play, the assistants that may change them |
@@ -631,8 +631,8 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
   Other hooks stay; the file is written again in sorted form and a copy of it as it was is kept as
   `settings.json.before-perch`. The hooks write one small file per session in `Application Support/Perch/Claude`.
 - Focus session: 25, 50, 90 minutes or your own; a blocked app that comes to the front is hidden, and so is Safari
-  or Chrome on a blocked site. `x.com` on the list is x.com and mobile.x.com, not netflix.com, and `youtube` alone is every
-  YouTube address. An app or site that is already in front when the session starts is treated the same.
+  or Chrome on a blocked site. `x.com` on the list is x.com and mobile.x.com, not netflix.com; `youtube` alone is
+  youtube.com and youtube.co.uk, and `youtube.com/shorts` only the pages below that. An app or site that is already in front when the session starts is treated the same.
   A session stays on until the time is up: nothing in Perch ends it early, short of quitting Perch. It cannot run
   beside the Pomodoro or the countdown. A click on the pill during a session opens the Now tab.
 - Focus tile (library, Focus; medium or wide; dock or panel): a switch that turns a session on, the time left,
