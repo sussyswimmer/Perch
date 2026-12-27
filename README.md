@@ -272,7 +272,7 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
   or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card and the search
-  use its first 20,000 characters. A text or picture over 12 MB is not kept.
+  use its first 20,000 characters. A text over 12 MB is not kept, nor a picture over 30 MB (as a PNG); a notice says so.
 - Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro.
 - The magnifying glass in the toolbar opens the launcher, for apps, files, sums and commands, even with the
   launcher's key off.

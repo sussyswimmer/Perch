@@ -82,9 +82,13 @@ final class ClipboardService: ObservableObject {
         "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType", "com.typeit4me.clipping", "Pasteboard generator type",
     ]
     /// The text kept in the index for one clip; a longer one has a file of its own beside it. A text
-    /// or a picture of more bytes than byteLimit is not kept at all: part of it would be a trap.
+    /// of more bytes than byteLimit is not kept at all: part of it would be a trap.
     static let textLimit = 20_000
     static let byteLimit = 12_000_000
+    /// The most a picture may take as the file Perch writes. As it is copied it can be many times that:
+    /// a picture of a 5K display is 59 MB there and a few as a file.
+    nonisolated static let pictureLimit = 30_000_000
+    nonisolated private static let rawPictureLimit = 400_000_000
     /// The age after which a clip that is not starred or in a folder goes.
     static let maxAge = 30.0 * 86_400
 
@@ -132,6 +136,8 @@ final class ClipboardService: ObservableObject {
     private var deactivation: NSObjectProtocol?
     /// Encoding and writing happen here, in order, off the main thread.
     private let disk = DispatchQueue(label: "perch.clips.disk", qos: .utility)
+    /// A large picture can take seconds, and a quit waits for the disk queue.
+    private let pictures = DispatchQueue(label: "perch.clips.pictures", qos: .utility)
 
     static var directory: URL { LayoutStore.directory.appendingPathComponent("Clips", isDirectory: true) }
     private static var indexURL: URL { directory.appendingPathComponent("index.json") }
@@ -308,7 +314,7 @@ final class ClipboardService: ObservableObject {
             return
         }
         if let string = board.string(forType: .string) {
-            guard string.utf8.count < Self.byteLimit else { return }
+            guard string.utf8.count < Self.byteLimit else { return sayTooLarge("Text", Self.byteLimit) }
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 // Obvious keys and tokens stay out whatever app they were copied in.
@@ -331,19 +337,28 @@ final class ClipboardService: ObservableObject {
                 return
             }
         }
-        if let data = board.data(forType: .png) ?? board.data(forType: .tiff), data.count < Self.byteLimit {
+        if let data = board.data(forType: .png) ?? board.data(forType: .tiff) {
+            guard data.count < Self.rawPictureLimit else { return sayTooLarge("Picture", Self.pictureLimit) }
             // Turning the picture into a PNG can take a moment, so it happens off the main thread.
             let name = UUID().uuidString + ".png"
             let target = Self.directory.appendingPathComponent(name)
-            disk.async {
-                guard let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]),
-                      (try? png.write(to: target, options: .atomic)) != nil
-                else { return }
+            pictures.async {
+                guard let png = autoreleasepool(invoking: { NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) }) else { return }
+                let fits = png.count < Self.pictureLimit
+                guard !fits || (try? png.write(to: target, options: .atomic)) != nil else { return }
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { ClipboardService.shared.add(Clip(kind: .image, image: name, app: app)) }
+                    MainActor.assumeIsolated {
+                        let service = ClipboardService.shared
+                        if fits { service.add(Clip(kind: .image, image: name, app: app)) } else { service.sayTooLarge("Picture", Self.pictureLimit) }
+                    }
                 }
             }
         }
+    }
+
+    /// A copy that is left out for its size alone would be missed only later.
+    private func sayTooLarge(_ what: String, _ limit: Int) {
+        NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: what + " not in the history", detail: "Larger than " + String(limit / 1_000_000) + " MB"), hold: 3.5)
     }
 
     /// Writes a text too long for the index into a file for this user only, then adds its clip.
