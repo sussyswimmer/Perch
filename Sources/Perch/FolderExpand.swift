@@ -599,7 +599,7 @@ private struct OverlayAppCell: View {
             FolderOverlay.shared.close()
             model.open(path: path)
         }
-        .onDrag { NSItemProvider(object: URL(fileURLWithPath: path) as NSURL) }
+        .onDrag { DraggedApp.begin(path, from: request.source) }
         .contextMenu { menu }
         .accessibilityLabel(model.name(for: path))
         .accessibilityAddTraits(.isButton)

@@ -608,15 +608,21 @@ final class LayoutStore: ObservableObject {
 
     /// Takes an app out of a group and gives it a tile of its own, in the dock the group is in.
     func ungroup(_ path: String, from id: String) {
-        guard let at = home(of: id), at != current else {
-            edit(id) { $0.paths?.removeAll { $0 == path } }
-            keepApp(path)
+        edit(id) { $0.paths?.removeAll { $0 == path } }
+        placeApp(path, after: home(of: id) == current ? nil : id)
+    }
+
+    /// Gives an app a tile of its own unless it has one there, whatever groups it is in: after the
+    /// tile given, in the dock that tile is in, or after the other apps of the main dock.
+    func placeApp(_ path: String, after id: String? = nil) {
+        guard path.hasSuffix(".app") else { return }
+        guard let id, let at = home(of: id) else {
+            if appTile(for: path) == nil { add(.app, path: path) }
             return
         }
+        guard appTile(for: path, in: spaces[at]) == nil else { return }
         update(at: at) { space in
             guard let index = space.tiles.firstIndex(where: { $0.id == id }) else { return }
-            space.tiles[index].paths?.removeAll { $0 == path }
-            guard !space.tiles.contains(where: { $0.kind == .app && $0.path == path }) else { return }
             space.tiles.insert(TileSpec(.app, path: path), at: index + 1)
         }
     }

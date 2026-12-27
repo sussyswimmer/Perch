@@ -99,6 +99,9 @@ struct TrashTile: View {
             .contentShape(Rectangle())
             .onTapGesture { NSWorkspace.shared.open(trashURL) }
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+                // An app out of a group only leaves the group, and one out of Active Apps goes back: the
+                // app stays on the Mac. A file out of an open folder or off the shelf is the file itself.
+                if let app = DraggedApp.current { return app.leave() }
                 loadURLs(providers) { url in
                     NSWorkspace.shared.recycle([url]) { _, _ in
                         Task { @MainActor in refresh() }

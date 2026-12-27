@@ -110,9 +110,9 @@ extension LayoutStore {
         return model.bundleID(for: b) == id
     }
 
-    /// The tile of an app in the current Space, found by its path or its bundle id.
-    func appTile(for path: String) -> TileSpec? {
-        tiles.first { $0.kind == .app && $0.path.map { Self.same($0, path) } == true }
+    /// The tile of an app in the current Space or in another one, found by its path or its bundle id.
+    func appTile(for path: String, in other: DockSpace? = nil) -> TileSpec? {
+        (other ?? space).tiles.first { $0.kind == .app && $0.path.map { Self.same($0, path) } == true }
     }
 
     /// True when the app has a tile of its own or is in an app group of the current Space.
@@ -123,8 +123,7 @@ extension LayoutStore {
 
     /// Adds an app to the dock as a tile of its own, after the other apps, unless it is there already.
     func keepApp(_ path: String) {
-        guard path.hasSuffix(".app"), !hasApp(path) else { return }
-        add(.app, path: path)
+        if !hasApp(path) { placeApp(path) }
     }
 
     /// Takes an app out of the dock: its own tile, and its place in any app group.
@@ -174,6 +173,60 @@ extension LayoutStore {
             space.tiles.removeAll { TileKind.appsAndGaps.contains($0.kind) }
             space.tiles.insert(contentsOf: made, at: min(at, space.tiles.count))
         }
+    }
+}
+
+/// An app on its way out of an app group or out of Active Apps. What is dragged there is its place in
+/// the dock, not the app on the disk: let go on the Trash it only leaves its group, and on the bar it
+/// gets a tile. The drag carries the app's file all the same, for other apps to take.
+@MainActor
+struct DraggedApp {
+    let path: String
+    /// The group it is in. Nil for Active Apps, which only shows what is open.
+    let group: String?
+    /// Which press of the mouse button the drag began with, and which content of the drag pasteboard it is.
+    private let press: UInt32
+    private var board: Int?
+
+    private static var last: DraggedApp?
+
+    /// Notes where the drag begins, and gives what it carries.
+    static func begin(_ path: String, from source: FolderOverlay.Source) -> NSItemProvider {
+        var group: String?
+        if case .group(let id) = source { group = id }
+        last = DraggedApp(path: path, group: group, press: presses)
+        // The pasteboard is filled once this has returned.
+        DispatchQueue.main.async { MainActor.assumeIsolated { last?.board = NSPasteboard(name: .drag).changeCount } }
+        return NSItemProvider(object: URL(fileURLWithPath: path) as NSURL)
+    }
+
+    /// The app that is let go now, when its drag began in Perch. A drag is one press of the button and
+    /// fills the pasteboard once, so one that left Perch and came back still counts, and one from Finder,
+    /// even of the same app, never does. Either will do: a click right after the drag is a press more.
+    static var current: DraggedApp? {
+        last.flatMap { $0.press == presses || $0.board == NSPasteboard(name: .drag).changeCount ? $0 : nil }
+    }
+
+    /// How often the button went down since the Mac started, by the count of macOS.
+    private static var presses: UInt32 {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+    }
+
+    /// Takes the app that is let go now out of its group and gives it a tile, after the one given or
+    /// after the other apps. False when the drag began somewhere else.
+    static func land(after tile: String? = nil) -> Bool {
+        guard let app = current else { return false }
+        app.leave()
+        LayoutStore.shared.placeApp(app.path, after: tile)
+        return true
+    }
+
+    /// Takes the app out of its group. False when it is in none.
+    @discardableResult
+    func leave() -> Bool {
+        guard let group else { return false }
+        LayoutStore.shared.edit(group) { $0.paths?.removeAll { $0 == path } }
+        return true
     }
 }
 
@@ -314,6 +367,8 @@ struct SoloAppTile: View {
                 model.open(path: path)
             }
             .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                // An app out of a group is not opened with this one. It gets a tile beside it.
+                if DraggedApp.land(after: spec.id) { return true }
                 loadURLs(providers) { model.open(files: [$0], with: item) }
                 return true
             }

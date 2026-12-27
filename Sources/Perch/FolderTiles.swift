@@ -111,13 +111,18 @@ struct AppGroupTile: View {
         .overlay(dropEdge)
         .opensFolder(spec, .group(spec.id), anchor: anchor, radius: t.radius)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+            let dragged = DraggedApp.current
             loadURLs(providers) { url in
                 guard url.pathExtension == "app" else { return }
+                var taken = false
                 store.edit(spec.id) { tile in
                     var apps = tile.paths ?? []
                     if !apps.contains(url.path), apps.count < 9 { apps.append(url.path) }
                     tile.paths = apps
+                    taken = apps.contains(url.path)
                 }
+                // Out of another group it moves here. A full group leaves it where it was.
+                if taken, dragged?.group != spec.id { dragged?.leave() }
             }
             return true
         }
