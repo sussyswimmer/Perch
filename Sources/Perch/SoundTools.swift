@@ -295,7 +295,9 @@ final class AppVolumes: ObservableObject {
         if wanted, timer == nil {
             watchPermissions()
             watchProcesses()
-            timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+            // Not a whole number of seconds. An app that beeps every two or six seconds would be found
+            // between its sounds at each look, and would not get its own sound back (givesUp).
+            timer = Timer.scheduledTimer(withTimeInterval: 2.1, repeats: true) { _ in
                 MainActor.assumeIsolated { AppVolumes.shared.refresh() }
             }
             timer?.tolerance = 0.4

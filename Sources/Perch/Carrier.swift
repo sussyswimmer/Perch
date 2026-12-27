@@ -209,6 +209,8 @@ final class CarrierServer: @unchecked Sendable {
         var head = Data()
         var query: [String: String] = [:]
         var remaining: Int64 = 0
+        /// What the phone is told when its picture is over, if the picture is not taken.
+        var refusal: (status: Int, error: String)?
         var handle: FileHandle?
         var temp: URL?
         var timer: DispatchWorkItem?
@@ -406,6 +408,7 @@ final class CarrierServer: @unchecked Sendable {
             }
             page = page.replacingOccurrences(of: "__KEY__", with: key)
             page = page.replacingOccurrences(of: "__MAC__", with: Self.escaped(macName))
+            page = page.replacingOccurrences(of: "__LIMIT__", with: String(Self.pictureLimit))
             respond(exchange, 200, type: html, body: Data(page.utf8))
         case ("GET", "/manifest.webmanifest"):
             guard allowed else { return respond(exchange, 403, error: "This code is old.") }
@@ -431,21 +434,20 @@ final class CarrierServer: @unchecked Sendable {
             guard allowed else { return respond(exchange, 403, error: "This code is old.") }
             respond(exchange, 200, json: ["mac": macName, "style": look])
         case ("POST", "/send"):
-            guard allowed else { return respond(exchange, 403, error: "This code is old.") }
-            guard let length = headers["content-length"].flatMap({ Int64($0) }), length > 0 else {
-                return respond(exchange, 411, error: "The picture came without a size.")
-            }
+            let length = headers["content-length"].flatMap({ Int64($0) }) ?? 0
+            guard allowed else { return refuse(exchange, 403, "This code is old.", length: length, rest) }
+            guard length > 0 else { return respond(exchange, 411, error: "The picture came without a size.") }
             guard length <= Self.pictureLimit else {
                 return respond(exchange, 413, error: "That picture is larger than 300 MB.")
             }
             let room = (try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
                 .volumeAvailableCapacityForImportantUsage
             if let room, room < length + 1_000_000_000 {
-                return respond(exchange, 507, error: "This Mac is almost out of disk space.")
+                return refuse(exchange, 507, "This Mac is almost out of disk space.", length: length, rest)
             }
             let temp = FileManager.default.temporaryDirectory.appendingPathComponent("perch-carrier-" + UUID().uuidString)
             guard FileManager.default.createFile(atPath: temp.path, contents: nil), let handle = try? FileHandle(forWritingTo: temp) else {
-                return respond(exchange, 500, error: "This Mac could not keep the picture.")
+                return refuse(exchange, 500, "This Mac could not keep the picture.", length: length, rest)
             }
             exchange.temp = temp
             exchange.handle = handle
@@ -460,6 +462,18 @@ final class CarrierServer: @unchecked Sendable {
         }
     }
 
+    /// Says no to a picture when all of it has come, and drops it on the way. A phone does not hear the answer
+    /// while it still sends, and its page would wait for ever. Two minutes at most, so it holds no place for long.
+    private func refuse(_ exchange: Exchange, _ status: Int, _ error: String, length: Int64, _ rest: Data) {
+        guard length > 0, length <= Self.pictureLimit else { return respond(exchange, status, error: error) }
+        exchange.refusal = (status, error)
+        exchange.remaining = length
+        let limit = DispatchWorkItem { [weak exchange] in exchange?.connection.cancel() }
+        exchange.limit = limit
+        queue.asyncAfter(deadline: .now() + 120, execute: limit)
+        take(exchange, rest)
+    }
+
     /// Writes one piece of the picture, then waits for the next.
     private func take(_ exchange: Exchange, _ data: Data) {
         if !data.isEmpty {
@@ -467,7 +481,10 @@ final class CarrierServer: @unchecked Sendable {
             do {
                 try exchange.handle?.write(contentsOf: piece)
             } catch {
-                return respond(exchange, 500, error: "This Mac could not keep the picture. Its disk may be full.")
+                // The rest is dropped, and then the phone is told.
+                try? exchange.handle?.close()
+                exchange.handle = nil
+                exchange.refusal = (500, "This Mac could not keep the picture. Its disk may be full.")
             }
             exchange.remaining -= Int64(piece.count)
         }
@@ -490,6 +507,7 @@ final class CarrierServer: @unchecked Sendable {
     private func finish(_ exchange: Exchange) {
         try? exchange.handle?.close()
         exchange.handle = nil
+        if let no = exchange.refusal { return respond(exchange, no.status, error: no.error) }
         guard let temp = exchange.temp else { return }
         guard let source = CGImageSourceCreateWithURL(temp as CFURL, nil), CGImageSourceGetCount(source) > 0,
               let identifier = CGImageSourceGetType(source) as String?, let type = UTType(identifier),
