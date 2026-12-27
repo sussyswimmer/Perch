@@ -162,7 +162,7 @@ final class PreviewController: ObservableObject {
     @Published private(set) var askedForAccess = false
     @Published private(set) var loading = false
 
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var showTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
     private var hoverID: String?
@@ -220,7 +220,8 @@ final class PreviewController: ObservableObject {
         hideTask = Task { [weak self] in
             // Long enough to cross the Space numbers on the way up to the pictures.
             try? await Task.sleep(nanoseconds: 450_000_000)
-            guard !Task.isCancelled else { return }
+            // That the pointer left the icon can be said after it has already reached the pictures.
+            guard !Task.isCancelled, self?.visibleFrame?.contains(NSEvent.mouseLocation) != true else { return }
             self?.close()
         }
     }
