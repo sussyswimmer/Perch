@@ -165,7 +165,8 @@ enum WindowAction: String, CaseIterable, Identifiable, Codable {
         let x1 = inner.minX + unit.maxX * inner.width - (unit.maxX < 0.999 ? half : 0)
         let y0 = inner.minY + unit.minY * inner.height + (unit.minY > 0.001 ? half : 0)
         let y1 = inner.minY + unit.maxY * inner.height - (unit.maxY < 0.999 ? half : 0)
-        return CGRect(x: x0.rounded(), y: y0.rounded(), width: (x1 - x0).rounded(), height: (y1 - y0).rounded())
+        // The edges are rounded, not the sizes: two parts that meet round the same edge and leave no line between them.
+        return CGRect(x: x0.rounded(), y: y0.rounded(), width: x1.rounded() - x0.rounded(), height: y1.rounded() - y0.rounded())
     }
 
     /// The actions that a second press of the same key, or a click while the ring is open, goes round.

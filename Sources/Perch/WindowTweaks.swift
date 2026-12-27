@@ -186,7 +186,8 @@ final class QuitOnClose {
 // MARK: The green button
 
 /// A click on the green button makes the window fill the screen, and a second click puts it
-/// back. Holding ⌥ leaves the click to macOS, and so does a window that is in full screen.
+/// back, also when a tile or the ring filled the screen. Holding ⌥ leaves the click to macOS, and so
+/// does a window that is in full screen, or one that fills the screen without Perch having done it.
 final class GreenButton: @unchecked Sendable {
     static let shared = GreenButton()
     private var tap: KeyTap?
@@ -230,12 +231,12 @@ final class GreenButton: @unchecked Sendable {
         AXUIElementGetPid(element, &pid)
         guard pid != ProcessInfo.processInfo.processIdentifier, let window = AppWindows.element(element, kAXWindowAttribute), !AXWindow.isFullScreen(window) else { return false }
         takeRelease = true
-        DispatchQueue.main.async { MainActor.assumeIsolated { GreenButton.shared.toggle(window) } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { GreenButton.shared.toggle(window, button: element) } }
         return true
     }
 
     @MainActor
-    private func toggle(_ window: AXUIElement) {
+    private func toggle(_ window: AXUIElement, button: AXUIElement) {
         guard let frame = AXWindow.frame(window) else { return }
         let screens = NSScreen.screens
         let screen = screens.max { a, b in
@@ -248,9 +249,22 @@ final class GreenButton: @unchecked Sendable {
         let room = WindowMover.shared.area(of: screen)
         let area = WindowAction.maximize.frame(in: room, gap: CGFloat(SystemPrefs.shared.tilingGap)) ?? room
         let key = CFHash(window)
-        let filled = abs(frame.minX - area.minX) < 6 && abs(frame.minY - area.minY) < 6 && abs(frame.width - area.width) < 6 && abs(frame.height - area.height) < 6
-        if filled {
-            if let old = before.removeValue(forKey: key) { AXWindow.setFrame(window, old) }
+        func fills(_ frame: CGRect) -> Bool {
+            abs(frame.minX - area.minX) < 6 && abs(frame.minY - area.minY) < 6 && abs(frame.width - area.width) < 6 && abs(frame.height - area.height) < 6
+        }
+        if fills(frame) {
+            let mover = WindowMover.shared
+            let old = before.removeValue(forKey: key)
+            if mover.isPlaced(window, at: frame), let own = mover.initialFrame(window), !fills(own) {
+                // A tile, the ring or a drag to an edge did it, and they know the size before.
+                mover.perform(.restore, on: window)
+            } else if let old {
+                AXWindow.setFrame(window, old)
+            } else {
+                // There is no size to go back to. The button does what it does without Perch.
+                AXUIElementPerformAction(button, kAXPressAction as CFString)
+                return
+            }
         } else {
             before[key] = frame
             AXWindow.setFrame(window, area)

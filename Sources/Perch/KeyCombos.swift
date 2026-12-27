@@ -156,7 +156,7 @@ extension KeyCombo {
     }
 }
 
-/// Names of keys, read from the keyboard layout in use.
+/// Names of keys, read from the keyboard layout in use, and what else hangs on that layout.
 @MainActor
 enum KeyNames {
     nonisolated static let functionKeys: Set<Int> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
@@ -179,28 +179,100 @@ enum KeyNames {
 
     /// The character a key types by itself in the current layout.
     static func character(_ code: UInt32) -> String? {
-        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
-        else { return nil }
-        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(), let layout = layout(source) else { return nil }
         var dead: UInt32 = 0
-        var length = 0
-        var chars = [UniChar](repeating: 0, count: 4)
-        let status: OSStatus = data.withUnsafeBytes { buffer in
-            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return OSStatus(-1) }
-            return UCKeyTranslate(
-                layout, UInt16(code), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
-                OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &length, &chars
-            )
-        }
-        guard status == noErr, length > 0 else { return nil }
-        let text = String(utf16CodeUnits: chars, count: length)
+        let text = read(layout, UInt16(code), 0, &dead, action: kUCKeyActionDisplay, options: kUCKeyTranslateNoDeadKeysBit)
         return text.trimmingCharacters(in: .controlCharacters).isEmpty ? nil : text
     }
 
     /// The key that types this character in the current layout.
     static func code(for wanted: String) -> UInt32? {
         (0..<UInt32(51)).first { character($0)?.lowercased() == wanted.lowercased() }
+    }
+
+    /// The key that with ⌘ stands for this letter in the menus of every app. A layout without Latin letters
+    /// has them under ⌘, and a Dvorak one that keeps QWERTY for the shortcuts has that there. Nil where the
+    /// layout has no such letter: then it has no such shortcut either.
+    static func commandCode(for letter: String) -> UInt32? {
+        follow()
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), let layout = layout(source) else { return code(for: letter) }
+        return KeySigns.codes.first { code in
+            var dead: UInt32 = 0
+            return read(layout, code, KeySigns.command, &dead).lowercased() == letter
+        }.map { UInt32($0) }
+    }
+
+    private static func layout(_ source: TISInputSource) -> Data? {
+        guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        return Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+    }
+
+    /// What one press types on a layout. A dead key types nothing and leaves its number in `dead`.
+    private static func read(_ data: Data, _ code: UInt16, _ mods: UInt32, _ dead: inout UInt32, action: Int = kUCKeyActionDown, options: Int = 0) -> String {
+        var length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        let status: OSStatus = data.withUnsafeBytes { buffer in
+            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return OSStatus(-1) }
+            return UCKeyTranslate(
+                layout, code, UInt16(action), mods, UInt32(LMGetKbdType()),
+                OptionBits(options), &dead, 4, &length, &chars
+            )
+        }
+        guard status == noErr, length > 0 else { return "" }
+        return String(utf16CodeUnits: chars, count: length)
+    }
+
+    // MARK: The layout in use
+
+    /// The keys with a sign or letter that this keyboard has only with ⌥. It is worked out when the layout
+    /// changes, so it is ready before a key comes.
+    private(set) static var onlyWithOption: Set<TypedKey> = []
+    /// The layout and the kind of keyboard all this was read from.
+    private static var seen = ""
+    private static var following = false
+
+    /// Reads the layout in use again when it is another one.
+    static func look() {
+        follow()
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return }
+        let id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String } ?? "?"
+        let now = id + " " + String(LMGetKbdType())
+        guard now != seen else { return }
+        seen = now
+        cache = [:]
+        guard let layout = layout(source) else {
+            onlyWithOption = []
+            return
+        }
+        onlyWithOption = KeySigns.onlyWithOption(languages: letters(source)) { code, mods, dead in
+            read(layout, code, mods, &dead)
+        }
+    }
+
+    /// The letters of the language the layout is made for, which macOS names first, and of the Mac's own.
+    private static func letters(_ source: TISInputSource) -> [CharacterSet] {
+        let languages = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages).map { Unmanaged<CFArray>.fromOpaque($0).takeUnretainedValue() as? [String] ?? [] } ?? []
+        return [languages.first, Locale.preferredLanguages.first].compactMap { $0.flatMap { Locale(identifier: $0).exemplarCharacterSet } }
+    }
+
+    /// Hears of a change of the layout from now on. At once: Perch is rarely the app in front, and
+    /// macOS would keep the word for it until it is.
+    private static func follow() {
+        guard !following else { return }
+        following = true
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDistributedCenter(), nil,
+            { _, _, _, _, _ in DispatchQueue.main.async { MainActor.assumeIsolated { KeyNames.changed() } } },
+            kTISNotifySelectedKeyboardInputSourceChanged, nil, .deliverImmediately
+        )
+    }
+
+    private static func changed() {
+        WindowRing.shared.updateGate()
+        // The names of the keys in Settings are other ones now.
+        RingKeys.shared.objectWillChange.send()
+        InputTweaks.shared.followLayout()
+        SwitcherTap.shared.followLayout()
     }
 }
 

@@ -147,6 +147,10 @@ struct WindowsPane: View {
                             }
                         }
                     }
+                    let typing = keys.typingNames(trigger)
+                    if !typing.isEmpty {
+                        NoteLine(text: "Right ⌥ types a character with " + typing.joined(separator: ", ") + " on this keyboard, so the app gets it. A key you record here yourself is the ring's")
+                    }
                     Button("Restore the Standard Keys") { keys.reset() }
                 }
                 SettingsSection("Dragging") {

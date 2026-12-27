@@ -10,6 +10,9 @@ import SwiftUI
 // does the same for the part of the ring the pointer is on. A pane shows where the window will
 // land before it moves.
 //
+// Right ⌥ is also a key people type with. A key that types something with it that the keyboard has
+// nowhere else (@ on a Spanish one, } on a French one) closes the ring and goes to the app.
+//
 // Also here: windows dragged to an edge snap into place, a placed window dragged away takes its
 // own size back, and windows can be stashed at the left or right edge of the screen, with a
 // strip left showing that brings them out when the pointer touches it.
@@ -189,6 +192,20 @@ final class RingKeys: ObservableObject {
         Set(WindowAction.allCases.compactMap { key($0) }.flatMap(\.keys))
     }
 
+    /// The keys the app gets all the same: with right ⌥ they type something this keyboard has nowhere
+    /// else. A key the person recorded for the ring is the ring's.
+    func typing(_ trigger: RingTrigger) -> Set<TypedKey> {
+        guard trigger == .rightOption else { return [] }
+        let recorded = WindowAction.allCases.compactMap { saved.keys[$0.rawValue] }
+        return KeyNames.onlyWithOption.subtracting(recorded.flatMap { key in key.keys.map { TypedKey(code: $0, shift: key.shift) } })
+    }
+
+    /// The names of the ring's keys that go to the app, for Settings.
+    func typingNames(_ trigger: RingTrigger) -> [String] {
+        let typing = typing(trigger)
+        return codes.sorted().filter { typing.contains(TypedKey(code: $0, shift: false)) }.map { KeyNames.name(UInt32($0)) }
+    }
+
     func action(for held: Set<UInt16>, shift: Bool) -> WindowAction? {
         WindowAction.allCases.first { action in
             guard let key = key(action) else { return false }
@@ -206,6 +223,8 @@ final class RingGate: @unchecked Sendable {
     private let lock = NSLock()
     private var trigger = RingTrigger.rightOption
     private var codes: Set<UInt16> = []
+    /// Keys that type with the trigger on this keyboard. The app gets them although the ring has a use for them.
+    private var typing: Set<TypedKey> = []
     private var holding = false
     /// The trigger was down at the last change of the modifiers. A hold starts only when the
     /// trigger itself goes down, not when another modifier held with it is let go.
@@ -220,10 +239,11 @@ final class RingGate: @unchecked Sendable {
     private var kept: Set<UInt16> = []
     private var keptClick = false
 
-    func configure(trigger: RingTrigger, codes: Set<UInt16>) {
+    func configure(trigger: RingTrigger, codes: Set<UInt16>, typing: Set<TypedKey>) {
         lock.withLock {
             self.trigger = trigger
             self.codes = codes
+            self.typing = typing
         }
     }
 
@@ -284,8 +304,9 @@ final class RingGate: @unchecked Sendable {
             if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return kept.contains(code) }
             guard holding, !interrupted else { return false }
             // Before the ring shows, a key with the trigger is typing: Option and an arrow
-            // jumps a word, Option and Delete deletes one.
-            guard shown, code == UInt16(kVK_Escape) || codes.contains(code) else {
+            // jumps a word, Option and Delete deletes one. A key that types a sign is that at any time.
+            let types = typing.contains(TypedKey(code: code, shift: event.flags.contains(.maskShift)))
+            guard shown, code == UInt16(kVK_Escape) || codes.contains(code), !types else {
                 interrupted = true
                 send { $0.cancel() }
                 return false
@@ -414,13 +435,22 @@ final class WindowRing: ObservableObject {
     }
 
     func updateGate() {
-        gate.configure(trigger: trigger, codes: RingKeys.shared.codes)
+        KeyNames.look()
+        gate.configure(trigger: trigger, codes: RingKeys.shared.codes, typing: RingKeys.shared.typing(trigger))
     }
 
     // MARK: The hold
 
     fileprivate func pressed(_ hold: Int) {
         cancel()
+        // While a password field has the keyboard, macOS shows Perch this key and hides the ones typed with
+        // it. The hold is typing for all Perch can tell.
+        guard !FocusCheck.secureInput else {
+            gate.abandon(hold)
+            return
+        }
+        // Another keyboard may have been used since the last hold. Read before the ring can show.
+        updateGate()
         let prefs = SystemPrefs.shared
         origin = NSEvent.mouseLocation
         let point = CGPoint(x: origin.x, y: AXWindow.mainHeight - origin.y)
@@ -517,7 +547,8 @@ final class WindowRing: ObservableObject {
         let target = window
         let display = SystemPrefs.shared.ringPointerDisplay ? WindowMover.screen(at: NSEvent.mouseLocation) : nil
         cancel()
-        guard commit, acted, let action, let target else { return }
+        // The keyboard went to a password field in the meantime: keys may have been typed unseen.
+        guard commit, acted, !FocusCheck.secureInput, let action, let target else { return }
         WindowMover.shared.perform(action, on: target, screen: display)
         if SystemPrefs.shared.ringUnderPointer, action != .minimize, action != .hide {
             AX.raise(target)

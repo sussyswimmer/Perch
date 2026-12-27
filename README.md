@@ -572,6 +572,8 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
   `SwoopBrain.swift` the talk with the model and the loop, `SwoopHands.swift` the pictures, clicks and keys,
   `SwoopRules.swift` what it asks about first and what it stays out of
 - `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths
+- `Sources/Perch/WindowRing.swift`, `KeySigns.swift`: the window ring; which keys type something only with ⌥, so the ring
+  leaves them to the app
 - `Sources/Perch/WindowClicks.swift`: window buttons and moving windows (one mouse tap), minimized windows,
   the window commands, clicks on Perch's dock
 - `Sources/Perch/AppTweaks.swift`: apps left unused, app settings, permissions, disk image licenses, quiet key listeners, Caps Lock,
@@ -679,6 +681,12 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
   beside the Pomodoro or the countdown. A click on the pill during a session opens the Now tab.
 - Focus tile (library, Focus; medium or wide; dock or panel): a switch that turns a session on, the time left,
   and how much is kept away. A click on the time steps through 25, 50 and 90 minutes; the menu has more lengths.
+- Window ring: with right ⌥ held, a key goes to the app and not to the ring if it types an everyday sign (one a US
+  keyboard has printed on a key, or €) or a letter of your language that your keyboard has only with ⌥: @ on a Spanish
+  keyboard, } on a French one, ż on a Polish one. Marks like ™, ∞ and “ do not count, so on a US keyboard in English the
+  ring keeps all its keys. A letter that is there twice counts on the key of its plain letter (ń on N, not on F).
+  Settings > Windows names the keys the app gets; one you record there yourself is the ring's. While a password field
+  has the keyboard, the ring does nothing.
 - Tiles: Quick Toggles (Focus through a shortcut you name "Perch Focus", dark mode, keep awake, desktop icons,
   microphone; from its right-click menu also brightness, volume, mute, lock screen and Wi-Fi), Screen Time (apps in front today, counted by Perch
   itself, paused while idle or locked), Listening (this week's artists and tracks, from Perch's own log).
