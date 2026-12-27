@@ -102,7 +102,9 @@ enum IconFilmCheck {
         let before = (try? files.contentsOfDirectory(atPath: icons.path))?.count
         let empty = sources.appendingPathComponent("empty", isDirectory: true)
         try? files.createDirectory(at: empty, withIntermediateDirectories: true)
-        for (what, url) in [("text", text), ("a missing file", sources.appendingPathComponent("none.png")), ("an empty folder", empty)] {
+        let half = sources.appendingPathComponent("half.png")
+        if let whole = try? Data(contentsOf: still) { try? whole.prefix(whole.count / 2).write(to: half) }
+        for (what, url) in [("text", text), ("a missing file", sources.appendingPathComponent("none.png")), ("an empty folder", empty), ("half of a PNG", half)] {
             check(await make(url) == nil, what + " is refused")
         }
         check((try? files.contentsOfDirectory(atPath: icons.path))?.count == before, "nothing is left of what was refused")

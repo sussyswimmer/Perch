@@ -127,6 +127,7 @@ enum IconFilm {
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { throw Problem(text: "There is no file at " + url.path + ".") }
         if isFolder.boolValue { return try numbered(in: url, fps: fps ?? rate) }
         if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true { return try await movie(url) }
+        guard !isCutOff(url) else { throw Problem(text: "That picture is not whole: its file ends too early.") }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 else { throw Problem(text: "That file is not a picture or a film Perch can read.") }
         // An .icns or a TIFF also holds several pictures. Only an animation says how long each stays.
         let delays = (0..<CGImageSourceGetCount(source)).compactMap { delay(of: $0, in: source) }
@@ -174,7 +175,25 @@ enum IconFilm {
             .filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         guard files.count > 1 else { throw Problem(text: "The folder needs at least two pictures, numbered in the order they play, such as frame-001.png.") }
-        return try sampled(Array(repeating: 1 / fps, count: files.count)) { IconStudio.image(at: files[$0]) }
+        return try sampled(Array(repeating: 1 / fps, count: files.count)) { isCutOff(files[$0]) ? nil : IconStudio.image(at: files[$0]) }
+    }
+
+    private static func isCutOff(_ url: URL) -> Bool {
+        (try? Data(contentsOf: url, options: .mappedIfSafe)).map(endsEarly) ?? false
+    }
+
+    /// True for a PNG that ends before its picture does, as a download that broke off leaves it.
+    /// macOS reads it all the same and leaves the missing part empty.
+    static func endsEarly(_ data: Data) -> Bool {
+        guard data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) else { return false }
+        // Part after part: four bytes with its length, four with its name, the content, a checksum
+        // of four. The last one is named IEND.
+        var part = data.startIndex + 8
+        while data.endIndex - part >= 8 {
+            if data[(part + 4)..<(part + 8)].elementsEqual("IEND".utf8) { return false }
+            part += 12 + data[part..<(part + 4)].reduce(0) { $0 << 8 | Int($1) }
+        }
+        return true
     }
 
     private static func movie(_ url: URL) async throws -> Source {
