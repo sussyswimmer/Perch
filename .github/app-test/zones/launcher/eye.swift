@@ -107,6 +107,12 @@ case "wins": // wins APP: its windows, a minimized one marked
         print("  " + text(w, "AXTitle") + place + (small ? " minimized" : ""))
     }
     if list.isEmpty { print("  no windows") }
+case "subs": // subs APP: what kind each window says it is
+    guard let a = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == args[1] }) else { print("(closed)"); exit(1) }
+    let found = attr(AXUIElementCreateApplication(a.processIdentifier), "AXWindows") as? [AXUIElement] ?? []
+    var kinds: [String] = []
+    for w in found { kinds.append(text(w, "AXTitle") + "=" + text(w, "AXSubrole")) }
+    print("  kinds: " + kinds.joined(separator: " "))
 case "said": // every text in the windows of Perch above the ordinary level: the notices
     var out: [String] = []
     for w in windows() {
