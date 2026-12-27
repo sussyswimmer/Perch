@@ -131,12 +131,11 @@ final class NotchStore: ObservableObject {
         if let data = try? Data(contentsOf: Self.fileURL), let saved = try? JSONDecoder().decode(TileList.self, from: data) {
             // A tile of a kind Perch no longer has becomes the nearest kept one or is left out (Migrations.swift).
             tiles = saved.tiles
-            if saved.changed { Migrations.keepCopy(of: data, as: Migrations.notchCopy) }
+            if Migrations.changes(data, read: tiles) { Migrations.keepCopy(of: data, as: Migrations.notchCopy) }
         } else {
             // A first launch starts with no widgets in the panel; it shows "Add a widget".
             tiles = []
-            // A file this version cannot read is kept beside the new one, never overwritten.
-            try? FileManager.default.moveItem(at: Self.fileURL, to: LayoutStore.directory.appendingPathComponent("notch-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
+            LayoutDisk.setAside(Self.fileURL)
         }
     }
 
@@ -151,10 +150,7 @@ final class NotchStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(tiles) else { return }
-        // The panel as it was before the trim is kept before it is first saved over.
-        Migrations.writeCopy(Migrations.notchCopy)
-        try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
-        try? data.write(to: Self.fileURL, options: .atomic)
+        LayoutDisk.save(data, to: Self.fileURL, copy: Migrations.notchCopy)
     }
 
     func set(_ new: [TileSpec]) {
