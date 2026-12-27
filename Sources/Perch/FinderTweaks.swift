@@ -593,13 +593,8 @@ struct FinderWindowList {
         open = now.map { window in Window(id: window.id, place: window.place ?? before.first { $0.id == window.id }?.place) }
     }
 
-    /// The place of the last closed window that is still there, and its path now. It leaves the list.
-    mutating func last() -> (path: String, own: Bool)? {
-        while let place = closed.popLast() {
-            if let path = place.now { return (path, place.own) }
-        }
-        return nil
-    }
+    /// The place of the last closed window. It leaves the list.
+    mutating func last() -> FinderPlace? { closed.popLast() }
 
     /// Finder starts again or is not followed any more: the windows it had are not closed ones.
     mutating func startAgain() { open = [] }
@@ -733,12 +728,25 @@ final class FinderWindows {
                 Tweaks.say("exclamationmark.triangle.fill", "Could not ask Finder", "Allow Automation in System Settings")
                 return
             }
-            guard let place = FinderWindows.shared.list.last() else {
-                Tweaks.say("macwindow", "No closed window to reopen")
-                return
+            FinderWindows.shared.openLast()
+        }
+    }
+
+    /// Opens the last closed window, or the one before it when its folder is gone.
+    private func openLast() {
+        guard let place = list.last() else {
+            Tweaks.say("macwindow", "No closed window to reopen")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let path = place.now
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let path else { return FinderWindows.shared.openLast() }
+                    let file = "(POSIX file " + TweakScript.quoted(path) + " as alias)"
+                    TweakScript.run("tell application \"Finder\"\nactivate\n" + (place.own ? "open " : "make new Finder window to ") + file + "\nend tell", failure: "Could not open the window")
+                }
             }
-            let file = "(POSIX file " + TweakScript.quoted(place.path) + " as alias)"
-            TweakScript.run("tell application \"Finder\"\nactivate\n" + (place.own ? "open " : "make new Finder window to ") + file + "\nend tell", failure: "Could not open the window")
         }
     }
 }
