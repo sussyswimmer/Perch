@@ -1,5 +1,5 @@
 section "6 pictures, colors and cards"
-closewin; quit; rm -rf "$SUP/Clips"; start; closewin; back; away
+closewin; quit; rm -rf "$SUP/Clips"; defaults write $D clips.enabled -bool true; start; closewin; back; away
 n() { python3 -c "import json,sys; print(sum(c['kind'] == 'image' for c in json.load(open(sys.argv[1]))['clips']))" "$IDX" 2>/dev/null || echo 0; }
 kept() { [ "$(n)" = "$1" ]; }
 nt photo png 5120 2880; until_ 25 kept 1 && pass "a 5K screenshot is kept" || fail "a 5K screenshot is not in the history"

@@ -1,5 +1,5 @@
 section "2 keys stay out of the history"
-closewin; quit; rm -rf "$SUP/Clips"; start; closewin; back
+closewin; quit; rm -rf "$SUP/Clips"; defaults write $D clips.enabled -bool true; start; closewin; back
 nt text "before the keys"; sleep 1.2; nt shapes /tmp/shapes.txt | tail -1; nt hidden /tmp/hidden.txt | tail -1
 i=0; while IFS= read -r t; do nt text "$t"; sleep 1; done > /dev/null <<'T'
 An ordinary paragraph about birds: they sit on the branch, and in the evening they fly away. It has a task-list and a risk-free offer.
