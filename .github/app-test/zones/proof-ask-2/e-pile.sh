@@ -26,7 +26,7 @@ pass_() {
   local PW="$1" PL="$2" PM="$3" PT; shift 3; time_left || return; echo; echo "##### $PW ($(date +%T))"; PT="$OUT/questions-$1-${PL// /-}.txt"
   [ "$PL" = "as it is" ] || { quit || force; clearq; state "$AXPERCH" dev.perch.Perch "$PL"; sleep 1; }
   LP=$(pics); python3 $Z/approval.py show dev.perch.Perch "$AXPERCH"; QB=$(byperch); echo "    before: $(qs) questions, $QB of Perch"
-  ( while :; do echo "$(date +%T) $(qs) $(($(pics) - LP))"; sleep 1; done > "$PT" ) & TICK=$!
+  ( while :; do echo "$(date +%T) $(qs) $(($(pics) - LP))"; sleep 1; done > "$PT" ) & TICK=$!; tilekeys
   for PART in "$@"; do source $Z/$PART.sh; done
   # what came next in that run: another start, and windows put at the edges
   restart; shut; wopen WinC "Gamma:200,150,900,600"; hand raise WinC Gamma; for PART in maximize right lastThird; do do_ $PART 1; done; sleep 1; nq "after the edges"
@@ -34,6 +34,6 @@ pass_() {
   try "questions, $PW"; [ "$QB" = 0 ] && echo "  before: no question of Perch stood" || void "a question of Perch stood already"
   did "macOS noted at least $PM looks" test "$QL" -ge "$PM"; did "every question says whose it is" eq "$(names | grep -c .)" "$QN"
   echo "COUNT $PW: $QN questions, $QP of them of Perch, $QL looks, at most $(awk '{ if ($2 > m) m = $2 } END { print m + 0 }' "$PT") at once"
-  case $PL in "as it is"|rig*) ;; *) saw "one question of Perch at most stands" test "$QP" -le 1;; esac
+  case $PL in "as it is"|rig*) ;; asked-*) saw "no question of Perch stands" eq "$QP" 0;; *) saw "one question of Perch at most stands" test "$QP" -le 1;; esac
   wquit WinA WinB WinC WinH; quitall TextEdit; clearq
 }
