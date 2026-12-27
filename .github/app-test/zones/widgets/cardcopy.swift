@@ -43,6 +43,12 @@ struct WithGlobe: View {
         .onChange(of: pointed) { _, p in say("names " + (p == nil ? "nothing" : "a place")) }
     }
 }
+/// Cuts the content to a plain rectangle that grows from the bottom, before it is moved to its place.
+struct Early: ViewModifier {
+    let on: Bool
+    let height: CGFloat
+    func body(content: Content) -> some View { if on { content.mask(alignment: .bottom) { Rectangle().frame(height: height + 16) } } else { content } }
+}
 struct CardCopy: View {
     let mode: String
     let open: Bool
@@ -65,9 +71,13 @@ struct CardCopy: View {
                     .frame(width: size.width, height: size.height)
                     .background { Color.clear.onHoverAlways { say("pane " + ($0 ? "in" : "out")) }.padding(.bottom, -8) }
                     .opacity(open ? 1 : 0).blur(radius: open || mode.contains("noblur") ? 0 : 6)
+                    .modifier(Early(on: mode.contains("early"), height: open ? size.height : 0))
                     .offset(x: fit.x, y: line - size.height)
                     .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
-                if mode.contains("nomask") { content } else { content.mask(shape) }
+                if mode.contains("nomask") { content }
+                else if mode.contains("clip") { content.clipShape(shape) }
+                else if mode.contains("drawmask") { content.mask { shape.fill(.black) } }
+                else { content.mask(shape) }
                 if mode == "strokehit" { edge.stroke(Color.white.opacity(0.1), lineWidth: 1) }
                 else if !mode.contains("nostroke") { edge.stroke(Color.white.opacity(0.1), lineWidth: 1).allowsHitTesting(false) }
             }
