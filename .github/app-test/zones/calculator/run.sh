@@ -15,6 +15,7 @@ P
 }
 start; closewin
 . .github/app-test/zones/calculator/part-a.sh
+. .github/app-test/zones/calculator/part-e.sh
 
 section "1 quit right after typing"
 opencalc; puppet key cmd+n; sleep 0.5
