@@ -217,7 +217,7 @@ final class Daylight: ObservableObject {
     private var endTimer: Timer?
     /// The last moment looked at for ranges that ended.
     private var looked = Date()
-    /// The last ends that were announced, so a clock that is set back does not announce them again.
+    /// The last ends that were announced, so a clock that is set back a little does not announce them again.
     /// An older Perch kept only one, as a text.
     private var ended = UserDefaults.standard.stringArray(forKey: "daylight.lastEnded") ?? UserDefaults.standard.string(forKey: "daylight.lastEnded").map { [$0] } ?? []
     private var lastFile: Data?
@@ -341,6 +341,9 @@ final class Daylight: ObservableObject {
         UserDefaults.standard.set(date, forKey: "daylight.looked")
         guard settings.enabled else { return }
         func key(_ one: Occurrence) -> String { one.rangeID + "@" + String(Int(one.end.timeIntervalSince1970)) }
+        // An end told while the clock ran far ahead is still to come once the clock is right.
+        let ahead = date.timeIntervalSince1970 + Self.fresh
+        ended.removeAll { (Double($0.split(separator: "@").last ?? "") ?? 0) > ahead }
         let over = Self.ended(after: since, through: date, ranges: settings.ranges, oneOffs: oneOffs, calendar: calendar)
             .filter { !ended.contains(key($0)) }
         guard !over.isEmpty else { return }
