@@ -271,8 +271,9 @@ final class Daylight: ObservableObject {
         guard !demo else { return }
         let date = Date()
         report(at: date, settings, oneOffs)
-        // One-off ranges that are over are dropped; setting the list calls this again.
-        let live = oneOffs.filter { $0.end > date }
+        // One-off ranges that are over are dropped; setting the list calls this again. Before start()
+        // they stay: one that ended while Perch was opened again is still to be told.
+        let live = running ? oneOffs.filter { $0.end > date } : oneOffs
         if live != oneOffs {
             oneOffs = live
             return
