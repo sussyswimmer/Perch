@@ -1567,6 +1567,7 @@ final class TallyFootView: NSView {
         addSubview(line)
         name.font = TallyPalette.caption
         name.textColor = TallyPalette.dim
+        name.lineBreakMode = .byTruncatingTail
         name.setAccessibilityElement(false)
         addSubview(name)
         figure.font = TallyPalette.total
@@ -1601,7 +1602,7 @@ final class TallyFootView: NSView {
         shown = answer
         copyText = copy
         if restore == nil { figure.stringValue = answer ?? "" }
-        toolTip = answer.map { figure in detail.map { figure + "\n" + $0 } ?? figure }
+        toolTip = answer.map { figure in detail.map { figure + "\n" + $0 } ?? figure } ?? note.map { _ in title }
         setAccessibilityLabel(title)
         setAccessibilityValue(answer ?? "None")
         needsLayout = true
