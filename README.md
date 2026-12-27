@@ -338,7 +338,8 @@ for its menu. With Reduce Motion on, the panel fades in instead of growing.
 The settings window is laid out as System Settings is: panes in a sidebar, each setting a row in a group. The
 search field above the sidebar finds a setting by its name, and Command-F puts the cursor there. Command-1 to
 Command-9 open the first nine panes. The window can be made taller. ⌘W, ⌘M and ⌘Q do in it what they do in
-any app. ⌘H puts Perch's windows away and leaves the dock and the notch where they are.
+any app. ⌘H puts Perch's windows away and leaves the dock and the notch where they are. The windows come back
+with the next one you open.
 
 | Pane | What it holds |
 | --- | --- |

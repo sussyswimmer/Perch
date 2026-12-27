@@ -451,13 +451,13 @@ enum EditMenu {
 @MainActor
 final class WindowKeys: NSObject, NSMenuItemValidation {
     static let shared = WindowKeys()
-    /// What ⌘H took away, the front window first, until Perch comes forward again.
+    /// What ⌘H took away, the front window first, until one of these windows is opened again.
     private var away: [NSWindow] = []
 
     private override init() {
         super.init()
         let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(comeBack), name: NSApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(comeBack), name: NSWindow.didBecomeKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(closed), name: NSWindow.willCloseNotification, object: nil)
     }
 
@@ -521,20 +521,25 @@ final class WindowKeys: NSObject, NSMenuItemValidation {
     /// app that was in front before gets the keyboard back.
     @objc private func hideWindows() {
         let shown = NSApp.windows.filter { $0.isVisible && hides($0) }.sorted { $0.orderedIndex < $1.orderedIndex }
-        away = shown + away.filter { !shown.contains($0) }
+        let gone = shown + away.filter { !shown.contains($0) }
+        // The keyboard passes on as they go, and a window that gets it then must not bring them back.
+        away = []
         shown.forEach { $0.orderOut(nil) }
+        away = gone
         guard let next = NSWorkspace.shared.menuBarOwningApplication, next != .current else { return }
         NSApp.yieldActivation(to: next)
         next.activate(options: [])
     }
 
-    /// Puts the windows back when Perch comes forward, behind the one it was called for.
-    @objc private func comeBack() {
+    /// Puts the windows back behind the one that was opened. A question, the player and the box for
+    /// text on the screen bring Perch forward too, over the app a person works in: they call for none.
+    @objc private func comeBack(_ notification: Notification) {
+        guard let front = notification.object as? NSWindow, !(front is NSPanel), Self.ordinary(front.styleMask) else { return }
         let back = away.filter { !$0.isVisible }
         away = []
-        var above = NSApp.keyWindow
+        var above = front
         for window in back {
-            if let above { window.order(.below, relativeTo: above.windowNumber) } else { window.makeKeyAndOrderFront(nil) }
+            window.order(.below, relativeTo: above.windowNumber)
             above = window
         }
     }
