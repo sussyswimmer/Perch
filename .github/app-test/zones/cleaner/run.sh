@@ -116,3 +116,4 @@ swiftc "$T/tr.swift" -o "$T/tr" 2>&1 | grep error:; "$T/tr"
 section "end"
 crashes; head -20 "$OUT/perch-err.log"
 # run 1798373230
+# run 1798376671
