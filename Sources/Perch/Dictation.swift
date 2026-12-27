@@ -598,36 +598,43 @@ extension RingTrigger {
         }
     }
 
-    /// Whether macOS has it down now, by the keys themselves and by the modifiers. macOS keeps two
-    /// records, one of the keyboards and one of everything that types. Down in one of them is down.
-    var seenDown: (keys: Bool, modifiers: Bool) {
-        let records: [CGEventSourceStateID] = [.hidSystemState, .combinedSessionState]
-        let keys = records.contains { record in
-            codes.allSatisfy { group in group.contains { CGEventSource.keyState(record, key: CGKeyCode($0)) } }
+    /// What macOS says of it now, in both of its records: the one of the keyboards and the one of
+    /// everything that types.
+    var records: [KeyRecord] {
+        [CGEventSourceStateID.hidSystemState, .combinedSessionState].map { record in
+            // The change is read first: one that comes in between counts with the next look.
+            let changed = ProcessInfo.processInfo.systemUptime - CGEventSource.secondsSinceLastEventType(record, eventType: .flagsChanged)
+            let keys = codes.allSatisfy { group in group.contains { CGEventSource.keyState(record, key: CGKeyCode($0)) } }
+            return KeyRecord(down: keys || down(CGEventSource.flagsState(record)), changed: changed)
         }
-        return (keys, records.contains { down(CGEventSource.flagsState($0)) })
     }
 }
 
-/// Follows a key that is held, for a let-go that goes by unseen. Not every keyboard, and not every
-/// app that changes keys, shows in what macOS says of its keys. So what it says counts only once it
-/// had the key down in this same hold, and the key is up only when nothing has it down any more,
-/// three looks in a row.
-struct HeldKey {
-    private(set) var known = false
-    private var ups = 0
-    private var upSince: TimeInterval = 0
+/// Whether macOS has the key down in one of its records, and when a modifier last changed there.
+struct KeyRecord {
+    var down: Bool
+    var changed: TimeInterval
+}
 
-    /// One look. Since when the key is up, once that is certain.
-    mutating func look(_ seen: (keys: Bool, modifiers: Bool), at now: TimeInterval) -> TimeInterval? {
-        if seen.keys { known = true }
-        guard known, !seen.keys, !seen.modifiers else {
-            ups = 0
-            return nil
-        }
-        if ups == 0 { upSince = now }
-        ups += 1
-        return ups < 3 ? nil : upSince
+/// Follows a key that is held, for a let-go that goes by unseen. That macOS has the key up is not
+/// enough: an app that moves the pointer or types can clear the modifiers while the key is down.
+/// Only a modifier that changed since, without the tap being shown it, is a let-go. And a record
+/// counts only once it had the key down in this same hold: not every keyboard shows there.
+struct HeldKey {
+    /// The last change in each record while it still had the key down.
+    private var before: [Int: TimeInterval] = [:]
+    private var ups = 0
+
+    /// macOS can say whether the key is down.
+    var known: Bool { !before.isEmpty }
+
+    /// One look. When the key came up, once three looks in a row say so.
+    /// - Parameter shown: when the tap was last shown a change.
+    mutating func look(_ records: [KeyRecord], shown: TimeInterval) -> TimeInterval? {
+        for (place, record) in records.enumerated() where record.down { before[place] = record.changed }
+        let up = known && !records.contains { $0.down } && before.allSatisfy { records[$0.key].changed > max($0.value, shown) + 0.02 }
+        ups = up ? ups + 1 : 0
+        return ups < 3 ? nil : before.keys.map { records[$0].changed }.min()
     }
 }
 
@@ -644,6 +651,8 @@ final class DictationKeys: @unchecked Sendable {
     private var hold = 0
     private var held = HeldKey()
     private var lookedAt: TimeInterval = 0
+    /// When the tap was last shown a modifier that changed.
+    private var shownAt: TimeInterval = 0
     /// Enter and Esc taken for dictation, so their let-go is kept from the app too.
     private var swallowed: Set<Int64> = []
 
@@ -661,9 +670,10 @@ final class DictationKeys: @unchecked Sendable {
     /// On the tap's thread. True keeps the event from the app in front: only Enter and Esc
     /// during a take.
     func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
-        if Synthetic.isOurs(event) { return false }
         lock.lock()
         defer { lock.unlock() }
+        if type == .flagsChanged { shownAt = ProcessInfo.processInfo.systemUptime }
+        if Synthetic.isOurs(event) { return false }
         switch type {
         case .flagsChanged:
             let flags = event.flags
@@ -744,18 +754,18 @@ final class DictationKeys: @unchecked Sendable {
             return (chosen, hold)
         }
         guard let asked else { return nil }
-        let seen = asked.key.seenDown
-        let since: TimeInterval? = lock.withLock {
+        let records = asked.key.records
+        let up: TimeInterval? = lock.withLock {
             // The tap may have seen the let-go in the meantime.
             guard holding, !interrupted, hold == asked.hold, chosen == asked.key,
-                  let since = held.look(seen, at: now) else { return nil }
+                  let up = held.look(records, shown: shownAt) else { return nil }
             holding = false
             wasDown = false
-            return since
+            return up
         }
-        guard let since else { return nil }
+        guard let up else { return nil }
         NSLog("Perch: the key to speak was let go unseen")
-        return now - since
+        return max(0, now - up)
     }
 
     /// Each call to Dictation is named here instead of made: for check runs, and for Swoop, which
@@ -881,6 +891,8 @@ final class Dictation: ObservableObject {
         guard phase == .idle else { return }
         pressedAt = Date()
         take += 1
+        // The first look, while the key is surely down.
+        _ = keys.letGoUnseen()
         guard SpeechModel.shared.state == .ready, Self.microphone == .authorized else { return }
         do {
             try recorder.start()
@@ -1647,21 +1659,26 @@ enum DictationCheck {
              calls: [], swallowed: [false, false])
         step("second tap ends hands-free", [(.flagsChanged, flags(down: true)), (.flagsChanged, flags(down: false))], active: true,
              calls: ["pressed", "released"], swallowed: [false, false])
-        // What macOS says of a held key, look by look: k the key itself is down, m only its modifier, - neither.
-        func looks(_ title: String, _ said: String, up want: Int?) {
+        // What macOS says of a held key, look by look: d down, u up since a change, c only cleared.
+        func looks(_ title: String, _ said: String, shown: TimeInterval = 0, up want: Int?) {
             var held = HeldKey()
+            var changed: TimeInterval = 0
+            var last: Character = "d"
             let found = Array(said).enumerated().first { place, says in
-                held.look((keys: says == "k", modifiers: says != "-"), at: Double(place)) != nil
+                if says == "u", last != "u" { changed = Double(place) }
+                last = says
+                return held.look([KeyRecord(down: says == "d", changed: changed), KeyRecord(down: false, changed: 0)], shown: shown) != nil
             }?.offset
             if found != want { failures += 1 }
             print((found == want ? "ok   " : "FAIL ") + title + ": " + said + ", up at " + (found.map(String.init) ?? "no look"))
         }
-        looks("held", "kkkkkkkk", up: nil)
-        looks("let go unseen", "kkkk---", up: 6)
-        looks("up for a look or two", "kk-kk--kkk", up: nil)
-        looks("the modifier stays down", "kkkmmmmm", up: nil)
-        looks("only the modifier was ever down", "mmm-----", up: nil)
-        looks("macOS never had it down", "--------", up: nil)
+        looks("held", "dddddddd", up: nil)
+        looks("let go unseen", "dddduuu", up: 6)
+        looks("up for a look or two", "dduddudduud", up: nil)
+        looks("another app cleared the modifiers", "ddcccccc", up: nil)
+        looks("and then it was let go", "ddcccuuu", up: 7)
+        looks("the tap was shown the change", "dduuuuuu", shown: 2, up: nil)
+        looks("macOS never had it down", "uuuuuuuu", up: nil)
         print(failures == 0 ? "all key checks pass" : String(failures) + " key checks fail")
         return failures == 0
     }
