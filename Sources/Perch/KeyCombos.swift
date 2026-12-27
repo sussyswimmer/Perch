@@ -190,6 +190,18 @@ enum KeyNames {
         (0..<UInt32(51)).first { character($0)?.lowercased() == wanted.lowercased() }
     }
 
+    /// The key that with ⌘ stands for this letter in the menus of every app. A layout without Latin letters
+    /// has them under ⌘, and a Dvorak one that keeps QWERTY for the shortcuts has that there. Nil where the
+    /// layout has no such letter: then it has no such shortcut either.
+    static func commandCode(for letter: String) -> UInt32? {
+        follow()
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), let layout = layout(source) else { return code(for: letter) }
+        return KeySigns.codes.first { code in
+            var dead: UInt32 = 0
+            return read(layout, code, KeySigns.command, &dead).lowercased() == letter
+        }.map { UInt32($0) }
+    }
+
     private static func layout(_ source: TISInputSource) -> Data? {
         guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         return Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
@@ -258,6 +270,8 @@ enum KeyNames {
 
     private static func changed() {
         WindowRing.shared.updateGate()
+        InputTweaks.shared.followLayout()
+        SwitcherTap.shared.followLayout()
     }
 }
 

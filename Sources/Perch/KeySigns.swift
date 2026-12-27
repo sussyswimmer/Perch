@@ -18,6 +18,7 @@ enum KeySigns {
     /// The keys that type. The ones after them are the keypad, the arrows and the function keys.
     static let codes: Range<UInt16> = 0..<51
     private static let space: UInt16 = 49
+    static let command: UInt32 = 0x01
     private static let shift: UInt32 = 0x02
     /// ⌥, and right ⌥ for the layouts that tell the two apart.
     private static let options: [UInt32] = [0x08, 0x40]

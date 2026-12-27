@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import ScreenCaptureKit
 import SwiftUI
 
@@ -937,6 +938,9 @@ final class SwitcherTap: @unchecked Sendable {
     private var number = 0
     /// Keys whose press was kept. Their release is kept too, and no other.
     private var swallowed = Set<Int64>()
+    /// Where Q and W are on the keyboard in use.
+    private var quitKey = Int64(kVK_ANSI_Q)
+    private var closeKey = Int64(kVK_ANSI_W)
 
     private init() {
         tap.reset = { [unowned self] in self.closed() }
@@ -954,11 +958,23 @@ final class SwitcherTap: @unchecked Sendable {
         }
     }
 
-    @discardableResult
+    @MainActor @discardableResult
     func start() -> Bool {
         guard !running else { return true }
         forget()
+        followLayout()
         return tap.start()
+    }
+
+    /// Finds Q and W again. The keyboard layout is another one, or was never looked at.
+    @MainActor
+    func followLayout() {
+        let quit = Int64(KeyNames.commandCode(for: "q") ?? UInt32(kVK_ANSI_Q))
+        let close = Int64(KeyNames.commandCode(for: "w") ?? UInt32(kVK_ANSI_W))
+        lock.withLock {
+            quitKey = quit
+            closeKey = close
+        }
     }
 
     func stop() {
@@ -1033,11 +1049,17 @@ final class SwitcherTap: @unchecked Sendable {
                 if endSession() { send(.commit) }
                 return false
             }
-            lock.withLock { _ = swallowed.insert(code) }
+            let (quit, close) = lock.withLock {
+                swallowed.insert(code)
+                return (quitKey, closeKey)
+            }
             // The selection may run along with a key that is held, but one press of Q or W ends one app
             // or window, not every one that slides into its place.
-            if again, code == 12 || code == 13 { return true }
+            if again, code == quit || code == close { return true }
             switch code {
+            // First: on a Turkish keyboard W is the key that is ` in the US.
+            case close: send(.closeWindow)
+            case quit: send(.quitApp)
             case 48: send(.step(flags.contains(.maskShift) ? -1 : 1))
             case 50, 123: send(.step(-1))
             case 124: send(.step(1))
@@ -1045,8 +1067,6 @@ final class SwitcherTap: @unchecked Sendable {
             case 126: send(.row(-1))
             case 36, 76: if endSession() { send(.commit) }
             case 53: if endSession() { send(.cancel) }
-            case 13: send(.closeWindow)
-            case 12: send(.quitApp)
             case 51: send(.erase)
             default:
                 // Any other letter or digit narrows the list. W and Q stay Close and Quit.

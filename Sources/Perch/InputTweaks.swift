@@ -34,6 +34,9 @@ final class InputTweaks: @unchecked Sendable {
         var doubleTap = false
         /// ⌘Q and ⌘W do nothing; ⇧⌘Q quits and ⇧⌘W closes.
         var shiftGuard = false
+        /// Where Q and W are on the keyboard in use.
+        var quitKey = Int64(kVK_ANSI_Q)
+        var closeKey = Int64(kVK_ANSI_W)
 
         var wheel: Bool { invert || sideways || smooth || linear || buttonKeys[100] != nil || buttonKeys[101] != nil }
         var buttons: Bool { sideButtons || buttonKeys.keys.contains { $0 < 100 } }
@@ -114,6 +117,7 @@ final class InputTweaks: @unchecked Sendable {
         made.holdTime = max(0.3, min(2, prefs.holdTime))
         made.doubleTap = prefs.quitDoubleTap
         made.shiftGuard = prefs.quitShift && !prefs.quitDoubleTap
+        if made.quitHold || made.closeHold || made.doubleTap || made.shiftGuard { Self.readKeys(&made) }
 
         let wanted = made.any && Tools.running && AX.trusted
         lock.withLock { config = wanted ? made : Config() }
@@ -125,6 +129,23 @@ final class InputTweaks: @unchecked Sendable {
             HoldHUD.shared.hide()
         }
         CapsLockRemap.apply(wanted && made.superKey && made.superCode == Int64(kVK_F18))
+    }
+
+    /// The keyboard layout is another one: Q and W may have moved.
+    @MainActor
+    func followLayout() {
+        var made = Config()
+        Self.readKeys(&made)
+        lock.withLock {
+            config.quitKey = made.quitKey
+            config.closeKey = made.closeKey
+        }
+    }
+
+    @MainActor
+    private static func readKeys(_ config: inout Config) {
+        config.quitKey = Int64(KeyNames.commandCode(for: "q") ?? UInt32(kVK_ANSI_Q))
+        config.closeKey = Int64(KeyNames.commandCode(for: "w") ?? UInt32(kVK_ANSI_W))
     }
 
     /// The tap missed events for a moment, so nothing it remembers about held keys is sure.
@@ -286,12 +307,14 @@ final class InputTweaks: @unchecked Sendable {
             return false
         }
         let held = event.flags.rawValue & Self.modifierMask
-        if now.doubleTap || now.shiftGuard, code == Int64(kVK_ANSI_Q) || code == Int64(kVK_ANSI_W) {
-            return guardStyle(code, down: down, held: held, repeated: repeated, event, now)
+        // The release of a press that was kept is kept too, whatever the layout is by now.
+        if !down, keptUps.remove(code) != nil { return true }
+        if down, now.doubleTap || now.shiftGuard, code == now.quitKey || code == now.closeKey {
+            return guardStyle(code, held: held, repeated: repeated, event, now)
         }
-        let guarded = (code == Int64(kVK_ANSI_Q) && now.quitHold) || (code == Int64(kVK_ANSI_W) && now.closeHold)
-        if guarded, held == CGEventFlags.maskCommand.rawValue || lock.withLock({ holdCode == code }) {
-            return hold(code, down: down, repeated: repeated, time: now.holdTime)
+        let guarded = (code == now.quitKey && now.quitHold) || (code == now.closeKey && now.closeHold)
+        if (guarded && held == CGEventFlags.maskCommand.rawValue) || lock.withLock({ holdCode == code }) {
+            return hold(code, quit: code == now.quitKey, down: down, repeated: repeated, time: now.holdTime)
         }
         return false
     }
@@ -309,11 +332,10 @@ final class InputTweaks: @unchecked Sendable {
 
     // MARK: Pressing ⌘Q and ⌘W twice, or with ⇧
 
-    private func guardStyle(_ code: Int64, down: Bool, held: UInt64, repeated: Bool, _ event: CGEvent, _ now: Config) -> Bool {
-        if !down { return keptUps.remove(code) != nil }
+    private func guardStyle(_ code: Int64, held: UInt64, repeated: Bool, _ event: CGEvent, _ now: Config) -> Bool {
         let command = CGEventFlags.maskCommand.rawValue
         let shift = CGEventFlags.maskShift.rawValue
-        let quit = code == Int64(kVK_ANSI_Q)
+        let quit = code == now.quitKey
         if now.shiftGuard {
             if held == command | shift {
                 // ⇧⌘Q goes on as ⌘Q.
@@ -351,7 +373,7 @@ final class InputTweaks: @unchecked Sendable {
 
     // MARK: Holding ⌘Q and ⌘W
 
-    private func hold(_ code: Int64, down: Bool, repeated: Bool, time: Double) -> Bool {
+    private func hold(_ code: Int64, quit: Bool, down: Bool, repeated: Bool, time: Double) -> Bool {
         if !down {
             let mine = lock.withLock { holdCode == code }
             if mine { endHold() }
@@ -366,7 +388,6 @@ final class InputTweaks: @unchecked Sendable {
             return holdSerial
         }
         guard let serial = fresh else { return true }
-        let quit = code == Int64(kVK_ANSI_Q)
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 // Perch's own windows are not guarded: their ⌘W and ⌘Q go to Perch as always.
