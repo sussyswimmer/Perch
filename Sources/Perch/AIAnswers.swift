@@ -590,7 +590,7 @@ final class AIChat: ObservableObject {
     }
 }
 
-/// A part of an answer that is still being written: some lines of words, or some of code.
+/// A part of an answer: some lines of words, or some of code.
 struct AIAnswerPart: Equatable {
     let text: String
     let code: Bool
@@ -600,7 +600,7 @@ struct AIAnswerPart: Equatable {
 
     /// The answer in parts. What comes later only changes the last one or stands after it, so the
     /// ones before never have to be read and laid out again.
-    static func parts(of answer: String) -> [AIAnswerPart] {
+    static func parts(of answer: String, size: Int = AIAnswerPart.size) -> [AIAnswerPart] {
         var parts: [AIAnswerPart] = [], lines: [Substring] = [], code = false
         func close() {
             // Empty lines at the end go to the next part: below the last words of a text they may not show.
@@ -623,8 +623,7 @@ struct AIAnswerPart: Equatable {
 
 /// The words of an answer. While they are the same they are not read and laid out again.
 private struct AIAnswerText: View, Equatable {
-    let text: String
-    let code: Bool
+    let parts: [AIAnswerPart]
 
     var body: some View {
         Text(styled)
@@ -637,12 +636,22 @@ private struct AIAnswerText: View, Equatable {
     }
 
     private var styled: AttributedString {
-        if code {
-            var plain = AttributedString(text)
+        var whole = AttributedString()
+        for (number, part) in parts.enumerated() {
+            if number > 0 { whole += AttributedString("\n") }
+            whole += Self.styled(part)
+        }
+        return whole
+    }
+
+    private static func styled(_ part: AIAnswerPart) -> AttributedString {
+        if part.code {
+            // Not left to Markdown, which puts all lines of a piece of code into one.
+            var plain = AttributedString(part.text)
             plain.inlinePresentationIntent = .code
             return plain
         }
-        var styled = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        var styled = (try? AttributedString(markdown: part.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(part.text)
         // Only web links stay links. An answer cannot hide a file or an app behind a word.
         let unsafe = styled.runs.compactMap { run -> Range<AttributedString.Index>? in
             guard let link = run.link else { return nil }
@@ -719,10 +728,8 @@ struct AIChatView: View {
                     Button("Open Launcher Settings", action: openSettings).buttonStyle(FilmButtonStyle(kind: .secondary))
                 }
             }
-        case .streaming:
-            growing(turn.answer)
-        case .done:
-            text(turn.answer)
+        case .streaming, .done:
+            text(turn.answer, growing: turn.state == .streaming)
         }
     }
 
@@ -743,18 +750,20 @@ struct AIChatView: View {
         .filmPane(Film.raised, radius: Film.Radius.m)
     }
 
-    private func text(_ answer: String) -> some View {
-        AIAnswerText(text: answer, code: false).equatable()
-    }
-
-    /// An answer that still grows, in parts. When it is over it becomes one text, and what is selected
-    /// in it can go from any line to any other.
-    private func growing(_ answer: String) -> some View {
-        // The same room between two parts as between two lines of one.
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(AIAnswerPart.parts(of: answer).enumerated()), id: \.offset) { _, part in
-                AIAnswerText(text: part.text, code: part.code).equatable()
+    /// While an answer grows it stands in parts. When it is over it is one text, and what is selected in
+    /// it can go from any line to any other. More than 1000 lines stay in parts: laying them all out at
+    /// once would stop Perch for seconds.
+    @ViewBuilder
+    private func text(_ answer: String, growing: Bool = false) -> some View {
+        if growing || answer.utf8.lazy.filter({ $0 == 10 }).count > 1000 {
+            // The same room between two parts as between two lines of one.
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(AIAnswerPart.parts(of: answer).enumerated()), id: \.offset) { _, part in
+                    AIAnswerText(parts: [part]).equatable()
+                }
             }
+        } else {
+            AIAnswerText(parts: AIAnswerPart.parts(of: answer, size: .max)).equatable()
         }
     }
 }
