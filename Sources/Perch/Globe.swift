@@ -302,8 +302,9 @@ enum Globe {
     /// the city is called where it is.
     private static let otherNames: [String: [String]] = [
         "St. Petersburg": "Saint Petersburg|Санкт-Петербург", "St. Paul": "Saint Paul", "St. Louis": "Saint Louis", "St. John's": "Saint Johns",
-        "Kyiv": "Kiev|Київ|Киев", "Mumbai": "Bombay", "Kolkata": "Calcutta", "Ho Chi Minh City": "Saigon|Sài Gòn|Thành phố Hồ Chí Minh",
+        "Kyiv": "Kiev|Київ|Киев", "Mumbai": "Bombay", "Kolkata": "Calcutta", "Ho Chi Minh City": "Saigon|Sài Gòn|Thành phố Hồ Chí Minh|TPHCM|HCM|HCM City",
         "Beijing": "Peking|北京", "Copenhagen": "København", "Gothenburg": "Göteborg", "New York": "NYC", "Yangon": "Rangoon",
+        "Washington D.C.": "DC",
         "Fort Worth": "Ft Worth", "Denpasar": "Bali", "Panaji": "Goa", "Bengaluru": "Bangalore",
         "Cologne": "Köln|Koeln", "Munich": "München|Muenchen", "Düsseldorf": "Duesseldorf", "Zürich": "Zuerich", "Nürnberg": "Nuremberg|Nuernberg",
         "Hanover": "Hannover", "Vienna": "Wien", "Geneva": "Genève|Genf", "Basel": "Basle", "Bern": "Berne", "Warsaw": "Warszawa|Warschau",
@@ -324,6 +325,23 @@ enum Globe {
         return cities.first { otherNames[$0.name]?.contains(key) == true }
     }
 
+    /// The city someone means by a short form of its name: Los Angeles by LA, Las Vegas by Vegas, Haiphong
+    /// by Hai Phong. First letters stand only for a large city. One in the country, given folded, comes
+    /// before a larger one.
+    static func city(shortened text: String, country: String? = nil) -> GlobeCity? {
+        func tight(_ name: String) -> String { name.filter { $0 != " " } }
+        let key = fold(text), whole = tight(key)
+        guard whole.count > 1 else { return nil }
+        let found = cities.enumerated().filter { index, city in
+            if tight(city.key) == whole || otherNames[city.name]?.contains(where: { tight($0) == whole }) == true { return true }
+            let words = city.key.split(separator: " ")
+            guard words.count > 1 else { return false }
+            if ["the", "las", "los", "la", "le", "el"].contains(words[0]), city.key.dropFirst(words[0].count + 1) == key { return true }
+            return index < 700 && String(words.compactMap(\.first)) == whole
+        }.map(\.element)
+        return found.first { city in country.map { city.countryKey.hasPrefix($0) } ?? false } ?? found.first
+    }
+
     /// Short and everyday names of countries, folded, with the start of the name they stand for.
     static let countryNames = [
         "us": "united states", "usa": "united states", "america": "united states", "united states of america": "united states",
@@ -332,7 +350,7 @@ enum Globe {
         "uae": "united arab emirates", "emirates": "united arab emirates", "holland": "netherlands", "the netherlands": "netherlands",
         "korea": "south korea", "czech republic": "czechia", "burma": "myanmar", "turkiye": "turkey", "republic of turkiye": "turkey",
         "deutschland": "germany", "espana": "spain", "italia": "italy", "osterreich": "austria", "schweiz": "switzerland", "suisse": "switzerland",
-        "polska": "poland", "sverige": "sweden", "norge": "norway", "danmark": "denmark", "suomi": "finland", "brasil": "brazil",
+        "viet nam": "vietnam", "polska": "poland", "sverige": "sweden", "norge": "norway", "danmark": "denmark", "suomi": "finland", "brasil": "brazil",
     ]
 
     /// Cities for typed text: those of a country by its everyday name, then names that start with
@@ -354,7 +372,13 @@ enum Globe {
                 ranked[4].append(city)
             }
         }
-        return Array(ranked.joined().prefix(limit))
+        var found = Array(ranked.joined())
+        // What is typed in full comes before what only starts with it: LA before Lagos.
+        if country == nil, let city = Self.city(shortened: text), TimeZone(identifier: city.zone) != nil {
+            found.removeAll { $0.name == city.name && $0.latitude == city.latitude }
+            found.insert(city, at: 0)
+        }
+        return Array(found.prefix(limit))
     }
 
     // MARK: Daylight
