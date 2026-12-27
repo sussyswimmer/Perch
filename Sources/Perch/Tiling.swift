@@ -67,6 +67,16 @@ enum AXWindow {
         return CGRect(origin: origin, size: extent)
     }
 
+    static func size(_ window: AXUIElement) -> CGSize? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &ref) == .success,
+              let value = ref, CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
+        var extent = CGSize.zero
+        AXValueGetValue(value as! AXValue, .cgSize, &extent)
+        return extent
+    }
+
     static func isFullScreen(_ window: AXUIElement) -> Bool {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &ref) == .success else { return false }
@@ -99,6 +109,45 @@ enum AXWindow {
     }
 }
 
+/// Where a window goes that does not get as small as it was asked to, because its app has a smallest
+/// size for it, one size only, or sizes in steps. It keeps the edge of the area it was meant for, or
+/// its middle when it was meant for neither edge, and stays inside the area. One that is too large
+/// for the area keeps its top left corner in it, where the buttons are.
+struct WindowFit {
+    let asked: CGRect
+    let area: CGRect
+    /// What stays in place on each side: 0 the first edge, 1 the last, a half the middle.
+    private let across: CGFloat
+    private let down: CGFloat
+
+    /// A frame asked for past the edge of the area, such as a window's own from before, is meant so.
+    init(asked: CGRect, area: CGRect) {
+        self.asked = asked
+        self.area = area.union(asked)
+        func held(_ first: CGFloat, _ last: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            first <= low + 1 ? 0 : last >= high - 1 ? 1 : 0.5
+        }
+        across = held(asked.minX, asked.maxX, self.area.minX, self.area.maxX)
+        down = held(asked.minY, asked.maxY, self.area.minY, self.area.maxY)
+    }
+
+    func tooLarge(_ size: CGSize) -> Bool { size.width > asked.width + 1 || size.height > asked.height + 1 }
+
+    /// The corner for a frame on the way, or the one asked for, when the window has this size there.
+    /// A window that got the size, or a smaller one, has the corner it was given.
+    func corner(_ frame: CGRect, taking size: CGSize) -> CGPoint {
+        func start(_ first: CGFloat, _ length: CGFloat, _ taken: CGFloat, _ hold: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            guard taken > length + 1 else { return first }
+            let kept = min(first - (taken - length) * hold, max(first + length, high) - taken)
+            return max(kept, min(first, low)).rounded()
+        }
+        return CGPoint(
+            x: start(frame.minX, frame.width, size.width, across, area.minX, area.maxX),
+            y: start(frame.minY, frame.height, size.height, down, area.minY, area.maxY)
+        )
+    }
+}
+
 /// Takes a window to a frame over a moment instead of at once. The Accessibility API has no
 /// animation of its own, so the frame is set again and again along the way. That happens off
 /// the main thread, by the clock: an app that is slow to answer costs the glide some of its
@@ -128,31 +177,34 @@ final class WindowGlide: @unchecked Sendable {
 
     /// Starts a glide, or with `animated` off sets the frame at once, after any glide that is
     /// still running has stopped. `landed` gets the frame the window took in the end. It is not
-    /// called for a glide that a newer one for the same window took over.
-    func run(_ window: AXUIElement, from: CGRect, to: CGRect, animated: Bool, fps: Int, landed: @escaping @MainActor (CGRect?) -> Void) {
+    /// called for a glide that a newer one for the same window took over. With an area, a window that
+    /// does not get as small as asked stays inside it.
+    func run(_ window: AXUIElement, from: CGRect, to: CGRect, inside area: CGRect? = nil, animated: Bool, fps: Int, landed: @escaping @MainActor (CGRect?) -> Void) {
         lock.lock()
         newest += 1
         let ticket = newest
         newestWindow = window
         lock.unlock()
         let tick = 1 / Double(min(max(fps, 30), 120))
+        // A window that only grows gets the size it is asked to, or a smaller one.
+        let shrinks = to.width < from.width || to.height < from.height
+        let fit = area.map { WindowFit(asked: to, area: $0) }
         queue.async { [self] in
             if animated {
                 // A step that an app takes too long over is given up, not waited for.
                 AXUIElementSetMessagingTimeout(window, 0.25)
                 let start = CACurrentMediaTime()
                 var last = from
+                var spot = from.origin
                 var sizes = true
+                // The size a window stays at, on the sides that did not follow the last step.
+                var stuck = CGSize.zero
                 while true {
                     let now = CACurrentMediaTime()
                     guard now - start < Self.limit else { break }
-                    lock.lock()
-                    let newer = newest != ticket
-                    let sameWindow = newestWindow.map { CFEqual($0, window) } ?? false
-                    lock.unlock()
-                    if newer {
+                    if let taken = overtaken(ticket, window) {
                         // The same window is on a new way from here. Another window: this one lands now.
-                        if sameWindow { return }
+                        if taken == .bySame { return }
                         break
                     }
                     let k = Self.progress(now - start)
@@ -165,16 +217,23 @@ final class WindowGlide: @unchecked Sendable {
                     if abs(next.minX - to.minX) < 1, abs(next.minY - to.minY) < 1, abs(next.width - to.width) < 1, abs(next.height - to.height) < 1 { break }
                     // A growing window moves first and a shrinking one shrinks first, so that
                     // between the two calls it never reaches past where it started or will end.
+                    // The place comes once more when a side turned out to stay as large as it was.
                     let grows = next.width * next.height >= last.width * last.height
                     var failed = false
-                    for part in grows ? [0, 1] : [1, 0] {
+                    for part in grows ? [0, 1, 0] : [1, 0] {
                         var result = AXError.success
-                        if part == 0, next.origin != last.origin {
-                            result = AXWindow.setOrigin(window, next.origin)
-                        } else if part == 1, sizes, next.size != last.size {
+                        if part == 0 {
+                            let place = fit?.corner(next, taking: stuck) ?? next.origin
+                            if place != spot { result = AXWindow.setOrigin(window, place) }
+                            spot = place
+                        } else if sizes, next.size != last.size {
                             result = AXWindow.setSize(window, next.size)
                             // A window that cannot be sized still glides to its place.
                             if result != .success, result != .cannotComplete, result != .invalidUIElement { sizes = false }
+                            if shrinks, fit != nil, result != .cannotComplete, result != .invalidUIElement, let size = AXWindow.size(window) {
+                                stuck.width = sizes && size.width <= next.width + 1 ? 0 : size.width
+                                stuck.height = sizes && size.height <= next.height + 1 ? 0 : size.height
+                            }
                         }
                         if result == .cannotComplete || result == .invalidUIElement { failed = true }
                     }
@@ -187,11 +246,59 @@ final class WindowGlide: @unchecked Sendable {
                 // Back to the usual patience for the frame that has to hold.
                 AXUIElementSetMessagingTimeout(window, 0)
             }
-            AXWindow.setFrame(window, to)
+            var place = to.origin
+            if let fit, shrinks {
+                // The size first: what the window makes of it decides where it goes.
+                AXWindow.setSize(window, to.size)
+                if let size = AXWindow.size(window) { place = fit.corner(to, taking: size) }
+            }
+            AXWindow.setFrame(window, CGRect(origin: place, size: to.size))
+            if let fit { settle(window, fit, at: place, shrinks: shrinks, ticket: ticket) }
+            if animated || fit != nil, overtaken(ticket, window) == .bySame { return }
             let end = AXWindow.frame(window)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { landed(end) }
             }
+        }
+    }
+
+    private enum Overtaken { case bySame, byOther }
+
+    /// Whether a newer glide was asked for since, and for which window.
+    private func overtaken(_ ticket: Int, _ window: AXUIElement) -> Overtaken? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard newest != ticket else { return nil }
+        return newestWindow.map { CFEqual($0, window) } ?? false ? .bySame : .byOther
+    }
+
+    /// Looks at a window for a moment after its last frame. Some apps take a size late or bit by bit, and
+    /// some make a window larger again once they have laid it out. So each size that two looks in a row
+    /// find gets its place, once. A window that got what it was asked for is only looked at. One that only
+    /// had to grow, and did, is not looked at any longer.
+    private func settle(_ window: AXUIElement, _ fit: WindowFit, at start: CGPoint, shrinks: Bool, ticket: Int) {
+        guard var size = AXWindow.size(window) else { return }
+        let fits = abs(size.width - fit.asked.width) <= 1 && abs(size.height - fit.asked.height) <= 1
+        guard shrinks || !fits else { return }
+        AXUIElementSetMessagingTimeout(window, 0.25)
+        defer { AXUIElementSetMessagingTimeout(window, 0) }
+        var spot = start
+        var calm = 0
+        for _ in 0..<50 {
+            Thread.sleep(forTimeInterval: 0.02)
+            // A hand on the window, or a newer glide, has the last word.
+            guard overtaken(ticket, window) == nil, !FocusCheck.dragging, let now = AXWindow.frame(window) else { return }
+            calm = now.size == size ? calm + 1 : 0
+            size = now.size
+            let large = fit.tooLarge(size)
+            if calm == 1 {
+                let place = fit.corner(fit.asked, taking: size)
+                let off = abs(now.minX - place.x) > 1 || abs(now.minY - place.y) > 1
+                if place != spot || (large && off) { AXWindow.setOrigin(window, place) }
+                spot = place
+            }
+            // One that is still too large may only be slow, and is watched longer.
+            if calm >= (large ? 25 : 10) { return }
         }
     }
 }
