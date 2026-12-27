@@ -316,6 +316,65 @@ enum TallyCheck {
         maybe 5 | 5
         I may need 3 more | 3
         """),
+        Group("Words with hyphens", phase: 6, """
+        T-shirt $20 | $20.00
+        Wi-Fi $10 | $10.00
+        $30 check-in fee | $30.00
+        x-ray $200 | $200.00
+        COVID-19 test $40 | $40.00
+        F-150 $30,000 | $30,000.00
+        and/or $5 | $5.00
+        3-night stay x $180 | $540.00
+        10-pack batteries $12 | $12.00
+        2 T-shirts x $20 | $40.00
+        5km-3km | 2 km
+        $50-$20 | $30.00
+        4 people-1 | 3
+        rent = $1,000 | $1,000.00
+        tax = 8% | 8%
+        rent-tax | $920.00
+        rent-5 | $995.00
+        tax-free $50 | $50.00
+        """),
+        Group("Rates and counts", phase: 6, """
+        40 hours x $25/hour | $1,000.00
+        40 hours x $25 per hour | $1,000.00
+        $25/hour x 40 hours | $1,000.00
+        5 days x $60/day | $300.00
+        2 people x $50/day x 5 days | $500.00
+        3 x $25/hour | $75.00/h
+        300 km x 6 L/100km | 18 L
+        100 km / 50 km/h | 2 h
+        4 nights x $180 / 2 people | $360.00
+        # A count written on its x |
+        3x $25 | $75.00
+        3x $25 shirts | $75.00
+        3x eggs $2 | $6.00
+        2x $5 + 3x $4 | $22.00
+        $25 x3 | $75.00
+        $25 shirt x3 | $75.00
+        4 nights x3 | 12
+        3x iPhone 15 $999 | $999.00
+        $60,000 BMW X5 | $60,000.00
+        2 x4 lumber $5 | $5.00
+        # A sum goes on across a place |
+        4 nights at Hilton x $180 | $720.00
+        4 nights at the Hilton in Paris x $180 | $720.00
+        3 tickets to Hanoi x $50 | $150.00
+        3 bags of rice x $20 | $60.00
+        $180 at Hilton + $50 | $230.00
+        5 °C to -3 °C | -3 °C
+        5 in pipe / 2 | 2.5 in
+        10% off lunch $20 | $18.00
+        """),
+        Group("Launcher, hyphens and counts", phase: 6, launcher: true, """
+        3x $25 | $75.00
+        40 hours x $25/hour | $1,000.00
+        wi-fi |
+        t-shirt $20 |
+        windows 11 x64 |
+        covid-19 |
+        """),
         Group("More tags and functions", phase: 6, """
         $12 coffee #food #treat | $12.00
         $8 bus #travel | $8.00
