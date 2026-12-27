@@ -30,3 +30,4 @@ for PART in $ORDER; do
 done
 section "end"; cp /tmp/trace.txt "$OUT/trace.txt"; kill $ASKER $STUB 2>/dev/null; quit || force; crashes; head -20 "$OUT/perch-err.log"; head "$OUT/stub-err.txt"
 echo "TRIED $TRIED COUNTED $COUNTED VOID $VOIDS"; [ "$COUNTED" -ge 10 ] && [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"
+# run 1798411036
