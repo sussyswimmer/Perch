@@ -355,7 +355,23 @@ enum TallyCheck {
         2 x 3-day pass $45 | $90.00
         $45 x 3-day pass | $135.00
         27-in to cm | 68.58 cm
+        $300 27-in monitor | $300.00
+        $45 for a 3-day pass | $45.00
+        $999 MacBook 14-inch | $999.00
+        $8 for a 12-pack + $2 | $10.00
+        2 x 27-in monitor $300 | $600.00
+        2 x 3-day pass 45 USD | $90.00
+        # The size counts when the price is for each of its unit |
+        2 x 8-hour shifts x $25/hour | $400.00
+        2 8-hour shifts x $25/hour | $400.00
+        5 8-hour days x $30/hour | $1,200.00
+        3x 8-hour shift x $25/hour | $600.00
+        2 5-kg bags x $12/kg | $120.00
+        # A dash before the price |
         T-shirt - $20 | $20.00
+        5-star hotel - $200 | $200.00
+        7-in-1 hub - $40 | $40.00
+        Refund - $20 | -$20.00
         """),
         Group("Rates and counts", phase: 6, """
         40 hours x $25/hour | $1,000.00
@@ -372,6 +388,13 @@ enum TallyCheck {
         3 nights x $120/night | $360.00
         4 nights at Hilton x $180/night | $720.00
         3 people x $25 per person | $75.00
+        3 nights x 120 USD/night | $360.00
+        $120/night for 3 nights | $120.00
+        $25 per hour-20% | $20.00/h
+        $50/night-20% | $40.00
+        guests = 4 | 4
+        $600 / the guests | $150.00
+        $100 / people (4) | $25.00
         # A count written on its x |
         3x $25 | $75.00
         3x $25 shirts | $75.00
@@ -386,6 +409,16 @@ enum TallyCheck {
         2x 500g pasta $3 | $3.00
         1x 1TB SSD $80 | $80.00
         10x zoom lens $300 | $300.00
+        2x digital scale x $25 | $50.00
+        2x 500g pasta 3 dollars | $3.00
+        $45 in SF | $45.00
+        # A price is not lost to the size beside it |
+        8x10 rug $200 | $200.00
+        size 8-10 dress $30 | $30.00
+        W32/L34 jeans $50 | $50.00
+        $45,000 2022 bmw x3 | $45,000.00
+        $999 iPhone X + $50 case | $1,049.00
+        $100 / $20 | 5
         beer $6 (x2) + $3 | $9.00
         # A sum goes on across a place |
         4 nights at Hilton x $180 | $720.00
@@ -415,6 +448,9 @@ enum TallyCheck {
         2024 bmw x5 |
         7-in-1 hub |
         9-to-5 mac |
+        1-800-CONTACTS |
+        2x 32gb ram |
+        2x 3 kg | 6 kg
         covid-19 |
         """),
         Group("More tags and functions", phase: 6, """
