@@ -284,7 +284,7 @@ enum FinderExtras {
     }
 
     static func closeAll() {
-        TweakScript.run("tell application \"Finder\" to close every window", failure: "Could not close Finder's windows")
+        TweakScript.run("tell application \"Finder\" to close every window", failure: "Could not close the windows")
     }
 
     // MARK: Selection
@@ -317,11 +317,11 @@ enum FinderExtras {
             select others
         end tell
         """
-        TweakScript.run(source, failure: "Could not change Finder's selection")
+        TweakScript.run(source, failure: "Could not change the selection")
     }
 
     static func moveOrCopy(copy: Bool) {
-        TweakScript.run(selectionScript, failure: "Could not read Finder's selection") { answer in
+        TweakScript.run(selectionScript, failure: "Could not read the selection") { answer in
             let items = selected(answer ?? "")
             guard !items.isEmpty else {
                 if answer != nil { Tweaks.say("folder", "Nothing is selected in Finder") }
@@ -470,8 +470,8 @@ struct FolderMove {
     var said: (title: String, detail: String) {
         var notes: [String] = []
         if inside.count == 1 { notes.append(inside[0] + " cannot go into itself") } else if inside.count > 1 { notes.append(String(inside.count) + " folders cannot go into themselves") }
-        if stayed.count == 1 { notes.append(stayed[0] + " is already in " + folder) } else if stayed.count > 1 { notes.append(String(stayed.count) + " are already in " + folder) }
-        if failed > 0 { notes.append(String(failed) + " could not be reached") }
+        if stayed.count == 1 { notes.append(stayed[0] + " is already in " + folder) } else if stayed.count > 1 { notes.append(String(stayed.count) + " are already there") }
+        if failed > 0 { notes.append(String(failed) + (notes.isEmpty ? " could not be reached" : " not reached")) }
         let title = done == 0 ? (copy ? "Nothing was copied" : "Nothing was moved") : (copy ? "Copied " : "Moved ") + String(done) + (done == 1 ? " item" : " items")
         return (title, notes.isEmpty ? folder : notes.joined(separator: ", "))
     }
@@ -579,7 +579,7 @@ final class FinderWindows {
             TweakScript.run("tell application \"Finder\"\nactivate\nmake new Finder window to (POSIX file " + TweakScript.quoted(path) + " as alias)\nend tell", failure: "Could not open the window")
             return
         }
-        Tweaks.say("macwindow", "No closed Finder window to reopen")
+        Tweaks.say("macwindow", "No closed window to reopen")
     }
 }
 

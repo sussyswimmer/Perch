@@ -438,7 +438,7 @@ final class Swoop: ObservableObject {
                 try self.recorder.start()
             } catch {
                 self.pressedAt = nil
-                NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Swoop", detail: error.localizedDescription), hold: 4)
+                NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Swoop", detail: DictationProblem.brief(error.localizedDescription)), hold: 4)
                 return
             }
             self.voice = .listening
@@ -477,7 +477,7 @@ final class Swoop: ObservableObject {
             let words = (answer.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard answer.ok, !words.isEmpty else {
                 refresh()
-                NoticeCenter.shared.post(.info(symbol: "waveform", title: "Swoop", detail: answer.ok ? "No words were heard" : answer.error ?? "The words could not be written."), hold: 3)
+                NoticeCenter.shared.post(.info(symbol: "waveform", title: "Swoop", detail: answer.ok ? "No words were heard" : DictationProblem.brief(answer.error ?? "The words could not be written.")), hold: 3)
                 return
             }
             if typing { closeLine() }
@@ -506,16 +506,16 @@ final class Swoop: ObservableObject {
 
     /// A hold that heard nothing, and why.
     private func explain() {
-        let why: String
+        let why: (title: String, detail: String)
         if SpeechModel.shared.state != .ready {
-            why = "Speaking needs the speech model. Download it in Settings, Dictation"
+            why = ("Speech model missing", "Download it in Settings, Dictation")
         } else if Dictation.microphoneUnasked {
             Dictation.requestMicrophone()
             return
         } else {
-            why = "Allow the microphone in System Settings, Privacy & Security"
+            why = ("Microphone not allowed", "Allow Perch in Privacy & Security")
         }
-        NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Swoop", detail: why), hold: 4)
+        NoticeCenter.shared.post(.info(symbol: "mic.slash", title: why.title, detail: why.detail), hold: 4)
     }
 
     private func startMeter() {

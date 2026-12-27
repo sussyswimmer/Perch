@@ -102,8 +102,13 @@ final class DockController {
 
     /// How much of the bottom of the main display the bar itself takes, for window tiling. Zero
     /// while the dock is off, away, or hides by itself.
-    var reservedHeight: CGFloat {
-        guard Prefs.shared.dockEnabled, !Prefs.shared.autohide, !hidden, panel.isVisible else { return 0 }
+    var reservedHeight: CGFloat { Prefs.shared.autohide || hidden ? 0 : barHeight }
+
+    /// How far the bar reaches above the foot of the main display when it is up, also while it
+    /// hides by itself: what floats over the dock keeps clear of the place it comes back to. Zero
+    /// without a dock.
+    var barHeight: CGFloat {
+        guard Prefs.shared.dockEnabled, panel.isVisible else { return 0 }
         let iconSize = DockModel.shared.iconSize(preferred: Prefs.shared.iconSize, spacing: Prefs.shared.spacing)
         return max(panel.frame.height - DockMetrics.headroom(iconSize: iconSize), 0)
     }

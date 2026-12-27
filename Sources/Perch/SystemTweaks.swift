@@ -195,7 +195,7 @@ enum NotificationTweaks {
                     if let app, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
                         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
                     } else {
-                        Tweaks.say("menubar.rectangle", missing)
+                        Tweaks.say("menubar.rectangle", missing + " was not found", "It is not in the menu bar")
                     }
                 }
             }
@@ -206,13 +206,13 @@ enum NotificationTweaks {
         QuickCommand(id: "clearnotifications", title: "Clear Notifications", symbol: "bell.slash.fill", keywords: ["clear", "notifications", "dismiss", "banners"]) { NotificationTweaks.clear() },
         QuickCommand(id: "topnotification", title: "Click Top Notification", symbol: "bell.badge.fill", keywords: ["click", "open", "notification", "top", "latest"]) { NotificationTweaks.pressTop() },
         QuickCommand(id: "nowplayingmenu", title: "Show Now Playing", symbol: "play.circle.fill", keywords: ["now", "playing", "music", "menu", "bar"]) {
-            NotificationTweaks.menuExtra(["now playing", "now-playing", "nowplaying"], app: nil, missing: "Now Playing is not in the menu bar")
+            NotificationTweaks.menuExtra(["now playing", "now-playing", "nowplaying"], app: nil, missing: "Now Playing")
         },
         QuickCommand(id: "passwordsmenu", title: "Show Passwords", symbol: "key.fill", keywords: ["passwords", "keychain", "menu", "bar"]) {
-            NotificationTweaks.menuExtra(["password"], app: "com.apple.Passwords", missing: "Passwords is not in the menu bar")
+            NotificationTweaks.menuExtra(["password"], app: "com.apple.Passwords", missing: "Passwords")
         },
         QuickCommand(id: "weathermenu", title: "Show Weather", symbol: "cloud.sun.fill", keywords: ["weather", "forecast", "menu", "bar"]) {
-            NotificationTweaks.menuExtra(["weather"], app: "com.apple.weather", missing: "Weather is not in the menu bar")
+            NotificationTweaks.menuExtra(["weather"], app: "com.apple.weather", missing: "Weather")
         },
     ]
 }
@@ -676,7 +676,7 @@ final class SystemToggles: ObservableObject {
     func flip(_ id: String) {
         DispatchQueue.global(qos: .userInitiated).async {
             guard let now = Self.state(id) else {
-                DispatchQueue.main.async { MainActor.assumeIsolated { Tweaks.say(SystemToggles.symbol(id), SystemToggles.title(id) + " is not available on this Mac") } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { Tweaks.say(SystemToggles.symbol(id), SystemToggles.title(id), "Not available on this Mac") } }
                 return
             }
             let done = Self.set(id, !now)
@@ -685,7 +685,7 @@ final class SystemToggles: ObservableObject {
                     if done {
                         Tweaks.say(SystemToggles.symbol(id), SystemToggles.title(id) + (now ? " off" : " on"))
                     } else {
-                        Tweaks.say("exclamationmark.triangle.fill", "Could not change " + SystemToggles.title(id))
+                        Tweaks.say("exclamationmark.triangle.fill", SystemToggles.title(id), "It could not be changed")
                     }
                     SystemToggles.shared.read()
                 }

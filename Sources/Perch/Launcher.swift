@@ -1509,8 +1509,9 @@ final class Launcher: ObservableObject {
     private func builtin(_ id: String) {
         if id.hasPrefix("util.") {
             let result = LauncherUtilities.run(String(id.dropFirst(5)))
+            let said = Notice.lines(result.note)
             hide()
-            NoticeCenter.shared.post(.info(symbol: result.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", title: result.note, detail: ""), hold: 2.5)
+            NoticeCenter.shared.post(.info(symbol: result.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", title: said.title, detail: said.detail), hold: 2.5)
             return
         }
         if id.hasPrefix("timer."), let seconds = Double(id.dropFirst(6)) {
@@ -1546,9 +1547,9 @@ final class Launcher: ObservableObject {
             if !shown { show() }
             showQuicklinkForm()
         case "ai.undo":
-            let note = AIControl.undoFileChanges()
+            let said = Notice.lines(AIControl.undoFileChanges())
             hide()
-            NoticeCenter.shared.post(.info(symbol: "arrow.uturn.backward.circle.fill", title: note, detail: ""), hold: 3)
+            NoticeCenter.shared.post(.info(symbol: "arrow.uturn.backward.circle.fill", title: said.title, detail: said.detail), hold: 3)
         case "settings":
             openSettings()
         case "chat":
@@ -1583,13 +1584,14 @@ final class Launcher: ObservableObject {
     private func startTimer(_ seconds: Double) {
         hide()
         let note: String
-        if FocusSession.shared.active {
+        let running = FocusSession.shared.active
+        if running {
             note = "A focus session is running"
         } else {
             Countdown.shared.start(for: seconds)
-            note = LauncherUtilities.spoken(seconds) + " timer started"
+            note = "Timer started"
         }
-        NoticeCenter.shared.post(.info(symbol: "timer", title: note, detail: ""), hold: 2)
+        NoticeCenter.shared.post(.info(symbol: "timer", title: note, detail: running ? "" : LauncherUtilities.spoken(seconds) + " timer"), hold: 2)
     }
 
     private var portsRead = Date.distantPast
@@ -1623,8 +1625,8 @@ final class Launcher: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         ProcessTools.shared.free(entry)
-        let note = ProcessTools.shared.note ?? ("Asked " + entry.command + " to quit")
-        NoticeCenter.shared.post(.info(symbol: "bolt.horizontal.circle.fill", title: note, detail: ""), hold: 3)
+        let said = Notice.lines(ProcessTools.shared.note ?? ("Asked " + entry.command + " to quit"))
+        NoticeCenter.shared.post(.info(symbol: "bolt.horizontal.circle.fill", title: said.title, detail: said.detail), hold: 3)
     }
 
     private func copyOut(_ text: String, _ note: String) {

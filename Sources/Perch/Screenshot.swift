@@ -387,7 +387,7 @@ final class Screenshotter: ObservableObject {
 
     private func finish(_ image: CGImage?, scale: CGFloat, place: CGRect?) {
         guard let image else {
-            say("exclamationmark.triangle.fill", "No screenshot", "Check Screen Recording in Settings, Permissions", hold: 5)
+            say("exclamationmark.triangle.fill", "No screenshot", "Check Screen Recording in Settings", hold: 5)
             return
         }
         adopt(Shot(image: image, scale: scale, place: place))

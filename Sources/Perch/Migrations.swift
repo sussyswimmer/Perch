@@ -204,12 +204,12 @@ enum LayoutDisk {
             return
         }
         // Without the ending, which a notice has no room for.
-        say(url, "could not be read", "Kept as " + place.deletingPathExtension().lastPathComponent)
+        say(url, "was not read", "Kept: " + place.deletingPathExtension().lastPathComponent)
     }
 
     private static func block(_ url: URL, _ why: String) {
         blocked.insert(url)
-        say(url, "cannot be saved", why)
+        say(url, "is not saved", why)
     }
 
     /// A file was read, and would be saved like this without a change.
@@ -228,7 +228,7 @@ enum LayoutDisk {
             held[url] = data
         } catch {
             NSLog("Perch: %@ could not be saved: %@", url.lastPathComponent, error.localizedDescription)
-            if unsaved.insert(url).inserted { say(url, "cannot be saved", "Perch cannot write " + url.lastPathComponent) }
+            if unsaved.insert(url).inserted { say(url, "is not saved", "Perch cannot write " + url.lastPathComponent) }
         }
     }
 

@@ -393,11 +393,11 @@ final class DockModel: ObservableObject {
         let url = location(of: item)
         NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
             guard let error else { return }
-            let detail = FileManager.default.fileExists(atPath: url.path) ? error.localizedDescription : "It was moved or deleted"
+            let detail = FileManager.default.fileExists(atPath: url.path) ? error.localizedDescription : "Not opened: it was moved or deleted"
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.launching.remove(item.id)
-                    NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: "Could not open " + self.name(for: item.path), detail: detail), hold: 5)
+                    NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: self.name(for: item.path), detail: detail), hold: 5)
                 }
             }
         }

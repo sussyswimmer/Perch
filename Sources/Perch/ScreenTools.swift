@@ -169,7 +169,7 @@ final class CameraMirror: ObservableObject {
                     if granted {
                         CameraMirror.shared.build()
                     } else {
-                        NoticeCenter.shared.post(.info(symbol: "video.slash.fill", title: "The camera is not allowed", detail: "Allow Perch under Privacy & Security, Camera"), hold: 5)
+                        NoticeCenter.shared.post(.info(symbol: "video.slash.fill", title: "The camera is not allowed", detail: "Allow Perch in Privacy & Security"), hold: 5)
                     }
                 }
             }
