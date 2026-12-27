@@ -64,7 +64,7 @@ enum Features {
     }
 
     private static func off(_ name: String, _ pane: String) {
-        NoticeCenter.shared.post(.info(symbol: "switch.2", title: name + " is switched off", detail: "Turn it on in Settings, " + pane), hold: 4)
+        NoticeCenter.shared.post(.info(symbol: "switch.2", title: name + " is off", detail: "Turn it on in Settings, " + pane), hold: 4)
     }
 
     static func run(_ id: String) {

@@ -106,7 +106,7 @@ final class ProcessTools: ObservableObject {
 
     private func allowed(_ process: RunningProcess) -> Bool {
         if process.id <= 1 || process.id == ProcessInfo.processInfo.processIdentifier || Self.guarded.contains(process.name) {
-            note = process.name + " is left alone: stopping it would end your session or Perch itself."
+            note = process.name + " is left alone. It keeps your session or Perch going."
             return false
         }
         return true
@@ -117,7 +117,7 @@ final class ProcessTools: ObservableObject {
         if kill(process.id, signal) == 0 {
             note = (signal == SIGKILL ? "Force quit " : "Asked ") + process.name + (signal == SIGKILL ? "." : " to quit.")
         } else {
-            note = process.name + " belongs to " + process.user + ", and macOS did not let Perch stop it."
+            note = process.name + " belongs to " + process.user + ". macOS did not let Perch stop it."
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { ProcessTools.shared.refresh() } }
     }
@@ -133,7 +133,7 @@ final class ProcessTools: ObservableObject {
             return
         }
         guard allowed(process) else { return }
-        note = app.terminate() ? "Asked " + process.name + " to quit." : process.name + " could not be asked to quit. Force Quit ends it, without saving."
+        note = app.terminate() ? "Asked " + process.name + " to quit." : process.name + " did not quit. Force Quit ends it, without saving."
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { ProcessTools.shared.refresh() } }
     }
 
@@ -184,7 +184,7 @@ final class ProcessTools: ObservableObject {
     /// Stops what listens on a port.
     func free(_ port: ListeningPort) {
         guard let owner = process(port.pid) else {
-            note = "The process on port " + String(port.port) + " is gone."
+            note = "Nothing listens on port " + String(port.port) + "."
             refresh()
             return
         }

@@ -120,7 +120,7 @@ final class FileTools: ObservableObject {
     func cleanNow() -> String {
         let board = NSPasteboard.general
         guard let text = board.string(forType: .string) else { return "There is no text on the clipboard." }
-        guard let cleaned = LinkCleaner.clean(text) else { return "Nothing to take out: no link with tracking parameters is on the clipboard." }
+        guard let cleaned = LinkCleaner.clean(text) else { return "No link to clean is on the clipboard." }
         board.clearContents()
         board.setString(cleaned, forType: .string)
         lastCount = board.changeCount
@@ -230,7 +230,7 @@ final class DiskImages: ObservableObject {
         scan()
         for image in images where !known.contains(image.path) {
             known.insert(image.path)
-            NoticeCenter.shared.post(.info(symbol: "shippingbox.fill", title: image.lastPathComponent, detail: "Install it from the Perch panel, under Tools"), hold: 5)
+            NoticeCenter.shared.post(.info(symbol: "shippingbox.fill", title: image.lastPathComponent, detail: "Install it from Perch, under Tools"), hold: 5)
         }
     }
 
@@ -247,40 +247,42 @@ final class DiskImages: ObservableObject {
                     tools.busy = nil
                     tools.note = result.text
                     tools.scan()
-                    NoticeCenter.shared.post(.info(symbol: result.done ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", title: result.done ? "Installed" : "Not installed", detail: result.text), hold: 5)
+                    let said = Notice.lines(result.text)
+                    NoticeCenter.shared.post(.info(symbol: result.done ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", title: said.title, detail: said.detail), hold: 5)
                     if !result.done, result.open { NSWorkspace.shared.open(image) }
                 }
             }
         }
     }
 
+    /// The text has two sentences at most, one for each line of the notice.
     private nonisolated static func work(_ image: URL, trash: Bool) -> (done: Bool, text: String, open: Bool) {
         let attached = runProcess("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-plist", image.path])
         guard attached.status == 0, let data = attached.output.data(using: .utf8),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let entities = plist["system-entities"] as? [[String: Any]],
               let mount = entities.compactMap({ $0["mount-point"] as? String }).first
-        else { return (false, "The image did not open. It may ask for a license or a password; open it yourself.", true) }
+        else { return (false, "The image did not open. It may ask for a license or a password.", true) }
         defer { runProcess("/usr/bin/hdiutil", ["detach", mount, "-quiet"]) }
         let root = URL(fileURLWithPath: mount)
         let apps = ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []).filter { $0.pathExtension == "app" }
         guard apps.count == 1, let app = apps.first else {
-            return (false, apps.isEmpty ? "There is no app in the image, so it was opened instead." : "There is more than one app in the image, so it was opened instead.", true)
+            return (false, apps.isEmpty ? "There is no app in the image. It was opened instead." : "The image has several apps. It was opened instead.", true)
         }
         let target = URL(fileURLWithPath: "/Applications").appendingPathComponent(app.lastPathComponent)
         let name = app.deletingPathExtension().lastPathComponent
         if FileManager.default.fileExists(atPath: target.path) {
             let open = NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL.path == target.standardizedFileURL.path }
-            if open { return (false, "Quit " + name + " first, then install again.", false) }
+            if open { return (false, "Quit " + name + " first. Then install again.", false) }
             // The copy that is there goes to the Trash, where it can be taken back.
             guard (try? FileManager.default.trashItem(at: target, resultingItemURL: nil)) != nil else {
-                return (false, "The " + name + " in Applications could not be moved to the Trash.", false)
+                return (false, "The old copy is in the way. It could not be moved to the Trash.", false)
             }
         }
         guard runProcess("/usr/bin/ditto", [app.path, target.path]).status == 0 else {
-            return (false, name + " could not be copied to Applications.", false)
+            return (false, "The app was not installed. It could not be copied to Applications.", false)
         }
         if trash { try? FileManager.default.trashItem(at: image, resultingItemURL: nil) }
-        return (true, name + " is in Applications." + (trash ? " The image went to the Trash." : ""), false)
+        return (true, "Installed " + name + ". " + (trash ? "The image went to the Trash." : "It is in Applications."), false)
     }
 }

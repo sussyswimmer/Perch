@@ -314,7 +314,7 @@ final class ListenProcess: @unchecked Sendable {
     }
 
     private func send(_ fields: [String: String], timeout: TimeInterval) async -> Answer {
-        guard available else { return .failure("Perch Listen is missing from this copy of Perch.") }
+        guard available else { return .failure("Perch Listen is missing from Perch.") }
         return await withCheckedContinuation { continuation in
             lock.lock()
             if let problem = startIfNeeded() {
@@ -470,7 +470,7 @@ final class DictationRecorder: @unchecked Sendable {
         let source = input.outputFormat(forBus: 0)
         guard source.sampleRate > 0, source.channelCount > 0 else { throw DictationProblem("No microphone is connected.") }
         guard let target = Self.format, let converter = AVAudioConverter(from: source, to: target) else {
-            throw DictationProblem("The microphone's sound could not be read.")
+            throw DictationProblem("The microphone could not be read.")
         }
         lock.withLock {
             samples = []
@@ -485,7 +485,8 @@ final class DictationRecorder: @unchecked Sendable {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            throw DictationProblem("The microphone did not start. " + error.localizedDescription)
+            NSLog("Perch: the microphone did not start: %@", error.localizedDescription)
+            throw DictationProblem("The microphone did not start.")
         }
         let observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.changed?() }
@@ -573,6 +574,12 @@ struct DictationProblem: Error, LocalizedError {
     let text: String
     init(_ text: String) { self.text = text }
     var errorDescription: String? { text }
+
+    /// The first sentence of a problem, without its stop: a notice has no room for more.
+    static func brief(_ text: String) -> String {
+        let first = text.range(of: ". ").map { String(text[..<$0.lowerBound]) } ?? text
+        return first.hasSuffix(".") ? String(first.dropLast()) : first
+    }
 }
 
 // MARK: Keys
@@ -738,7 +745,7 @@ final class Dictation: ObservableObject {
     private func deviceChanged() {
         guard phase == .listening else { return }
         cancel()
-        NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: "The microphone changed. Hold the key again"), hold: 3)
+        NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "The microphone changed", detail: "Hold the key again"), hold: 3)
     }
 
     var trigger: RingTrigger { RingTrigger(rawValue: SystemPrefs.shared.dictationKey) ?? .rightCommand }
@@ -792,7 +799,7 @@ final class Dictation: ObservableObject {
         do {
             try recorder.start()
         } catch {
-            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: error.localizedDescription), hold: 4)
+            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: DictationProblem.brief(error.localizedDescription)), hold: 4)
             return
         }
         handsFree = false
@@ -870,7 +877,7 @@ final class Dictation: ObservableObject {
             }
             guard answer.ok else {
                 DictationHUD.shared.hide()
-                NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle", title: "Dictation", detail: answer.error ?? "The words could not be written."), hold: 4)
+                NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle", title: "Dictation", detail: DictationProblem.brief(answer.error ?? "The words could not be written.")), hold: 4)
                 return
             }
             let words = answer.text ?? ""
@@ -906,7 +913,8 @@ final class Dictation: ObservableObject {
         do {
             try data.write(to: file, options: .atomic)
         } catch {
-            return .failure("The recording could not be saved for a moment. " + error.localizedDescription)
+            NSLog("Perch: a recording could not be saved: %@", error.localizedDescription)
+            return .failure("The recording could not be saved.")
         }
         return await ListenProcess.shared.text(file, models: models)
     }
@@ -951,7 +959,7 @@ final class Dictation: ObservableObject {
             NoticeCenter.shared.post(.info(symbol: "arrow.down.circle", title: "Dictation", detail: "The speech model is still on its way"), hold: 3)
             return
         case .missing, .failed:
-            NoticeCenter.shared.post(.info(symbol: "arrow.down.circle", title: "Dictation needs its speech model", detail: "Download it in Settings, Dictation"), hold: 4)
+            NoticeCenter.shared.post(.info(symbol: "arrow.down.circle", title: "Speech model missing", detail: "Download it in Settings, Dictation"), hold: 4)
             MenuPanel.shared.openSettings(.dictation)
             return
         }
@@ -961,7 +969,7 @@ final class Dictation: ObservableObject {
         case .authorized:
             break
         default:
-            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Perch may not use the microphone", detail: "Allow it in System Settings, Privacy & Security, Microphone"), hold: 5)
+            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Microphone not allowed", detail: "Allow Perch in Privacy & Security"), hold: 5)
             Self.openMicrophoneSettings()
         }
     }

@@ -294,7 +294,7 @@ final class WindowMover {
     /// Does an action to the window in front.
     func perform(_ action: WindowAction) {
         guard AX.trusted else {
-            NoticeCenter.shared.post(.info(symbol: "macwindow.on.rectangle", title: "Moving windows needs Accessibility", detail: "Allow Perch in Settings, Windows"), hold: 5)
+            NoticeCenter.shared.post(.info(symbol: "macwindow.on.rectangle", title: "Moving needs Accessibility", detail: "Allow Perch in Settings, Windows"), hold: 5)
             return
         }
         // Perch's own windows answer Accessibility on this thread, which would wait for itself.

@@ -542,7 +542,7 @@ final class WindowSwitcher: ObservableObject {
             if let id {
                 guard await bring(id, of: app, title: title, frame: frame, turn: turn) == .missed else { return }
                 await MainActor.run {
-                    NoticeCenter.shared.post(.info(symbol: "macwindow.on.rectangle", title: "Perch cannot go to that window", detail: "It is on another desktop or in full screen"), hold: 4)
+                    NoticeCenter.shared.post(.info(symbol: "macwindow.on.rectangle", title: "Could not go to that window", detail: "On another desktop or in full screen"), hold: 4)
                 }
             } else if let url = app.bundleURL {
                 // An app with no window: Launch Services brings it forward and lets it open one.

@@ -127,7 +127,7 @@ final class TextGrab {
         NotchController.shared.collapseAll()
         guard CGPreflightScreenCaptureAccess() else {
             CGRequestScreenCaptureAccess()
-            NoticeCenter.shared.post(.info(symbol: "text.viewfinder", title: "Screen Recording needed", detail: "Allow Perch in the window that opened, then quit and reopen Perch"), hold: 7)
+            NoticeCenter.shared.post(.info(symbol: "text.viewfinder", title: "Screen Recording needed", detail: "Allow it, then quit and reopen Perch"), hold: 7)
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
             return
         }
@@ -169,7 +169,7 @@ final class TextGrab {
             // A moment for the box to leave the screen before the picture is taken.
             try? await Task.sleep(for: .milliseconds(120))
             guard let content = try? await SCShareableContent.current, let display = content.displays.first(where: { $0.displayID == number }) else {
-                NoticeCenter.shared.post(.info(symbol: "text.viewfinder", title: "Could not read the screen", detail: "Check Screen Recording for Perch, then reopen Perch"), hold: 6)
+                NoticeCenter.shared.post(.info(symbol: "text.viewfinder", title: "Could not read the screen", detail: "Check Screen Recording, reopen Perch"), hold: 6)
                 return
             }
             let setup = SCStreamConfiguration()
