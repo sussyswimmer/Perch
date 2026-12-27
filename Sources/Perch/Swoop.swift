@@ -94,6 +94,10 @@ final class Swoop: ObservableObject {
             }
         }
         recorder.changed = { Swoop.shared.dropVoice() }
+        // The screen locks or another user takes over: a key let go then is never seen.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Swoop.shared.dropVoice() }
+        }
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 Swoop.shared.dropVoice()
