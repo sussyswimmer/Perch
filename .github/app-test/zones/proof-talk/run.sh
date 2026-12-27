@@ -40,3 +40,4 @@ step 19
 step 20
 section "end"; kill $ASKER $STUB 2>/dev/null; quit || force; crashes; head -20 "$OUT/perch-err.log"; cat "$OUT/stub-err.txt" | head
 echo "TRIED $TRIED COUNTED $COUNTED VOID $VOIDS"; [ "$COUNTED" -ge 40 ] && [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"
+# run 1798397008
