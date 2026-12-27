@@ -219,6 +219,16 @@ struct CleanupContext: Sendable {
         return ignored.contains { Self.path(path, isIn: $0) }
     }
 
+    /// True for a path that has to stay where it is: one the user said to skip, or a folder with
+    /// such a path in it, which would take it along.
+    func keeps(_ url: URL) -> Bool { skips(url) || holdsSkipped(url) }
+
+    /// True for a folder that is not on the skip list itself but has something in it that is.
+    func holdsSkipped(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return !skips(url) && ignored.contains { Self.path($0, isIn: path) }
+    }
+
     /// The open app that a folder of that name belongs to, if one is open. Matches the bundle
     /// identifier, the maker's part of it ("Google" for com.google.Chrome), or the app's name.
     func user(of name: String, ownerID: String? = nil) -> RunningApp? {

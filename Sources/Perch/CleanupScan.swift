@@ -311,14 +311,30 @@ struct CleanupMoved: Sendable {
     var failed = 0
     /// Rows left where they were because their app was open.
     var skipped = 0
+    /// Files and folders left where they were because the user skips them, or something in them.
+    var kept = 0
     var bytes: Int64 = 0
 
     /// What the user reads after a move.
     var summary: String {
         var text = "Moved " + DiskSize.text(bytes) + " to the Trash."
         if skipped > 0 { text += " " + String(skipped) + (skipped == 1 ? " item was" : " items were") + " in use and stayed." }
+        text += keptNote
         if failed > 0 { text += " " + String(failed) + (failed == 1 ? " item" : " items") + " could not be moved." }
-        return text + " Empty the Trash to get the room back."
+        return moved > 0 ? text + " Empty the Trash to get the room back." : text
+    }
+
+    /// What stayed for the skip list, as a sentence with a space before it, or nothing.
+    var keptNote: String {
+        kept == 0 ? "" : " " + String(kept) + (kept == 1 ? " item" : " items") + " stayed, as your skip list says."
+    }
+
+    mutating func add(_ other: CleanupMoved) {
+        moved += other.moved
+        failed += other.failed
+        skipped += other.skipped
+        kept += other.kept
+        bytes += other.bytes
     }
 }
 
@@ -334,7 +350,8 @@ enum CleanupTrash {
 
     /// Moves the rows to the Trash with FileManager.trashItem, and nothing else: nothing here
     /// deletes. A folder that empties keeps existing. A launch agent is stopped first. A cache
-    /// whose app opened since the scan stays where it is.
+    /// whose app opened since the scan stays where it is, and so does what the user skips: a row can
+    /// be a folder with a skipped folder in it, and then the part of it that holds that one stays.
     static func move(_ rows: [CleanupItem], context: CleanupContext) -> CleanupMoved {
         var result = CleanupMoved()
         let agents = context.library("LaunchAgents").standardizedFileURL.path
@@ -344,7 +361,13 @@ enum CleanupTrash {
                 continue
             }
             var any = false
+            var stayed: Int64 = 0
             for target in targets(of: row) {
+                if context.keeps(target) {
+                    result.kept += 1
+                    stayed += DiskSize.of(target)
+                    continue
+                }
                 guard CleanupGuard.movable(target, in: context) else {
                     result.failed += 1
                     continue
@@ -360,7 +383,7 @@ enum CleanupTrash {
                     result.failed += 1
                 }
             }
-            if any { result.bytes += row.bytes }
+            if any { result.bytes += max(0, row.bytes - stayed) }
         }
         return result
     }
@@ -387,7 +410,9 @@ enum CleanupConfirm {
                 for member in row.members { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
                 out.append(CleanupReviewLine(id: out.count, path: String(row.members.count) + " files from " + context.shows(row.url), size: size))
             } else if row.empties {
-                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + "/ (what is in it)", size: size))
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + (context.holdsSkipped(row.url) ? "/ (what is in it, without what you skip)" : "/ (what is in it)"), size: size))
+            } else if context.keeps(row.url) {
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + " (stays: it is on your skip list, or something in it is)", size: ""))
             } else {
                 out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url), size: size))
             }

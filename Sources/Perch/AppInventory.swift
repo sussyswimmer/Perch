@@ -398,29 +398,44 @@ final class AppCenter: ObservableObject {
     private func move(_ app: AppEntry, _ rows: [CleanupItem], context: CleanupContext, reset: Bool) {
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = CleanupTrash.move(rows, context: context)
-            let gone = !FileManager.default.fileExists(atPath: app.url.path)
+            // The app goes first. When it can't, its data stays too: an app that is still there
+            // without its data would open as if new.
+            let own = app.url.standardizedFileURL.path
+            let first = reset ? [] : rows.filter { $0.url.path == own }
+            var result = CleanupTrash.move(first, context: context)
+            let held = !first.isEmpty && FileManager.default.fileExists(atPath: own)
+            if !held { result.add(CleanupTrash.move(rows.filter { row in !first.contains { $0.id == row.id } }, context: context)) }
+            let gone = !FileManager.default.fileExists(atPath: own)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { AppCenter.shared.moved(app, result, gone: gone, reset: reset) }
+                MainActor.assumeIsolated { AppCenter.shared.moved(app, result, gone: gone, held: held, reset: reset) }
             }
         }
     }
 
-    private func moved(_ app: AppEntry, _ result: CleanupMoved, gone: Bool, reset: Bool) {
+    /// `held`: the app was to go and is still there, so nothing went.
+    private func moved(_ app: AppEntry, _ result: CleanupMoved, gone: Bool, held: Bool, reset: Bool) {
         busy = false
         if reset {
             loadParts(app)
-            note = app.name + " is reset. " + DiskSize.text(result.bytes) + " of its data is in the Trash."
+            note = app.name + " is reset. " + DiskSize.text(result.bytes) + " of its data is in the Trash." + result.keptNote
+        } else if !gone, !held {
+            // Only some of its data was ticked, and not the app.
+            loadParts(app)
+            note = result.summary
+        } else if held, result.kept > 0 {
+            loadParts(app)
+            note = app.name + " stayed, as your skip list says. Its data was left alone."
         } else if gone {
             apps.removeAll { $0.id == app.id }
             selected = nil
             parts = []
-            note = app.name + " is in the Trash, with " + DiskSize.text(result.bytes) + " in all."
+            note = app.name + " is in the Trash, with " + DiskSize.text(result.bytes) + " in all." + result.keptNote
         } else {
             // An App Store app can belong to the system's own user, and macOS asks for a password to move it.
             loadParts(app)
             stuck = app.url
-            note = app.source == .appStore ? "macOS needs your password for this one. Drag it to the Trash in Finder." : app.name + " could not be moved."
+            note = app.source == .appStore ? "macOS needs your password for this one. Drag it to the Trash in Finder, then press Uninstall again for its data."
+                : app.name + " could not be moved. Its data was left alone."
         }
     }
 
