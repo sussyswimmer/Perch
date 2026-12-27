@@ -1,4 +1,5 @@
-# Temporary: builds Perch and runs the 17 fixes on throwaway Macs, and the same cases on the code before them.
+# Temporary: runs the 17 fixes on a throwaway Mac, then the same cases on the code before them, then builds Perch.
+# One job, because Macs are scarce: a job that waits too long for one is given up.
 name: Fix check
 on:
   push:
@@ -7,30 +8,26 @@ permissions:
   contents: read
 concurrency: { group: fix-check, cancel-in-progress: true }
 jobs:
-  build:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - name: Build Perch as people get it
-        run: |
-          swiftc --version
-          ./build.sh > /tmp/build.txt 2>&1 || { grep -A8 "error:" /tmp/build.txt | head -100; tail -5 /tmp/build.txt; exit 1; }
-          grep -E "\.swift:[0-9]+:[0-9]+: warning" /tmp/build.txt | sort -u | sed "s|$PWD/||" | tee /tmp/warn.txt | wc -l
-          head -40 /tmp/warn.txt
   cases:
-    name: ${{ matrix.kind }} ${{ matrix.part }}
-    strategy:
-      fail-fast: false
-      matrix: { kind: [new, old], part: [a, b] }
     runs-on: macos-26
-    timeout-minutes: 30
-    continue-on-error: ${{ matrix.kind == 'old' }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, persist-credentials: false }
-      - run: |
-          src=.
-          if [ "${{ matrix.kind }}" = old ]; then src=/tmp/before; git worktree add "$src" 2a04d75; fi
-          bash .github/fix-check/run.sh "$src" ${{ matrix.kind }} ${{ matrix.part }}
+      - name: New code, part a
+        run: bash .github/fix-check/run.sh . new a
+      - name: New code, part b
+        if: ${{ !cancelled() }}
+        run: bash .github/fix-check/run.sh . new b
+      # These must fail in the cases that show a fault. Read the log, not the mark.
+      - name: The code before, part b
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          git worktree add /tmp/before 2a04d75
+          bash .github/fix-check/run.sh /tmp/before old b
+      - name: Build Perch as people get it
+        if: ${{ !cancelled() }}
+        run: |
+          ./build.sh > /tmp/build.txt 2>&1 || { grep -A8 "error:" /tmp/build.txt | head -100; tail -5 /tmp/build.txt; exit 1; }
+          grep -E "\.swift:[0-9]+:[0-9]+: warning" /tmp/build.txt | sort -u | sed "s|$PWD/||"
