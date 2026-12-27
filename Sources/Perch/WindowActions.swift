@@ -333,6 +333,11 @@ final class WindowMover {
             && abs(spot.minX - frame.minX) < -dx && abs(spot.minY - frame.minY) < -dy
     }
 
+    /// True when a window is not at the corner Perch had put it at any more.
+    func hasLeft(_ window: AXUIElement, at frame: CGRect) -> Bool {
+        placed[window].map { abs($0.frame.minX - frame.minX) > 6 || abs($0.frame.minY - frame.minY) > 6 } ?? false
+    }
+
     func initialFrame(_ window: AXUIElement) -> CGRect? { initial[window] }
 
     /// The person took the window somewhere else: it has no place of Perch's any more.

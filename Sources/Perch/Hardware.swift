@@ -183,7 +183,7 @@ final class SoundLevel: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             do {
                 try made.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
                 try made.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-                try await made.startCapture()
+                try await ScreenDoor.look { try await made.startCapture() }
             } catch {
                 return
             }

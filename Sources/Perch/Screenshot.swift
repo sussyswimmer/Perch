@@ -354,7 +354,7 @@ final class Screenshotter: ObservableObject {
         config.height = max(Int((area.height * scale).rounded()), 2)
         config.showsCursor = pointer
         config.captureResolution = .best
-        return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return try? await ScreenDoor.look { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
     }
 
     nonisolated static func grab(window id: CGWindowID, scale: CGFloat) async -> CGImage? {
@@ -367,7 +367,8 @@ final class Screenshotter: ObservableObject {
         config.showsCursor = false
         config.captureResolution = .best
         config.ignoreShadowsSingleWindow = true
-        return try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        return try? await ScreenDoor.look { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
     }
 
     /// A copy of a picture with pixels of its own. A part cut out of a still keeps the whole
