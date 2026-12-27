@@ -9,14 +9,11 @@ python3 - <<'P'
 t=open('src/Sources/Perch/Support.swift').read(); i=t.index('struct HoverTracker'); j=t.index('/// Hosting view for a panel of a fixed size'); open('/tmp/gp/Hover.swift','w').write('import AppKit\nimport SwiftUI\n'+t[i:j])
 P
 swiftc -O -parse-as-library /tmp/gp/*.swift -o /tmp/gprobe 2>&1 | grep error:
-for m in all no-mask no-blur no-offset none; do echo "- $m"; /tmp/gprobe $m > /tmp/g.txt & G=$!; sleep 1.5; puppet move 362 1050 5; sleep 0.3; puppet move 420 890 15; sleep 0.5; echo "   on box two:"; cat /tmp/g.txt; : > /tmp/g.txt; puppet move 420 830 10; sleep 0.5; echo "   on box one:"; cat /tmp/g.txt; : > /tmp/g.txt; puppet move 798 843 20; sleep 0.5; puppet move 804 849 6; puppet scroll 804 849 40; sleep 0.4; echo "   on the globe:"; sort /tmp/g.txt | uniq -c; [ $m = all ] && shot window-all 0 $((H-460)) $W 460; kill $G; wait $G 2>/dev/null; done
-section "where the app's card notices the pointer"
+for m in plain rich resized resized-rich; do echo "- $m"; /tmp/gprobe $m > /tmp/g.txt & G=$!; sleep 2; puppet move 362 1050 5; sleep 0.3; puppet move 420 890 15; sleep 0.5; echo "   on a lower box:"; tr '\n' ';' < /tmp/g.txt; echo; : > /tmp/g.txt; puppet move 420 830 10; sleep 0.5; echo "   on an upper box:"; tr -d '\0' < /tmp/g.txt | tr '\n' ';'; echo; : > /tmp/g.txt; puppet move 798 843 20; sleep 0.5; puppet move 804 849 6; puppet scroll 804 849 40; sleep 0.4; echo "   on the globe:"; tr -d '\0' < /tmp/g.txt | sort | uniq -c; shot "window-$m" 0 $((H-460)) $W 460; kill $G; wait $G 2>/dev/null; done
+section "the app on a small display, and with the clock at the right end"
 defaults write $D world.cities -string "Europe/Oslo|Oslo|59.92|10.75,Europe/London|London|51.50|-0.12,America/New_York|New York|40.75|-73.98,Asia/Tokyo|Tokyo|35.69|139.75"
-T="dotClock:m,date:m,weather:m,timeConverter:m,cpu:m,ram:c,network:c,disk:c,events:m,digitalClock:c,monthGrid:c,daysLeft:c,topCPU:m"
-lay "$T"; nosettings; hover dotClock:m a0; puppet ax $D 14 | grep -E 'Oslo|London|New York|Tokyo|Globe' | cut -c1-110
-seen() { puppet ax $D 14 2>/dev/null | grep -oE 'Remove [A-Za-z ]*|AXStaticText value="[^"]*[0-9]:[0-9][0-9]( [AP]M)?" \[[6-9][0-9][0-9],9[5-8][0-9]' | grep -v 'Remove Dot' | sort -u | tr '\n' ';'; }
-echo "down the cells at x 420"; for y in 985 960 940 920 900 885 870 860 850 830 815 805 790 770 750 730 710; do puppet move 420 $y 6; sleep 0.45; echo "y $y: $(seen)"; done
-echo "over the globe"; for y in 960 930 900 870 840 810 780 750 720 700; do for x in 640 700 760 820 880 910; do puppet move $x $y 4; sleep 0.3; R=$(seen); [ -n "$R" ] && echo "$x,$y: $R"; done; done; echo "scan done"
-puppet move 798 843 10; sleep 0.5; shot scan-end 0 $((H-460)) $W 460
+dump() { puppet ax $D 14 2>/dev/null | grep -E 'Remove (O|L|N|T)|AXStaticText' | grep -E 'Remove|,(9[0-9][0-9]|6[0-9][0-9]) ' | grep -v 'GB\|Week\|Day ' | tail -4 | cut -c1-130; }
+lay "cpu:m,ram:c,network:c,disk:c,events:m,date:m,weather:m,monthGrid:c,daysLeft:c,digitalClock:c,topCPU:m,dotClock:m"; nosettings; hover dotClock:m r0; G=$(puppet center Globe); echo "globe at $G"; O=$(puppet center "Oslo"); echo "Oslo at $O"; puppet move $O 20; sleep 0.8; dump; shot right-cell 0 $((H-460)) $W 460; puppet move $G 20; sleep 0.8; dump; puppet scroll $G 120; sleep 0.6; shot right-globe 0 $((H-460)) $W 460
+puppet mode 1024 768; sleep 4; lay "dotClock:m,date:m,weather:m,cpu:m,ram:c,disk:c,events:m"; nosettings; puppet windows Perch | grep 'layer 20'; X=$(puppet ax $D 14 | grep -m1 -oE 'AXUnknown desc="[0-9]+:[0-9]+[^"]*" help="Open Calendar" \[[0-9]+,[0-9]+' | grep -oE '[0-9]+,[0-9]+$'); echo "clock at $X"; puppet move 512 300 5; puppet move $((${X%,*}+60)) $((${X#*,}+26)) 8; sleep 1.5; G=$(puppet center Globe); echo "globe at $G"; shot small0; puppet move $G 20; sleep 0.8; dump; puppet scroll $G 120; sleep 0.6; shot small-globe; puppet mode 1920 1080
 section end
 crashes
