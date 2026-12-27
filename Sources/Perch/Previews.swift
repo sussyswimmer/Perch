@@ -305,7 +305,7 @@ final class PreviewController: ObservableObject {
         config.height = max(Int(window.frame.height * scale), 16)
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
-        return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return try? await ScreenDoor.look { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
     }
 
     // MARK: Window actions

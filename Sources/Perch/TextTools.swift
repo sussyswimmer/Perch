@@ -177,7 +177,8 @@ final class TextGrab {
             setup.width = Int(rect.width * scale)
             setup.height = Int(rect.height * scale)
             setup.showsCursor = false
-            guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: setup) else {
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            guard let image = try? await ScreenDoor.look({ try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: setup) }) else {
                 NoticeCenter.shared.post(.info(symbol: "text.viewfinder", title: "Could not read the screen", detail: "Nothing was copied"))
                 return
             }

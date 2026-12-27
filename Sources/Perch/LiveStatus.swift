@@ -766,7 +766,7 @@ final class ScreenRecorder: ObservableObject {
                 plan.outputURL = target
                 let delegate = RecordingEvents()
                 try made.addRecordingOutput(SCRecordingOutput(configuration: plan, delegate: delegate))
-                try await made.startCapture()
+                try await ScreenDoor.look { try await made.startCapture() }
                 self.stream = made
                 self.events = delegate
                 self.file = target

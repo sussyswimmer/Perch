@@ -949,9 +949,8 @@ final class WindowSwitcher: ObservableObject {
         config.height = max(Int(window.frame.height * scale), 16)
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
-        return try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config
-        )
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        return try? await ScreenDoor.look { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
     }
 
     // MARK: Panel
