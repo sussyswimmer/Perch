@@ -708,6 +708,8 @@ final class WindowDragSnap {
         var zone: WindowAction?
         /// Whether Perch snaps this drag, asked once when the drag begins.
         var snaps = false
+        /// The size the window gets back in this drag.
+        var size: CGSize?
     }
 
     private var monitors: [Any] = []
@@ -775,7 +777,7 @@ final class WindowDragSnap {
                 }
                 guard abs(frame.minX - now.origin.minX) > 2 || abs(frame.minY - now.origin.minY) > 2 else { return }
                 now.moving = true
-                restoreSize(window, frame: frame, mouse: mouse, placedAt: now.origin)
+                now.size = restoreSize(window, frame: frame, mouse: mouse, placedAt: now.origin)
             }
             guard now.snaps else { return }
             let screen = WindowMover.screen(at: mouse)
@@ -791,15 +793,20 @@ final class WindowDragSnap {
         case .leftMouseUp:
             let ended = drag
             drag = nil
-            guard let ended, ended.moving, let zone = ended.zone, let window = ended.window else {
-                if ended?.zone != nil { WindowPreview.shared.hide() }
-                return
-            }
-            WindowPreview.shared.hide()
+            if ended?.zone != nil { WindowPreview.shared.hide() }
+            guard let ended, ended.moving, let window = ended.window, ended.zone != nil || ended.size != nil else { return }
+            let zone = ended.zone, size = ended.size
             let screen = WindowMover.screen(at: mouse)
             // A moment for the app to finish its own drag before the window is moved again.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                MainActor.assumeIsolated { WindowMover.shared.perform(zone, on: window, screen: screen) }
+                MainActor.assumeIsolated {
+                    // macOS ends a window that grows at the edge of the screen. Where the drag began
+                    // there can have been too little room; where it ended there may be enough.
+                    if let size, let got = AXWindow.size(window), got.width < size.width - 1 || got.height < size.height - 1 {
+                        AXWindow.setSize(window, size)
+                    }
+                    if let zone { WindowMover.shared.perform(zone, on: window, screen: screen) }
+                }
             }
         default:
             break
@@ -807,16 +814,17 @@ final class WindowDragSnap {
     }
 
     /// A window Perch placed goes back to the size it had before, under the pointer at the same
-    /// point of its title bar.
-    private func restoreSize(_ window: AXUIElement, frame: CGRect, mouse: CGPoint, placedAt origin: CGRect) {
+    /// point of its title bar. Returns that size.
+    private func restoreSize(_ window: AXUIElement, frame: CGRect, mouse: CGPoint, placedAt origin: CGRect) -> CGSize? {
         let mover = WindowMover.shared
-        guard SystemPrefs.shared.ringRestoreOnDrag, mover.isPlaced(window, at: origin) else { return }
+        guard SystemPrefs.shared.ringRestoreOnDrag, mover.isPlaced(window, at: origin) else { return nil }
         defer { mover.forgetPlace(window) }
-        guard let before = mover.initialFrame(window), abs(before.width - frame.width) > 4 || abs(before.height - frame.height) > 4 else { return }
+        guard let before = mover.initialFrame(window), abs(before.width - frame.width) > 4 || abs(before.height - frame.height) > 4 else { return nil }
         let pointer = mouse.x
         let along = frame.width > 0 ? (pointer - frame.minX) / frame.width : 0.5
         let next = CGRect(x: (pointer - along * before.width).rounded(), y: frame.minY, width: before.width, height: before.height)
         AXWindow.setFrame(window, next)
+        return next.size
     }
 
     /// What a pointer at the edge of a screen asks for. The bottom edge between its corners
