@@ -749,7 +749,7 @@ final class WindowDragSnap {
         var snaps = false
         /// Whether the window was where Perch had put it when the drag began.
         var placed = false
-        /// The window under the pointer when the button went down, and its frame.
+        /// The window under the pointer when the button went down, and the frame it had then.
         var under: (number: CGWindowID, frame: CGRect)?
         /// What the window goes back to when the drag gives it a place.
         var before: WindowMover.Before?
@@ -806,12 +806,16 @@ final class WindowDragSnap {
         return drag.before
     }
 
+    /// `place` is where the pointer was at that event. It can be further on by the time this runs.
     private func pointer(_ type: NSEvent.EventType, at place: CGPoint) {
         let mouse = NSEvent.mouseLocation
         switch type {
         case .leftMouseDown:
-            // Perch may hear of it a little late, with the pointer on its way.
-            drag = Drag(start: place, under: AXWindow.under(mouse))
+            // On a busy Mac the press comes late, and the window has already gone along with the pointer.
+            // It stands on whole points, rounded down.
+            let way = CGPoint(x: (mouse.x - place.x).rounded(.down), y: (place.y - mouse.y).rounded(.down))
+            let under = AXWindow.under(mouse).map { (number: $0.number, frame: $0.frame.offsetBy(dx: -way.x, dy: -way.y)) }
+            drag = Drag(start: place, under: under)
             turn += 1
         case .leftMouseDragged:
             guard var now = drag else { return }
