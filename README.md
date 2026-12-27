@@ -179,7 +179,8 @@ The sound of your voice stays on the Mac.
   starts it is shown a square and asked to click it, and gets no pointer when it misses. DeepSeek keeps what it is sent
   in China.
 
-The keys are in the Keychain. Claude's and DeepSeek's are the ones the launcher's AI answers use.
+The keys are in the Keychain. Claude's and DeepSeek's are the ones the launcher's AI answers use. After an update macOS
+may ask for the keychain password before it gives a key to Perch. Swoop and the launcher say so and wait for your answer.
 
 The idea is [Freefall](https://github.com/walidboulanouar/freefall)'s (MIT license). The code is Perch's own, and
 Freefall does not have to be installed. `Perch --swoop-check` prints what is allowed and what is missing, and takes

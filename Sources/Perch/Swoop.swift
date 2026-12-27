@@ -70,6 +70,11 @@ final class Swoop: ObservableObject {
     /// The question that was up when the key to speak went down, if there was one.
     private var spokenTo: Int?
     private var overNumber = 0
+    /// What was asked for while the key is still being read: the request, and what was said since.
+    private var early: [String] = []
+    private var earlyNumber = 0
+    /// macOS takes its time with the key, so it asks the person something.
+    private var keyAsked = false
     /// The conversation so far. A request that follows soon goes on with it: "now send it to Anna".
     private var talk: (talk: SwoopTalk, asks: Bool)?
 
@@ -109,6 +114,7 @@ final class Swoop: ObservableObject {
         if let question { return .asking(question.words, question.kind) }
         if typing { return .typing }
         if working { return .working(step) }
+        if keyAsked { return .working("macOS asks if Perch may use the key") }
         if let over { return .over(over.end, over.note) }
         return .hidden
     }
@@ -216,7 +222,42 @@ final class Swoop: ObservableObject {
             refresh()
             return
         }
-        guard let key = KeyVault.read(model.service) else {
+        if early.isEmpty { fetch(words) } else { early.append(words) }
+    }
+
+    /// Reads the key and begins. After an update macOS asks about the key first, and nothing is done until
+    /// the person has answered it.
+    private func fetch(_ words: String) {
+        early = [words]
+        over = nil
+        earlyNumber += 1
+        let mine = earlyNumber, service = model.service
+        Task {
+            let key = await KeyVault.key(service) {
+                guard self.earlyNumber == mine else { return }
+                self.keyAsked = true
+                self.refresh()
+            }
+            guard earlyNumber == mine else { return }
+            let all = early
+            forget()
+            // Another service was chosen in the meantime. It has a key of its own.
+            guard service == model.service else { return all.forEach(ask) }
+            start(words, key: key)
+            // What was said since goes on with it, as it does while it works.
+            if working { all.dropFirst().forEach(ask) }
+        }
+    }
+
+    /// Nothing waits for a key any more.
+    private func forget() {
+        early = []
+        earlyNumber += 1
+        keyAsked = false
+    }
+
+    private func start(_ words: String, key: String?) {
+        guard let key else {
             end(words, .failed, "Swoop needs a key for " + model.service.title + ". Add it in Settings, Swoop.")
             return
         }
@@ -310,6 +351,12 @@ final class Swoop: ObservableObject {
     // MARK: Stopping
 
     func stop(_ why: String = "") {
+        if let words = early.first {
+            forget()
+            dropVoice()
+            end(words, .stopped, why.isEmpty ? "Stopped" : why)
+            return
+        }
         guard working, let task, !task.isCancelled else { return }
         // What was being said was meant for what now stops. It must not begin something new.
         dropVoice()
@@ -706,7 +753,7 @@ struct SwoopBox: View {
                         .truncationMode(.tail)
                     // macOS keeps the keys from Perch while a password field has them, Esc as well.
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                        if FocusCheck.secureInput {
+                        if swoop.working, FocusCheck.secureInput {
                             Text("Esc cannot stop it now. A click does.")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(Film.secondary)

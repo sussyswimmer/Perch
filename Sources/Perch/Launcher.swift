@@ -241,6 +241,13 @@ final class Launcher: ObservableObject {
         panel?.orderOut(nil)
     }
 
+    /// macOS asked something in between. The keys come back to the launcher.
+    func resume() {
+        guard shown, let panel, !panel.isKeyWindow else { return }
+        panel.makeKeyAndOrderFront(nil)
+        focusField()
+    }
+
     func focusField() {
         guard let panel else { return }
         // The first time the window opens, SwiftUI has not made the field yet. Laying the view
@@ -269,10 +276,11 @@ final class Launcher: ObservableObject {
         made.isMovable = false
         made.appearance = NSAppearance(named: .darkAqua)
         made.onResign = {
-            // A click anywhere else puts the launcher away. An alert of its own does not.
+            // A click anywhere else puts the launcher away. An alert of its own does not, and
+            // neither does macOS asking about the key of the AI answers.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if Launcher.shared.shown, NSApp.modalWindow == nil { Launcher.shared.hide() }
+                    if Launcher.shared.shown, NSApp.modalWindow == nil, Launcher.shared.chat.opening == nil { Launcher.shared.hide() }
                 }
             }
         }
