@@ -63,6 +63,8 @@ struct GlobeView: View {
                         .onEnded { value in
                             if dragStart == nil, let place = place(at: value.startLocation, side: side) { choose(place) }
                             dragStart = nil
+                            // By now the pointer may have left the globe, or be over another place.
+                            follow(HoverCards.shared.pointer.value, over: square)
                         }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
