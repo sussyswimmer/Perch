@@ -503,6 +503,8 @@ final class AppCenter: ObservableObject {
         tab = .apps
         filter = .all
         query = ""
+        // First, since a scan takes away the note.
+        if scannedAt == nil { scan() }
         if let outer = AppLeftovers.outerApp(url.deletingLastPathComponent().path) {
             choose(nil)
             note = url.deletingPathExtension().lastPathComponent + " is a part of " + outer.deletingPathExtension().lastPathComponent + " and stays with it."
@@ -514,7 +516,6 @@ final class AppCenter: ObservableObject {
             choose(nil)
             note = url.deletingPathExtension().lastPathComponent + " came with macOS and stays."
         }
-        if scannedAt == nil { scan() }
     }
 
     // MARK: Leftovers of removed apps
