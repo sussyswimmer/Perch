@@ -104,6 +104,13 @@ final class FocusSession: ObservableObject {
         NoticeCenter.shared.post(.blocked(app.localizedName ?? "That app"), hold: 5)
     }
 
+    /// Whether a site on the list is this one: as whole parts of its address, so "x.com" is x.com and
+    /// mobile.x.com but not netflix.com, and "youtube" is every YouTube.
+    nonisolated static func blocks(_ site: String, host: String) -> Bool {
+        let name = site.trimmingCharacters(in: CharacterSet(charactersIn: ". /*"))
+        return !name.isEmpty && ("." + host + ".").contains("." + name + ".")
+    }
+
     /// Looks at the address of the tab in front, in Safari or Chrome, and hides the browser on a blocked site.
     private func checkSite() {
         guard !blockedSites.isEmpty, let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier else { return }
@@ -116,7 +123,7 @@ final class FocusSession: ObservableObject {
         let sites = blockedSites.map { $0.lowercased() }
         MediaController.scriptQueue.async {
             guard let address = MediaController.runScript(script), let host = URL(string: address)?.host?.lowercased(),
-                  let hit = sites.first(where: { !$0.isEmpty && host.contains($0) })
+                  let hit = sites.first(where: { Self.blocks($0, host: host) })
             else { return }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
