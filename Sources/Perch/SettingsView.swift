@@ -997,9 +997,12 @@ private struct PerchSwitchLine: View {
             }
             PerchSwitch(isOn: configuration.$isOn)
         }
+        // A button that is a toggle, as in the panel. The system's own switch is not in the window here,
+        // so macOS 15 puts it in the corner, two points large, and VoiceOver points there.
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }
-                .toggleStyle(.switch)
+            Button { configuration.isOn.toggle() } label: { configuration.label }
+                .accessibilityAddTraits(.isToggle)
+                .accessibilityValue(configuration.isOn ? "On" : "Off")
         }
     }
 }
