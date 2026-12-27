@@ -8,3 +8,4 @@ ls bin; [ -x bin/tk ] && [ -x bin/vd ] && [ -x bin/wins ] || fail "a tool did no
 defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false; defaults write com.apple.finder WarnOnEmptyTrash -bool false; killall Finder; sleep 2
 python3 -u $Z/main.py loss:7 links:2 two:1 broken:3 newer:2 shut:2 away:3 moves:8 second:5 bin:3 folders:9 addlink:2 || FAILS=$((FAILS+1))
 section "end"; crashes; head -30 "$OUT/perch-err.log"
+# run 1798384170
