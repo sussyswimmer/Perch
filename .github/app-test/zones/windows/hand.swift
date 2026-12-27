@@ -133,6 +133,11 @@ case "cmdtab": // cmdtab [quiet] tab stab left right up down return esc w q x LE
             if p[0] == "click" { let q = CGPoint(x: c[i].frame.midX, y: c[i].frame.midY - 10); mouse(.leftMouseDown, q, cmd); nap(0.05); mouse(.leftMouseUp, q, cmd); nap(0.4) }
         case "return", "esc": look(); tap(codes[p[0]]!, cmd); ended = true; nap(0.3)
         case "key": tap(CGKeyCode(p[1])!, cmd); nap(0.25)
+        case "long": // long:CODE,SECONDS : held down, with the repeats a keyboard sends (first after 0.5 s, then every 0.09 s)
+            let v = p[1].split(separator: ",").map(String.init), code = CGKeyCode(v[0])!, end = CFAbsoluteTimeGetCurrent() + Double(v[1])!
+            post(code, true, cmd); nap(0.5)
+            while CFAbsoluteTimeGetCurrent() < end { let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true); e?.flags = CGEventFlags(rawValue: cmd); e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1); e?.post(tap: .cghidEventTap); nap(0.09) }
+            post(code, false, cmd); nap(0.3)
         default: if let c = codes[p[0]] { tap(c, cmd); if !quick { nap(0.25) } } else { print("  ? \(a)") }
         }
     }

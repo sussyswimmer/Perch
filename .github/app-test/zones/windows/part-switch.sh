@@ -49,6 +49,11 @@ hand input com.apple.keylayout.French; hand raise WinB "Beta one"; hand raise Wi
 echo "- the key that types a, with WinB marked"; hand cmdtab tab key:12 cards | tail -20; sleep 1; pgrep -x WinB >/dev/null && echo "WinB still runs" || echo "WinB was quit"
 echo "- the key that types z"; wopen WinB "Beta one:200,300,520,360" "Beta z:900,120,560,380"; hand raise WinA "Alpha one"; hand cmdtab tab key:13 | tail -2; hand list | grep WinB
 hand input com.apple.keylayout.US
+section "switcher: Q and W held a moment too long"
+wquit WinB WinC; for a in WinB WinC WinE WinF; do wopen $a "$a one:300,300,600,400"; done; hand raise WinA "Alpha one"
+runs() { local a; for a in WinA WinB WinC WinE WinF; do pgrep -x $a >/dev/null && printf "%s runs, " $a || printf "%s QUIT, " $a; done; echo; }
+runs; echo "- Q for 0.3 s"; hand cmdtab tab key:12 esc | tail -2; sleep 1; runs; echo "- Q for 1 s"; hand cmdtab tab long:12,1 esc | tail -2; sleep 1.5; runs
+wopen WinD "One:200,200,500,300" "Two:240,240,500,300" "Three:280,280,500,300" "Four:320,320,500,300" "Five:360,360,500,300"; hand raise WinA "Alpha one"; hand list | grep -c WinD; echo "- W for 1 s"; hand cmdtab tab long:13,1 esc | tail -2; sleep 1; hand list | grep -c WinD; hand list | grep -c WinA; wquit WinD WinE; wopen WinB "Beta one:200,300,520,360"; wopen WinC "Gamma one:1000,300,500,400"; wopen WinA "Alpha one:100,100,700,500" "Alpha two:300,150,640,420"; hand raise WinB "Beta one"; hand raise WinA "Alpha one"
 section "switcher: many times"
 S=$(date +%s); for k in $(seq 1 60); do hand cmdtab quick tab >/dev/null; done; echo "60 taps in $(( $(date +%s)-S )) s"; feel; hand taps Perch; typed WinA
 section "switcher: only one window"
