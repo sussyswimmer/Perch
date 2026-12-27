@@ -12,3 +12,4 @@ room 200 "the sound" && source "$Z/part-lock.sh"
 room 60 "the real lock" && source "$Z/part-real-lock.sh"
 section "end"; kill $WATCH 2>/dev/null; cp $M "$OUT/measure.txt"; force; crashes; tail -5 "$OUT/perch-err.log"; tally 25
 # run 1798392487
+# run 1798394890
