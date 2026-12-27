@@ -227,7 +227,31 @@ enum Globe {
     private static let known = [
         "Asia/Kolkata": "Mumbai", "Asia/Calcutta": "Mumbai", "Asia/Saigon": "Ho Chi Minh City", "Asia/Ho_Chi_Minh": "Ho Chi Minh City",
         "Europe/Kiev": "Kyiv", "Asia/Katmandu": "Kathmandu", "Asia/Rangoon": "Yangon",
+        "Africa/Asmera": "Asmara", "America/Godthab": "Nuuk", "Asia/Ashkhabad": "Ashgabat", "Asia/Chungking": "Chongqing", "Asia/Dacca": "Dhaka",
+        "Asia/Macao": "Macau", "Asia/Thimbu": "Thimphu", "Asia/Ujung_Pandang": "Makassar", "Asia/Ulan_Bator": "Ulaanbaatar",
+        "Atlantic/Faeroe": "Faroe Islands", "Europe/Zaporozhye": "Zaporizhzhya", "Pacific/Enderbury": "Kanton", "Pacific/Ponape": "Palikir",
+        "Pacific/Truk": "Chuuk",
     ]
+
+    /// The towns zones are named after that are too small for the list of cities.
+    private static let towns: [GlobeCity] = {
+        let list: [(zone: String, name: String, country: String, latitude: Double, longitude: Double)] = [
+            ("America/Araguaina", "Araguaína", "Brazil", -7.19, -48.21), ("America/Argentina/Catamarca", "Catamarca", "Argentina", -28.47, -65.79),
+            ("America/Atka", "Atka", "United States of America", 52.20, -174.20), ("America/Catamarca", "Catamarca", "Argentina", -28.47, -65.79),
+            ("America/Coral_Harbour", "Coral Harbour", "Canada", 64.14, -83.17), ("America/Coyhaique", "Coyhaique", "Chile", -45.57, -72.07),
+            ("America/Ensenada", "Ensenada", "Mexico", 31.87, -116.60), ("America/Fort_Wayne", "Fort Wayne", "United States of America", 41.13, -85.13),
+            ("America/Goose_Bay", "Goose Bay", "Canada", 53.30, -60.33), ("America/Inuvik", "Inuvik", "Canada", 68.36, -133.72),
+            ("America/Nipigon", "Nipigon", "Canada", 49.02, -88.27), ("America/Pangnirtung", "Pangnirtung", "Canada", 66.15, -65.70),
+            ("America/Porto_Acre", "Porto Acre", "Brazil", -9.59, -67.53), ("America/Rainy_River", "Rainy River", "Canada", 48.72, -94.57),
+            ("America/Rankin_Inlet", "Rankin Inlet", "Canada", 62.81, -92.09), ("America/Shiprock", "Shiprock", "United States of America", 36.79, -108.69),
+            ("Asia/Srednekolymsk", "Srednekolymsk", "Russia", 67.46, 153.71), ("Atlantic/Jan_Mayen", "Jan Mayen", "Norway", 70.98, -8.50),
+            ("Australia/Currie", "Currie", "Australia", -39.93, 143.85), ("Europe/Tiraspol", "Tiraspol", "Moldova", 46.84, 29.63),
+            ("Europe/Uzhgorod", "Uzhhorod", "Ukraine", 48.62, 22.29),
+        ]
+        return list.map {
+            GlobeCity(name: $0.name, country: $0.country, latitude: $0.latitude, longitude: $0.longitude, zone: $0.zone, key: fold($0.name), countryKey: fold($0.country))
+        }
+    }()
 
     /// The last part of a zone's identifier, as words.
     static func zoneName(_ id: String) -> String {
@@ -240,7 +264,7 @@ enum Globe {
     static func mainCity(ofZone id: String) -> GlobeCity? {
         let key = fold(zoneName(id))
         // An older name of a zone, such as Asia/Calcutta, is not in the data: the city is, with the same time.
-        return cities.first { $0.zone == id && $0.key == key } ?? cities.first { $0.zone == id }
+        return cities.first { $0.zone == id && $0.key == key } ?? towns.first { $0.zone == id } ?? cities.first { $0.zone == id }
             ?? cities.first { $0.key == key && sameTime($0.zone, id) }
     }
 
