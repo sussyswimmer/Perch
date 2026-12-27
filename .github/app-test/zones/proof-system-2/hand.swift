@@ -95,7 +95,7 @@ case "menuids": // menuids APP : what the entries of its Window menu say about t
     for top in kids(bar as! AXUIElement).suffix(3) { for menu in kids(top) { for e in kids(menu) where !text(e, "AXTitle").isEmpty { print("\(text(top, "AXTitle")) | \(text(e, "AXTitle")) | id \(text(e, "AXIdentifier")) | mark \(attr(e, "AXMenuItemMarkChar").map { "\($0)" } ?? "-")") } } }
 case "glide": // glide CODE APP TITLE SECONDS : the key with all four modifiers, then every place the window takes until then
     guard let w = window(args[2], args[3]) else { print("none"); exit(1) }
-    let id = CGWindowID(number(w)), start = CFAbsoluteTimeGetCurrent(); _ = again(["hot", args[1]]); var seen: [(Double, CGRect)] = []
+    let id = CGWindowID(number(w)), start = CFAbsoluteTimeGetCurrent(); var seen: [(Double, CGRect)] = []; let press = Process(); press.executableURL = Bundle.main.executableURL!; press.arguments = ["hot", args[1]]; press.standardOutput = FileHandle.nullDevice; try? press.run()
     while CFAbsoluteTimeGetCurrent() - start < Double(args[4])! {
         if let r = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first, let f = CGRect(dictionaryRepresentation: r["kCGWindowBounds"] as! CFDictionary), f != seen.last?.1 { seen.append((CFAbsoluteTimeGetCurrent() - start, f)) }
         nap(0.004)
