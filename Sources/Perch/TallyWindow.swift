@@ -150,8 +150,16 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         panel.setAccessibilityTitle(on ? "Calculator Scratchpad" : "Calculator")
     }
 
+    /// The smallest size of each form. Below it neither a sheet nor the words over it have room.
+    private var smallest: NSSize { compact ? NSSize(width: 280, height: 200) : NSSize(width: 460, height: 280) }
+
+    /// minSize alone does not stop a drag at the corner: the view in the window sets its own.
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        NSSize(width: max(frameSize.width, smallest.width), height: max(frameSize.height, smallest.height))
+    }
+
     private func place(_ panel: TallyPanel) {
-        panel.minSize = compact ? NSSize(width: 280, height: 200) : NSSize(width: 460, height: 280)
+        panel.minSize = smallest
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         if demo || !(panel.setFrameUsingName(frameName) || (compact && panel.setFrameUsingName("PerchScratchpad"))) {
             let size = compact ? TallyMetrics.compactSize : TallyMetrics.fullSize
