@@ -168,12 +168,23 @@ enum AppLeftovers {
         NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
     }
 
+    /// The app inside an app for iPhone or iPad. macOS keeps those in a folder of their own, and they
+    /// have no folder Contents.
+    private static func wrapped(_ app: URL) -> URL? {
+        let inner = app.appendingPathComponent("WrappedBundle")
+        return CleanupFiles.exists(inner) ? inner.resolvingSymlinksInPath() : nil
+    }
+
+    private static func anyInfo(_ bundle: URL) -> [String: Any]? {
+        info(bundle) ?? wrapped(bundle).flatMap { NSDictionary(contentsOf: $0.appendingPathComponent("Info.plist")) as? [String: Any] }
+    }
+
     static func bundleID(of bundle: URL) -> String? {
-        info(bundle)?["CFBundleIdentifier"] as? String
+        anyInfo(bundle)?["CFBundleIdentifier"] as? String
     }
 
     static func record(at url: URL) -> AppRecord? {
-        guard let info = info(url), let id = info["CFBundleIdentifier"] as? String, !id.isEmpty else { return nil }
+        guard let info = anyInfo(url), let id = info["CFBundleIdentifier"] as? String, !id.isEmpty else { return nil }
         let signed = signature(of: url)
         return AppRecord(
             url: url, name: url.deletingPathExtension().lastPathComponent, bundleID: id,
@@ -229,7 +240,7 @@ enum AppLeftovers {
     /// team identifier.
     static func signature(of url: URL) -> (team: String?, groups: [String]) {
         var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return (nil, []) }
+        guard SecStaticCodeCreateWithPath((wrapped(url) ?? url) as CFURL, [], &code) == errSecSuccess, let code else { return (nil, []) }
         var info: CFDictionary?
         let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSRequirementInformation)
         guard SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess, let found = info as? [String: Any] else { return (nil, []) }
