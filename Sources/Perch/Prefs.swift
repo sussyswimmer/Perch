@@ -160,11 +160,44 @@ enum DockMetrics {
     /// Height of the row above the bar that holds the Space switcher and the edit buttons.
     static let stripHeight: CGFloat = 22
     static let stripGap: CGFloat = 6
+    /// How far the strip reaches above a tile, which starts 8 points below the top of the bar.
+    static let stripTop: CGFloat = 8 + stripGap + stripHeight
+    /// A name is this tall, and its top this far above its tile, more where the icon grows.
+    static let nameHeight: CGFloat = 23
+    static let nameRise: CGFloat = 30
 
     /// Transparent space above the bar for the magnified icon, its name label, and the strip.
     @MainActor
     static func headroom(iconSize: CGFloat) -> CGFloat {
+        max(lift(iconSize: iconSize) + 36, Prefs.shared.showSpaces ? stripTop + 3 + nameHeight - 8 + 2 : 0)
+    }
+
+    /// The same for a dock without a strip: the magnified icon and its name.
+    @MainActor
+    static func nameRoom(iconSize: CGFloat) -> CGFloat { lift(iconSize: iconSize) + nameRise - 8 + 2 }
+
+    /// How far the icon under the pointer grows out of its tile.
+    @MainActor
+    private static func lift(iconSize: CGFloat) -> CGFloat {
         let p = Prefs.shared
-        return (p.magnify ? iconSize * (p.magnifyScale - 1) : 0) + 36
+        return p.magnify ? iconSize * (p.magnifyScale - 1) : 0
+    }
+
+    /// Where the Space numbers and the plus after them end, from the left edge of the dock's window.
+    static func numbersEnd(spaces: Int) -> CGFloat { 24 + 8 + CGFloat(spaces + 1) * 21 + CGFloat(spaces) * 4 }
+
+    /// How far above a tile the top of its name stands. Over an icon that has grown by `lift` it is
+    /// that much higher, and where it would lie on the Space numbers it is above them.
+    static func nameTop(lift: CGFloat, middle: CGFloat, width: CGFloat, numbersEnd: CGFloat) -> CGFloat {
+        let plain = nameRise + lift
+        guard numbersEnd > 0, middle - width / 2 < numbersEnd + 4 else { return plain }
+        return max(plain, stripTop + 3 + nameHeight)
+    }
+
+    /// How far above a tile the previews of its windows start: over the icon, and over the Space
+    /// numbers, so that these can be read and clicked.
+    @MainActor
+    static func previewFoot(lift: CGFloat) -> CGFloat {
+        max(lift + 10, Prefs.shared.showSpaces ? stripTop + 6 : 0)
     }
 }

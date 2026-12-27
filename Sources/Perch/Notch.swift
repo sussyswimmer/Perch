@@ -350,6 +350,7 @@ final class NotchController: ObservableObject {
         // A panel whose display is gone is taken apart: the view holds the surface and the
         // surface holds the panel, so it would otherwise stay alive and keep redrawing.
         for old in surfaces where !kept.contains(where: { $0 === old }) {
+            if old.expanded { DockUI.shared.closePopovers() }
             old.expanded = false
             old.panel.orderOut(nil)
             old.panel.contentView = nil

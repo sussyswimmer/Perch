@@ -21,7 +21,7 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Also yours to set: the border of the bar and the strength of the tiles; a picture of your own for any app or folder in the
   dock, still or animated, and folders in a color with a symbol or an emoji
 - Assistants: ChatGPT, Codex and Claude Code can draw an icon, animated if you like, and put it in the dock
-- Window previews: hover an open app to see its windows; click one to bring it forward
+- Window previews: hover an open app to see its windows, in rows when they are many; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
   history, a timer and a button that opens the launcher
@@ -263,7 +263,8 @@ with or without a line. The row of pinned apps of a layout from before 0.6 becom
 With Settings > Behavior > A dock on every display, each display other than the main one gets a dock that shows a Space of
 its own, so its tiles, apps and colors can differ. A display seen for the first time takes a Space no display
 shows, or a copy of the current one. Right-click that dock to add widgets, or to show another Space there. A Space
-is on one display at a time: showing it somewhere else trades the two.
+is on one display at a time: showing it somewhere else trades the two. When a Space is too wide for its display, the
+tiles get smaller there, down to 24 points. Unplug a display, and what was open over its dock closes.
 
 ## The notch panel
 
@@ -348,11 +349,12 @@ no processor time in Perch.
 Click an app group, the Active Apps tile, Downloads or a folder tile, in the dock or in the notch panel. The tile
 grows into a panel over a graphite veil and its small icons fly to their places in a grid, with
 their names. A click outside, Escape, or a second click on the tile plays it in reverse. More than eighteen items
-get pages (the dots, or the left and right arrow keys). An app group can be renamed by clicking its name; drag
-apps from Finder into the panel to add them, drag one out of the panel to remove it. Let go on the bar it becomes a
-tile there, and on another group it moves to that group. On the Trash it only leaves its group; the app itself stays on
-the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash. Right-click an app or a
-file for its menu. With Reduce Motion on, the panel fades in instead of growing.
+get pages (the dots, or the left and right arrow keys). Of a folder with more than 180 files the first are shown,
+and the last place says how many more there are and opens the folder in Finder. An app group can be renamed by
+clicking its name; drag apps from Finder into the panel to add them, drag one out of the panel to remove it. Let go on
+the bar it becomes a tile there, and on another group it moves to that group. On the Trash it only leaves its group; the
+app itself stays on the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash.
+Right-click an app or a file for its menu. With Reduce Motion on, the panel fades in instead of growing.
 
 A folder you have opened since Perch started gets a dot when files come to it, until you open it again, and an open folder
 follows what changes in it. If the folder was moved or deleted, its panel says so and has a button that removes the tile;

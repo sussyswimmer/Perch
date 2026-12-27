@@ -381,7 +381,7 @@ struct SoloAppTile: View {
             })
             .overlay(alignment: .top) {
                 if hovering && inDock && !previewing && ui.draggingTile == nil {
-                    NameBubble(text: model.name(for: path)).offset(y: -(t.h * (scale - 1)) - 30)
+                    TileName(text: model.name(for: path), lift: t.h * (scale - 1))
                 }
             }
             .overlay(alignment: .bottom) {
@@ -464,13 +464,14 @@ struct SoloAppTile: View {
         // Window previews open over the main dock, where the icon's place on screen is known.
         let panel = DockController.shared.panel
         guard inDock, panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) else { return }
+        let place = DockController.shared.place
         let lift = prefs.magnify ? t.h * (prefs.magnifyScale - 1) : 0
         previews.iconEntered(
             id: item.id,
             app: model.runningApp(for: item),
             name: model.name(for: item.path),
             icon: model.icon(for: item.path),
-            anchor: CGPoint(x: panel.frame.minX + frame.midX, y: panel.frame.maxY - frame.minY + lift + 10)
+            anchor: CGPoint(x: place.minX + frame.midX, y: place.maxY - frame.minY + DockMetrics.previewFoot(lift: lift))
         )
         previewing = prefs.previews && model.isRunning(item)
     }
@@ -491,6 +492,26 @@ struct NameBubble: View {
             .fixedSize()
             .allowsHitTesting(false)
             .transition(.opacity)
+    }
+}
+
+/// The name of a tile of the bar, over the tile. It stands clear of the icon, which may have grown
+/// by `lift`, and of the Space numbers.
+struct TileName: View {
+    let text: String
+    var lift: CGFloat = 0
+    @Environment(\.tile) private var t
+
+    var body: some View {
+        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let width = (text as NSString).size(withAttributes: [.font: font]).width + 18
+        GeometryReader { g in
+            NameBubble(text: text)
+                .frame(width: g.size.width)
+                .offset(y: -DockMetrics.nameTop(lift: lift, middle: g.frame(in: .global).midX, width: width, numbersEnd: t.numbersEnd))
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
     }
 }
 
@@ -669,7 +690,7 @@ struct LinkTile: View {
         }
         .animation(reduceMotion ? nil : Motion.release, value: hovering)
         .overlay(alignment: .top) {
-            if hovering && inDock { NameBubble(text: name).offset(y: -30) }
+            if hovering && inDock { TileName(text: name) }
         }
         .contentShape(Rectangle())
         .onHoverAlways { hovering = $0 }

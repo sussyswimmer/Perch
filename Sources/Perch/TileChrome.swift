@@ -22,6 +22,9 @@ struct TileStyle {
     var refined = false
     /// The strength of the second ink.
     var dimness = 0.64
+    /// Where the Space numbers over the bar end, from the left edge of the dock's window. Zero in a
+    /// bar without them.
+    var numbersEnd: CGFloat = 0
 
     init(h: CGFloat = 56, look: Look = Palette.all[0].look, preview: Bool = false, refined: Bool = false) {
         self.h = h
