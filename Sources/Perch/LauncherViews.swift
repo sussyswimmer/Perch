@@ -427,10 +427,14 @@ struct LauncherView: View {
     /// Two rounded buttons in a bar under a hairline: where you are on the left, what Return does
     /// and the actions on the right.
     private var footer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            place
-            Spacer(minLength: 8)
-            doing
+        // A long notice has the bar to itself for its moment: beside the actions both would be cut off.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .bottom, spacing: 8) {
+                place
+                Spacer(minLength: 8)
+                doing
+            }
+            if launcher.toast != nil { place.frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
