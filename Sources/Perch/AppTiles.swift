@@ -234,6 +234,7 @@ struct DraggedApp {
     /// Takes the app out of its group. False when it is in none.
     @discardableResult
     func leave() -> Bool {
+        FolderOverlay.dropped()
         guard let group else { return false }
         LayoutStore.shared.edit(group) { $0.paths?.removeAll { $0 == path } }
         return true

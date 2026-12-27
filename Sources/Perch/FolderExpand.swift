@@ -234,17 +234,31 @@ final class FolderOverlay: ObservableObject {
     }
 
     /// A drag leaves the keys with the app in front, although the folder can still count itself as the
-    /// one that has them. Once the drag is over the folder asks for them anew, so Escape closes it.
+    /// one that has them. Once the button is up the folder asks for them anew, so Escape closes it.
     func dragBegan() {
         let mine = token
         Task { [weak self] in
-            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 30_000_000) }
             // What was dragged lands a moment after the button is let go.
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            guard let self, self.token == mine, let panel = self.panel else { return }
-            if panel.isKeyWindow { panel.resignKey() }
-            panel.makeKey()
+            for pause: UInt64 in [0, 100] {
+                try? await Task.sleep(nanoseconds: pause * 1_000_000)
+                guard let self, self.token == mine, NSEvent.pressedMouseButtons == 0 else { return }
+                self.takeKeys()
+            }
         }
+    }
+
+    /// What is dragged was let go on something of Perch's own. macOS then shows how it lands, and holds
+    /// Perch up for more than half a second: long enough to press Escape. So an open folder takes the
+    /// keys before that, as soon as the drop has been answered.
+    nonisolated static func dropped() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { shared.takeKeys() } }
+    }
+
+    private func takeKeys() {
+        guard shown, let panel else { return }
+        if panel.isKeyWindow { panel.resignKey() }
+        panel.makeKey()
     }
 
     private func putAway() {
@@ -296,6 +310,7 @@ struct FolderOverlayView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { overlay.close() }
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                        FolderOverlay.dropped()
                         // An app dragged out of a group and let go outside the panel leaves the group.
                         guard case .group(let id) = overlay.request?.source else { return false }
                         loadURLs(providers) { url in
@@ -546,6 +561,7 @@ private struct FolderSheet: View {
     }
 
     private func dropped(_ providers: [NSItemProvider]) -> Bool {
+        FolderOverlay.dropped()
         guard case .group(let id) = request.source else { return false }
         loadURLs(providers) { url in
             guard url.pathExtension == "app" else { return }

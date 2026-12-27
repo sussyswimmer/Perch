@@ -182,7 +182,9 @@ func runProcess(_ path: String, _ args: [String]) -> (status: Int32, output: Str
     return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
 }
 
+/// Reads the files and addresses that were let go on something of Perch.
 func loadURLs(_ providers: [NSItemProvider], _ each: @escaping @MainActor (URL) -> Void) {
+    FolderOverlay.dropped()
     for p in providers where p.canLoadObject(ofClass: URL.self) {
         _ = p.loadObject(ofClass: URL.self) { url, _ in
             guard let url else { return }
