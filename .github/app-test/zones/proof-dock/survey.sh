@@ -21,6 +21,7 @@ for n in Calendar Clock; do iconlook reps "/System/Applications/$n.app"; iconloo
 defaults read -g | grep -iE 'icon|AppleInterface' ; sw_vers -productVersion
 w=0; [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] && w=1
 iconlook ours $CAL "$I/ours-today.png" "$(date +%F)" en_US $w; iconlook ours $CAL "$I/ours-0101.png" 2027-01-01 en_US $w; iconlook ours $CAL "$I/ours-1120-fr.png" 2027-11-20 fr_FR $w
+for v in "semibold light" "bold regular" "heavy thin" "medium light"; do WEIGHTS="$v" iconvar ours $CAL "$I/var-$(echo $v | tr " " -).png" "$(date +%F)" en_US $w; done
 section "the real Dock"
 defaults export com.apple.dock "$I/before.plist"
 defaults write com.apple.dock autohide -bool false; defaults write com.apple.dock autohide-delay -float 0; defaults write com.apple.dock persistent-apps -array; defaults write com.apple.dock persistent-others -array; defaults write com.apple.dock show-recents -bool false

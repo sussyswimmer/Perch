@@ -12,6 +12,7 @@ func post(_ t: CGEventType, _ p: CGPoint) {
     if t != .mouseMoved { e?.setIntegerValueField(.mouseEventClickState, value: 1) }
     e?.post(tap: .cghidEventTap)
 }
+func escape() { for down in [true, false] { CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap); nap(0.03) } }
 func here() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 func slide(_ t: CGEventType, _ b: CGPoint, _ secs: Double) {
     let a = here(), steps = max(Int(secs / 0.015), 4)
@@ -123,8 +124,10 @@ case "drag": // drag SECS PICTURE|- DISPLAY x1 y1 x2 y2 …: down at the first, 
     let q = pts.last!; post(.leftMouseDragged, CGPoint(x: q.x + 1, y: q.y)); nap(0.1); post(.leftMouseDragged, q); nap(0.25)
     let held = board()
     if a[2] != "-" { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-D" + a[3], a[2]]; try? p.run(); p.waitUntilExit() }
-    post(.leftMouseUp, q); nap(0.4)
+    post(.leftMouseUp, q)
+    if let s = ProcessInfo.processInfo.environment["ESC_AFTER"], let t = Double(s) { nap(t); escape(); nap(0.6) } else { nap(0.4) }
     out(["before": before["count"]!, "held": held["count"]!, "files": held["files"]!])
+case "escape": escape(); print("pressed")
 case "under": // under x y [x y …]: the window a press there would go to
     _ = NSApplication.shared
     let all = windows(), h = CGDisplayBounds(CGMainDisplayID()).height

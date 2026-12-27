@@ -139,11 +139,13 @@ def shut():
     esc()
     if not wait(pane, 0) or wait(lambda: not pane(), 1): return True
     print("   (Escape did not close it, a click beside it does)"); click((w["x"] + 60, w["y"] + w["h"] // 2)); return bool(wait(lambda: not pane(), 2))
-def drag(a, b, *via, secs=0.6, picture=None, display=1):
+def drag(a, b, *via, secs=0.6, picture=None, display=1, esc=None):
     """Drags along the stops and says what the drag carried: {before, held, files}."""
     f = "-"
     if picture: SHOTS[0] += 1; f = "%s/%03d-%s.png" % (OUT, SHOTS[0], picture); print("   shot", os.path.basename(f), "(before the button comes up)")
-    pts = [a, *via, b]; r = js("drag", secs, f, display, *[c for q in pts for c in q])
+    pts = [a, *via, b]; x = ["drag", secs, f, display, *[c for q in pts for c in q]]; o = sh("tk", *x, t=30, env=dict(os.environ, ESC_AFTER=str(esc)) if esc else None)
+    try: r = json.loads(o)
+    except ValueError: print("   (tk drag: %s)" % o[:120]); r = None
     return r if isinstance(r, dict) else dict(before=0, held=0, files=[])
 def carried(d, name): return d["held"] > d["before"] and any(os.path.basename(f.rstrip("/")) == name for f in d["files"])
 def menu(at, *names):

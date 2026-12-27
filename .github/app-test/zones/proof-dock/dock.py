@@ -51,6 +51,9 @@ def stand():
             gone.append(away() and not preview()); t = time.time(); move((i[0] + (k % 5 - 2) * 8, i[1] + (k % 3 - 1) * 10), 2 + 3 * (k % 6)); came.append(bool(wait(preview, 1.6, 0.05)))
             if not came[-1]: print("   rest %d: none" % k); told(t, 30)
         c.took(all(gone), "each time none was there before: %s" % marks(gone)); c.right(all(came), "it came %d of 20 times: %s" % (sum(came), marks(came))); c.right(away(), "and goes when the pointer leaves")
+    with Case("a menu of the dock is open") as c:
+        i, m = tile("^Sheets$"), tile("^Notes$"); c.there(i and m and away() and not preview(), "the icon at %s, no preview" % (i,)); rclick(m); nap(0.7); c.there(js("items"), "the menu of Notes"); move(i, 12); nap(1.5); p = preview(); shot("menu-open")
+        c.took(js("items"), "the pointer rests on the other icon with the menu open"); c.right(not p, "no preview comes"); puppet("key", "esc"); c.right(wait(preview, 2, 0.05), "it comes once the menu is closed"); away()
 def names20(c, d, tiles, n):
     s = scr(d); at = {}
     for x in tiles: at[x] = tile("^%s$" % x, d); c.there(at[x] and not running(x), "%s at %s, not open" % (x, at[x]))
@@ -85,27 +88,58 @@ def grid_():
     """Whose window a press goes to, over the open folder and beside it: o is Perch, x another one."""
     w = pane(); xs, ys = range(700, 1350, 60), (300, 590, 640, 700, 760, 820, 880, 940); u = under(*[(x, y) for y in ys for x in xs]); k = len(xs)
     rows = ["".join("o" if q.startswith("Perch") else "x" for q in u[i * k:i * k + k]) for i in range(len(ys))]; print("   a press goes to:", " ".join(rows)); return "".join(rows)
-TRIES = [("Finder", 0, 0, 0), ("Finder", 1, 0, 0), ("Finder", 1, 1, 1), ("Finder", 0, 0, 1), ("Finder", 1, 2, 0), ("Finder", 1, 3, 1), ("Sheets", 1, 0, 0), ("Sheets", 0, 0, 0), ("Sheets", 1, 1, 1), ("Sheets", 0, 0, 1), ("Sheets", 1, 2, 1), ("Sheets", 0, 3, 0)]
+# in front, the whole window takes presses, how the keys come back (1 as it was, 0 as it is now, 2 and 3 other ways), the file from the pasteboard, when Escape is pressed after the button came up
+F, G = "Finder", "Sheets"
+TRIES = [(F, 0, 1, 0, .5), (F, 0, 0, 0, .5), (F, 1, 1, 0, .3), (F, 1, 0, 0, .3), (F, 0, 0, 1, .15), (F, 1, 1, 1, .5), (F, 1, 0, 1, .7), (F, 0, 0, 0, .9), (F, 1, 2, 0, .15), (F, 0, 3, 1, .15),
+         (G, 0, 1, 0, .5), (G, 0, 0, 0, .5), (G, 1, 1, 0, .3), (G, 1, 0, 1, .3), (G, 0, 0, 0, .15), (G, 1, 1, 1, .5), (G, 1, 0, 1, .7), (G, 0, 0, 0, .9), (G, 1, 2, 1, .15), (G, 0, 3, 0, .15)]
+def once(n, front, whole_, way, board, secs):
+    """One file onto the Trash and Escape after it. Says what came of it; "why" when it cannot be judged."""
+    put("proofKeys", "-int", str(way)); put("proofWhole", "-bool", str(bool(whole_)).lower()); put("proofBoard", "-bool", str(bool(board)).lower())
+    r = dict(front=front, whole=whole_, way=way, board=board, secs=secs, why="", closed=None, gone=None, held=None, x=0, leak=[])
+    def no(w): r["why"] = w; print("   cannot be judged:", w); return r
+    print("\n   try %d: %s in front, whole %d, keys %d, board %d, Escape after %.2f s (%s)" % (n, front, whole_, way, board, secs, time.strftime("%T")))
+    if front == F: sh("pkill", "-x", G); tell("Finder", "close every window", "activate"); nap(0.8)
+    else:
+        if not running(G): sheets("Sheets:1200,160,420,300")
+        click((1400, 300)); nap(0.4)
+    if puppet("front") != front: return no("%s is in front" % puppet("front"))
+    if not shut(): return no("a folder was open")
+    at = tile("^F19$"); click(at)
+    if not at or not wait(pane, 3): return no("the folder at %s does not open" % (at,))
+    nap(0.6); left = [says(q) for q in cells() if re.match(r"note \d+\.txt", says(q))]
+    if len(left) < 10: return no("only %s in it" % left)
+    name = left[(n * 7) % len(left)]; a = cell(name)
+    if not a or not os.path.exists(S + "/F19/" + name): return no("%s is not there" % name)
+    r["x"] = grid_().count("x"); had = under(a); t = time.time(); m = len(lines()); d = drag(a, tile(BIN), secs=(0.6, 0.3)[n % 2], esc=secs)
+    r["held"] = carried(d, name); print("   %s at %s, a press there goes to %s, the drag carried %s" % (name, a, had, d["files"]))
+    if not r["held"]: told(t, 25); shot("not-held-%d" % n); return no("the press did not take hold of the file")
+    if not wait(lambda: intrash(name), 3): told(t, 25); return no("it is not in the Trash")
+    r["gone"] = not os.path.exists(S + "/F19/" + name); r["closed"] = bool(wait(lambda: not pane(), 1.2, 0.1)); r["leak"] = [q for q in lines()[m:] if "KEY 53" in q]
+    print("   it lies in the Trash, %s its folder, and the folder %s%s" % ("no longer in" if r["gone"] else "STILL IN", "closed" if r["closed"] else "STAYED OPEN", ", the key went to %s" % front if r["leak"] else ""))
+    if not r["closed"]: shot("stayed-%d" % n); tk("escape"); print("   a second Escape, 1.5 s later: %s" % ("closes it" if wait(lambda: not pane(), 1.2, 0.1) else "does not close it either"))
+    told(t, 45); return r
 def trash():
-    section("Escape after a file went onto the Trash tile"); prep(); put("autohide", "-bool", "false"); lay(one()); idle()
-    for n, (front, whole_, way, board) in enumerate(TRIES, 1):
-        if not traced(): whole_ = way = board = 0
-        put("proofKeys", "-int", str(way)); put("proofWhole", "-bool", str(bool(whole_)).lower()); put("proofBoard", "-bool", str(bool(board)).lower())
-        with Case("a file to the Trash, then Escape, %s in front%s" % (front, ", whole %d keys %d board %d" % (whole_, way, board) if traced() else ", %d" % n)) as c:
-            if front == "Finder": sh("pkill", "-x", "Sheets"); tell("Finder", "close every window", "activate"); nap(0.8)
-            else:
-                if not running("Sheets"): sheets("Sheets:1200,160,420,300")
-                click((1400, 300)); nap(0.4)
-            f = puppet("front"); c.there(f == front, "%s is in front" % f); c.there(shut(), "no folder is open"); at = tile("^F19$"); c.there(at, "the folder at %s" % (at,)); click(at); c.there(wait(pane, 3), "it is open"); nap(0.6)
-            left = [says(r) for r in cells() if says(r).startswith("note ")]; name = next((x for x in ("note %d.txt" % i for i in range(1 + (n * 5) % 7, 19)) if os.path.exists(S + "/F19/" + x)), "none"); a = cell(name); c.there(a and name in left, "%s in it at %s, with %d others" % (name, a, len(left) - 1))
-            g = grid_(); c.right("x" not in g, "every press there goes to Perch"); had = under(a); t = time.time(); d = drag(a, tile(BIN), secs=(0.6, 0.25)[n % 2]); t1 = time.time(); print("   under the pointer: %s, the drag carried %s" % (had, d["files"]))
-            c.right(carried(d, name), "the press takes hold of the file"); gone = wait(lambda: intrash(name), 4); nap((0.2, 0.7, 1.5, 0.4)[n % 4]); shot("trash-%d" % n); told(t, 30)
-            c.took(carried(d, name) and gone, "it was dropped on the Trash, and is in it"); c.right(not os.path.exists(S + "/F19/" + name), "it is no longer in its folder"); c.there(pane(), "the folder is still open")
-            m = len(lines()); t2 = time.time(); print("   the key goes down %.1f s after the button came up" % (t2 - t1 + 0.4)); puppet("key", "esc"); gone = wait(lambda: not pane(), 1.5, 0.1); c.right(gone, "Escape closes the folder"); got = [l for l in lines()[m:] if "KEY 53" in l]; c.right(not got, "and does not reach the app in front: %s" % got)
-            if not gone: told(t2, 30)
+    section("Escape after a file went onto the Trash tile"); prep(); fresh(S + "/F19", ["note %d.txt" % i for i in range(1, 46)]); put("autohide", "-bool", "false"); lay(one()); idle()
+    with Case("the key works: Escape without a drag") as c: c.there(tile("^F19$"), "the folder"); click(tile("^F19$")); c.there(wait(pane, 3), "it is open"); nap(0.6); c.took(tk("escape") == "pressed", "Escape"); c.right(wait(lambda: not pane(), 1.5, 0.1), "it closes the folder")
+    all_ = []
+    for n, v in enumerate(TRIES if traced() else [(f, 0, 0, 0, s_) for f in (F, G) for s_ in (.15, .3, .5, .7, .9)], 1):
+        try: all_.append(once(n, *v))
+        except Exception as e: print("   the try broke:", repr(e)[:200], "line", traceback.extract_tb(e.__traceback__)[-1].lineno)
         shut()
     for k in ("proofKeys", "proofWhole", "proofBoard"): sh("defaults", "delete", D, k)
-    sh("pkill", "-x", "Sheets")
+    sh("pkill", "-x", G); good = [r for r in all_ if not r["why"]]; say = lambda rs: " ".join("%s%.2f%s" % (r["front"][0], r["secs"], "+" if r["closed"] else "-") for r in rs)
+    def judge(name, way, want, f):
+        rs = [r for r in good if r["way"] == way]
+        with Case(name) as c: c.there(all_, "%d tries, %d can be judged" % (len(all_), len(good))); c.took(len(rs) >= want, "%d files went onto the Trash" % len(rs)); f(c, rs)
+    if traced(): judge("Escape after the Trash with the keys as they were (this shows the fault)", 1, 4, lambda c, rs: c.right(not all(r["closed"] for r in rs), "the folder stays open at least once: " + say(rs)))
+    judge("Escape after the Trash", 0, 7, lambda c, rs: (c.right(all(r["closed"] for r in rs), "it closes the folder every time: " + say(rs)), c.right(not any(r["leak"] for r in rs), "and never reaches the app in front")))
+    if traced(): print("   other ways: again when it is in the Trash %s; the window to the front %s" % (say([r for r in good if r["way"] == 2]), say([r for r in good if r["way"] == 3])))
+    for w in (0, 1) if traced() else (0,):
+        rs = [r for r in all_ if r["whole"] == w and r["held"] is not None]
+        with Case("a press in the open folder takes hold of the file" + (", the whole window takes presses" if w else "")) as c: c.there(all_, "the folder"); c.took(len(rs) >= 4, "%d presses" % len(rs)); c.right(all(r["held"] for r in rs), "every one: " + "".join("+" if r["held"] else "-" for r in rs)); c.right(not sum(r["x"] for r in rs), "and no place in it belongs to another window: %s" % [r["x"] for r in rs])
+    for b in (0, 1) if traced() else (0,):
+        rs = [r for r in good if r["board"] == b]
+        with Case("the file itself goes to the Trash" + (", taken from the pasteboard" if b else "")) as c: c.there(all_, "the folder"); c.took(len(rs) >= 4, "%d files" % len(rs)); c.right(all(r["gone"] for r in rs), "none is left in its folder: " + "".join("+" if r["gone"] else "-" for r in rs))
 
 # --- names at the ends
 def pads(f, w, h, word):
