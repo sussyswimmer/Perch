@@ -544,6 +544,8 @@ final class KeyTap: @unchecked Sendable {
     private var loop: CFRunLoop?
     /// Closed by TapGuard while the feature behind it still counts on it.
     private var suspended = false
+    /// Closed by TapGuard only to be made again: the new tap tells the feature that keys went by.
+    private var behind = false
     private let name: String
     private let mask: CGEventMask
     private let onMain: Bool
@@ -587,7 +589,12 @@ final class KeyTap: @unchecked Sendable {
             return false
         }
         if onMain { return serve(made, on: CFRunLoopGetMain()) }
+        let missed: Bool = lock.withLock {
+            defer { behind = false }
+            return behind
+        }
         let thread = Thread { [self] in
+            if missed { reset?() }
             guard serve(made, on: CFRunLoopGetCurrent()) else { return }
             CFRunLoopRun()
             // The tap is closed. When its feature did not do that itself, it is told here.
@@ -617,13 +624,17 @@ final class KeyTap: @unchecked Sendable {
 
     func stop() {
         TapGuard.shared.leave(self)
-        lock.withLock { suspended = false }
+        lock.withLock {
+            suspended = false
+            behind = false
+        }
         close()
     }
 
-    /// Closes the tap for TapGuard, which starts it again later. On any thread.
-    fileprivate func suspend() {
-        lock.withLock { suspended = true }
+    /// Closes the tap for TapGuard, which starts it again: later, or at once when it is only to be
+    /// made anew. On any thread.
+    fileprivate func suspend(anew: Bool = false) {
+        lock.withLock { if anew { behind = true } else { suspended = true } }
         close()
     }
 
@@ -718,6 +729,8 @@ final class TapGuard: @unchecked Sendable {
     private var beat = 0
     /// Looks to come that have to be close ones.
     private var alert = 0
+    /// The taps may be from before the permission went and came back.
+    private var stale = false
 
     private init() {}
 
@@ -754,7 +767,7 @@ final class TapGuard: @unchecked Sendable {
             revoke()
             return false
         }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = Self.clock
         let rests: Bool = lock.withLock {
             guard let rest = taps[ObjectIdentifier(tap)]?.patience.fell(at: now) else { return false }
             taps[ObjectIdentifier(tap)]?.back = now + rest
@@ -763,6 +776,9 @@ final class TapGuard: @unchecked Sendable {
         if rests { tap.suspend() }
         return !rests && !revoked
     }
+
+    /// Seconds that go on while the Mac sleeps, so a tap that rests then is back in the morning.
+    private static var clock: TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
 
     // MARK: The permission
 
@@ -811,26 +827,38 @@ final class TapGuard: @unchecked Sendable {
             revoke()
         } else if close {
             if Self.permitted() { restore() } else { revoke() }
+            if stale, alert == 0 { renew() }
         }
         wakeRested()
     }
 
     /// macOS tells every program that some permission of some app has changed, a little before or
     /// after it counts. So the next looks are close ones too.
-    private func changed() {
+    private func changed(accessibility: Bool) {
         guard timer != nil else { return }
-        alert = 4
+        alert = 6
+        // Off and on again may both fall between two looks.
+        if accessibility, !revoked { stale = true }
         look()
     }
 
+    private func heard() { queue.async { self.changed(accessibility: true) } }
+
     private typealias Register = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<Int32>, DispatchQueue, @escaping @convention(block) (Int32) -> Void) -> UInt32
 
-    /// The function is looked up by name. Without it the looks of the timer remain.
+    /// Two notices: one for a change of Accessibility, one for a change of any permission. Neither
+    /// is promised by macOS. Without them the looks of the timer remain.
     private func listen() {
-        guard !listening, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_register_dispatch") else { return }
+        guard !listening else { return }
         listening = true
+        DispatchQueue.main.async {
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { _ in
+                TapGuard.shared.heard()
+            }
+        }
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_register_dispatch") else { return }
         var token: Int32 = 0
-        _ = unsafeBitCast(symbol, to: Register.self)("com.apple.tcc.access.changed", &token, queue) { [weak self] _ in self?.changed() }
+        _ = unsafeBitCast(symbol, to: Register.self)("com.apple.tcc.access.changed", &token, queue) { [weak self] _ in self?.changed(accessibility: false) }
     }
 
     /// The permission is gone. Every tap is closed before anything else is done.
@@ -850,10 +878,22 @@ final class TapGuard: @unchecked Sendable {
         tend()
     }
 
+    /// A tap that was on while the permission was gone never works again, not even with the
+    /// permission back, and goes on holding everything up. So each open one is made anew.
+    private func renew() {
+        stale = false
+        let open: [KeyTap] = lock.withLock {
+            let held = taps.filter { $0.value.back == nil }
+            for id in held.keys { taps[id]?.back = 0 }
+            return held.values.map(\.tap)
+        }
+        for tap in open { tap.suspend(anew: true) }
+    }
+
     /// Starts the closed taps whose time has come. The features start and stop theirs on the main
     /// thread, so this does too.
     private func wakeRested() {
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = Self.clock
         let due: [KeyTap] = lock.withLock {
             guard !gone else { return [] }
             return taps.values.filter { held in held.back.map { $0 <= now } ?? false }.map(\.tap)
@@ -873,7 +913,7 @@ final class TapGuard: @unchecked Sendable {
             return true
         }
         guard wanted, !tap.start() else { return }
-        lock.withLock { taps[id]?.back = ProcessInfo.processInfo.systemUptime + 15 }
+        lock.withLock { taps[id]?.back = Self.clock + 15 }
     }
 }
 

@@ -19,7 +19,12 @@ enum AX {
 
     static func prompt() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+        // Taken off the list while Perch runs, it still counts as allowed here and macOS asks
+        // nothing. Then the list itself opens.
+        if AXIsProcessTrustedWithOptions(options), !trusted,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private static func position(_ element: AXUIElement) -> CGPoint? {
