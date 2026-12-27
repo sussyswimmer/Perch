@@ -497,7 +497,7 @@ struct NameBubble: View {
 }
 
 /// The name of a tile of the bar, over the tile. It stands clear of the icon, which may have grown
-/// by `lift`, and of the Space numbers.
+/// by `lift`, and of the Space numbers, and at the ends of the dock it moves in to stay whole.
 struct TileName: View {
     let text: String
     var lift: CGFloat = 0
@@ -507,9 +507,11 @@ struct TileName: View {
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let width = (text as NSString).size(withAttributes: [.font: font]).width + 18
         GeometryReader { g in
+            let middle = g.frame(in: .global).midX
+            let shift = DockMetrics.nameShift(middle: middle, width: width, room: t.room)
             NameBubble(text: text)
                 .frame(width: g.size.width)
-                .offset(y: -DockMetrics.nameTop(lift: lift, middle: g.frame(in: .global).midX, width: width, numbersEnd: t.numbersEnd))
+                .offset(x: shift, y: -DockMetrics.nameTop(lift: lift, middle: middle + shift, width: width, numbersEnd: t.numbersEnd))
         }
         .allowsHitTesting(false)
         .transition(.opacity)

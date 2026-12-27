@@ -25,8 +25,10 @@ struct TileStyle {
     /// Where the Space numbers over the bar end, from the left edge of the dock's window. Zero in a
     /// bar without them.
     var numbersEnd: CGFloat = 0
+    /// How wide the dock's window is. Zero where a name over a tile has nothing to keep within.
+    var room: CGFloat = 0
 
-    init(h: CGFloat = 56, look: Look = Palette.all[0].look, preview: Bool = false, refined: Bool = false) {
+    init(h: CGFloat = 56, look: Look = Palette.all[0].look, preview: Bool = false, refined: Bool = false, room: CGFloat = 0) {
         self.h = h
         // Every gauge in one ink, whatever an older layout saved.
         var single = look
@@ -34,6 +36,7 @@ struct TileStyle {
         self.look = single
         self.preview = preview
         self.refined = refined
+        self.room = room
     }
 
     /// Scale of everything inside a tile. Tiles are designed at a height of 56 points.

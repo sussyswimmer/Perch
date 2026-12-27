@@ -13,6 +13,7 @@ struct DockView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// True while the pointer is over the dock. The Space switcher shows only then.
     @State private var pointerInside = false
+    @State private var room: CGFloat = 0
     @ObservedObject private var cards = HoverCards.shared
     @State private var cardHost = CardHost(
         window: { DockController.shared.panel },
@@ -22,7 +23,9 @@ struct DockView: View {
     var body: some View {
         let size = model.iconSize(preferred: prefs.iconSize, spacing: prefs.spacing)
         let tiles = store.visibleTiles(editing: ui.editing, playing: media.now != nil)
-        var style = TileStyle(h: size, look: store.look)
+        // Too many tiles for the display reach past it on both sides, its window does not.
+        let window = min(room, NSScreen.screens.first?.frame.width ?? room)
+        var style = TileStyle(h: size, look: store.look, room: window)
         if prefs.showSpaces { style.numbersEnd = DockMetrics.numbersEnd(spaces: store.spaces.count) }
         return bar(tiles: tiles, size: size)
             // The strip sits in the room above the bar and takes the bar's width.
@@ -37,6 +40,7 @@ struct DockView: View {
             .padding(.horizontal, 24)
             .padding(.top, max(0, DockMetrics.headroom(iconSize: size) - DockMetrics.stripHeight - DockMetrics.stripGap))
             .padding(.bottom, prefs.bottomGap)
+            .tellsWidth($room)
     }
 
     private var strip: some View {
