@@ -339,6 +339,9 @@ struct SwoopStroke: Equatable {
         }
     }
 
+    /// True when it can press the button that has the keyboard, or send the form around a field.
+    var presses: Bool { isReturn || key == .code(49) }
+
     static func mod(_ word: String) -> Mod? {
         switch word.lowercased() {
         case "super", "cmd", "command", "meta", "win", "super_l", "super_r": return .command

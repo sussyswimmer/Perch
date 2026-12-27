@@ -6,7 +6,7 @@ import SwiftUI
 // holds what a person sees of it: the ways to ask, the box at the bottom of the display with what
 // it is at, the questions it puts, and its pane in Settings. The talk with the model is in
 // SwoopBrain.swift, the clicks and keys are in SwoopHands.swift, and what it asks about first is
-// in SwoopRules.swift.
+// in SwoopRules.swift and SwoopWords.swift.
 //
 // None of its rows is among the commands the launcher's AI model may run
 // (Launcher.controlEntries).
@@ -904,7 +904,7 @@ struct SwoopPane: View {
                     asking
                     model
                     SettingsSection("Safety") {
-                        ToggleRow(title: "Ask before it sends, deletes or quits", caption: "It goes by the name of the button it is about to press, so a button without a name can get by. One yes to quitting an app holds for the rest of the request. Before it pays, it always asks.", isOn: $swoop.asks)
+                        ToggleRow(title: "Ask before it sends, deletes or quits", caption: "It goes by the name of the button it is about to press and by the form around it, so a button without a name can get by. One yes to quitting an app holds for the rest of the request. Before it pays, it always asks.", isOn: $swoop.asks)
                         SettingsLabel(title: "Esc stops it", caption: "So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from Perch, and only a click or Stop ends it. While it asks you something, Esc means no and nothing else stops it.")
                         SettingsLabel(title: "What it stays out of", caption: "Password fields, password managers, and the questions macOS asks about permissions.")
                     }

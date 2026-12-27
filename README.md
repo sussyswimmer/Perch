@@ -155,10 +155,12 @@ key for, and it needs Screen Recording and Accessibility.
   Perch, and only a click or the Stop button ends it; the box says so. While it asks you something, Esc means no, and
   your clicks and keys stop nothing.
 - Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
-  Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
-  thinks. A button with a price on it counts as paying, and the terminal of a code editor or a web page as a terminal,
-  as far as its field says so. A button without a name, one painted on a canvas, or one in a language Perch has no
-  words for can get by. One yes to quitting an app, or to a change in
+  Perch looks at the name of the button or link under the click and at the field that has the keyboard, whatever the
+  model thinks. In a web page it also looks at what stands around them: Return in a form asks when the form's button
+  would, or when the page does not say what the form does, and a plain Continue beside a card number or a total counts as
+  paying. So does a button with a price on it. The terminal of a code editor or a web page counts as a terminal, as far as
+  its field says so. Perch knows the usual words for these steps in 33 languages. A button without a name, one painted on a
+  canvas, or one that says it in words Perch does not know can still get by. One yes to quitting an app, or to a change in
   System Settings, holds for the rest of the request; logging out, restarting and shutting down are asked about each
   time. The switch for these questions leaves the one before it pays in place.
 - It does not type, paste or press Return in a password field, as far as the app says that it is one. Password managers and the questions macOS asks about
@@ -561,7 +563,8 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
   back (with the helper that outlives a crash), and their commands and features
 - `Sources/Perch/Swoop*.swift`: Swoop. `Swoop.swift` is what a person sees of it (the keys, the box, the pane),
   `SwoopBrain.swift` the talk with the model and the loop, `SwoopHands.swift` the pictures, clicks and keys,
-  `SwoopRules.swift` what it asks about first and what it stays out of
+  `SwoopRules.swift` what it asks about first and what it stays out of, `SwoopWords.swift` the words for that in other
+  languages
 - `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths
 - `Sources/Perch/WindowClicks.swift`: window buttons and moving windows (one mouse tap), minimized windows,
   the window commands, clicks on Perch's dock

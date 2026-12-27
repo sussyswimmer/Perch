@@ -21,12 +21,16 @@ enum SwoopAnswer: Equatable {
 enum SwoopEyes {
     struct Spot {
         var thing: SwoopThing?
+        /// What stands around it, when it is a button of a page and that matters.
+        var form: SwoopForm?
         /// The spot belongs to an app Swoop stays out of.
         var closed = false
     }
 
     struct Hand {
         var focus: SwoopThing?
+        /// What stands around it in a page.
+        var form: SwoopForm?
         /// The button Return presses in the window in front.
         var standard: SwoopThing?
         /// The app is too busy to say what has the keyboard.
@@ -79,22 +83,73 @@ enum SwoopEyes {
         if words.isEmpty, !thing.isText, let inside = value(element, "AXChildren") as? [AXUIElement] {
             for child in inside.prefix(3) {
                 AXUIElementSetMessagingTimeout(child, patience)
-                if let text = axString(child, "AXValue") ?? axString(child, "AXTitle") ?? axString(child, "AXDescription"), !text.isEmpty { words.append(text) }
+                if let text = ["AXValue", "AXTitle", "AXDescription"].lazy.compactMap({ axString(child, $0) }).first(where: { !$0.isEmpty }) { words.append(text) }
             }
         }
-        if words.isEmpty, let help = axString(element, "AXHelp") { words.append(help) }
+        // A sign such as an arrow says less than the line that explains it.
+        if !words.contains(where: { $0.contains { $0.isLetter || $0.isNumber } }), let help = axString(element, "AXHelp") { words.append(help) }
         thing.label = String(words.joined(separator: " ").prefix(300))
+        if thing.role == "AXLink" { thing.acts = SwoopRules.acts(address(of: element)) }
         if thing.isText {
-            thing.hint = ["AXPlaceholderValue", "AXIdentifier", "AXDOMIdentifier", "AXRoleDescription"].compactMap { axString(element, $0) }.joined(separator: " ")
+            thing.hint = names(of: element, ["AXPlaceholderValue", "AXIdentifier", "AXDOMIdentifier", "AXRoleDescription"])
         } else if thing.role == "AXMenuItem" {
-            thing.hint = axString(element, "AXMenuItemCmdChar") ?? ""
+            thing.hint = SwoopRules.keys(axString(element, "AXMenuItemCmdChar") ?? "", (value(element, "AXMenuItemCmdModifiers") as? NSNumber)?.intValue ?? 0)
+        } else if thing.role == "AXDockItem" {
+            thing.hint = axString(element, "AXSubrole") ?? ""
+        } else if thing.isButton, !thing.label.contains(where: \.isLetter) {
+            // A picture. What the page or the app calls it is all there is to go by.
+            thing.hint = names(of: element, ["AXIdentifier", "AXDOMIdentifier"]) + " " + ((value(element, "AXDOMClassList") as? [String]) ?? []).joined(separator: " ")
         }
         return thing
     }
 
+    private static func names(of element: AXUIElement, _ attributes: [String]) -> String {
+        attributes.compactMap { axString(element, $0) }.joined(separator: " ")
+    }
+
+    private static func address(of link: AXUIElement) -> String? {
+        let ref = value(link, "AXURL")
+        return (ref as? URL)?.absoluteString ?? ref as? String
+    }
+
+    /// What stands around a field or a button, when it is in a page and that says what it does.
+    private static func form(around element: AXUIElement, _ thing: SwoopThing) -> SwoopForm? {
+        guard SwoopRules.matters(thing) else { return nil }
+        let end = Date().addingTimeInterval(0.6)
+        // Up to the page as a whole. A page can be in another, as the fields for a card often are.
+        var chain = [element], page = 0, seeks = false
+        while chain.count < 48, Date() < end, let up = other(chain[chain.count - 1], "AXParent") {
+            chain.append(up)
+            let role = axString(up, "AXRole")
+            if role == "AXWebArea" { page = chain.count }
+            if role == "AXWindow" { break }
+            if axString(up, "AXSubrole") == "AXLandmarkSearch" { seeks = true }
+        }
+        guard page > 0 else { return nil }
+        var form = SwoopRules.gather(Array(chain.prefix(page)), same: { CFEqual($0, $1) }, look: { look($0, app: thing.app, name: thing.appName) }, late: { Date() > end }) { SwoopRules.suffices($0, for: thing) }
+        form.seeks = seeks
+        return form
+    }
+
+    /// A button, a field or a text of a page, or what is in something else.
+    private static func look(_ element: AXUIElement, app: String, name: String) -> (thing: SwoopThing?, inside: [AXUIElement]) {
+        AXUIElementSetMessagingTimeout(element, patience)
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, ["AXRole", "AXChildren", "AXValue"] as CFArray, [], &values) == .success, let list = values as? [Any], list.count == 3 else { return (nil, []) }
+        let role = list[0] as? String ?? "", inside = list[1] as? [AXUIElement] ?? []
+        if role == "AXStaticText", let text = list[2] as? String, !text.isEmpty { return (SwoopThing(role: role, label: String(text.prefix(300))), []) }
+        // A link to a page is no part of a form.
+        if role == "AXLink", !SwoopRules.acts(address(of: element)) { return (nil, []) }
+        let bare = SwoopThing(role: role)
+        guard bare.isText || bare.isButton || role == "AXLink" else { return (nil, inside) }
+        return (describe(element, app: app, name: name), [])
+    }
+
     /// What a click at this place would hit.
-    /// - Parameter window: the one the click lands in, or 0 when macOS does not say.
-    static func spot(at point: CGPoint, window: CGWindowID) -> Spot {
+    /// - Parameters:
+    ///   - window: the one the click lands in, or 0 when macOS does not say.
+    ///   - around: whether to look at what stands around it as well.
+    static func spot(at point: CGPoint, window: CGWindowID, around: Bool = false) -> Spot {
         let panes = panes()
         let below = panes.first { $0.id == window } ?? SwoopRules.pane(at: point, in: panes, displays: displays(), own: getpid())
         // One that is above that one and lets the click through may still be a question from macOS.
@@ -118,9 +173,10 @@ enum SwoopEyes {
         AXUIElementSetMessagingTimeout(first, patience)
         let (app, title) = name(of: pid)
         if SwoopRules.isClosed(app: app, name: title) { return Spot(closed: true) }
+        func found(_ thing: SwoopThing, _ element: AXUIElement) -> Spot { Spot(thing: thing, form: around ? form(around: element, thing) : nil) }
         let own = describe(first, app: app, name: title)
         let pressed: Set<String> = ["AXButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink", "AXCheckBox", "AXSwitch", "AXRadioButton", "AXSlider", "AXDockItem"]
-        if own.isText || own.secure || pressed.contains(own.role) { return Spot(thing: own) }
+        if own.isText || own.secure || pressed.contains(own.role) { return found(own, first) }
         // The words or the picture on a button are found before the button is.
         var element = first
         for _ in 0..<4 {
@@ -128,15 +184,15 @@ enum SwoopEyes {
             if pressed.contains(axString(up, "AXRole") ?? "") {
                 var button = describe(up, app: app, name: title)
                 if button.label.isEmpty { button.label = own.label }
-                return Spot(thing: button)
+                return found(button, up)
             }
             element = up
         }
         return Spot(thing: own)
     }
 
-    /// What the keys go to.
-    static func hand(pid: pid_t) -> Hand {
+    /// What the keys go to. `around`: with what stands around it in a page.
+    static func hand(pid: pid_t, around: Bool = false) -> Hand {
         let (app, title) = name(of: pid)
         let element = application(pid)
         var hand = Hand()
@@ -145,7 +201,9 @@ enum SwoopEyes {
         if answer == .success, let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() {
             let focus = ref as! AXUIElement
             AXUIElementSetMessagingTimeout(focus, patience)
-            hand.focus = describe(focus, app: app, name: title)
+            let thing = describe(focus, app: app, name: title)
+            hand.focus = thing
+            if around { hand.form = form(around: focus, thing) }
         }
         hand.silent = answer == .cannotComplete
         if hand.silent { return hand }
@@ -212,9 +270,13 @@ enum SwoopEyes {
     /// when an app asks for it. True when this turned it on, so it can be turned off again.
     static func wake(_ pid: pid_t) -> Bool {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
-        let chromium: Set<String> = ["com.google.Chrome", "com.google.Chrome.canary", "org.chromium.Chromium", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "company.thebrowser.dia", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"]
+        let chromium: Set<String> = [
+            "com.google.chrome", "com.google.chrome.beta", "com.google.chrome.dev", "com.google.chrome.canary", "org.chromium.chromium", "com.microsoft.edgemac", "com.microsoft.edgemac.beta", "com.microsoft.edgemac.dev",
+            "com.brave.browser", "com.brave.browser.beta", "com.brave.browser.nightly", "company.thebrowser.browser", "company.thebrowser.dia", "com.vivaldi.vivaldi", "com.operasoftware.opera",
+            "com.openai.atlas", "ai.perplexity.comet", "com.naver.whale", "ru.yandex.desktop.yandex-browser",
+        ]
         let electron = app.bundleURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
-        guard electron || chromium.contains(app.bundleIdentifier ?? "") else { return false }
+        guard electron || chromium.contains(app.bundleIdentifier?.lowercased() ?? "") else { return false }
         let element = application(pid)
         if (value(element, "AXManualAccessibility") as? NSNumber)?.boolValue == true { return false }
         return AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
@@ -483,24 +545,24 @@ final class SwoopHands: SwoopWorld {
     private func clear(_ point: CGPoint, asking: Bool, dropping: Bool = false) async throws -> Landing {
         let landing = landing(at: point), window = landing.window
         guard !landing.perch else { throw Self.perch }
-        let spot = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
+        let spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: asking) }.value
         guard !spot.closed else { throw SwoopNo("A password manager or a question from macOS is there. It is kept out of the pictures and cannot be clicked. The user has to do that part.") }
         // Text dropped on a password field, and Paste chosen from a menu, would fill it in.
         if dropping, spot.thing?.secure == true { throw Self.secret }
         if let thing = spot.thing, SwoopRules.pastes(thing) { _ = try await writing() }
-        guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing) else { return landing }
-        guard try await consent(stake, SwoopRules.question(stake, thing)) else { return landing }
+        guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing, in: spot.form) else { return landing }
+        guard try await consent(stake, SwoopRules.question(stake, thing), foreign: SwoopRules.isForeign(thing)) else { return landing }
         // Time went by while the person read it.
         let now = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
-        guard now.thing == thing, self.landing(at: point).fits(landing) else { throw SwoopNo("The user agreed, but the screen has changed since. Look again before you click.") }
+        guard let there = now.thing, SwoopRules.isSame(there, thing), self.landing(at: point).fits(landing) else { throw SwoopNo("The user agreed, but the screen has changed since. Look again before you click.") }
         return landing
     }
 
     /// True when a question was asked and answered with yes, false when none was needed.
     @discardableResult
-    private func consent(_ stake: SwoopStake, _ words: String) async throws -> Bool {
+    private func consent(_ stake: SwoopStake, _ words: String, foreign: Bool = false) async throws -> Bool {
         guard asks || stake.always, !granted.contains(stake) else { return false }
-        if let pass, SwoopRules.covers(pass.question, stake, words) {
+        if let pass, SwoopRules.covers(pass.question, stake, words, foreign: foreign) {
             self.pass = nil
             return false
         }
@@ -697,7 +759,8 @@ final class SwoopHands: SwoopWorld {
     // MARK: Keys
 
     /// Where the keys go now. Throws when that is a place Swoop does not type in.
-    private func hand() async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
+    /// - Parameter around: whether to look at what stands around it as well.
+    private func hand(around: Bool = false) async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
         // A launcher left open would take the keys.
         if Launcher.shared.shown {
             Launcher.shared.hide()
@@ -707,20 +770,20 @@ final class SwoopHands: SwoopWorld {
         if SwoopRules.isClosed(app: app.bundleIdentifier ?? "", name: app.localizedName ?? "") { throw SwoopNo("A password manager is in front. Nothing is typed there. The user has to do that part.") }
         if app.processIdentifier == getpid() { throw SwoopNo("A window of Perch is in front. Use open_app to bring the app to the front that you want to type in.") }
         let pid = app.processIdentifier
-        return (app, await Task.detached { SwoopEyes.hand(pid: pid) }.value)
+        return (app, await Task.detached { SwoopEyes.hand(pid: pid, around: around) }.value)
     }
 
     private static let secret = SwoopNo("A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). This was not done. Ask the user to do this part.")
 
     /// The same for something that would be written there. Throws when that is a password field.
-    private func writing() async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
+    private func writing(around: Bool = false) async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
         // An app needs a moment to say that a click or a Tab went to another field.
         let left = 0.25 - Date().timeIntervalSince(moved)
         if left > 0 { await Self.pause(left) }
-        var now = try await hand()
+        var now = try await hand(around: around)
         if now.hand.silent {
             await Self.pause(0.5)
-            now = try await hand()
+            now = try await hand(around: around)
         }
         // The person may have taken over during the wait.
         try Task.checkCancellation()
@@ -797,7 +860,8 @@ final class SwoopHands: SwoopWorld {
     private func press(_ stroke: SwoopStroke, times: Int, agreed: Bool = false) async throws {
         // Return and Space would press the button of a password question, and letters would fill it in.
         let writes = stroke.isReturn || stroke.writes
-        let (app, hand) = try await writes ? writing() : hand()
+        // Return and Space also press what has the keyboard, or send the form it is in.
+        let (app, hand) = try await writes ? writing(around: stroke.presses) : hand()
         let code = code(stroke)
         if let code {
             var mods: UInt32 = 0
@@ -810,7 +874,7 @@ final class SwoopHands: SwoopWorld {
             }
         }
         let bundle = app?.bundleIdentifier ?? ""
-        let stake = SwoopRules.key(stroke, front: bundle, focus: hand.focus, standard: hand.standard)
+        let stake = SwoopRules.key(stroke, front: bundle, focus: hand.focus, standard: hand.standard, form: hand.form)
         if let stake, !(agreed && stake == .run) {
             var place = hand.focus ?? SwoopThing(app: bundle)
             place.appName = app?.localizedName ?? ""
@@ -831,9 +895,9 @@ final class SwoopHands: SwoopWorld {
     }
 
     private func hold(_ strokes: [SwoopStroke], _ seconds: Double) async throws {
-        let (app, hand) = try await writing()
+        let (app, hand) = try await writing(around: strokes.contains(where: \.presses))
         let bundle = app?.bundleIdentifier ?? ""
-        guard !strokes.contains(where: { $0.isReturn || $0.mods.contains(.command) || SwoopRules.key($0, front: bundle, focus: hand.focus, standard: hand.standard) != nil }) else {
+        guard !strokes.contains(where: { $0.isReturn || $0.mods.contains(.command) || SwoopRules.key($0, front: bundle, focus: hand.focus, standard: hand.standard, form: hand.form) != nil }) else {
             throw SwoopNo("Return, shortcuts with Command and keys that need a question first are pressed with the key action, not held.")
         }
         let codes = strokes.compactMap { stroke in code(stroke).map { ($0, Self.flags(stroke)) } }
