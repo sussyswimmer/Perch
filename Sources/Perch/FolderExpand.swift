@@ -337,7 +337,8 @@ private struct FolderSheet: View {
     /// How many files the folder has beyond the ones shown.
     @State private var more = 0
     @State private var loading = true
-    @State private var unreadable = false
+    /// Why the folder cannot be shown, when it cannot.
+    @State private var trouble: FolderState?
     @State private var targeted = false
 
     private static let cell: CGFloat = 104
@@ -525,7 +526,8 @@ private struct FolderSheet: View {
         } else {
             HStack {
                 Text(title).filmHeading(20).foregroundStyle(Film.ink).lineLimit(1)
-                if folderURL != nil {
+                // Finder finds a folder that is gone no better than Perch does.
+                if folderURL != nil, trouble == nil || trouble == .shut {
                     Spacer(minLength: 8)
                     Button("Open in Finder", action: openInFinder)
                         .buttonStyle(FilmButtonStyle(kind: .secondary))
@@ -562,8 +564,8 @@ private struct FolderSheet: View {
     private func fileGrid(page: Int) -> some View {
         if loading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if unreadable {
-            FolderTrouble(folder: folderURL, tile: request.id)
+        } else if let trouble {
+            FolderTrouble(state: trouble, tile: request.id)
         } else if files.isEmpty {
             // The empty state: the film's rise line with light drifting along it, run out to both
             // edges of the pane, and the one line of status below it in the clear.
@@ -601,10 +603,11 @@ private struct FolderSheet: View {
         if case .folder(_, let newestFirst) = request.source { newest = newestFirst }
         Task.detached(priority: .userInitiated) {
             let found = FolderFiles.list(folder, newestFirst: newest, limit: 180)
+            let why = found == nil ? FolderState(folder.path) : nil
             await MainActor.run {
                 files = found?.files ?? []
                 more = found?.more ?? 0
-                unreadable = found == nil
+                trouble = why
                 loading = false
                 if found != nil { overlay.onLoaded?() }
             }

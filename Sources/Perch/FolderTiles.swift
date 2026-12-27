@@ -342,14 +342,13 @@ enum FolderState: Equatable {
 
 /// What an open folder says in place of its files when it cannot be read.
 struct FolderTrouble: View {
-    let folder: URL?
+    let state: FolderState
     /// The tile it was opened from.
     let tile: String
-    @State private var state: FolderState?
 
     var body: some View {
         VStack(spacing: 14) {
-            Text(state?.words ?? "")
+            Text(state.words)
                 .font(.system(size: 13)).foregroundStyle(Film.secondary).multilineTextAlignment(.center)
             if state == .gone {
                 Button(NotchStore.shared.has(tile) ? "Remove from Panel" : "Remove from Dock") {
@@ -360,11 +359,6 @@ struct FolderTrouble: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Not in body: a server that is gone can take seconds to answer.
-        .task {
-            let path = folder?.path ?? "/"
-            state = await Task.detached { FolderState(path) }.value
-        }
     }
 }
 
@@ -386,10 +380,13 @@ struct FolderTile: View {
     var body: some View {
         let name = FileManager.default.displayName(atPath: url.path)
         let folder = url.path
+        let there = FileManager.default.fileExists(atPath: folder)
+        // One that is gone keeps the picture of a folder: macOS has a blank sheet for what it cannot find.
+        let picture = there || DockModel.shared.customKey(for: folder) != nil ? PerchIcon.image(for: folder) : NSWorkspace.shared.icon(for: .folder)
         // Downloads is drawn like the Trash beside it: the system's own icon, with no box.
         TileShell(spec.size, bare: spec.kind == .downloads) {
             if spec.kind == .downloads {
-                MovingIcon(path: url.path, image: PerchIcon.image(for: url.path), hovering: hovering)
+                MovingIcon(path: folder, image: picture, hovering: hovering)
                     .frame(width: t.h, height: t.h)
                     // The icon dips when a file lands.
                     .phaseAnimator([false, true], trigger: watch.landed) { icon, down in
@@ -398,7 +395,7 @@ struct FolderTile: View {
                         down ? Motion.press : Motion.release
                     }
             } else {
-                MovingIcon(path: url.path, image: PerchIcon.image(for: url.path), hovering: hovering)
+                MovingIcon(path: folder, image: picture, hovering: hovering)
                     .padding(6 * t.u)
             }
         }
@@ -416,7 +413,7 @@ struct FolderTile: View {
             before: { watch.opened() }, onLoaded: { [watch] in watch.shown(folder) }
         )
         .contextMenu {
-            Button("Open in Finder") { NSWorkspace.shared.open(url) }
+            if there { Button("Open in Finder") { NSWorkspace.shared.open(url) } }
             if icons.enabled {
                 Button("Customize Icon…") { IconPicker.shared.open(url.path) }
                 if icons.isCustom(url.path) {
