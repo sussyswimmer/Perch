@@ -35,9 +35,16 @@ func words(_ e: AXUIElement, most: Int = 160) -> [String] {
     }
     return out
 }
-func focused() -> AXUIElement? {
+/// What has the keyboard: as the whole Mac says it, else as the app in front says it, and the two answers.
+func focused() -> (AXUIElement?, String) {
     let all = AXUIElementCreateSystemWide(); AXUIElementSetMessagingTimeout(all, 1)
-    return attr(all, "AXFocusedUIElement").map { $0 as! AXUIElement }
+    var one: CFTypeRef?, two: CFTypeRef?
+    let first = AXUIElementCopyAttributeValue(all, "AXFocusedUIElement" as CFString, &one).rawValue; var second: Int32 = -1
+    if let front = NSWorkspace.shared.frontmostApplication {
+        let e = AXUIElementCreateApplication(front.processIdentifier); AXUIElementSetMessagingTimeout(e, 1)
+        second = AXUIElementCopyAttributeValue(e, "AXFocusedUIElement" as CFString, &two).rawValue
+    }
+    return ((one ?? two).map { $0 as! AXUIElement }, "all \(first) app \(second)")
 }
 func owner(_ e: AXUIElement) -> String { var p: pid_t = 0; AXUIElementGetPid(e, &p); return NSRunningApplication(processIdentifier: p)?.localizedName ?? "pid \(p)" }
 struct Row: View {
@@ -56,9 +63,10 @@ struct Row: View {
 switch a.first ?? "" {
 case "focus": // the app in front and what has the keyboard, as macOS names it
     let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
-    guard let e = focused() else { print("front=\(front) owner=none role=none sub= takes=0 value="); exit(0) }
+    let (found, codes) = focused()
+    guard let e = found else { print("front=\(front) owner=none role=none sub= takes=0 (\(codes)) value="); exit(0) }
     var can = DarwinBoolean(false); let ok = AXUIElementIsAttributeSettable(e, "AXSelectedTextRange" as CFString, &can) == .success && can.boolValue
-    print("front=\(front) owner=\(owner(e)) role=\(text(e, "AXRole")) sub=\(text(e, "AXSubrole")) takes=\(ok ? 1 : 0) value=\(flat(text(e, "AXValue")).suffix(300))")
+    print("front=\(front) owner=\(owner(e)) role=\(text(e, "AXRole")) sub=\(text(e, "AXSubrole")) takes=\(ok ? 1 : 0) (\(codes)) value=\(flat(text(e, "AXValue")).suffix(300))")
 case "watch": // watch FILE : each time the bubble, the notch or the floating windows change, one line with the time
     FileManager.default.createFile(atPath: a[1], contents: nil)
     guard let log = FileHandle(forWritingAtPath: a[1]) else { exit(1) }
