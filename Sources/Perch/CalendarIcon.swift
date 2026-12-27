@@ -23,14 +23,14 @@ enum CalendarIcon {
         return draw(words(Date(), locale: locale, weekly: weekly), on: plain, weekly: weekly)
     }
 
-    /// The first language of the Mac, also where Perch itself does not speak it, with the calendar and
-    /// the digits the Mac is set to: these need not be the usual ones of that language.
+    /// The first language of the Mac, also where Perch itself does not speak it, with the calendar the
+    /// Mac is set to: it need not be the usual one of that language. The digits are those of the
+    /// language: macOS tells an app that only speaks English the digits of English.
     static var locale: Locale {
         let now = Locale.current
         var parts = Locale.Components(locale: now)
         parts.languageComponents = Locale.Language.Components(identifier: Locale.preferredLanguages.first ?? "en")
         parts.calendar = now.calendar.identifier
-        parts.numberingSystem = now.numberingSystem
         return Locale(components: parts)
     }
 
