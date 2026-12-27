@@ -257,6 +257,8 @@ final class SwoopHands: SwoopWorld {
     var step: (String) -> Void = { _ in }
     /// True while the person writes or says something more. The keyboard is theirs then.
     var waits: () -> Bool = { false }
+    /// True when the person said something the model has not read yet.
+    var unread: () -> Bool = { false }
 
     private let asks: Bool
     private let sight: SwoopSight
@@ -384,6 +386,8 @@ final class SwoopHands: SwoopWorld {
 
     func act(_ act: SwoopAct) async throws -> String {
         while waits() { try await Task.sleep(for: .seconds(0.1)) }
+        // "No, not that one" has to come before the click it is about, so the model reads it first.
+        if unread() { throw SwoopNo("The user said something in the meantime. Their words come with this. Read them before you go on.") }
         await makeRoom()
         try ready()
         if let left = pass?.left {

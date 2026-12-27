@@ -241,6 +241,7 @@ final class Swoop: ObservableObject {
         hands.step = { step in Swoop.shared.show(step) }
         // Also while the words are being written down: they may well say to leave the next step be.
         hands.waits = { Swoop.shared.typing || Swoop.shared.voice != .off }
+        hands.unread = { Swoop.shared.run?.unread == true }
         var before = SwoopTalk(model: model, asks: asks)
         if let talk, talk.asks == asks, talk.talk.model == model, talk.talk.goesOn, talk.talk.pictures < 40, Date().timeIntervalSince(talk.talk.touched) < 180 { before = talk.talk }
         let run = SwoopRun(talk: before, key: key, world: hands) { request in
@@ -309,6 +310,8 @@ final class Swoop: ObservableObject {
 
     func stop(_ why: String = "") {
         guard working, let task, !task.isCancelled else { return }
+        // What was being said was meant for what now stops. It must not begin something new.
+        dropVoice()
         reason = why
         step = "Stopping"
         task.cancel()
@@ -368,7 +371,8 @@ final class Swoop: ObservableObject {
         switch name {
         case "pressed": pressed()
         case "released", "enter": released()
-        default: dropVoice()
+        // Another shortcut with the same keys. Words that were said before it are still written down.
+        default: if voice == .writing { pressedAt = nil } else { dropVoice() }
         }
     }
 
@@ -414,11 +418,12 @@ final class Swoop: ObservableObject {
             return
         }
         voice = .writing
+        let mine = take
         refresh()
         let models = SpeechModelFiles.models
         Task {
             let answer = await Dictation.transcribe(samples, models: models)
-            guard voice == .writing else { return }
+            guard voice == .writing, take == mine else { return }
             voice = .off
             guard enabled else { return refresh() }
             let words = (answer.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

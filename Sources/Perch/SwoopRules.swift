@@ -62,19 +62,23 @@ enum SwoopRules {
     /// The words that give a step away, in the languages Perch meets most.
     private static let words: [(SwoopStake, [String])] = [
         (.pay, ["buy", "pay", "purchase", "place order", "place your order", "place my order", "order now", "confirm order", "complete order", "complete your order", "complete my order", "finish order",
-                "confirm payment", "make payment", "make a payment", "complete payment", "send payment", "authorize payment", "authorise payment", "checkout",
-                "donate", "subscribe", "start subscription", "free trial", "start trial", "start my trial", "start your trial", "renew", "upgrade now", "upgrade plan",
+                "place the order", "confirm your order", "confirm my order", "confirm the order", "submit order", "submit your order", "pre-order", "preorder",
+                "confirm payment", "make payment", "make a payment", "complete payment", "send payment", "submit payment", "approve payment", "authorize payment", "authorise payment", "checkout",
+                "donate", "subscribe", "start subscription", "confirm subscription", "resume subscription", "free trial", "day trial", "try free", "start trial", "start my trial", "start your trial",
+                "renew", "upgrade now", "upgrade plan", "upgrade to", "confirm upgrade", "confirm trade", "confirm swap", "cash out",
                 "place bid", "place a bid", "bid now", "confirm bid", "send money", "transfer", "withdraw", "add funds", "add money", "top up",
-                "book now", "confirm booking", "complete booking", "confirm reservation", "reserve now",
+                "book now", "book flight", "request to book", "confirm booking", "confirm the booking", "complete booking", "confirm reservation", "reserve now",
                 "mua", "thanh toán", "đặt hàng", "đặt vé", "đặt phòng", "đặt cọc", "chuyển tiền", "chuyển khoản", "nạp tiền", "gia hạn",
                 "购买", "購買", "支付", "付款", "下单", "下單", "转账", "轉帳", "订阅", "訂閱", "结账", "結帳", "续费", "充值", "预订"]),
-        (.delete, ["delete", "remove", "erase", "trash", "bin", "discard", "don't save", "don’t save", "reset", "clear history", "clear all", "clear data", "clear browsing data", "clear cache", "revert",
-                   "cancel subscription", "cancel membership", "cancel plan", "cancel order", "deactivate", "close account", "close my account", "close your account", "overwrite", "wipe",
+        (.delete, ["delete", "remove", "erase", "trash", "bin", "discard", "don't save", "don’t save", "reset", "destroy", "clear history", "clear all history", "clear all data", "clear data", "clear browsing data", "clear cache", "revert",
+                   "cancel subscription", "cancel my subscription", "cancel membership", "cancel plan", "cancel order", "cancel my order", "cancel booking", "cancel reservation",
+                   "confirm deletion", "terminate instance", "drop database", "drop table", "deactivate", "close account", "close my account", "close your account", "overwrite", "wipe",
                    "xóa", "xoá", "hủy đơn", "huỷ đơn", "删除", "刪除", "清空", "移到废纸篓", "注销账号", "取消订单"]),
         (.send, ["send", "schedule send", "invite", "push origin", "force push", "gửi", "发送", "發送", "傳送"]),
-        (.post, ["post", "publish", "tweet", "repost", "retweet", "comment", "go live", "đăng bài", "bình luận", "发布", "發布", "评论", "转发"]),
-        (.submit, ["submit", "turn in", "hand in", "apply now", "finish attempt", "submit all", "merge pull request", "confirm merge", "squash and merge", "rebase and merge", "deploy", "nộp", "提交", "交作业"]),
-        (.sign, ["sign", "sign and", "agree", "accept terms", "accept invitation", "accept and", "approve", "authorize", "authorise", "grant access", "allow", "đồng ý", "phê duyệt", "同意", "授权", "批准"]),
+        (.post, ["post", "share now", "publish", "tweet", "repost", "retweet", "comment", "go live", "đăng bài", "bình luận", "发布", "發布", "评论", "转发"]),
+        (.submit, ["submit", "turn in", "hand in", "apply now", "finish attempt", "submit all", "merge pull request", "confirm merge", "squash and merge", "rebase and merge",
+                   "merge into", "merge when ready", "enable auto-merge", "confirm auto-merge", "create pull request", "commit and push", "commit & push", "deploy", "redeploy", "promote to production", "nộp", "提交", "交作业"]),
+        (.sign, ["sign", "sign and", "agree", "accept terms", "accept invitation", "accept and", "accept &", "approve", "authorize", "authorise", "grant access", "allow", "đồng ý", "phê duyệt", "同意", "授权", "批准"]),
         (.install, ["install", "uninstall", "gỡ cài đặt", "安装", "卸载"]),
         (.end, ["log out", "sign out", "shut down", "restart", "đăng xuất", "khởi động lại", "tắt máy", "退出登录", "关机", "重新启动"]),
         (.leave, ["quit", "force quit", "退出"]),
@@ -85,15 +89,27 @@ enum SwoopRules {
     /// everybody at once, and "Confirm" is the last word on what came before it. In a longer label
     /// they mean little: "Check out our new look", "Replace the battery".
     private static let alone: [(SwoopStake, [String])] = [
-        (.pay, ["check out", "check out now", "bid", "order", "rent", "upgrade"]),
-        (.delete, ["replace", "replace all", "clear"]),
-        (.post, ["reply", "reply all", "trả lời", "回复", "回覆"]),
+        (.pay, ["check out", "check out now", "bid", "order", "rent", "upgrade", "book", "reserve", "sell"]),
+        (.delete, ["replace", "replace all", "clear all"]),
+        (.post, answers),
         (.submit, ["confirm", "merge", "xác nhận", "确认", "確認"]),
     ]
 
+    private static let answers = ["reply", "reply all", "trả lời", "回复", "回覆"]
+    private static let asking: Set<String> = ["how", "what", "why", "when", "where", "who", "which", "can", "could", "do", "does", "is", "are", "will", "should"]
+    private static let mailers: Set<String> = ["com.apple.mail", "com.microsoft.outlook", "com.readdle.smartemail-mac", "com.readdle.sparkdesktop", "com.mimestream.mimestream"]
+
     /// A sum of money: "$4.99", "20 €", "199.000đ".
     private static func hasPrice(_ label: String) -> Bool {
-        label.range(of: #"[$€£¥₫₹₩฿]\s?[0-9]|[0-9]\s?([€£¥₫₹₩฿元]|(usd|eur|gbp|vnd|đ|cny|rmb)(?![\p{L}]))|\b(usd|eur|gbp|vnd|rmb)\s?[0-9]"#, options: .regularExpression) != nil
+        label.range(of: #"[$€£¥￥₫₹₩฿₱₺₽]\s?[0-9]|[0-9]\s?([€£¥￥₫₹₩฿₱₺₽元円원]|(\#(codes)|đ|zł|kr)(?![\p{L}]))|\b(\#(codes))\s?[0-9]"#, options: .regularExpression) != nil
+    }
+    private static let codes = "usd|eur|gbp|vnd|vnđ|cny|rmb|jpy|krw|chf|aud|cad|sgd|hkd|inr"
+
+    /// A price on a button that only puts something in the cart, opens the cart or narrows a search.
+    private static func onlyShows(_ label: String) -> Bool {
+        ["add to cart", "add to basket", "add to bag"].contains { holds(label, $0) }
+            || ["cart", "basket", "bag", "under", "over", "up to"].contains { label.hasPrefix($0 + " ") || label.hasPrefix($0 + ",") }
+            || label.range(of: #"[0-9]\s?(to|-|–)\s?[$€£¥₫]\s?[0-9]"#, options: .regularExpression) != nil
     }
 
     /// What the words on it say, or nil. `whole`: they have to be all it says.
@@ -103,7 +119,8 @@ enum SwoopRules {
     }
 
     private static func plain(_ text: String) -> String {
-        text.precomposedStringWithCanonicalMapping.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        // Web pages put in line breaks and spaces that do not break.
+        text.precomposedStringWithCanonicalMapping.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// True when the words stand in the text by themselves, not as part of another word. Chinese
@@ -122,11 +139,15 @@ enum SwoopRules {
 
     private static func isLetter(_ character: Character) -> Bool { character.isLetter || character.isNumber }
 
-    /// What a question put to the person is about. A yes to it covers a step of that sort.
+    /// What a question put to the person is about. A yes to it covers a step of that sort. A price or
+    /// the word "order" in it is not enough to cover paying: "Shall I reply to Anna about the $20 order?"
     static func about(_ question: String) -> Set<SwoopStake> {
         let text = plain(question)
-        return Set(words.filter { entry in entry.1.contains { holds(text, $0) } }.map(\.0.group))
+        let single = alone.filter { $0.0 != .pay }.map { ($0.0, $0.1.filter { !sure.contains($0) }) }
+        return Set((words + single).filter { entry in entry.1.contains { holds(text, $0) } }.map(\.0.group))
     }
+    /// They say that something goes ahead, not what.
+    private static let sure: Set<String> = ["confirm", "xác nhận", "确认", "確認"]
 
     // MARK: Clicks
 
@@ -143,21 +164,23 @@ enum SwoopRules {
             // "Delete…" opens a window that asks again. The one of "Shut Down…" does it by itself after a minute.
             return thing.isButton && thing.role != "AXMenuBarItem" && stake(label) == .end ? .end : nil
         }
+        let list = label.split(separator: " ")
+        // The price on it says that it costs that: "Continue · $49.99", "Send $20".
+        if thing.role == "AXButton", list.count <= 14, hasPrice(label), !onlyShows(label), ![.delete, .end].contains(stake(label)) { return .pay }
         // A title in the menu bar only opens its menu, and signing in is not signing.
         guard thing.role != "AXMenuBarItem", !["sign in", "sign up", "log in"].contains(where: { holds(label, $0) }) else { return nil }
         // Bare text is mostly there to be read, such as the folder named Trash. It counts when it
         // is nothing but the word, as on a button a web page made out of text.
         if ["AXStaticText", "AXCell", "AXRow", "AXHeading"].contains(thing.role) {
-            return ["trash", "bin", "post", "comment", "transfer", "checkout", "order", "bid", "rent", "reply", "merge", "clear", "replace"].contains(label) ? nil : stake(label, whole: true)
+            return ["trash", "bin", "post", "comment", "transfer", "checkout", "order", "bid", "rent", "reply", "merge", "clear all", "replace", "book", "reserve", "sell"].contains(label) ? nil : stake(label, whole: true)
         }
-        let list = label.split(whereSeparator: \.isWhitespace)
         if thing.isButton {
+            // In a mail app Reply only opens a draft, and its Send is asked about.
+            if mailers.contains(thing.app.lowercased()), answers.contains(label) { return nil }
+            if list.count <= 8, label.count <= 60 { return stake(label) }
             // A long name of a button says first what it does: "Place your order. By placing it you agree to…".
-            let start = list.count <= 8 && label.count <= 60 ? label : list.prefix(6).joined(separator: " ")
-            let found = stake(start)
-            // The price on it says that it costs that: "Continue · $49.99", "Send $20".
-            if thing.role == "AXButton", list.count <= 8, found != .delete, found != .end, hasPrice(label) { return .pay }
-            return found
+            // One that begins with a question is a line to unfold: "How do I pay my bill online?"
+            return asking.contains(String(list[0])) ? nil : stake(list.prefix(4).joined(separator: " "))
         }
         // Anything else that is long is there to be read: the headline "How to delete a file". A link
         // that pays can be a little longer: "Start your free trial".
@@ -181,7 +204,7 @@ enum SwoopRules {
     /// Code editors with a terminal in one of their panes.
     private static let editors: Set<String> = [
         "com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.zed", "dev.zed.zed-preview",
-        "com.google.android.studio", "com.panic.nova",
+        "dev.zed.zed-nightly", "dev.kiro.desktop", "com.trae.app", "com.google.antigravity", "com.google.android.studio", "com.panic.nova",
     ]
     private static let chats: Set<String> = [
         "com.apple.mobilesms", "com.apple.ichat", "net.whatsapp.whatsapp", "ru.keepcoder.telegram", "org.telegram.desktop", "com.tinyspeck.slackmacgap", "com.hnc.discord",
@@ -204,15 +227,26 @@ enum SwoopRules {
     static func runs(_ app: String, focus: SwoopThing?) -> Bool {
         let app = app.lowercased()
         if terminals.contains(app) || app.contains("terminal") { return true }
-        let name = plain((focus?.label ?? "") + " " + (focus?.hint ?? ""))
-        if focus?.role != "AXSearchField", !looking.contains(where: { holds(name, $0) }),
-           ["terminal", "shell", "console", "command line", "zsh", "bash", "powershell"].contains(where: { holds(name, $0) }) { return true }
+        let label = plain(focus?.label ?? ""), name = plain(label + " " + (focus?.hint ?? ""))
+        // The file being edited, whatever it is called: "terminal.swift, Editor Group 1".
+        if holds(name, "editor group") || label.hasPrefix("editor for ") { return false }
+        if let focus, focus.role != "AXSearchField" {
+            // "Terminal 1, search-service": what comes after the number is its title.
+            let start = label.split(separator: " ").prefix(2).map { $0.trimmingCharacters(in: .punctuationCharacters) }
+            if start.first == "terminal", start.count == 1 || !looking.contains(start[1]) { return true }
+            // "Message to shell-help" is a message, and "Search terminal docs" a search.
+            if !(looking + messages).contains(where: { holds(name, $0) }),
+               ["terminal", "shell", "console", "command line", "zsh", "bash", "powershell"].contains(where: { holds(name, $0) }) { return true }
+        }
         guard editors.contains(app) || app.hasPrefix("com.jetbrains.") else { return false }
-        return focus == nil || (focus?.isButton == false && plain(focus?.label ?? "").isEmpty)
+        // Its window or its page as a whole says no more than nothing.
+        guard let focus else { return true }
+        return !focus.isButton && (label.isEmpty || ["", "AXWindow", "AXWebArea", "AXApplication", "AXUnknown"].contains(focus.role))
     }
 
     private static let looking = ["search", "find", "filter", "address", "url", "location", "go to", "tìm", "tìm kiếm", "搜索", "搜尋", "查找"]
-    private static let writing = ["message", "reply", "comment", "chat", "ask", "prompt", "compose", "post", "write", "tin nhắn", "trả lời", "bình luận", "消息", "回复", "评论"]
+    private static let messages = ["message", "reply", "comment", "chat", "compose", "post", "tin nhắn", "trả lời", "bình luận", "消息", "回复", "评论"]
+    private static let writing = messages + ["ask", "prompt", "write"]
     private static let pages = ["document content", "document", "editor", "slide", "cell", "formula"]
 
     /// Return in a field: does it send what is in it?

@@ -1075,6 +1075,9 @@ final class SwoopRun {
     /// A word from the person while it works.
     func hear(_ words: String) { heard.append(words) }
 
+    /// Whether they said something the model has not read yet.
+    var unread: Bool { !heard.isEmpty }
+
     func go(_ words: String) async -> Ending {
         do {
             if service == .deepseek, talk.messages.isEmpty { talk.aim = try await learnAim() }
