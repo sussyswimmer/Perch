@@ -448,7 +448,7 @@ enum AIControl {
         if asks {
             let question = risky(script) ? "This AppleScript may delete something or stop the Mac. Run it?" : "Run this AppleScript?"
             // A yes counts for all of the script, so all of it can be read.
-            let long = script.count > 1400
+            let long = script.count > 1400 || script.filter(\.isNewline).count > 20
             guard ask(question, detail: long ? why : why + "\n\n" + script, script: long ? script : nil, button: "Run Script") else {
                 return Outcome(text: "The user said no. The script did not run.", failed: true)
             }
