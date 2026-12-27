@@ -16,8 +16,8 @@ enum AXWindow {
         CGRect(x: rect.minX, y: mainHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    static func focused() -> AXUIElement? {
-        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+    static func focused(in app: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) -> AXUIElement? {
+        guard let app else { return nil }
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, 0.4)
         var ref: CFTypeRef?

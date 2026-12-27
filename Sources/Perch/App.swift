@@ -247,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// What comes up once Perch has started.
     private func welcome(firstRun: Bool, updated: Bool) {
+        WindowMover.shared.noteOpening()
         if WhatsNew.shared.launched(updated: updated && !firstRun) {
             // An update opened this copy: the page about it comes up instead of Settings.
         } else if updated && !firstRun {
@@ -256,10 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             FirstRun.shared.show()
         } else if !LaunchContext.atLogin {
             // Opening Perch opens Settings at once. At login Perch starts without a window.
-            // Shortcuts pressed while Perch was starting have waited until now. They are meant for the
-            // window that is in front, so they go first: the first wait lets a long start come to its
-            // end, the second one lets the keys through.
-            after(0.05) { after(0.1) { self.showSettings() } }
+            showSettings()
         }
     }
 
