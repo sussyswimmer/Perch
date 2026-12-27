@@ -132,7 +132,8 @@ struct DaylightTile: View {
         let (columns, rows) = Self.grid(count, maxColumns: wide ? 34 : 18, minColumns: wide ? 16 : 8)
         // The medium tile has room for the time alone beside the name; the wide one adds the share.
         let headline: String = {
-            guard let now else { return idleLine(state) }
+            // Beside "Starts 10:00 PM" the medium tile has no room for the name, so there it goes below.
+            guard let now else { return wide ? idleLine(state) : "" }
             let time = DaylightFormat.time(minutes: minutes(now))
             return wide ? time + (remaining ? " left · " : " done · ") + Fmt.percent(share(now)) : time
         }()
@@ -155,7 +156,7 @@ struct DaylightTile: View {
                 marked: current, mark: daylightColor(t)
             )
             HStack(spacing: 4 * t.u) {
-                Text(now.map { DaylightFormat.clock($0.start) } ?? " ")
+                Text(now.map { DaylightFormat.clock($0.start) } ?? (wide ? " " : idleLine(state)))
                 Spacer(minLength: 2 * t.u)
                 if wide, let line = nextLine(state) {
                     Text(line).lineLimit(1)
