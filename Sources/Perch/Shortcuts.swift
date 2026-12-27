@@ -513,9 +513,9 @@ enum Phase13 {
         _ = SnippetStore.shared
         Launcher.shared.featureItems = { Features.launcherItems() }
         Launcher.shared.runFeature = { Features.run($0) }
-        // Perch gave the edge tiling of macOS back when it last quit. It takes it again.
+        // The edge tiling of macOS was given back when Perch last ended. Perch takes it again.
         let prefs = SystemPrefs.shared
-        if prefs.windowRing, prefs.tilingTurnedOffSystem, SystemTiling.edgeDragOn { SystemTiling.setEdgeDrag(false) }
+        if prefs.tilingTurnedOffSystem, !SystemTiling.resume(prefs.windowRing) { prefs.tilingTurnedOffSystem = false }
         applyAll()
         // Permissions and the system's own shortcuts can change while Perch runs.
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
@@ -560,7 +560,6 @@ enum Phase13 {
         HotkeyCenter.shared.refresh()
         applyAll()
         WindowRing.shared.shutdown()
-        // What Perch switched off in macOS works again while Perch is not running.
-        if SystemPrefs.shared.tilingTurnedOffSystem { SystemTiling.setEdgeDrag(true) }
+        // The edge tiling of macOS comes back with the other settings Perch changed (DefaultsKeeper).
     }
 }

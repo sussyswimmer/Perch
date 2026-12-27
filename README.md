@@ -483,9 +483,10 @@ They start again by themselves when it is back on.
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
 
-The options that change a setting of macOS or of another app (Universal Clipboard, text clippings, TextEdit)
-keep the earlier value in `defaults-restore.json` in Application Support/Perch and put it back when
-the option goes off or Perch quits. A small helper started with Perch puts them back if Perch ends any other way.
+The options that change a setting of macOS or of another app (Universal Clipboard, text clippings, TextEdit, the
+edge tiling of macOS) keep the earlier value in `defaults-restore.json` in Application Support/Perch and put it back
+when the option goes off or Perch quits. A small helper started with Perch puts them back if Perch ends any other way.
+A setting that nobody had set is taken away again, and one you changed yourself in the meantime stays as you set it.
 Caps Lock's wait is the exception: the keyboard driver keeps no earlier value, so it comes back with the next restart.
 The helper also gives Caps Lock back when that is your one key for ⌃⌥⇧⌘. Key mappings of other tools stay as they are.
 

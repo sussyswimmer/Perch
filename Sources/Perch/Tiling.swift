@@ -321,33 +321,43 @@ enum SystemTiling {
 
     private static func value(_ key: String) -> Bool? { CFPreferencesCopyAppValue(key as CFString, domain) as? Bool }
 
-    /// How both are set, to put them back later. One that is not set is left out. Nil when both
-    /// are off already: then Perch has them off, and what was noted before stands.
-    static func noted(_ value: (String) -> Bool?) -> [String: Bool]? {
-        guard keys.contains(where: { value($0) ?? true }) else { return nil }
-        return keys.reduce(into: [:]) { $0[$1] = value($1) }
-    }
-
-    /// What a key gets when edge tiling goes on again. Nil takes the setting away, as it was.
-    static func original(_ key: String, _ before: [String: Bool]?) -> Bool? {
-        guard let before else { return true }
-        return before[key]
-    }
-
     /// Off switches both kinds of edge tiling off and remembers how each was set. On puts each
-    /// back as it was, so one the user had off before stays off.
+    /// back as it was, so one the user had off before stays off, and one that was changed by hand
+    /// since stays as it is. DefaultsKeeper does the same when Perch quits or ends suddenly.
+    @MainActor
     static func setEdgeDrag(_ on: Bool) {
-        let defaults = UserDefaults.standard
-        CFPreferencesAppSynchronize(domain)
-        if on {
-            let before = defaults.dictionary(forKey: "tiling.systemBefore") as? [String: Bool]
-            for key in keys { CFPreferencesSetAppValue(key as CFString, original(key, before).map { NSNumber(value: $0) }, domain) }
-            defaults.removeObject(forKey: "tiling.systemBefore")
-        } else {
-            if let before = noted(value) { defaults.set(before, forKey: "tiling.systemBefore") }
-            for key in keys { CFPreferencesSetAppValue(key as CFString, kCFBooleanFalse, domain) }
+        for key in keys {
+            if on {
+                DefaultsKeeper.release("tiling." + key)
+            } else {
+                DefaultsKeeper.hold("tiling." + key, domain: domain as String, key: key, .bool(false))
+            }
         }
-        CFPreferencesAppSynchronize(domain)
+    }
+
+    /// When Perch starts after a run that had switched it off: off again if `wanted`, and as it was if
+    /// not. False when it is off without Perch, since the user switched it off in System Settings.
+    @MainActor
+    static func resume(_ wanted: Bool) -> Bool {
+        // A helper that still waits on a run that just ended leaves it alone from here on.
+        DefaultsKeeper.arm()
+        giveBackNoted()
+        guard edgeDragOn || keys.contains(where: { DefaultsKeeper.holds("tiling." + $0) }) else { return false }
+        setEdgeDrag(!wanted)
+        return true
+    }
+
+    /// Up to 0.19.0 Perch kept how both were set in its own settings, where the helper does not look.
+    /// The note is still there when such a version ended suddenly.
+    private static func giveBackNoted() {
+        let defaults = UserDefaults.standard
+        guard let before = defaults.dictionary(forKey: "tiling.systemBefore") as? [String: Bool] else { return }
+        // On again: that was the user, and it stands.
+        if !edgeDragOn {
+            for key in keys { CFPreferencesSetAppValue(key as CFString, before[key].map { NSNumber(value: $0) }, domain) }
+            CFPreferencesAppSynchronize(domain)
+        }
+        defaults.removeObject(forKey: "tiling.systemBefore")
     }
 
     static func openSettings() {

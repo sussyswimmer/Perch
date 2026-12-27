@@ -55,6 +55,7 @@ enum Tools {
         timer?.invalidate()
         timer = nil
         running = false
+        DefaultsKeeper.leave()
         applyAll()
         InputTweaks.shared.stop()
         AppVolumes.shared.closeAll()

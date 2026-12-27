@@ -156,6 +156,16 @@ enum DefaultsKeeper {
             }
         }
 
+        /// What the defaults tool prints for it, or nil for a kind that it prints in more than one way.
+        var printed: String? {
+            switch self {
+            case .bool(let value): return value ? "1" : "0"
+            case .int(let value): return String(value)
+            case .string(let value): return value
+            case .double, .strings: return nil
+            }
+        }
+
         init?(_ any: Any?) {
             switch any {
             case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): self = .bool(number.boolValue)
@@ -180,17 +190,27 @@ enum DefaultsKeeper {
         var restart: String?
     }
 
-    private static var entries: [Entry] = load()
+    private static var entries: [Entry] = load() ?? []
     /// Shell lines that undo a change that is not a setting, such as a key mapping, by id.
     private static var undo: [String: String] = (UserDefaults.standard.dictionary(forKey: "tweaks.undo") as? [String: String]) ?? [:]
     private static var watchdogRunning = false
+    /// The copy of Perch that wrote the lines for the helper last: what is held is its to put back.
+    private static let owner = "tweaks.owner"
+    /// True from when this copy quits while such another one runs.
+    private static var handedOver = false
 
     private static var file: URL { LayoutStore.directory.appendingPathComponent("defaults-restore.json") }
     private static var script: URL { LayoutStore.directory.appendingPathComponent("tweaks-restore.sh") }
 
-    private static func load() -> [Entry] {
-        guard let data = try? Data(contentsOf: LayoutStore.directory.appendingPathComponent("defaults-restore.json")) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    private static func load() -> [Entry]? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode([Entry].self, from: data)
+    }
+
+    /// Looks at the file again: a second copy of Perch may have put something in it or taken it out.
+    /// Without a file this copy goes by what it knows itself.
+    private static func reload() {
+        if let found = load() { entries = found }
     }
 
     nonisolated static func read(_ domain: String, _ key: String, currentHost: Bool = false) -> Any? {
@@ -211,17 +231,22 @@ enum DefaultsKeeper {
         runProcess("/usr/bin/defaults", args)
     }
 
-    static func holds(_ id: String) -> Bool { entries.contains { $0.id == id } }
+    static func holds(_ id: String) -> Bool {
+        reload()
+        return entries.contains { $0.id == id }
+    }
 
     /// Sets a setting for a tweak and remembers what it was. Calling it again changes nothing.
     static func hold(_ id: String, domain: String, key: String, _ value: Value, currentHost: Bool = false, restart: String? = nil) {
+        reload()
+        let now = Value(read(domain, key, currentHost: currentHost))
         if let index = entries.firstIndex(where: { $0.id == id }) {
-            // After a crash the helper put the old value back while the entry stayed: it is written again.
-            guard entries[index].value != value || Value(read(domain, key, currentHost: currentHost)) != value else { return }
+            guard entries[index].value != value || now != value else { return }
+            // Set by somebody else since: then that is what goes back later.
+            if let now, now != entries[index].value { entries[index].original = now }
             entries[index].value = value
         } else {
-            let original = Value(read(domain, key, currentHost: currentHost))
-            entries.append(Entry(id: id, domain: domain, key: key, currentHost: currentHost, original: original, value: value, restart: restart))
+            entries.append(Entry(id: id, domain: domain, key: key, currentHost: currentHost, original: now, value: value, restart: restart))
         }
         save()
         write(domain, key, value, currentHost: currentHost)
@@ -230,6 +255,8 @@ enum DefaultsKeeper {
 
     /// Puts the setting back as it was, unless it was changed by hand since.
     static func release(_ id: String) {
+        guard !handedOver else { return }
+        reload()
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         let entry = entries.remove(at: index)
         save()
@@ -242,9 +269,10 @@ enum DefaultsKeeper {
     /// Notes the shell lines that undo a change, for the helper to run if Perch ends suddenly. Nil
     /// when there is nothing to undo any more.
     static func noteUndo(_ id: String, _ lines: String?) {
-        guard undo[id] != lines else { return }
+        guard undo[id] != lines, !handedOver else { return }
         undo[id] = lines
         UserDefaults.standard.set(undo, forKey: "tweaks.undo")
+        reload()
         save()
     }
 
@@ -260,7 +288,8 @@ enum DefaultsKeeper {
 
     private static func quote(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// The lines the helper runs. Removed when there is nothing to put back.
+    /// The lines the helper runs. Like release, they leave a setting that was changed by hand since.
+    /// Removed when there is nothing to put back.
     private static func writeScript() {
         guard !entries.isEmpty || !undo.isEmpty else {
             try? FileManager.default.removeItem(at: script)
@@ -272,17 +301,25 @@ enum DefaultsKeeper {
         var restarts = Set<String>()
         for entry in entries {
             let host = entry.currentHost ? "-currentHost " : ""
+            let name = quote(entry.domain) + " " + quote(entry.key)
+            var back = "defaults " + host + "delete " + name + " 2>/dev/null"
             if let original = entry.original {
-                lines.append("defaults " + host + "write " + quote(entry.domain) + " " + quote(entry.key) + " " + original.arguments.map(quote).joined(separator: " "))
-            } else {
-                lines.append("defaults " + host + "delete " + quote(entry.domain) + " " + quote(entry.key) + " 2>/dev/null")
+                back = "defaults " + host + "write " + name + " " + original.arguments.map(quote).joined(separator: " ")
             }
+            if let ours = entry.value.printed {
+                lines.append("now=$(defaults " + host + "read " + name + " 2>/dev/null)")
+                back = "if [ -z \"$now\" ] || [ \"$now\" = " + quote(ours) + " ]; then " + back + "; fi"
+            }
+            lines.append(back)
             if let restart = entry.restart { restarts.insert(restart) }
         }
         lines += undo.values.sorted()
         lines += restarts.sorted().map { "killall " + quote($0) + " 2>/dev/null" }
+        // All of it is back, so the next start of Perch looks at every setting afresh.
+        lines.append("rm -f " + quote(file.path))
         lines.append("exit 0")
         try? (lines.joined(separator: "\n") + "\n").write(to: script, atomically: true, encoding: .utf8)
+        UserDefaults.standard.set(Int(getpid()), forKey: owner)
         armWatchdog()
     }
 
@@ -308,16 +345,26 @@ enum DefaultsKeeper {
         if (try? helper.run()) != nil { watchdogRunning = true }
     }
 
-    /// Everything back as it was. Called when Perch quits, after every tweak was turned off.
     /// Makes sure the helper waits on this run of Perch while anything is held.
     static func arm() {
+        reload()
         if !entries.isEmpty || !undo.isEmpty { writeScript() }
     }
 
+    /// Called first when Perch quits. With another copy that took these settings over since, they
+    /// stay as they are, for that copy or its helper to put back.
+    static func leave() {
+        let last = pid_t(UserDefaults.standard.integer(forKey: owner))
+        handedOver = last > 0 && last != getpid() && kill(last, 0) == 0
+    }
+
+    /// Everything back as it was. Called when Perch quits, after every tweak was turned off.
     static func releaseAll() {
+        guard !handedOver else { return }
+        reload()
         for entry in entries { release(entry.id) }
         undo = [:]
-        UserDefaults.standard.removeObject(forKey: "tweaks.undo")
+        for key in ["tweaks.undo", owner] { UserDefaults.standard.removeObject(forKey: key) }
         try? FileManager.default.removeItem(at: script)
     }
 }

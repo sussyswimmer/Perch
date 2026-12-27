@@ -724,8 +724,12 @@ final class WindowDragSnap {
         let prefs = SystemPrefs.shared
         let live = HotkeyCenter.shared.enabled
         // Switched on again in System Settings: that is the user's word, and Perch no longer
-        // counts the edge tiling of macOS as something it turned off.
-        if live, prefs.tilingTurnedOffSystem, SystemTiling.edgeDragOn { prefs.tilingTurnedOffSystem = false }
+        // counts the edge tiling of macOS as something it turned off. One of the two that is still as
+        // Perch left it goes back to how it was.
+        if live, prefs.tilingTurnedOffSystem, SystemTiling.edgeDragOn {
+            prefs.tilingTurnedOffSystem = false
+            SystemTiling.setEdgeDrag(true)
+        }
         let wanted = live && AX.trusted && prefs.windowRing && (snapping || prefs.ringRestoreOnDrag)
         if wanted, monitors.isEmpty {
             if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp], handler: { event in
