@@ -339,9 +339,10 @@ no processor time in Perch.
 Click an app group, the Active Apps tile, Downloads or a folder tile, in the dock or in the notch panel. The tile
 grows into a panel over a graphite veil and its small icons fly to their places in a grid, with
 their names. A click outside, Escape, or a second click on the tile plays it in reverse. More than eighteen items
-get pages (the dots, or the left and right arrow keys). An app group can be renamed by clicking its name; drag
-apps from Finder into the panel to add them, drag one out of the panel to remove it. Right-click an app or a file
-for its menu. With Reduce Motion on, the panel fades in instead of growing.
+get pages (the dots, or the left and right arrow keys). Of a folder with more than 180 files the first are shown,
+and the last place says how many more there are and opens the folder in Finder. An app group can be renamed by
+clicking its name; drag apps from Finder into the panel to add them, drag one out of the panel to remove it.
+Right-click an app or a file for its menu. With Reduce Motion on, the panel fades in instead of growing.
 
 ## Settings
 

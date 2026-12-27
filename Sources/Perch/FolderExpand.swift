@@ -320,6 +320,8 @@ private struct FolderSheet: View {
     /// A group name being typed. Nil while the text is untouched, so the field follows the group.
     @State private var name: String?
     @State private var files: [URL] = []
+    /// How many files the folder has beyond the ones shown.
+    @State private var more = 0
     @State private var loading = true
     @State private var unreadable = false
     @State private var targeted = false
@@ -359,7 +361,7 @@ private struct FolderSheet: View {
     var body: some View {
         let apps = paths
         let isFolder = folderURL != nil
-        let count = isFolder ? files.count : apps.count
+        let count = isFolder ? files.count + (more > 0 ? 1 : 0) : apps.count
         let columns = isFolder ? 6 : min(max(count, 3), 6)
         let pages = max(1, Int(ceil(Double(count) / Double(Self.perPage))))
         let page = min(overlay.page, pages - 1)
@@ -506,13 +508,10 @@ private struct FolderSheet: View {
         } else {
             HStack {
                 Text(title).filmHeading(20).foregroundStyle(Film.ink).lineLimit(1)
-                if let folderURL {
+                if folderURL != nil {
                     Spacer(minLength: 8)
-                    Button("Open in Finder") {
-                        overlay.close()
-                        NSWorkspace.shared.open(folderURL)
-                    }
-                    .buttonStyle(FilmButtonStyle(kind: .secondary))
+                    Button("Open in Finder", action: openInFinder)
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
                 }
             }
             .frame(maxWidth: .infinity, alignment: folderURL == nil ? .center : .leading)
@@ -567,8 +566,19 @@ private struct FolderSheet: View {
                     FileCell(url: file, reload: { if let folderURL { load(folderURL) } })
                         .frame(width: Self.cell, height: Self.cell)
                 }
+                // The place after the last file.
+                if more > 0, page == files.count / Self.perPage {
+                    MoreCell(count: more) { openInFinder() }
+                        .frame(width: Self.cell, height: Self.cell)
+                }
             }
         }
+    }
+
+    private func openInFinder() {
+        guard let folderURL else { return }
+        overlay.close()
+        NSWorkspace.shared.open(folderURL)
     }
 
     private func load(_ folder: URL) {
@@ -577,7 +587,8 @@ private struct FolderSheet: View {
         Task.detached(priority: .userInitiated) {
             let found = FolderFiles.list(folder, newestFirst: newest, limit: 180)
             await MainActor.run {
-                files = found ?? []
+                files = found?.files ?? []
+                more = found?.more ?? 0
                 unreadable = found == nil
                 loading = false
                 if found != nil { overlay.onLoaded?() }
@@ -586,9 +597,9 @@ private struct FolderSheet: View {
     }
 }
 
-/// Reads the visible contents of a folder.
+/// Reads the visible contents of a folder: the first files, and how many there are besides.
 enum FolderFiles {
-    static func list(_ folder: URL, newestFirst: Bool, limit: Int) -> [URL]? {
+    static func list(_ folder: URL, newestFirst: Bool, limit: Int) -> (files: [URL], more: Int)? {
         let keys: [URLResourceKey] = [.addedToDirectoryDateKey, .contentModificationDateKey]
         guard var sorted = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
             return nil
@@ -602,7 +613,47 @@ enum FolderFiles {
         } else {
             sorted.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         }
-        return Array(sorted.prefix(limit))
+        let places = shown(of: sorted.count, limit: limit)
+        return (Array(sorted.prefix(places)), sorted.count - places)
+    }
+
+    /// How many of so many files have a place. With more than there are places, the last place is
+    /// for the number of the others (MoreCell).
+    static func shown(of count: Int, limit: Int) -> Int {
+        count > limit ? limit - 1 : count
+    }
+}
+
+/// The last place in the pane of a large folder: how many files are not shown, and the way to them.
+private struct MoreCell: View {
+    let count: Int
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(nsImage: PerchIcon.image(for: "/System/Library/CoreServices/Finder.app"))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 60, height: 60)
+            Text(count.formatted() + " more\nOpen in Finder")
+                .font(.system(size: 10.5))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(height: 27, alignment: .top)
+        }
+        .frame(width: 92)
+        .padding(.vertical, 4)
+        .background(hovering ? Film.hover : Color.clear, in: Film.shape(Film.Radius.m))
+        .foregroundStyle(hovering ? Film.ink : Film.secondary)
+        .animation(Film.ease, value: hovering)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count.formatted() + " more, open in Finder")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, open)
     }
 }
 
