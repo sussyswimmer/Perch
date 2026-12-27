@@ -29,7 +29,7 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Calculator: a notepad that works out each line as you write it, with names, units, currencies, dates, subtotals and a
   total at the foot of each sheet
 - Folders open in place: the tile grows into a large rounded pane over a graphite veil and its icons fly into a grid
-- Apps, links and spacers as tiles of their own, placed anywhere among the widgets; a row of pinned apps is optional
+- Apps, links and spacers as tiles of their own, placed anywhere among the widgets
 - A dock on every display, each showing a Space of its own
 
 ## Daylight
@@ -190,10 +190,10 @@ one picture that is neither kept nor sent.
 
 ## Editing the dock
 
-Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
+Right-click the bar and choose Edit Dock. Each tile gets an outline and a remove button and can be dragged to a new
 place. Add Widgets opens the library: every tile with a live preview, and twelve presets (a preset replaces the tiles
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
-onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Customize Icon.
+onto the bar to add it as a folder tile. Right-click an app for Move to Group and Customize Icon.
 
 Rest the pointer on a clock or the time converter to open its card. Drag the globe to turn it, scroll to come nearer,
 and click a place to add it; on open land or at sea the time zone of that spot is used. A card holds four cities, and a
@@ -205,7 +205,9 @@ or the state after a comma if there are several, as in Paris, Texas, or pick one
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder. If Perch
 cannot read a part of the layout, or does not know a tile in it, the rest stays, and the file as it was is kept beside it as
-`layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number.
+`layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number, and Perch
+says so. `layout.json` can be a link to a file elsewhere, such as in a folder you sync: Perch saves to that file and the link
+stays. If the layout cannot be saved, a notice tells you once.
 
 The notch panel's + menu has Presets for the panel.
 
@@ -243,11 +245,12 @@ icon it replaces is not kept: a picture you chose yourself is gone from Perch on
 
 ## Apps, links and spacers
 
-A dock does not need the row of pinned apps. Right-click the bar for Add App, Add Link and Add Spacer, or drag an
+Right-click the bar for Add App, Add Link and Add Spacer, or drag an
 app from Finder, or an address from a browser, onto the bar. Each becomes a tile of its own that moves like any
 widget: choose Edit Dock and drag it. A link shows the picture of its site (fetched once from the site itself) and
-opens with one click; any address works, including ones that open an app. A spacer comes in three widths, with or
-without a line. Separate the Pinned Apps into Tiles, in the same menu, turns an existing row into such tiles.
+opens with one click. Any web address works, with or without https://, and so do addresses that open an app; one that
+a link does not open, such as that of a file, is refused with the reason when you type it. A spacer comes in three widths,
+with or without a line. The row of pinned apps of a layout from before 0.6 becomes such tiles by itself.
 
 ## Displays
 
@@ -339,8 +342,15 @@ Click an app group, the Active Apps tile, Downloads or a folder tile, in the doc
 grows into a panel over a graphite veil and its small icons fly to their places in a grid, with
 their names. A click outside, Escape, or a second click on the tile plays it in reverse. More than eighteen items
 get pages (the dots, or the left and right arrow keys). An app group can be renamed by clicking its name; drag
-apps from Finder into the panel to add them, drag one out of the panel to remove it. Right-click an app or a file
-for its menu. With Reduce Motion on, the panel fades in instead of growing.
+apps from Finder into the panel to add them, drag one out of the panel to remove it. Let go on the bar it becomes a
+tile there, and on another group it moves to that group. On the Trash it only leaves its group; the app itself stays on
+the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash. Right-click an app or a
+file for its menu. With Reduce Motion on, the panel fades in instead of growing.
+
+A folder you have opened once gets a dot when files come to it, until you open it again, and an open folder follows what
+changes in it. If the folder was moved or deleted, its panel says so and has a button that removes the tile; a folder on
+a drive that is not connected keeps its tile. The Trash tile shows whether the Trash holds something, also when Finder
+filled or emptied it. macOS tells Perch that only with Full Disk Access; without it the tile shows an empty Trash.
 
 ## Settings
 
@@ -443,6 +453,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Files and Folders | The contents of a folder tile, the finished-downloads notice, shelf actions | macOS asks when the folder is first read |
 | Location | Weather for where the Mac is (only with that setting on) | The weather uses the city |
 | Full Disk Access | Perch Cleaner: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
+| Full Disk Access (also) | Whether the Trash is full, for the Trash tile | The tile shows an empty Trash |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
 | System Audio Recording | A volume for each app (Settings, Sound) | That app's level is left alone |
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
@@ -712,7 +723,5 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
 
 ## Not built yet
 
-- On a display that is not the main one, the apps of a row of pinned apps open and quit but cannot be reordered
-  there; bring that Space to the main display to change them. Separate app tiles have no such limit.
 - Moving artwork from the players (neither offers it), and a like button for Spotify (it has no way in from outside).
 - The café sound is made from noise like the others. It is a murmur of a room, not a recording of one.
