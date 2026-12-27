@@ -637,9 +637,10 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
 - Claude Code: Settings > Panel > Claude Code adds Perch's hooks to `~/.claude/settings.json` or takes them out.
   The rest of the file stays as you wrote it, also when it is a link to a file elsewhere. A copy of it as it was
   before Perch is kept as `settings.json.before-perch` and never written over. The hooks write one small file per
-  session in `Application Support/Perch/Claude`; it goes when the session ends or the hooks are taken out. Perch is
-  told of an interrupted turn by Claude Code 2.1.335 and later: with an older one, take the hooks out and add them
-  again after its update. A given permission shows once the tool it was for has run.
+  session in `Application Support/Perch/Claude`; it goes when the session ends or the hooks are taken out. A turn that
+  an error ended is told by Claude Code 2.1.78 and later, an interrupted one by 2.1.335 and later. Perch asks the
+  `claude` command for its version when you add the hooks, and leaves out what that version does not know: after an
+  update from an older one, take the hooks out and add them again. A given permission shows once the tool it was for has run.
 - Focus session: 25, 50, 90 minutes or your own; a blocked app that comes to the front is hidden, and so is Safari
   or Chrome on a blocked site. `x.com` on the list is x.com and mobile.x.com, not netflix.com; `youtube` alone is
   youtube.com and youtube.co.uk, and `youtube.com/shorts` only the pages below that. An app or site that is already in front when the session starts is treated the same.

@@ -141,14 +141,16 @@ final class ClaudeSessions: ObservableObject {
     /// What Perch is told of: a prompt that was sent, a tool that ran (the permission it may have
     /// waited for was given), a word from Claude Code, the ways a turn ends, and the end of a session.
     nonisolated private static let events = [
-        (event: "UserPromptSubmit", state: "working"), (event: "PostToolUse", state: "resume"), (event: "PostToolUseFailure", state: "resume"),
-        (event: "Notification", state: "notify"), (event: "Stop", state: "done"), (event: "StopFailure", state: "done"),
-        (event: "SessionEnd", state: "end"),
+        (event: "UserPromptSubmit", state: "working"), (event: "PostToolUse", state: "resume"),
+        (event: "Notification", state: "notify"), (event: "Stop", state: "done"), (event: "SessionEnd", state: "end"),
     ]
-    /// A turn that was interrupted. A Claude Code before 2.1.335 does not know it, and warns of a
-    /// hook it does not know at every start.
-    nonisolated private static let interrupt = (event: "Interrupt", state: "done")
-    nonisolated private static let interruptSince = [2, 1, 335]
+    /// A tool that failed, a turn that an error or a person ended, each with a Claude Code that knows it.
+    /// An older one warns of a hook it does not know at every start. One before 2.1.101 does worse: it
+    /// then leaves out all of the settings, so these are added only for a version that was found.
+    nonisolated private static let laterEvents = [
+        (event: "PostToolUseFailure", state: "resume", since: [2, 1, 42]), (event: "StopFailure", state: "done", since: [2, 1, 78]),
+        (event: "Interrupt", state: "done", since: [2, 1, 335]),
+    ]
 
     private static func command(_ state: String) -> String { "\"" + script.path + "\" " + state }
 
@@ -174,10 +176,16 @@ final class ClaudeSessions: ObservableObject {
         busy = true
         note = "Adding the hooks…"
         Task {
-            let knows = await Task.detached(priority: .userInitiated) { Self.knowsInterrupt() }.value
+            let version = await Task.detached(priority: .userInitiated) { Self.claudeVersion() }.value
             busy = false
-            change(to: Self.events + (knows ? [Self.interrupt] : []))
+            change(to: Self.wanted(for: version))
         }
+    }
+
+    /// The hooks for one version of Claude Code. Without a version only those that all of them know.
+    nonisolated private static func wanted(for version: [Int]?) -> [(event: String, state: String)] {
+        let later = laterEvents.filter { version?.lexicographicallyPrecedes($0.since) == false }
+        return events + later.map { (event: $0.event, state: $0.state) }
     }
 
     private func change(to wanted: [(event: String, state: String)]) {
@@ -255,9 +263,9 @@ final class ClaudeSessions: ObservableObject {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
     }
 
-    /// Whether the Claude Code on this Mac tells of an interrupted turn. Asked of the command itself,
-    /// found the way Settings > Icons finds it: Perch is not started from a terminal.
-    nonisolated private static func knowsInterrupt() -> Bool {
+    /// The version of the Claude Code on this Mac, or nil. Asked of the command itself, found the way
+    /// Settings > Icons finds it: Perch is not started from a terminal.
+    nonisolated private static func claudeVersion() -> [Int]? {
         let find = "path=(~/.local/bin ~/.claude/local $path /opt/homebrew/bin /usr/local/bin ~/.npm-global/bin ~/.bun/bin ~/.nvm/versions/node/*/bin(N)); "
         // A file and not a pipe: a login file of the person can start something that keeps a pipe open.
         let told = FileManager.default.temporaryDirectory.appendingPathComponent("perch-" + UUID().uuidString)
@@ -269,13 +277,12 @@ final class ClaudeSessions: ObservableObject {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
+        do { try process.run() } catch { return nil }
         let late = DispatchWorkItem { process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: late)
         process.waitUntilExit()
         late.cancel()
-        guard let found = version(in: (try? String(contentsOf: told, encoding: .utf8)) ?? "") else { return false }
-        return !found.lexicographicallyPrecedes(interruptSince)
+        return version(in: (try? String(contentsOf: told, encoding: .utf8)) ?? "")
     }
 
     /// The numbers of "2.1.335 (Claude Code)".
