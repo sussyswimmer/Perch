@@ -17,6 +17,32 @@ struct Inner: View {
         }.padding(18).foregroundStyle(.white)
     }
 }
+struct Cell: View { let name: String; var body: some View { Text(name).frame(width: 157, height: 52).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10)).onHoverAlways { say("cell \(name) " + ($0 ? "in" : "out")) } } }
+struct WithGlobe: View {
+    @State private var text = ""
+    @State private var pointed: WorldPlace?
+    @FocusState private var typing: Bool
+    private let home = Globe.city(inZone: "Europe/London")
+    var body: some View {
+        TimelineView(.periodic(from: Calendar.current.startOfDay(for: Date()), by: 60)) { context in
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("11:03 AM").font(.system(size: 29, weight: .medium)).frame(height: 64, alignment: .top)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) { ForEach(0..<4, id: \.self) { Cell(name: "\($0)") } }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 7) { Image(systemName: "plus"); TextField("Add city", text: $text).textFieldStyle(.plain).focused($typing).onSubmit {} }.frame(height: 18)
+                }.frame(width: 322)
+                VStack(spacing: 8) {
+                    GlobeView(home: home, places: [Globe.city(inZone: "Asia/Tokyo"), Globe.city(inZone: "Europe/Oslo")], selected: nil, date: context.date, pointed: $pointed) { say("chose " + $0.name) }
+                    Text(pointed?.name ?? "Click any place.").font(.system(size: 11)).frame(height: 16)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.padding(18)
+        }
+        .foregroundStyle(.white)
+        .onChange(of: typing) { say("typing") }
+        .onChange(of: pointed) { _, p in say("names " + (p == nil ? "nothing" : "a place")) }
+    }
+}
 struct CardCopy: View {
     let mode: String
     let open: Bool
@@ -31,19 +57,19 @@ struct CardCopy: View {
         let line = place.bar.minY - (fit.floating ? 8 : 0)
         return GeometryReader { room in
             ZStack(alignment: .topLeading) {
-                if mode == "fillhit" { shape.fill(LinearGradient(colors: [ground, ground], startPoint: .top, endPoint: .bottom)) }
+                if mode.contains("fillhit") { shape.fill(LinearGradient(colors: [ground, ground], startPoint: .top, endPoint: .bottom)) }
                 else if mode == "plainfill" { shape.fill(ground).allowsHitTesting(false) }
                 else if mode == "tapfill" { shape.fill(LinearGradient(colors: [ground, ground], startPoint: .top, endPoint: .bottom)).contentShape(shape).onTapGesture {} }
                 else { shape.fill(LinearGradient(colors: [ground, ground], startPoint: .top, endPoint: .bottom)).allowsHitTesting(false) }
-                let content = ZStack(alignment: .topLeading) { Inner().frame(width: size.width, height: size.height).id("a").transition(.opacity) }
+                let content = ZStack(alignment: .topLeading) { Group { if mode.hasPrefix("globe") { WithGlobe() } else { Inner() } }.frame(width: size.width, height: size.height).id("a").transition(.opacity) }
                     .frame(width: size.width, height: size.height)
-                    .background { Color.clear.onHoverAlways { _ in }.padding(.bottom, -8) }
-                    .opacity(open ? 1 : 0).blur(radius: open || mode == "noblur" ? 0 : 6)
+                    .background { Color.clear.onHoverAlways { say("pane " + ($0 ? "in" : "out")) }.padding(.bottom, -8) }
+                    .opacity(open ? 1 : 0).blur(radius: open || mode.contains("noblur") ? 0 : 6)
                     .offset(x: fit.x, y: line - size.height)
                     .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
-                if mode == "nomask" { content } else { content.mask(shape) }
+                if mode.contains("nomask") { content } else { content.mask(shape) }
                 if mode == "strokehit" { edge.stroke(Color.white.opacity(0.1), lineWidth: 1) }
-                else if mode != "nostroke" { edge.stroke(Color.white.opacity(0.1), lineWidth: 1).allowsHitTesting(false) }
+                else if !mode.contains("nostroke") { edge.stroke(Color.white.opacity(0.1), lineWidth: 1).allowsHitTesting(false) }
             }
         }
     }
