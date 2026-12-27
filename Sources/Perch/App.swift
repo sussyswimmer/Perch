@@ -927,7 +927,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         print("gpu " + (s.gpu.map { String(format: "%.1f%%", $0 * 100) } ?? "not reported"))
         print("temperature " + (s.temp.map { String(format: "%.1f C", $0) } ?? "not reported") + "  thermal state \(s.thermal.rawValue)")
         print("fans " + (s.fans.isEmpty ? "none" : s.fans.map { String(Int($0)) }.joined(separator: ", ") + " rpm, max \(Int(s.fanMax))"))
-        print("disk " + Fmt.bytes(Double(s.diskFree)) + " free of " + Fmt.bytes(Double(s.diskTotal)))
+        print("disk " + Fmt.disk(s.diskFree) + " free of " + Fmt.disk(s.diskTotal))
         print("battery " + (s.battery.map { Fmt.percent($0) + (s.charging ? " charging" : "") } ?? "none"))
         print("network down " + Fmt.rate(s.down) + "  up " + Fmt.rate(s.up))
         print("top memory " + s.topMemory.map { $0.name + " " + Fmt.bytes($0.value) }.joined(separator: ", "))

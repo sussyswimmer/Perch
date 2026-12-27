@@ -200,15 +200,15 @@ struct DiskTile: View {
     var body: some View {
         let now = stats.now
         let used = now.diskTotal > 0 ? 1 - Double(now.diskFree) / Double(now.diskTotal) : 0
-        let free = Fmt.bytes(Double(now.diskFree))
+        let free = Fmt.disk(now.diskFree)
         TileShell(spec.size) {
             if spec.size == .compact {
                 VStack(spacing: 1) {
-                    Text(free.replacingOccurrences(of: " GB", with: "").replacingOccurrences(of: " MB", with: ""))
+                    Text(free.dropLast(3))
                         .font(t.mono(13, .bold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                    TileLabel(free.hasSuffix("MB") ? "MB free" : "GB free")
+                    TileLabel(String(free.suffix(2)) + " free")
                 }
                 .padding(.horizontal, 4 * t.u)
             } else {
@@ -219,7 +219,7 @@ struct DiskTile: View {
                         Text(free + " free").font(t.mono(10, .bold)).lineLimit(1)
                     }
                     SegMeter(value: used, color: t.signal(.disk), segments: 22).frame(height: 8 * t.u)
-                    Text("of " + Fmt.bytes(Double(now.diskTotal)))
+                    Text("of " + Fmt.disk(now.diskTotal))
                         .font(t.mono(8))
                         .foregroundStyle(t.dim)
                 }

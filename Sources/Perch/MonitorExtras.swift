@@ -122,8 +122,8 @@ final class Monitor: ObservableObject {
         if let temp = now.temp, temp >= prefs.alertTemp {
             alert("temp", symbol: "thermometer.high", title: "Running hot: " + String(Int(temp.rounded())) + "°", detail: "The Mac may slow down to cool off")
         }
-        if now.diskTotal > 0, Double(now.diskFree) / 1_073_741_824 <= prefs.alertDisk {
-            alert("disk", symbol: "internaldrive.fill", title: "The disk is nearly full", detail: Fmt.bytes(Double(now.diskFree)) + " left")
+        if now.diskTotal > 0, Double(now.diskFree) / 1_000_000_000 <= prefs.alertDisk {
+            alert("disk", symbol: "internaldrive.fill", title: "The disk is nearly full", detail: Fmt.disk(now.diskFree) + " left")
         }
     }
 

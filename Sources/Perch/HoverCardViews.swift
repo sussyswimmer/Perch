@@ -750,7 +750,7 @@ struct SystemCard: View {
             Reading(id: "Memory", value: Fmt.percent(s.memory), note: Fmt.bytes(Double(s.memUsed)), history: stats.memoryHistory, ceiling: 1),
             Reading(id: "Temperature", value: s.temp.map(degrees) ?? "–", history: s.temp == nil ? [] : stats.tempHistory, ceiling: 110),
             Reading(id: "Fan", value: s.fan.map { String(Int($0)) } ?? "None", note: s.fan == nil ? "" : "rpm"),
-            Reading(id: "Disk", value: Fmt.bytes(Double(s.diskFree)), note: "free"),
+            Reading(id: "Disk", value: Fmt.disk(s.diskFree), note: "free"),
             Reading(id: "Download", value: Fmt.rate(s.down), history: stats.downHistory),
             Reading(id: "Upload", value: Fmt.rate(s.up), history: stats.upHistory),
             Reading(id: "Battery", value: s.battery.map(Fmt.percent) ?? "None", note: s.charging ? "charging" : ""),

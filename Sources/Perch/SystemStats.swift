@@ -53,6 +53,15 @@ enum Fmt {
         return String(format: "%.0f MB", value / 1_048_576)
     }
 
+    /// Room on a disk. Counted in thousands, as Finder and everything else on the Mac does.
+    static func disk(_ bytes: Int64) -> String {
+        let gb = Double(bytes) / 1_000_000_000
+        if gb >= 999.5 { return String(format: "%.2f TB", gb / 1000) }
+        if gb >= 99.95 { return String(format: "%.0f GB", gb) }
+        if gb >= 0.9995 { return String(format: "%.1f GB", gb) }
+        return String(format: "%.0f MB", gb * 1000)
+    }
+
     static func rate(_ value: Double) -> String {
         if value >= 1_048_576 { return String(format: "%.1f MB/s", value / 1_048_576) }
         if value >= 1024 { return String(format: "%.0f KB/s", value / 1024) }
