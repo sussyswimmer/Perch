@@ -507,7 +507,9 @@ struct SettingsView: View {
     }
 
     private var resultList: some View {
-        ScrollView {
+        // Looked up once: each look goes through every name there is.
+        let hits = hits
+        return ScrollView {
             // Only the rows in view are made: one letter alone finds hundreds.
             LazyVStack(alignment: .leading, spacing: 2) {
                 if hits.isEmpty {
