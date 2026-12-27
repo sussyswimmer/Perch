@@ -146,9 +146,9 @@ enum WindowMenu {
     /// Entries that only the Window menu has.
     private static let marks: Set = [window, "arrangeInFront:", "performMiniaturize:", "performZoom:"]
 
-    /// The entries that can be a window which is not among the ones Accessibility lists. It waits on
-    /// the app, so it is called off the main thread.
-    static func entries(of pid: pid_t, title: String) -> [Entry] {
+    /// The entries that can be a window which is not among the ones Accessibility lists. Nil when
+    /// nothing says that it is a window. It waits on the app, so it is called off the main thread.
+    static func entries(of pid: pid_t, title: String) -> [Entry]? {
         let listed = AX.windows(pid: pid)
         let numbers = Set(listed.compactMap(AX.number(of:)))
         let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -165,8 +165,9 @@ enum WindowMenu {
     /// The likeliest first, and three at most. By title, a main window comes last: it is mostly the one in
     /// view. One in the Dock is listed, so it is never the one looked for. Without a title to go by, which
     /// takes Screen Recording, it is an entry that names no listed window. The tabs behind a window have such
-    /// entries too, and choosing one would change the tab, so then the count has to fit.
-    static func pick(_ entries: [Entry], title: String, here: [String], elsewhere: Int) -> [Entry] {
+    /// entries too, and choosing one would change the tab, so then the count has to fit. When every entry
+    /// names a listed window, what was asked for is a helper of the app and no window: nil.
+    static func pick(_ entries: [Entry], title: String, here: [String], elsewhere: Int) -> [Entry]? {
         let open = entries.filter { $0.mark != "◆" }
         func ordered(_ some: [Entry]) -> [Entry] {
             Array((some.filter { $0.mark.isEmpty } + some.filter { !$0.mark.isEmpty }).prefix(3))
@@ -180,6 +181,7 @@ enum WindowMenu {
             // A browser gives Accessibility the title with its own name after it.
             entry.does == window && !here.contains { same(entry.title, $0) || $0.hasPrefix(entry.title + " ") }
         }
+        if title.isEmpty, rest.isEmpty { return nil }
         return rest.count == 1 || rest.count == elsewhere ? ordered(rest) : []
     }
 
@@ -583,10 +585,11 @@ final class WindowSwitcher: ObservableObject {
         // and has no window here, macOS does that by itself (about half a second). When it has
         // one, macOS stays and that other window comes up, so the window's entry in the app's
         // Window menu takes macOS there. Without such an entry nothing is brought forward that
-        // was not asked for.
+        // was not asked for, unless the window is listed by now: its app was only hidden.
         let here = row != nil && !AppWindows.open(pid).isEmpty
-        var entries = here ? WindowMenu.entries(of: pid, title: name) : nil
-        if let entries, entries.isEmpty { return .missed }
+        let ways = here ? WindowMenu.entries(of: pid, title: name) : nil
+        if let ways, ways.isEmpty, AX.window(pid: pid, id: id, title: title, frame: frame) == nil { return .missed }
+        var entries = ways
         AX.bringToFront(pid: pid)
         app.activate(options: [])
         // Once the window is listed it is raised over the app's other windows. An app with
@@ -602,7 +605,7 @@ final class WindowSwitcher: ObservableObject {
             look += 1
             found = AX.window(pid: pid, id: id, title: title, frame: frame)
             guard found == nil, row != nil, look >= next, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { continue }
-            if entries == nil { entries = WindowMenu.entries(of: pid, title: name) }
+            if entries == nil { entries = WindowMenu.entries(of: pid, title: name) ?? [] }
             guard let entry = entries?.first else { continue }
             entries?.removeFirst()
             WindowMenu.choose(entry)
@@ -610,7 +613,7 @@ final class WindowSwitcher: ObservableObject {
             next = look + 17
             last = look + 25
         }
-        guard let found else { return here ? .missed : .app }
+        guard let found else { return ways == nil ? .app : .missed }
         AX.raise(found)
         // The change of Space can still be under way, and macOS can end it with another window
         // or another app in front. So the window is looked at every tenth of a second, for a
