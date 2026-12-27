@@ -97,7 +97,7 @@ func gap(_ seconds: Double) {
     while Date().timeIntervalSince1970 < end {
         let mark = Int64(5000 + sent.count), e = CGEvent(keyboardEventSource: src, virtualKey: 105, keyDown: true), u = CGEvent(keyboardEventSource: src, virtualKey: 105, keyDown: false)
         e?.flags = []; u?.flags = []; e?.setIntegerValueField(.eventSourceUserData, value: mark); sent.append((mark, Date().timeIntervalSince1970)); e?.post(tap: .cghidEventTap); u?.post(tap: .cghidEventTap)
-        CFRunLoopRunInMode(.defaultMode, 0.025, false)
+        let next = CFAbsoluteTimeGetCurrent() + 0.025; while CFAbsoluteTimeGetCurrent() < next { CFRunLoopRunInMode(.defaultMode, 0, false) } // a sleep here takes a tenth of a second
     }
     CFRunLoopRunInMode(.defaultMode, 1, false)
     let lost = sent.filter { !box.got.contains($0.0) }

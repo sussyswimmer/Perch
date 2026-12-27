@@ -4,7 +4,7 @@ source .github/app-test/zones/back2/base.sh
 wopen WinA "Alpha one:300,200,700,500"
 tccutil reset PostEvent dev.perch.Perch; tccutil reset ListenEvent dev.perch.Perch; echo "more rows: [$(extras)]"
 section "the switch"; open_switch
-CLOSED=0; CLOSEDTRIES=0; CALM=0; CAME=0; WORKS=0; TABLE=""
+CLOSED=0; CLOSEDTRIES=0; CALM=0; CAME=0; WORKS=0; TWICE=0; TWICEOK=0; FIRST=0; FIRSTOK=0; TABLE=""
 row() { TABLE="$TABLE$1
 "; }
 # fit WHAT : the state a try needs. When it is not there the try is void and Perch is started again for the next
@@ -32,16 +32,16 @@ again() { local w="$SET, on for $1 s only"; echo; echo "- $w, $(date +%T)"; hand
   press "off"; stored "0 " || { void "$w: not stored"; return; }; sleep 4; press "on"; stored "2 " || { void "$w: not stored"; fresh; return; }; sleep $1; press "off"; stored "0 " || { void "$w: not stored"; fresh; return; }
   watch 0 6; keysok "$w"; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do C=$(n); [ "$C" = 0 ] || break; hand arrive key 3 | grep -q "arrived 3" || break; sleep 0.7; done; C=$(n)
   [ "$C" = 0 ] && [ "$HIT" ] && hand arrive key 5 | grep -q "arrived 5" && pass "$w: closed after $HIT s and stays closed, keys arrive" || fail "$w: $C watchers after it was switched off"
-  press "on"; stored "2 "; watch "$B" 20; [ "$HIT" ] && pass "$w: then on, back after $HIT s" || { fail "$w: then on, $(n) of $B back"; fresh; }; row "$w | ends with $C | back ${HIT:-never}"; }
+  press "on"; stored "2 "; watch "$B" 20; TWICE=$((TWICE+1)); [ "$HIT" ] && { TWICEOK=$((TWICEOK+1)); pass "$w: then on, back after $HIT s"; } || { fail "$w: then on, $(n) of $B back"; fresh; }; row "$w | ends with $C | back ${HIT:-never}"; }
 # late : Perch starts while it is off, then it is switched on for the first time
 late() { local w="$SET, first allowed while Perch runs" r=no; echo; echo "- $w, $(date +%T)"; [ "$(DB)" = "2 " ] && { press "off"; stored "0 "; }; up; sleep 4; [ "$(n)" = 0 ] && [ "$(DB)" = "0 " ] || { void "$w: $(n) watchers, stored $(DB)"; return; }
-  press "on"; stored "2 " || { void "$w: not on"; return; }; hand raise WinA "Alpha one"; watch "$B" 20; [ "$HIT" ] && pass "$w: $B of $B watchers after $HIT s" || fail "$w: $(n) of $B watchers"; rings && { r=yes; pass "$w: the ring works"; } || fail "$w: the ring does not work"; row "$w | came ${HIT:-never} | ring $r"; RUNS=$(pid); }
+  press "on"; stored "2 " || { void "$w: not on"; return; }; hand raise WinA "Alpha one"; watch "$B" 20; FIRST=$((FIRST+1)); [ "$HIT" ] && { FIRSTOK=$((FIRSTOK+1)); pass "$w: $B of $B watchers after $HIT s"; } || fail "$w: $(n) of $B watchers"; rings && { r=yes; pass "$w: the ring works"; } || fail "$w: the ring does not work"; row "$w | came ${HIT:-never} | ring $r"; RUNS=$(pid); }
 section "every feature on"; feat all; fresh; echo "  $B watchers"
-for t in 0 1 3 10 30 60 3 0 1; do one $t; done; again 1; again 5
+for t in 0 1 3 10 30 60 3 0 1; do one $t; done; again 1; again 3; again 5; late; late; late
 section "the usual settings"; feat usual; fresh; echo "  $B watchers"
-for t in 0 1 3 10 30 60 5 0 1; do one $t; done; again 2
-late; late
+for t in 0 1 3 10 30 60 5 0 1; do one $t; done; again 2; again 3
+late; late; late
 section "taken away by command"
-feat all; fresh; w="by command"; T0=$(now); tccutil reset Accessibility dev.perch.Perch; if stored ""; then hand raise WinA "Alpha one"; watch 0 40; keysok "$w"; words WinA "$w"; rings && r=yes || r=no; row "$w | $(n) of $B watchers after 40 s, closed ${HIT:-never} | ring $r"; else void "$w: stored $(DB)"; fi
-section "end"; echo "$TABLE"; note "$COUNTED tries counted, $VOIDS void, closed within a second $CLOSED of $CLOSEDTRIES, keys still for at most half a second $CALM of $CLOSEDTRIES, back $CAME of $COUNTED, ring at work $WORKS of $COUNTED, no key in $LOST of $TK looks"
+feat all; fresh; w="by command"; T0=$(now); tccutil reset Accessibility dev.perch.Perch; if stored ""; then hand raise WinA "Alpha one"; watch 0 40; keysok "$w"; words WinA "$w"; rings && r=yes || r=no; row "$w | $(n) of $B watchers at the end, closed ${HIT:-never} | ring $r"; else void "$w: stored $(DB)"; fi
+section "end"; echo "$TABLE"; note "$COUNTED tries counted, $VOIDS void, closed within a second $CLOSED of $CLOSEDTRIES, keys still for at most half a second $CALM of $CLOSEDTRIES, back $CAME of $COUNTED, ring at work $WORKS of $COUNTED, back after off on off on $TWICEOK of $TWICE, first allowed $FIRSTOK of $FIRST, no key in $LOST of $TK looks"
 [ $COUNTED -ge 12 ] || fail "too few tries counted to say anything"; quit; [ -f "$OUT/tree.txt" ] && head -40 "$OUT/tree.txt"; crashes
