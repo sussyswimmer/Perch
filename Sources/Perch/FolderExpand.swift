@@ -234,16 +234,19 @@ final class FolderOverlay: ObservableObject {
     }
 
     /// A drag leaves the keys with the app in front, although the folder can still count itself as the
-    /// one that has them. Once the drag is over the folder asks for them anew, so Escape closes it.
+    /// one that has them. It asks for them anew as soon as the button is up, so Escape closes it from
+    /// then on. And twice more: what was dragged lands a moment later, and a folder that has lost a
+    /// file is read again, which can keep Perch busy for longer than it takes to press Escape.
     func dragBegan() {
         let mine = token
         Task { [weak self] in
-            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
-            // What was dragged lands a moment after the button is let go.
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            guard let self, self.token == mine, let panel = self.panel else { return }
-            if panel.isKeyWindow { panel.resignKey() }
-            panel.makeKey()
+            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 30_000_000) }
+            for pause: UInt64 in [0, 100, 300] {
+                try? await Task.sleep(nanoseconds: pause * 1_000_000)
+                guard let self, self.token == mine, NSEvent.pressedMouseButtons == 0, let panel = self.panel else { return }
+                if panel.isKeyWindow { panel.resignKey() }
+                panel.makeKey()
+            }
         }
     }
 
