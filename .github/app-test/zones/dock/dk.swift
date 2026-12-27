@@ -4,7 +4,7 @@ import ApplicationServices
 setvbuf(stdout, nil, _IOLBF, 0)
 let a = Array(CommandLine.arguments.dropFirst())
 func nap(_ s: Double) { usleep(useconds_t(s * 1_000_000)) }
-func n(_ i: Int) -> CGFloat { CGFloat(Double(a[i]) ?? 0) }
+func n(_ i: Int) -> CGFloat { guard a.indices.contains(i), let d = Double(a[i]) else { print("a number is missing:", a); exit(1) }; return CGFloat(d) }
 let source = CGEventSource(stateID: .hidSystemState)
 func post(_ t: CGEventType, _ p: CGPoint) {
     let e = CGEvent(mouseEventSource: source, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
@@ -64,6 +64,7 @@ case "slip": // slip x y dx dy: a click whose pointer moves a little while the b
     let p = CGPoint(x: n(1), y: n(2)), q = CGPoint(x: p.x + n(3), y: p.y + n(4))
     slide(.mouseMoved, p, 0.2); nap(0.2); post(.leftMouseDown, p); nap(0.03); post(.leftMouseDragged, CGPoint(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2)); nap(0.02); post(.leftMouseDragged, q); nap(0.03); post(.leftMouseUp, q)
 case "path": // path secs x1 y1 x2 y2 …: button down at the first, up at the last, half a second at each stop
+    guard a.count % 2 == 0, a.count > 5 else { print("a place is missing:", a); exit(1) }
     let pts = stride(from: 2, to: a.count - 1, by: 2).map { CGPoint(x: n($0), y: n($0 + 1)) }
     slide(.mouseMoved, pts[0], 0.3); nap(0.25); post(.leftMouseDown, pts[0]); nap(0.4)
     slide(.leftMouseDragged, CGPoint(x: pts[0].x + 8, y: pts[0].y - 8), 0.15)

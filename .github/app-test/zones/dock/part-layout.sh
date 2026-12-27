@@ -1,7 +1,6 @@
 section "the layout survives"
 setdock - - -; start; quit; python3 -c "
 import json,os; d=json.load(open(os.path.expanduser('~/Library/Application Support/Perch/layout.json'))); json.dump(d['spaces'][0]['look'], open('$Z/look.json','w')); print(d['spaces'][0]['look'])"
-F="$SUP/layout.json"; put() { quit 2>/dev/null; python3 $Z/layouts.py "$1" "$F"; }
 files() { ls -la "$SUP" | grep -i layout; }
 bar() { puppet windows Perch | grep "layer 20" | grep -v "layer 27"; }
 rows() { puppet ax $D 6 | sed -n '/layer/d;p' | grep -E 'AX(Button|Image|StaticText|Group)' | grep -v "Perch panel" | head -${1:-30} | sed 's/^ */    /' | cut -c1-90; }

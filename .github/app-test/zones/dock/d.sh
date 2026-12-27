@@ -20,21 +20,17 @@ looks() { defaults write $D film.lookMigrated -bool true; defaults write $D soft
 # the interface
 tools() { swiftc -O $Z/dk.swift -o bin/dk 2>&1 | grep -A4 error:; }
 F="$SUP/layout.json"
-put() { quit >/dev/null 2>&1; python3 $Z/layouts.py "$@"; }
-at() { puppet center "$1" --exact "${@:2}" 2>/dev/null; }     # the middle of a tile
-m() { local p="$1"; shift; puppet rclick $p; sleep 0.6; if ! dk menu "$@"; then puppet key esc esc; fi; sleep 0.8; }  # m "x y" Item [Sub]
-mi() { puppet rclick $1; sleep 0.6; dk items; puppet key esc; sleep 0.3; puppet key esc; sleep 0.3; }
-edge() { python3 - <<'P'
-import re,subprocess
-o=subprocess.run(["puppet","ax","dev.perch.Perch","8"],capture_output=True,text=True,errors="replace").stdout
-best=None
-for block in re.split(r"\n(?=AXWindow)",o):
-    r=[tuple(map(int,m)) for m in re.findall(r"^  +AX\w+(?:/\w+)?[^\[\n]*\[(-?\d+),(-?\d+) (\d+)x(\d+)\]",block,re.M)]
-    w=re.match(r"AXWindow/AXSystemDialog \[(-?\d+),(-?\d+) (\d+)x(\d+)\]",block)
-    if not w or int(w[2])<300: continue
-    t=[x for x in r if x[2]<int(w[3])-60 and x[1]>600 and x[3]>20]
-    if t: b=min(t); best=(b[0]-6,b[1]+b[3]//2)
-print(*(best or (0,0)))
-P
-}
-tiles() { puppet ax $D 8 | awk '/^AXWindow/{on=/SystemDialog/&&!/,0 /} on' | grep -E 'desc=|value=' | sed -E 's/^ */    /; s/\{.*//' | cut -c1-120 | head -${1:-40}; }
+put() { quit >/dev/null 2>&1; python3 $Z/layouts.py "$1" "$F" && echo "layout $1 written"; }
+at() { python3 $Z/dockax.py at "$@"; }       # anything, by its name
+tp() { python3 $Z/dockax.py tile "$@"; }     # a tile of the dock, by a pattern
+edge() { python3 $Z/dockax.py edge "$@"; }   # a free place at the left end of the bar
+tiles() { python3 $Z/dockax.py list; }
+MISS=0
+m() { local p="$1"; shift; [ -n "$p" ] || { echo "no place for: $*"; return; }; puppet rclick $p; sleep 0.6; if ! dk menu "$@"; then echo "at $p"; MISS=$((MISS+1)); [ $MISS -lt 7 ] && shot miss; puppet key esc; sleep 0.2; puppet key esc; fi; sleep 0.8; }  # m "x y" Item [Sub]
+mi() { [ -n "$1" ] || { echo "no place for a menu"; return; }; puppet rclick $1; sleep 0.6; dk items; puppet key esc; sleep 0.5; }
+tap() { [ -n "$1" ] || { echo "nothing to click"; return 1; }; puppet click $1; }
+idle() { puppet move 1500 500; sleep 0.5; }
+grp() { tp ', [0-9]+ apps|Travel'; }
+add() { python3 -c "print(int('$1'.split()[0]) + $2, int('$1'.split()[1]) + ${3:-0})"; }   # add "x y" dx [dy]
+drag() { local a; for a in "$2" "$3"; do [ -n "$a" ] || { echo "no place to drag: from [$2] to [$3]"; return; }; done; dk path "$1" $2 $3; sleep 1; }
+inpanel() { python3 $Z/dockax.py panel "$1"; }   # a named icon in the open folder or group

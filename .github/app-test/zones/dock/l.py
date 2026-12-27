@@ -11,4 +11,4 @@ for i, s in enumerate(d["spaces"]):
         if x.get("paths") is not None: n += "{" + ",".join(os.path.basename(q)[:-4] for q in x["paths"]) + "}"
         if x.get("label"): n += "'" + x["label"] + "'"
         return n
-    print("  space %d %s %s %d tiles: %s" % (i + 1, s["id"][:6], s["look"].get("palette"), len(s["tiles"]), " ".join(map(t, s["tiles"]))))
+    print("  space %d %s %s %d tiles: %s" % (i + 1, s["id"][:6], s.get("look", {}).get("palette"), len(s["tiles"]), " ".join(map(t, s["tiles"]))))
