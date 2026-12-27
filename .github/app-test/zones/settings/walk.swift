@@ -404,6 +404,42 @@ case "state": // every switch, slider and menu of the panes, one on a line
         for s in switches(w) { print("\(p) | switch | \(s.key) | \(s.value)\(s.on ? "" : " (disabled)")") }
         for e in panePart(w) where ["AXSlider", "AXPopUpButton"].contains(text(e, "AXRole")) { print("\(p) | \(text(e, "AXRole")) | \(label(e)) | \(text(e, "AXValue"))") }
     }
+case "one": // one PANE NAME [BUTTON]: a click on one switch, what comes up, and the button that answers it
+    guard args.count > 2, let w = open(args[1]) else { exit(1) }
+    guard let s = switches(w).first(where: { $0.key == args[2] }) else { print("[\(args[1]) / \(args[2])] NO SUCH SWITCH; there are: \(switches(w).map(\.key))"); exit(1) }
+    flip(s.e); nap(0.9)
+    let box = windowsAX().compactMap { w -> AXUIElement? in text(w, "AXTitle") == "Perch Settings" ? all(w, 60).first { text($0, "AXRole") == "AXSheet" } : (text(w, "AXSubrole") == "AXDialog" ? w : nil) }.first
+    let mid = settingsWindow().flatMap { w in switches(w).first { $0.key == args[2] }?.value } ?? "?"
+    print("[\(args[1]) / \(args[2])] \(s.value) -> \(mid)  asks: \(box.map { words($0) } ?? "nothing")")
+    snap("one-\(args[2])")
+    if let box, let b = all(box, 300).first(where: { text($0, "AXRole") == "AXButton" && label($0) == (args.count > 3 ? args[3] : "Not Now") }) { AXUIElementPerformAction(b, "AXPress" as CFString); nap(1.2) }
+    if args.count > 3 { snap("one-\(args[2])-after") }
+    if let w = settingsWindow(), let e = switches(w).first(where: { $0.key == args[2] }) {
+        print("   then \(e.value)\(e.on ? "" : " disabled"); near it: \(panePart(w).filter { text($0, "AXRole") == "AXStaticText" && frame($0).minY > frame(e.e).minY - 6 && frame($0).minY < frame(e.e).maxY + 90 }.map { text($0, "AXValue") }.joined(separator: " | "))")
+    }
+case "search": // every name of a control on every pane, typed into the search field
+    guard let w0 = open("General") else { exit(1) }
+    shape(w0, CGRect(x: 60, y: 40, width: 840, height: 930))
+    var names: [(String, String)] = []
+    for p in panes { guard let w = open(p) else { continue }
+        names += switches(w).map { (p, $0.key.components(separatedBy: " #")[0]) }
+        names += panePart(w).filter { ["AXSlider", "AXPopUpButton"].contains(text($0, "AXRole")) }.map { (p, label($0)) } }
+    var seenName: Set<String> = [], none: [String] = [], wrong: [String] = [], good = 0
+    func field(_ w: AXUIElement) -> AXUIElement? { all(w).first { text($0, "AXSubrole") == "AXSearchField" } }
+    func put(_ t: String) { chord("cmd+f"); nap(0.05); chord("cmd+a"); nap(0.05); chord("delete")
+        for piece in stride(from: 0, to: t.count, by: 18).map({ Array(Array(t)[$0..<min($0 + 18, t.count)]) }) { var u = Array(String(piece).utf16); for down in [true, false] { let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down); e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u); e?.post(tap: .cghidEventTap) }; nap(0.04) }; nap(0.35) }
+    func hits() -> [String] { guard let w = settingsWindow() else { return [] }; let edge = frame(w).minX + 239; return all(w).filter { frame($0).maxX <= edge && frame($0).minY > frame(w).minY + 90 && ["AXButton", "AXStaticText"].contains(text($0, "AXRole")) }.map { label($0).isEmpty ? text($0, "AXValue") : label($0) }.filter { !$0.isEmpty } }
+    for (p, n) in names where !n.isEmpty && seenName.insert(p + n).inserted {
+        put(n); let h = hits()
+        if h.contains(where: { $0.contains("No results") }) || h.isEmpty { none.append("\(p): \(n)") }
+        else if !h.contains(where: { $0.contains(p) }) { wrong.append("\(p): \(n) => \(h.prefix(4))") } else { good += 1 }
+        if none.count == 1, h.isEmpty == false { snap("search-none", frame(settingsWindow()!)) }
+    }
+    print("NAMES \(seenName.count) found in their pane \(good)\nNO RESULTS \(none.count)"); none.forEach { print("  " + $0) }
+    print("ONLY ELSEWHERE \(wrong.count)"); wrong.forEach { print("  " + $0) }
+    for q in args.dropFirst() { put(q); print("[\(q)] \(hits().prefix(14))") }
+    put("Text from the screen"); snap("search-hit", frame(settingsWindow()!)); chord("return"); nap(0.6); snap("search-hit-open", frame(settingsWindow()!))
+    put("")
 case "tabs": // which element has the keyboard after each Tab
     for i in 0..<(Int(opt(1) ?? "20") ?? 20) {
         chord(opt(2) ?? "tab"); nap(0.15)
