@@ -383,6 +383,13 @@ enum SwoopRules {
         return now == then
     }
 
+    /// Whether that is no more than a page or a window as a whole, or a thing without any name. A page
+    /// that was just opened answers like this for a moment.
+    static func isNameless(_ thing: SwoopThing?) -> Bool {
+        guard let thing, !["", "AXApplication", "AXWindow", "AXScrollArea", "AXWebArea"].contains(thing.role) else { return true }
+        return !thing.isText && !thing.secure && !(thing.label + thing.hint).contains { !$0.isWhitespace }
+    }
+
     /// Whether it is worth a look at what stands around it.
     static func wonders(_ thing: SwoopThing) -> Bool {
         guard thing.role == "AXButton" || thing.acts, click(thing) != .pay else { return false }
