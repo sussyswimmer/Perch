@@ -155,7 +155,7 @@ final class Swoop: ObservableObject {
         keys.trigger = trigger
         let keys = keys
         slot.apply(wanted: enabled && talks && AX.trusted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.swoop.talk",
-                   handle: { type, event in keys.handle(type, event) }, reset: { keys.reset() })
+                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() })
     }
 
     func setCombo(_ combo: KeyCombo?) {
@@ -430,6 +430,8 @@ final class Swoop: ObservableObject {
         spokenTo = question == nil ? nil : questionNumber
         take += 1
         let mine = take
+        // The first look, while the key is surely down.
+        _ = keys.letGoUnseen()
         // Held for a shortcut, the key is let go or joined by another at once. The microphone
         // stays off until it is clear that somebody means to speak.
         after(0.15) {
@@ -450,6 +452,7 @@ final class Swoop: ObservableObject {
         }
     }
 
+    /// The key came up: just now, or a moment ago when that went by unseen.
     private func released() {
         guard let start = pressedAt else { return }
         pressedAt = nil
@@ -524,6 +527,14 @@ final class Swoop: ObservableObject {
             MainActor.assumeIsolated {
                 let swoop = Swoop.shared
                 swoop.level = swoop.level * 0.6 + min(1, Double(swoop.recorder.loudness).squareRoot() * 2.2) * 0.4
+                // The key is up and the tap was not shown it: the request ends all the same. Where
+                // macOS cannot say so, it ends after ten minutes, and nothing is asked: that was no
+                // request.
+                if swoop.keys.letGoUnseen() != nil {
+                    swoop.released()
+                } else if let start = swoop.pressedAt, Date().timeIntervalSince(start) > 600 {
+                    swoop.keys.reset()
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
