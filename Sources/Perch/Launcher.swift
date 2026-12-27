@@ -110,6 +110,8 @@ final class Launcher: ObservableObject {
     private var frontApp: NSRunningApplication?
     private var savedQuery = ""
     private var toastToken = 0
+    /// It lost the keyboard while the key of the AI answers was read.
+    private var left = false
     private var demo = false
 
     private init() {}
@@ -204,6 +206,7 @@ final class Launcher: ObservableObject {
         toast = nil
         clipFilter = .recent
         loading = false
+        left = false
         fileHits = []
         query = ""
         selection = 0
@@ -241,6 +244,19 @@ final class Launcher: ObservableObject {
         panel?.orderOut(nil)
     }
 
+    /// The key of the AI answers is read. If macOS asked about it, the keys come back to the launcher.
+    /// If it did not, a click elsewhere in the meantime puts the launcher away after all.
+    func resume(asked: Bool) {
+        defer { left = false }
+        guard shown, let panel, !panel.isKeyWindow else { return }
+        guard asked else {
+            if left { hide() }
+            return
+        }
+        panel.makeKeyAndOrderFront(nil)
+        focusField()
+    }
+
     func focusField() {
         guard let panel else { return }
         // The first time the window opens, SwiftUI has not made the field yet. Laying the view
@@ -269,10 +285,12 @@ final class Launcher: ObservableObject {
         made.isMovable = false
         made.appearance = NSAppearance(named: .darkAqua)
         made.onResign = {
-            // A click anywhere else puts the launcher away. An alert of its own does not.
+            // A click anywhere else puts the launcher away. An alert of its own does not, and
+            // neither does macOS asking about the key of the AI answers.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if Launcher.shared.shown, NSApp.modalWindow == nil { Launcher.shared.hide() }
+                    guard Launcher.shared.shown, NSApp.modalWindow == nil else { return }
+                    if Launcher.shared.chat.opening == nil { Launcher.shared.hide() } else { Launcher.shared.left = true }
                 }
             }
         }

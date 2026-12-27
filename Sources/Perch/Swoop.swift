@@ -6,7 +6,7 @@ import SwiftUI
 // holds what a person sees of it: the ways to ask, the box at the bottom of the display with what
 // it is at, the questions it puts, and its pane in Settings. The talk with the model is in
 // SwoopBrain.swift, the clicks and keys are in SwoopHands.swift, and what it asks about first is
-// in SwoopRules.swift.
+// in SwoopRules.swift and SwoopWords.swift.
 //
 // None of its rows is among the commands the launcher's AI model may run
 // (Launcher.controlEntries).
@@ -70,6 +70,11 @@ final class Swoop: ObservableObject {
     /// The question that was up when the key to speak went down, if there was one.
     private var spokenTo: Int?
     private var overNumber = 0
+    /// What was asked for while the key is still being read: the request, and what was said since.
+    private var early: [String] = []
+    private var earlyNumber = 0
+    /// macOS takes its time with the key, so it asks the person something.
+    private var keyAsked = false
     /// The conversation so far. A request that follows soon goes on with it: "now send it to Anna".
     private var talk: (talk: SwoopTalk, asks: Bool)?
 
@@ -109,6 +114,7 @@ final class Swoop: ObservableObject {
         if let question { return .asking(question.words, question.kind) }
         if typing { return .typing }
         if working { return .working(step) }
+        if keyAsked { return .working("macOS asks if Perch may use the key") }
         if let over { return .over(over.end, over.note) }
         return .hidden
     }
@@ -216,7 +222,42 @@ final class Swoop: ObservableObject {
             refresh()
             return
         }
-        guard let key = KeyVault.read(model.service) else {
+        if early.isEmpty { fetch(words) } else { early.append(words) }
+    }
+
+    /// Reads the key and begins. After an update macOS asks about the key first, and nothing is done until
+    /// the person has answered it.
+    private func fetch(_ words: String) {
+        early = [words]
+        over = nil
+        earlyNumber += 1
+        let mine = earlyNumber, service = model.service
+        Task {
+            let key = await KeyVault.key(service) {
+                guard self.earlyNumber == mine else { return }
+                self.keyAsked = true
+                self.refresh()
+            }
+            guard earlyNumber == mine else { return }
+            let all = early
+            forget()
+            // Another service was chosen in the meantime. It has a key of its own.
+            guard service == model.service else { return all.forEach(ask) }
+            start(words, key: key)
+            // What was said since goes on with it, as it does while it works.
+            if working { all.dropFirst().forEach(ask) }
+        }
+    }
+
+    /// Nothing waits for a key any more.
+    private func forget() {
+        early = []
+        earlyNumber += 1
+        keyAsked = false
+    }
+
+    private func start(_ words: String, key: String?) {
+        guard let key else {
             end(words, .failed, "Swoop needs a key for " + model.service.title + ". Add it in Settings, Swoop.")
             return
         }
@@ -310,6 +351,12 @@ final class Swoop: ObservableObject {
     // MARK: Stopping
 
     func stop(_ why: String = "") {
+        if let words = early.first {
+            forget()
+            dropVoice()
+            end(words, .stopped, why.isEmpty ? "Stopped" : why)
+            return
+        }
         guard working, let task, !task.isCancelled else { return }
         // What was being said was meant for what now stops. It must not begin something new.
         dropVoice()
@@ -617,16 +664,17 @@ final class SwoopStage {
     }
 
     /// Lets clicks through the box while Swoop clicks, so it can work under it.
-    func aside(_ work: @MainActor () async -> Void) async {
+    func aside<Value>(_ work: @MainActor () async -> Value) async -> Value {
         asides += 1
         panel?.ignoresMouseEvents = true
         Swoop.shared.boxMoved()
         try? await Task.sleep(for: .seconds(0.02))
-        await work()
+        let result = await work()
         try? await Task.sleep(for: .seconds(0.05))
         asides -= 1
         if asides == 0 { panel?.ignoresMouseEvents = false }
         Swoop.shared.boxMoved()
+        return result
     }
 
     /// Shows a ring where the next click lands, counted from the top left.
@@ -706,7 +754,7 @@ struct SwoopBox: View {
                         .truncationMode(.tail)
                     // macOS keeps the keys from Perch while a password field has them, Esc as well.
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                        if FocusCheck.secureInput {
+                        if swoop.working, FocusCheck.secureInput {
                             Text("Esc cannot stop it now. A click does.")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(Film.secondary)
@@ -856,7 +904,7 @@ struct SwoopPane: View {
                     asking
                     model
                     SettingsSection("Safety") {
-                        ToggleRow(title: "Ask before it sends, deletes or quits", caption: "It goes by the name of the button it is about to press, so a button without a name can get by. One yes to quitting an app holds for the rest of the request. Before it pays, it always asks.", isOn: $swoop.asks)
+                        ToggleRow(title: "Ask before it sends, deletes or quits", caption: "It goes by the name of the button it is about to press and by the form around it, so a button without a name can get by. One yes to quitting an app holds for the rest of the request. Before it pays, it always asks.", isOn: $swoop.asks)
                         SettingsLabel(title: "Esc stops it", caption: "So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from Perch, and only a click or Stop ends it. While it asks you something, Esc means no and nothing else stops it.")
                         SettingsLabel(title: "What it stays out of", caption: "Password fields, password managers, and the questions macOS asks about permissions.")
                     }
