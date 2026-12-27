@@ -62,7 +62,8 @@ struct FixCheck {
             ("youtube", "https://youtube.co.uk", true), ("reddit.com", "https://old.reddit.com/r/all", true), ("t.co", "https://microsoft.com", false), ("", "https://a.com", false), (" X.com ", "https://x.com", true),
             ("https://www.youtube.com/", "https://www.youtube.com/watch?v=1", true), ("https://youtube.com", "https://m.youtube.com", true), ("www.reddit.com", "https://old.reddit.com", true),
             ("youtube.com/shorts", "https://www.youtube.com/shorts/1", true), ("youtube.com/shorts", "https://www.youtube.com/watch?v=1", false), ("youtube.com/s", "https://www.youtube.com/shorts/1", false),
-            ("localhost:3000", "http://localhost:3000/a", true), ("*.x.com", "https://x.com", true), ("x.com", "https://a.com/?next=https://x.com", false), ("x.com", "https://x.com@evil.com/", false), ("x.com", "about:blank", false),
+            ("localhost:3000", "http://localhost:3000/a", true), ("*.x.com", "https://x.com", true), ("youtube.com/*", "https://www.youtube.com/watch?v=1", true), ("*://*.x.com/*", "https://x.com/home", true), ("youtube.com/shorts/*", "https://www.youtube.com/shorts/1", true),
+            ("a.com/login?next=https://b.com", "https://b.com/", false), ("münchen.de", "https://xn--mnchen-3ya.de/", true), ("x.com", "https://a.com/?next=https://x.com", false), ("x.com", "https://x.com@evil.com/", false), ("x.com", "about:blank", false),
         ] { ok(site + " and " + page, FocusSession.blocks(site, page: page) == want) }
         #endif
     }
@@ -114,6 +115,9 @@ struct FixCheck {
         #if !OLD
         for line in ["Library/Caches/com.t.B/Keep/", "library/caches/COM.T.B/keep", "Library/Logs/../Caches/com.t.B/Keep"] {
             context.ignored = [home + "/" + line]
+            var row = CleanupItem(context.library("Caches/com.t.B/Keep"), title: "B", detail: "", bytes: 5_000_000, chosen: true, confidence: .certain, category: .appCaches)
+            row.empties = true
+            ok("the question does not count it", CleanupConfirm.title([row], context: context).contains(" 0 items"), CleanupConfirm.title([row], context: context))
             ok("keeps what " + line + " is in", context.keeps(context.library("Caches/com.t.B")) && context.skips(context.library("Caches/com.t.B/Keep/x")) && !context.keeps(context.library("Caches/com.t.C")))
         }
         context.ignored = [home + "/Real/Keep"]
@@ -154,6 +158,7 @@ struct FixCheck {
         sh("chflags nouchg '\(app)'; rm -rf '\(app)'")
         await press()
         ok("once Finder has taken the app, Uninstall takes the data", !there(data))
+        ok("and nothing is said to have failed", !(AppCenter.shared.note ?? "").contains("could not"), AppCenter.shared.note ?? "")
         sh("rm -rf '\(data)' '\(NSHomeDirectory())/Library/Caches/com.fix.stuck'")
     }
 

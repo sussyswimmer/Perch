@@ -3,15 +3,17 @@
 # of Perch's own main, then runs half of the cases. It never makes or uploads an app.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; src="$1"; kind="$2"; part="$3"; work="/tmp/fix-$kind"
-rm -rf "$work"; mkdir -p "$work/s"; cp "$src"/Sources/Perch/*.swift "$work/s/"; cp "$here/TestMain.swift" "$work/s/"
+rm -rf "$work"; mkdir -p "$work/s" "$work/o"; cp "$src"/Sources/Perch/*.swift "$work/s/"; cp "$here/TestMain.swift" "$work/s/"
 sed -i '' 's/^@main$//' "$work/s/App.swift"
 sed -i '' -e 's/fileprivate func handle(_ type: CGEventType/func handle(_ type: CGEventType/' -e 's/^    private func send(_ action: WindowSwitcher.Action) {$/&\
         Sent.list.append(String(describing: action)); if true { return }/' "$work/s/Switcher.swift"
 grep -q 'Sent.list.append' "$work/s/Switcher.swift" || { echo "no switcher seam"; exit 1; }
 flags=(); [ "$kind" = old ] && flags=(-D OLD)
-swiftc "$here/Probe.swift" -o /tmp/probe & probe=$!
-swiftc -Onone -enable-batch-mode -j "$(sysctl -n hw.ncpu)" -parse-as-library -swift-version 5 -target arm64-apple-macos14.4 ${flags[@]+"${flags[@]}"} "$work"/s/*.swift -o "$work/check" > "$work/build.txt" 2>&1 || { grep -A6 "error:" "$work/build.txt" | head -80; exit 1; }
-wait $probe || exit 1
+swiftc "$here/Probe.swift" -o /tmp/probe || exit 1
+# The object files get a folder of their own: in the compiler's temporary one they were gone before the link.
+( cd "$work/o" && swiftc -c -Onone -enable-batch-mode -j "$(sysctl -n hw.ncpu)" -module-name check -parse-as-library -swift-version 5 -target arm64-apple-macos14.4 ${flags[@]+"${flags[@]}"} "$work"/s/*.swift ) > "$work/build.txt" 2>&1 \
+  && swiftc -target arm64-apple-macos14.4 "$work"/o/*.o -o "$work/check" >> "$work/build.txt" 2>&1 \
+  || { grep -A6 "error:" "$work/build.txt" | head -80; echo "--"; grep -v "warning:" "$work/build.txt" | tail -40 | cut -c1-400; ls "$work/o" | wc -l; df -h /tmp | tail -1; exit 1; }
 echo "compiled in ${SECONDS}s"
 # One case, ended after 240 seconds.
 one() { "$work/check" "$1" & local p=$!; ( sleep 240; kill -9 $p ) >/dev/null 2>&1 & local k=$!; wait $p; local s=$?; kill $k 2>/dev/null; return $s; }
