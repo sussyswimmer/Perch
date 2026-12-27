@@ -111,7 +111,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         if let wanted { setCompact(wanted, panel) }
         panel.makeKeyAndOrderFront(nil)
         isOpen = true
-        TallyEditorView.active?.focus()
+        TallyEditorView.active?.windowShown()
     }
 
     /// The sheet of a number in the compact window.

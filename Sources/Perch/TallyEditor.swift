@@ -33,6 +33,8 @@ enum TallyPalette {
     static let heading = NSFont.systemFont(ofSize: headingSize, weight: .semibold)
     static let answer = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
     static let total = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+    /// A few words where an answer would stand.
+    static let note = NSFont.systemFont(ofSize: 12, weight: .regular)
     /// The small label of the foot: the film's mono capitals.
     static let caption = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
 
@@ -263,6 +265,13 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
     /// Keeps the answers from being worked out again, so the screenshots can show them right after typing.
     var holdEvaluation = false
     private var rates: AnyCancellable?
+    /// True while a line needs exchange rates, held or not.
+    private var needsRates = false
+    /// The lines with no answer because a rate is missing.
+    private var waiting: Set<UUID> = []
+    /// True when a rate is missing for a line, or for adding up the sheet.
+    private var ratesMissing = false
+    private var pendingRates: DispatchWorkItem?
     private var scrolled: NSObjectProtocol?
 
     override init(frame frameRect: NSRect) {
@@ -924,7 +933,10 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         var engine = used ?? TallyEngine.shared
         if used == nil { engine.notation = sheet.notation }
         let found = engine.summary(ordered, mode: sheet.totalMode)
-        foot.show(mode: sheet.totalMode, answer: found?.answer, copy: found?.copy)
+        var note: String?
+        if ratesMissing { note = engine.rates.isEmpty ? "no rates yet" : "rate missing" }
+        let converted = engine.moneyCodes(ordered.compactMap(\.counts)).count > 1 || ordered.contains(where: \.usesRates)
+        foot.show(mode: sheet.totalMode, answer: found?.answer, copy: found?.copy, note: note, detail: converted ? rateDate : nil)
     }
 
     func setTotalMode(_ mode: TallyTotalMode) {
@@ -967,14 +979,18 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
             return LineInput(id: line.id, text: split.text, references: split.refs, decimals: line.decimals)
         }, definitions: TallyStore.shared.definitions(for: id))
         var map: [UUID: LineResult] = [:]
-        var needsRates = false
+        let counts = found.compactMap(\.counts)
+        let addsUp = engine.ratesKnown(for: counts)
+        waiting = []
+        // Lines in two currencies meet in a subtotal or at the foot, which needs rates as a converting line does.
+        needsRates = engine.moneyCodes(counts).count > 1
         for result in found {
             map[result.id] = result
             if result.usesRates || result.waitsForRates { needsRates = true }
+            if result.answer == nil, result.waitsForRates || (result.kind == .subtotal && !addsUp) { waiting.insert(result.id) }
         }
-        // Lines in two currencies meet in a subtotal or at the foot, which needs rates as a converting line does.
-        if engine.moneyCodes(found.compactMap(\.counts)).count > 1 { needsRates = true }
-        if needsRates, TallyEngine.fixedRates == nil { CurrencyRates.shared.refreshIfOld() }
+        ratesMissing = !waiting.isEmpty || !addsUp
+        askForRates()
         // A value shown over a name may be an old one now.
         if !chip.isHidden || pendingValue != nil { hideValue() }
         results = map
@@ -985,6 +1001,44 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         placeAnswers()
         // Lines coloured again are laid out again; the answers follow in the text view's next pass.
         textView.needsLayout = true
+    }
+
+    /// Asks for rates that are missing or old, and again in a while for as long as the window shows
+    /// lines that need them, so they fill in by themselves once the network is back.
+    private func askForRates() {
+        pendingRates?.cancel()
+        pendingRates = nil
+        guard needsRates, TallyEngine.fixedRates == nil else { return }
+        CurrencyRates.shared.refreshIfOld()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingRates = nil
+                if self.window?.isVisible == true { self.askForRates() }
+            }
+        }
+        pendingRates = work
+        // CurrencyRates asks at most once a minute.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (CurrencyRates.shared.rates.isEmpty ? 61 : 900), execute: work)
+    }
+
+    /// The window came up: rates may be missing or old, and nothing asked while it was away.
+    func windowShown() {
+        focus()
+        askForRates()
+    }
+
+    /// What stands beside a line that has no answer for want of a rate, and more about it.
+    private var missingRate: (text: String, detail: String) {
+        TallyEngine.shared.rates.isEmpty
+            ? ("No rates yet", "Perch has no exchange rates yet. It asks for them every minute.")
+            : ("No rate", "There is no exchange rate for one of the currencies here.")
+    }
+
+    /// How old the rates behind an answer are.
+    private var rateDate: String? {
+        guard TallyEngine.fixedRates == nil, !CurrencyRates.shared.rates.isEmpty else { return nil }
+        return "Rate as of " + CurrencyRates.shared.time.formatted(date: .abbreviated, time: .shortened)
     }
 
     /// Colours the lines whose text or reading changed since they were last coloured. Colouring
@@ -1136,12 +1190,17 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
                 // Through the middle of the hyphens, a little above half an x-height.
                 let y = (baseline - TallyPalette.body.xHeight * 0.7).rounded()
                 view.frame = NSRect(x: Self.leftInset, y: y, width: max(0, right - Self.rightInset - Self.leftInset), height: 1)
+            } else if self.waiting.contains(result.id) {
+                let view = self.answerView(shown)
+                shown += 1
+                view.frame = NSRect(x: x + 1, y: top, width: max(0, right - x - 1), height: box.height)
+                view.showMissing(self.missingRate.text, detail: self.missingRate.detail, baseline: baseline - top, line: index)
             } else if let text = result.answer {
                 let view = self.answerView(shown)
                 shown += 1
                 view.frame = NSRect(x: x + 1, y: top, width: max(0, right - x - 1), height: box.height)
                 let strong = result.kind == .subtotal
-                view.show(text, copy: result.copy ?? text, baseline: baseline - top, line: index, strong: strong)
+                view.show(text, copy: result.copy ?? text, baseline: baseline - top, line: index, strong: strong, detail: result.usesRates ? self.rateDate : nil)
                 if strong {
                     // A subtotal is ruled off from the lines it adds up, as in a ledger.
                     let line = self.ruleView(drawn)
@@ -1229,6 +1288,9 @@ final class TallyAnswerView: NSView, NSDraggingSource {
     private(set) var shown = ""
     private(set) var copyText = ""
     private(set) var line = 0
+    /// True when it says why the line has no answer. There is nothing to copy or to refer to then.
+    private var missing = false
+    private var ink: NSColor { missing ? TallyPalette.dim : TallyPalette.fg }
     private var baseline: CGFloat = 0
     weak var editor: TallyEditorView?
     private var hovering = false
@@ -1256,8 +1318,22 @@ final class TallyAnswerView: NSView, NSDraggingSource {
         label.setAccessibilityElement(false)
         addSubview(label)
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Insert Reference", target: self, selector: #selector(referenceForAccessibility))])
+        setMissing(false)
+    }
+
+    private func setMissing(_ on: Bool) {
+        missing = on
+        if restore == nil { label.textColor = ink }
+        setAccessibilityRole(on ? .staticText : .button)
+        setAccessibilityCustomActions(on ? [] : [NSAccessibilityCustomAction(name: "Insert Reference", target: self, selector: #selector(referenceForAccessibility))])
+    }
+
+    /// A few quiet words in place of an answer.
+    func showMissing(_ text: String, detail: String, baseline: CGFloat, line: Int) {
+        if !missing { setMissing(true) }
+        place(text, font: TallyPalette.note, baseline: baseline, line: line)
+        copyText = ""
+        toolTip = detail
     }
 
     @objc private func referenceForAccessibility() -> Bool {
@@ -1267,17 +1343,21 @@ final class TallyAnswerView: NSView, NSDraggingSource {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ text: String, copy: String, baseline: CGFloat, line: Int, strong: Bool = false) {
-        let font = strong ? TallyPalette.total : TallyPalette.answer
+    func show(_ text: String, copy: String, baseline: CGFloat, line: Int, strong: Bool = false, detail: String? = nil) {
+        if missing { setMissing(false) }
+        place(text, font: strong ? TallyPalette.total : TallyPalette.answer, baseline: baseline, line: line)
+        copyText = copy
+        toolTip = detail.map { text + "\n" + $0 } ?? text
+    }
+
+    private func place(_ text: String, font: NSFont, baseline: CGFloat, line: Int) {
         if label.font != font {
             label.font = font
             needsLayout = true
         }
         if text != shown, restore == nil { label.stringValue = text }
         shown = text
-        copyText = copy
         self.line = line
-        toolTip = text
         setAccessibilityLabel(text)
         if baseline != self.baseline {
             self.baseline = baseline
@@ -1327,6 +1407,7 @@ final class TallyAnswerView: NSView, NSDraggingSource {
             downAt = nil
             pendingCaret?.cancel()
             pendingCaret = nil
+            if missing { return }
             if event.modifierFlags.contains(.option) { copyAnswer() } else { editor?.referenceAnswer(atLine: line) }
             return
         }
@@ -1369,6 +1450,7 @@ final class TallyAnswerView: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        if missing { return nil }
         let menu = NSMenu()
         let copy = NSMenuItem(title: "Copy", action: #selector(copyFromMenu), keyEquivalent: "")
         copy.target = self
@@ -1404,6 +1486,7 @@ final class TallyAnswerView: NSView, NSDraggingSource {
     @objc private func unlinkFromMenu() { editor?.unlinkLine(line) }
 
     override func accessibilityPerformPress() -> Bool {
+        if missing { return false }
         copyAnswer()
         return true
     }
@@ -1419,7 +1502,7 @@ final class TallyAnswerView: NSView, NSDraggingSource {
                 guard let self else { return }
                 self.restore = nil
                 self.label.stringValue = self.shown
-                self.label.textColor = TallyPalette.fg
+                self.label.textColor = self.ink
             }
         }
         restore = work
@@ -1482,17 +1565,19 @@ final class TallyFootView: NSView {
         }
     }
 
-    func show(mode: TallyTotalMode, answer: String?, copy: String?) {
+    /// note: what is left out of the figure. detail: more about it, in the tooltip.
+    func show(mode: TallyTotalMode, answer: String?, copy: String?, note: String?, detail: String?) {
         self.mode = mode
+        let title = Self.title(mode) + (note.map { ", " + $0 } ?? "")
         // The film's small label: mono capitals, tracked out.
-        name.attributedStringValue = NSAttributedString(string: Self.title(mode).uppercased(), attributes: [
+        name.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [
             .font: TallyPalette.caption, .foregroundColor: TallyPalette.dim, .kern: Film.labelTracking,
         ])
         shown = answer
         copyText = copy
         if restore == nil { figure.stringValue = answer ?? "" }
-        toolTip = answer
-        setAccessibilityLabel(Self.title(mode))
+        toolTip = answer.map { figure in detail.map { figure + "\n" + $0 } ?? figure }
+        setAccessibilityLabel(title)
         setAccessibilityValue(answer ?? "None")
         needsLayout = true
     }
