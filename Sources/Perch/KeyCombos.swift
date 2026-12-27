@@ -808,6 +808,9 @@ final class TapGuard: @unchecked Sendable {
         }
         listen()
         trusted = AXIsProcessTrusted()
+        // What was heard before is about taps that are gone.
+        alert = 0
+        stale = false
         let made = DispatchSource.makeTimerSource(queue: queue)
         made.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
         made.setEventHandler { [weak self] in self?.look() }
