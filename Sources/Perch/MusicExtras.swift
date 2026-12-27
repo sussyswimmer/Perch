@@ -601,6 +601,8 @@ struct ClaudeCodeSettings: View {
                 "Sessions beside the notch",
                 caption: claude.note
             ) {
+                // Hooks of an earlier Perch, which knew fewer.
+                if claude.hooksBehind { Button("Update the Hooks") { claude.setHooks(installed: true) } }
                 Button(claude.hooksInstalled ? "Remove the Hooks" : "Add the Hooks") { claude.setHooks(installed: !claude.hooksInstalled) }
             }
         }
