@@ -71,6 +71,8 @@ final class Pomodoro: ObservableObject {
     /// Focus sessions finished since the last long break.
     @Published private(set) var done = 0
     @Published private(set) var today: Today
+    /// The day before that one, for a clock or a time zone that goes back to it.
+    private var before = Today()
 
     private var started = false
     private var endsAt: Date?
@@ -176,7 +178,10 @@ final class Pomodoro: ObservableObject {
     /// Starts the day's count from zero after midnight.
     private func rollDay(at date: Date) {
         let key = Self.dayKey(date)
-        if today.day != key { today = Today(day: key) }
+        guard today.day != key else { return }
+        let other = today
+        today = before.day == key ? before : Today(day: key)
+        before = other
     }
 
     // MARK: Control
