@@ -27,7 +27,7 @@ class Fake:
             elif k == "cmd+shift+f":
                 if top: top.update(path="", name="Recents", back="", own=True)
                 else: self.new("", "Recents")
-            elif k == "cmd+shift+r": self.new("", "AirDrop")
+            elif k in ("cmd+shift+r", "cmd+shift+i", "cmd+shift+c", "cmd+shift+k"): self.new("", k)
             elif k == "cmd+f": top.update(path="", name="Searching")
             elif k == "ctrl+shift+tab": self.w[0], self.w[1] = self.w[1], self.w[0]; self.loose(self.w[1])
             elif k == "cmd+m": top["dock"] = True; self.w = self.w[1:] + self.w[:1]; self.loose(top)
@@ -51,6 +51,7 @@ class Fake:
             if w["at"] == (x, y): self.gone(w); return True
         return False
     def front(self): return self.f
+    def docked(self): return any(w["dock"] for w in self.w)
     def bring(self, app): self.f = app
     def finder(self): self.f = "Finder"
     def end(self, app): pass

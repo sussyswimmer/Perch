@@ -105,6 +105,11 @@ def _(J):
     fresh("one", "two", "three"); closes("⌘W", key("cmd+w"), "three"); M.nap(1); closes("the red button", lambda: M.red(300, 120), "one"); M.nap(1); closes("⌘W", key("cmd+w"), "two")
     for n in ("two", "one", "three"): back(J, "next", T + "/" + n)
     M.shot("three-back"); nothing(J, "the list is empty")
+@case("closed behind another one, then the one in front, and the other way round")
+def _(J):
+    fresh("one", "two"); closes("the red button behind", lambda: M.red(300, 120), "one"); M.nap(1); closes("⌘W", key("cmd+w"), "two"); back(J, "the last one", T + "/two"); back(J, "the one before", T + "/one")
+    M.closeall(); place("three", "four", "five"); closes("a script", lambda: M.shut(T + "/three"), "three"); M.nap(1); closes("a script", lambda: M.shut(T + "/four"), "four"); M.nap(1); closes("⌘W", key("cmd+w"), "five")
+    for n in ("five", "four", "three"): back(J, "next", T + "/" + n)
 @case("three at once: ⌘W ⌘W ⌘W, and close all")
 def _(J):
     fresh("one", "two", "three"); closes("⌘W ⌘W ⌘W", key("cmd+w", "cmd+w", "cmd+w"), "one", "two", "three")
@@ -113,9 +118,9 @@ def _(J):
     for _ in range(3):
         old = {w["id"] for w in M.windows()}; M.nap(1); M.key("cmd+shift+t"); M.nap(2.2); got += [short(w["path"]) for w in M.windows() if w["id"] not in old]
     J.right(sorted(got) == ["~T/one", "~T/three", "~T/two"], "after ⌥⌘W: " + ", ".join(got))
-@case("a window that went to another folder; ⇧⌘W")
+@case("a window that went to another folder")
 def _(J):
-    fresh("one"); M.go(T + "/two"); there("two"); closes("⇧⌘W", key("cmd+shift+w"), "two"); back(J, "where it was last", T + "/two"); nothing(J, "and only once")
+    fresh("one"); M.go(T + "/two"); there("two"); closes("⌘W", key("cmd+w"), "two"); back(J, "where it was last", T + "/two"); nothing(J, "and only once")
 @case("a folder with quotes and a line break in its name")
 def _(J):
     n = 'odd "q" \n name'; fresh("one", n); closes("⌘W", key("cmd+w"), n); back(J, "it", T + "/" + n)
@@ -136,13 +141,19 @@ def own(J, name, keys):
 def _(J): fresh(); M.finder(); own(J, "Recents", "cmd+shift+f")
 @case("AirDrop")
 def _(J): fresh(); M.finder(); own(J, "AirDrop", "cmd+shift+r")
+@case("iCloud Drive")
+def _(J): fresh(); M.finder(); own(J, "iCloud-Drive", "cmd+shift+i")
+@case("Computer")
+def _(J): fresh(); M.finder(); own(J, "Computer", "cmd+shift+c")
+@case("Network")
+def _(J): fresh(); M.finder(); own(J, "Network", "cmd+shift+k")
 @case("a folder window that then shows Recents")
 def _(J): fresh("one"); M.key("cmd+shift+f"); M.nap(3); w = M.windows(); step("open: " + shown(w)); n = w[0]["name"]; closes("⌘W", key("cmd+w"), count=1); back(J, "Recents again", None, name=n, wait=7)
 @case("a search in a window")
 def _(J):
     fresh("one"); M.key("cmd+f"); M.nap(1.5); M.type("file"); M.nap(2.5); w = M.windows()
     if len(w) != 1 or w[0]["path"] != "?": raise Void("no search: " + shown(w))
-    step("open: " + shown(w)); M.key("tab"); M.nap(0.5); closes("⇧⌘W", key("cmd+shift+w"), count=1); back(J, "the folder the search began in", T + "/one"); nothing(J, "and nothing more")
+    step("open: " + shown(w)); M.key("tab"); M.nap(0.5); closes("⌘W", key("cmd+w"), count=1); back(J, "the folder the search began in", T + "/one"); nothing(J, "and nothing more")
 @case("closed while another app is in front")
 def _(J):
     fresh("one", "two"); M.bring("Calculator")
@@ -162,7 +173,7 @@ def _(J):
 @case("a window in the Dock is not a closed one")
 def _(J):
     fresh("one", "two"); M.key("cmd+m"); M.nap(2); w = M.windows()
-    if len(w) != 2 or not any(x["dock"] for x in w): raise Void("nothing in the Dock: " + shown(w))
+    if len(w) != 2 or not M.docked(): raise Void("nothing in the Dock: " + shown(w))
     step("open: " + shown(w)); nothing(J, "one is in the Dock"); M.closeall()
 @case("Finder starts again in between")
 def _(J):
@@ -198,7 +209,7 @@ def facts():
     """Not judged: the other windows without a folder, and what Perch's own script says about them."""
     print("\n-- facts (%s)" % time.strftime("%T")); src = open("src/Sources/Perch/FinderTweaks.swift").read(); at = src.index('static let script = """') + 23; script = src[at:src.index('"""', at)]
     apps = "/System/Library/CoreServices/Finder.app/Contents/Applications"; step("inside Finder: " + ", ".join(sorted(os.listdir(apps)) if os.path.isdir(apps) else ["no such folder"])); fresh(); M.finder()
-    for name, keys in (("Computer", "cmd+shift+c"), ("Network", "cmd+shift+k"), ("iCloud Drive", "cmd+shift+i"), ("the Trash", None), ("Recents", "cmd+shift+f"), ("two folders", "")):
+    for name, keys in (("the Trash", None), ("two folders", "")):
         M.closeall(); M.nap(1)
         if keys: M.key(keys)
         elif keys is None: M.tell("open trash")

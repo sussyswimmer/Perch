@@ -1,4 +1,4 @@
-# app: 7d2e74581fc0dd28c2d09471f9321064350d475f
+# app: 41877dbfeee4f3adc01b7ccdd4124296593c7c48
 # os: macos-15 macos-26
 # minutes: 24
 Z=.github/app-test/zones/proof-reopen; export BUDGET=1150 PYTHONDONTWRITEBYTECODE=1

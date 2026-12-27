@@ -43,6 +43,7 @@ class Mac:
         if len(p) != 2: return False
         self.sh("puppet", "click", p[0], p[1], 1, held); return True
     def front(self): return self.sh("puppet", "front")
+    def docked(self): return "in the Dock" in self.sh("eye", "list")
     def bring(self, app): self.sh("open", "-a", app); time.sleep(1.5)
     def finder(self): self.tell("activate"); time.sleep(0.8)
     def end(self, app): self.sh("osascript", "-e", 'tell application "%s" to quit' % app); time.sleep(0.8)
@@ -78,6 +79,6 @@ class Mac:
         Mac.n += 1; f = "%s/%03d-%s.png" % (OUT, Mac.n, name); self.sh("screencapture", "-x", f); print("   shot", os.path.basename(f))
     def switch(self):
         """The option of this zone, clicked on in Settings. True when it is on after that."""
-        self.sh("bash", "-c", 'source .github/app-test/lib.sh; source .github/app-test/zones/cleaner/tools.sh; export PATH="$PWD/bin:$PATH"; pane Finder 1; w="⇧⌘T reopens a closed window"; flip "$w"; [ "$(defaults read $D finder.reopenTab)" = 1 ] || { p=$(reach "value=\\"$w\\""); echo "$p"; [ -n "$p" ] && puppet click 1302 ${p#* }; sleep 1; }', t=60)
+        self.sh("bash", "-c", 'source .github/app-test/lib.sh; source .github/app-test/zones/cleaner/tools.sh; export PATH="$PWD/bin:$PATH"; pane Finder 1; w="⇧⌘T reopens a closed window"; flip "$w"; for i in 1 2 3 4 5 6; do [ "$(defaults read $D finder.reopenTab)" = 1 ] && exit; sleep 0.5; done; { p=$(reach "value=\\"$w\\""); echo "$p"; [ -n "$p" ] && puppet click 1302 ${p#* }; sleep 1; }', t=60)
         self.shot("switched"); self.sh("puppet", "key", "cmd+w"); time.sleep(0.6)
         return self.sh("defaults", "read", D, "finder.reopenTab") == "1"
