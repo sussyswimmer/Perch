@@ -281,9 +281,15 @@ final class WindowMover {
         var first: CGRect?
     }
 
+    /// A window still on its way counts as being where it is going. Any other is where it was seen.
+    func goal(of window: AXUIElement, seen: CGRect) -> CGRect {
+        flight.flatMap { CFEqual($0.window, window) ? $0.target : nil } ?? seen
+    }
+
     /// What to note about a window at this frame, before it is dragged or stashed. `known` says that it is
     /// where Perch put it, also when its app tells that late.
-    func before(_ window: AXUIElement, at frame: CGRect, placed known: Bool = false) -> Before {
+    func before(_ window: AXUIElement, at seen: CGRect, placed known: Bool = false) -> Before {
+        let frame = goal(of: window, seen: seen)
         guard let spot = placed[window]?.frame, known || Self.close(spot, frame) else { return Before(frame: frame) }
         return Before(frame: spot, first: initial[window])
     }
@@ -472,8 +478,7 @@ final class WindowMover {
             NSSound.beep()
             return
         }
-        // A window still on its way counts as being where it is going.
-        let current = flight.flatMap { CFEqual($0.window, window) ? $0.target : nil } ?? seen
+        let current = goal(of: window, seen: seen)
         let stillPlaced = isPlaced(window, at: current)
         let last = placed[window]
         guard let target = target(action, for: window, from: current, on: chosen) else {

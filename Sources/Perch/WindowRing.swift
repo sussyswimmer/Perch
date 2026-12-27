@@ -1132,10 +1132,12 @@ final class WindowStash {
             watch()
             return
         }
-        guard !AXWindow.isFullScreen(window), let frame = AXWindow.frame(window), let screen = WindowMover.shared.screen(of: frame) else {
+        guard !AXWindow.isFullScreen(window), let seen = AXWindow.frame(window) else {
             NSSound.beep()
             return
         }
+        let frame = WindowMover.shared.goal(of: window, seen: seen)
+        guard let screen = WindowMover.shared.screen(of: frame) else { return }
         guard let hidden = hiddenFrame(for: frame, side: side, on: screen) else {
             NoticeCenter.shared.post(.info(symbol: side == .left ? "arrow.left.to.line" : "arrow.right.to.line", title: "No edge to stash at", detail: "Another display is past that side"), hold: 3)
             return
@@ -1144,7 +1146,7 @@ final class WindowStash {
         var pid: pid_t = 0
         AXUIElementGetPid(window, &pid)
         entries.append(Entry(window: window, pid: pid, side: side, origin: WindowMover.shared.before(window, at: frame), shown: shown, hidden: hidden))
-        wait(window, from: frame, at: hidden)
+        wait(window, from: seen, at: hidden)
         focusAnother(than: window)
         watch()
     }
