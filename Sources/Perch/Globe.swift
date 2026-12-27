@@ -313,7 +313,7 @@ enum Globe {
         "Seville": "Sevilla", "Lisbon": "Lisboa|Lissabon", "Brussels": "Bruxelles|Brussel|Brüssel", "Antwerpen": "Antwerp|Anvers", "Gent": "Ghent|Gand",
         "The Hague": "Den Haag", "Helsinki": "Helsingfors", "Athens": "Athina|Αθήνα", "Thessaloniki": "Saloniki|Θεσσαλονίκη", "Bucharest": "București",
         "Belgrade": "Beograd|Београд", "Sofia": "София", "Moscow": "Moskva|Moskau|Москва", "Lviv": "Lvov|Львів", "Odessa": "Odesa|Одеса", "Chișinău": "Kishinev",
-        "Nur-Sultan": "Astana", "Makkah": "Mecca", "Marrakesh": "Marrakech", "Cairo": "القاهرة", "Tel Aviv": "תל אביב", "Hanoi": "Hà Nội",
+        "Nur-Sultan": "Astana", "Makkah": "Mecca", "Marrakesh": "Marrakech", "Cairo": "القاهرة", "Tel Aviv": "תל אביב", "Hanoi": "Hà Nội|HN",
         "Tokyo": "東京|東京都", "Osaka": "大阪", "Kyoto": "京都", "Yokohama": "横浜", "Nagoya": "名古屋", "Fukuoka": "福岡", "Sapporo": "札幌", "Kobe": "神戸",
         "Seoul": "서울", "Busan": "Pusan|부산", "Incheon": "인천", "Shanghai": "上海", "Guangzhou": "广州", "Shenzhen": "深圳", "Chengdu": "成都",
         "Taipei": "台北|臺北", "Hong Kong": "香港", "Singapore": "新加坡",

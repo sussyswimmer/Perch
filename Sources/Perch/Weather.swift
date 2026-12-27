@@ -721,6 +721,21 @@ enum CityLookup {
         return code == "en" || code == "und" ? nil : code
     }
 
+    /// The ways to read a folded word as Vietnamese syllables, those with the fewest first: Da Lat for Dalat, Hoi An for Hoian.
+    static func syllables(_ word: String) -> [String] {
+        let shape = "^(ngh?|nh|gh?|gi|ch?|kh?|ph?|th?|tr|qu|[bdhlmnrsvx])?[aeiouy]{1,3}(ch|nh|ng|[cmnpt])?$"
+        func ways(_ rest: Substring) -> [[Substring]] {
+            guard !rest.isEmpty else { return [[]] }
+            // No syllable is longer than seven letters.
+            return (1...min(7, rest.count)).flatMap { length -> [[Substring]] in
+                let first = rest.prefix(length)
+                return first.range(of: shape, options: .regularExpression) == nil ? [] : ways(rest.dropFirst(length)).map { [first] + $0 }
+            }
+        }
+        guard word.count <= 14 else { return [] }
+        return ways(word[...]).filter { $0.count > 1 }.sorted { $0.count < $1.count }.map { $0.joined(separator: " ") }
+    }
+
     private static func look(_ name: String, areas: [String], home: String?, languages: [String], ask: Ask) async throws -> [CityHit] {
         let count = areas.isEmpty ? 20 : 100, key = Globe.fold(name)
         var hits: [CityHit] = []
@@ -768,15 +783,27 @@ enum CityLookup {
         if !known, let city = Globe.city(shortened: name, country: home.flatMap(english)) { try await add(city) }
         // Or a name from around here on a Mac set to English, such as Quy Nhơn.
         if !known, let local = language(of: home), !languages.contains(local) { add(try await ask(name, local, count)) }
+        // Or a Vietnamese one in one word, as other languages write it: Dalat, Hoian, Phuquoc.
+        let there = home == "VN" || areas.contains { $0 == "vn" || (Globe.countryNames[$0] ?? $0) == "vietnam" }
+        if there, !hits.contains(where: { match($0, key) == 2 && $0.people >= ($0.code == "VN" ? 1000 : 100_000) }) {
+            for way in syllables(key).prefix(3) {
+                let found = try await ask(way, "en", count).filter { $0.code == "VN" && $0.people >= 1000 && match($0, way) > 0 }
+                add(found.map { calling($0, name) })
+                if !found.isEmpty { break }
+            }
+        }
         // Or one that people leave the article out of, as in Bronx, NY.
         if !known, afterPrefix(name) == nil {
-            add(try await ask("The " + name, "en", count).filter { Globe.fold($0.name) == "the " + key }.map {
-                var hit = $0
-                hit.alias = name
-                return hit
-            })
+            add(try await ask("The " + name, "en", count).filter { Globe.fold($0.name) == "the " + key }.map { calling($0, name) })
         }
         return ranked(hits, name: key, areas: areas, home: home)
+    }
+
+    /// The place with the typed name as its other one.
+    private static func calling(_ hit: CityHit, _ name: String) -> CityHit {
+        var hit = hit
+        hit.alias = name
+        return hit
     }
 
     /// How well a place answers to a folded name: 2 for the very name, 1 for a name that goes on
