@@ -267,7 +267,7 @@ enum SelectedText {
     /// The text selected in an app, asked of the app through Accessibility. Nil when there is
     /// none, or Perch may not ask.
     static func read(pid: pid_t) -> String? {
-        guard AXIsProcessTrusted() else { return nil }
+        guard AX.trusted else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.4)
         var focused: CFTypeRef?

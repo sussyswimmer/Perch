@@ -295,7 +295,7 @@ enum MouseButtons {
     static func set(_ slot: Int, _ combo: KeyCombo?) {
         saved[String(slot)] = combo
         if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: "mouse.buttonMap") }
-        InputTweaks.shared.apply()
+        Tools.applyAll()
     }
 
     static func map() -> [Int: KeyCombo] {
