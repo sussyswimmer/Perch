@@ -36,7 +36,10 @@ wipe() { quit || force; mv "$SUP" "$SUP.old.$(date +%s)" 2>/dev/null; defaults d
 closewin() { puppet key cmd+w; sleep 0.4; }
 cpu() { ps -o %cpu=,rss= -p "$(pid)"; }
 # settings PANE-TITLE: brings up Settings and clicks a pane in the sidebar
-settings() { open -a /Applications/Perch.app; sleep 1.2; puppet clickon "$1" --exact 2>/dev/null || puppet clickon "$1"; sleep 0.8; }
+# (General, Features, Cleaner, Behavior, Appearance, Apps, Icons, Widgets, Spaces, Panel, Notices, Clipboard, Now Playing, Focus, Daylight,
+# Windows, Launcher, Dictation, Swoop, Screenshots, Finder, Shortcuts, Mouse & Keyboard, Sound, Apps & System, Menu Bar, Tools, Calculator,
+# Wheel, Carrier, Portal, Permissions)
+settings() { open -a /Applications/Perch.app; sleep 1.2; puppet axpress "$1" --exact --role AXButton || puppet clickon "$1" --role AXButton; sleep 0.8; }
 crashes() {
   local f found=0
   for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips /Library/Logs/DiagnosticReports/Perch*.ips; do

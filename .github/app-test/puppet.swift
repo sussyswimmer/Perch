@@ -208,7 +208,10 @@ case "mode": // mode 1920 1080
     let id = CGMainDisplayID(), modes = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
     guard args.count > 2 else { for m in modes { print("\(m.width)x\(m.height) pixels \(m.pixelWidth)x\(m.pixelHeight)") }; break }
     guard let m = modes.filter({ $0.width == Int(num(1)) && $0.height == Int(num(2)) }).max(by: { $0.pixelWidth < $1.pixelWidth }) else { die("no such mode") }
-    print("mode", m.width, m.height, m.pixelWidth, CGDisplaySetDisplayMode(id, m, nil).rawValue)
+    // For the whole session: CGDisplaySetDisplayMode would go back when this program ends.
+    var config: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&config); CGConfigureDisplayWithDisplayMode(config, id, m, nil)
+    print("mode", m.width, m.height, m.pixelWidth, CGCompleteDisplayConfiguration(config, .permanently).rawValue)
 case "color": // the color of one pixel of a png: color file x y
     guard let r = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: args[1]))) ?? Data()), let c = r.colorAt(x: Int(num(2)), y: Int(num(3))) else { die("no pixel") }
     print(String(format: "%.3f %.3f %.3f %.3f", c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent))
