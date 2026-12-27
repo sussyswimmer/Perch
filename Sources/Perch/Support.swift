@@ -54,10 +54,35 @@ struct HoverTracker: NSViewRepresentable {
     }
 
     final class TrackingView: NSView {
+        private static let all = NSHashTable<TrackingView>.weakObjects()
         var onChange: ((Bool) -> Void)?
+        /// What was last said about the pointer.
+        private var inside = false
+
+        /// Tells the views of a window where the pointer is, as far as macOS did not. It can stay silent
+        /// when the pointer comes to rest on a tile at once, or when a list is scrolled under it.
+        static func check(_ window: NSWindow, shown: Bool = true) {
+            // During a drag nothing is said, as macOS does it.
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            let mouse = NSEvent.mouseLocation
+            let near = window.frame.contains(mouse)
+            // Not through a window in front of this one.
+            let open = near && shown && NSWindow.windowNumber(at: mouse, belowWindowWithWindowNumber: 0) == window.windowNumber
+            let at = window.mouseLocationOutsideOfEventStream
+            for view in all.allObjects where view.window === window && (near || view.inside) {
+                let there = near && view.bounds.intersection(view.visibleRect).contains(view.convert(at, from: nil))
+                if there != view.inside, open || !there { view.tell(there) }
+            }
+        }
+
+        private func tell(_ there: Bool) {
+            inside = there
+            onChange?(there)
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
+            Self.all.add(self)
             trackingAreas.forEach(removeTrackingArea)
             addTrackingArea(NSTrackingArea(
                 rect: .zero,
@@ -67,8 +92,8 @@ struct HoverTracker: NSViewRepresentable {
             ))
         }
 
-        override func mouseEntered(with event: NSEvent) { onChange?(true) }
-        override func mouseExited(with event: NSEvent) { onChange?(false) }
+        override func mouseEntered(with event: NSEvent) { tell(true) }
+        override func mouseExited(with event: NSEvent) { tell(false) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }

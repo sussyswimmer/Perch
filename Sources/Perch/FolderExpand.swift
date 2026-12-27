@@ -244,6 +244,7 @@ final class FolderOverlay: ObservableObject {
             guard let self, self.token == mine, let panel = self.panel else { return }
             if panel.isKeyWindow { panel.resignKey() }
             panel.makeKey()
+            HoverTracker.TrackingView.check(panel)
         }
     }
 

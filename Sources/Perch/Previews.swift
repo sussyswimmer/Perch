@@ -162,7 +162,7 @@ final class PreviewController: ObservableObject {
     @Published private(set) var askedForAccess = false
     @Published private(set) var loading = false
 
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var showTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
     private var hoverID: String?
