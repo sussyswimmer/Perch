@@ -254,7 +254,8 @@ without a line. Separate the Pinned Apps into Tiles, in the same menu, turns an 
 With Settings > Behavior > A dock on every display, each display other than the main one gets a dock that shows a Space of
 its own, so its tiles, apps and colors can differ. A display seen for the first time takes a Space no display
 shows, or a copy of the current one. Right-click that dock to add widgets, or to show another Space there. A Space
-is on one display at a time: showing it somewhere else trades the two.
+is on one display at a time: showing it somewhere else trades the two. When a Space is too wide for its display, the
+tiles get smaller there, down to 24 points.
 
 ## The notch panel
 

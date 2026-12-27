@@ -362,43 +362,15 @@ final class DockModel: ObservableObject {
         return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
-    /// The tile height (and icon size) that keeps the dock inside the screen. Every tile is a
-    /// multiple of that height wide, so the bar's width is a simple sum.
+    /// The tile height (and icon size) that keeps the dock inside the main display (BarLoad).
     func iconSize(preferred: Double, spacing: Double) -> CGFloat {
         let screenWidth = NSScreen.screens.first?.frame.width ?? 1440
-        let tiles = LayoutStore.shared.visibleTiles(editing: DockUI.shared.editing, playing: MediaController.shared.now != nil)
-        var units: CGFloat = 0
-        var fixed: CGFloat = 0
-        var pieces = 0
-        for tile in tiles {
-            guard tile.kind == .apps else {
-                // A gap is narrower than its size says (TileSpec.width).
-                units += tile.kind == .spacer ? tile.width(100) / 100 : tile.size.units
-                pieces += 1
-                continue
-            }
-            if items.isEmpty {
-                fixed += DockModel.emptyAppsWidth
-                pieces += 1
-            }
-            for item in items {
-                switch item.kind {
-                case .app: units += 1
-                case .spacer: units += item.spacer.fraction
-                case .divider: fixed += 5.5
-                }
-                pieces += 1
-            }
+        var load = BarLoad()
+        for tile in LayoutStore.shared.visibleTiles(editing: DockUI.shared.editing, playing: MediaController.shared.now != nil) {
+            load.add(tile, row: items)
         }
-        let open = looseRunning
-        if !open.isEmpty {
-            fixed += 5.5
-            units += CGFloat(open.count)
-            pieces += open.count + 1
-        }
-        // Screen margins, the bar's own padding, and the gaps between the pieces.
-        let room = screenWidth - 48 - 20 - 12 - fixed - CGFloat(spacing) * CGFloat(max(pieces - 1, 0))
-        return max(24, min(CGFloat(preferred), (room / max(units, 1)).rounded(.down)))
+        load.add(open: looseRunning.count)
+        return load.iconSize(preferred: preferred, spacing: spacing, screenWidth: screenWidth)
     }
 
     // MARK: Actions

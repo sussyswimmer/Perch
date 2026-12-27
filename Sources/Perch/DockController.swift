@@ -49,7 +49,11 @@ final class DockController {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.layout() }
+            MainActor.assumeIsolated {
+                // The tiles are as large as the display lets them be (DockModel.iconSize).
+                DockModel.shared.objectWillChange.send()
+                self?.layout()
+            }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
