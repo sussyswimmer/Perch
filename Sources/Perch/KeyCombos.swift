@@ -269,6 +269,8 @@ enum KeyNames {
 
     private static func changed() {
         WindowRing.shared.updateGate()
+        // The names of the keys in Settings are other ones now.
+        RingKeys.shared.objectWillChange.send()
         InputTweaks.shared.followLayout()
         SwitcherTap.shared.followLayout()
     }
