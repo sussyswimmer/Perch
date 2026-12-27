@@ -126,7 +126,7 @@ enum SwoopEyes {
             if axString(up, "AXSubrole") == "AXLandmarkSearch" { seeks = true }
         }
         guard page > 0 else { return nil }
-        var form = SwoopRules.gather(Array(chain.prefix(page)), same: { CFEqual($0, $1) }, look: { look($0, app: thing.app, name: thing.appName) }, late: { Date() > end }) { SwoopRules.suffices($0, for: thing) }
+        var form = SwoopRules.gather(Array(chain.prefix(page)), onward: SwoopRules.fills(thing), same: { CFEqual($0, $1) }, look: { look($0, app: thing.app, name: thing.appName) }, late: { Date() > end }) { SwoopRules.suffices($0, for: thing, seen: $1) }
         form.seeks = seeks
         return form
     }

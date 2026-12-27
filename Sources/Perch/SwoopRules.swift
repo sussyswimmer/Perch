@@ -34,6 +34,8 @@ struct SwoopForm: Equatable {
     var texts: [String] = []
     /// The page says that this part of it is for searching.
     var seeks = false
+    /// Further away than those buttons is one that pays for all of it.
+    var pays = false
 }
 
 /// A window on the screen, whoever it belongs to, as macOS lists them.
@@ -352,11 +354,11 @@ enum SwoopRules {
 
     /// What a page calls a button of its that shows only a picture: "btn-delete", "sendButton".
     private static func clue(_ names: String) -> SwoopStake? {
-        let apart = names.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
-        let said = Set(apart.lowercased().split { !$0.isLetter }.map(String.init))
+        let said = Set(apart(names).lowercased().split { !$0.isLetter }.map(String.init))
         guard said.isDisjoint(with: ["cancel", "close", "undo", "toggle", "menu", "search", "filter"]) else { return nil }
         return clues.first { !said.isDisjoint(with: $0.1) }?.0
     }
+    private static func apart(_ names: String) -> String { names.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression) }
     private static let clues: [(SwoopStake, Set<String>)] = [
         (.pay, ["pay", "buy", "checkout", "purchase"]), (.delete, ["delete", "trash", "remove", "erase"]), (.send, ["send", "submit", "paperplane"]),
         (.post, ["publish", "tweet"]), (.install, ["install", "uninstall"]), (.end, ["logout", "signout"]),
@@ -390,9 +392,8 @@ enum SwoopRules {
     static func pays(_ thing: SwoopThing, _ form: SwoopForm) -> Bool {
         guard wonders(thing) else { return false }
         let label = plain(thing.label), leads = SwoopWords.leads(label), ends = SwoopWords.ends(label)
-        let costs = costs(form)
-        if form.fields.contains(where: isCard) { return leads || ends || costs }
-        guard leads || ends, costs else { return false }
+        if form.fields.contains(where: isCard) { return leads || ends || costs(form) }
+        guard leads || ends, costs(form) else { return false }
         return form.texts.contains(where: SwoopWords.charges) || (ends && form.texts.contains(where: SwoopWords.isTotal))
     }
 
@@ -408,20 +409,25 @@ enum SwoopRules {
 
     private static func isCard(_ field: SwoopThing) -> Bool { SwoopWords.isCard(field.label + " " + field.hint) }
 
-    /// Whether one of the buttons tells what Return does in this form.
-    static func isClear(_ form: SwoopForm) -> Bool {
-        form.buttons.contains { click($0) != nil || isQuiet($0) }
+    private static func isQuiet(_ button: SwoopThing) -> Bool {
+        if !button.label.contains(where: isLetter) { return SwoopWords.looks(apart(button.hint)) }
+        return SwoopWords.isQuiet(button.label) || SwoopWords.looks(button.label)
     }
 
-    private static func isQuiet(_ button: SwoopThing) -> Bool { SwoopWords.isQuiet(button.label) || SwoopWords.looks(button.label) }
+    /// A field in which Return looks for something, or puts one more in a list.
+    private static func collects(_ field: SwoopThing) -> Bool {
+        let name = field.label + " " + field.hint
+        return field.role == "AXSearchField" || SwoopWords.looks(name) || SwoopWords.adds(name) || pages.contains { holds(plain(name), $0) }
+    }
 
     /// Return in a field of a page: it sends the form the field is in, and not every page says what that does.
     private static func enters(_ field: SwoopThing, _ form: SwoopForm) -> SwoopStake? {
-        let name = field.label + " " + field.hint
         if isCard(field) { return .pay }
-        if field.role == "AXSearchField" || form.seeks || SwoopWords.looks(name) || SwoopWords.adds(name) || pages.contains(where: { holds(plain(name), $0) }) { return nil }
+        if form.seeks || collects(field) { return nil }
+        // An app made of a page is no form as a whole. Its dialogs have few buttons.
+        guard isBrowser(field.app) || form.buttons.count <= 12 else { return nil }
         let found = Set(form.buttons.compactMap(click))
-        if found.contains(.pay) || form.buttons.contains(where: { pays($0, form) }) { return .pay }
+        if form.pays || found.contains(.pay) || form.buttons.contains(where: { pays($0, form) }) { return .pay }
         if let first = [SwoopStake.send, .post, .submit, .sign, .install, .end].first(where: found.contains) { return first }
         // A form to change something has a Delete beside its Save, and Return saves.
         if form.buttons.contains(where: isQuiet) { return nil }
@@ -431,42 +437,69 @@ enum SwoopRules {
 
     /// Whether what stands around it tells what Return in it, or a press of it, does.
     static func matters(_ thing: SwoopThing) -> Bool {
-        fills(thing) || wonders(thing)
+        fills(thing) ? !collects(thing) || isCard(thing) : wonders(thing)
     }
 
-    /// Whether enough of that is known.
-    static func suffices(_ form: SwoopForm, for thing: SwoopThing) -> Bool {
-        fills(thing) ? isClear(form) : pays(thing, form) || posts(thing, form)
+    /// Whether enough of that is known: for a field, once a button near it tells what Return does.
+    /// - Parameter seen: how many of the buttons told nothing before.
+    static func suffices(_ form: SwoopForm, for thing: SwoopThing, seen: Int = 0) -> Bool {
+        fills(thing) ? form.buttons.dropFirst(seen).contains { click($0) != nil || isQuiet($0) } : pays(thing, form) || posts(thing, form)
     }
 
-    private static func fills(_ thing: SwoopThing) -> Bool { (thing.isText && thing.role != "AXTextArea") || parts.contains(thing.role) }
+    static func fills(_ thing: SwoopThing) -> Bool { (thing.isText && thing.role != "AXTextArea") || parts.contains(thing.role) }
 
     /// Goes through what stands around something, from near to far, until that is enough. A long page is
     /// not read to its end.
     /// - Parameters:
     ///   - chain: the thing, what it is in, what that is in, and so on.
+    ///   - onward: to go on from there and look for what pays. The button beside a field may be about that
+    ///     field alone: "Verify", "Apply", and Return still sends the whole form.
     ///   - look: what an element is, when it matters here, and what is in it.
-    static func gather<Element>(_ chain: [Element], same: (Element, Element) -> Bool, look: (Element) -> (thing: SwoopThing?, inside: [Element]), late: () -> Bool, enough: (SwoopForm) -> Bool) -> SwoopForm {
-        var form = SwoopForm(), left = 400
+    ///   - enough: also gets the number of buttons it was asked about before.
+    static func gather<Element>(_ chain: [Element], onward: Bool = false, same: (Element, Element) -> Bool, look: (Element) -> (thing: SwoopThing?, inside: [Element]), late: () -> Bool, enough: (SwoopForm, Int) -> Bool) -> SwoopForm {
+        var form = SwoopForm(), left = 400, near = true, others = 0
         for (here, up) in zip(chain, chain.dropFirst()) {
             var inside = look(up).inside
             // Of a long list, what is near it.
             if inside.count > 60, let at = inside.firstIndex(where: { same($0, here) }) { inside = Array(inside[max(0, at - 30)..<min(inside.count, at + 30)]) }
-            var queue = inside.filter { !same($0, here) }, next = 0, share = 120
+            // Each with the part of `up` it is in.
+            var queue = inside.filter { !same($0, here) }.enumerated().map { (element: $0.element, part: $0.offset) }, next = 0, share = 120
+            var parts = Array(repeating: SwoopForm(), count: queue.count)
+            let seen = form.buttons.count
             while next < queue.count, share > 0, left > 0, !late() {
-                let (thing, inside) = look(queue[next])
+                let part = queue[next].part, (thing, inside) = look(queue[next].element)
                 next += 1
                 share -= 1
                 left -= 1
                 guard let thing else {
-                    queue += inside.prefix(60)
+                    queue += inside.prefix(60).map { (element: $0, part: part) }
                     continue
                 }
-                if thing.isButton { form.buttons.append(thing) } else if thing.role == "AXStaticText" { form.texts.append(thing.label) } else { form.fields.append(thing) }
+                if thing.isButton { parts[part].buttons.append(thing) } else if thing.role == "AXStaticText" { parts[part].texts.append(thing.label) } else { parts[part].fields.append(thing) }
             }
-            if left == 0 || late() || enough(form) { break }
+            if near {
+                for part in parts {
+                    form.buttons += part.buttons
+                    form.fields += part.fields
+                    form.texts += part.texts
+                }
+            }
+            others += parts.reduce(0) { $0 + $1.fields.filter { !collects($0) }.count }
+            if !near { form.pays = parts.contains { closes($0, others) } }
+            if near, enough(form, seen) {
+                guard onward, !form.buttons.dropFirst(seen).contains(where: { click($0) == .pay }) else { break }
+                near = false
+            }
+            if left == 0 || late() || form.pays { break }
         }
         return form
+    }
+
+    /// Whether this part of a page ends a form of many fields and pays: the one with the card, or one with the button
+    /// alone. A "Subscribe" with a field of its own is another form, and among many a "Buy now" is part of a list.
+    private static func closes(_ part: SwoopForm, _ others: Int) -> Bool {
+        if part.fields.contains(where: isCard) { return true }
+        return others > 1 && part.fields.isEmpty && part.buttons.filter { click($0) == .pay }.count == 1
     }
 
     /// The Paste of a menu, by its name or by the key beside it (SwoopEyes puts it in `hint`).
@@ -582,7 +615,7 @@ enum SwoopRules {
                 let sent = sends(focus)
                 if focus.role != "AXTextArea", let form, sent != .run, let stake = enters(focus, form) {
                     // A comment is only a comment, although there is a Subscribe near it. Beside a sum it pays.
-                    if sent == nil || (stake == .pay && (costs(form) || (form.fields + [focus]).contains(where: isCard))) { return stake }
+                    if sent == nil || (stake == .pay && (form.pays || costs(form) || (form.fields + [focus]).contains(where: isCard))) { return stake }
                 }
                 return sent ?? (focus.role == "AXTextArea" ? nil : pressed)
             }

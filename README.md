@@ -157,8 +157,9 @@ key for, and it needs Screen Recording and Accessibility.
 - Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
   Perch looks at the name of the button or link under the click and at the field that has the keyboard, whatever the
   model thinks. In a web page it also looks at what stands around them: Return in a form asks when the form's button
-  would, or when the page does not say what the form does, and a plain Continue beside a card number or a total counts as
-  paying. So does a button with a price on it. The terminal of a code editor or a web page counts as a terminal, as far as
+  would, or when the page does not say what the form does. It counts as paying when the form ends with a card number or
+  a Pay button, even if a Verify or an Apply is nearer. A plain Continue beside a card number or a total counts as paying,
+  and so does a button with a price on it. The terminal of a code editor or a web page counts as a terminal, as far as
   its field says so. Perch knows the usual words for these steps in 33 languages. A button without a name, one painted on a
   canvas, or one that says it in words Perch does not know can still get by. One yes to quitting an app, or to a change in
   System Settings, holds for the rest of the request; logging out, restarting and shutting down are asked about each
