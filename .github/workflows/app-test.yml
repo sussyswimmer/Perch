@@ -1,0 +1,84 @@
+# Temporary: installs the whole app on a throwaway Mac and runs the zone scripts this push changed.
+# The build has the license gate open, so it must never be uploaded: only the folder "out" is.
+name: App test
+on:
+  push:
+    branches: [claude/kind-brahmagupta-osi2jq]
+    paths: ['.github/app-test/zones/**']
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { matrix: '${{ steps.p.outputs.matrix }}', any: '${{ steps.p.outputs.any }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - id: p
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import subprocess, json, re
+          files = subprocess.run(["git","diff","--name-only","--diff-filter=d","HEAD~1","HEAD","--",".github/app-test/zones"],capture_output=True,text=True).stdout.split()
+          refs = {"0.19.0":"1b47cfb3884c0b17d65bca0e0a4758f428b6b02d","main":"c01ddd8580da76dac5b5dff445b664b218205a87"}
+          out = []
+          for z in sorted({f.split("/")[3] for f in files}):
+              t = open(f".github/app-test/zones/{z}/run.sh").read()
+              def get(k, d):
+                  m = re.search(rf"^# {k}: *(.+)$", t, re.M)
+                  return (m[1] if m else d).split()
+              for a in get("app", "0.19.0"):
+                  for o in get("os", "macos-26"):
+                      out.append({"zone": z, "app": a, "ref": refs.get(a, a), "os": o, "minutes": int(get("minutes", "25")[0])})
+          print("matrix=" + json.dumps({"include": out}))
+          print("any=" + ("yes" if out else "no"))
+          PY
+  run:
+    needs: plan
+    if: needs.plan.outputs.any == 'yes'
+    name: ${{ matrix.zone }} · ${{ matrix.app }} · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env: { OUT: '${{ github.workspace }}/out', ZONE: '${{ matrix.zone }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.ref }}', path: src, fetch-depth: 0, persist-credentials: false }
+      - id: app
+        uses: actions/cache@v4
+        with: { path: app, key: 'perch-full-${{ matrix.ref }}-${{ matrix.os }}-1' }
+      - name: Build the whole app
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          set -eo pipefail
+          curl -sSfL -o rel.zip https://github.com/sussyswimmer/Perch/releases/download/v0.18.1/Perch.zip
+          mkdir -p rel && ditto -xk rel.zip rel && mkdir -p src/vendor
+          ditto "rel/Perch.app/Contents/Helpers/Perch Wheel.app" "src/vendor/Perch Wheel.app"
+          cp rel/Perch.app/Contents/Helpers/PerchListen src/vendor/PerchListen
+          sed -i '' 's/var unlocked: Bool { receipt != nil }/var unlocked: Bool { true }/' src/Sources/Perch/License.swift
+          grep -q 'unlocked: Bool { true }' src/Sources/Perch/License.swift
+          cd src; swiftc --version
+          time ./build.sh > build.txt 2>&1 || { grep -A8 error: build.txt | head -60; tail -5 build.txt; exit 1; }
+          grep -E "\.swift:[0-9]+:[0-9]+: warning" build.txt | sort -u | sed "s|$PWD/||" > warnings.txt || true
+          wc -l warnings.txt; mkdir -p ../app; ditto build/Perch.app ../app/Perch.app; cp warnings.txt ../app/
+      - name: Set up the Mac
+        run: bash .github/app-test/setup.sh
+      - name: Run the zone
+        timeout-minutes: ${{ matrix.minutes }}
+        shell: bash {0}
+        run: |
+          cp app/warnings.txt out/ 2>/dev/null
+          { source .github/app-test/lib.sh; source ".github/app-test/zones/$ZONE/run.sh"; echo "FAILS $FAILS"; } 2>&1 | tee out/log.txt
+      - name: Collect
+        if: always()
+        shell: bash {0}
+        run: |
+          # Pictures and text only: nothing that runs may leave this Mac.
+          mkdir -p up; cp ~/Library/Logs/DiagnosticReports/Perch*.ips out/ 2>/dev/null
+          cd out && find . -type f \( -name '*.png' -o -name '*.txt' -o -name '*.log' -o -name '*.json' -o -name '*.jpg' -o -name '*.pdf' -o -name '*.html' -o -name '*.csv' -o -name '*.plist' -o -name '*.ips' \) -print0 | while IFS= read -r -d '' f; do mkdir -p "../up/$(dirname "$f")"; cp "$f" "../up/$f"; done; du -sh ../up
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'out-${{ matrix.zone }}-${{ matrix.app }}-${{ matrix.os }}', path: up, retention-days: 5, if-no-files-found: ignore }
