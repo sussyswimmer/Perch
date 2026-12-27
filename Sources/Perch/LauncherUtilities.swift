@@ -217,7 +217,7 @@ enum TextChange {
             // A name with a capital further in, such as iPhone or McDonald, is written that way.
             if let first = word.unicodeScalars.first, !word.dropFirst().contains(where: \.isUppercase) {
                 out += first.properties.titlecaseMapping
-                out.unicodeScalars += word.unicodeScalars.dropFirst()
+                out += String(word.unicodeScalars.dropFirst())
             } else {
                 out += word
             }
