@@ -196,30 +196,43 @@ case "measure": // measure WAYS : every key to speak, each way
     for way in ways { for t in RingTrigger.allCases { for what in ["nothing else", "Shift", "a mouse without modifiers", "a mouse as tools post it", "a key without modifiers", "Shift, then a mouse without modifiers", "a password field", "Shift in a password field"] where t != .hyper || !what.contains("Shift") { trial(t, way, what) } } }
     for way in ways { for t in RingTrigger.allCases { for how in ["the tap is off", "the tap is off, cleared before", "in a password field", "eaten"] { lost(t, way, how) } } }
     print("measured: \(passed) passed, \(failed) failed, \(void) void")
-case "hold": // hold KEY WAY FILE [HOW] [PID] : down until the file is gone. HOW: shifted, wiped (a mouse without modifiers), eaten, password, gone (Perch's taps are off while the key comes up), told (the same, and Perch hears of it), doze (told, and the key stays down)
+case "once": // once SECONDS : right Command goes down and up, and the tool ends at once
+    for down in [true, false] { let e = CGEvent(keyboardEventSource: hidSource, virtualKey: 54, keyDown: down)!; e.type = .flagsChanged; e.flags = CGEventFlags(rawValue: down ? 0x100010 : 0); e.post(tap: .cghidEventTap); if down { nap(Double(a[1])!) } }
+case "ends": // ends TIMES : how often the let-go of such a tool gets through
+    guard Ear.shared.open(eats: false) else { print("no tap"); exit(1) }
+    var got = 0, stuck = 0, ready = 0
+    for _ in 0..<Int(a[1])! {
+        Ear.shared.clear(.rightCommand); run("mic", ["once", "0.45"]); nap(0.5); if !Ear.shared.downs(.rightCommand).isEmpty { ready += 1 }
+        if !Ear.shared.ups(.rightCommand, after: 0).isEmpty { got += 1 }
+        if signs(.rightCommand) != "----" { stuck += 1; letGo(.rightCommand, .hid); nap(0.3) }
+    }
+    print("a tool that ends at once with the let-go: of \(a[1]) holds \(ready) began, \(got) let-gos came, and macOS had the key down afterwards \(stuck) times")
+case "hold": // hold KEY WAY FILE [HOW+HOW] [PID] : down until the file is gone. HOW: shifted, wiped (a mouse without modifiers), eaten, password, gone (Perch is not shown the let-go), told (the same, and it hears of it), doze (a gap that it hears of, and the key stays down)
     let t = RingTrigger(rawValue: a[1])!, way = Way(rawValue: a[2])!, how = a.count > 4 ? a[4] : "", pid = pid_t(a.count > 5 ? Int32(a[5]) ?? 0 : 0), end = now() + 60
     if how == "eaten" { guard Ear.shared.open(eats: true) else { print("no tap"); exit(1) } }
     print("before \(signs(t))"); press(t, way); let began = now(); print("down \(stamp(began)) \(signs(t))")
     func wait(_ file: String) { while FileManager.default.fileExists(atPath: file), now() < end { nap(0.008) } }
-    func on() -> Int { taps(of: pid).filter { $0 }.count }
+    func part() -> String { ((try? String(contentsOfFile: "/tmp/gap-\(pid)", encoding: .utf8)) ?? "nothing").trimmingCharacters(in: .whitespacesAndNewlines) }
     func gap(_ tell: Bool, _ during: () -> Void) {
         if tell { FileManager.default.createFile(atPath: "/tmp/gap-tell", contents: nil) } else { try? FileManager.default.removeItem(atPath: "/tmp/gap-tell") }
-        let before = on(); if before > 0, FileManager.default.fileExists(atPath: "/tmp/gap-\(pid)") { kill(pid, SIGUSR1) }
-        var give = now() + 1; while on() > 0, now() < give { nap(0.005) }
-        let off = on(); during(); nap(0.12); let still = on(); if FileManager.default.fileExists(atPath: "/tmp/gap-\(pid)") { kill(pid, SIGUSR2) }
-        give = now() + 2; while on() < before, now() < give { nap(0.005) }
-        print("taps \(before) on, then \(max(off, still)) on, then \(on()) on")
+        let before = part(); if before != "nothing" { kill(pid, SIGUSR1) }
+        var give = now() + 1; while part() != "open", now() < give { nap(0.003) }
+        let ready = part() == "open"; during(); nap(0.12); if ready { kill(pid, SIGUSR2) }
+        give = now() + 1; while !part().hasPrefix("closed"), now() < give { nap(0.003) }
+        print("gap \(ready ? part() : "NOT open, " + before), \(tell ? "told" : "silent")")
     }
-    if how == "shifted" { nap(0.5); flags |= shiftKey.bits; send(way, shiftKey, true, flags); nap(0.3); print("shift \(signs(t))"); flags &= ~shiftKey.bits; send(way, shiftKey, false, flags) }
-    if how == "wiped" { nap(1); mouse(8, cleared: true); print("wiped \(signs(t))") }
-    if how == "doze" { nap(1); gap(true) { nap(0.3) } }
+    func has(_ x: String) -> Bool { how.split(separator: "+").contains { $0 == x } }
+    if has("shifted") { nap(0.5); flags |= shiftKey.bits; send(way, shiftKey, true, flags); nap(0.3); print("shift \(signs(t))"); flags &= ~shiftKey.bits; send(way, shiftKey, false, flags) }
+    if has("wiped") { nap(1); mouse(8, cleared: true); print("wiped \(signs(t))") }
+    if has("doze") { nap(1); gap(true) { nap(0.3) } }
     wait(a[3]); nap(began + 0.12 - now()); print("held \(signs(t))")
     var guardian: Process?
-    if how == "eaten" { Ear.shared.eating = true }
-    if how == "password" { guardian = hidden(0.4); print("password \(IsSecureEventInputEnabled() ? "yes" : "no")") }
-    if how == "gone" || how == "told" { gap(how == "told") { print("up \(stamp())"); letGo(t, way) } } else { print("up \(stamp())"); letGo(t, way) }
-    let off = now() + 2; while signs(t) != "----", now() < off { nap(0.005) }
-    print(signs(t) == "----" ? "off \(stamp())" : "STILL \(signs(t))"); nap(how == "eaten" ? 0.8 : 0.35); print("eaten \(Ear.shared.eaten)"); guardian?.waitUntilExit()
+    if has("eaten") { Ear.shared.eating = true }
+    if has("password") { guardian = hidden(0.4); print("password \(IsSecureEventInputEnabled() ? "yes" : "no")") }
+    var ended = 0.0
+    func comesUp() { print("up \(stamp())"); letGo(t, way); let off = now() + 2; while signs(t) != "----", now() < off { nap(0.004) }; ended = now() }
+    if has("gone") || has("told") { gap(has("told"), comesUp) } else { comesUp() }
+    print(signs(t) == "----" ? "off \(stamp(ended))" : "STILL \(signs(t))"); nap(has("eaten") ? 0.8 : 0.35); print("eaten \(Ear.shared.eaten)"); guardian?.waitUntilExit()
 case "watch": // watch FILE : each time the bubble, the box of Swoop or the notices change, one line with the time
     FileManager.default.createFile(atPath: a[1], contents: nil)
     guard let log = FileHandle(forWritingAtPath: a[1]) else { exit(1) }

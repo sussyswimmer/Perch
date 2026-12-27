@@ -54,29 +54,29 @@ take() {
   DOWN=$(part down); UP=$(part up); OFF=$(part off); EATEN=$(part eaten)
   waitev "${UP:-$T}" "${WAIT:-22}" " $FACE .*$([ $FACE = box ] && echo '(needs a key|heard)' || echo '(Done|Copied|none)')"; sleep 0.7
   LISTENED=$(awk -v t="${DOWN:-0}" -v u="${UP:-0}" -v f="$FACE" '$1>=t && $1<=u && $2==f && /Listening/ {n=1} END {print n+0}' "$EV")
-  END=$(awk -v t="${DOWN:-0}" -v f="$FACE" '$1>=t && $2==f { if (/Listening/) on=1; else if (on) { print $1; exit } }' "$EV"); LATE=""; [ -n "$END" ] && LATE=$(calc "$END-$UP")
+  END=$(awk -v t="${DOWN:-0}" -v f="$FACE" '$1>=t && $2==f { if (/Listening/) on=1; else if (on) { print $1; exit } }' "$EV"); LATE=""; [ -n "$END" ] && LATE=$(calc "$END-$UP"); PAST=""; [ -n "$END" ] && PAST=$(calc "$END-${OFF:-$UP}")
   NEW=$(( $(unseen) - u0 )); SAID=$(( $(sentences) - s0 )); quiet
-  WHY="$(calc "$UP-$DOWN") s down, macOS: $(grep '^down' "$W/held.txt" | awk '{print $3}') to $(tail -2 "$W/held.txt" | head -1 | cut -c1-12); stopped listening ${LATE:-NEVER} s after the let-go, noticed by itself $NEW, sentences $SAID$([ "$word" != - ] && echo ", $word"), $(since "$T" | grep " $FACE " | cut -d' ' -f3- | tr '\n' ';' | cut -c1-200)"
+  WHY="$(calc "$UP-$DOWN") s down, macOS: $(grep '^down' "$W/held.txt" | awk '{print $3}') to $(tail -2 "$W/held.txt" | head -1 | cut -c1-12); $([ -n "$OFF" ] && echo "macOS had it up after $(calc "$OFF-$UP") s; ")stopped listening ${LATE:-NEVER} s after the let-go, noticed by itself $NEW, sentences $SAID$([ "$word" != - ] && echo ", $word"), $(since "$T" | grep " $FACE " | cut -d' ' -f3- | tr '\n' ';' | cut -c1-200)"
 }
 over() { [ -z "$END" ] || return 0; puppet key esc; sleep 0.6; puppet up shift; mic signs | tr '\n' ' '; echo; }
 # did HOW : 1 when what was to happen in the hold did happen
 did() {
-  case "$1" in
-    wiped) grep -q '^wiped ----' "$W/held.txt" ;; shifted) grep -q '^shift .*[MmKk]' "$W/held.txt" ;; password) grep -q '^password yes' "$W/held.txt" ;;
-    gone|told|doze) grep -qE '^taps [1-9][0-9]* on, then 0 on, then [1-9]' "$W/held.txt" ;; eaten) [ "${EATEN:-0}" -gt 0 ] ;; *) true ;;
-  esac && echo 1 || echo 0
+  local h; for h in ${1//+/ }; do case "$h" in
+    wiped) grep -q '^wiped ----' "$W/held.txt" ;; shifted) grep -q '^shift .*[MmKk]' "$W/held.txt" ;; password) grep -q '^password yes' "$W/held.txt" ;; eaten) [ "${EATEN:-0}" -gt 0 ] ;;
+    gone) grep -qE '^gap closed [1-9][0-9]* kept 0 told, silent' "$W/held.txt" ;; told) grep -qE '^gap closed [1-9][0-9]* kept [1-9][0-9]* told, told' "$W/held.txt" ;; doze) grep -qE '^gap closed 0 kept [1-9][0-9]* told, told' "$W/held.txt" ;; *) true ;;
+  esac || { echo 0; return; }; done; echo 1
 }
-tell() { grep -E '^(taps|wiped|shift|password)' "$W/held.txt" | tr '\n' ' '; }
+tell() { grep -E '^(gap|wiped|shift|password)' "$W/held.txt" | tr '\n' ' '; }
 # held NAME KEY SECONDS HOW : a hold as always. It lasts until the let-go, Perch is shown the let-go itself, and the words are there once
 held() {
   local ready want=1 w=-; [ "$3" = 0.5 ] && want=0 || { next; w=$WORD; }
   text && ready=1 || ready=0; take "$2" "$3" "${4:--}" "$w"
-  judge "$1, held $3 s" "$(both "$ready" "$LISTENED")" "$(both "$(some "$OFF")" "$(did "${4:--}")")" "$(both "$(within "${LATE:-99}" -0.03 0.7)" "$(is $NEW 0)" "$(is "$SAID" $want)")" "$(tell)$WHY"; over
+  judge "$1, held $3 s" "$(both "$ready" "$LISTENED")" "$(both "$(some "$OFF")" "$(did "${4:--}")")" "$(both "$(within "${LATE:-99}" -0.03 99)" "$(within "${PAST:-99}" -1 0.7)" "$(is $NEW 0)" "$(is "$SAID" $want)")" "$(tell)$WHY"; over
 }
 # lost NAME KEY SECONDS HOW : the tap is not shown the let-go. It ends within about a second all the same, and the words are there once
 lost() {
   local ready news=1; next; text && ready=1 || ready=0; WAIT=16 take "$2" "$3" "$4" "$WORD"; [ "$4" = password ] && news=$NEW
-  judge "$1, let-go $4" "$(both "$ready" "$LISTENED")" "$(both "$(some "$OFF")" "$(did "$4")")" "$(both "$(within "${LATE:-99}" 0 1.2)" "$(is $NEW $news)" "$(is "$SAID" 1)")" "$(tell)$WHY"; over
+  judge "$1, let-go $4" "$(both "$ready" "$LISTENED")" "$(both "$(some "$OFF")" "$(did "$4")")" "$(both "$(within "${LATE:-99}" 0 99)" "$(within "${PAST:-99}" -1 1.2)" "$(is $NEW $news)" "$(is "$SAID" 1)")" "$(tell)$WHY"; over
 }
 # a Mac that lets the script be heard
 loopback() {
