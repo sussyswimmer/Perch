@@ -289,6 +289,53 @@ enum ShelfActions {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
     }
 
+    /// The pictures an action takes when nobody chose any: all on the shelf but those it made
+    /// itself, which joined the others there. When there are only its own, it takes them.
+    static func fresh(_ urls: [URL], without made: (URL) -> Bool) -> [URL] {
+        let pictures = urls.filter(isImage)
+        let others = pictures.filter { !made($0) }
+        return others.isEmpty ? pictures : others
+    }
+
+    private static func isResult(_ url: URL) -> Bool {
+        url.deletingLastPathComponent().path == outputDirectory.path
+    }
+
+    /// A picture Remove BG made: "cat cutout.png", and "cat cutout 2.png" the second time.
+    static func isCutout(_ url: URL) -> Bool {
+        cutoutName(url.deletingPathExtension().lastPathComponent, url.pathExtension) && isResult(url)
+    }
+
+    private static func cutoutName(_ name: String, _ ext: String) -> Bool {
+        ext == "png" && name.range(of: " cutout( [0-9]+)?$", options: .regularExpression) != nil
+    }
+
+    /// What Convert calls a picture: its own name. A cutout that stays a PNG gets a word more, so it
+    /// is not taken for one of Remove BG's and converted again the next time.
+    static func convertedName(_ url: URL, to ext: String) -> String {
+        let name = url.deletingPathExtension().lastPathComponent
+        return cutoutName(name, ext) ? name + " converted" : name
+    }
+
+    /// A picture Convert made: any other in the folder of the results.
+    static func isConverted(_ url: URL) -> Bool { isResult(url) && !isCutout(url) }
+
+    /// Does one thing to each file, and tells which it did not work for.
+    static func each(_ urls: [URL], _ job: (URL) -> URL?) -> (made: [URL], failed: [URL]) {
+        var made: [URL] = [], failed: [URL] = []
+        for url in urls {
+            if let result = job(url) { made.append(result) } else { failed.append(url) }
+        }
+        return (made, failed)
+    }
+
+    /// "“notes.jpg” and 2 more did not work". A long name keeps its start and its end.
+    static func missed(_ failed: [URL]) -> String {
+        guard let name = failed.first?.lastPathComponent else { return "" }
+        let short = name.count > 22 ? String(name.prefix(10)) + "…" + String(name.suffix(10)) : name
+        return "“" + short + "”" + (failed.count == 1 ? "" : " and " + String(failed.count - 1) + " more") + " did not work"
+    }
+
     /// Cuts the subject of a picture out of its background and writes it as a PNG.
     static func removeBackground(_ url: URL) -> URL? {
         let request = VNGenerateForegroundInstanceMaskRequest()
@@ -309,7 +356,7 @@ enum ShelfActions {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }
-        let target = free(url.deletingPathExtension().lastPathComponent, format.ext)
+        let target = free(convertedName(url, to: format.ext), format.ext)
         guard let destination = CGImageDestinationCreateWithURL(target as CFURL, format.identifier as CFString, 1, nil) else { return nil }
         // Only the rotation is carried over. Where and with what a picture was taken stays behind.
         var properties: [CFString: Any] = [:]
@@ -366,10 +413,13 @@ struct ShelfTab: View {
     @State private var message: String?
     @State private var targeted = false
 
-    private var chosen: [URL] {
+    /// The selected files, or all when none is. `made` tells which ones the action made itself.
+    private func chosen(without made: ((URL) -> Bool)?) -> [URL] {
         // A selected file that has left the shelf no longer counts.
-        let picked = shelf.paths.filter(selected.contains)
-        return (picked.isEmpty ? shelf.paths : picked).map { URL(fileURLWithPath: $0) }
+        let picked = shelf.paths.filter(selected.contains).map { URL(fileURLWithPath: $0) }
+        guard picked.isEmpty else { return picked }
+        let all = shelf.paths.map { URL(fileURLWithPath: $0) }
+        return made.map { ShelfActions.fresh(all, without: $0) } ?? all
     }
 
     var body: some View {
@@ -377,8 +427,8 @@ struct ShelfTab: View {
             let side = (NotchStore.tileHeight - 8) / 2
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    action("Remove BG", "person.crop.rectangle", side) { removeBackground($0) }
-                    action("Convert", "arrow.triangle.2.circlepath", side) { convert($0) }
+                    action("Remove BG", "person.crop.rectangle", side, made: ShelfActions.isCutout) { removeBackground($0) }
+                    action("Convert", "arrow.triangle.2.circlepath", side, made: ShelfActions.isConverted) { convert($0) }
                     action("Copy Text", "text.viewfinder", side) { urls in
                         let pictures = urls.filter(ShelfActions.isImage)
                         if pictures.isEmpty { say("Drop a picture on Copy Text") } else { TextReader.copyText(from: pictures) }
@@ -394,9 +444,9 @@ struct ShelfTab: View {
         }
     }
 
-    private func action(_ title: String, _ symbol: String, _ side: CGFloat, run: @escaping ([URL]) -> Void) -> some View {
+    private func action(_ title: String, _ symbol: String, _ side: CGFloat, made: ((URL) -> Bool)? = nil, run: @escaping ([URL]) -> Void) -> some View {
         ShelfActionTile(title: title, symbol: symbol, side: side, busy: busy == title) { dropped in
-            run(dropped ?? chosen)
+            run(dropped ?? chosen(without: made))
         }
     }
 
@@ -436,6 +486,7 @@ struct ShelfTab: View {
             if let message {
                 Text(message)
                     .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
                     .padding(.horizontal, 9)
                     .frame(height: 22)
                     .filmPane(Film.lifted, edge: Film.strong, radius: Film.Radius.s)
@@ -457,15 +508,16 @@ struct ShelfTab: View {
         }
     }
 
-    private func say(_ text: String) {
+    private func say(_ text: String, hold: Double = 2.6) {
         withAnimation(.easeOut(duration: 0.15)) { message = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold) {
             if message == text { withAnimation(.easeOut(duration: 0.2)) { message = nil } }
         }
     }
 
-    /// Runs one action off the main thread and puts what it made on the shelf. `rest` is said after it.
-    private func work(_ title: String, on urls: [URL], empty: String, rest: String = "", _ job: @escaping @Sendable ([URL]) -> [URL]) {
+    /// Runs one action off the main thread and puts what it made on the shelf. `rest` is said after
+    /// it, and so is which files it did not work for.
+    private func work(_ title: String, on urls: [URL], empty: String, rest: String = "", _ job: @escaping @Sendable ([URL]) -> (made: [URL], failed: [URL])) {
         guard !urls.isEmpty else {
             say(empty)
             return
@@ -473,18 +525,23 @@ struct ShelfTab: View {
         guard busy == nil else { return }
         busy = title
         Task.detached(priority: .userInitiated) {
-            let made = job(urls)
+            let (made, failed) = job(urls)
             await MainActor.run {
                 busy = nil
                 for url in made { Shelf.shared.add(url) }
-                say(made.isEmpty ? title + " did not work for these files" : title + ": " + String(made.count) + " on the shelf" + rest)
+                if made.isEmpty {
+                    say(title + " did not work for these files")
+                } else {
+                    let missed = failed.isEmpty ? "" : ", " + ShelfActions.missed(failed)
+                    say(title + ": " + String(made.count) + " on the shelf" + rest + missed, hold: failed.isEmpty ? 2.6 : 5)
+                }
             }
         }
     }
 
     private func removeBackground(_ urls: [URL]) {
         work("Remove BG", on: urls.filter(ShelfActions.isImage), empty: "Drop a picture on Remove BG") { files in
-            files.compactMap { ShelfActions.removeBackground($0) }
+            ShelfActions.each(files) { ShelfActions.removeBackground($0) }
         }
     }
 
@@ -497,7 +554,7 @@ struct ShelfTab: View {
         let menu = NSMenu()
         for format in ShelfActions.formats {
             menu.addItem(ActionItem("Convert to " + format.title) {
-                work("Convert", on: images, empty: "") { files in files.compactMap { ShelfActions.convert($0, to: format) } }
+                work("Convert", on: images, empty: "") { files in ShelfActions.each(files) { ShelfActions.convert($0, to: format) } }
             })
         }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -509,7 +566,7 @@ struct ShelfTab: View {
         let gone = urls.count - there.count
         let rest = gone == 0 ? "" : ", " + String(gone) + (gone == 1 ? " file is gone" : " files are gone")
         work("Archive", on: there, empty: gone == 0 ? "Drop files on Archive" : "Nothing left to archive", rest: rest) { files in
-            ShelfActions.archive(files).map { [$0] } ?? []
+            (ShelfActions.archive(files).map { [$0] } ?? [], [])
         }
     }
 

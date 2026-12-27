@@ -6,8 +6,23 @@ import SwiftUI
 // All of them read the one MediaController.
 
 enum MusicCardStyle: String, CaseIterable, Identifiable {
-    case fullArt, artSide, light, vinyl, sleeve, glow
+    case fullArt, artSide, light, vinyl, sleeve
     var id: String { rawValue }
+
+    /// Glow is gone from the list: without its glow it was Art Beside, drawn the same. A card and a
+    /// setting saved with it are Art Beside.
+    init?(rawValue: String) {
+        let name = rawValue == "glow" ? "artSide" : rawValue
+        guard let style = Self.allCases.first(where: { $0.rawValue == name }) else { return nil }
+        self = style
+    }
+
+    /// The pickers compare the saved words themselves, so those become Art Beside too, at launch.
+    static func renameSaved(_ defaults: UserDefaults = .standard) {
+        for key in ["music.cardStyle", "music.floatStyle", "lockScreen.style"] where defaults.string(forKey: key) == "glow" {
+            defaults.set(MusicCardStyle.artSide.rawValue, forKey: key)
+        }
+    }
 
     var title: String {
         switch self {
@@ -16,7 +31,6 @@ enum MusicCardStyle: String, CaseIterable, Identifiable {
         case .light: return "Light Card"
         case .vinyl: return "Record"
         case .sleeve: return "Record and Sleeve"
-        case .glow: return "Glow"
         }
     }
 }
@@ -30,7 +44,7 @@ enum PlayerStyle: String, CaseIterable, Identifiable {
         case .vinyl: return "Record"
         case .fullArt: return "Full Screen Art"
         case .particles: return "Particles"
-        case .glow: return "Glowing Beats"
+        case .glow: return "Record in Its Sleeve"
         }
     }
 }
@@ -638,8 +652,8 @@ struct MusicCard: View {
         case .light:
             // The film's light variant: dark ink on the warm white, still without colour.
             Film.ink
-        case .artSide, .vinyl, .sleeve, .glow:
-            // The card's own grey, like the rest of the film. The glow style no longer glows.
+        case .artSide, .vinyl, .sleeve:
+            // The card's own grey, like the rest of the film.
             ground
         }
     }

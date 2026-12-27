@@ -25,7 +25,7 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
   history, a timer and a button that opens the launcher
-- Music: six card styles, a floating player, lyrics, and a full-screen player in four styles
+- Music: five card styles, a floating player, lyrics, and a full-screen player in four styles
 - Calculator: a notepad that works out each line as you write it, with names, units, currencies, dates, subtotals and a
   total at the foot of each sheet
 - Folders open in place: the tile grows into a large rounded pane over a graphite veil and its icons fly into a grid
@@ -287,7 +287,8 @@ Dragging files onto it opens the shelf.
   buttons for the day before and after, and a month to pick a day from. App groups and folders open with the folder animation.
 - Shelf tab: drop files to park them, drag them out later. Four actions take the selected files, or files dropped
   on them: Remove BG (cuts the subject out of a picture), Convert (PNG, JPEG, HEIC, TIFF), Archive (a zip; the
-  second of two files with one name gets a number), AirDrop.
+  second of two files with one name gets a number), AirDrop. With nothing selected they take the whole shelf,
+  but Remove BG not its own cutouts, and Convert not its own pictures. A picture that did not work is named.
   Results go to `~/Library/Application Support/Perch/Shelf Output` and onto the shelf, and stay there until you
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
@@ -321,15 +322,15 @@ One player state serves every music view (Spotify and Music, through their Apple
 
 - Dock tile: plain, tinted with the artwork's color, or dark. A long title scrolls while the pointer is on the tile.
   Click the artwork for the full-screen player.
-- Cards in the notch panel and the floating player: Full Art, Art Beside, Light Card, Record, Record and Sleeve,
-  Glow. Each has the title, the time gone and the time left on a bar you can drag, volume, shuffle, previous,
+- Cards in the notch panel and the floating player: Full Art, Art Beside, Light Card, Record, Record and
+  Sleeve. Each has the title, the time gone and the time left on a bar you can drag, volume, shuffle, previous,
   play, next, full screen and lyrics. Right-click a card for its style.
 - Floating player: a small window that stays on top; drag it by its background. Drag the music tile up out of the
   dock, or a music card down out of the panel, and the player appears where you let go. It also opens from the
   menu bar icon and from a music card's menu.
 - A heart marks the track as a favorite in Music (Spotify has no way to do this from outside).
-- Full-screen player: Record, Full Screen Art, Particles and Glowing Beats, with a bar for the controls, the style,
-  lyrics, and setting the blurred artwork as the wallpaper, with an arrow that puts the earlier
+- Full-screen player: Record, Full Screen Art, Particles and Record in Its Sleeve, with a bar for the controls, the
+  style, lyrics, and setting the blurred artwork as the wallpaper, with an arrow that puts the earlier
   one back. Escape closes it; Space plays and pauses.
 - Lyrics come from LRCLIB, timed where it has them: the line being sung is bright, the lines around it dim.
 

@@ -157,6 +157,11 @@ enum QuickCommands {
             NSApp.activate(ignoringOtherApps: true)
             guard alert.runModal() == .alertFirstButtonReturn else { return false }
         }
+        // Perch notes the windows Finder closes only while this is on, so there is none to bring back.
+        if id == "finderReopen", !ToolPrefs.shared.finderReopenTab {
+            say("switch.2", "Reopening windows is off", "Turn on ⇧⌘T in Settings, Finder")
+            return true
+        }
         command.run()
         return true
     }
@@ -268,7 +273,9 @@ enum QuickCommands {
     private static func toggleHiddenFiles() {
         let domain = "com.apple.finder" as CFString
         CFPreferencesAppSynchronize(domain)
-        let showing = (CFPreferencesCopyAppValue("AppleShowAllFiles" as CFString, domain) as? Bool) ?? false
+        // Many guides set this in Terminal as the word YES. Finder takes that for on, and so does this.
+        let value = CFPreferencesCopyAppValue("AppleShowAllFiles" as CFString, domain)
+        let showing = (value as? Bool) ?? (value as? NSString)?.boolValue ?? false
         background {
             runProcess("/usr/bin/defaults", ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", showing ? "false" : "true"])
             runProcess("/usr/bin/killall", ["Finder"])
