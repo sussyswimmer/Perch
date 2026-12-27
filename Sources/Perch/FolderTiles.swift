@@ -439,7 +439,7 @@ struct FileCell: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: url.path))
+            Image(nsImage: CalendarIcon.isCalendar(url.path) ? PerchIcon.image(for: url.path) : thumbnail ?? NSWorkspace.shared.icon(forFile: url.path))
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 60, height: 60)

@@ -194,12 +194,13 @@ final class IconStudio: ObservableObject {
     }
 }
 
-/// The icon Perch shows for a file anywhere: the one chosen in Perch when there is one.
+/// The icon Perch shows for a file anywhere: the one chosen in Perch when there is one, and that of
+/// Calendar with today's date.
 @MainActor
 enum PerchIcon {
     static func image(for path: String) -> NSImage {
         let dock = DockModel.shared
-        if dock.customKey(for: path) != nil { return dock.icon(for: path) }
+        if dock.customKey(for: path) != nil || CalendarIcon.isCalendar(path) { return dock.icon(for: path) }
         return NSWorkspace.shared.icon(forFile: path)
     }
 }
