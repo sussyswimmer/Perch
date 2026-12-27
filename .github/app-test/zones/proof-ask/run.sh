@@ -1,4 +1,4 @@
-# app: 0.19.0 3e2fe9f85cd931ef5cc9fa715415956e7fd2b314 4a8932042d6c80b66e85bb39599c0d8b94c1e1ba
+# app: b043cd5edb730c5185279456b76b9675cf50b840
 # os: macos-15
 # minutes: 25
 # Questions of macOS about the screen: how many stand at once. And the size of a window dragged away from its half.
@@ -16,11 +16,11 @@ tilekeys; python3 - "$SUP/shortcuts.json" <<'P'
 import sys, json
 l = json.load(open(sys.argv[1])); l += [{"id": "x" + v, "combo": {"code": k, "mods": 6912}, "action": {"kind": "feature", "value": v}} for k, v in ((41, "shot.full"), (40, "launcher"))]; json.dump(l, open(sys.argv[1], "w"))
 P
-defaults write $D shots.enabled -bool true; defaults write $D textGrab.key -bool true; defaults write $D music.realSound -bool true; defaults write $D music.playerStyle particles; defaults write $D launcher.enabled -bool true
+defaults write $D shots.enabled -bool true; defaults write $D textGrab.key -bool true; defaults write $D music.realSound -bool true; defaults write $D music.playerStyle particles; defaults write $D launcher.enabled -bool true; defaults write $D showRunning -bool true
 sleep 1
 case $REF in
   1b47cfb) source $Z/a-many.sh; source $Z/p-probe.sh;;
   3e2fe9f) source $Z/a-many.sh;;
-  *) set -- full; source $Z/b-drag.sh; tally 40; source $Z/a-many.sh;;
+  *) set -- full; source $Z/b-drag.sh; tally 40; source $Z/c-many.sh; set -- short; source $Z/a-many.sh;;
 esac
 section "end"; sudo pkill -f "log stream"; sleep 1; quit; crashes; head -20 "$OUT/perch-err.log"; wc -l "$OUT/replayd.log"

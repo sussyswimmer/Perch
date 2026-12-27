@@ -5,13 +5,13 @@ cat > "$APPS/Asker.app/Contents/Info.plist" <<P
 P
 codesign -s - --force "$APPS/Asker.app" 2>/dev/null
 sudo sqlite3 "$SYS" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified) VALUES('kTCCServiceScreenCapture','test.Asker',0,2,3,1,NULL,NULL,NULL,'UNUSED',NULL,0,$(date +%s));"; sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null; sleep 1
-AW="$APPS/Asker.app/Contents/MacOS/Asker"; PN=0
+AW="file://$APPS/Asker.app/"; PN=0
 asker() { local l="$OUT/asker-$PN.txt"; open -n -a "$APPS/Asker.app" --args --log "$l" "$@"; }
 # probe WORDS STATE steps... : one start of the app, the questions while it runs, and what it wrote down
 probe() {
-  local w="$1" s="$2"; shift 2; PN=$((PN+1)); echo; echo "-- probe $PN: $w, macOS has $s ($*)"
-  pkill -x Asker; clearq; state "$AW" test.Asker "$s"; asker "$@"; watchq "${SECS:-6}"; shot "probe-$PN"; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; list_
-  echo "COUNT probe $PN, $w, $s: $Q"
+  local w="$1" s="$2"; shift 2; PN=$((PN+1)); LP=$(pics); echo; echo "-- probe $PN: $w, macOS has $s ($*)"
+  pkill -x Asker; clearq; state "$AW" "$s"; asker "$@"; watchq "${SECS:-6}"; shot "probe-$PN"; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; list_ "$AW"
+  echo "COUNT probe $PN, $w, $s: $Q questions, $(($(pics) - LP)) looks"
 }
 section "what macOS does by itself"
 probe "the list of windows alone" old content
@@ -25,7 +25,7 @@ probe "eight pictures at once" old picture:8
 probe "eight pictures at once" forgotten picture:8
 SECS=7 probe "one picture, a moment later seven at once" old picture:1 wait:0.3 picture:7
 probe "four pictures at once" old picture:4
-A=$Q; answer Allow; watchq 2; echo "COUNT four at once, after one Allow: $Q of $A"; sed 's/^/    /' "$OUT/asker-$PN.txt" | tail -4 | cut -c1-200; list_
+A=$Q; answer Allow; watchq 2; echo "COUNT four at once, after one Allow: $Q of $A"; sed 's/^/    /' "$OUT/asker-$PN.txt" | tail -4 | cut -c1-200; list_ "$AW"
 for i in $(seq 1 12); do [ "$(qs)" = 0 ] && break; answer Allow || break; done
 PN=$((PN+1)); echo "-- probe $PN: four pictures at once after it was allowed"; pkill -x Asker; sleep 0.5; asker picture:4; watchq 5; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; echo "COUNT probe $PN, four pictures after it was allowed: $Q"
 SECS=8 probe "one picture, refused, then one more" old picture:1 wait:12 picture:1; answer Settings; sleep 1; shot probe-refused; killall "System Settings" 2>/dev/null; watchq 8; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; list_; echo "COUNT after a refusal and one more picture: $Q"

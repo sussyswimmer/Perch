@@ -1,7 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 // Temporary: an app that takes pictures of the screen, to see what macOS does when it wants to ask first.
-// Args: --log FILE, then in this order: content, picture:N (N at the same time), wait:SECONDS
+// Args: --log FILE, then in this order: content, picture:N (N at the same time), row:N (N one after the other), wait:SECONDS
 var steps = Array(CommandLine.arguments.dropFirst()), log = "/dev/null"
 if steps.first == "--log" { log = steps[1]; steps.removeFirst(2) }
 if !FileManager.default.fileExists(atPath: log) { FileManager.default.createFile(atPath: log, contents: nil) }
@@ -30,6 +30,10 @@ Task {
                     _ = await timed("picture \(n)") { try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, excludingWindows: []), configuration: set) }
                 }
             }
+        case "row":
+            guard let c = await timed("content for the row", { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) }), let d = c.displays.first else { break }
+            let set = SCStreamConfiguration(); set.width = 320; set.height = 180; var good = 0
+            for n in 1...Int(p[1])! { if (try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, excludingWindows: []), configuration: set)) != nil { good += 1 }; if n % 10 == 0 { say("\(n) in a row, \(good) came") } }
         case "wait": try? await Task.sleep(nanoseconds: UInt64(Double(p[1])! * 1e9))
         default: say("? \(s)")
         }
