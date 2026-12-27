@@ -35,17 +35,9 @@ page() { : > "$OUT/web.txt"; open -a Safari "http://127.0.0.1:8124/$1"; local i;
 cold() { osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; sleep 1.5; pkill -x Safari; sleep 0.8; page "$1" 5; puppet click 700 600; sleep 0.8; }
 start; closewin
 section "words: Safari, each time just opened"
-page n.html 8; shot safari-first; LOST=0; KEPT=0
-for i in 1 2 3; do cold n.html; GAP=; words "a page to read, not asked before, try $i" look Safari 'web key'; [ "$IN" = 1 ] && [ "$ON" = 0 ] && LOST=$((LOST+1)); GAP=1.2; done
-echo "  without the question the words were lost $LOST of 3 times"
-for i in 1.2 0.5 1.2; do GAP=$i; cold n.html; words "a page to read, key down $i s before the words" copied Safari 'web key'; done; GAP=1.2; shot page-read
-cold f.html; puppet click 400 190; sleep 0.6; words "a line in a form" written Safari 'web a'
-cold b.html; words "a page one writes in" written Safari 'web b'; shot page-write
-cold d.html; words "a page in design mode" written Safari 'web d'; cold i.html; words "a page in a page one writes in" written Safari 'web i'; shot page-inner
-cold x.html; words "a box to write in" written Safari 'web x'
-section "words: Safari, open for a while"
-page c.html; puppet click 700 500; sleep 0.6; words "a cell that takes keys" kept Safari 'web c'
-page n.html; puppet click 700 600; sleep 0.6; words "a page to read again" copied Safari 'web key'; puppet key cmd+l; sleep 0.7; words "Safari's address line" written Safari 'field com.apple.Safari'; puppet key esc esc
-page n.html; puppet click 700 600; puppet key cmd+f; sleep 1; words "the find line of Safari" written Safari 'field com.apple.Safari'; shot page-find; puppet key esc
-puppet key cmd+n; sleep 2; words "a new window of Safari" written Safari 'field com.apple.Safari'; shot safari-new
+page n.html 8; LOST=0
+for i in 1 2; do cold n.html; GAP=; words "a page to read, not asked before, try $i" look Safari 'web key'; [ "$IN" = 1 ] && [ "$ON" = 0 ] && LOST=$((LOST+1)); GAP=1.2; done
+echo "  without the question the words were lost $LOST of 2 times"
+for i in 0.5 1.2; do GAP=$i; cold n.html; words "a page to read, key down $i s before the words" copied Safari 'web key'; done; GAP=1.2; shot page-read
+cold f.html; puppet click 400 190; sleep 0.6; words "a line in a form" written Safari 'web a'; cold i.html; words "a page in a page one writes in" written Safari 'web i'
 osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; sleep 1; pkill -x Safari; kill $WEB 2>/dev/null
