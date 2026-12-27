@@ -84,34 +84,6 @@ struct TallySheet: Codable, Identifiable, Equatable {
     /// Lines with something on them.
     var filledLines: Int { lines.reduce(0) { $0 + ($1.text.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1) } }
     var isBlank: Bool { filledLines == 0 }
-
-    /// The lines of a new text. Lines before the first change and after the last keep their ids,
-    /// and so does each changed line that still stands where it stood, so a reference survives
-    /// typing anywhere else in the sheet.
-    static func lines(for text: String, keeping old: [TallyLine]) -> [TallyLine] {
-        let parts = text.components(separatedBy: "\n")
-        var head = 0
-        while head < parts.count, head < old.count, parts[head] == old[head].text { head += 1 }
-        var tail = 0
-        while tail < parts.count - head, tail < old.count - head, parts[parts.count - 1 - tail] == old[old.count - 1 - tail].text { tail += 1 }
-        let changedOld = old.count - head - tail
-        var out: [TallyLine] = []
-        out.reserveCapacity(parts.count)
-        for (i, part) in parts.enumerated() {
-            if i < head {
-                out.append(old[i])
-            } else if i >= parts.count - tail {
-                out.append(old[old.count - (parts.count - i)])
-            } else if i - head < changedOld {
-                var line = old[i]
-                line.text = part
-                out.append(line)
-            } else {
-                out.append(TallyLine(text: part))
-            }
-        }
-        return out
-    }
 }
 
 @MainActor
@@ -200,12 +172,18 @@ final class TallyStore: ObservableObject {
 
     func sheet(_ id: UUID) -> TallySheet? { sheets.first { $0.id == id } }
 
+    /// The lines that left each sheet since Perch opened, so they come back as the lines they were.
+    private var memories: [UUID: TallyMemory] = [:]
+    func memory(of id: UUID) -> TallyMemory { memories[id] ?? TallyMemory() }
+
     // MARK: Changes
 
-    func setText(_ text: String, of id: UUID) {
+    /// A new text for a sheet: where it was changed, and the lines a paste brought with it.
+    func setText(_ text: String, of id: UUID, edit: TallyEdit? = nil, back: [TallyLine] = []) {
         guard let index = sheets.firstIndex(where: { $0.id == id }) else { return }
-        let lines = TallySheet.lines(for: text, keeping: sheets[index].lines)
+        let lines = TallySheet.lines(for: text, keeping: sheets[index].lines, memory: memory(of: id), edit: edit, back: back)
         guard lines != sheets[index].lines else { return }
+        memories[id, default: TallyMemory()].note(from: sheets[index].lines, to: lines, text: text)
         sheets[index].lines = lines
         sheets[index].edited = Date()
         saveSoon()
@@ -243,6 +221,7 @@ final class TallyStore: ObservableObject {
 
     func delete(_ id: UUID) {
         sheets.removeAll { $0.id == id }
+        memories[id] = nil
         if current == id { current = ordered.first?.id }
         if sheets.isEmpty { add() }
         save()

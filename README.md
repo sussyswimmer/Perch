@@ -72,8 +72,9 @@ sheet has its lines, an answer beside every line that has one, and a total at it
   back to the last divider or total. Command-T puts a subtotal in.
 - Tags: `$20 lunch #food`, then `total of #food` or `average of #food`.
 - Answers: double-click an answer to use it in a line below. It stays a reference, so it changes when that answer
-  does. Command-\ refers to the nearest answer above. Option-double-click copies an answer, and a right-click sets
-  the decimal places of its line.
+  does, also after the lines are moved or a change is undone. Lines copied together refer to each other where they are
+  pasted, in another sheet too. A reference pasted without its line becomes the figure it showed. Command-\ refers to
+  the nearest answer above. Option-double-click copies an answer, and a right-click sets the decimal places of its line.
 - The foot: the total of the sheet, or its average, count or median. A click on it chooses which.
 - The sheet's menu: Copy with Answers (Shift-Command-C), Copy as Image, and Export as plain text, PDF or HTML.
   Shorten Large Numbers writes 1.2M for 1,200,000. A Definition Sheet lends its names, and units of your own such
@@ -550,6 +551,7 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/Tally*.swift`: Calculator, still named Tally in the code. `TallyEngine.swift` reads a line (with
   `TallyUnits`, `TallyDates`, `TallyFunctions` and `TallyFormat`), `TallyStore.swift` keeps the sheets, `TallyEditor.swift` and
   `TallyWindow.swift` are the sheet and its two windows, `TallyReferences.swift` the answers used in other lines,
+  `TallyMemory.swift` how a line that is moved, pasted or undone stays the line they point at,
   `TallyExport.swift` copying and saving, `TallyTile.swift` the Dock tile, `TallyCheck.swift` the checks
 - `Scripts/make-icon.sh`: regenerates the app icon
 

@@ -115,10 +115,11 @@ final class TallyTextView: NSTextView {
     var onAnswerDoubleClick: ((NSPoint) -> Bool)?
     /// Adds the sheet's own commands to the text menu, for a click at a point.
     var extendMenu: ((NSMenu, NSPoint) -> Void)?
-    /// A selection with references in it: as shown, for other apps, and as stored, for Tally.
-    var copyText: ((NSRange) -> (shown: String, stored: String)?)?
+    /// A selection with references in it: as shown, for other apps, and as stored, for Tally, with
+    /// the lines behind it.
+    var copyText: ((NSRange) -> (shown: String, stored: String, copied: TallyCopied)?)?
     /// Puts copied or dropped Tally text in at a range. True when it was used.
-    var pasteStored: ((String, NSRange) -> Bool)?
+    var pasteStored: ((String, TallyCopied?, NSRange) -> Bool)?
     /// The pointer moved over the text, or left it (nil): a name shows what it stands for.
     var onHover: ((NSPoint?) -> Void)?
     /// The stretch before the caret that completing replaces; nil leaves it to the text view.
@@ -157,15 +158,16 @@ final class TallyTextView: NSTextView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         if sender.draggingSource is TallyAnswerView, let text = sender.draggingPasteboard.string(forType: TallyRefs.pasteboardType), let pasteStored {
             let at = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
-            return pasteStored(text, NSRange(location: at, length: 0))
+            return pasteStored(text, nil, NSRange(location: at, length: 0))
         }
         return super.performDragOperation(sender)
     }
 
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         if let found = copyText?(selectedRange()) {
-            pboard.declareTypes([TallyRefs.pasteboardType, .string], owner: nil)
+            pboard.declareTypes([TallyRefs.pasteboardType, TallyRefs.copiedType, .string], owner: nil)
             pboard.setString(found.stored, forType: TallyRefs.pasteboardType)
+            if let data = try? JSONEncoder().encode(found.copied) { pboard.setData(data, forType: TallyRefs.copiedType) }
             pboard.setString(found.shown, forType: .string)
             return true
         }
@@ -174,7 +176,8 @@ final class TallyTextView: NSTextView {
 
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         if type == TallyRefs.pasteboardType, let text = pboard.string(forType: type), let pasteStored {
-            return pasteStored(text, rangeForUserTextChange)
+            let copied = pboard.data(forType: TallyRefs.copiedType).flatMap { try? JSONDecoder().decode(TallyCopied.self, from: $0) }
+            return pasteStored(text, copied, rangeForUserTextChange)
         }
         return super.readSelection(from: pboard, type: type)
     }
@@ -235,6 +238,13 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
     private var lines: [TallyLine] = []
     /// Where each line starts, in UTF-16 units of the text.
     private var lineStarts: [Int] = [0]
+    /// The length of that text.
+    private var lineLength = 0
+    /// The changes the text view has announced since the sheet was last read from it: where, and
+    /// how much text took the place of what stood there.
+    private var announced: [(range: NSRange, length: Int)] = []
+    /// The lines a paste is about to put in, with the ids they take.
+    private var bringing: [TallyLine] = []
     private var results: [UUID: LineResult] = [:]
     /// The results in the order of the lines, for the total at the foot.
     private var ordered: [LineResult] = []
@@ -346,7 +356,7 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         view.onAnswerDoubleClick = { [weak self] point in self?.answerAreaDoubleClick(at: point) ?? false }
         view.extendMenu = { [weak self] menu, point in self?.extend(menu, at: point) }
         view.copyText = { [weak self] range in self?.copyText(range) }
-        view.pasteStored = { [weak self] text, range in self?.pasteStored(text, at: range) ?? false }
+        view.pasteStored = { [weak self] text, copied, range in self?.pasteStored(text, copied: copied, at: range) ?? false }
         view.onHover = { [weak self] point in self?.hover(at: point) }
         view.completionRange = { [weak self] in self?.completionRange() }
     }
@@ -371,6 +381,7 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
             referenceToken($0, shown: TallyReferenceAttachment.missing)
         })
         textView.undoManager?.removeAllActions()
+        announced = []
         updateLineStarts(textView.string)
         let end = (textView.string as NSString).length
         textView.setSelectedRange(NSRange(location: end, length: 0))
@@ -400,7 +411,7 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         let shown = textView.string
         let text = textView.textStorage.map { TallyRefs.stored($0) } ?? shown
         let store = TallyStore.shared
-        store.setText(text, of: id)
+        store.setText(text, of: id, edit: lastEdit(length: (shown as NSString).length), back: bringing)
         lines = store.sheet(id)?.lines ?? TallySheet.lines(for: text, keeping: lines)
         updateLineStarts(shown)
         // The answers move with their lines at once, and again once the text view has finished its
@@ -410,13 +421,27 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         evaluateSoon()
     }
 
+    /// Where the text was changed, when it was one change and it is known which.
+    private func lastEdit(length: Int) -> TallyEdit? {
+        defer { announced = [] }
+        guard announced.count == 1, let change = announced.first, NSMaxRange(change.range) <= lineLength,
+              lineLength - change.range.length + change.length == length else { return nil }
+        return TallyEdit(of: change.range, starts: lineStarts, length: lineLength)
+    }
+
     func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+        let goes = mayChange(textView, in: range, to: text)
+        if goes, let text { announced.append((range, (text as NSString).length)) }
+        return goes
+    }
+
+    private func mayChange(_ textView: NSTextView, in range: NSRange, to text: String?) -> Bool {
         guard !placingReference, let text else { return true }
         // Undo and redo put back what was there, references included.
         if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing { return true }
         // Text with {ref:<id>} in it, from the sheets' file or another app, goes in as references
         // or as the answers they stood for, never as text the engine would read as a reference.
-        if text.contains("{ref:"), !TallyRefs.split(text).refs.isEmpty { return !pasteStored(text, at: range) }
+        if text.contains("{ref:"), !TallyRefs.split(text).refs.isEmpty { return !pasteStored(text, copied: nil, at: range) }
         // Pasted, dropped or served text with other line breaks goes in with newlines instead.
         guard TallyLines.needsCleaning(text) else { return true }
         textView.insertText(TallyLines.clean(text), replacementRange: range)
@@ -441,18 +466,11 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
             if unit == 10 { starts.append(offset) }
         }
         lineStarts = starts
+        lineLength = offset
     }
 
     /// The line a character offset falls on.
-    private func lineIndex(at offset: Int) -> Int {
-        var low = 0
-        var high = lineStarts.count - 1
-        while low < high {
-            let mid = (low + high + 1) / 2
-            if lineStarts[mid] <= offset { low = mid } else { high = mid - 1 }
-        }
-        return low
-    }
+    private func lineIndex(at offset: Int) -> Int { TallyEdit.line(at: offset, starts: lineStarts) }
 
     /// Puts the caret at the end of a line, as a click on its answer does.
     func moveCaret(toLine index: Int) {
@@ -780,9 +798,7 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
     /// Unlinks every reference on a line.
     func unlinkLine(_ index: Int) {
         guard index < lineStarts.count, let storage = textView.textStorage else { return }
-        let start = lineStarts[index]
-        let end = index + 1 < lineStarts.count ? lineStarts[index + 1] - 1 : storage.length
-        unlink(in: NSRange(location: start, length: max(0, end - start)))
+        unlink(in: NSRange(location: lineStarts[index], length: max(0, lineEnd(index) - lineStarts[index])))
     }
 
     func lineHasReferences(_ index: Int) -> Bool { index < lines.count && lines[index].text.contains("{ref:") }
@@ -805,31 +821,48 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         return nil
     }
 
-    private func copyText(_ range: NSRange) -> (shown: String, stored: String)? {
+    private func copyText(_ range: NSRange) -> (shown: String, stored: String, copied: TallyCopied)? {
         guard let storage = textView.textStorage, NSMaxRange(range) <= storage.length, TallyRefs.hasReferences(storage, in: range) else { return nil }
-        return (TallyRefs.shown(storage, in: range), TallyRefs.stored(storage, in: range))
+        // The lines copied whole, so they can refer to each other where they are pasted.
+        let rows = lineIndex(at: range.location)...lineIndex(at: NSMaxRange(range))
+        let copied = rows.map { index -> TallyLine? in
+            guard index < lines.count, lineStarts[index] >= range.location, lineEnd(index) <= NSMaxRange(range) else { return nil }
+            return lines[index]
+        }
+        var figures: [String: String] = [:]
+        storage.enumerateAttribute(.attachment, in: range) { value, _, _ in
+            guard let ref = value as? TallyReferenceAttachment, ref.shown != TallyReferenceAttachment.missing else { return }
+            let text = literal(for: ref.line)
+            figures[ref.line.uuidString] = text.isEmpty ? ref.shown : text
+        }
+        return (TallyRefs.shown(storage, in: range), TallyRefs.stored(storage, in: range), TallyCopied(lines: copied, figures: figures))
     }
 
-    /// Copied or dropped Tally text. A reference to a line above where it lands stays a reference;
-    /// any other becomes the answer it showed.
-    private func pasteStored(_ stored: String, at range: NSRange) -> Bool {
-        guard !textView.hasMarkedText() else { return false }
-        let here = lineIndex(at: range.location)
-        var above = Set(lines.prefix(here).map(\.id))
-        let piece = NSMutableAttributedString()
-        for (index, part) in TallyLines.clean(stored).components(separatedBy: "\n").enumerated() {
-            if index > 0 {
-                // The line the paste starts in keeps its id, and stands above the pasted lines after the first.
-                if here < lines.count { above.insert(lines[here].id) }
-                piece.append(NSAttributedString(string: "\n", attributes: TallyPalette.base))
-            }
-            piece.append(TallyRefs.attributed(part, attributes: TallyPalette.base) { id in
-                above.contains(id)
-                    ? referenceToken(id, shown: results[id]?.answer ?? TallyReferenceAttachment.missing)
-                    : NSAttributedString(string: literal(for: id), attributes: TallyPalette.base)
-            })
+    /// Where a line ends, before its return.
+    private func lineEnd(_ index: Int) -> Int { index + 1 < lineStarts.count ? lineStarts[index + 1] - 1 : lineLength }
+
+    /// Copied or dropped Tally text. A reference to a line above where it lands, or to a line
+    /// copied with it, stays a reference; any other becomes the answer it showed.
+    private func pasteStored(_ stored: String, copied: TallyCopied?, at range: NSRange) -> Bool {
+        guard !textView.hasMarkedText(), let id = sheetID, let storage = textView.textStorage, NSMaxRange(range) <= storage.length else { return false }
+        let first = lineIndex(at: range.location)
+        let last = lineIndex(at: NSMaxRange(range))
+        guard last < lines.count else { return false }
+        let before = NSRange(location: lineStarts[first], length: range.location - lineStarts[first])
+        let after = NSRange(location: NSMaxRange(range), length: lineEnd(last) - NSMaxRange(range))
+        let place = TallyPlace(first: first, before: TallyRefs.stored(storage, in: before), last: last, after: TallyRefs.stored(storage, in: after))
+        let paste = TallySheet.pasting(TallyLines.clean(stored), copied: copied, into: lines, at: place, memory: TallyStore.shared.memory(of: id),
+                                       edit: TallyEdit(of: range, starts: lineStarts, length: lineLength)) { ref in
+            // One that showed a dash where it was copied goes on showing one.
+            if let copied { return copied.figures[ref.uuidString] }
+            let text = literal(for: ref)
+            return text.isEmpty ? nil : text
         }
-        replace(range, with: piece)
+        bringing = paste.back
+        defer { bringing = [] }
+        replace(range, with: TallyRefs.attributed(paste.text, attributes: TallyPalette.base) { ref in
+            referenceToken(ref, shown: results[ref]?.answer ?? TallyReferenceAttachment.missing)
+        })
         return true
     }
 
