@@ -64,7 +64,7 @@ enum SwoopRules {
         (.pay, ["buy", "pay", "purchase", "place order", "place your order", "place my order", "order now", "confirm order", "complete order", "complete your order", "complete my order", "finish order",
                 "place the order", "confirm your order", "confirm my order", "confirm the order", "submit order", "submit your order", "submit my order", "submit the order", "finalize order", "place sell order", "place buy order", "pre-order", "preorder",
                 "confirm payment", "make payment", "make a payment", "complete payment", "send payment", "submit payment", "approve payment", "authorize payment", "authorise payment", "checkout",
-                "donate", "subscribe", "start subscription", "confirm subscription", "resume subscription", "free trial", "day trial", "try free for", "start trial", "start my trial", "start your trial",
+                "donate", "subscribe", "subscribe now", "start subscription", "confirm subscription", "resume subscription", "free trial", "day trial", "try free for", "start trial", "start my trial", "start your trial",
                 "renew", "upgrade now", "upgrade plan", "upgrade to pro", "upgrade to plus", "upgrade to premium", "upgrade to business", "upgrade to team", "upgrade to max", "upgrade to ultra",
                 "upgrade to enterprise", "upgrade to unlimited", "upgrade to paid", "upgrade to a paid", "confirm upgrade", "confirm trade", "confirm swap", "cash out",
                 "place bid", "place a bid", "bid now", "confirm bid", "send money", "transfer", "withdraw", "add funds", "add money", "top up",
@@ -96,7 +96,8 @@ enum SwoopRules {
         (.submit, ["confirm", "merge", "xác nhận", "确认", "確認"]),
     ]
 
-    private static let answers = ["reply", "reply all", "trả lời", "回复", "回覆"]
+    // "Reply all" is only in mail, where it opens a draft.
+    private static let answers = ["reply", "trả lời", "回复", "回覆"]
     private static let asking: Set<String> = ["how", "what", "why", "when", "where", "who", "which", "can", "could", "do", "does", "is", "are", "will", "should"]
     private static let agreeing: Set<String> = ["yes", "i", "ok", "click", "save", "continue", "agree", "accept", "confirm", "xác"]
     private static let mailers: Set<String> = ["com.apple.mail", "com.microsoft.outlook", "com.readdle.smartemail-mac", "com.readdle.sparkdesktop", "com.mimestream.mimestream"]
@@ -162,29 +163,57 @@ enum SwoopRules {
     static func about(_ question: String) -> Set<SwoopStake> {
         // What is quoted is what the mail says, and what stands before or after the question tells about
         // it: "The mail reads: “I will buy the tickets.” Send it?" is about sending.
-        let unquoted = plain(question.replacingOccurrences(of: #"“[^”]*”|"[^"]*""#, with: "“”", options: .regularExpression))
+        let unquoted = willing(question.replacingOccurrences(of: #"“[^”]*”|"[^"]*""#, with: "“”", options: .regularExpression))
         var asked = unquoted
         if let mark = unquoted.lastIndex(of: "?") {
             asked = String(unquoted[..<mark])
             if let start = asked.range(of: #"[.!?:;]”? (?!.*[.!?:;]”? )"#, options: .regularExpression) { asked = String(asked[start.upperBound...]) }
         }
-        for text in [asked, unquoted, plain(question)] { if let found = named(in: text) { return [found.group] } }
+        for text in [asked, unquoted, willing(question)] {
+            guard let (stake, phrase) = named(in: text) else { continue }
+            // "Shall I draft a reply?" is no yes to sending it. "Shall I write a reply and send it?" is one.
+            let clear = !drafts.contains(phrase) || words.contains { $0.0.group == stake.group && $0.1.contains { holds(text, $0) } }
+            return clear ? [stake.group] : []
+        }
         return []
     }
 
+    /// The question without what it says will not happen: "I will stop before I place the order", "nothing
+    /// is sent yet". A yes to that is none to the order.
+    private static func willing(_ question: String) -> String {
+        plain(question).replacingOccurrences(of: #"\b(?:not|never|nothing|without|before|until|[a-z]+n['’]t|không|chưa|trước khi)\b[^,.;:!?“”"\n]*"#, with: " ", options: .regularExpression)
+    }
+
+    /// Pages and offers, which a question names without meaning to pay, and words that are as often about a draft.
+    private static let places = ["checkout", "free trial", "day trial"]
+    private static let drafts = answers + ["replace", "replace all", "merge"]
+
+    /// Whether a yes to the model's question is one to this step, which comes as Perch would ask about it.
+    /// Those words cover only a button that says the same and nothing more: "Shall I go on to the
+    /// checkout?" covers "Proceed to checkout" and not "Place your order".
+    static func covers(_ question: String, _ stake: SwoopStake, _ step: String) -> Bool {
+        if about(question).contains(stake.group) { return true }
+        let asked = willing(question), step = plain(step)
+        return (places + drafts).contains { word in
+            guard holds(asked, word), holds(step, word) else { return false }
+            let rest = step.replacingOccurrences(of: word, with: " ")
+            return !words.contains { $0.1.contains { holds(rest, $0) } }
+        }
+    }
+
     /// The step that is named first.
-    private static func named(in text: String) -> SwoopStake? {
-        var first: (at: String.Index, length: Int, stake: SwoopStake)?
+    private static func named(in text: String) -> (stake: SwoopStake, phrase: String)? {
+        var first: (at: String.Index, phrase: String, stake: SwoopStake)?
         func look(_ stake: SwoopStake, _ phrase: String) {
             guard let at = find(phrase, in: text) else { return }
-            if let first, first.at < at || (first.at == at && first.length >= phrase.count) { return }
-            first = (at, phrase.count, stake)
+            if let first, first.at < at || (first.at == at && first.phrase.count >= phrase.count) { return }
+            first = (at, phrase, stake)
         }
-        for (stake, list) in words { for phrase in list { look(stake, phrase) } }
+        for (stake, list) in words { for phrase in list where !places.contains(phrase) { look(stake, phrase) } }
         for (stake, list) in alone where stake != .pay { for phrase in list where !sure.contains(phrase) { look(stake, phrase) } }
         // "Book the 7:05 flight?", but not "Shall I add the book to the list?".
         for phrase in ["book", "reserve", "sell", "bid", "rent", "upgrade"] where text.hasPrefix(phrase + " ") { look(.pay, phrase) }
-        return first?.stake
+        return first.map { ($0.stake, $0.phrase) }
     }
     /// They say that something goes ahead, not what.
     private static let sure: Set<String> = ["confirm", "xác nhận", "确认", "確認"]
@@ -238,8 +267,8 @@ enum SwoopRules {
         }
         // Anything else that is long is there to be read: the headline "How to delete a file". A link
         // that pays can be a little longer: "Start your free trial".
-        // On a link or a tab "Book" and "Sell" only lead there.
-        guard list.count <= 5, label.count <= 60, !["book", "reserve", "sell"].contains(label), let found = stake(label), list.count <= 3 || found == .pay else { return nil }
+        // On a link or a tab "Book" and "Sell" only lead there, and "Reply" opens a draft, as in Gmail.
+        guard list.count <= 5, label.count <= 60, !(["book", "reserve", "sell"] + answers).contains(label), let found = stake(label), list.count <= 3 || found == .pay else { return nil }
         return found
     }
 

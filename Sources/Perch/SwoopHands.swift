@@ -273,7 +273,7 @@ final class SwoopHands: SwoopWorld {
     /// Sorts of steps that one yes covers for the whole request.
     private var granted = Set<SwoopStake>()
     /// A yes to the model's own question. It covers one step of that sort, soon after.
-    private var pass: (groups: Set<SwoopStake>, left: Int)?
+    private var pass: (question: String, left: Int)?
     private var woken = Set<pid_t>()
     private var met = Set<pid_t>()
 
@@ -384,6 +384,9 @@ final class SwoopHands: SwoopWorld {
 
     // MARK: Acting
 
+    /// The person said something more. A yes from before it may have been to another step.
+    func heard() { pass = nil }
+
     func act(_ act: SwoopAct) async throws -> String {
         while waits() { try await Task.sleep(for: .seconds(0.1)) }
         // "No, not that one" has to come before the click it is about, so the model reads it first.
@@ -483,7 +486,7 @@ final class SwoopHands: SwoopWorld {
     @discardableResult
     private func consent(_ stake: SwoopStake, _ words: String) async throws -> Bool {
         guard asks || stake.always, !granted.contains(stake) else { return false }
-        if let pass, pass.groups.contains(stake.group) {
+        if let pass, SwoopRules.covers(pass.question, stake, words) {
             self.pass = nil
             return false
         }
@@ -507,7 +510,8 @@ final class SwoopHands: SwoopWorld {
         let answer = try await question(words, kind)
         switch (kind, answer) {
         case (.confirm, .yes):
-            pass = (SwoopRules.about(words), 6)
+            // Words said just before the yes may have changed the step.
+            pass = unread() ? nil : (words, 6)
             return "The user said yes."
         case (_, .yes): return "The user said yes."
         case (.confirm, .no): return "The user said no."

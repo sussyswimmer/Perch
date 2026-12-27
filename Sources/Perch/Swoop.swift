@@ -211,6 +211,7 @@ final class Swoop: ObservableObject {
         }
         if working, let run {
             run.hear(words)
+            hands?.heard()
             step = "Heard: " + words
             refresh()
             return
@@ -437,6 +438,7 @@ final class Swoop: ObservableObject {
                 // The question came up while they spoke, so this is no answer to it: "go ahead" was said
                 // of something else. The model hears the words, and the question stays.
                 run?.hear(words)
+                hands?.heard()
             } else {
                 ask(words)
             }
