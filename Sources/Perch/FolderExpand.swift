@@ -242,8 +242,10 @@ final class FolderOverlay: ObservableObject {
             // What was dragged lands a moment after the button is let go.
             try? await Task.sleep(nanoseconds: 100_000_000)
             guard let self, self.token == mine, let panel = self.panel else { return }
+            ProofLog.say("after a drag, key \(panel.isKeyWindow)")
             if panel.isKeyWindow { panel.resignKey() }
             panel.makeKey()
+            ProofLog.say("and then \(panel.isKeyWindow)")
         }
     }
 

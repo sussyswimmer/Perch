@@ -184,6 +184,7 @@ final class PreviewController: ObservableObject {
     // MARK: Hover flow
 
     func iconEntered(id: String, app: NSRunningApplication?, name: String, icon: NSImage, anchor: CGPoint) {
+        ProofLog.say("icon \(name) open \(app != nil)")
         hoverID = id
         hideTask?.cancel()
         showTask?.cancel()
@@ -226,6 +227,7 @@ final class PreviewController: ObservableObject {
     }
 
     func close() {
+        if isVisible { ProofLog.say("preview closes") }
         showTask?.cancel()
         hideTask?.cancel()
         generation += 1
@@ -375,6 +377,7 @@ final class PreviewController: ObservableObject {
     }
 
     private func show() {
+        ProofLog.say("preview shows")
         position()
         panel?.orderFrontRegardless()
     }

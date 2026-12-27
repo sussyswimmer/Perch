@@ -54,22 +54,63 @@ struct HoverTracker: NSViewRepresentable {
     }
 
     final class TrackingView: NSView {
+        static let all = NSHashTable<TrackingView>.weakObjects()
         var onChange: ((Bool) -> Void)?
+        private var area: NSTrackingArea?
+        private(set) var inside = false
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
+            Self.all.add(self)
+            ProofLog.say("areas \(spot)")
+            if ProofLog.way > 0, let area, trackingAreas.contains(area) { return }
             trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(
-                rect: .zero,
-                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                owner: self,
-                userInfo: nil
-            ))
+            var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+            if ProofLog.way > 1 { options.insert(.mouseMoved) }
+            let made = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
+            addTrackingArea(made)
+            area = made
         }
 
-        override func mouseEntered(with event: NSEvent) { onChange?(true) }
-        override func mouseExited(with event: NSEvent) { onChange?(false) }
+        override func mouseEntered(with event: NSEvent) { tell(true, "entered") }
+        override func mouseMoved(with event: NSEvent) { if !inside { tell(true, "moved") } }
+        override func mouseExited(with event: NSEvent) { tell(false, "exited") }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func tell(_ now: Bool, _ how: String) {
+            ProofLog.say("\(how) \(spot)")
+            if ProofLog.way > 1, now == inside { return }
+            inside = now
+            onChange?(now)
+        }
+
+        private var spot: String {
+            let r = convert(bounds, to: nil)
+            return "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height)) window \(window?.windowNumber ?? 0)"
+        }
+
+        /// Compares what the views of a window were told with where the pointer is.
+        static func check(_ window: NSWindow) {
+            let at = window.mouseLocationOutsideOfEventStream
+            for view in all.allObjects where view.window === window {
+                let now = view.visibleRect.contains(view.convert(at, from: nil))
+                guard now != view.inside else { continue }
+                if now, NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) != window.windowNumber { continue }
+                if ProofLog.way > 2 { view.tell(now, "checked") } else { ProofLog.say("differs, the pointer is \(now ? "in" : "out of") \(view.spot)") }
+            }
+        }
+    }
+}
+
+/// Only for a test on a Mac: writes down what the pointer did, and chooses between ways to follow it.
+enum ProofLog {
+    static let way = UserDefaults.standard.integer(forKey: "proof.way")
+    private static let file: UnsafeMutablePointer<FILE>? = UserDefaults.standard.string(forKey: "proof.log").flatMap { fopen($0, "a") }
+
+    static func say(_ words: @autoclosure () -> String) {
+        guard let file else { return }
+        fputs(String(format: "%.3f ", Date().timeIntervalSince1970) + words() + "\n", file)
+        fflush(file)
     }
 }
 

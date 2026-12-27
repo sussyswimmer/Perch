@@ -133,6 +133,7 @@ final class DockController {
         guard value != hidden else { return }
         hidden = value
         DockUI.shared.hidden = value
+        ProofLog.say("dock \(value ? "hides" : "comes")")
         if value {
             PreviewController.shared.close()
             HoverCards.shared.dockLeft(panel)
@@ -155,6 +156,7 @@ final class DockController {
             DockUI.shared.draggingTile = nil
         }
         let mouse = NSEvent.mouseLocation
+        HoverTracker.TrackingView.check(panel)
         // Safety net: close a preview the pointer has left, even if a mouse-exit was never delivered.
         if let previewFrame = PreviewController.shared.visibleFrame {
             let near = panel.frame.insetBy(dx: -16, dy: -16).contains(mouse)
