@@ -50,6 +50,7 @@ one dot for every quarter hour (every five minutes when wide), lit up to now, wi
 - Links for Shortcuts and scripts: `perch://daylight/on?range=Workday`, `perch://daylight/off?range=Workday`,
   `perch://daylight/set?range=Workday&days=mon,tue,wed&start=09:00&end=17:30` (or `days=all`), and
   `perch://daylight/add?name=Study&start=19:00&end=21:00` (today only, or tomorrow once that time has passed).
+  In a name, a space is written `%20`, & is `%26` and + is `%2B`; the links Settings copies have that done.
 - `daylight.json` in Application Support/Perch holds the progress now (name, fraction, minutes left, start, end),
   for Get File in Shortcuts.
 

@@ -414,12 +414,10 @@ final class Daylight: ObservableObject {
         guard !demo, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         var items: [String: String] = [:]
         for item in parts.queryItems ?? [] {
-            if let value = item.value { items[item.name.lowercased()] = value.trimmingCharacters(in: .whitespaces) }
+            if let value = item.value { items[item.name.lowercased()] = value }
         }
         let command = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
-        let index = items["range"].flatMap { name in
-            settings.ranges.firstIndex { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }
-        }
+        let index = items["range"].flatMap { Self.index(of: $0, in: settings.ranges) }
         switch command {
         case "on", "off":
             guard let index else { return complain("No range is named " + (items["range"] ?? "in the link")) }
@@ -448,7 +446,7 @@ final class Daylight: ObservableObject {
             guard let start = items["start"].flatMap(ClockTime.init(text:)), let end = items["end"].flatMap(ClockTime.init(text:)) else {
                 return complain("Give start and end as 19:00 and 21:00")
             }
-            let name = String((items["name"] ?? "").prefix(40))
+            let name = String((items["name"] ?? "").trimmingCharacters(in: .whitespaces).prefix(40))
             let date = Date()
             let today = calendar.startOfDay(for: date)
             func occurrence(on day: Date) -> (Date, Date)? {
@@ -467,6 +465,21 @@ final class Daylight: ObservableObject {
         default:
             complain("Use on, off, set or add")
         }
+    }
+
+    /// A link that names a range: "perch://daylight/on?range=Work%20%26%20Study". Everything but plain
+    /// letters and digits is coded, so the name comes back as it is, whatever is in it.
+    nonisolated static func link(_ command: String, range name: String) -> String {
+        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return "perch://daylight/" + command + "?range=" + (name.addingPercentEncoding(withAllowedCharacters: plain) ?? "")
+    }
+
+    /// The range a link names: the one of just that name, or else one that differs only in capitals
+    /// and in spaces around it.
+    nonisolated static func index(of name: String, in ranges: [DayRange]) -> Int? {
+        func bare(_ text: String) -> String { text.trimmingCharacters(in: .whitespaces) }
+        return ranges.firstIndex { $0.name == name }
+            ?? ranges.firstIndex { bare($0.name).compare(bare(name), options: .caseInsensitive) == .orderedSame }
     }
 
     /// Weekdays from "mon,tue,wed" or "all".
@@ -790,6 +803,14 @@ enum DaylightCheck {
         report(minute == ["meeting"] && again.isEmpty, "12 a range that ends is found once, also inside another", minute.joined(separator: ", "))
         report(afternoonAsleep == ["study", "meeting", "work"], "12 all that ended during a sleep, in order", afternoonAsleep.joined(separator: ", "))
         report(nightAsleep == ["late", "morning"], "12 an end past midnight is found the next day", nightAsleep.joined(separator: ", "))
+
+        // 13
+        let names = ["Workday", "Work & Study", "a+b=c", "100% #1", "Bob's; day?/", "Ca đêm", " spaces ", ""]
+        let named = names.map { DayRange(name: $0) }
+        let back = names.map { name in
+            URLComponents(string: Daylight.link("on", range: name))?.queryItems?.first?.value.flatMap { Daylight.index(of: $0, in: named) }
+        }
+        report(back == Array(names.indices), "13 a copied link finds the range of that name, whatever is in it")
 
         print(failures == 0 ? "All cases passed" : String(failures) + " failed")
         exit(failures == 0 ? 0 : 1)
