@@ -61,8 +61,9 @@ var keep: [NSWindow] = []
 let high = NSScreen.screens[0].frame.height
 if args[1] == "behind" {
     app.setActivationPolicy(.regular)
-    let w = NSWindow(contentRect: NSRect(x: 100, y: high - 900, width: 1700, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
-    let v = Back(frame: NSRect(x: 0, y: 0, width: 1700, height: 700)); w.contentView = v; w.makeKeyAndOrderFront(nil); w.makeFirstResponder(v)
+    let low = args.count > 2 ? CGFloat(Double(args[2]) ?? 900) : 900
+    let w = NSWindow(contentRect: NSRect(x: 100, y: high - low, width: 1700, height: low - 200), styleMask: [.titled], backing: .buffered, defer: false)
+    let v = Back(frame: NSRect(x: 0, y: 0, width: 1700, height: low - 200)); w.contentView = v; w.makeKeyAndOrderFront(nil); w.makeFirstResponder(v)
     keep.append(w); app.activate(ignoringOtherApps: true)
 } else {
     app.setActivationPolicy(.accessory)
