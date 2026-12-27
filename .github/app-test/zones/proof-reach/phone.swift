@@ -25,7 +25,8 @@ final class D: NSObject, WKNavigationDelegate {
             w.evaluateJavaScript("document.getElementById('title').textContent + ' | ' + document.getElementById('detail').textContent") { v, _ in
                 let now = v as? String ?? "?"
                 if now != self.last { print(String(format: "  %5.1f s: ", Date().timeIntervalSince(self.began)) + now); self.last = now; self.since = Date() }
-                guard Date().timeIntervalSince(self.since) > 5 || Date().timeIntervalSince(self.began) > 60 else { return }
+                let quiet = Date().timeIntervalSince(self.since) > 5 && !now.hasPrefix("Carrying")
+                guard quiet || Date().timeIntervalSince(self.began) > 110 else { return }
                 t.invalidate()
                 w.takeSnapshot(with: nil) { image, _ in
                     if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out)) }

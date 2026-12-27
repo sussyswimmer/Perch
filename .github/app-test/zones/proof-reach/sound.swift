@@ -51,12 +51,13 @@ let source = AVAudioSourceNode(format: format) { _, _, count, list in
     return noErr
 }
 engine.attach(source); engine.connect(source, to: engine.mainMixerNode, format: format)
-// Every = seconds between short sounds of about one second; the sound is closed in between.
+// Every = seconds between short sounds, each Long seconds; the sound is closed in between.
 let every = Double(Bundle.main.object(forInfoDictionaryKey: "Every") as? String ?? "0") ?? 0
+let long = Double(Bundle.main.object(forInfoDictionaryKey: "Long") as? String ?? "1") ?? 1
 func begin() { do { try engine.start() } catch { NSLog("no sound: \(error)") } }
 begin()
 if every > 0 {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { engine.stop() }
-    Timer.scheduledTimer(withTimeInterval: every, repeats: true) { _ in begin(); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { engine.stop() } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + long) { engine.stop() }
+    Timer.scheduledTimer(withTimeInterval: every, repeats: true) { _ in begin(); DispatchQueue.main.asyncAfter(deadline: .now() + long) { engine.stop() } }
 }
 let app = NSApplication.shared; app.setActivationPolicy(.regular); app.run()

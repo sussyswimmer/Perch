@@ -1,5 +1,5 @@
 # Temporary: answers in place of the AI service, so the launcher can be tested without a key.
-import http.server, json, ssl, sys, time
+import http.server, json, socket, ssl, sys, threading, time
 cert, key, LOG, OUT = sys.argv[1:5]
 def log(*a):
     with open(LOG, "a") as f: f.write("%.2f %s\n" % (time.time() % 1000, " ".join(map(str, a))))
@@ -35,6 +35,21 @@ class H(http.server.BaseHTTPRequestHandler):
             self.ev({"type": "content_block_stop", "index": i})
         self.ev({"type": "message_delta", "delta": {"stop_reason": "tool_use" if calls else "end_turn"}, "usage": {"output_tokens": 9}})
         self.ev({"type": "message_stop"}); log("answered", first, "calls", len(calls))
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 443), H); s.daemon_threads = True
-c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(cert, key); s.socket = c.wrap_socket(s.socket, server_side=True)
+# Name lookups for the stand-in: its address, and nothing for every other kind of record.
+def names():
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 5354))
+    while True:
+        q, who = u.recvfrom(2048); end = q.index(b"\0", 12) + 5; kind = int.from_bytes(q[end - 4:end - 2], "big"); a = kind == 1
+        u.sendto(q[:2] + b"\x81\x80\0\1" + (b"\0\1" if a else b"\0\0") + b"\0\0\0\0" + q[12:end] + (b"\xc0\x0c\0\1\0\1\0\0\0\x05\0\4\x7f\0\0\1" if a else b""), who); log("lookup kind", kind)
+threading.Thread(target=names, daemon=True).start()
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(cert, key)
+class S(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    def finish_request(self, request, who):
+        try: request.settimeout(20); t = c.wrap_socket(request, server_side=True)
+        except OSError as e: log("handshake failed", e); return
+        t.settimeout(None); self.RequestHandlerClass(t, who, self)
+        try: t.close()
+        except OSError: pass
+s = S(("127.0.0.1", 443), H)
 log("ready"); s.serve_forever()
