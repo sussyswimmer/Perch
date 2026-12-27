@@ -577,7 +577,11 @@ final class SwoopHands: SwoopWorld {
         if let thing = spot.thing, SwoopRules.pastes(thing) { _ = try await writing() }
         guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing, in: spot.form) else { return landing }
         guard try await consent(stake, SwoopRules.question(stake, thing), foreign: SwoopRules.isForeign(thing)) else { return landing }
-        // Time went by while the person read it.
+        // Time went by while the person read it. A browser needs two looks here as well: at the first one it
+        // may still name what was there before.
+        _ = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
+        await Self.pause(0.12)
+        try Task.checkCancellation()
         let now = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
         guard let there = now.thing, SwoopRules.isSame(there, thing), self.landing(at: point).fits(landing) else { throw SwoopNo("The user agreed, but the screen has changed since. Look again before you click.") }
         return landing
