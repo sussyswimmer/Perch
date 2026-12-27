@@ -498,6 +498,7 @@ private struct InstalledAppRow: View {
 
 struct WidgetsPane: View {
     @ObservedObject private var locator = Locator.shared
+    @ObservedObject private var weather = WeatherService.shared
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var store = LayoutStore.shared
     @ObservedObject private var ui = DockUI.shared
@@ -531,9 +532,17 @@ struct WidgetsPane: View {
                     caption: locator.problem,
                     isOn: $prefs.weatherUseLocation
                 )
-                .onChange(of: prefs.weatherUseLocation) { WeatherService.shared.refresh(force: true) }
-                SettingsRow("City") {
-                    TextField("City", text: $prefs.weatherCity, prompt: Text(WeatherService.shared.cityQuery))
+                .onChange(of: prefs.weatherUseLocation) { weather.refresh(force: true) }
+                SettingsRow("City", caption: weather.cityNote) {
+                    if weather.choices.count > 1 {
+                        Menu("Other Places") {
+                            ForEach(weather.choices, id: \.self) { hit in
+                                Toggle(hit.title, isOn: Binding(get: { weather.isChosen(hit) }, set: { _ in weather.choose(hit) }))
+                            }
+                        }
+                        .filmMenu()
+                    }
+                    TextField("City", text: $prefs.weatherCity, prompt: Text(weather.usualCity))
                         .textFieldStyle(PaneFieldStyle())
                         .labelsHidden()
                         .frame(width: 180)

@@ -32,6 +32,48 @@ enum ClockText {
     }
 }
 
+/// Counts the times a date or an hour on show may have become wrong before its next turn: a new
+/// day, another time zone, a clock that was set, and the Mac waking up.
+@MainActor
+final class DayWatch: ObservableObject {
+    static let shared = DayWatch()
+    @Published private(set) var turns = 0
+
+    private init() {
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, .NSCalendarDayChanged] {
+            watch(name, NotificationCenter.default)
+        }
+        watch(NSWorkspace.didWakeNotification, NSWorkspace.shared.notificationCenter)
+    }
+
+    private func watch(_ name: Notification.Name, _ center: NotificationCenter) {
+        center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.turns += 1 }
+        }
+    }
+}
+
+/// What a clock or a calendar tile shows, drawn again every so many seconds from midnight on. It
+/// starts over in the new time zone after a change of zone, which a TimelineView alone would show
+/// only at its next turn.
+struct DayTimeline<Content: View>: View {
+    let step: TimeInterval
+    let content: (Date) -> Content
+    @ObservedObject private var watch = DayWatch.shared
+
+    init(every step: TimeInterval, @ViewBuilder content: @escaping (Date) -> Content) {
+        self.step = step
+        self.content = content
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: Calendar.current.startOfDay(for: Date()), by: step)) { context in
+            content(context.date)
+        }
+        .id(watch.turns)
+    }
+}
+
 private func openCalendarApp() {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") else { return }
     NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
@@ -45,8 +87,8 @@ struct DotClockTile: View {
     var body: some View {
         let wide = spec.size == .wide
         TileShell(spec.size) {
-            TimelineView(ClockText.schedule(seconds: wide)) { context in
-                let p = ClockText.parts(context.date, twentyFour: ClockText.twentyFour)
+            DayTimeline(every: wide ? 1 : 60) { date in
+                let p = ClockText.parts(date, twentyFour: ClockText.twentyFour)
                 DotDisplay(
                     text: wide ? p.hour + ":" + p.minute + ":" + p.second : p.hour + ":" + p.minute,
                     // Quieter than the apps and what is playing: a clock should not be the loudest tile.
@@ -68,8 +110,8 @@ struct DigitalClockTile: View {
 
     var body: some View {
         TileShell(spec.size) {
-            TimelineView(ClockText.schedule(seconds: false)) { context in
-                let p = ClockText.parts(context.date, twentyFour: ClockText.twentyFour)
+            DayTimeline(every: 60) { date in
+                let p = ClockText.parts(date, twentyFour: ClockText.twentyFour)
                 if spec.size == .compact {
                     VStack(spacing: -3 * t.u) {
                         Text(p.hour)
@@ -86,7 +128,7 @@ struct DigitalClockTile: View {
                             .minimumScaleFactor(0.7)
                         VStack(alignment: .leading, spacing: 3 * t.u) {
                             TileLabel(p.meridiem.isEmpty ? "24H" : p.meridiem)
-                            TileLabel(context.date.formatted(.dateTime.weekday(.abbreviated)))
+                            TileLabel(date.formatted(.dateTime.weekday(.abbreviated)))
                         }
                     }
                     .padding(.horizontal, 8 * t.u)
@@ -96,10 +138,6 @@ struct DigitalClockTile: View {
         .onTapGesture(perform: openCalendarApp)
         .help("Open Calendar")
     }
-}
-
-private func hourly() -> PeriodicTimelineSchedule {
-    .periodic(from: Calendar.current.startOfDay(for: Date()), by: 3600)
 }
 
 /// The color of a weekday name and of today: the accent of a look in color, else the ink at full strength.
@@ -113,8 +151,7 @@ struct DateTile: View {
 
     var body: some View {
         TileShell(spec.size) {
-            TimelineView(hourly()) { context in
-                let date = context.date
+            DayTimeline(every: 3600) { date in
                 let block = VStack(spacing: -2 * t.u) {
                     Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                         .font(t.mono(8.5, .bold))
@@ -154,8 +191,7 @@ struct MonthGridTile: View {
 
     var body: some View {
         TileShell(spec.size) {
-            TimelineView(hourly()) { context in
-                let date = context.date
+            DayTimeline(every: 3600) { date in
                 let calendar = Calendar.current
                 let day = calendar.component(.day, from: date)
                 let days = calendar.range(of: .day, in: .month, for: date)?.count ?? 30
@@ -218,8 +254,7 @@ struct DaysLeftTile: View {
 
     var body: some View {
         TileShell(spec.size) {
-            TimelineView(hourly()) { context in
-                let date = context.date
+            DayTimeline(every: 3600) { date in
                 let calendar = Calendar.current
                 let year = spec.size == .wide
                 let compact = spec.size == .compact
@@ -442,12 +477,12 @@ struct EventsTile: View {
         TileShell(spec.size) {
             HStack(spacing: 8 * t.u) {
                 if spec.size == .wide {
-                    TimelineView(hourly()) { context in
+                    DayTimeline(every: 3600) { date in
                         VStack(spacing: -2 * t.u) {
-                            Text(context.date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                            Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                                 .font(t.mono(8.5, .bold))
                                 .foregroundStyle(dayColor(t))
-                            Text(context.date.formatted(.dateTime.day()))
+                            Text(date.formatted(.dateTime.day()))
                                 .font(t.text(22, .bold))
                                 .monospacedDigit()
                         }

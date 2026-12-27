@@ -3,7 +3,7 @@ import CoreLocation
 import SwiftUI
 
 // Weather from Open-Meteo, which needs no account or key. The only thing sent is the place:
-// the city name once, to look up its coordinates, then the coordinates for each forecast.
+// a typed city once, to look up its coordinates, then the coordinates for each forecast.
 
 @MainActor
 final class WeatherService: ObservableObject {
@@ -30,7 +30,8 @@ final class WeatherService: ObservableObject {
         var sunset: Date?
         var hours: [Hour]
         var zone: TimeZone
-        var imperial: Bool
+        /// The wind is in miles an hour.
+        var miles: Bool
         /// Percent. Nil where the forecast does not say, as for the three below it.
         var humidity: Double?
         /// The direction the wind comes from, in degrees from north.
@@ -38,6 +39,20 @@ final class WeatherService: ObservableObject {
         /// The chance of rain this hour, in percent.
         var rain: Double?
         var uv: Double?
+        /// The state and the country, where they are known.
+        var area: String?
+        var made = Date()
+
+        /// The hours that are still to come.
+        func ahead(at now: Date = Date()) -> [Hour] { hours.filter { $0.time > now } }
+
+        /// How long ago this was the weather. Nil while it still passes for the weather now.
+        func age(at now: Date = Date(), short: Bool = false) -> String? {
+            let hours = Int(now.timeIntervalSince(made) / 3600)
+            guard hours >= 2 else { return nil }
+            if hours < 48 { return String(hours) + (short ? "h ago" : " hours ago") }
+            return String(hours / 24) + (short ? "d ago" : " days ago")
+        }
     }
 
     private struct Place: Codable {
@@ -45,6 +60,22 @@ final class WeatherService: ObservableObject {
         var name: String
         var latitude: Double
         var longitude: Double
+        var area: String?
+        /// The places with the typed name, to choose from in Settings. Nil in a place saved by
+        /// Perch 0.19.0 or older, which took the first answer.
+        var choices: [CityHit]?
+
+        init(query: String, name: String, latitude: Double, longitude: Double, area: String? = nil) {
+            self.query = query
+            self.name = name
+            self.latitude = latitude
+            self.longitude = longitude
+            self.area = area
+        }
+
+        init(query: String, hit: CityHit) {
+            self.init(query: query, name: hit.name, latitude: hit.latitude, longitude: hit.longitude, area: hit.area)
+        }
     }
 
     @Published private(set) var report: Report?
@@ -55,21 +86,80 @@ final class WeatherService: ObservableObject {
     private var fetched = Date.distantPast
     private var fetchedFor = ""
     private var demo = false
+    /// Asked to refresh while a report was loading.
+    private var again = false
+    private var typing: Task<Void, Never>?
+    /// The typed city that nobody knows.
+    private var missing: String?
 
     private init() {}
 
-    /// The city to show: the one typed in Settings, else the city this Mac's time zone is named after.
-    var cityQuery: String {
-        let typed = Prefs.shared.weatherCity.trimmingCharacters(in: .whitespaces)
-        if !typed.isEmpty { return typed }
-        return TimeZone.current.identifier.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? ""
+    /// The city typed in Settings. Empty for the one of the time zone.
+    private var typedCity: String { Prefs.shared.weatherCity.trimmingCharacters(in: .whitespaces) }
+
+    /// The city this Mac's time zone is named after, from the list of the globe. Nil for a zone
+    /// that has none, such as GMT.
+    private var zoneCity: Place? {
+        guard let city = Globe.mainCity(ofZone: TimeZone.current.identifier) else { return nil }
+        // Singapore needs no country behind it.
+        let area = city.country.hasPrefix(city.name) ? nil : city.country
+        return Place(query: "", name: city.name, latitude: city.latitude, longitude: city.longitude, area: area)
     }
 
-    var imperial: Bool {
-        switch Prefs.shared.weatherUnits {
+    /// What Settings shows in the empty field.
+    var usualCity: String { zoneCity?.name ?? "" }
+
+    /// The place found for the typed city, for Settings.
+    var cityNote: String? {
+        let typed = typedCity
+        guard !typed.isEmpty else { return nil }
+        guard let place = Self.saved(typed) else { return missing == typed ? Self.notFound : nil }
+        return [place.name, place.area].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The places with the typed name.
+    var choices: [CityHit] { Self.saved(typedCity)?.choices ?? [] }
+
+    func isChosen(_ hit: CityHit) -> Bool {
+        Self.saved(typedCity).map { hit.isAt($0.latitude, $0.longitude) } ?? false
+    }
+
+    /// Shows another of the places with the typed name.
+    func choose(_ hit: CityHit) {
+        let typed = typedCity
+        guard let old = Self.saved(typed) else { return }
+        var place = Place(query: typed, hit: hit)
+        place.choices = old.choices
+        Self.save(place)
+        // The report on show is for the other place.
+        fetchedFor = ""
+        objectWillChange.send()
+        refresh(force: true)
+    }
+
+    /// Called with every letter typed: looks the city up once the typing has paused.
+    func cityTyped() {
+        typing?.cancel()
+        typing = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            self?.refresh()
+        }
+    }
+
+    /// Set to System, degrees are what System Settings says for temperatures. The region alone does
+    /// not tell: Celsius can be chosen in the United States.
+    private var fahrenheit: Bool {
+        Self.fahrenheit(units: Prefs.shared.weatherUnits, chosen: UserDefaults.standard.string(forKey: "AppleTemperatureUnit"), american: american)
+    }
+    private var miles: Bool { Prefs.shared.weatherUnits == "imperial" || Prefs.shared.weatherUnits != "metric" && american }
+    private var american: Bool { Locale.current.measurementSystem == .us }
+
+    nonisolated static func fahrenheit(units: String, chosen: String?, american: Bool) -> Bool {
+        switch units {
         case "imperial": return true
         case "metric": return false
-        default: return Locale.current.measurementSystem == .us
+        default: return chosen.map { $0 == "Fahrenheit" } ?? american
         }
     }
 
@@ -85,9 +175,24 @@ final class WeatherService: ObservableObject {
         refresh()
     }
 
+    /// The place and the units a report is made for.
+    private var wanted: String {
+        let place: String
+        if Prefs.shared.weatherUseLocation, let fix = Locator.shared.fix {
+            place = String(format: "@%.2f,%.2f", fix.latitude, fix.longitude)
+        } else {
+            place = typedCity.isEmpty ? "zone " + TimeZone.current.identifier : typedCity
+        }
+        return place + (fahrenheit ? "|f" : "|c") + (miles ? "|mph" : "|km")
+    }
+
     /// Fetches when the report is older than 15 minutes, or made for another city or unit.
     func refresh(force: Bool = false) {
-        guard !demo, !loading, Power.shared.awake, LayoutStore.shared.uses([.weather]) else { return }
+        guard !demo, Power.shared.awake, LayoutStore.shared.uses([.weather]) else { return }
+        guard !loading else {
+            if force { again = true }
+            return
+        }
         // With the location setting on, the city is used only until the Mac knows where it is.
         var here: Place?
         if Prefs.shared.weatherUseLocation {
@@ -99,26 +204,35 @@ final class WeatherService: ObservableObject {
                 Locator.shared.request()
             }
         }
-        let key = (here.map { String(format: "@%.2f,%.2f", $0.latitude, $0.longitude) } ?? cityQuery) + (imperial ? "|i" : "|m")
+        let key = wanted
         guard force || key != fetchedFor || Date().timeIntervalSince(fetched) > 900 else { return }
         loading = true
-        let query = cityQuery
-        let imperial = imperial
+        let query = typedCity, zoneCity = zoneCity
+        let fahrenheit = fahrenheit, miles = miles
         Task {
             do {
                 let place: Place
                 if let here {
                     place = here
+                } else if query.isEmpty {
+                    guard let zoneCity else { throw Failure(message: "Set a city in Settings") }
+                    place = zoneCity
                 } else {
                     place = try await Self.place(for: query)
                 }
-                let new = try await Self.forecast(place, imperial: imperial)
+                let new = try await Self.forecast(place, fahrenheit: fahrenheit, miles: miles)
                 self.report = new
                 self.problem = nil
                 self.fetched = Date()
                 self.fetchedFor = key
             } catch let error as Failure {
                 if self.fetchedFor != key { self.report = nil }
+                if error.message == Self.notFound {
+                    // Asking again in a minute would not find it either.
+                    self.missing = query
+                    self.fetched = Date()
+                    self.fetchedFor = key
+                }
                 self.problem = error.message
             } catch {
                 if self.fetchedFor != key { self.report = nil }
@@ -127,8 +241,16 @@ final class WeatherService: ObservableObject {
                 self.fetched = .distantPast
             }
             self.loading = false
+            // Another city or unit was chosen meanwhile.
+            if self.again || self.wanted != key {
+                let force = self.again
+                self.again = false
+                self.refresh(force: force)
+            }
         }
     }
+
+    private static let notFound = "City not found"
 
     private struct Failure: Error {
         let message: String
@@ -141,32 +263,57 @@ final class WeatherService: ObservableObject {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Failure(message: "No weather data")
         }
+        // Too many questions, for one. Taken for an answer it would say that nobody knows the city.
+        if object["error"] as? Bool == true { throw Failure(message: "No weather data") }
         return object
     }
 
-    private static func place(for query: String) async throws -> Place {
-        guard !query.isEmpty else { throw Failure(message: "Set a city in Settings") }
-        if let data = UserDefaults.standard.data(forKey: "weather.place"),
-           let saved = try? JSONDecoder().decode(Place.self, from: data), saved.query == query {
-            return saved
-        }
-        var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
-        components.queryItems = [
-            URLQueryItem(name: "name", value: query),
-            URLQueryItem(name: "count", value: "1"),
-        ]
-        let root = try await json(components.url!)
-        guard
-            let first = (root["results"] as? [[String: Any]])?.first,
-            let latitude = (first["latitude"] as? NSNumber)?.doubleValue,
-            let longitude = (first["longitude"] as? NSNumber)?.doubleValue
-        else { throw Failure(message: "City not found") }
-        let place = Place(query: query, name: first["name"] as? String ?? query, latitude: latitude, longitude: longitude)
-        if let data = try? JSONEncoder().encode(place) { UserDefaults.standard.set(data, forKey: "weather.place") }
+    private static func saved(_ query: String) -> Place? {
+        guard !query.isEmpty, let data = UserDefaults.standard.data(forKey: "weather.place"),
+              let place = try? JSONDecoder().decode(Place.self, from: data), place.query == query
+        else { return nil }
         return place
     }
 
-    private static func forecast(_ place: Place, imperial: Bool) async throws -> Report {
+    private static func save(_ place: Place) {
+        if let data = try? JSONEncoder().encode(place) { UserDefaults.standard.set(data, forKey: "weather.place") }
+    }
+
+    /// The place of a typed city. It is looked up once and then kept.
+    private static func place(for query: String) async throws -> Place {
+        let old = saved(query)
+        if let old, old.choices != nil { return old }
+        let home = Locale.current.region?.identifier
+        let hits: [CityHit]
+        do {
+            hits = try await CityLookup.find(query, home: home, languages: CityLookup.languages) { name, language, count in
+                var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
+                components.queryItems = [
+                    URLQueryItem(name: "name", value: name),
+                    URLQueryItem(name: "count", value: String(count)),
+                    URLQueryItem(name: "language", value: language),
+                ]
+                return CityLookup.hits(try await json(components.url!))
+            }
+        } catch {
+            // Without a connection the place of an older Perch serves as it is.
+            guard let old else { throw error }
+            return old
+        }
+        let hit: CityHit?
+        if let old {
+            hit = CityLookup.kept(old.latitude, old.longitude, for: query, in: hits, home: home)
+        } else {
+            hit = hits.first
+        }
+        guard var place = hit.map({ Place(query: query, hit: $0) }) ?? old else { throw Failure(message: notFound) }
+        // Hamlets nobody has counted would only make the list long.
+        place.choices = Array(hits.filter { $0.people > 0 || $0.isAt(place.latitude, place.longitude) }.prefix(8))
+        save(place)
+        return place
+    }
+
+    private static func forecast(_ place: Place, fahrenheit: Bool, miles: Bool) async throws -> Report {
         var components = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         components.queryItems = [
             URLQueryItem(name: "latitude", value: String(format: "%.3f", place.latitude)),
@@ -176,8 +323,8 @@ final class WeatherService: ObservableObject {
             URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset"),
             URLQueryItem(name: "timezone", value: "auto"),
             URLQueryItem(name: "forecast_days", value: "2"),
-            URLQueryItem(name: "temperature_unit", value: imperial ? "fahrenheit" : "celsius"),
-            URLQueryItem(name: "wind_speed_unit", value: imperial ? "mph" : "kmh"),
+            URLQueryItem(name: "temperature_unit", value: fahrenheit ? "fahrenheit" : "celsius"),
+            URLQueryItem(name: "wind_speed_unit", value: miles ? "mph" : "kmh"),
         ]
         let root = try await json(components.url!)
         func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
@@ -211,7 +358,8 @@ final class WeatherService: ObservableObject {
         let days = hourly["is_day"] as? [Any] ?? []
         let now = Date()
         for (index, text) in times.enumerated() {
-            guard hours.count < 7, let time = formatter.date(from: text), time > now,
+            // More than are shown, for as long as no newer report can be had.
+            guard hours.count < 24, let time = formatter.date(from: text), time > now,
                   index < temps.count, let value = number(temps[index])
             else { continue }
             hours.append(Hour(
@@ -240,11 +388,12 @@ final class WeatherService: ObservableObject {
             sunset: firstDate("sunset"),
             hours: hours,
             zone: zone,
-            imperial: imperial,
+            miles: miles,
             humidity: number(current["relative_humidity_2m"]),
             windFrom: number(current["wind_direction_10m"]),
             rain: hourNow("precipitation_probability"),
-            uv: hourNow("uv_index")
+            uv: hourNow("uv_index"),
+            area: place.area
         )
     }
 
@@ -274,7 +423,7 @@ final class WeatherService: ObservableObject {
             sunrise: Calendar.current.date(bySettingHour: 7, minute: 32, second: 0, of: now),
             sunset: Calendar.current.date(bySettingHour: 17, minute: 16, second: 0, of: now),
             hours: (1...7).map { Hour(time: now.addingTimeInterval(Double($0) * 3600), temp: 17 - Double($0), code: $0 > 2 ? 61 : 2, day: $0 < 3) },
-            zone: .current, imperial: false, humidity: 60, windFrom: 270, rain: 10, uv: 3
+            zone: .current, miles: false, humidity: 60, windFrom: 270, rain: 10, uv: 3
         )
     }
 }
@@ -283,6 +432,7 @@ struct WeatherTile: View {
     let spec: TileSpec
     @ObservedObject private var service = WeatherService.shared
     @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var watch = DayWatch.shared
     @Environment(\.tile) private var t
 
     var body: some View {
@@ -309,8 +459,10 @@ struct WeatherTile: View {
             }
         }
         .onAppear { service.start() }
-        .onChange(of: prefs.weatherCity) { service.refresh() }
+        .onChange(of: prefs.weatherCity) { service.cityTyped() }
         .onChange(of: prefs.weatherUnits) { service.refresh() }
+        // Awake again, or in another time zone.
+        .onChange(of: watch.turns) { service.refresh() }
         .onTapGesture {
             if service.report == nil {
                 AppDelegate.shared?.showSettings(pane: .widgets)
@@ -330,7 +482,13 @@ struct WeatherTile: View {
             Divider()
             TileMenu(spec: spec)
         }
-        .help(service.report.map { $0.city + ": " + WeatherService.condition($0.code, day: $0.day).name } ?? "Weather")
+        .help(service.report.map(summary) ?? "Weather")
+    }
+
+    /// "Lisbon, Portugal: Clear", with its age when it is old.
+    private func summary(_ report: WeatherService.Report) -> String {
+        [report.city, report.area].compactMap { $0 }.joined(separator: ", ") + ": "
+            + [WeatherService.condition(report.code, day: report.day).name, report.age()].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func degrees(_ value: Double) -> String { String(Int(value.rounded())) + "°" }
@@ -347,7 +505,7 @@ struct WeatherTile: View {
     private func sentence(_ report: WeatherService.Report) -> some View {
         let condition = WeatherService.condition(report.code, day: report.day)
         let line = Text(degrees(report.temp)).foregroundColor(t.fg)
-            + Text(" now in ").foregroundColor(t.dim)
+            + Text(" " + (report.age() ?? "now") + " in ").foregroundColor(t.dim)
             + Text(report.city).foregroundColor(t.fg)
             + Text(" feels ").foregroundColor(t.dim)
             + Text(degrees(report.feels) + " " + condition.name).foregroundColor(t.fg)
@@ -377,6 +535,8 @@ struct WeatherTile: View {
             icon(report.code, day: report.day, size: 15)
             Text(degrees(report.temp)).font(t.text(15, .bold))
         }
+        // There is no room here to say how old it is.
+        .opacity(report.age() == nil ? 1 : 0.5)
     }
 
     private func medium(_ report: WeatherService.Report) -> some View {
@@ -388,7 +548,7 @@ struct WeatherTile: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 1 * t.u) {
                     icon(report.code, day: report.day, size: 14)
-                    Text("↑" + degrees(report.high) + " ↓" + degrees(report.low))
+                    Text(report.age(short: true) ?? "↑" + degrees(report.high) + " ↓" + degrees(report.low))
                         .font(t.mono(8, .semibold))
                         .foregroundStyle(t.dim)
                         .fixedSize()
@@ -407,7 +567,7 @@ struct WeatherTile: View {
                     Text(degrees(report.temp)).font(t.text(21, .bold)).fixedSize()
                     icon(report.code, day: report.day, size: 13)
                 }
-                Text(condition.name + " · Feels " + degrees(report.feels))
+                Text(condition.name + " · " + (report.age(short: true) ?? "Feels " + degrees(report.feels)))
                     .font(t.text(8))
                     .foregroundStyle(t.dim)
                     .lineLimit(1)
@@ -416,13 +576,13 @@ struct WeatherTile: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 2 * t.u) {
                 SunArc(report: report).frame(width: 40 * t.u, height: 19 * t.u)
-                Text(String(Int(report.wind.rounded())) + (report.imperial ? " mph" : " km/h"))
+                Text(String(Int(report.wind.rounded())) + (report.miles ? " mph" : " km/h"))
                     .font(t.mono(7.5, .semibold))
                     .foregroundStyle(t.dim)
                     .fixedSize()
             }
             HStack(spacing: 6 * t.u) {
-                ForEach(report.hours.prefix(3)) { hour in
+                ForEach(report.ahead().prefix(3)) { hour in
                     VStack(spacing: 2 * t.u) {
                         Text(hourLabel(hour.time, zone: report.zone))
                             .font(t.mono(7, .semibold))
@@ -473,6 +633,192 @@ private struct SunArc: View {
         .accessibilityLabel("Daylight")
     }
 }
+
+// MARK: Finding a typed city
+
+/// A place that has a typed name.
+struct CityHit: Codable, Hashable {
+    var name: String
+    /// The state or province.
+    var region: String?
+    var country: String?
+    /// The country in two letters.
+    var code: String?
+    var latitude: Double
+    var longitude: Double
+    /// How many people live there. 0 when nobody has counted.
+    var people: Int
+    /// What it is, in the letters of GeoNames: PPL and what begins with it is a town, PPLC a capital.
+    var kind: String
+    /// Its name in the Mac's own language, or the other name it was asked for by.
+    var alias: String?
+
+    /// "Texas, United States". A state named after its city is left out.
+    var area: String? {
+        let parts = [region.flatMap { $0.contains(name) ? nil : $0 }, country == name ? nil : country].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    var title: String { [name, area].compactMap { $0 }.joined(separator: ", ") }
+
+    func isAt(_ latitude: Double, _ longitude: Double) -> Bool {
+        abs(self.latitude - latitude) < 0.02 && abs(self.longitude - longitude) < 0.02
+    }
+}
+
+/// Works out which place someone means by a typed city.
+@MainActor
+enum CityLookup {
+    /// Asks for the places with a name, in a language, at most so many.
+    typealias Ask = (_ name: String, _ language: String, _ count: Int) async throws -> [CityHit]
+
+    /// The languages of this Mac apart from English, which is always asked first.
+    static var languages: [String] {
+        var out: [String] = []
+        for id in Locale.preferredLanguages {
+            guard let code = Locale(identifier: id).language.languageCode?.identifier, code != "en", !out.contains(code) else { continue }
+            out.append(code)
+        }
+        return Array(out.prefix(2))
+    }
+
+    /// The places meant by what was typed, the likeliest first. "Paris, Texas" and "London UK" say
+    /// where the city is.
+    static func find(_ text: String, home: String?, languages: [String], ask: Ask) async throws -> [CityHit] {
+        let parts = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let name = parts.first else { return [] }
+        let areas = parts.dropFirst().map(Globe.fold)
+        let hits = try await look(name, areas: areas, home: home, languages: languages, ask: ask)
+        let words = name.split(separator: " ")
+        guard hits.isEmpty, areas.isEmpty, words.count > 1 else { return hits }
+        // Nothing has the whole name: the last word or two may be the country, without a comma.
+        for tail in 1...min(2, words.count - 1) {
+            let area = Globe.fold(words.suffix(tail).joined(separator: " "))
+            let some = try await look(words.dropLast(tail).joined(separator: " "), areas: [area], home: home, languages: [], ask: ask)
+                .filter { isIn($0, area) }
+            if !some.isEmpty { return some }
+        }
+        return []
+    }
+
+    private static func look(_ name: String, areas: [String], home: String?, languages: [String], ask: Ask) async throws -> [CityHit] {
+        let count = areas.isEmpty ? 20 : 100, key = Globe.fold(name)
+        var hits: [CityHit] = []
+        func add(_ more: [CityHit]) {
+            for hit in more {
+                if let at = hits.firstIndex(where: { $0.isAt(hit.latitude, hit.longitude) }) {
+                    if hits[at].alias == nil || Globe.fold(hit.name) == key { hits[at].alias = hit.name }
+                } else {
+                    hits.append(hit)
+                }
+            }
+        }
+        add(try await ask(name, "en", count))
+        // The service tells "St. Petersburg" from "St Petersburg", which people do not.
+        if name.contains(".") { add(try await ask(name.replacingOccurrences(of: ".", with: ""), "en", count)) }
+        if let city = Globe.city(alsoNamed: name) {
+            add(try await ask(city.name, "en", count))
+            // The suburbs are near as well, so it is the largest there.
+            let near = hits.indices.filter { abs(hits[$0].latitude - city.latitude) < 0.3 && abs(hits[$0].longitude - city.longitude) < 0.3 }
+            if let at = near.max(by: { hits[$0].people < hits[$1].people }) {
+                hits[at].alias = name
+            } else {
+                hits.append(CityHit(
+                    name: city.name, country: city.country, latitude: city.latitude, longitude: city.longitude, people: 100_000, kind: "PPL", alias: name
+                ))
+            }
+        }
+        // A name in the person's own language is often known in that language only: in English
+        // Straßburg is a hamlet in Hesse.
+        for language in languages { add(try await ask(name, language, count)) }
+        return ranked(hits, name: key, areas: areas, home: home)
+    }
+
+    /// How well a place answers to a folded name: 2 for the very name, 1 for a name that goes on
+    /// after it, as Frankfurt am Main does.
+    private static func match(_ hit: CityHit, _ name: String) -> Double {
+        let keys = [hit.name, hit.alias].compactMap { $0.map(Globe.fold) }
+        // Panama is Panama City, and Washington is Washington D.C.
+        if keys.contains(name) || hit.kind == "PPLC" && keys.contains(where: { $0 == name + " city" || $0 == name + " dc" }) { return 2 }
+        return keys.contains { $0.hasPrefix(name + " ") } ? 1 : 0
+    }
+
+    /// Best first: in the named country, then large, with that name, near home, a capital.
+    static func ranked(_ hits: [CityHit], name: String, areas: [String], home: String?) -> [CityHit] {
+        func score(_ hit: CityHit) -> Double {
+            // A place the service answers with under another name has the typed one too, only unseen:
+            // Baroda is Vadodara as well as a small town.
+            var score = log10(Double(max(hit.people, 1))) + max(match(hit, name), 0.5)
+            if let home, hit.code == home { score += 1 }
+            if hit.kind == "PPLC" { score += 0.5 }
+            // A country, an island or an airport is meant only when no town of the name is large.
+            if !hit.kind.hasPrefix("PPL") { score -= 1.5 }
+            return score + 100 * Double(areas.filter { isIn(hit, $0) }.count)
+        }
+        return hits.map { ($0, score($0)) }.enumerated()
+            .sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+            .map(\.element.0)
+    }
+
+    /// The place to go on showing for a city an older Perch looked up. It took the first answer,
+    /// and that one stays unless it is plainly not what was meant: far smaller than the city of
+    /// that name, or not called by it at all. A town in the Mac's own country always stays. Nil
+    /// when it is not among the answers.
+    static func kept(_ latitude: Double, _ longitude: Double, for text: String, in hits: [CityHit], home: String?) -> CityHit? {
+        guard let best = hits.first, let old = hits.first(where: { $0.isAt(latitude, longitude) }) else { return nil }
+        if let home, old.code == home, old.people >= 1000 { return old }
+        let name = Globe.fold(text)
+        let small = best.people >= 100_000 && best.people >= 50 * old.people
+        let other = match(old, name) == 0 && match(best, name) > 0 && best.people >= 10_000
+        return small || other ? best : old
+    }
+
+    /// Whether a place is in a country, state or province named in one of the usual ways. The name is folded.
+    private static func isIn(_ hit: CityHit, _ area: String) -> Bool {
+        let region = Globe.fold(hit.region ?? ""), country = Globe.fold(hit.country ?? "")
+        if area == region || area == country || area == hit.code?.lowercased() { return true }
+        if hit.code == "US" || hit.code == "CA", states[area] == region { return true }
+        // Parts of the United Kingdom, which are in the answers as regions.
+        if ["england", "scotland", "wales", "northern ireland"].contains(area) { return false }
+        if Globe.countryNames[area] ?? area == Globe.countryNames[country] ?? country { return true }
+        guard let code = hit.code else { return false }
+        return [Locale.current, Locale(identifier: "en_US")].contains { $0.localizedString(forRegionCode: code).map(Globe.fold) == area }
+    }
+
+    /// The states and provinces people write in two letters after a city.
+    private static let states: [String: String] = {
+        let text = """
+        al alabama,ak alaska,az arizona,ar arkansas,ca california,co colorado,ct connecticut,de delaware,dc district of columbia,fl florida,
+        ga georgia,hi hawaii,id idaho,il illinois,in indiana,ia iowa,ks kansas,ky kentucky,la louisiana,me maine,md maryland,ma massachusetts,
+        mi michigan,mn minnesota,ms mississippi,mo missouri,mt montana,ne nebraska,nv nevada,nh new hampshire,nj new jersey,nm new mexico,
+        ny new york,nc north carolina,nd north dakota,oh ohio,ok oklahoma,or oregon,pa pennsylvania,ri rhode island,sc south carolina,
+        sd south dakota,tn tennessee,tx texas,ut utah,vt vermont,va virginia,wa washington,wv west virginia,wi wisconsin,wy wyoming,
+        ab alberta,bc british columbia,mb manitoba,nb new brunswick,nl newfoundland and labrador,ns nova scotia,on ontario,
+        pe prince edward island,qc quebec,sk saskatchewan
+        """
+        var out: [String: String] = [:]
+        for entry in text.split(separator: ",") {
+            let entry = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            out[String(entry.prefix(2))] = String(entry.dropFirst(3))
+        }
+        return out
+    }()
+
+    /// The places in an answer of the service.
+    static func hits(_ root: [String: Any]) -> [CityHit] {
+        (root["results"] as? [[String: Any]] ?? []).compactMap { entry in
+            guard let name = entry["name"] as? String, let latitude = (entry["latitude"] as? NSNumber)?.doubleValue,
+                  let longitude = (entry["longitude"] as? NSNumber)?.doubleValue
+            else { return nil }
+            return CityHit(
+                name: name, region: entry["admin1"] as? String, country: entry["country"] as? String, code: entry["country_code"] as? String,
+                latitude: latitude, longitude: longitude, people: (entry["population"] as? NSNumber)?.intValue ?? 0, kind: entry["feature_code"] as? String ?? ""
+            )
+        }
+    }
+}
+
+// MARK: Where the Mac is
 
 /// Where this Mac is, for the weather. Asked only with the location setting on.
 @MainActor

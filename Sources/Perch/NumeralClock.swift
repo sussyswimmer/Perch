@@ -15,8 +15,8 @@ struct NumeralClockTile: View {
     var body: some View {
         let side = t.h
         let shape = round ? AnyShape(Circle()) : AnyShape(Film.shape(t.radius))
-        TimelineView(ClockText.schedule(seconds: prefs.analogSeconds)) { context in
-            NumeralFace(date: context.date, seconds: prefs.analogSeconds, light: t.isLight, round: round, hand: handColor)
+        DayTimeline(every: prefs.analogSeconds ? 1 : 60) { date in
+            NumeralFace(date: date, seconds: prefs.analogSeconds, light: t.isLight, round: round, hand: handColor)
         }
         .frame(width: side, height: side)
         .background(t.isLight ? Color.white : Color.black)

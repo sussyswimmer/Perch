@@ -38,13 +38,11 @@ struct GlobeView: View {
     var body: some View {
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height)
+            let room = geometry.frame(in: .global)
+            let square = CGRect(x: room.midX - side / 2, y: room.midY - side / 2, width: side, height: side)
             GlobeCanvas(camera: camera, zoom: zoom, home: home, places: places, selected: selected, pointed: pointed, date: date, style: t)
                 .frame(width: side, height: side)
                 .contentShape(Circle())
-                .background(PointerTracker { point in
-                    guard dragStart == nil else { return }
-                    pointed = point.flatMap { place(at: $0, side: side) }
-                })
                 .gesture(
                     // One gesture for both: it is a drag once it has moved, else a click.
                     DragGesture(minimumDistance: 0)
@@ -65,16 +63,14 @@ struct GlobeView: View {
                         .onEnded { value in
                             if dragStart == nil, let place = place(at: value.startLocation, side: side) { choose(place) }
                             dragStart = nil
+                            // By now the pointer may have left the globe, or be over another place.
+                            follow(HoverCards.shared.pointer.value, over: square)
                         }
                 )
-                .onHoverAlways { inside in
-                    if inside {
-                        wheel.start { steps in zoom = min(max(zoom * pow(1.09, Double(steps)), 1), 6) }
-                    } else {
-                        wheel.stop()
-                    }
-                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onReceive(HoverCards.shared.pointer) { follow($0, over: square) }
+                // Nearer, another place is under a pointer that stands still.
+                .onChange(of: zoom) { follow(HoverCards.shared.pointer.value, over: square) }
         }
         .onDisappear { wheel.stop() }
         .onChange(of: selected) { _, place in
@@ -83,6 +79,21 @@ struct GlobeView: View {
         .accessibilityElement()
         .accessibilityLabel("Globe")
         .accessibilityHint("Click a place to see its time. The search field below finds a city by name.")
+    }
+
+    /// Names the place under the pointer, and lets the wheel zoom while the pointer is on the globe.
+    private func follow(_ spot: CGPoint?, over square: CGRect) {
+        guard dragStart == nil else { return }
+        guard let spot, square.contains(spot) else {
+            wheel.stop()
+            if pointed != nil { pointed = nil }
+            return
+        }
+        if !wheel.running {
+            wheel.start { steps in zoom = min(max(zoom * pow(1.09, Double(steps)), 1), 6) }
+        }
+        let next = place(at: CGPoint(x: spot.x - square.minX, y: spot.y - square.minY), side: square.width)
+        if pointed != next { pointed = next }
     }
 
     private func turn(to place: WorldPlace) {
@@ -162,36 +173,5 @@ private struct GlobeCanvas: View, Animatable {
             if let selected { pin(selected, 7, CardInk.sun(style), ring: 3.5) }
             if let pointed { pin(pointed, 5, style.fg, ring: 3) }
         }
-    }
-}
-
-/// Reports where the pointer is over a view, y down, also while another app is in front. Nil when it leaves.
-private struct PointerTracker: NSViewRepresentable {
-    let onMove: (CGPoint?) -> Void
-
-    func makeNSView(context: Context) -> Tracker {
-        let view = Tracker()
-        view.onMove = onMove
-        return view
-    }
-
-    func updateNSView(_ view: Tracker, context: Context) { view.onMove = onMove }
-
-    final class Tracker: NSView {
-        var onMove: ((CGPoint?) -> Void)?
-        override var isFlipped: Bool { true }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil
-            ))
-        }
-
-        override func mouseEntered(with event: NSEvent) { onMove?(convert(event.locationInWindow, from: nil)) }
-        override func mouseMoved(with event: NSEvent) { onMove?(convert(event.locationInWindow, from: nil)) }
-        override func mouseExited(with event: NSEvent) { onMove?(nil) }
     }
 }

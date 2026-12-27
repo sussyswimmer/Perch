@@ -209,8 +209,9 @@ enum Globe {
             guard abs(city.latitude - latitude) <= reach, TimeZone(identifier: city.zone) != nil else { continue }
             let away = distance(here, GlobePoint(latitude: city.latitude, longitude: city.longitude))
             guard away <= reach else { continue }
-            // A small city must be a good deal nearer than a large one to be the one meant.
-            let score = away + reach * 0.5 * Double(rank) / Double(cities.count)
+            // A small city must be a good deal nearer than a large one to be the one meant. The nearer
+            // the globe, the less so: then there is room to point at the small one itself.
+            let score = away + reach * reach * 0.09 * Double(rank) / Double(cities.count)
             if score < (best?.score ?? .infinity) { best = (city, score) }
         }
         if let best { return best.city.place }
@@ -226,7 +227,31 @@ enum Globe {
     private static let known = [
         "Asia/Kolkata": "Mumbai", "Asia/Calcutta": "Mumbai", "Asia/Saigon": "Ho Chi Minh City", "Asia/Ho_Chi_Minh": "Ho Chi Minh City",
         "Europe/Kiev": "Kyiv", "Asia/Katmandu": "Kathmandu", "Asia/Rangoon": "Yangon",
+        "Africa/Asmera": "Asmara", "America/Godthab": "Nuuk", "Asia/Ashkhabad": "Ashgabat", "Asia/Chungking": "Chongqing", "Asia/Dacca": "Dhaka",
+        "Asia/Macao": "Macau", "Asia/Thimbu": "Thimphu", "Asia/Ujung_Pandang": "Makassar", "Asia/Ulan_Bator": "Ulaanbaatar",
+        "Atlantic/Faeroe": "Faroe Islands", "Europe/Zaporozhye": "Zaporizhzhya", "Pacific/Enderbury": "Kanton", "Pacific/Ponape": "Palikir",
+        "Pacific/Truk": "Chuuk",
     ]
+
+    /// The towns zones are named after that are too small for the list of cities.
+    private static let towns: [GlobeCity] = {
+        let list: [(zone: String, name: String, country: String, latitude: Double, longitude: Double)] = [
+            ("America/Araguaina", "Araguaína", "Brazil", -7.19, -48.21), ("America/Argentina/Catamarca", "Catamarca", "Argentina", -28.47, -65.79),
+            ("America/Atka", "Atka", "United States of America", 52.20, -174.20), ("America/Catamarca", "Catamarca", "Argentina", -28.47, -65.79),
+            ("America/Coral_Harbour", "Coral Harbour", "Canada", 64.14, -83.17), ("America/Coyhaique", "Coyhaique", "Chile", -45.57, -72.07),
+            ("America/Ensenada", "Ensenada", "Mexico", 31.87, -116.60), ("America/Fort_Wayne", "Fort Wayne", "United States of America", 41.13, -85.13),
+            ("America/Goose_Bay", "Goose Bay", "Canada", 53.30, -60.33), ("America/Inuvik", "Inuvik", "Canada", 68.36, -133.72),
+            ("America/Nipigon", "Nipigon", "Canada", 49.02, -88.27), ("America/Pangnirtung", "Pangnirtung", "Canada", 66.15, -65.70),
+            ("America/Porto_Acre", "Porto Acre", "Brazil", -9.59, -67.53), ("America/Rainy_River", "Rainy River", "Canada", 48.72, -94.57),
+            ("America/Rankin_Inlet", "Rankin Inlet", "Canada", 62.81, -92.09), ("America/Shiprock", "Shiprock", "United States of America", 36.79, -108.69),
+            ("Asia/Srednekolymsk", "Srednekolymsk", "Russia", 67.46, 153.71), ("Atlantic/Jan_Mayen", "Jan Mayen", "Norway", 70.98, -8.50),
+            ("Australia/Currie", "Currie", "Australia", -39.93, 143.85), ("Europe/Tiraspol", "Tiraspol", "Moldova", 46.84, 29.63),
+            ("Europe/Uzhgorod", "Uzhhorod", "Ukraine", 48.62, 22.29),
+        ]
+        return list.map {
+            GlobeCity(name: $0.name, country: $0.country, latitude: $0.latitude, longitude: $0.longitude, zone: $0.zone, key: fold($0.name), countryKey: fold($0.country))
+        }
+    }()
 
     /// The last part of a zone's identifier, as words.
     static func zoneName(_ id: String) -> String {
@@ -234,14 +259,21 @@ enum Globe {
         return id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? id
     }
 
-    /// The city a time zone is known by: the one it is named after, else its largest.
+    /// The city a time zone is known by: the one it is named after, else its largest. Nil for a
+    /// zone that stands for no city, such as GMT.
+    static func mainCity(ofZone id: String) -> GlobeCity? {
+        let key = fold(zoneName(id))
+        // An older name of a zone, such as Asia/Calcutta, is not in the data: the city is, with the same time.
+        return cities.first { $0.zone == id && $0.key == key } ?? towns.first { $0.zone == id } ?? cities.first { $0.zone == id }
+            ?? cities.first { $0.key == key && sameTime($0.zone, id) }
+    }
+
+    /// The place that stands for a time zone. A zone without a city, such as US/Eastern, is put where the same time is kept.
     static func city(inZone id: String) -> WorldPlace {
-        let name = zoneName(id), key = fold(name)
-        // An old name of a zone, such as US/Eastern, is not in the data: a city that keeps the same time stands for it.
-        if let city = cities.first(where: { $0.zone == id && $0.key == key }) ?? cities.first(where: { $0.zone == id })
-            ?? cities.first(where: { $0.key == key && sameTime($0.zone, id) }) {
+        if let city = mainCity(ofZone: id) {
             return WorldPlace(zone: id, name: city.name, latitude: city.latitude, longitude: city.longitude)
         }
+        let name = zoneName(id)
         let near = cities.first { sameTime($0.zone, id) }
         let hours = Double((TimeZone(identifier: id) ?? .current).secondsFromGMT()) / 3600
         return WorldPlace(zone: id, name: name, latitude: near?.latitude ?? 0, longitude: near?.longitude ?? wrap(hours * 15))
@@ -256,7 +288,7 @@ enum Globe {
     }
 
     /// Text to compare names by: no case, accents or points, and one space between words.
-    private static func fold(_ text: String) -> String {
+    static func fold(_ text: String) -> String {
         var plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
         // Letters of their own, which folding leaves as they are.
         for (letter, base) in [("ø", "o"), ("ł", "l"), ("đ", "d"), ("ı", "i"), ("æ", "ae"), ("ß", "ss")] {
@@ -266,27 +298,60 @@ enum Globe {
         return plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Other names a city is looked for by, by its name in the data. All of them folded.
-    private static let otherNames = [
-        "St. Petersburg": "saint petersburg", "St. Paul": "saint paul", "St. Louis": "saint louis", "St. John's": "saint johns",
-        "Kyiv": "kiev", "Mumbai": "bombay", "Kolkata": "calcutta", "Ho Chi Minh City": "saigon", "Beijing": "peking",
-        "Copenhagen": "kobenhavn", "Gothenburg": "goteborg", "New York": "nyc", "Yangon": "rangoon", "Fort Worth": "ft worth", "Denpasar": "bali",
-        "Panaji": "goa", "Bengaluru": "bangalore",
+    /// Other names a city is looked for by, by its name in the data: old ones, short ones, and what
+    /// the city is called where it is.
+    private static let otherNames: [String: [String]] = [
+        "St. Petersburg": "Saint Petersburg|Санкт-Петербург", "St. Paul": "Saint Paul", "St. Louis": "Saint Louis", "St. John's": "Saint Johns",
+        "Kyiv": "Kiev|Київ|Киев", "Mumbai": "Bombay", "Kolkata": "Calcutta", "Ho Chi Minh City": "Saigon|Sài Gòn|Thành phố Hồ Chí Minh",
+        "Beijing": "Peking|北京", "Copenhagen": "København", "Gothenburg": "Göteborg", "New York": "NYC", "Yangon": "Rangoon",
+        "Fort Worth": "Ft Worth", "Denpasar": "Bali", "Panaji": "Goa", "Bengaluru": "Bangalore",
+        "Cologne": "Köln|Koeln", "Munich": "München|Muenchen", "Düsseldorf": "Duesseldorf", "Zürich": "Zuerich", "Nürnberg": "Nuremberg|Nuernberg",
+        "Hanover": "Hannover", "Vienna": "Wien", "Geneva": "Genève|Genf", "Basel": "Basle", "Bern": "Berne", "Warsaw": "Warszawa|Warschau",
+        "Kraków": "Cracow|Krakau", "Gdańsk": "Danzig", "Wrocław": "Breslau", "Prague": "Praha|Prag", "Rome": "Roma|Rom", "Milan": "Milano|Mailand",
+        "Naples": "Napoli|Neapel", "Turin": "Torino", "Florence": "Firenze|Florenz", "Genoa": "Genova", "Venice": "Venezia|Venedig",
+        "Seville": "Sevilla", "Lisbon": "Lisboa|Lissabon", "Brussels": "Bruxelles|Brussel|Brüssel", "Antwerpen": "Antwerp|Anvers", "Gent": "Ghent|Gand",
+        "The Hague": "Den Haag", "Helsinki": "Helsingfors", "Athens": "Athina|Αθήνα", "Thessaloniki": "Saloniki|Θεσσαλονίκη", "Bucharest": "București",
+        "Belgrade": "Beograd|Београд", "Sofia": "София", "Moscow": "Moskva|Moskau|Москва", "Lviv": "Lvov|Львів", "Odessa": "Odesa|Одеса", "Chișinău": "Kishinev",
+        "Nur-Sultan": "Astana", "Makkah": "Mecca", "Marrakesh": "Marrakech", "Cairo": "القاهرة", "Tel Aviv": "תל אביב", "Hanoi": "Hà Nội",
+        "Tokyo": "東京|東京都", "Osaka": "大阪", "Kyoto": "京都", "Yokohama": "横浜", "Nagoya": "名古屋", "Fukuoka": "福岡", "Sapporo": "札幌", "Kobe": "神戸",
+        "Seoul": "서울", "Busan": "Pusan|부산", "Incheon": "인천", "Shanghai": "上海", "Guangzhou": "广州", "Shenzhen": "深圳", "Chengdu": "成都",
+        "Taipei": "台北|臺北", "Hong Kong": "香港", "Singapore": "新加坡",
+    ].mapValues { $0.split(separator: "|").map { fold(String($0)) } }
+
+    /// The city someone means by another name than the one in the data, such as Vienna by Wien.
+    static func city(alsoNamed text: String) -> GlobeCity? {
+        let key = fold(text)
+        return cities.first { otherNames[$0.name]?.contains(key) == true }
+    }
+
+    /// Short and everyday names of countries, folded, with the start of the name they stand for.
+    static let countryNames = [
+        "us": "united states", "usa": "united states", "america": "united states", "united states of america": "united states",
+        "uk": "united kingdom", "gb": "united kingdom", "britain": "united kingdom", "great britain": "united kingdom",
+        "england": "united kingdom", "scotland": "united kingdom", "wales": "united kingdom", "northern ireland": "united kingdom",
+        "uae": "united arab emirates", "emirates": "united arab emirates", "holland": "netherlands", "the netherlands": "netherlands",
+        "korea": "south korea", "czech republic": "czechia", "burma": "myanmar", "turkiye": "turkey", "republic of turkiye": "turkey",
+        "deutschland": "germany", "espana": "spain", "italia": "italy", "osterreich": "austria", "schweiz": "switzerland", "suisse": "switzerland",
+        "polska": "poland", "sverige": "sweden", "norge": "norway", "danmark": "denmark", "suomi": "finland", "brasil": "brazil",
     ]
 
-    /// Cities for typed text: names that start with it, then names with a word that does, then the
-    /// small main places of the time zones, then countries.
+    /// Cities for typed text: those of a country by its everyday name, then names that start with
+    /// it, then names with a word that does, then the small main places of the time zones, then
+    /// the other countries.
     static func search(_ text: String, limit: Int) -> [GlobeCity] {
         let key = fold(text)
         guard !key.isEmpty else { return [] }
-        var ranked: [[GlobeCity]] = [[], [], [], []]
+        let country = countryNames[key]
+        var ranked: [[GlobeCity]] = [[], [], [], [], []]
         for (index, city) in cities.enumerated() where TimeZone(identifier: city.zone) != nil {
-            if city.key.hasPrefix(key) || otherNames[city.name]?.hasPrefix(key) == true {
-                ranked[index < GlobeData.sized ? 0 : 2].append(city)
+            if let country, city.countryKey.hasPrefix(country) {
+                ranked[0].append(city)
+            } else if city.key.hasPrefix(key) || otherNames[city.name]?.contains(where: { $0.hasPrefix(key) }) == true {
+                ranked[index < GlobeData.sized ? 1 : 3].append(city)
             } else if city.key.contains(" " + key) {
-                ranked[1].append(city)
+                ranked[2].append(city)
             } else if city.countryKey.hasPrefix(key) {
-                ranked[3].append(city)
+                ranked[4].append(city)
             }
         }
         return Array(ranked.joined().prefix(limit))

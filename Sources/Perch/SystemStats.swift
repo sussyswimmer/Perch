@@ -53,6 +53,15 @@ enum Fmt {
         return String(format: "%.0f MB", value / 1_048_576)
     }
 
+    /// Room on a disk. Counted in thousands, as Finder and everything else on the Mac does.
+    static func disk(_ bytes: Int64) -> String {
+        let gb = Double(bytes) / 1_000_000_000
+        if gb >= 999.5 { return String(format: "%.2f TB", gb / 1000) }
+        if gb >= 99.95 { return String(format: "%.0f GB", gb) }
+        if gb >= 0.9995 { return String(format: "%.1f GB", gb) }
+        return String(format: "%.0f MB", gb * 1000)
+    }
+
     static func rate(_ value: Double) -> String {
         if value >= 1_048_576 { return String(format: "%.1f MB/s", value / 1_048_576) }
         if value >= 1024 { return String(format: "%.0f KB/s", value / 1024) }
@@ -245,7 +254,7 @@ final class Sampler: @unchecked Sendable {
     private var smcTried = false
     private var tempKeys: [String] = []
     private var fanCount = 0
-    private var lastAppTime: [String: UInt64] = [:]
+    private var lastAppTime: [pid_t: UInt64] = [:]
     private var lastAppSample = Date()
     private var timebase = mach_timebase_info_data_t()
 
@@ -428,21 +437,43 @@ final class Sampler: @unchecked Sendable {
 
     // MARK: Apps
 
-    /// Adds up memory and processor time of every process that lives inside each app's bundle,
-    /// so an app's helper processes count toward the app.
+    private typealias Responsible = @convention(c) (pid_t) -> pid_t
+
+    /// Answers which process another one works for. Not in the public headers, so it is looked up
+    /// and may be missing.
+    private static let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
+        .map { unsafeBitCast($0, to: Responsible.self) }
+
+    private static func path(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+    }
+
+    /// Which app a process belongs to: the one whose bundle it is in, or for a service of macOS the
+    /// app it works for. The pages of Safari, and of every app that shows web pages, are such
+    /// services. What a person starts in Terminal is not, and stays out.
+    private static func owner(of pid: pid_t, _ prefixes: [String]) -> Int? {
+        guard let path = Self.path(of: pid) else { return nil }
+        if let index = prefixes.firstIndex(where: { path.hasPrefix($0) }) { return index }
+        guard path.contains(".xpc/"), let boss = responsible?(pid), boss > 0, boss != pid, let home = Self.path(of: boss) else { return nil }
+        return prefixes.firstIndex { home.hasPrefix($0) }
+    }
+
+    /// Adds up memory and processor time of every process that belongs to each app, so an app's
+    /// helper processes count toward the app.
     private func readApps(_ apps: [(name: String, path: String)], into snapshot: inout StatsSnapshot) {
         var pids = [pid_t](repeating: 0, count: 4096)
         let bytes = proc_listallpids(&pids, Int32(MemoryLayout<pid_t>.stride * pids.count))
         guard bytes > 0 else { return }
         let found = min(Int(bytes), pids.count)
         var memory: [String: UInt64] = [:]
-        var time: [String: UInt64] = [:]
-        var buffer = [CChar](repeating: 0, count: 4096)
+        var time: [pid_t: UInt64] = [:]
+        // Processor time since the last look. Counted by process: a page that closed must not make
+        // the sum of its app smaller than it was.
+        var spent: [String: UInt64] = [:]
         let prefixes = apps.map { $0.path + "/" }
         for pid in pids.prefix(found) where pid > 0 {
-            guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { continue }
-            let path = String(cString: buffer)
-            guard let index = prefixes.firstIndex(where: { path.hasPrefix($0) }) else { continue }
+            guard let index = Self.owner(of: pid, prefixes) else { continue }
             var usage = rusage_info_v4()
             let result = withUnsafeMutablePointer(to: &usage) { pointer in
                 pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
@@ -450,7 +481,9 @@ final class Sampler: @unchecked Sendable {
             guard result == 0 else { continue }
             let key = apps[index].path
             memory[key, default: 0] += usage.ri_phys_footprint
-            time[key, default: 0] += usage.ri_user_time + usage.ri_system_time
+            let used = usage.ri_user_time + usage.ri_system_time
+            time[pid] = used
+            if let before = lastAppTime[pid], used >= before { spent[key, default: 0] += used - before }
         }
         if timebase.denom == 0 { mach_timebase_info(&timebase) }
         let clock = Date()
@@ -461,9 +494,8 @@ final class Sampler: @unchecked Sendable {
         }
         if !lastAppTime.isEmpty, elapsed > 0.5 {
             let scale = Double(timebase.numer) / Double(max(timebase.denom, 1)) / 1_000_000_000
-            let loads: [AppLoad] = time.compactMap { key, value in
-                guard let old = lastAppTime[key], value >= old else { return nil }
-                return AppLoad(name: names[key] ?? "", path: key, value: Double(value - old) * scale / elapsed)
+            let loads = spent.map { key, value in
+                AppLoad(name: names[key] ?? "", path: key, value: Double(value) * scale / elapsed)
             }
             snapshot.topCPU = Array(loads.sorted { $0.value > $1.value }.prefix(3))
         }

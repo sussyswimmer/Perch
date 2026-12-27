@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // Widgets that open under the pointer. Resting on a widget of the dock makes the bar itself swell
@@ -95,6 +96,8 @@ final class HoverCards: ObservableObject {
     @Published private(set) var open = false
     /// True while text is being typed into the card, which then stays.
     var typing = false
+    /// Where the pointer is on the open card, y down from the top of the card window. Nil elsewhere.
+    let pointer = CurrentValueSubject<CGPoint?, Never>(nil)
     /// The name of the one popover a card itself opens.
     static let volume = "card.volume"
 
@@ -205,6 +208,16 @@ final class HoverCards: ObservableObject {
         }
     }
 
+    /// Tells the card where the pointer is. A view inside the card may never hear that the pointer
+    /// moved over it, so one view as large as the window reports here, and so does the dock's timer.
+    func point(_ mouse: CGPoint) {
+        var spot: CGPoint?
+        if open, let panel, onCard(mouse) {
+            spot = CGPoint(x: mouse.x - panel.frame.minX, y: panel.frame.maxY - mouse.y)
+        }
+        if spot != pointer.value { pointer.send(spot) }
+    }
+
     /// Whether a point of the screen is on the open card, or on the strip between it and the tiles.
     private func onCard(_ mouse: CGPoint) -> Bool {
         guard let card, let panel else { return false }
@@ -238,6 +251,7 @@ final class HoverCards: ObservableObject {
             if hovered == arrival.spec.id { begin(arrival) }
         }
         guard open, let card, let panel else { return false }
+        point(mouse)
         let place = card.place
         let x = place.fit(card.kind.size.width).x
         let area = CGRect(x: panel.frame.minX + x, y: panel.frame.maxY - Self.headroom, width: card.kind.size.width, height: card.kind.size.height)
@@ -330,6 +344,7 @@ final class HoverCards: ObservableObject {
         moveTask?.cancel()
         if panel?.isKeyWindow == true { panel?.resignKey() }
         withAnimation(Self.leaving) { open = false }
+        if pointer.value != nil { pointer.send(nil) }
         after(0.24) {
             guard gen == self.generation else { return }
             self.card = nil
@@ -375,12 +390,42 @@ private struct HoverCardsRoot: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.clear
+            Color.clear.background(PointerTracker { HoverCards.shared.point(NSEvent.mouseLocation) })
             if let card = cards.card {
                 HoverCardView(card: card, open: cards.open)
             }
         }
         .ignoresSafeArea()
+    }
+}
+
+/// Says that the pointer has come, moved or left, also while another app is in front.
+private struct PointerTracker: NSViewRepresentable {
+    let onMove: () -> Void
+
+    func makeNSView(context: Context) -> Tracker {
+        let view = Tracker()
+        view.onMove = onMove
+        return view
+    }
+
+    func updateNSView(_ view: Tracker, context: Context) { view.onMove = onMove }
+
+    final class Tracker: NSView {
+        var onMove: (() -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil
+            ))
+        }
+
+        override func mouseEntered(with event: NSEvent) { onMove?() }
+        override func mouseMoved(with event: NSEvent) { onMove?() }
+        override func mouseExited(with event: NSEvent) { onMove?() }
     }
 }
 
@@ -497,6 +542,8 @@ struct HoverCardView: View {
         var edge = shape
         edge.edge = true
         let line = place.bar.minY - (fit.floating ? 8 : 0)
+        // A card that grows out of the bar is square where it meets it.
+        let foot = fit.floating ? CardPlace.corner : 0
         return GeometryReader { room in
             // The gradient of the bar goes on through the card's foot; above the bar it holds its first color.
             let start = place.bar.minY / max(room.size.height, 1)
@@ -513,6 +560,13 @@ struct HoverCardView: View {
                         .transition(.opacity)
                 }
                 .frame(width: size.width, height: size.height)
+                // On macOS 26 a click between the words of a card went to the window behind. The fill above
+                // takes no clicks, so this pane does: nothing of it is clear, and it is not seen, as it
+                // has the color the fill has there.
+                .background(card.look.barColors[0], in: UnevenRoundedRectangle(
+                    topLeadingRadius: CardPlace.corner, bottomLeadingRadius: foot, bottomTrailingRadius: foot, topTrailingRadius: CardPlace.corner,
+                    style: .continuous
+                ))
                 .background {
                     // The pointer may cross the strip between the card and the widget.
                     Color.clear.onHoverAlways { HoverCards.shared.cardHover($0) }.padding(.bottom, fit.floating ? -16 : -8)
