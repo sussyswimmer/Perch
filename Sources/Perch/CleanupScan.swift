@@ -564,23 +564,34 @@ enum CleanupCheck {
             // The version reader and the appcast reader on made-up input, then the real check
             // (network: each app's appcast and itunes.apple.com).
             var wrong: [String] = []
-            let pairs: [(String, String, ComparisonResult)] = [("1.9", "1.10", .orderedAscending), ("2.0", "2", .orderedSame), ("3.5.10", "3.5.9", .orderedDescending), ("1.0b2", "1.0b10", .orderedAscending)]
+            let pairs: [(String, String, ComparisonResult)] = [
+                ("1.9", "1.10", .orderedAscending), ("2.0", "2", .orderedSame), ("3.5.10", "3.5.9", .orderedDescending), ("v1.0", "1.0", .orderedSame),
+                ("1.0b2", "1.0b10", .orderedAscending), ("1.0b2", "1.0", .orderedAscending), ("1.0", "1.0.0-beta", .orderedDescending),
+                ("2.0-rc1", "2.0", .orderedAscending), ("2.0-beta.3", "2.0-rc.1", .orderedAscending), ("1.1b1", "1.0", .orderedDescending),
+                ("1.0-mac", "1.0", .orderedSame), ("3.8 (5)", "3.8.1 (6)", .orderedAscending), ("3.8 (5)", "3.8", .orderedSame),
+            ]
             for (a, b, expected) in pairs where AppUpdates.compare(a, b) != expected { wrong.append(a + " vs " + b) }
             let feed = """
             <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
             <item><enclosure url="https://example.com/a.zip" sparkle:version="120" sparkle:shortVersionString="1.2"/></item>
             <item><sparkle:version>140</sparkle:version><sparkle:shortVersionString>1.4</sparkle:shortVersionString><enclosure url="https://example.com/b.zip"/></item>
+            <item><enclosure url="https://example.com/r.zip" sparkle:version="145" sparkle:shortVersionString="1.5rc1"/></item>
             <item><sparkle:channel>beta</sparkle:channel><enclosure url="https://example.com/c.zip" sparkle:version="150" sparkle:shortVersionString="1.5b1"/></item>
             <item><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion><enclosure url="https://example.com/d.zip" sparkle:version="160" sparkle:shortVersionString="1.6"/></item>
+            <item><enclosure url="https://example.com/e.zip" sparkle:os="windows" sparkle:version="170" sparkle:shortVersionString="1.7"/></item>
             </channel></rss>
             """
-            let newest = AppUpdates.newest(appcast: Data(feed.utf8))
-            if newest?.version != "140" || newest?.short != "1.4" { wrong.append("appcast gave " + (newest?.short ?? "nothing")) }
+            let items = AppUpdates.items(appcast: Data(feed.utf8)) ?? []
+            for (trying, version) in [(false, "140"), (true, "145")] {
+                let newest = AppUpdates.newest(items, unfinished: trying)
+                if newest?.version != version { wrong.append("appcast gave " + (newest?.short ?? "nothing") + (trying ? " to somebody with a beta" : "")) }
+            }
+            if AppUpdates.items(appcast: Data("<html><body>Sign in</body></html>".utf8)) != nil { wrong.append("a web page was read as an appcast") }
             note(wrong.isEmpty ? "PASS: versions and appcasts" : "FAIL: " + wrong.joined(separator: "; "))
             let started = Date()
             let probes = AppInventory.list(.live(), casks: AppInventory.casks()).map(AppUpdates.probe)
             let lock = NSLock()
-            var found: [AppUpdate] = []
+            var found = AppUpdates.Found()
             let done = DispatchSemaphore(value: 0)
             Task.detached {
                 let list = await AppUpdates.check(probes)
@@ -588,9 +599,8 @@ enum CleanupCheck {
                 done.signal()
             }
             done.wait()
-            for update in found { print([update.name, update.installed, update.latest, update.sourceTitle].joined(separator: "\t")) }
-            let asked = probes.filter { $0.cask == nil && ($0.source == .appStore || $0.feed != nil) }.count
-            note(String(probes.count) + " apps, " + String(asked) + " asked over the network, " + String(found.count) + " updates, " + String(format: "%.1f s", Date().timeIntervalSince(started)))
+            for update in found.updates { print([update.name, update.installed, update.latest, update.sourceTitle].joined(separator: "\t")) }
+            note(String(probes.count) + " apps, " + String(found.asked) + " asked about, " + String(found.unanswered) + " without an answer, " + String(found.updates.count) + " updates, " + String(format: "%.1f s", Date().timeIntervalSince(started)))
             exit(wrong.isEmpty ? 0 : 1)
         }
         if let id = CommandLine.value(after: "--leftovers-test") {
