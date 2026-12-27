@@ -91,6 +91,7 @@ case "list": for w in list(args.contains("all")) where w.layer == 0 { print("\(w
 case "frame": if let w = window(args[1], args[2]) { print(whole(rect(w))) } else { print("none"); exit(1) }
 case "id": if let w = window(args[1], args[2]) { print(number(w)) } else { print("none"); exit(1) }
 case "isset": if let w = window(args[1], args[2]) { print(attr(w, args[3]) as? Bool ?? false) } else { print("none") }
+case "attr": if let w = window(args[1], args[2]) { print(args.dropFirst(3).map { n in "\(n)=\(attr(w, n).map { "\($0)" } ?? "-")" }.joined(separator: " ")) } else { print("none") }
 case "set": // set APP TITLE x y w h
     guard let w = window(args[1], args[2]) else { print("none"); exit(1) }
     var p = CGPoint(x: Double(args[3])!, y: Double(args[4])!), s = CGSize(width: Double(args[5])!, height: Double(args[6])!)
