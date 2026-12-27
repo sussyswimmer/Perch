@@ -243,7 +243,9 @@ final class ClipboardService: ObservableObject {
             let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             let strays = files.filter { !named.contains($0) && Self.isOwnFile($0) }
             guard !strays.isEmpty else { return }
-            let aside = files.filter { $0.hasPrefix(Self.unreadable) }.compactMap { try? Data(contentsOf: folder.appendingPathComponent($0)) }
+            let aside = files.filter { $0.hasPrefix(Self.unreadable) }.map { (try? Data(contentsOf: folder.appendingPathComponent($0))) ?? Data() }
+            // Nobody can say what the lost end of a cut history named, so while it is kept all of them stay.
+            guard aside.allSatisfy({ (try? JSONSerialization.jsonObject(with: $0)) != nil }) else { return }
             for name in strays where !aside.contains(where: { $0.range(of: Data(name.utf8)) != nil }) {
                 let file = folder.appendingPathComponent(name)
                 // One written since the list was made has its clip on the way.
