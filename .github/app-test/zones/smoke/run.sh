@@ -12,9 +12,9 @@ puppet windows Perch
 puppet ax $D 6 | head -150
 section "the pointer and the keys arrive"
 closewin; shot closed
-puppet move 960 4; sleep 1; shot notch-open; puppet windows Perch
+puppet screens; puppet move 960 4; sleep 1; shot notch-open; puppet windows Perch
 puppet move 300 500; sleep 1
-settings Dock; shot settings-dock
+settings Behavior; shot settings-behavior
 puppet find "Magnif" || true
 section "end"
 cpu; quit && pass "quits" || fail "quits"
