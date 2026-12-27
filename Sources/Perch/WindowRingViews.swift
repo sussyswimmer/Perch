@@ -187,6 +187,8 @@ struct RingKeyRecorder: View {
             .help("Remove the keys")
         }
         .onDisappear(perform: stop)
+        // Its window closed or left: the monitor would go on taking the keys of every Perch window.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
     }
 
     private var label: String {
