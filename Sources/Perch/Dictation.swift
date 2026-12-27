@@ -808,6 +808,7 @@ final class Dictation: ObservableObject {
         written = false
         copied = false
         target = DictationTarget.front()
+        DictationFocus.wake()
         startedAt = Date()
         phase = .listening
         startMeter()
@@ -1065,6 +1066,7 @@ struct DictationFocus: Equatable {
     ]
     /// A page in it in which no field was clicked takes letters for its own shortcuts, or not at all.
     private static let safari = "com.apple.Safari"
+    private static let page = "AXWebArea"
     private static let fields: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
 
     static func knows(_ app: String) -> Bool { apps.contains(app) || players.contains(app) || app == safari }
@@ -1076,7 +1078,7 @@ struct DictationFocus: Equatable {
         if nothing { return app == FinderKeys.finder || Self.players.contains(app) }
         guard let role, editable == false, subrole != kAXSearchFieldSubrole, !Self.fields.contains(role) else { return false }
         if Self.players.contains(app) { return true }
-        if app == Self.safari { return role == "AXWebArea" }
+        if app == Self.safari { return role == Self.page }
         return Self.apps.contains(app) && Self.lists.contains(role) || app == FinderKeys.finder && Self.icons.contains(role)
     }
 }
@@ -1106,6 +1108,23 @@ extension DictationFocus {
         case .success: editable = settable.boolValue
         case .attributeUnsupported, .noValue: editable = false
         default: editable = nil
+        }
+        // A page that is written in as a whole, as in an old mail or blog editor, says so only here.
+        if role == Self.page, editable == false, AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue { editable = true }
+    }
+
+    /// Safari does not say what has the keyboard until it has been asked once, and a moment has
+    /// passed. So it is asked while you speak, and knows when the words are ready.
+    @MainActor
+    static func wake() {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == safari else { return }
+        let pid = front.processIdentifier
+        Task.detached(priority: .userInitiated) {
+            for element in [AXUIElementCreateSystemWide(), AXUIElementCreateApplication(pid)] {
+                AXUIElementSetMessagingTimeout(element, 0.25)
+                var ref: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &ref)
+            }
         }
     }
 }
