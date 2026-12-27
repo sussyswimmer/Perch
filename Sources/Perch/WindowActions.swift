@@ -275,6 +275,20 @@ final class WindowMover {
         placed[window].map { Self.close($0.frame, frame) } ?? false
     }
 
+    /// True when a window that is `dragged` this far was where Perch had put it. The app may say where the
+    /// window is now or where it still was. One that Perch is still looking after counts too: it can be
+    /// larger than its place, or a little smaller.
+    func wasPlaced(_ window: AXUIElement, at frame: CGRect, dragged: CGSize) -> Bool {
+        guard let spot = placed[window]?.frame else { return false }
+        let dx = -dragged.width - 3
+        let dy = -dragged.height - 3
+        if let flight, CFEqual(flight.window, window) {
+            return frame.insetBy(dx: dx, dy: dy).contains(spot) || spot.insetBy(dx: dx, dy: dy).contains(frame)
+        }
+        return abs(spot.width - frame.width) < 3 && abs(spot.height - frame.height) < 3
+            && abs(spot.minX - frame.minX) < -dx && abs(spot.minY - frame.minY) < -dy
+    }
+
     func initialFrame(_ window: AXUIElement) -> CGRect? { initial[window] }
 
     /// The person took the window somewhere else: it has no place of Perch's any more.
