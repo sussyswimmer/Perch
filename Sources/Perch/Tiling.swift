@@ -349,11 +349,12 @@ enum SystemTiling {
 
     /// Up to 0.19.0 Perch kept how both were set in its own settings, where the helper does not look.
     /// The note is still there when such a version ended suddenly.
+    @MainActor
     private static func giveBackNoted() {
         let defaults = UserDefaults.standard
         guard let before = defaults.dictionary(forKey: "tiling.systemBefore") as? [String: Bool] else { return }
-        // On again: that was the user, and it stands.
-        if !edgeDragOn {
+        // On again: that was the user, and it stands. Held by DefaultsKeeper: then the note is an old one.
+        if !edgeDragOn, !keys.contains(where: { DefaultsKeeper.holds("tiling." + $0) }) {
             for key in keys { CFPreferencesSetAppValue(key as CFString, before[key].map { NSNumber(value: $0) }, domain) }
             CFPreferencesAppSynchronize(domain)
         }

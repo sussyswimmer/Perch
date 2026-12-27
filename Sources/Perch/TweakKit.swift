@@ -190,7 +190,7 @@ enum DefaultsKeeper {
         var restart: String?
     }
 
-    private static var entries: [Entry] = load() ?? []
+    private static var entries: [Entry] = firstLook()
     /// Shell lines that undo a change that is not a setting, such as a key mapping, by id.
     private static var undo: [String: String] = (UserDefaults.standard.dictionary(forKey: "tweaks.undo") as? [String: String]) ?? [:]
     private static var watchdogRunning = false
@@ -201,6 +201,13 @@ enum DefaultsKeeper {
 
     private static var file: URL { LayoutStore.directory.appendingPathComponent("defaults-restore.json") }
     private static var script: URL { LayoutStore.directory.appendingPathComponent("tweaks-restore.sh") }
+    /// There while the helper puts things back, with its process number in it.
+    private static var helperNote: URL { LayoutStore.directory.appendingPathComponent("tweaks-restore.pid") }
+
+    private static func firstLook() -> [Entry] {
+        waitForHelper()
+        return load() ?? []
+    }
 
     private static func load() -> [Entry]? {
         guard let data = try? Data(contentsOf: file) else { return nil }
@@ -210,7 +217,24 @@ enum DefaultsKeeper {
     /// Looks at the file again: a second copy of Perch may have put something in it or taken it out.
     /// Without a file this copy goes by what it knows itself.
     private static func reload() {
-        if let found = load() { entries = found }
+        let known = entries
+        entries = load() ?? known
+    }
+
+    /// Perch can be opened again in the very moment in which the helper of a run that ended suddenly puts
+    /// things back. The helper finishes first, or it would undo what this run sets now. That takes a part
+    /// of a second; a note that was left lying does not hold Perch up for long, and only once.
+    private static func waitForHelper() {
+        let end = Date().addingTimeInterval(4)
+        while let text = try? String(contentsOf: helperNote, encoding: .utf8) {
+            // Empty for the moment in which it is written.
+            let helper = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            if Date() > end || helper.map({ kill($0, 0) != 0 }) == true {
+                try? FileManager.default.removeItem(at: helperNote)
+                return
+            }
+            usleep(20_000)
+        }
     }
 
     nonisolated static func read(_ domain: String, _ key: String, currentHost: Bool = false) -> Any? {
@@ -297,7 +321,10 @@ enum DefaultsKeeper {
         }
         // After an update or a restart the helper of the copy before may still be waiting when this
         // copy writes its own lines. While this copy runs there is nothing to undo.
-        var lines = ["kill -0 " + String(getpid()) + " 2>/dev/null && exit 1"]
+        let note = quote(helperNote.path)
+        var lines = ["echo $$ > " + note, "if kill -0 " + String(getpid()) + " 2>/dev/null; then rm -f " + note + "; exit 1; fi"]
+        // Taken away at once: what lies here later is from a run that began in the meantime.
+        lines.append("rm -f " + quote(script.path))
         var restarts = Set<String>()
         for entry in entries {
             let host = entry.currentHost ? "-currentHost " : ""
@@ -316,7 +343,7 @@ enum DefaultsKeeper {
         lines += undo.values.sorted()
         lines += restarts.sorted().map { "killall " + quote($0) + " 2>/dev/null" }
         // All of it is back, so the next start of Perch looks at every setting afresh.
-        lines.append("rm -f " + quote(file.path))
+        lines.append("rm -f " + quote(file.path) + " " + note)
         lines.append("exit 0")
         try? (lines.joined(separator: "\n") + "\n").write(to: script, atomically: true, encoding: .utf8)
         UserDefaults.standard.set(Int(getpid()), forKey: owner)
@@ -328,8 +355,7 @@ enum DefaultsKeeper {
     pid="$1"
     script="$2"
     while kill -0 "$pid" 2>/dev/null; do sleep 2; done
-    [ -f "$script" ] || exit 0
-    /bin/sh "$script" && rm -f "$script"
+    [ -f "$script" ] && /bin/sh "$script"
     exit 0
     """
 
@@ -350,7 +376,10 @@ enum DefaultsKeeper {
     static func arm() {
         guard !handedOver else { return }
         reload()
-        if !entries.isEmpty || !undo.isEmpty { writeScript() }
+        guard !entries.isEmpty || !undo.isEmpty else { return }
+        writeScript()
+        // A helper that began just before these lines were there still goes by the old ones.
+        waitForHelper()
     }
 
     /// Called first when Perch quits. With another copy that took these settings over since, they
