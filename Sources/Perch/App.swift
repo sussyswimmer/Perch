@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         started = true
         let args = CommandLine.arguments
         let prefs = Prefs.shared
+        PaneProbe.watch()
 
         // A development aid that draws nothing: print the sensors.
         if args.contains("--probe") {
