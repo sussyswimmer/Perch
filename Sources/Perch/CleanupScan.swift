@@ -319,14 +319,18 @@ struct CleanupMoved: Sendable {
     var summary: String {
         var text = "Moved " + DiskSize.text(bytes) + " to the Trash."
         if skipped > 0 { text += " " + String(skipped) + (skipped == 1 ? " item was" : " items were") + " in use and stayed." }
-        text += keptNote
-        if failed > 0 { text += " " + String(failed) + (failed == 1 ? " item" : " items") + " could not be moved." }
+        text += keptNote + failedNote
         return moved > 0 ? text + " Empty the Trash to get the room back." : text
     }
 
     /// What stayed for the skip list, as a sentence with a space before it, or nothing.
     var keptNote: String {
         kept == 0 ? "" : " " + String(kept) + (kept == 1 ? " item" : " items") + " stayed, as your skip list says."
+    }
+
+    /// What could not be moved, the same way.
+    var failedNote: String {
+        failed == 0 ? "" : " " + String(failed) + (failed == 1 ? " item" : " items") + " could not be moved."
     }
 
     mutating func add(_ other: CleanupMoved) {
@@ -370,6 +374,7 @@ enum CleanupTrash {
                 }
                 guard CleanupGuard.movable(target, in: context) else {
                     result.failed += 1
+                    stayed += DiskSize.of(target)
                     continue
                 }
                 if context.real, target.pathExtension == "plist", target.deletingLastPathComponent().standardizedFileURL.path == agents {
@@ -381,6 +386,7 @@ enum CleanupTrash {
                     any = true
                 } else {
                     result.failed += 1
+                    stayed += DiskSize.of(target)
                 }
             }
             if any { result.bytes += max(0, row.bytes - stayed) }
@@ -407,8 +413,9 @@ enum CleanupConfirm {
         for row in rows {
             let size = DiskSize.text(row.bytes)
             if !row.members.isEmpty {
-                for member in row.members { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
-                out.append(CleanupReviewLine(id: out.count, path: String(row.members.count) + " files from " + context.shows(row.url), size: size))
+                let going = row.members.filter { !context.keeps($0) }
+                for member in going { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
+                out.append(CleanupReviewLine(id: out.count, path: String(going.count) + " files from " + context.shows(row.url), size: size))
             } else if row.empties {
                 out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + (context.holdsSkipped(row.url) ? "/ (what is in it, without what you skip)" : "/ (what is in it)"), size: size))
             } else if context.keeps(row.url) {
@@ -420,14 +427,22 @@ enum CleanupConfirm {
         return out
     }
 
-    static func title(_ rows: [CleanupItem]) -> String {
-        "Move " + String(rows.count) + (rows.count == 1 ? " item" : " items") + " to the Trash?"
+    /// The rows of which something goes. One that is kept whole is only listed.
+    private static func going(_ rows: [CleanupItem], _ context: CleanupContext) -> [CleanupItem] {
+        rows.filter { $0.empties || !$0.members.isEmpty || !context.keeps($0.url) }
     }
 
-    static func total(_ rows: [CleanupItem]) -> String {
-        DiskSize.text(rows.reduce(Int64(0)) { $0 + $1.bytes }) + " in all. It stays in the Trash until you empty it."
+    static func title(_ rows: [CleanupItem], context: CleanupContext) -> String {
+        let count = going(rows, context).count
+        return "Move " + String(count) + (count == 1 ? " item" : " items") + " to the Trash?"
     }
 
+    static func total(_ rows: [CleanupItem], context: CleanupContext) -> String {
+        let going = going(rows, context)
+        // What stays inside a folder that is emptied was measured with the rest of it.
+        let most = going.contains { context.holdsSkipped($0.url) }
+        return (most ? "At most " : "") + DiskSize.text(going.reduce(Int64(0)) { $0 + $1.bytes }) + " in all. It stays in the Trash until you empty it."
+    }
 }
 
 // MARK: Buttons

@@ -671,11 +671,11 @@ struct CleanupReviewSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(CleanupConfirm.title(rows))
+            Text(CleanupConfirm.title(rows, context: context))
                 .font(.system(size: 18, weight: .semibold))
                 .tracking(-0.6)
                 .foregroundStyle(CleanerStyle.ink)
-            Text(CleanupConfirm.total(rows))
+            Text(CleanupConfirm.total(rows, context: context))
                 .font(.system(size: 13))
                 .foregroundStyle(CleanerStyle.ink2)
                 .padding(.top, 6)

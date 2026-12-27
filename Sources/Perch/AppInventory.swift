@@ -388,9 +388,15 @@ final class AppCenter: ObservableObject {
             note = "Quit " + app.name + " first."
             return
         }
+        let context = CleanupContext.live()
+        // An app that stays keeps its data. Reset is there to take the data alone.
+        if !reset, context.keeps(app.url) {
+            note = app.name + " is on your skip list, so it stays, with its data."
+            return
+        }
         let rows = chosenParts(reset: reset)
         guard !rows.isEmpty else { return }
-        CleanupRouter.shared.review = CleanupReview(rows: rows, context: CleanupContext.live()) { review in
+        CleanupRouter.shared.review = CleanupReview(rows: rows, context: context) { review in
             AppCenter.shared.move(app, review.rows, context: review.context, reset: reset)
         }
     }
@@ -417,22 +423,20 @@ final class AppCenter: ObservableObject {
         busy = false
         if reset {
             loadParts(app)
-            note = app.name + " is reset. " + DiskSize.text(result.bytes) + " of its data is in the Trash." + result.keptNote
+            note = result.moved == 0 ? result.summary
+                : app.name + " is reset. " + DiskSize.text(result.bytes) + " of its data is in the Trash." + result.keptNote + result.failedNote
         } else if !gone, !held {
             // Only some of its data was ticked, and not the app.
             loadParts(app)
             note = result.summary
-        } else if held, result.kept > 0 {
-            loadParts(app)
-            note = app.name + " stayed, as your skip list says. Its data was left alone."
         } else if gone {
             apps.removeAll { $0.id == app.id }
             selected = nil
             parts = []
-            note = app.name + " is in the Trash, with " + DiskSize.text(result.bytes) + " in all." + result.keptNote
+            note = app.name + " is in the Trash, with " + DiskSize.text(result.bytes) + " in all." + result.keptNote + result.failedNote
         } else {
             // An App Store app can belong to the system's own user, and macOS asks for a password to move it.
-            loadParts(app)
+            // Nothing went, so the ticks stay as they are for the next try.
             stuck = app.url
             note = app.source == .appStore ? "macOS needs your password for this one. Drag it to the Trash in Finder, then press Uninstall again for its data."
                 : app.name + " could not be moved. Its data was left alone."
