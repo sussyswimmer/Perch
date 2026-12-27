@@ -39,6 +39,57 @@ struct Notice: Equatable, Identifiable {
     var isSlim: Bool { meter != 0 }
 }
 
+/// The new files in a folder that downloads go to, and which of them are there in full. A browser
+/// renames the file at the end, fills an empty one, or writes straight into it; so does `curl`.
+struct Arrivals {
+    enum Found: Equatable { case gone, folder, file(Int64) }
+
+    /// Endings a browser gives a file that is still arriving.
+    private static let partial: Set<String> = ["crdownload", "download", "part", "partial", "tmp", "opdownload"]
+    /// A file that did not grow for this long is complete.
+    private static let still = 3.0
+
+    private var known: Set<String>
+    /// Files not known to be complete: their size, and since when it is that.
+    private var waiting: [String: (size: Int64, since: Date)] = [:]
+
+    init(known: Set<String>) { self.known = known }
+
+    /// True while a file has to be looked at again: its growing tells nobody. One that stays as it is
+    /// for ten minutes is only looked at when the folder changes.
+    func isWaiting(_ now: Date) -> Bool {
+        waiting.values.contains { now.timeIntervalSince($0.since) < 600 }
+    }
+
+    private static func isPartial(_ name: String) -> Bool { partial.contains((name as NSString).pathExtension.lowercased()) }
+
+    /// The files that are complete since the last look. `names` are those in the folder now, or nil
+    /// when none came or went.
+    mutating func look(_ names: Set<String>?, now: Date, find: (String) -> Found) -> [String] {
+        let names = names ?? known
+        let ended = known.subtracting(names).contains(where: Self.isPartial)
+        for name in names.subtracting(known) where !name.hasPrefix(".") && !Self.isPartial(name) { waiting[name] = (0, now) }
+        known = names
+        var done: [String] = []
+        for (name, last) in waiting.sorted(by: { $0.key < $1.key }) {
+            switch find(name) {
+            case .gone: waiting[name] = nil
+            case .folder: done.append(name)
+            case .file(let size):
+                let arriving = size == 0 || Self.partial.contains { names.contains(name + "." + $0) }
+                // The file with the ending of the browser went as this one was filled: that was the end.
+                if !arriving, ended && last.size == 0 || size == last.size && now.timeIntervalSince(last.since) >= Self.still {
+                    done.append(name)
+                } else if size != last.size {
+                    waiting[name] = (size, now)
+                }
+            }
+        }
+        done.forEach { waiting[$0] = nil }
+        return done
+    }
+}
+
 @MainActor
 final class NoticeCenter: ObservableObject {
     static let shared = NoticeCenter()
@@ -51,7 +102,8 @@ final class NoticeCenter: ObservableObject {
     private var outputDevice = AudioDeviceID(0)
     private var deviceListenerAdded = false
     private var downloads: DispatchSourceFileSystemObject?
-    private var knownDownloads = Set<String>()
+    private var arrivals: Arrivals?
+    private var arrivalTimer: Timer?
     private var demo = false
 
     private init() {}
@@ -198,18 +250,18 @@ final class NoticeCenter: ObservableObject {
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Downloads")
     }
 
-    /// Endings a browser gives a file that is still arriving.
-    private static let partial: Set<String> = ["crdownload", "download", "part", "partial", "tmp", "opdownload"]
-
     private func setDownloads(_ on: Bool) {
         if on, downloads == nil {
             let url = Self.downloadsURL
             let descriptor = open(url.path, O_EVTONLY)
             guard descriptor >= 0 else { return }
-            knownDownloads = Set((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [])
+            arrivals = Arrivals(known: Set((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []))
             let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
             source.setEventHandler {
-                MainActor.assumeIsolated { NoticeCenter.shared.downloadsChanged() }
+                MainActor.assumeIsolated {
+                    let names = (try? FileManager.default.contentsOfDirectory(atPath: Self.downloadsURL.path)) ?? []
+                    NoticeCenter.shared.lookAtDownloads(Set(names))
+                }
             }
             source.setCancelHandler { close(descriptor) }
             source.resume()
@@ -217,20 +269,37 @@ final class NoticeCenter: ObservableObject {
         } else if !on, let source = downloads {
             source.cancel()
             downloads = nil
+            arrivals = nil
+            waitForDownloads(false)
         }
     }
 
-    private func downloadsChanged() {
-        let url = Self.downloadsURL
-        let names = Set((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [])
-        let fresh = names.subtracting(knownDownloads)
-        knownDownloads = names
-        for name in fresh where !name.hasPrefix(".") {
-            let file = url.appendingPathComponent(name)
-            guard !Self.partial.contains(file.pathExtension.lowercased()) else { continue }
-            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-            post(.download(file, Int64(size)), hold: 4)
-            break
+    /// Looks what came to the folder and is complete. Without names it only looks at the files that
+    /// were still arriving.
+    private func lookAtDownloads(_ names: Set<String>?) {
+        let folder = Self.downloadsURL
+        let now = Date()
+        func bytes(_ name: String) -> Int64? {
+            let found = try? folder.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey])
+            return found?.fileSize.map { Int64($0) }
+        }
+        let done = arrivals?.look(names, now: now) { name in
+            if let size = bytes(name) { return .file(size) }
+            return FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) ? .folder : .gone
+        }
+        if let name = done?.first { post(.download(folder.appendingPathComponent(name), bytes(name) ?? 0), hold: 4) }
+        waitForDownloads(arrivals?.isWaiting(now) == true)
+    }
+
+    private func waitForDownloads(_ on: Bool) {
+        if on, arrivalTimer == nil {
+            arrivalTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                MainActor.assumeIsolated { NoticeCenter.shared.lookAtDownloads(nil) }
+            }
+            arrivalTimer?.tolerance = 0.3
+        } else if !on {
+            arrivalTimer?.invalidate()
+            arrivalTimer = nil
         }
     }
 }
@@ -255,7 +324,7 @@ struct NoticeView: View {
                 Spacer(minLength: 0)
             case .download(let url, let bytes):
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 34, height: 34)
-                text(url.lastPathComponent, ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " · Downloads")
+                text(url.lastPathComponent, (bytes > 0 ? ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " · " : "") + "Downloads")
                 Spacer(minLength: 8)
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Film.ink)
             case .device(let name, let battery):
