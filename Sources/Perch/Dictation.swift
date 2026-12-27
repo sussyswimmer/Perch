@@ -585,7 +585,8 @@ struct DictationProblem: Error, LocalizedError {
 // MARK: Keys
 
 extension RingTrigger {
-    /// The keys it is made of. Of each group one is down while it is held.
+    /// The keys it is made of. Of each group one is down while it is held. macOS lists right Option,
+    /// right Command and right Control as the left ones, so for these only the modifiers tell.
     private var codes: [[Int]] {
         let control = [kVK_Control, kVK_RightControl], option = [kVK_Option, kVK_RightOption]
         switch self {
@@ -683,6 +684,7 @@ final class DictationKeys: @unchecked Sendable {
                 holding = true
                 hold += 1
                 held = HeldKey()
+                lookedAt = 0
                 interrupted = !chosen.clean(flags)
                 if !interrupted { send("pressed") { $0.pressed() } }
             } else if down, holding, !interrupted, !chosen.clean(flags) {
