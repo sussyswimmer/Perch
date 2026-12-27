@@ -601,19 +601,28 @@ struct AIAnswerPart: Equatable {
     /// The answer in parts. What comes later only changes the last one or stands after it, so the
     /// ones before never have to be read and laid out again.
     static func parts(of answer: String, size: Int = AIAnswerPart.size) -> [AIAnswerPart] {
-        var parts: [AIAnswerPart] = [], lines: [Substring] = [], code = false
+        var parts: [AIAnswerPart] = [], lines: [Substring] = []
+        // How many ticks began the code this is in, and the code that is shown inside of it.
+        var code: [Int] = []
         func close() {
             // Empty lines at the end go to the next part: below the last words of a text they may not show.
             let end = (lines.lastIndex { !$0.isEmpty } ?? -1) + 1
-            if end > 0 { parts.append(AIAnswerPart(text: lines[..<end].joined(separator: "\n"), code: code)) }
+            if end > 0 { parts.append(AIAnswerPart(text: lines[..<end].joined(separator: "\n"), code: !code.isEmpty)) }
             lines.removeFirst(end)
         }
         for line in answer.split(separator: "\n", omittingEmptySubsequences: false) {
             let bare = line.drop { $0 == " " }, name = bare.drop { $0 == "`" }
-            // A line that begins or ends code. "```ls``` lists files" is a line of words.
-            let fence = bare.hasPrefix("```") && !name.contains("`")
+            let ticks = bare.prefix { $0 == "`" }.count
+            var next = code
+            // A line that begins or ends code. "```ls``` lists files" is a line of words, and fewer ticks than
+            // the code began with are a line of that code.
+            if ticks >= code.last ?? 3, !name.contains("`") {
+                if code.isEmpty || name.contains(where: { $0 != " " }) { next.append(ticks) } else { next.removeLast() }
+            }
+            // An answer that shows how code is written keeps the ticks inside of it.
+            let fence = code.isEmpty != next.isEmpty
             if fence || lines.count >= size { close() }
-            if fence { code.toggle() }
+            code = next
             lines.append(fence ? name : line)
         }
         close()
