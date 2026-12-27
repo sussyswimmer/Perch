@@ -1,0 +1,202 @@
+arrow.right.to.line	No edge to stash at	Another display is past that side	No edge to stash at		Another display is past that side
+exclamationmark.triangle.fill	No screenshot	macOS did not answer. Try again	No screenshot		macOS did not answer. Try again
+exclamationmark.triangle.fill	No screenshot	Check Screen Recording in Settings	No screenshot		Check Screen Recording in Settings
+exclamationmark.triangle.fill	Could not save the screenshot	Perch cannot write to Screenshots	Could not save the screenshot		Perch cannot write to 
+exclamationmark.triangle.fill	Could not save the screenshot	Perch cannot write to Application Support	Could not save the screenshot		Perch cannot write to 
+square.and.arrow.down.fill	Saved to Bildschirmfotos	Screenshot 2026-12-27 at 12.56.39 2.png	Saved to 		
+-					
+pin.slash.fill	No screenshot to pin	Take one first	No screenshot to pin		Take one first
+leaf.fill	Low Power Mode	Already on	Low Power Mode		Already on
+leaf.fill	Low Power Mode	On	Low Power Mode		On
+link	Not added to the dock	A link does not open this address	Not added to the dock		A link does not open this address
+shippingbox.fill	Adobe Photoshop 2026 Installer.dmg	Install it from Perch, under Tools			Install it from Perch, under Tools
+exclamationmark.triangle.fill	The image did not open	It may ask for a license or a password	The image did not open		It may ask for a license or a password
+exclamationmark.triangle.fill	There is no app in the image	It was opened instead	There is no app in the image		It was opened instead
+exclamationmark.triangle.fill	The image has several apps	It was opened instead	The image has several apps		It was opened instead
+exclamationmark.triangle.fill	Quit Adobe Photoshop 2026 first	Then install again	Quit 	 first	Then install again
+exclamationmark.triangle.fill	The old copy is in the way	It could not be moved to the Trash	The old copy is in the way		It could not be moved to the Trash
+exclamationmark.triangle.fill	The app was not installed	It could not be copied to Applications	The app was not installed		It could not be copied to Applications
+checkmark.circle.fill	Installed Adobe Photoshop 2026	The image went to the Trash	Installed 		The image went to the Trash
+checkmark.circle.fill	Installed Adobe Photoshop 2026	It is in Applications	Installed 		It is in Applications
+arrow.down.app.fill	128 app updates	In Perch Cleaner	128 app updates		In Perch Cleaner
+cpu.fill	Processor at 100%	Busiest: Adobe Photoshop 2026	Processor at 100%		Busiest: 
+cpu.fill	Processor at 100%	Open the panel to see what uses it	Processor at 100%		Open the panel to see what uses it
+thermometer.high	Running hot: 100°	The Mac may slow down to cool off	Running hot: 100°		The Mac may slow down to cool off
+internaldrive.fill	The disk is nearly full	10.0 GB left	The disk is nearly full		10.0 GB left
+-					
+eject.fill	Time Machine Backup is in use	Close what uses it, then eject again		 is in use	Close what uses it, then eject again
+text.viewfinder	No text found	Nothing was copied	No text found		Nothing was copied
+text.viewfinder	Copied 1234 lines	The first line that was read on the screen, as long as it is	Copied 1234 lines		
+text.viewfinder	Screen Recording needed	Allow it, then quit and reopen Perch	Screen Recording needed		Allow it, then quit and reopen Perch
+text.viewfinder	Could not read the screen	Check Screen Recording, reopen Perch	Could not read the screen		Check Screen Recording, reopen Perch
+text.viewfinder	Could not read the screen	Nothing was copied	Could not read the screen		Nothing was copied
+doc.on.doc.fill	Copied with answers		Copied with answers		
+photo.fill	Copied as an image	Only the first 1234 lines	Copied as an image		Only the first 1234 lines
+photo.fill	Copied as an image		Copied as an image		
+doc	Nothing on these lines yet		Nothing on these lines yet		
+switch.2	The calculator is switched off	Turn it on in Settings, Calculator	The calculator is switched off		Turn it on in Settings, Calculator
+link	Clean link	There is no text on the clipboard.	Clean link		There is no text on the clipboard.
+link	Clean link	No link to clean is on the clipboard.	Clean link		No link to clean is on the clipboard.
+link	Clean link	Cleaned: https://www.example.com/tickets/2026/entrance?id=48151623	Clean link		Cleaned: 
+scissors	Cut 1234 items	⌘V in another folder moves them	Cut 1234 items		⌘V in another folder moves them
+exclamationmark.triangle.fill	Could not make the file	Perch cannot write to Application Support	Could not make the file		Perch cannot write to 
+exclamationmark.triangle.fill	That app is not on this Mac	com.googlecode.iterm2	That app is not on this Mac		
+exclamationmark.triangle.fill	Could not close the windows	Allow Automation in System Settings	Could not close the windows		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not change the selection	Allow Automation in System Settings	Could not change the selection		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not read the selection	Allow Automation in System Settings	Could not read the selection		Allow Automation in System Settings
+folder	Nothing is selected in Finder		Nothing is selected in Finder		
+exclamationmark.triangle.fill	Could not find Finder's folder	Allow Automation in System Settings	Could not find Finder's folder		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not make the file	Perch cannot write to Application Support	Could not make the file		Perch cannot write to 
+exclamationmark.triangle.fill	Could not open the window	Allow Automation in System Settings	Could not open the window		Allow Automation in System Settings
+macwindow	No closed window to reopen		No closed window to reopen		
+rectangle.split.3x1.fill	No column view in front	Switch Finder to columns first	No column view in front		Switch Finder to columns first
+folder.fill	Moved 1234 items	Application Support	Moved 1234 items		
+folder.fill	Nothing was moved	Cannot go into itself: Holiday pictures	Nothing was moved		Cannot go into itself: 
+folder.fill	Nothing was moved	12 folders cannot go into themselves	Nothing was moved		12 folders cannot go into themselves
+folder.fill	Nothing was moved	Already there: Quarterly report for the board 2026.numbers	Nothing was moved		Already there: 
+folder.fill	Moved 1234 items	1234 are already there	Moved 1234 items		1234 are already there
+folder.fill	Nothing was moved	1234 could not be reached	Nothing was moved		1234 could not be reached
+folder.fill	Nothing was moved	1234 items were not moved	Nothing was moved		1234 items were not moved
+doc.on.doc.fill	Copied 1234 items	1234 others were not copied	Copied 1234 items		1234 others were not copied
+doc.on.clipboard	Copied		Copied		
+equal.circle.fill	1,234,567,890.12 Swiss Francs	Copied			Copied
+checkmark.circle.fill	Password copied	It stays out of the clipboard history	Password copied		It stays out of the clipboard history
+checkmark.circle.fill	UUID copied		UUID copied		
+exclamationmark.triangle.fill	No network address	This Mac is on no network now	No network address		This Mac is on no network now
+checkmark.circle.fill	192.168.178.124 copied		192.168.178.124 copied		
+exclamationmark.triangle.fill	There is no copied text		There is no copied text		
+exclamationmark.triangle.fill	The copied text is not JSON		The copied text is not JSON		
+exclamationmark.triangle.fill	Nothing was decoded	The copied text is not Base64 of text	Nothing was decoded		The copied text is not Base64 of text
+checkmark.circle.fill	123456 words	1234567 characters, 12345 lines	123456 words		1234567 characters, 12345 lines
+exclamationmark.triangle.fill	Unknown tool		Unknown tool		
+exclamationmark.triangle.fill	That did not work	The copied text is as it was	That did not work		The copied text is as it was
+checkmark.circle.fill	Nothing to change	The copied text is like that already	Nothing to change		The copied text is like that already
+checkmark.circle.fill	Copied text changed		Copied text changed		
+arrow.uturn.backward.circle.fill	Put back 1234 items	1234 could not be moved back	Put back 1234 items		1234 could not be moved back
+timer	A focus session is running		A focus session is running		
+timer	Timer started	11 Hour 59 Minute 59 Second timer	Timer started		11 Hour 59 Minute 59 Second timer
+bolt.horizontal.circle.fill	Nothing listens on port 65535		Nothing listens on port 65535		
+bolt.horizontal.circle.fill	Asked Adobe Photoshop 2026 to quit		Asked 	 to quit	
+bolt.horizontal.circle.fill	Adobe Photoshop 2026 did not quit	Force Quit ends it, without saving		 did not quit	Force Quit ends it, without saving
+bolt.horizontal.circle.fill	Could not stop com.docker.backend	It belongs to _windowserver	Could not stop 		It belongs to 
+bolt.horizontal.circle.fill	ControlCenter is left alone	It keeps your session or Perch going		 is left alone	It keeps your session or Perch going
+doc.on.doc.fill	Name copied		Name copied		
+doc.on.clipboard	Copied	Press ⌘V to paste it	Copied		Press ⌘V to paste it
+switch.2	The clipboard history is off	Turn it on in Settings, Clipboard	The clipboard history is off		Turn it on in Settings, Clipboard
+switch.2	The screenshot tool is off	Turn it on in Settings, Screenshots	The screenshot tool is off		Turn it on in Settings, Screenshots
+switch.2	The Clipboard tab is off	Turn it on in Settings, Features	The Clipboard tab is off		Turn it on in Settings, Features
+questionmark.folder	Nothing to open	The shortcut has no file yet	Nothing to open		The shortcut has no file yet
+questionmark.folder	Nothing to open	Cannot find Quarterly report for the board 2026.numbers	Nothing to open		Cannot find 
+text.badge.xmark	No snippet ;signature-work	It was removed or renamed	No snippet 		It was removed or renamed
+doc.on.clipboard	Copied the snippet	Press ⌘V. Typing it needs Accessibility	Copied the snippet		Press ⌘V. Typing it needs Accessibility
+terminal	The script is still running	Its last run has not ended	The script is still running		Its last run has not ended
+terminal	The script failed	It ended with status 127	The script failed		It ended with status 127
+moon.fill	Perch Focus did not run	Make it in Shortcuts, with Set Focus	Perch Focus did not run		Make it in Shortcuts, with Set Focus
+done	Focus session	Time is up	Focus session		Time is up
+blocked	Microsoft PowerPoint is blocked	59:59 of focus left		 is blocked	59:59 of focus left
+blocked	news.ycombinator.com is blocked	59:59 of focus left		 is blocked	59:59 of focus left
+done	Timer	Time is up	Timer		Time is up
+sparkles	Moved 12 items to Invoices/2026	DeepSeek	Moved 12 items to 		DeepSeek
+sparkles	Asked Adobe Photoshop 2026 to quit	Claude	Asked 	 to quit	Claude
+sparkles	Moved 1234 to the Trash	Claude	Moved 1234 to the Trash		Claude
+sparkles	Volume set to 100%	Claude	Volume set to 100%		Claude
+speaker.wave.2.fill	Studio Display Speakers	The only output			The only output
+speaker.wave.2.fill	Studio Display Speakers	Sound output			Sound output
+mic.slash.fill	Microphone muted		Microphone muted		
+mic.slash	This microphone has no mute	Its level is set in Sound settings	This microphone has no mute		Its level is set in Sound settings
+record.circle	Recording saved	Perch Recording 2026-12-27 at 12.56.39.mov	Recording saved		
+doc.on.clipboard	Picture not in the history	Larger than 30 MB	Picture not in the history		Larger than 30 MB
+doc.on.clipboard	Screenshot copied	Paste it anywhere.	Screenshot copied		Paste it anywhere.
+doc.on.clipboard	Could not copy	The rest of this text is gone	Could not copy		The rest of this text is gone
+exclamationmark.triangle.fill	The notch panel is not saved	notch.json links to a missing folder	The notch panel is not saved		notch.json links to a missing folder
+exclamationmark.triangle.fill	The notch panel is not saved	Perch cannot open or move notch.json	The notch panel is not saved		Perch cannot open or move notch.json
+exclamationmark.triangle.fill	The notch panel is not saved	Perch cannot write notch.json	The notch panel is not saved		Perch cannot write notch.json
+exclamationmark.triangle.fill	The notch panel was not read	Kept: notch-unreadable-1798387730	The notch panel was not read		Kept: notch-unreadable-1798387730
+exclamationmark.triangle.fill	The dock is not saved	layout.json links to a missing folder	The dock is not saved		layout.json links to a missing folder
+exclamationmark.triangle.fill	The dock was not read	Kept: layout-unreadable-1798387730	The dock was not read		Kept: layout-unreadable-1798387730
+arrow.down.circle	Perch 0.20.10	Updated	Perch 0.20.10		Updated
+exclamationmark.triangle.fill	Adobe Photoshop 2026	Not opened: it was moved or deleted			Not opened: it was moved or deleted
+exclamationmark.triangle.fill	Adobe Photoshop 2026	macOS could not open it			macOS could not open it
+macwindow.on.rectangle	Moving needs Accessibility	Allow Perch in Settings, Windows	Moving needs Accessibility		Allow Perch in Settings, Windows
+sun.horizon.fill	Work and Study is over	Next: Work and Study 10:30 PM		 is over	Next: 
+sun.horizon.fill	Work, Work and Study and Evening are over	Nothing more today		 are over	Nothing more today
+sun.horizon.fill	Daylight did not follow the link	No range is named in the link	Daylight did not follow the link		No range is named in the link
+sun.horizon.fill	Daylight did not follow the link	No range is named Work and Study	Daylight did not follow the link		No range is named 
+sun.horizon.fill	Daylight did not follow the link	Give start and end as 09:00 and 17:30	Daylight did not follow the link		Give start and end as 09:00 and 17:30
+sun.horizon.fill	Daylight did not follow the link	Give days as mon,tue,wed or all	Daylight did not follow the link		Give days as mon,tue,wed or all
+sun.horizon.fill	Daylight did not follow the link	Use on, off, set or add	Daylight did not follow the link		Use on, off, set or add
+eyedropper.halffull	Color(red: 0.123, green: 0.456, blue: 0.789)	Copied			Copied
+video.slash.fill	The camera is not allowed	Allow Perch in Privacy & Security	The camera is not allowed		Allow Perch in Privacy & Security
+video.slash.fill	No camera found		No camera found		
+-					
+exclamationmark.triangle.fill	Could not restart	Allow Automation in System Settings	Could not restart		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not empty the Trash	Allow Automation in System Settings	Could not empty the Trash		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not switch Dark Mode	Allow Automation in System Settings	Could not switch Dark Mode		Allow Automation in System Settings
+cup.and.saucer.fill	Keeping the Mac awake	Run the command again to stop	Keeping the Mac awake		Run the command again to stop
+cup.and.saucer.fill	The Mac may sleep again		The Mac may sleep again		
+exclamationmark.triangle.fill	Could not shut down	Allow Automation in System Settings	Could not shut down		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not log out	Allow Automation in System Settings	Could not log out		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not change the sound	Allow Automation in System Settings	Could not change the sound		Allow Automation in System Settings
+exclamationmark.triangle.fill	Could not change the volume	Allow Automation in System Settings	Could not change the volume		Allow Automation in System Settings
+menubar.dock.rectangle	Could not show the desktop	This macOS does not let apps do it	Could not show the desktop		This macOS does not let apps do it
+switch.2	Reopening windows is off	Turn on ⇧⌘T in Settings, Finder	Reopening windows is off		Turn on ⇧⌘T in Settings, Finder
+-					
+lock.fill	Could not lock the screen	Press ⌃⌘Q	Could not lock the screen		Press ⌃⌘Q
+wifi.slash	No Wi-Fi on this Mac		No Wi-Fi on this Mac		
+wifi	Wi-Fi is on		Wi-Fi is on		
+exclamationmark.triangle.fill	Could not switch Bluetooth	This macOS does not let apps do it	Could not switch Bluetooth		This macOS does not let apps do it
+dot.radiowaves.right	Bluetooth is off		Bluetooth is off		
+eject.fill	Nothing to eject		Nothing to eject		
+eject.fill	Ejected 12 drives		Ejected 12 drives		
+exclamationmark.triangle.fill	Still in use: Time Machine Backup	Quit the apps that use it, then try again	Still in use: 		Quit the apps that use it, then try again
+eye.fill	Hidden files are showing		Hidden files are showing		
+photo.on.rectangle	128 pictures arriving	IMG_4711.HEIC	128 pictures arriving		
+macwindow.on.rectangle	Could not go to that window	On another desktop or in full screen	Could not go to that window		On another desktop or in full screen
+mic.slash	Swoop	The microphone could not be read	Swoop		The microphone could not be read
+waveform	Swoop	No words were heard	Swoop		No words were heard
+waveform	Swoop	The words could not be written	Swoop		The words could not be written
+mic.slash	Speech model missing	Download it in Settings, Dictation	Speech model missing		Download it in Settings, Dictation
+mic.slash	Microphone not allowed	Allow Perch in Privacy & Security	Microphone not allowed		Allow Perch in Privacy & Security
+mic.slash	The microphone changed	Hold the key again	The microphone changed		Hold the key again
+mic.slash	Dictation	No microphone is connected	Dictation		No microphone is connected
+exclamationmark.triangle	Dictation	The words could not be written	Dictation		The words could not be written
+waveform	Dictation	No words were heard	Dictation		No words were heard
+doc.on.clipboard	Copied your words	No text field here. Press ⌘V in one	Copied your words		No text field here. Press ⌘V in one
+arrow.down.circle	Dictation	The speech model is still on its way	Dictation		The speech model is still on its way
+arrow.down.circle	Speech model missing	Download it in Settings, Dictation	Speech model missing		Download it in Settings, Dictation
+mic.slash	Microphone not allowed	Allow Perch in Privacy & Security	Microphone not allowed		Allow Perch in Privacy & Security
+-					
+-					
+character.bubble	No text found		No text found		
+qrcode	No picture on the clipboard		No picture on the clipboard		
+qrcode	No code found	Nothing was copied	No code found		Nothing was copied
+qrcode	Copied 12 codes	https://www.example.com/tickets/2026/entrance?id=48151623	Copied 12 codes		
+photo	No screenshot found		No screenshot found		
+clipboard	Clipboard cleared		Clipboard cleared		
+mic.fill	MacBook Pro Microphone	The only input			The only input
+mic.fill	MacBook Pro Microphone	Sound input			Sound input
+bell.slash.fill	Notifications cleared		Notifications cleared		
+bell.fill	No notification to open		No notification to open		
+menubar.rectangle	Now Playing was not found	It is not in the menu bar	Now Playing was not found		It is not in the menu bar
+fn	Standard Function Keys	Not available on this Mac	Standard Function Keys		Not available on this Mac
+fn	Standard Function Keys off		Standard Function Keys off		
+exclamationmark.triangle.fill	Standard Function Keys	It could not be changed	Standard Function Keys		It could not be changed
+network	DNS cache flushed		DNS cache flushed		
+exclamationmark.triangle.fill	Could not reach Mail	Allow Automation in System Settings	Could not reach Mail		Allow Automation in System Settings
+envelope	No message selected in Mail		No message selected in Mail		
+envelope.fill	Copied the message link		Copied the message link		
+note.text	Notes is not open		Notes is not open		
+note.text	No note selected in Notes		No note selected in Notes		
+note.text	Copied the note link		Copied the note link		
+xmark.rectangle.portrait.fill	No app is in front	So nothing was quit	No app is in front		So nothing was quit
+square.and.arrow.up.fill	Settings exported	This app keeps more in its own files	Settings exported		This app keeps more in its own files
+square.and.arrow.up.fill	Settings exported	Adobe Photoshop 2026 Settings.plist	Settings exported		
+exclamationmark.triangle.fill	Could not export the settings	Adobe Photoshop 2026	Could not export the settings		
+exclamationmark.triangle.fill	Could not import the settings	Adobe Photoshop 2026	Could not import the settings		
+exclamationmark.triangle.fill	Could not reset permissions	Adobe Photoshop 2026	Could not reset permissions		
+exclamationmark.triangle.fill	Could not reach Spotify	Allow Automation in System Settings	Could not reach Spotify		Allow Automation in System Settings
+light.max	No keyboard light to set		No keyboard light to set		
+low	20% Battery	Click to turn on Low Power Mode	20% Battery		Click to turn on Low Power Mode
+charging	Charging	100%	Charging		100%
+download	Quarterly report for the board 2026.numbers	1.23 GB · Downloads			1.23 GB · Downloads
+device	Alexandra’s AirPods Pro	Connected			Connected
