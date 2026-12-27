@@ -1,72 +1,106 @@
 # app: 0.19.0
 # os: macos-26
-# minutes: 25
+# minutes: 35
 . .github/app-test/zones/calculator/lib.sh
-puppet mode 1920 1080; date; echo "zone: $(readlink /etc/localtime)"
-section "the command line"
-"$P" --calc-check --all > "$OUT/calc-check.txt" 2>&1; echo "exit $?"; tail -25 "$OUT/calc-check.txt"
-while IFS='|' read -r line want; do
-  got=$("$P" --calc "$line" 2>&1 | grep -v '^20' | tail -1); printf 'CALC %-62s -> %-28s right: %s\n' "$(echo "$line" | cut -c1-62)" "$got" "$want"
-done < .github/app-test/zones/calculator/calc-lines.txt
-now=$(date +%H:%M); echo "now $now"; for l in "hours until 11pm" "hours since 1am" "11pm - now" "now"; do echo "CALC $l -> $("$P" --calc "$l" 2>&1 | tail -1)"; done
-
-section "first opening"
+T="$SUP/tally"
+puppet mode 1920 1080
 defaults write $D tools.tallyKey -bool true
+defaults write $D launcher.enabled -bool true
+typed() { python3 - "$J" "$1" <<'P'
+import json,sys
+try: d=json.load(open(sys.argv[1]))
+except Exception as e: print("    unreadable:",e); sys.exit()
+t="\n".join(l["text"] for s in d for l in s["lines"]); print("    in the file:",sys.argv[2] in t, "| last 60:",repr(t[-60:]))
+P
+}
 start; closewin
-opencalc; wshot opened; sheets
-puppet type $'# Trip to Da Nang\nFlights: $1,240\nnights = 4\nhotel nights x $180\nfood $60 x nights\nsubtotal\n+ 8% tax\n---\nbeach run 5 km in miles\nJune 20 + 3 weeks\n9:30am + 2h 45m\n$100 in EUR\n$20 lunch #food\n$30 dinner #food\ntotal of #food\naverage of #food'
-sleep 2; wshot typed; answers; sheets
-section "accessibility of the answers"
-puppet ax $D 14 > "$OUT/ax-calculator.txt"; grep -n "720.00\|Total\|AXPopUp\|AXTextArea\|New Sheet\|Sheet Options\|Scratchpad" "$OUT/ax-calculator.txt" | cut -c1-200 | head -30
+. .github/app-test/zones/calculator/part-a.sh
 
-section "undo and redo"
-puppet key cmd+n; sleep 0.6
-puppet type $'alpha 1 + 1\n'; sleep 0.5; puppet type $'beta 2 + 2\n'; sleep 0.5; puppet type 'gamma 3 + 3'; sleep 1; answers
-puppet key right; puppet key cmd+z; sleep 0.8; echo "after one undo"; answers
-puppet key right; puppet key cmd+shift+z; sleep 0.8; echo "after redo"; answers
-puppet key right; puppet key cmd+t; sleep 0.8; echo "after cmd+T"; answers
-puppet key right; puppet key cmd+z; sleep 0.8; echo "cmd+T undone"; answers; wshot undo
+section "1 quit right after typing"
+opencalc; puppet key cmd+n; sleep 0.5
+puppet type $'Quit test\n100 + 1'; quit; echo "quit"; typed "100 + 1"
+start; closewin; opencalc; sleep 0.5; wshot after-quit; answers
 
-section "a second sheet, its name, its order"
-newsheet $'Groceries\neggs 2 x $3.20\ncoffee 1.5 lb in kg\noat milk 3 x $2.79'
-sheets; wshot three-sheets
-puppet find "Trip to Da Nang" --role AXButton
-puppet clickon "Trip to Da Nang" --role AXButton; sleep 0.8; wshot chosen-first
-echo "order of the list before an edit"; puppet find ", " --role AXButton | grep -i line | cut -c1-120
-puppet key cmd+up; puppet key cmd+right; puppet type " and Hue"; sleep 1.2; wshot renamed
-echo "order after an edit"; puppet find ", " --role AXButton | grep -i line | cut -c1-120; sheets
+section "2 kill -9 one second after typing, and while typing"
+puppet key cmd+n; sleep 0.5; puppet type $'Kill test\n200 + 2'; sleep 1; force; typed "200 + 2"
+start; closewin; opencalc; puppet key cmd+n; sleep 0.4
+( puppet type "Long typing $(for i in $(seq 1 90); do printf '%s + ' $i; done) end" ) & TP=$!; sleep 9; force; wait $TP; echo "killed 9 s into typing"; typed "Long typing"
+ls -la "$T"
+start; closewin; opencalc; sleep 0.5; wshot after-kill; sheets; puppet key cmd+w; sleep 0.3
 
-section "double click on an answer"
-newsheet $'Flights: $1,240\n4 nights x $180\nEach: '
-B=($(bounds)); echo "bounds ${B[*]}"
-puppet key cmd+down; sleep 0.3; wshot before-ref
-C=$(puppet center '$720.00' --role AXButton 2>&1); echo "720 at $C"
-if [[ "$C" =~ ^[0-9] ]]; then puppet click $C 2; else echo "no such element; by coordinates"; puppet click $((B[0]+B[2]-60)) $((B[1]+92)) 2; fi
-sleep 0.8; puppet type " / 2"; sleep 1.2; wshot ref; answers; sheets
-puppet key cmd+up; puppet key down cmd+right; puppet type " x 2"; sleep 1; echo "the line it points at changed"; answers; wshot ref-changed
-echo "a click right of the text, option double click copies"
-C=$(puppet center '$1,240.00' --role AXButton 2>&1); printf 'x' | pbcopy; [[ "$C" =~ ^[0-9] ]] && { puppet click $C 2 opt; sleep 0.3; wshot copied; pbpaste; echo; }
-puppet key cmd+down; puppet type $'\n'; puppet key cmd+'\\'; sleep 0.8; puppet type " + 1"; sleep 0.8; echo "cmd+backslash"; answers; sheets
+section "3 a save that fails once"
+quit; cp "$J" "$OUT/before-fail.json"; start; closewin; opencalc
+puppet key cmd+n; sleep 0.5; puppet type $'Save fails\n'; sleep 1.5; typed "Save fails"
+chmod 555 "$T"; puppet type 'important 300 + 3'; sleep 2; echo "folder read only:"; typed "300 + 3"; wshot save-failed
+chmod 755 "$T"; echo "folder writable again, 6 s"; sleep 6; typed "300 + 3"
+quit; echo "after quit"; typed "300 + 3"
+start; closewin; opencalc; sleep 0.5; wshot after-failed-save; sheets; grep -i "calculator\|sheets" "$OUT/perch-err.log" | tail -5
 
-section "references cut, moved and taken to another sheet"
-newsheet $'$100\n$50\nEach: '; puppet key cmd+down; puppet key cmd+'\\'; sleep 0.5; puppet type " / 2"; sleep 1; answers; sheets
-puppet key shift+cmd+left; puppet key cmd+c; sleep 0.3; puppet pasteboard; puppet key cmd+down; puppet type $'\n'; puppet key cmd+v; sleep 1; echo "the line pasted again below"; answers; sheets
-puppet key cmd+a; puppet key cmd+x; sleep 0.8; puppet type $'Moved\n'; sleep 0.3; puppet key cmd+v; sleep 1.2; echo "the whole sheet cut and pasted back under a new first line"; answers; sheets; wshot cut-paste
-puppet key cmd+a; puppet key cmd+c; sleep 0.3; puppet pasteboard | cut -c1-300
-newsheet $'$100\n$50\nEach: '; puppet key cmd+down; puppet key cmd+'\\'; sleep 0.4; puppet type " / 2"; sleep 1
-puppet key cmd+a; puppet key cmd+c; sleep 0.3; puppet key cmd+n; sleep 0.8; puppet type $'Copy of it\n'; puppet key cmd+v; sleep 1.2; echo "copied into another sheet"; answers; sheets; wshot other-sheet
+section "4 a damaged file"
+quit; cp "$J" "$OUT/good.json"; printf '[{"lines": [{"text": "half a fi' > "$J"; start; closewin; opencalc; sleep 0.5; wshot damaged; shot damaged-full; ls -la "$T"; puppet windows Perch
+puppet type "new text after damage 1 + 1"; sleep 1.5; sheets; quit; ls -la "$T"
+python3 - "$OUT/good.json" "$J" <<'P'
+import json,sys
+d=json.load(open(sys.argv[1])); d[0]["pinned"]="yes"; json.dump(d,open(sys.argv[2],"w")); print("one of",len(d),"sheets damaged:",d[0]["lines"][0]["text"])
+P
+rm -f "$T"/sheets-unreadable*; start; closewin; opencalc; sleep 0.5; wshot half-damaged; ls -la "$T"; sheets
+quit; rm -f "$T"/sheets-unreadable*; printf 'garbage' > "$J"; chmod 555 "$T"; start; closewin; opencalc; sleep 0.4; wshot blocked; puppet type 'typed while blocked 400 + 4'; sleep 1.5; chmod 755 "$T"; sleep 1; puppet type ' + 1'; sleep 1.5; quit; echo "blocked case, after quit:"; cat "$J" | head -c 200; echo; ls -la "$T"
+chmod 755 "$T"; rm -f "$T"/sheets-unreadable*; cp "$OUT/good.json" "$J"
 
-section "the foot"
-newsheet $'$10\n$20\n$60\n5 km'
-B=($(bounds)); FX=$((B[0]+B[2]-80)); FY=$((B[1]+B[3]-20))
-puppet click $FX $FY; sleep 0.6; wshot foot-menu; shot foot-menu-full; puppet key down down return; sleep 0.6; wshot foot-average; sheets | tail -1
-puppet click $FX $FY; sleep 0.5; puppet key down down down return; sleep 0.6; wshot foot-third
-puppet click $FX $FY; sleep 0.5; puppet key down down down down return; sleep 0.6; wshot foot-fourth; sheets | tail -1
+section "5 no network for the rates"
+sudo sh -c 'echo "127.0.0.1 open.er-api.com" >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder'
+for k in rates.values rates.time rates.fetched; do defaults delete $D $k 2>/dev/null; done
+start; closewin; opencalc; newsheet $'Rates\n$100 in EUR\n£20 in $\n$50\ntotal'; sleep 12; wshot no-rates; answers
+"$P" --calc '$100 in EUR'; echo "exit $?"
+sudo sed -i '' '/open.er-api.com/d' /etc/hosts; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; echo "network back"; sleep 65; wshot rates-back-untouched; answers
+puppet key cmd+down; puppet type ' '; sleep 4; wshot rates-back-edited; answers; defaults read $D rates.time
+echo "old rates"; quit; sudo sh -c 'echo "127.0.0.1 open.er-api.com" >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder'
+python3 - <<'P'
+import subprocess,time
+D="dev.perch.Perch"; t=time.time()-90*86400
+subprocess.run(["defaults","write",D,"rates.time","-float",str(t)]); subprocess.run(["defaults","write",D,"rates.fetched","-float",str(t)])
+P
+start; closewin; opencalc; sleep 3; wshot rates-90-days-old; puppet ax $D 14 | grep -i "rate\|EUR\|€" | cut -c1-200 | head
+sudo sed -i '' '/open.er-api.com/d' /etc/hosts; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
 
-section "sheet options: export"
-puppet find "Sheet Options"; puppet clickon "Sheet Options" --role AXButton; sleep 0.8; shot options-menu
-puppet type "Exp"; sleep 0.3; puppet key right; sleep 0.4; shot export-menu; puppet key return; sleep 1.5; shot save-panel; puppet windows Perch
-puppet key return; sleep 1.5; shot after-save
-find "$HOME/Documents" "$HOME/Desktop" "$HOME/Downloads" -newer "$OUT/calc-check.txt" -type f 2>/dev/null
-section "end of run"
-wshot last; sheets; cp "$J" "$OUT/sheets-1.json"; cpu; quit; crashes; tail -20 "$OUT/perch-err.log"
+section "6 definition sheet, menu toggles, dock tile"
+newsheet $'My units\n1 sprint = 2 weeks\nrate = $80'; sleep 0.8
+menuitem() { puppet clickon "Sheet Options" --role AXButton >/dev/null; sleep 0.6; puppet type "$1"; sleep 0.3; puppet key return; sleep 0.8; }
+menuitem "Def"; sheets | grep -i "my units"
+newsheet $'Uses them\n3 sprints in days\nrate x 10\n1,234,567 + 0\ntotal'; sleep 0.8; answers; wshot uses-definitions
+menuitem "Show on"; sleep 1.5; shot dock-tile-pinned; sheets | grep pinned
+python3 - "$SUP/layout.json" <<'P'
+import json,sys
+d=json.load(open(sys.argv[1])); print([t.get("kind") for t in d["spaces"][d["current"]].get("tiles",d["spaces"][d["current"]].get("items",[]))]) if True else None; print(list(d["spaces"][0].keys()))
+P
+quit
+python3 - "$SUP/layout.json" <<'P'
+import json,sys,uuid
+p=sys.argv[1]; d=json.load(open(p))
+for s in d["spaces"]:
+    for k,v in s.items():
+        if isinstance(v,list) and v and isinstance(v[0],dict) and "kind" in v[0]:
+            for size in ("compact","medium","wide"): v.insert(0,{"id":str(uuid.uuid4()),"kind":"tally","size":size})
+            print("added to",k); break
+json.dump(d,open(p,"w"))
+P
+start; closewin; sleep 2; shot tiles; puppet find "Uses them" ; opencalc; puppet key cmd+down; puppet type $'\nextra $7'; sleep 2; shot tiles-after-edit; puppet find "Uses them"
+
+section "7 delete, small window, numbers"
+menuitem "Del"; wshot delete-asks; puppet key esc; sleep 0.6; sheets | head -1; menuitem "Del"; puppet clickon "Delete" --role AXButton --exact; sleep 1; sheets | head -1; wshot after-delete; shot tiles-after-delete
+puppet axpress "Open as Scratchpad" --exact; sleep 1; wshot small; puppet key cmd+1; sleep 0.5; wshot small-1; puppet key cmd+2; sleep 0.5; wshot small-2; puppet windows Perch | grep -i calc
+puppet axpress "Open in Full Window" --exact; sleep 1; wshot full-again
+
+section "8 the launcher"
+closewin
+for l in "1/2 cup in ml" "5 dl in ml" "100 km / 50 km/h" "2 fortnights in days" "5 km in 30 min" "sqrt(16) * 2" "1 1/2 + 1" "2h45m in min" "hours until 11pm" "3 sprints in days" "June 20 + 1 month 3 days" "5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5"; do
+  puppet key alt+space; sleep 0.7; puppet type "$l"; sleep 0.9; echo "LAUNCHER $l"; puppet ax $D 12 | grep -i "AXStaticText\|AXRow\|AXButton" | grep -v "dock\|Finder" | head -8 | cut -c1-160; shot "launch-$(echo "$l" | tr -c 'a-z0-9' '_' | cut -c1-20)"; puppet key esc esc; sleep 0.4
+done
+section "9 time zone changed while open"
+opencalc; newsheet $'Zone\n9:30am + 1 hour\nnow\n3pm London in Tokyo'; answers
+sudo systemsetup -settimezone Asia/Ho_Chi_Minh 2>&1 | tail -1; sleep 3; date; puppet key cmd+down; puppet type ' '; sleep 1; echo "after the change, line edited"; answers; wshot zone; puppet key cmd+n; sleep 0.4; puppet type $'Zone new\n9:30am + 1 hour\nnow'; sleep 1; answers
+restart; closewin; opencalc; sleep 0.6; echo "after a restart"; answers
+sudo systemsetup -settimezone GMT 2>&1 | tail -1
+section "10 how to use, off switch"
+settings Calculator; sleep 0.5; shot settings-calculator; puppet scroll 700 500 -900 2>/dev/null; sleep 0.6; shot settings-calculator-2; puppet axpress "Open This Sheet in Calculator" --exact; sleep 1.2; wshot how-to-opened; answers
+section "end"; cp "$J" "$OUT/sheets-2.json"; cpu; quit; crashes; tail -30 "$OUT/perch-err.log"
