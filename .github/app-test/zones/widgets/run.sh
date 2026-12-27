@@ -1,5 +1,5 @@
 # app: 0.19.0
-# os: macos-26
+# os: macos-26 macos-15
 # minutes: 25
 . .github/app-test/zones/widgets/common.sh
 export TERM=xterm
