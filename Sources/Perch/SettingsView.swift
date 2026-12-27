@@ -495,7 +495,7 @@ struct SettingsView: View {
         .onKeyPress(.downArrow) { step(1); return .handled }
         // Not when the list comes back because the search field was emptied: whoever did that is
         // still typing there, and the next letters would go to the list.
-        .onAppear { if !searched { listFocused = true } }
+        .onAppear { if !searched || search.field?.currentEditor() == nil { listFocused = true } }
     }
 
     private func step(_ offset: Int) {

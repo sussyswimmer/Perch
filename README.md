@@ -369,8 +369,9 @@ extras, the notch panel and each of its tabs, the live activities, each notice, 
 log, the window switcher, tiling, the launcher and its AI answers, snippets, Dictation, Swoop, the wheel, Daylight,
 custom icons and the assistants that may change them, the screenshot tool, the Finder additions, the calculator,
 Carrier, the small tools, the menu bar icon and the screen time count. The other panes show the same switches beside
-the rest of each part's settings. A new user sees the Features pane first. With the menu bar icon off, open Perch
-again (from Applications or Spotlight) to bring up Settings.
+the rest of each part's settings. A new user does not start here but with three short steps: a starting point for the
+dock, whether it hides, and where to find things. With the menu bar icon off, open Perch again (from Applications or
+Spotlight) to bring up Settings.
 
 The keys that switch Spaces are Control-Command-Left and Right by default. They are registered only while there is
 more than one Space. Command-Left and Right can be chosen too, but they then stop moving the cursor in text in every app.

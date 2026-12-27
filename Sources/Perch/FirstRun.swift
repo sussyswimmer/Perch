@@ -41,6 +41,8 @@ struct FirstRunView: View {
     @ObservedObject private var store = LayoutStore.shared
     @State private var step: Int
     @State private var choice = "current"
+    /// The starting point the dock has taken, or nil while it is as it was.
+    @State private var taken: String?
 
     /// `step` opens another step than the first, for the snapshot of each step.
     init(step: Int = 0, finish: @escaping () -> Void) {
@@ -51,8 +53,10 @@ struct FirstRunView: View {
     /// Starting points: the dock as it is now, and three presets.
     private static let presets = ["Deep Work", "Daybreak", "Listening Room"]
     private var starts: [(id: String, name: String, tiles: [TileSpec], look: Look)] {
+        // After Back the dock already shows a starting point, and "As it is" is what was there before.
+        let before = taken == nil ? nil : store.beforePreset
         var list: [(id: String, name: String, tiles: [TileSpec], look: Look)] = [
-            ("current", "As it is", store.visibleTiles(editing: false, playing: true), store.look),
+            ("current", "As it is", before?.tiles ?? store.visibleTiles(editing: false, playing: true), before?.look ?? store.look),
         ]
         for name in Self.presets {
             if let preset = Preset.all.first(where: { $0.name == name }) {
@@ -171,10 +175,21 @@ struct FirstRunView: View {
         }
     }
 
+    /// Gives the dock the starting point that was chosen. One taken before goes first, so "As it is"
+    /// brings back the dock as it was, and Back and Continue alone change nothing.
+    private func takeChoice() {
+        guard choice != taken ?? "current" else { return }
+        if taken != nil { store.undoPreset() }
+        taken = nil
+        guard let preset = Preset.all.first(where: { $0.name == choice }) else { return }
+        store.apply(preset)
+        taken = choice
+    }
+
     private func next() {
         switch step {
         case 0:
-            if choice != "current", let preset = Preset.all.first(where: { $0.name == choice }) { store.apply(preset) }
+            takeChoice()
             step = 1
         case 1:
             step = 2
