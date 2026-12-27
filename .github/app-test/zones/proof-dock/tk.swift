@@ -125,6 +125,15 @@ case "drag": // drag SECS PICTURE|- DISPLAY x1 y1 x2 y2 …: down at the first, 
     if a[2] != "-" { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-D" + a[3], a[2]]; try? p.run(); p.waitUntilExit() }
     post(.leftMouseUp, q); nap(0.4)
     out(["before": before["count"]!, "held": held["count"]!, "files": held["files"]!])
+case "under": // under x y [x y …]: the window a press there would go to
+    _ = NSApplication.shared
+    let all = windows(), h = CGDisplayBounds(CGMainDisplayID()).height
+    for i in stride(from: 1, to: a.count - 1, by: 2) {
+        let hit = NSWindow.windowNumber(at: NSPoint(x: n(i), y: h - n(i + 1)), belowWindowWithWindowNumber: 0)
+        let w = all.first { $0["num"] as? Int == hit }
+        print("\(w?["owner"] as? String ?? "?"):\(w?["layer"] as? Int ?? -1)", terminator: " ")
+    }
+    print("")
 case "place": // place right|below|base : where the other display is. place main : the other display becomes the main one, and the main one goes to its right
     let all = displays()
     guard all.count > 1 else { print("one display"); exit(1) }

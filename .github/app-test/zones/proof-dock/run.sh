@@ -1,4 +1,4 @@
-# app: 7e03f0569df4b7681e129a06da1dc77a16e57c4d
+# app: 3205c7ffd5001e257e189beca4ba8dfb5a54a870
 # os: macos-15 macos-26
 # minutes: 25
 Z=.github/app-test/zones/proof-dock; export PYTHONDONTWRITEBYTECODE=1
@@ -9,7 +9,7 @@ ls bin; [ -x bin/tk ] && [ -x bin/vd ] && [ -x bin/wins ] && [ -x bin/iconlook ]
 defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false; defaults write com.apple.finder WarnOnEmptyTrash -bool false; killall Finder; sleep 2
 defaults write com.apple.universalaccess reduceMotion -bool false; sleep 1; tk motion
 source $Z/survey.sh
-defaults write $D launcher.guideShown -bool true
+for k in launcher.guideShown launcher.enabled; do defaults write $D $k -bool true; done
 export BUDGET=$((1410 - SECONDS)); echo "$BUDGET s for the tests"
-python3 -u $Z/main.py k.edge_:3 k.trash:8 k.stand:1 k.calendar:8 k.ends:4 k.gone:2 k.ways:1 k.second:2 k.dates:4 || FAILS=$((FAILS+1))
+python3 -u $Z/main.py k.trash:12 k.calendar:8 k.edge_:3 k.ends:4 k.dates:4 k.stand:1 k.ways:1 k.gone:2 k.second:2 || FAILS=$((FAILS+1))
 section "end"; crashes; cp /tmp/perch-trace.log "$OUT/trace.log" 2>/dev/null; grep CHECK "$OUT/trace.log" | sort -t' ' -k5 -n | tail -5; head -30 "$OUT/perch-err.log"

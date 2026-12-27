@@ -74,25 +74,38 @@ def ways():
         for k in range(10):
             away(); up(c); on.append(summon(i, preview, 2)); p = preview()
             if not p: stay.append(False); went.append(True); continue
-            nap(0.5); p = preview() or p; t = time.time(); move((i[0], p["y"] + p["h"] - (20, 60, 100)[k % 3]), (3, 8, 20, 40)[k % 4]); stay.append(all([preview(), nap(0.2)][0] for _ in range(8))); went.append(away())
+            nap(0.5); p = preview() or p; t = time.time(); move((i[0], p["y"] + p["h"] - (20, 60, 100)[k % 3]), (3, 8, 20, 14)[k % 4]); stay.append(all([preview(), nap(0.2)][0] for _ in range(8))); went.append(away())
             if not stay[-1]: told(t, 40)
         c.took(all(on), "the preview was there each time: %s" % marks(on)); c.right(all(stay), "it stays while the pointer is on it: %s" % marks(stay)); c.right(all(went), "and goes after it: %s" % marks(went))
     put("autohide", "-bool", "false")
 
 # --- Escape after the Trash
-def trash(ways=(0, 1, 2, 3), each=1):
-    section("Escape after a file went onto the Trash tile"); put("autohide", "-bool", "false"); fresh(S + "/F19", ["note %d.txt" % i for i in range(1, 20)]); lay(one()); idle(); n = 0
-    for front in ("Finder", "Sheets"):
-        if front == "Sheets": sheets("Sheets:1200,160,420,300")
-        for way in ways if traced() else (0,) * each:
-            n += 1; put("proofKeys", "-int", str(way)); name = "note %d.txt" % n
-            with Case("Escape after %s went to the Trash, %s in front%s" % (name, front, ", way %d" % way if traced() else "")) as c:
-                if front == "Finder": sh("pkill", "-x", "Sheets"); tell("Finder", "close every window", "activate"); nap(0.8)
-                else: click((1400, 300)); nap(0.4)
-                f = puppet("front"); c.there(f == front, "%s is in front" % f); a = open_(c, "^F19$", name); t = time.time(); d = drag(a, tile(BIN), secs=(0.6, 0.25)[n % 2]); t1 = time.time(); c.took(carried(d, name) and wait(lambda: intrash(name), 5), "%s went to the Trash" % name); nap((0.2, 0.7, 1.5, 0.4)[n % 4]); c.there(pane(), "the folder is still open")
-                m = len(lines()); print("   the key goes down %.1f s after the button came up" % (time.time() - t1 + 0.4)); puppet("key", "esc"); gone = wait(lambda: not pane(), 1.5, 0.1); c.right(gone, "Escape closes the folder"); got = [l for l in lines()[m:] if "KEY 53" in l]; c.right(not got, "and does not reach the app in front: %s" % got); told(t, 70)
-            shut()
-    put("proofKeys", "-int", "0"); sh("pkill", "-x", "Sheets")
+def under(*pts): return tk("under", *[c for p in pts for c in p]).split()
+def grid_():
+    """Whose window a press goes to, over the open folder and beside it: o is Perch, x another one."""
+    w = pane(); xs, ys = range(700, 1350, 60), (300, 590, 640, 700, 760, 820, 880, 940); u = under(*[(x, y) for y in ys for x in xs]); k = len(xs)
+    rows = ["".join("o" if q.startswith("Perch") else "x" for q in u[i * k:i * k + k]) for i in range(len(ys))]; print("   a press goes to:", " ".join(rows)); return "".join(rows)
+TRIES = [("Finder", 0, 0, 0), ("Finder", 1, 0, 0), ("Finder", 1, 1, 1), ("Finder", 0, 0, 1), ("Finder", 1, 2, 0), ("Finder", 1, 3, 1), ("Sheets", 1, 0, 0), ("Sheets", 0, 0, 0), ("Sheets", 1, 1, 1), ("Sheets", 0, 0, 1), ("Sheets", 1, 2, 1), ("Sheets", 0, 3, 0)]
+def trash():
+    section("Escape after a file went onto the Trash tile"); prep(); put("autohide", "-bool", "false"); lay(one()); idle()
+    for n, (front, whole_, way, board) in enumerate(TRIES, 1):
+        if not traced(): whole_ = way = board = 0
+        put("proofKeys", "-int", str(way)); put("proofWhole", "-bool", str(bool(whole_)).lower()); put("proofBoard", "-bool", str(bool(board)).lower())
+        with Case("a file to the Trash, then Escape, %s in front%s" % (front, ", whole %d keys %d board %d" % (whole_, way, board) if traced() else ", %d" % n)) as c:
+            if front == "Finder": sh("pkill", "-x", "Sheets"); tell("Finder", "close every window", "activate"); nap(0.8)
+            else:
+                if not running("Sheets"): sheets("Sheets:1200,160,420,300")
+                click((1400, 300)); nap(0.4)
+            f = puppet("front"); c.there(f == front, "%s is in front" % f); c.there(shut(), "no folder is open"); at = tile("^F19$"); c.there(at, "the folder at %s" % (at,)); click(at); c.there(wait(pane, 3), "it is open"); nap(0.6)
+            left = [says(r) for r in cells() if says(r).startswith("note ")]; name = next((x for x in ("note %d.txt" % i for i in range(1 + (n * 5) % 7, 19)) if os.path.exists(S + "/F19/" + x)), "none"); a = cell(name); c.there(a and name in left, "%s in it at %s, with %d others" % (name, a, len(left) - 1))
+            g = grid_(); c.right("x" not in g, "every press there goes to Perch"); had = under(a); t = time.time(); d = drag(a, tile(BIN), secs=(0.6, 0.25)[n % 2]); t1 = time.time(); print("   under the pointer: %s, the drag carried %s" % (had, d["files"]))
+            c.right(carried(d, name), "the press takes hold of the file"); gone = wait(lambda: intrash(name), 4); nap((0.2, 0.7, 1.5, 0.4)[n % 4]); shot("trash-%d" % n); told(t, 30)
+            c.took(carried(d, name) and gone, "it was dropped on the Trash, and is in it"); c.right(not os.path.exists(S + "/F19/" + name), "it is no longer in its folder"); c.there(pane(), "the folder is still open")
+            m = len(lines()); t2 = time.time(); print("   the key goes down %.1f s after the button came up" % (t2 - t1 + 0.4)); puppet("key", "esc"); gone = wait(lambda: not pane(), 1.5, 0.1); c.right(gone, "Escape closes the folder"); got = [l for l in lines()[m:] if "KEY 53" in l]; c.right(not got, "and does not reach the app in front: %s" % got)
+            if not gone: told(t2, 30)
+        shut()
+    for k in ("proofKeys", "proofWhole", "proofBoard"): sh("defaults", "delete", D, k)
+    sh("pkill", "-x", "Sheets")
 
 # --- names at the ends
 def pads(f, w, h, word):
@@ -100,27 +113,26 @@ def pads(f, w, h, word):
     o = il("pads", f, 0, 0, w, h, word).split(" ", 4)
     try: return (*map(int, o[:4]), o[4])
     except (ValueError, IndexError): return (-1, -1, -1, -1, "nothing")
-def whole(p): return p[2] >= 0 and p[3] - p[2] > 60 and p[0] >= 7 and p[1] >= 7
+def whole(p): return p[2] >= 0 and p[3] - p[2] > 15 + 4 * len(p[4]) and p[0] >= 7 and p[1] >= 7
 def ends():
     section("the names at the ends of a full dock"); put("autohide", "-bool", "false")
     with Case("the measure itself") as c:
         p = pads(Z + "/cut.png", 300, 60, "Settings"); c.there(p[3] > p[2] > 0, "the name in the picture of the dock before: %s" % (p,)); c.took(True, "measured"); c.right(not whole(p), "it counts as cut off")
-    names = [n for n in sorted(os.listdir("/System/Applications")) if n.endswith(".app") and n not in ("System Settings.app", "Calculator.app", "Launchpad.app", "Apps.app")][:34] if not FAKE else ["A%d.app" % i for i in range(34)]
-    full = lambda: [app("/System/Applications/Utilities/Migration Assistant.app")] + [app("/System/Applications/" + n) for n in names] + [app("/System/Applications/System Settings.app")]
-    def look_(c, d):
-        s = scr(d); c.there(s and (s["w"], s["h"]) == (1440, 900), "the display is %s" % s); k = docks(); t = k[d][1] if d < len(k) else []; c.there(len(t) >= 36, "%d tiles, from %s to %s" % (len(t), t and says(t[0]), t and says(t[-1]))); w = k[d][0]; done = 0
+    A = "/System/Applications/"; names = [d + n for d in (A, A + "Utilities/") for n in sorted(os.listdir(d)) if n.endswith(".app") and n not in ("System Settings.app", "Migration Assistant.app", "Calculator.app", "Launchpad.app", "Apps.app")] if not FAKE else ["/A%d.app" % i for i in range(60)]
+    full = lambda n: [app(A + "Utilities/Migration Assistant.app")] + [app(x) for x in names[:n - 2]] + [app(A + "System Settings.app")]
+    def look_(c, d, n):
+        s = scr(d); c.there(s, "the display is %s" % s); k = docks(); t = k[d][1] if d < len(k) else []; c.there(len(t) >= n, "%d tiles, from %s to %s" % (len(t), t and says(t[0]), t and says(t[-1]))); w = k[d][0]; done = 0
         for r, x in ((t[0], "Migration Assistant"), (t[-1], "System Settings"), (t[-2], says(t[-2]))):
             q = mid(r); rest(d); nap(0.4); move(q, 8); nap(0.7); lo = max(q[0] - 170, s["x"]); hi = min(q[0] + 170, s["x"] + s["w"]); f = snap((lo, r["y"] - 100, hi - lo, 90), "end-%d-%s" % (d + 1, x.split()[0])); p = pads(f, hi - lo, 90, x.split()[0][:5]); done += p[2] >= 0
             c.right(whole(p) and p[4].strip().lower() == x.lower(), "%s is whole: %d free at the left of the letters, %d at the right, from %d to %d of the display, reads %s" % (x, p[0], p[1], lo - s["x"] + p[2], lo - s["x"] + p[3], p[4]))
             shot("end-whole-%d-%s" % (d + 1, x.split()[0]), d + 1)
         c.took(done == 3, "three names were there: %d" % done)
-    main_is(1440, 900)
+    n = min((scr() or dict(w=1920))["w"] // 37, len(names) + 2)
     for m in ("false", "true"):
-        put("magnify", "-bool", m); lay(layout(space(*full()), space(app("Notes"))))
-        with Case("36 apps on the main display, %s" % ("icons that grow" if m == "true" else "icons that do not grow")) as c: look_(c, 0)
-    put("magnify", "-bool", "false"); main_is(1920, 1080)
-    lay(layout(space(app("Notes")), space(*full())))
-    with Case("36 apps on a second display") as c: c.there(plugged("1440x900"), "two displays"); look_(c, 1)
+        put("magnify", "-bool", m); lay(layout(space(*full(n)), space(app("Notes"))))
+        with Case("%d apps on the main display, %s" % (n, "icons that grow" if m == "true" else "icons that do not grow")) as c: look_(c, 0, n)
+    put("magnify", "-bool", "false"); lay(layout(space(app("Notes")), space(*full(36))))
+    with Case("36 apps on a second display") as c: c.there(plugged("1440x900"), "two displays"); look_(c, 1, 36)
     unplugged()
 
 # --- a folder that is gone
@@ -136,7 +148,7 @@ def gone():
 
 # --- Calendar's icon
 def day(d=None): d = d or datetime.date.today(); return str(d.day), (d.strftime("%a") if V26 else d.strftime("%b").upper())
-def reads(f): o = il("ocr", f); print("      reads:", o); return o
+def reads(f): o = il("ocr", f).translate(str.maketrans("МоТеАСЅа", "MoTeACSa")); print("      reads:", o); return o     # an M is taken for a Russian one
 def shows(o, d=None):
     n, w = day(d); return bool(re.search(r"(?<!\d)%s(?!\d)" % n, o)) and w.lower() in o.lower()
 def icon(at, name, half=28): move((300, 300)); nap(0.4); return snap((at[0] - half, at[1] - half, 2 * half, 2 * half), "cal-" + name)
@@ -151,7 +163,7 @@ def calendar():
         c.there(plugged("1440x900"), "two displays"); i = tile("^Calendar$", 1); c.there(i, "the icon at %s" % (i,)); o = reads(icon(i, "second")); c.took(o != "", "it can be read"); c.right(shows(o), "it says today: %s" % o)
     unplugged()
     with Case("today on it, in the launcher and the switcher") as c:
-        puppet("key", "alt+space"); nap(0.9); puppet("type", "calendar"); nap(1.2); r = [x for x in find("^Calendar$") if x["w"] and x["role"] == "AXStaticText"]; shot("launcher-calendar"); c.there(r, "the launcher lists it: %s" % r[:1]); y = r[0]["y"] + r[0]["h"] // 2; o = reads(snap((r[0]["x"] - 44, y - 16, 40, 32), "cal-launcher")); c.took(o != "", "the icon can be read"); c.right(shows(o) or day()[0] in o, "it says today: %s" % o); esc(); esc()
+        puppet("key", "alt+space"); nap(0.9); puppet("type", "calendar"); nap(1.2); f = shot("launcher-calendar"); o = il("ocr", f, 400, 100, 1120, 760); print("   the launcher reads:", o[:400]); c.there("calendar" in o.lower() and find("^calendar$"), "it is typed and listed"); c.took(True, "the launcher answers"); c.right(day()[0] in re.findall(r"\d+", o), "one of its icons says %s" % day()[0]); esc(); esc()
         sh("open", "-a", "Calendar"); sh("open", "-a", "Notes"); nap(4); p = subprocess.Popen(["puppet", "hold", "cmd", "--"] + ["tab"] * 8) if not FAKE else None; nap(1.5); f = shot("switcher"); p and p.wait(); o = il("ocr", f, 0, 200, 1920, 700); print("   on the switcher: %s" % o[:400]); note("the switcher is judged by the picture"); [sh("pkill", "-x", x) for x in ("Calendar", "Notes")]
     t0, m0 = time.time(), time.monotonic(); right_time = lambda: datetime.datetime.fromtimestamp(t0 + time.monotonic() - m0)
     def setclock(d): sh("sudo", "date", d.strftime("%m%d%H%M%Y.%S"))

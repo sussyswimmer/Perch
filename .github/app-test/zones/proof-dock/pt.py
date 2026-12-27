@@ -25,13 +25,13 @@ def wait(f, secs=4, step=0.25):
         time.sleep(step)
 
 # --- the judge
-RES, SHOTS, DEADLINE = [], [0], time.time() + float(os.environ.get("BUDGET", "1380"))
+RES, SHOTS, DEADLINE = [], [0], time.monotonic() + float(os.environ.get("BUDGET", "1380"))
 class Void(Exception): pass
 class Case:
     def __init__(self, name): self.name, self.verdicts, self.saw = name, [], set()
     def __enter__(self): print("\n-- %s (%s)" % (self.name, time.strftime("%T"))); return self
     def there(self, ok, what):
-        if time.time() > DEADLINE: raise Void("no time left")
+        if time.monotonic() > DEADLINE: raise Void("no time left")
         if not ok: raise Void("not there: " + what)
         self.saw.add("there"); print("   there:", what)
     def took(self, ok, what):
