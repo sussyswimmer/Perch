@@ -497,6 +497,8 @@ struct HoverCardView: View {
         var edge = shape
         edge.edge = true
         let line = place.bar.minY - (fit.floating ? 8 : 0)
+        // A card that grows out of the bar is square where it meets it.
+        let foot = fit.floating ? CardPlace.corner : 0
         return GeometryReader { room in
             // The gradient of the bar goes on through the card's foot; above the bar it holds its first color.
             let start = place.bar.minY / max(room.size.height, 1)
@@ -513,6 +515,13 @@ struct HoverCardView: View {
                         .transition(.opacity)
                 }
                 .frame(width: size.width, height: size.height)
+                // On macOS 26 a click between the words of a card went to the window behind. The fill above
+                // takes no clicks, so this pane does: nothing of it is clear, and it is not seen, as it
+                // has the color the fill has there.
+                .background(card.look.barColors[0], in: UnevenRoundedRectangle(
+                    topLeadingRadius: CardPlace.corner, bottomLeadingRadius: foot, bottomTrailingRadius: foot, topTrailingRadius: CardPlace.corner,
+                    style: .continuous
+                ))
                 .background {
                     // The pointer may cross the strip between the card and the widget.
                     Color.clear.onHoverAlways { HoverCards.shared.cardHover($0) }.padding(.bottom, fit.floating ? -16 : -8)
