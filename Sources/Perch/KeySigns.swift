@@ -24,20 +24,32 @@ enum KeySigns {
     private static let options: [UInt32] = [0x08, 0x40]
 
     /// The keys with a sign the person needs and gets only with ⌥. That is a sign or digit a US keyboard has
-    /// printed on its keys, €, or a letter of the person's language. The marks of ⌥ that every keyboard has
+    /// printed on its keys, €, or a letter of the person's languages. The marks of ⌥ that every keyboard has
     /// (™ £ ∞ …) do not count: they lie on the ring's keys in the US too, and there the ring takes them.
-    static func onlyWithOption(isLetter: (Unicode.Scalar) -> Bool, read: Reader) -> Set<TypedKey> {
-        let without = Set(codes.flatMap { texts($0, 0, read) + texts($0, shift, read) }.map { $0.lowercased() })
-        var found = Set<TypedKey>()
+    /// A letter that is there twice counts where its plain letter is: on a Polish keyboard ń on N, not on F.
+    static func onlyWithOption(languages: [CharacterSet], read: Reader) -> Set<TypedKey> {
+        let plain = codes.flatMap { texts($0, 0, read) }
+        let without = Set((plain + codes.flatMap { texts($0, shift, read) }).map { $0.lowercased() })
+        // A language counts where the keyboard has its alphabet. For a Mac in Greek, Ω on a U.S. keyboard is a mark.
+        let written = languages.filter { letters in plain.contains { $0.unicodeScalars.contains { letters.contains($0) } } }
+        var signs: [TypedKey: Set<String>] = [:]
+        var atHome = Set<String>()
         for code in codes {
             for shifted in [false, true] {
                 let typed = options.flatMap { texts(code, shifted ? $0 | shift : $0, read) }
-                if typed.contains(where: { isNeeded($0, isLetter) && !without.contains($0.lowercased()) }) {
-                    found.insert(TypedKey(code: code, shift: shifted))
-                }
+                let needed = Set(typed.filter { isNeeded($0, written) }.map { $0.lowercased() }).subtracting(without)
+                guard !needed.isEmpty else { continue }
+                signs[TypedKey(code: code, shift: shifted)] = needed
+                atHome.formUnion(needed.filter { isHome(code, of: $0, read) })
             }
         }
-        return found
+        return Set(signs.filter { key, needed in needed.contains { !atHome.contains($0) || isHome(key.code, of: $0, read) } }.keys)
+    }
+
+    /// True for the key that types the letter without its accent: N for ń.
+    private static func isHome(_ code: UInt16, of sign: String, _ read: Reader) -> Bool {
+        guard let base = sign.decomposedStringWithCanonicalMapping.unicodeScalars.first else { return false }
+        return texts(code, 0, read).first?.lowercased() == String(base)
     }
 
     /// Everything a press can lead to. For a dead key that is the accent alone, which Space gives, and the
@@ -58,11 +70,11 @@ enum KeySigns {
         return out
     }
 
-    private static func isNeeded(_ text: String, _ isLetter: (Unicode.Scalar) -> Bool) -> Bool {
+    private static func isNeeded(_ text: String, _ languages: [CharacterSet]) -> Bool {
         let scalars = text.precomposedStringWithCanonicalMapping.unicodeScalars
         guard scalars.count == 1, let one = scalars.first else { return false }
         if one == "€" { return true }
         if one.isASCII { return one.value > 0x20 && one.value < 0x7F && !one.properties.isAlphabetic }
-        return one.properties.isAlphabetic && isLetter(one)
+        return one.properties.isAlphabetic && languages.contains { $0.contains(one) }
     }
 }

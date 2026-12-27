@@ -244,8 +244,7 @@ enum KeyNames {
             onlyWithOption = []
             return
         }
-        let letters = letters(source)
-        onlyWithOption = KeySigns.onlyWithOption(isLetter: { letter in letters.contains { $0.contains(letter) } }) { code, mods, dead in
+        onlyWithOption = KeySigns.onlyWithOption(languages: letters(source)) { code, mods, dead in
             read(layout, code, mods, &dead)
         }
     }
