@@ -366,14 +366,13 @@ struct DaylightPane: View {
     // MARK: Automation
 
     private var automation: some View {
-        let sample = daylight.settings.ranges.first?.name ?? "Workday"
-        let name = sample.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Workday"
+        let name = daylight.settings.ranges.first?.name ?? "Workday"
         let rows: [(String, String)] = [
-            ("perch://daylight/on?range=" + name, "Turns a range on"),
-            ("perch://daylight/off?range=" + name, "Turns a range off"),
-            ("perch://daylight/set?range=" + name + "&days=mon,tue,wed&start=09:00&end=17:30", "Sets its hours on those days, or days=all"),
+            (Daylight.link("on", range: name), "Turns a range on"),
+            (Daylight.link("off", range: name), "Turns a range off"),
+            (Daylight.link("set", range: name) + "&days=mon,tue,wed&start=09:00&end=17:30", "Sets its hours on those days, or days=all"),
             ("perch://daylight/add?name=Study&start=19:00&end=21:00", "Adds a range for today only"),
-            (Daylight.endedName, "Distributed notification when a range ends, with its name and id"),
+            (Daylight.endedName, "Distributed notification when a range ends, with its name, id and end"),
             ("~/Library/Application Support/Perch/daylight.json", "Progress now, for Get File in Shortcuts"),
         ]
         return ForEach(rows.indices, id: \.self) { index in

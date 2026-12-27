@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreWLAN
 import IOKit.pwr_mgt
 import SwiftUI
@@ -34,6 +35,7 @@ final class FocusSession: ObservableObject {
     private var endsAt = Date()
     private var timer: Timer?
     private var watcher: NSObjectProtocol?
+    private var others: AnyCancellable?
     private var ticks = 0
 
     private init() {
@@ -50,9 +52,13 @@ final class FocusSession: ObservableObject {
         guard !active else { return }
         guard !Pomodoro.shared.running, !Countdown.shared.active else {
             note = "Stop the other timer first."
+            // The words go when that timer stops. A phase of the Pomodoro that follows another is no stop.
+            others = Publishers.Merge(Pomodoro.shared.$running, Countdown.shared.$active).receive(on: DispatchQueue.main).sink { _ in
+                if !Pomodoro.shared.running, !Countdown.shared.active { FocusSession.shared.forget() }
+            }
             return
         }
-        note = nil
+        forget()
         length = Double(minutes) * 60
         remaining = length
         endsAt = Date().addingTimeInterval(length)
@@ -68,6 +74,11 @@ final class FocusSession: ObservableObject {
         ticks = 0
         if let front = NSWorkspace.shared.frontmostApplication { came(front) }
         checkSite()
+    }
+
+    private func forget() {
+        note = nil
+        others = nil
     }
 
     /// A session under way for the snapshot development aid. No timer runs and nothing is watched.
@@ -352,7 +363,8 @@ final class KeepAwake: ObservableObject {
         until = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
         guard let minutes else { return }
         let mine = token
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(minutes) * 60) {
+        // By the clock on the wall: the other kind of deadline stands still while the Mac sleeps.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + Double(minutes) * 60) {
             MainActor.assumeIsolated { if KeepAwake.shared.token == mine { KeepAwake.shared.release() } }
         }
     }
@@ -385,6 +397,9 @@ struct TogglesTile: View {
     private static let all = standard + controls + SystemToggles.ids
     /// Wi-Fi can be switched elsewhere, so its button looks again every few seconds.
     private static let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    /// Sent when the Mac turns dark or light, whoever did it.
+    private static let turned = DistributedNotificationCenter.default().publisher(for: Notification.Name("AppleInterfaceThemeChangedNotification"))
+    private static var isDark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
     private var chosen: [String] {
         let listed = (spec.label ?? "").split(separator: ",").map(String.init).filter(Self.all.contains)
         return listed.isEmpty ? Self.standard : listed
@@ -409,6 +424,7 @@ struct TogglesTile: View {
             let on = CWWiFiClient.shared().interface()?.powerOn() ?? false
             if on != wifi { wifi = on }
         }
+        .onReceive(Self.turned) { _ in dark = Self.isDark }
         .contextMenu {
             ForEach(Self.all, id: \.self) { id in
                 Button((shown.contains(id) ? "Hide " : "Show ") + title(id)) {
@@ -456,7 +472,7 @@ struct TogglesTile: View {
     }
 
     private func read() {
-        dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        dark = Self.isDark
         icons = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop") as? Bool ?? true
         if chosen.contains("wifi") { wifi = CWWiFiClient.shared().interface()?.powerOn() ?? false }
         if chosen.contains(where: SystemToggles.ids.contains) { system.read() }
@@ -466,8 +482,14 @@ struct TogglesTile: View {
         switch id {
         case "dark":
             dark.toggle()
-            MediaController.scriptQueue.async {
-                _ = MediaController.runScript("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")
+            // What the button now says is asked for, not "the other one", so the two cannot part.
+            let source = "tell application \"System Events\" to tell appearance preferences to set dark mode to " + (dark ? "true" : "false")
+            Task {
+                let done = await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+                    MediaController.scriptQueue.async { answer.resume(returning: MediaController.runScript(source) != nil) }
+                }
+                // macOS did not let Perch: the button goes back.
+                if !done { dark = Self.isDark }
             }
         case "awake":
             let menu = NSMenu()
@@ -504,8 +526,17 @@ struct TogglesTile: View {
             // Focus has no switch an app may press. A shortcut named "Perch Focus", made once in
             // Shortcuts with the action Set Focus (Toggle), does it.
             dnd.toggle()
-            UserDefaults.standard.set(dnd, forKey: "toggles.dnd")
-            ShortcutsRunner.run("Perch Focus")
+            let wanted = dnd
+            Task {
+                let ran = await Task.detached(priority: .userInitiated) { runProcess("/usr/bin/shortcuts", ["run", "Perch Focus"]).status == 0 }.value
+                if ran {
+                    UserDefaults.standard.set(wanted, forKey: "toggles.dnd")
+                } else {
+                    // There is no such shortcut, or it failed: nothing was switched.
+                    dnd = UserDefaults.standard.bool(forKey: "toggles.dnd")
+                    NoticeCenter.shared.post(.info(symbol: "moon.fill", title: "Perch Focus did not run", detail: "Make it in Shortcuts, with Set Focus"), hold: 5)
+                }
+            }
         }
     }
 }

@@ -44,10 +44,13 @@ one dot for every quarter hour (every five minutes when wide), lit up to now, wi
   or the minutes. Between ranges it rests empty, or steps out until the next one starts.
 - Notch: a small ring with the time left beside the pill. It steps aside for a timer, a recording or a focus session.
 - When a range ends: a notice if you want one, a shortcut of your choice, and always the distributed notification
-  `dev.perch.Perch.daylightEnded` with the name and id of the range.
+  `dev.perch.Perch.daylightEnded` with the name and id of the range and the time it ended. That goes for every range,
+  also one that another hides, and while the screen is locked. What ended while the Mac slept follows on waking, in
+  order; an end more than 15 minutes ago gets the notification alone.
 - Links for Shortcuts and scripts: `perch://daylight/on?range=Workday`, `perch://daylight/off?range=Workday`,
   `perch://daylight/set?range=Workday&days=mon,tue,wed&start=09:00&end=17:30` (or `days=all`), and
   `perch://daylight/add?name=Study&start=19:00&end=21:00` (today only, or tomorrow once that time has passed).
+  In a name, a space is written `%20`, & is `%26`, # is `%23` and % is `%25`; the links Settings copies have that done.
 - `daylight.json` in Application Support/Perch holds the progress now (name, fraction, minutes left, start, end),
   for Get File in Shortcuts.
 
@@ -286,7 +289,10 @@ Dragging files onto it opens the shelf.
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
   or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card and the search
   use its first 20,000 characters. A text over 12 MB is not kept, nor a picture over 30 MB (as a PNG); a notice says so.
-- Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro.
+- Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro. A Pomodoro goes on when Perch is
+  restarted or updated. A session that ended meanwhile, or while the Mac slept, counts once and at the time it ended,
+  and rings only if that was less than five minutes ago. Later than that the next session waits for you, also when
+  focus starts automatically. Time asleep is not counted as focus.
 - The magnifying glass in the toolbar opens the launcher, for apps, files, sums and commands, even with the
   launcher's key off.
 - The window button in the corner opens the panel as a window of its own that stays where you put it.
