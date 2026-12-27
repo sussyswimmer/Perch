@@ -441,6 +441,10 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Microphone | Dictation, and speaking to Swoop | Neither hears you; Swoop still takes typed requests |
 | Camera | The camera mirror | The mirror stays empty |
 
+While a switch is on without the permission it needs, a line at the top of its pane in Settings says so, with a button
+to allow it. The line goes by itself once the permission is there. macOS does not tell an app whether System Audio
+Recording or Files and Folders is allowed, so those two have no such line.
+
 Switch Accessibility off while Perch runs and those options let go of the keys and clicks within a second or two.
 They start again by themselves when it is back on.
 
@@ -555,6 +559,7 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/Previews.swift`: window previews (ScreenCaptureKit) and window actions (Accessibility)
 - `Sources/Perch/SettingsView.swift`, `SettingsPanes.swift`, `Prefs.swift`: settings
 - `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
+- `Sources/Perch/FeaturePermissions.swift`: the permissions those switches wait for, and the line in Settings while one is missing
 - `Sources/Perch/TweakKit.swift`: what the smaller options share: focus checks, the app in front, other apps' settings kept and put
   back (with the helper that outlives a crash), and their commands and features
 - `Sources/Perch/Swoop*.swift`: Swoop. `Swoop.swift` is what a person sees of it (the keys, the box, the pane),

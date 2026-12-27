@@ -489,7 +489,7 @@ struct ControlsTab: View {
     @AppStorage("panel.closedGroups") private var closed = "tool.mouse,tool.keyboard,tool.files,tool.sound,tool.energy,tool.keys"
 
     var body: some View {
-        if InputTweaks.shared.waitingForPermission {
+        if !AX.trusted, FeatureCatalog.waits(of: ToolCatalog.controls.flatMap(\.switches)).contains(where: { $0.permission == .accessibility }) {
             PanelRow(symbol: "hand.raised.fill", title: "Allow Accessibility") { MenuPanel.shared.openSettings(.permissions) }
         }
         ForEach(ToolCatalog.controls) { group in

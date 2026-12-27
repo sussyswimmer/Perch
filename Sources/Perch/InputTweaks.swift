@@ -75,10 +75,6 @@ final class InputTweaks: @unchecked Sendable {
 
     private static let modifierMask = CGEventFlags.maskCommand.rawValue | CGEventFlags.maskAlternate.rawValue | CGEventFlags.maskControl.rawValue | CGEventFlags.maskShift.rawValue
 
-    /// True when the tap is wanted but macOS has not granted Accessibility yet.
-    @MainActor
-    var waitingForPermission: Bool { lock.withLock { config.any } && Tools.running && !AX.trusted }
-
     /// Reads the switches again and starts, changes or stops the tap.
     @MainActor
     func apply() {

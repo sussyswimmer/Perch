@@ -11,6 +11,8 @@ struct FeatureSwitch: Identifiable {
     let title: String
     /// The switch that must be on before this one does anything.
     var needs: String?
+    /// What macOS must allow before it does anything (FeaturePermissions.swift).
+    var permissions: () -> [FeaturePermission] = { [] }
     /// True while the switch cannot move, such as the last tab left in the panel.
     var locked: () -> Bool = { false }
     let isOn: () -> Bool
@@ -118,7 +120,7 @@ enum FeatureCatalog {
             }
         ),
         FeatureSwitch(
-            id: "dock.previews", title: "Window previews", needs: "dock",
+            id: "dock.previews", title: "Window previews", needs: "dock", permissions: { [.screenRecording] },
             isOn: { Prefs.shared.previews },
             set: { Prefs.shared.previews = $0 }
         ),
@@ -181,6 +183,7 @@ enum FeatureCatalog {
     private static func tab(_ tab: NotchTab) -> FeatureSwitch {
         FeatureSwitch(
             id: "notch.tab." + tab.rawValue, title: tab.title + " tab", needs: "notch",
+            permissions: { tab == .calendar ? [.calendar] : [] },
             locked: { NotchPrefs.shared.shows(tab) && NotchPrefs.shared.tabs.count == 1 },
             isOn: { NotchPrefs.shared.shows(tab) },
             set: { NotchPrefs.shared.setTab(tab, shown: $0) }
@@ -203,7 +206,7 @@ enum FeatureCatalog {
         tab(.clips),
         tab(.timer),
         FeatureSwitch(
-            id: "notch.music", title: "Music beside the pill", needs: "notch",
+            id: "notch.music", title: "Music beside the pill", needs: "notch", permissions: { [.players] },
             isOn: { NotchPrefs.shared.showMusic },
             set: {
                 NotchPrefs.shared.showMusic = $0
@@ -307,7 +310,7 @@ enum FeatureCatalog {
             set: { NotchPrefs.shared.linkPreviews = $0 }
         ),
         FeatureSwitch(
-            id: "clips.grabKey", title: "Text from the screen on ⌃⌥⌘T",
+            id: "clips.grabKey", title: "Text from the screen on ⌃⌥⌘T", permissions: { [.screenRecording] },
             isOn: { NotchPrefs.shared.grabKey },
             set: {
                 NotchPrefs.shared.grabKey = $0
@@ -320,12 +323,12 @@ enum FeatureCatalog {
 
     private static let music = FeatureGroup(id: "music", title: "Music", switches: [
         FeatureSwitch(
-            id: "music.lockScreen", title: "Music on the lock screen",
+            id: "music.lockScreen", title: "Music on the lock screen", permissions: { [.players] },
             isOn: { LockScreenMusic.shared.enabled },
             set: { LockScreenMusic.shared.setEnabled($0) }
         ),
         FeatureSwitch(
-            id: "music.songTheme", title: "Colors from the album art",
+            id: "music.songTheme", title: "Colors from the album art", permissions: { [.players] },
             isOn: { SongTheme.on },
             set: {
                 UserDefaults.standard.set($0, forKey: "music.songTheme")
@@ -333,7 +336,7 @@ enum FeatureCatalog {
             }
         ),
         FeatureSwitch(
-            id: "music.log", title: "Listening log",
+            id: "music.log", title: "Listening log", permissions: { [.players] },
             isOn: { NotchPrefs.shared.listeningLog },
             set: { NotchPrefs.shared.listeningLog = $0 }
         ),
@@ -343,7 +346,7 @@ enum FeatureCatalog {
 
     private static let windows = FeatureGroup(id: "windows", title: "Windows and Keys", switches: [
         FeatureSwitch(
-            id: "switcher", title: "Windows on ⌘ Tab",
+            id: "switcher", title: "Windows on ⌘ Tab", permissions: { [.accessibility] },
             isOn: { Prefs.shared.switcher },
             set: {
                 Prefs.shared.switcher = $0
@@ -351,7 +354,7 @@ enum FeatureCatalog {
             }
         ),
         FeatureSwitch(
-            id: "ring", title: "Window ring",
+            id: "ring", title: "Window ring", permissions: { [.accessibility] },
             isOn: { SystemPrefs.shared.windowRing },
             set: {
                 SystemPrefs.shared.windowRing = $0
@@ -403,7 +406,7 @@ enum FeatureCatalog {
             set: { SystemPrefs.shared.aiAnswers = $0 }
         ),
         FeatureSwitch(
-            id: "snippets", title: "Snippets",
+            id: "snippets", title: "Snippets", permissions: { [.accessibility] },
             isOn: { SystemPrefs.shared.snippets },
             set: {
                 SystemPrefs.shared.snippets = $0
@@ -416,6 +419,7 @@ enum FeatureCatalog {
     private static let launcherCommands: [FeatureSwitch] = LauncherPage.allCases.filter { $0 != .clipboard && $0 != .notes }.map { page in
         FeatureSwitch(
             id: "launcher.page." + page.rawValue, title: page.title, needs: "launcher",
+            permissions: { permissions(of: page) },
             isOn: { LauncherStore.shared.isOn(page) },
             set: { Launcher.shared.setCommand("page." + page.rawValue, on: $0) }
         )
@@ -426,12 +430,12 @@ enum FeatureCatalog {
             set: { Launcher.shared.setCommand("notes", on: $0) }
         ),
         FeatureSwitch(
-            id: "launcher.windows", title: "Window commands in the launcher", needs: "launcher",
+            id: "launcher.windows", title: "Window commands in the launcher", needs: "launcher", permissions: { [.accessibility] },
             isOn: { LauncherStore.shared.isOn("windows.manage") },
             set: { Launcher.shared.setCommand("windows.manage", on: $0) }
         ),
         FeatureSwitch(
-            id: "launcher.ai.commands", title: "AI commands on selected text", needs: "launcher.ai",
+            id: "launcher.ai.commands", title: "AI commands on selected text", needs: "launcher.ai", permissions: { [.accessibility] },
             isOn: { LauncherStore.shared.isOn("ai.commands") },
             set: { Launcher.shared.setCommand("ai.commands", on: $0) }
         ),
@@ -452,11 +456,19 @@ enum FeatureCatalog {
         ),
     ]
 
+    private static func permissions(of page: LauncherPage) -> [FeaturePermission] {
+        switch page {
+        case .menu: return [.accessibility]
+        case .schedule: return [.calendar]
+        default: return []
+        }
+    }
+
     // MARK: Screenshots and Finder
 
     private static let system = FeatureGroup(id: "system", title: "Screenshots and Finder", switches: [
         FeatureSwitch(
-            id: "shots", title: "Screenshot tool",
+            id: "shots", title: "Screenshot tool", permissions: { [.screenRecording] },
             isOn: { SystemPrefs.shared.shots },
             set: {
                 SystemPrefs.shared.shots = $0
@@ -469,7 +481,7 @@ enum FeatureCatalog {
             set: { SystemPrefs.shared.shotsFreeze = $0 }
         ),
         FeatureSwitch(
-            id: "finder.cut", title: "Cut and paste for files",
+            id: "finder.cut", title: "Cut and paste for files", permissions: { [.accessibility] },
             isOn: { SystemPrefs.shared.finderCut },
             set: {
                 SystemPrefs.shared.finderCut = $0

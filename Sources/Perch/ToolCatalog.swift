@@ -2,22 +2,31 @@ import AppKit
 import SwiftUI
 
 // The switch of every tool, for the Features pane in Settings and the Controls tab of the panel.
-// A switch that needs a permission asks for it when it is turned on, and says why.
+// A switch that needs a permission asks for it when it is turned on, and says why. The settings
+// window goes on saying so while the switch is on without it (FeaturePermissions.swift).
 
 @MainActor
 enum ToolCatalog {
     private static let access = "macOS allows that only with Accessibility."
 
+    /// `also` are the permissions beside Accessibility, which macOS asks for at the first use.
+    /// `free` is true while the switch works without Accessibility after all.
     private static func tool(
         _ id: String, _ title: String, _ path: ReferenceWritableKeyPath<ToolPrefs, Bool>, needs: String? = nil,
-        accessibility why: String? = nil, then: @escaping @MainActor (Bool) -> Void = { _ in }
+        accessibility why: String? = nil, also: [FeaturePermission] = [], then: @escaping @MainActor (Bool) -> Void = { _ in },
+        free: @escaping @MainActor () -> Bool = { false }
     ) -> FeatureSwitch {
-        FeatureSwitch(id: "tool." + id, title: title, needs: needs, isOn: { ToolPrefs.shared[keyPath: path] }, set: { on in
-            ToolPrefs.shared[keyPath: path] = on
-            if on, let why { PermissionAsk.accessibility(why + " " + access) }
-            then(on)
-            Tools.applyAll()
-        })
+        FeatureSwitch(
+            id: "tool." + id, title: title, needs: needs,
+            permissions: { (why == nil || free() ? [] : [.accessibility]) + also },
+            isOn: { ToolPrefs.shared[keyPath: path] },
+            set: { on in
+                ToolPrefs.shared[keyPath: path] = on
+                if on, let why { PermissionAsk.accessibility(why + " " + access) }
+                then(on)
+                Tools.applyAll()
+            }
+        )
     }
 
     static let symbols: [String: String] = [
@@ -65,7 +74,7 @@ enum ToolCatalog {
         tool("redHides", "Red button hides chosen apps after the last window", \.redHides, accessibility: "To see a click on the red button, Perch has to see the clicks and read the button under them."),
         tool("redBlocked", "Red button does nothing in chosen apps", \.redBlocked, accessibility: "To hold a click on the red button back, Perch has to see the clicks and read the button under them."),
         tool("modifierDrag", "Move and size windows with keys held", \.modifierDrag, accessibility: "To move the window under the pointer, Perch has to see the pointer and reach the windows of other apps."),
-        tool("dockMiddle", "Middle click on an app in Perch's dock", \.dockMiddle, accessibility: "To put the windows of an app away, Perch has to reach them."),
+        tool("dockMiddle", "Middle click on an app in Perch's dock", \.dockMiddle, accessibility: "To put the windows of an app away, Perch has to reach them.", free: { ToolPrefs.shared.dockMiddleAction == "quit" }),
         tool("dockShiftNew", "⇧-click on an open app in Perch's dock opens a new window", \.dockShiftNew, accessibility: "To open a new window, Perch has to press ⌘N in that app."),
         tool("dockFolderReveal", "⌥-click on a folder in Perch's dock shows it in Finder", \.dockFolderReveal),
         tool("dockFinderAlt", "Finder in Perch's dock opens another file manager", \.dockFinderAlt),
@@ -123,7 +132,7 @@ enum ToolCatalog {
         tool("devicePriority", "Preferred devices first", \.devicePriority),
         tool("micKey", "Key that mutes the microphone", \.micKey),
         tool("musicBlock", "Keep Music closed", \.musicBlock, accessibility: "To tell a press of the play key from you opening Music, Perch has to see the key."),
-        tool("mediaKeysTarget", "Media keys go to a chosen player", \.mediaKeysTarget, accessibility: "To send the play keys to one player, Perch has to see them."),
+        tool("mediaKeysTarget", "Media keys go to a chosen player", \.mediaKeysTarget, accessibility: "To send the play keys to one player, Perch has to see them.", also: [.players]),
         tool("muteWhileTyping", "Mute the microphone while typing", \.muteWhileTyping, accessibility: "To know when you type, Perch has to see the keys. It does not keep them."),
         tool("volumeCapOnWake", "Lower a loud volume after waking", \.volumeCapOnWake),
         tool("inputKey", "Key for the next input", \.inputKey),
@@ -137,9 +146,9 @@ enum ToolCatalog {
     static let keys = FeatureGroup(id: "tool.keys", title: "Tools on a Key", switches: [
         tool("colorKey", "Key for the color picker", \.colorKey),
         tool("tallyKey", "Key for the calculator", \.tallyKey, needs: "tally"),
-        tool("cameraKey", "Key for the camera mirror", \.cameraKey),
-        tool("translateKey", "Key for Capture and Translate", \.translateKey),
-        tool("qrKey", "Key for scanning a QR code", \.qrKey),
+        tool("cameraKey", "Key for the camera mirror", \.cameraKey, also: [.camera]),
+        tool("translateKey", "Key for Capture and Translate", \.translateKey, also: [.screenRecording]),
+        tool("qrKey", "Key for scanning a QR code", \.qrKey, also: [.screenRecording]),
     ])
 
     static let finder = FeatureGroup(id: "tool.finder", title: "Finder", switches: [
@@ -152,16 +161,16 @@ enum ToolCatalog {
             if on { ToolPrefs.shared.finderDeleteTrash = false }
         },
         tool("escUp", "Esc goes up a folder", \.finderEscUp, accessibility: "To change what Esc does in Finder, Perch has to see the keys."),
-        tool("pasteAsFile", "⌘V with a picture or text makes a file", \.finderPasteAsFile, accessibility: "To see ⌘V in Finder, Perch has to see the keys."),
-        tool("reopenTab", "⇧⌘T reopens a closed window", \.finderReopenTab, accessibility: "To see ⇧⌘T in Finder, Perch has to see the keys."),
+        tool("pasteAsFile", "⌘V with a picture or text makes a file", \.finderPasteAsFile, accessibility: "To see ⌘V in Finder, Perch has to see the keys.", also: [.finder]),
+        tool("reopenTab", "⇧⌘T reopens a closed window", \.finderReopenTab, accessibility: "To see ⇧⌘T in Finder, Perch has to see the keys.", also: [.finder]),
         tool("middleClick", "Middle click on a sidebar item opens a tab", \.finderMiddleClick, accessibility: "To see the click and the item under it, Perch has to see the clicks and read Finder's sidebar."),
         tool("fitColumns", "Fit column widths to names (Experimental)", \.finderFitColumns, accessibility: "To reach the column edges, Perch has to read Finder's windows and click for you."),
-        tool("finderNewWindow", "Finder opens a window when it comes forward with none", \.finderNewWindow),
-        tool("quitCloses", "⌘Q closes Finder's windows", \.finderQuitCloses, accessibility: "To see ⌘Q in Finder, Perch has to see the keys."),
+        tool("finderNewWindow", "Finder opens a window when it comes forward with none", \.finderNewWindow, also: [.finder]),
+        tool("quitCloses", "⌘Q closes Finder's windows", \.finderQuitCloses, accessibility: "To see ⌘Q in Finder, Perch has to see the keys.", also: [.finder]),
         tool("finderVisor", "Key that shows and hides Finder", \.finderVisor),
         tool("terminalVisor", "Key that shows and hides the terminal", \.terminalVisor),
-        tool("invert", "Key that inverts the selection", \.finderInvert),
-        tool("moveCopy", "Keys that move or copy the selection to a folder", \.finderMoveCopy),
+        tool("invert", "Key that inverts the selection", \.finderInvert, also: [.finder]),
+        tool("moveCopy", "Keys that move or copy the selection to a folder", \.finderMoveCopy, also: [.finder]),
     ])
 
     static let apps = FeatureGroup(id: "tool.apps", title: "Apps", switches: [

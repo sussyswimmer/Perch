@@ -819,7 +819,7 @@ struct SwoopBox: View {
 extension FeatureCatalog {
     static let swoop = FeatureGroup(id: "swoop", title: "Swoop", switches: [
         FeatureSwitch(
-            id: "swoop", title: "Swoop",
+            id: "swoop", title: "Swoop", permissions: { [.accessibility, .screenRecording] },
             isOn: { Swoop.shared.enabled },
             set: {
                 Swoop.shared.enabled = $0

@@ -79,11 +79,6 @@ struct InputPane: View {
 
     var body: some View {
         SettingsForm {
-            if InputTweaks.shared.waitingForPermission {
-                SettingsSection {
-                    SettingsStatus(text: "Needs Accessibility", symbol: "hand.raised.fill")
-                }
-            }
             SettingsSection("Mouse Wheel") {
                 FeatureToggle("tool.scrollInvert")
                 FeatureToggle("tool.scrollSmooth")

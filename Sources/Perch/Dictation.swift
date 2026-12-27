@@ -1244,7 +1244,7 @@ struct DictationLines: View {
 extension FeatureCatalog {
     static let dictation = FeatureGroup(id: "dictation", title: "Dictation", switches: [
         FeatureSwitch(
-            id: "dictation", title: "Dictation",
+            id: "dictation", title: "Dictation", permissions: { [.accessibility, .microphone] },
             isOn: { SystemPrefs.shared.dictation },
             set: {
                 SystemPrefs.shared.dictation = $0
