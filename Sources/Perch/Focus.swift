@@ -514,8 +514,17 @@ struct TogglesTile: View {
             // Focus has no switch an app may press. A shortcut named "Perch Focus", made once in
             // Shortcuts with the action Set Focus (Toggle), does it.
             dnd.toggle()
-            UserDefaults.standard.set(dnd, forKey: "toggles.dnd")
-            ShortcutsRunner.run("Perch Focus")
+            let wanted = dnd
+            Task {
+                let ran = await Task.detached(priority: .userInitiated) { runProcess("/usr/bin/shortcuts", ["run", "Perch Focus"]).status == 0 }.value
+                if ran {
+                    UserDefaults.standard.set(wanted, forKey: "toggles.dnd")
+                } else {
+                    // There is no such shortcut, or it failed: nothing was switched.
+                    dnd = UserDefaults.standard.bool(forKey: "toggles.dnd")
+                    NoticeCenter.shared.post(.info(symbol: "moon.fill", title: "Perch Focus did not run", detail: "Make a shortcut of that name with Set Focus"), hold: 5)
+                }
+            }
         }
     }
 }
