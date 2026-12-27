@@ -33,19 +33,31 @@ frame_() { defaults read $D "NSWindow Frame $1" 2>/dev/null; }
 # within NAME x y w h X Y W H : the window lies on that display
 within() { local n="$1"; shift; [ "${1:-x}" != x ] && [ $1 -ge $5 ] && [ $2 -ge $6 ] && [ $(($1+$3)) -le $(($5+$7)) ] && [ $(($2+$4)) -le $(($6+$8)) ] && pass "$n: whole on the display" || fail "$n: [$1 $2 $3 $4] is not whole on [$5 $6 $7 $8]"; }
 swap() { quit || force; rm -rf /Applications/Perch.app; ditto "$1" /Applications/Perch.app; sleep 1; echo "    now $(shasum "$P" | cut -c1-10)"; }
-# opens NAME WANTED : the calculator opened in both forms after something was kept
-opens() { local a b; up; fresh_ui; puppet key cmd+w; opencalc || { void "$1: the calculator does not open"; return 1; }; a=$(bounds); form compact; b=$(bounds); echo "DO $1: full [$a], compact [$b]"; FULL="$a"; COMPACT="$b"; }
-kept() { local f c s v; old_ready 130 || { void "the version of before was not built"; return; }
-  version oldbuild/src/build/Perch.app; up --pane-keys; sleep 1; field; puppet axpress Notices --exact --role AXButton >/dev/null; sleep 0.6; shot field-empty-old; WHO=old; refine; smallest; f=$(bounds); quit; echo "DO 0.19.0 kept: full [$(frame_ PerchTally)] compact [$(frame_ PerchTallyCompact)]"
-  f=($(frame_ PerchTally)); c=($(frame_ PerchTallyCompact)); [ "${f[2]:-999}" -lt 460 ] && [ "${c[2]:-999}" -lt 280 ] || { void "0.19.0 kept no window that is too small"; swap app/Perch.app; return; }
-  swap app/Perch.app; WHO=now; opens "after 0.19.0" || return; shot after-old
+# opens NAME : the calculator opened in both forms after something was kept
+opens() { local a b; defaults write $D tools.tallyKey -bool true; up; fresh_ui; puppet key cmd+w; opencalc || { void "$1: the calculator does not open"; return 1; }; a=$(bounds); form compact >/dev/null; b=$(bounds); echo "DO $WHO, $1: full [$a], compact [$b]"; FULL="$a"; COMPACT="$b"; }
+keep_() { defaults write $D "NSWindow Frame $1" "$2"; }
+size_() { echo "$1" | cut -d' ' -f3-; }
+OLDAPP=oldbuild/src/build/Perch.app; NEWAPP=app/Perch.app
+old() { WHO=old; swap $OLDAPP; }; new() { WHO=now; swap $NEWAPP; }
+# corner NAME X Y : in 0.19.0 the small form, drawn in as far as it goes, is put there and Perch is quit. KEPT is what it kept
+corner() { local n="$1"; KEPT=""; old; opens "before the corner" || return 1; least; hand set Perch "Calculator Scratchpad" $2 $3 178 92 || hand set Perch Calculator $2 $3 178 92; sleep 0.8; echo "DO old, $n: put to [$(bounds)]"
+  [ "$(bounds)" = "$2 $3 178 92" ] || { void "$n: it could not be put there"; return 1; }; quit; KEPT=$(frame_ PerchTallyCompact); echo "DO old, $n: kept [$KEPT]"; opens "$n"; shot "$4-old"; quit; }
+# comes NAME X Y W H : after that, this version opens it large enough and whole on that display, and the same the next time
+comes() { local n="$1" at; shift; quit; keep_ PerchTallyCompact "$KEPT"; opens "$n" || return; [ "$(size_ "$COMPACT")" = "280 200" ] && pass "$n: the smallest size" || fail "$n: [$COMPACT]"; within "$n" $COMPACT "$@"; at="$COMPACT"; quit; opens "$n, once more"; [ "$COMPACT" = "$at" ] && pass "$n: the same the next time" || fail "$n: was [$at], the next time [$COMPACT]"; }
+kept() { local f c s v a b d; old_ready 130 || { void "the version of before was not built"; return; }
+  WHO=old; version $OLDAPP; opens "first time"; a="$FULL | $COMPACT"; quit; WHO=now; version $NEWAPP; opens "first time"; [ "$a" = "$FULL | $COMPACT" ] && pass "both forms open the first time where they did" || fail "the first time: $a, now $FULL | $COMPACT"
+  WHO=old; version $OLDAPP; smallest; quit; f=($(frame_ PerchTally)); c=($(frame_ PerchTallyCompact)); echo "DO old, kept: full [${f[*]}] compact [${c[*]}]"; [ "${f[2]:-999}" -lt 460 ] && [ "${c[2]:-999}" -lt 280 ] || { void "0.19.0 kept no window that is too small"; return; }
+  opens "small ones again"; quit; keep_ PerchTally "${f[*]} "; keep_ PerchTallyCompact "${c[*]} "; new; opens "small ones" || return; shot after-old
   [ "$FULL" = "${f[0]} $((1080-f[1]-f[3])) 460 280" ] && pass "full: it opens at its smallest size, where it was" || fail "full: kept [${f[*]}], opens at [$FULL]"
   [ "$COMPACT" = "${c[0]} $((1080-c[1]-c[3])) 280 200" ] && pass "compact: it opens at its smallest size, where it was" || fail "compact: kept [${c[*]}], opens at [$COMPACT]"
-  quit; defaults write $D "NSWindow Frame PerchTallyCompact" "1730 12 178 92 0 0 1920 1055 "; defaults write $D "NSWindow Frame PerchTally" "1600 700 900 340 0 0 1920 1055 "; opens "in the lower right corner" && { [ "$(echo $COMPACT | cut -d' ' -f3-)" = "280 200" ] && pass "in the corner: the smallest size" || fail "in the corner: [$COMPACT]"; within "in the corner" $COMPACT 0 0 1920 1080; shot corner; echo "    a large one that reaches over the edge is left alone: [$FULL]"; [ "$(echo $FULL | cut -d' ' -f3-)" = "900 340" ] && pass "a larger window keeps its size" || fail "a larger window: [$FULL]"; }
+  d="${c[*]:4:4} "; for WHO in old new; do $WHO; quit; keep_ PerchTally "1400 300 900 400 $d"; keep_ PerchTallyCompact "1700 500 340 300 $d"; opens "usual sizes over the right edge"; [ $WHO = old ] && a="$FULL | $COMPACT"; done
+  [ "$(size_ "$FULL") $(size_ "$COMPACT")" = "900 400 340 300" ] && [ "$a" = "$FULL | $COMPACT" ] && pass "windows of a usual size open where they did" || fail "usual sizes: $a, now $FULL | $COMPACT"
+  quit; defaults delete $D "NSWindow Frame PerchTallyCompact"; keep_ PerchScratchpad "1200 600 340 260 $d"; opens "the place of the Scratchpad"; [ "$COMPACT" = "1200 220 340 260" ] && pass "without a place of its own it takes the Scratchpad's" || fail "the Scratchpad's place: [$COMPACT]"
+  corner "in the lower right corner" 1730 890 corner && { new; comes "in the lower right corner" 0 0 1920 1080; shot corner-now; }
   quit; bin/vdisplay 1440 900 > "$OUT/vdisplay.txt" 2>&1 & v=$!; sleep 5; puppet screens | tee "$OUT/screens.txt" | cut -c1-120; s=($(grep "^Test" "$OUT/screens.txt" | head -1 | grep -oE "\(-?[0-9.]+, -?[0-9.]+, [0-9.]+, [0-9.]+\)" | head -1 | tr -d '(),' | sed -E 's/\.[0-9]+//g'))
-  [ "${#s[@]}" = 4 ] || { void "no second display, [${s[*]}]"; kill $v; return; }
-  quit; defaults write $D "NSWindow Frame PerchTallyCompact" "$((s[0]+s[2]-185)) $((s[1]+14)) 178 92 ${s[*]} "; opens "on the second display" && { [ "$(echo $COMPACT | cut -d' ' -f3-)" = "280 200" ] && pass "second display: the smallest size" || fail "second display: [$COMPACT]"; within "second display" $COMPACT ${s[0]} $((1080-s[1]-s[3])) ${s[2]} ${s[3]}; screencapture -x -D2 "$OUT/900-second.png"; }
-  quit; kill $v; sleep 4; opens "after it was unplugged" && within "unplugged" $COMPACT 0 0 1920 1080; }
+  [ "${#s[@]}" = 4 ] || { void "no second display, [${s[*]}]"; kill $v; return; }; s[1]=$((1080-s[1]-s[3]))
+  corner "second display" $((s[0]+s[2]-188)) $((s[1]+s[3]-104)) second && { screencapture -x -D2 "$OUT/900-second-old.png"; new; comes "second display" ${s[*]}; screencapture -x -D2 "$OUT/901-second-now.png"; }
+  quit; kill $v; sleep 4; [ "$KEPT" ] && comes "second display unplugged" 0 0 1920 1080; }
 panes() { local p F; up --pane-keys; fresh_ui; for p in Features Panel Widgets Clipboard Sound; do F=$(lines_); tree "$p"; [ "$(lastpane $F)" = "$p" ] || void "$p: the pane that came is [$(lastpane $F)]"; done; }
 rows_() { eyes rows > "$OUT/r.txt"; wc -l < "$OUT/r.txt" | tr -d ' '; }
 first_() { head -1 "$OUT/r.txt" | cut -d' ' -f3-; }
