@@ -232,7 +232,11 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         made.title = "Calculator"
         made.setAccessibilityTitle(compact ? "Calculator Scratchpad" : "Calculator")
         made.delegate = self
-        made.contentView = NSHostingView(rootView: TallyView())
+        // The window's own smallest size counts. The view would put the smallest size of what is in it
+        // there instead, and that has no room for a sheet or for the words over it.
+        let host = NSHostingView(rootView: TallyView())
+        host.sizingOptions = []
+        made.contentView = host
         place(made)
         applyLevel(made)
         panel = made
@@ -557,8 +561,8 @@ struct TallyTroubleRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-            // It wraps by itself. With fixedSize the smallest size of the window has room for one
-            // letter to a line, and the window grows down to the edge of the screen.
+            // It wraps by itself. With fixedSize it asks for one letter to a line when the smallest
+            // size is looked for, and the window once grew down to the edge of the screen.
             Text(text)
             Spacer(minLength: 0)
         }
