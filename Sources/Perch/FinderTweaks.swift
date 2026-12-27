@@ -479,11 +479,132 @@ struct FolderMove {
 
 // MARK: Closed windows
 
-/// Remembers the folders of Finder windows that close, so ⇧⌘T can open them again. Finder says
-/// through Accessibility when its windows change, and then the folders are read through its
-/// scripting.
+/// What a Finder window shows: a folder, or a place of Finder's own such as Recents or AirDrop.
+struct FinderPlace {
+    let path: String
+    /// Finder's own places are small apps inside of Finder. Opening one brings up its window.
+    let own: Bool
+    private let spot: FolderMove.Spot?
+    private let born: Int?
+
+    init(folder: String) {
+        path = folder
+        own = false
+        spot = FolderMove.Spot(folder)
+        born = Self.birth(folder)
+    }
+
+    /// Nil for a window without a place to go back to: a search, a server that is gone.
+    init?(named name: String) {
+        guard let app = Self.owned[Self.spaced(name)] else { return nil }
+        path = app
+        own = true
+        spot = nil
+        born = nil
+    }
+
+    /// The apps of Finder's own places, by the name their window has.
+    private static let owned: [String: String] = {
+        let folder = "/System/Library/CoreServices/Finder.app/Contents/Applications/"
+        let apps = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
+        var named: [String: String] = [:]
+        for app in apps {
+            let name = FileManager.default.displayName(atPath: folder + app)
+            named[spaced(name.hasSuffix(".app") ? String(name.dropLast(4)) : name)] = folder + app
+        }
+        // The window of the computer has the name of this Mac.
+        if apps.contains("Computer.app"), let mac = Host.current().localizedName { named[spaced(mac)] = folder + "Computer.app" }
+        return named
+    }()
+
+    /// Finder writes iCloud Drive with a space that does not break.
+    private static func spaced(_ name: String) -> String { name.replacingOccurrences(of: "\u{a0}", with: " ") }
+
+    /// When a folder was made, in billionths of a second.
+    private static func birth(_ path: String) -> Int? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return info.st_birthtimespec.tv_sec &* 1_000_000_000 &+ info.st_birthtimespec.tv_nsec
+    }
+
+    /// Where it is now. A folder with another name or in another place is found by its number on the
+    /// disk. Nil when it is gone or in the Trash. Asks the disk, and a server can take long to answer.
+    var now: String? {
+        if own || FolderMove.Spot(path)?.folder == true { return path }
+        guard let spot else { return nil }
+        let numbered = URL(fileURLWithPath: "/.vol/" + String(spot.disk) + "/" + String(spot.number))
+        guard let moved = (try? numbered.resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath, !moved.contains("/.Trash") else { return nil }
+        // The next disk can get the number of one that was ejected, and its folders the same numbers.
+        return Self.birth(moved) == born ? moved : nil
+    }
+}
+
+/// The windows Finder has open and what the closed ones showed, the last one at the end.
+struct FinderWindowList {
+    struct Window {
+        let id: String
+        var place: FinderPlace?
+    }
+
+    private(set) var open: [Window] = []
+    private(set) var closed: [FinderPlace] = []
+
+    /// Asks Finder for its windows, front to back. A tab is a window here. "get" makes a list of them
+    /// first: without it Finder does not know the windows the loop asks it about, one by one.
+    static let script = """
+    tell application "Finder"
+        set out to ""
+        repeat with one in (get every Finder window)
+            try
+                set entry to "" & (id of one) & ":"
+                try
+                    set entry to entry & (POSIX path of ((target of one) as alias))
+                on error
+                    set entry to entry & "?" & (name of one)
+                end try
+                set out to out & entry & "//" & linefeed & "//"
+            end try
+        end repeat
+        return out
+    end tell
+    """
+
+    /// The windows in that answer. As with the selection, no path has two slashes in a row.
+    static func read(_ answer: String) -> [Window] {
+        answer.components(separatedBy: "//\n//").compactMap { part in
+            guard let colon = part.firstIndex(of: ":") else { return nil }
+            let shown = part[part.index(after: colon)...]
+            let place = shown.hasPrefix("/") ? FinderPlace(folder: String(shown)) : FinderPlace(named: String(shown.dropFirst()))
+            return Window(id: String(part[..<colon]), place: place)
+        }
+    }
+
+    mutating func saw(_ now: [Window]) {
+        let there = Set(now.map(\.id))
+        // Several at once are noted from front to back, the order in which ⌘W closes them.
+        for window in open where !there.contains(window.id) {
+            guard let place = window.place else { continue }
+            closed.removeAll { $0.path == place.path }
+            closed.append(place)
+        }
+        if closed.count > 20 { closed.removeFirst(closed.count - 20) }
+        // A window that searches keeps the folder it showed before.
+        let before = open
+        open = now.map { window in Window(id: window.id, place: window.place ?? before.first { $0.id == window.id }?.place) }
+    }
+
+    /// The place of the last closed window. It leaves the list.
+    mutating func last() -> FinderPlace? { closed.popLast() }
+
+    /// Finder starts again or is not followed any more: the windows it had are not closed ones.
+    mutating func startAgain() { open = [] }
+}
+
+/// Remembers what Finder's windows show, so ⇧⌘T can open a closed one again. Finder says through
+/// Accessibility when its windows change, and then what they show is read through its scripting.
 private func finderWindowEvent(observer: AXObserver, element: AXUIElement, notification: CFString, refcon: UnsafeMutableRawPointer?) {
-    MainActor.assumeIsolated { FinderWindows.shared.changed() }
+    let name = notification as String
+    MainActor.assumeIsolated { FinderWindows.shared.noticed(name, element) }
 }
 
 @MainActor
@@ -491,9 +612,13 @@ final class FinderWindows {
     static let shared = FinderWindows()
     private var observer: AXObserver?
     private var pid: pid_t = 0
-    private var known: [String: String] = [:]
-    private var closed: [String] = []
+    private var list = FinderWindowList()
+    /// The windows whose end is waited for.
+    private var windows: [AXUIElement] = []
+    /// True while the windows are read for ⇧⌘T, not only their columns fitted.
+    private var reading = false
     private var pending = false
+    private var fits = false
 
     private init() {}
 
@@ -508,21 +633,28 @@ final class FinderWindows {
             FinderWindows.shared.attach()
         }
         if wanted { attach() } else { detach() }
+        let reads = wanted && ToolPrefs.shared.finderReopenTab
+        guard reads != reading else { return }
+        reading = reads
+        list = FinderWindowList()
+        // The windows that are open already.
+        if reads { changed(fit: false) }
     }
 
     private func attach() {
-        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: FinderKeys.finder).first else { return }
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: FinderKeys.finder).first else { return detach() }
         guard observer == nil || finder.processIdentifier != pid else { return }
         detach()
         var made: AXObserver?
         guard AXObserverCreate(finder.processIdentifier, finderWindowEvent, &made) == .success, let made else { return }
         let element = AXUIElementCreateApplication(finder.processIdentifier)
-        for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXTitleChangedNotification] {
+        for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXTitleChangedNotification, kAXUIElementDestroyedNotification] {
             AXObserverAddNotification(made, element, name as CFString, nil)
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .defaultMode)
         observer = made
         pid = finder.processIdentifier
+        for window in AppWindows.list(pid) { waitForEnd(of: window) }
         changed()
     }
 
@@ -530,9 +662,28 @@ final class FinderWindows {
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
         observer = nil
         pid = 0
+        windows = []
+        list.startAgain()
     }
 
-    fileprivate func changed() {
+    fileprivate func noticed(_ name: String, _ element: AXUIElement) {
+        if name == kAXWindowCreatedNotification { waitForEnd(of: element) }
+        guard name == kAXUIElementDestroyedNotification else { return changed() }
+        // All that is in a window ends with the same notice. Only the window itself counts, and for one
+        // that closes behind another there is no other notice.
+        guard let index = windows.firstIndex(where: { CFEqual($0, element) }) else { return }
+        windows.remove(at: index)
+        changed(fit: false)
+    }
+
+    private func waitForEnd(of window: AXUIElement) {
+        guard let observer else { return }
+        AXObserverAddNotification(observer, window, kAXUIElementDestroyedNotification as CFString, nil)
+        windows.append(window)
+    }
+
+    private func changed(fit: Bool = true) {
+        if fit { fits = true }
         guard !pending else { return }
         pending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -543,43 +694,60 @@ final class FinderWindows {
     private func sample() {
         pending = false
         let prefs = ToolPrefs.shared
-        if prefs.finderFitColumns, prefs.finderFitAuto, FrontApp.shared.is_(FinderKeys.finder), !FocusCheck.dragging { ColumnFitter.fit(quiet: true) }
-        guard prefs.finderReopenTab else { return }
-        let source = """
-        tell application "Finder"
-            set out to ""
-            repeat with one in (every Finder window)
-                try
-                    set out to out & (id of one) & tab & (POSIX path of (target of one as alias)) & linefeed
-                end try
-            end repeat
-            return out
-        end tell
-        """
-        TweakScript.run(source) { answer in
-            guard let answer else { return }
-            var now: [String: String] = [:]
-            for line in answer.split(separator: "\n") {
-                let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
-                if parts.count == 2 { now[parts[0]] = parts[1] }
+        if fits, prefs.finderFitColumns, prefs.finderFitAuto, FrontApp.shared.is_(FinderKeys.finder), !FocusCheck.dragging { ColumnFitter.fit(quiet: true) }
+        fits = false
+        // To ask a Finder that somebody quit would open it again.
+        let there = NSRunningApplication.runningApplications(withBundleIdentifier: FinderKeys.finder).contains { $0.processIdentifier == pid }
+        if reading, there { read() }
+    }
+
+    /// Reads what the windows show. Says false when Finder did not answer.
+    private func read(_ done: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        let finder = pid
+        MediaController.scriptQueue.async {
+            let windows = MediaController.runScript(FinderWindowList.script).map(FinderWindowList.read)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let shared = FinderWindows.shared
+                    if let windows, shared.reading, shared.pid == finder { shared.list.saw(windows) }
+                    done(windows != nil)
+                }
             }
-            let shared = FinderWindows.shared
-            for (id, path) in shared.known where now[id] == nil {
-                shared.closed.removeAll { $0 == path }
-                shared.closed.append(path)
-            }
-            if shared.closed.count > 20 { shared.closed.removeFirst(shared.closed.count - 20) }
-            shared.known = now
         }
     }
 
     func reopen() {
-        while let path = closed.popLast() {
-            guard FileManager.default.fileExists(atPath: path) else { continue }
-            TweakScript.run("tell application \"Finder\"\nactivate\nmake new Finder window to (POSIX file " + TweakScript.quoted(path) + " as alias)\nend tell", failure: "Could not open the window")
+        guard reading else {
+            Tweaks.say("macwindow", "Reopening needs Accessibility", "Allow Perch in Settings, Finder")
             return
         }
-        Tweaks.say("macwindow", "No closed window to reopen")
+        attach()
+        // Once more right now: a window can have closed a moment ago, or on another Space without a word.
+        read { answered in
+            guard answered else {
+                Tweaks.say("exclamationmark.triangle.fill", "Could not ask Finder", "Allow Automation in System Settings")
+                return
+            }
+            FinderWindows.shared.openLast()
+        }
+    }
+
+    /// Opens the last closed window, or the one before it when its folder is gone.
+    private func openLast() {
+        guard let place = list.last() else {
+            Tweaks.say("macwindow", "No closed window to reopen")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let path = place.now
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let path else { return FinderWindows.shared.openLast() }
+                    let file = "(POSIX file " + TweakScript.quoted(path) + " as alias)"
+                    TweakScript.run("tell application \"Finder\"\nactivate\n" + (place.own ? "open " : "make new Finder window to ") + file + "\nend tell", failure: "Could not open the window")
+                }
+            }
+        }
     }
 }
 
