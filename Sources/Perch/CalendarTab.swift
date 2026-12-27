@@ -21,6 +21,14 @@ extension CalendarService {
         }
         return out
     }
+
+    /// Where a moment stands on the line of hours of a day: 0 before that day and 24 after it. It goes
+    /// by the clock, as the labels do: a day on which the clock changes has 23 or 25 hours.
+    nonisolated static func hour(_ date: Date, on day: Date, _ calendar: Calendar = .current) -> Double {
+        guard calendar.isDate(date, inSameDayAs: day) else { return date < day ? 0 : 24 }
+        let clock = calendar.dateComponents([.hour, .minute], from: date)
+        return Double(clock.hour ?? 0) + Double(clock.minute ?? 0) / 60
+    }
 }
 
 struct CalendarTab: View {
@@ -64,6 +72,8 @@ struct CalendarTab: View {
         }
         .onChange(of: service.access) { service.loadDay(service.dayShown) }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in service.loadDay(service.dayShown) }
+        // A window of its own stays open over midnight.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in show(Date()) }
     }
 
     private func ask(_ title: String, _ detail: String?, _ button: String, action: @escaping () -> Void) -> some View {
@@ -166,15 +176,15 @@ struct CalendarTab: View {
     }
 
     private func scroll(_ reader: ScrollViewProxy) {
-        // Today opens an hour before now; another day opens at its first event, or at eight.
+        // Today opens an hour before now; another day opens at its first event, or at eight. One from
+        // the evening before begins with the day.
         let first = service.day.filter { !$0.allDay }.map(\.start).min()
-        let hour = isToday ? calendar.component(.hour, from: Date()) - 1
-            : first.map { calendar.component(.hour, from: $0) } ?? 8
+        let hour = isToday ? calendar.component(.hour, from: Date()) - 1 : first.map { Int(hours($0)) } ?? 8
         reader.scrollTo(min(max(hour, 0), 23), anchor: .leading)
     }
 
     private func hours(_ date: Date) -> CGFloat {
-        CGFloat(date.timeIntervalSince(service.dayShown) / 3600)
+        CGFloat(CalendarService.hour(date, on: service.dayShown))
     }
 
     private func timeline(_ events: [CalendarService.DayEvent], lanes: [String: Int], rows: Int) -> some View {
@@ -196,8 +206,8 @@ struct CalendarTab: View {
                     }
                 }
                 ForEach(events) { event in
-                    let from = min(max(hours(event.start), 0), 24)
-                    let to = min(max(hours(event.end), from), 24)
+                    let from = hours(event.start)
+                    let to = max(hours(event.end), from)
                     let lane = lanes[event.id] ?? 0
                     block(event, height: rowHeight - 3)
                         .frame(width: max((to - from) * width - 2, 40), height: rowHeight - 3, alignment: .leading)
