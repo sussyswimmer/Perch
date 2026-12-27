@@ -8,7 +8,7 @@ final class D: NSObject, NSApplicationDelegate {
 }
 let d = D()
 NSApplication.shared.delegate = d
-NSApp.setActivationPolicy(.regular)
+NSApp.setActivationPolicy(Bundle.main.object(forInfoDictionaryKey: "LSUIElement") == nil ? .regular : .accessory)
 let w = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
 w.makeKeyAndOrderFront(nil)
 NSApp.activate(ignoringOtherApps: true)

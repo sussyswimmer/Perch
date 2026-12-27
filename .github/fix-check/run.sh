@@ -30,7 +30,7 @@ if [ "$part" = a ]; then
   together link asks sites held skip
   if [ "$kind" = new ]; then wait; tail -12 "$work/calculator.txt" > "$work/t"; mv "$work/t" "$work/calculator.txt"; show calculator; show fixture; fi
 else
-  together stuck uninstall dataonly copies
+  together stuck uninstall dataonly copies skipped
   # These look at the app in front or at the clipboard, which the whole Mac shares.
   for c in quit others clip; do alone "$c"; done
 fi

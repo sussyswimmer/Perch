@@ -37,7 +37,7 @@ struct FixCheck {
 
     static let cases: [String: @MainActor () async -> Void] = [
         "link": link, "asks": asks, "sites": sites, "held": held, "skip": skip, "copies": copies, "stuck": stuck,
-        "uninstall": uninstall, "dataonly": dataonly, "quit": quit, "others": others, "clip": clip,
+        "uninstall": uninstall, "skipped": skipped, "dataonly": dataonly, "quit": quit, "others": others, "clip": clip,
     ]
 
     static func link() async {
@@ -57,18 +57,22 @@ struct FixCheck {
 
     static func sites() async {
         #if !OLD
-        for (site, host, want) in [("x.com", "x.com", true), ("x.com", "mobile.x.com", true), ("x.com", "netflix.com", false), ("youtube", "www.youtube.com", true), ("youtube", "youtube.co.uk", true), ("reddit.com", "old.reddit.com", true), ("t.co", "microsoft.com", false), ("", "a.com", false), (" x.com ", "x.com", true)] {
-            ok(site + " and " + host, FocusSession.blocks(site, host: host) == want)
-        }
+        for (site, page, want) in [
+            ("x.com", "https://x.com/home", true), ("x.com", "https://mobile.x.com/", true), ("x.com", "https://www.netflix.com/browse", false), ("youtube", "https://www.youtube.com/", true),
+            ("youtube", "https://youtube.co.uk", true), ("reddit.com", "https://old.reddit.com/r/all", true), ("t.co", "https://microsoft.com", false), ("", "https://a.com", false), (" X.com ", "https://x.com", true),
+            ("https://www.youtube.com/", "https://www.youtube.com/watch?v=1", true), ("https://youtube.com", "https://m.youtube.com", true), ("www.reddit.com", "https://old.reddit.com", true),
+            ("youtube.com/shorts", "https://www.youtube.com/shorts/1", true), ("youtube.com/shorts", "https://www.youtube.com/watch?v=1", false), ("youtube.com/s", "https://www.youtube.com/shorts/1", false),
+            ("localhost:3000", "http://localhost:3000/a", true), ("*.x.com", "https://x.com", true), ("x.com", "https://a.com/?next=https://x.com", false), ("x.com", "https://x.com@evil.com/", false), ("x.com", "about:blank", false),
+        ] { ok(site + " and " + page, FocusSession.blocks(site, page: page) == want) }
         #endif
     }
 
     static func held() async {
-        func press(_ code: CGKeyCode, again: Bool = false) {
+        @discardableResult func press(_ code: CGKeyCode, again: Bool = false) -> Bool {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
             event.flags = .maskCommand
             event.setIntegerValueField(.keyboardEventAutorepeat, value: again ? 1 : 0)
-            _ = SwitcherTap.shared.handle(.keyDown, event)
+            return SwitcherTap.shared.handle(.keyDown, event)
         }
         press(48)
         press(12)
@@ -81,6 +85,11 @@ struct FixCheck {
         ok("Tab held still steps along", Sent.list.filter { $0.hasPrefix("step") }.count == 3)
         press(12)
         ok("a second press quits another", Sent.list.filter { $0 == "quitApp" }.count == 2)
+        let kept = press(36), after = press(36, again: true)
+        ok("Return held does not reach the next app", kept && after)
+        let up = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: false)!
+        _ = SwitcherTap.shared.handle(.keyUp, up)
+        ok("the next Return does", !press(36) && !press(36, again: true))
     }
 
     static func skip() async {
@@ -100,6 +109,16 @@ struct FixCheck {
         ok("the rest of the cache goes", !there(cache.path + "/Go"))
         ok("a folder with a skipped one in it stays whole", there(data.path + "/Mine/note") && there(data.path + "/other"))
         ok("what stayed is not counted as moved", result.bytes > 2_000_000 && result.bytes < 4_500_000, String(result.bytes))
+        // Lines as people write them.
+        sh("mkdir -p '\(home)/Real/Keep' '\(home)/Library/Caches/com.t.B/Keep'; ln -s '\(home)/Real' '\(home)/Library/Link'; echo 1 > '\(home)/Real/Keep/a'")
+        #if !OLD
+        for line in ["Library/Caches/com.t.B/Keep/", "library/caches/COM.T.B/keep", "Library/Logs/../Caches/com.t.B/Keep"] {
+            context.ignored = [home + "/" + line]
+            ok("keeps what " + line + " is in", context.keeps(context.library("Caches/com.t.B")) && context.skips(context.library("Caches/com.t.B/Keep/x")) && !context.keeps(context.library("Caches/com.t.C")))
+        }
+        context.ignored = [home + "/Real/Keep"]
+        ok("keeps a place reached through a link", context.keeps(context.library("Link/Keep")) && context.keeps(context.library("Link")))
+        #endif
         sh("rm -rf '\(home)'")
     }
 
@@ -124,13 +143,32 @@ struct FixCheck {
 
     static func stuck() async {
         let app = "/Applications/FixStuck.app", data = NSHomeDirectory() + "/Library/Application Support/com.fix.stuck"
-        sh(bundle(app, "com.fix.stuck") + "mkdir -p '\(data)'; echo 1 > '\(data)/a'; chflags uchg '\(app)'")
+        sh(bundle(app, "com.fix.stuck") + "mkdir -p '\(data)' '\(NSHomeDirectory())/Library/Caches/com.fix.stuck'; echo 1 > '\(data)/a'; chflags uchg '\(app)'")
         let parts = await open(app)
         ok("its data is ticked", parts.contains { $0.url.path == data && $0.chosen })
+        if let cache = parts.first(where: { $0.url.path.hasSuffix("Caches/com.fix.stuck") }) { AppCenter.shared.setPart(cache.id, chosen: false) }
         await press()
         ok("the app could not go", there(app))
         ok("so its data stays", there(data + "/a"))
-        sh("chflags nouchg '\(app)'; rm -rf '\(app)' '\(data)'")
+        ok("what was not ticked is still not ticked", AppCenter.shared.parts.contains { $0.url.path.hasSuffix("Caches/com.fix.stuck") && !$0.chosen })
+        sh("chflags nouchg '\(app)'; rm -rf '\(app)'")
+        await press()
+        ok("once Finder has taken the app, Uninstall takes the data", !there(data))
+        sh("rm -rf '\(data)' '\(NSHomeDirectory())/Library/Caches/com.fix.stuck'")
+    }
+
+    static func skipped() async {
+        let app = "/Applications/FixSkipped.app", data = NSHomeDirectory() + "/Library/Application Support/com.fix.skipped"
+        sh(bundle(app, "com.fix.skipped") + "mkdir -p '\(data)'; echo 1 > '\(data)/a'")
+        Prefs.shared.cleanupIgnore = app
+        _ = await open(app)
+        AppCenter.shared.review(reset: false)
+        if let review = CleanupRouter.shared.review { review.perform?(review) }
+        await wait(60) { !AppCenter.shared.busy }
+        print("  note: " + (AppCenter.shared.note ?? "none"))
+        ok("an app on the skip list stays, with its data", there(app) && there(data + "/a"))
+        Prefs.shared.cleanupIgnore = ""
+        sh("rm -rf '\(app)' '\(data)'")
     }
 
     static func uninstall() async {
@@ -189,6 +227,16 @@ struct FixCheck {
         ProcessTools.shared.quit(RunningProcess(id: sleeper.processIdentifier, parent: 1, name: "sleep", path: "", user: NSUserName(), cpu: 0, memory: 0))
         await wait(3) { !sleeper.isRunning }
         ok("what is no app still ends", !sleeper.isRunning)
+        // A helper as browsers have them: a bundle of its own, started by another app, with no Quit.
+        sh(bundle("/tmp/apps/helper.app", "com.fix.helper") + "/usr/libexec/PlistBuddy -c 'Add :LSUIElement bool true' -c 'Add :PERCHSTAY bool true' /tmp/apps/helper.app/Contents/Info.plist; codesign --force -s - /tmp/apps/helper.app")
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/tmp/apps/helper.app/Contents/MacOS/Probe")
+        try? helper.run()
+        await wait(3)
+        ProcessTools.shared.quit(RunningProcess(id: helper.processIdentifier, parent: ProcessInfo.processInfo.processIdentifier, name: "Helper", path: "", user: NSUserName(), cpu: 0, memory: 0))
+        await wait(3) { !helper.isRunning }
+        ok("a helper of an app ends", !helper.isRunning)
+        if helper.isRunning { helper.terminate() }
     }
 
     static func others() async {
@@ -230,7 +278,9 @@ struct FixCheck {
         #if !OLD
         ok("its file is for this user only", ((try? fm.attributesOfItem(atPath: folder.path + "/" + (clip.full ?? "")))?[.posixPermissions] as? Int) == 0o600)
         await copyOut("in between")
+        let name = clip.full
         await copyOut(long)
+        ok("a row that was open before still finds its text", service.clips.first?.full == name && service.copy(clip) && onBoard() == long)
         ok("the same text again is one clip and one file", service.clips.filter { $0.full != nil }.count == 1 && files().count == 1, String(files().count))
         await copyOut(long + " but not quite")
         ok("one that ends another way is a second", service.clips.filter { $0.full != nil }.count == 2 && files().count == 2, String(files().count))
