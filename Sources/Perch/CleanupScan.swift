@@ -360,6 +360,7 @@ enum CleanupTrash {
     /// row comes from, and what an app left must not belong to another app that is installed now.
     static func move(_ rows: [CleanupItem], context: CleanupContext) -> CleanupMoved {
         var result = CleanupMoved()
+        var context = context
         let agents = context.library("LaunchAgents").standardizedFileURL.path
         var tops: [CleanupCategory: Set<String>] = [:]
         lazy var installed = AppLeftovers.installed(context)
@@ -377,9 +378,13 @@ enum CleanupTrash {
             return !signatures.contains { $0.id != own?.lowercased() && ($0.groups.contains(name) || (own == nil && $0.team == team)) }
         }
         for row in rows where row.selectable {
-            if row.category == .appCaches, context.user(of: row.url.lastPathComponent, ownerID: row.ownerID) != nil {
-                result.skipped += 1
-                continue
+            if row.category == .appCaches {
+                // Looked at for every row, since an app can open while the question is on the screen.
+                context.running = CleanupContext.openNow()
+                if context.user(of: row.url.lastPathComponent, ownerID: row.ownerID) != nil {
+                    result.skipped += 1
+                    continue
+                }
             }
             var any = false
             var stayed: Int64 = 0

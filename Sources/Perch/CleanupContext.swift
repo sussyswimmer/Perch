@@ -169,12 +169,17 @@ struct CleanupContext: Sendable {
     @MainActor
     static func live() -> CleanupContext {
         var context = CleanupContext(home: FileManager.default.homeDirectoryForCurrentUser, root: URL(fileURLWithPath: "/"))
-        context.running = NSWorkspace.shared.runningApplications.map {
-            RunningApp(id: $0.bundleIdentifier, name: $0.localizedName ?? $0.executableURL?.lastPathComponent ?? "")
-        }
+        context.running = openNow()
         context.ignored = Prefs.shared.cleanupIgnored
         context.fullDiskAccess = FullDiskAccess.granted(home: context.home)
         return context
+    }
+
+    /// The apps that are open at this moment, with those that show no window.
+    static func openNow() -> [RunningApp] {
+        NSWorkspace.shared.runningApplications.map {
+            RunningApp(id: $0.bundleIdentifier, name: $0.localizedName ?? $0.executableURL?.lastPathComponent ?? "")
+        }
     }
 
     /// A made-up home folder for the checks. Without a root of its own, the system places are read

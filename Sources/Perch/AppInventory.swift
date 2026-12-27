@@ -120,6 +120,13 @@ enum AppInventory {
         )
     }
 
+    /// True while the app runs, asked of macOS at this moment and not of the list the window shows. By
+    /// its identifier, so a second copy of it counts, which uses the same data, and so does an app that
+    /// shows no window.
+    static func runs(_ app: AppEntry) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).contains { !$0.isTerminated }
+    }
+
     /// When the app was last opened, from Spotlight. Nil when Spotlight has no record of it.
     static func lastOpened(_ url: URL) -> Date? {
         guard let item = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL) else { return nil }
@@ -255,20 +262,19 @@ final class AppCenter: ObservableObject {
     private var index: AppIndex?
     private var context: CleanupContext?
     private var generation = 0
-    private var observers: [NSObjectProtocol] = []
+    private var launches: NSKeyValueObservation?
 
     private init() {
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { AppCenter.shared.refreshRunning() }
-            })
+        // The notices of apps that open and quit leave out the ones that show no Dock icon.
+        launches = NSWorkspace.shared.observe(\.runningApplications) { _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { AppCenter.shared.refreshRunning() } }
         }
         refreshRunning()
     }
 
     func refreshRunning() {
-        running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let now = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        if now != running { running = now }
     }
 
     var shown: [AppEntry] {
@@ -380,13 +386,21 @@ final class AppCenter: ObservableObject {
         return parts.filter { $0.chosen && $0.selectable && !(reset && $0.url.standardizedFileURL.path == app) }
     }
 
+    /// For the window. Before anything goes, AppInventory.runs asks macOS itself.
     func isRunning(_ app: AppEntry) -> Bool { running.contains(app.bundleID) }
+
+    /// Says that an open app has to quit, and shows it as open, with the button that quits it.
+    private func quitFirst(_ app: AppEntry) {
+        refreshRunning()
+        note = "Quit " + app.name + " first."
+    }
 
     /// Asks with every path listed, then moves the ticked parts to the Trash.
     func review(reset: Bool) {
         guard let app = selected, !busy else { return }
-        if isRunning(app) {
-            note = "Quit " + app.name + " first."
+        note = nil
+        if AppInventory.runs(app) {
+            quitFirst(app)
             return
         }
         let context = CleanupContext.live()
@@ -417,6 +431,16 @@ final class AppCenter: ObservableObject {
     private func move(_ app: AppEntry, _ rows: [CleanupItem], context: CleanupContext, reset: Bool) {
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
+            // It can have been opened while the question was on the screen.
+            guard !AppInventory.runs(app) else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        AppCenter.shared.busy = false
+                        AppCenter.shared.quitFirst(app)
+                    }
+                }
+                return
+            }
             // The app goes first. When it can't, its data stays too: an app that is still there
             // without its data would open as if new.
             let own = app.url.standardizedFileURL.path
@@ -465,8 +489,11 @@ final class AppCenter: ObservableObject {
     /// question names the command it runs.
     func brewUninstall(_ app: AppEntry) {
         guard let cask = app.cask, let brew = Homebrew.path, !busy else { return }
-        if isRunning(app) {
-            note = "Quit " + app.name + " first."
+        note = nil
+        // A cask can bring several apps, and all of them go with it.
+        let all = [app] + apps.filter { $0.cask == cask && $0.id != app.id }
+        if let open = all.first(where: AppInventory.runs) {
+            quitFirst(open)
             return
         }
         let alert = NSAlert()
@@ -477,6 +504,16 @@ final class AppCenter: ObservableObject {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
+            // It can have been opened while the question was on the screen.
+            if let open = all.first(where: AppInventory.runs) {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        AppCenter.shared.busy = false
+                        AppCenter.shared.quitFirst(open)
+                    }
+                }
+                return
+            }
             let result = runProcess(brew, ["uninstall", "--cask", "--zap", cask])
             let gone = !FileManager.default.fileExists(atPath: app.url.path)
             DispatchQueue.main.async {
