@@ -57,10 +57,10 @@ R() { defaults export $D /tmp/d.plist; python3 -c "
 import plistlib; v=plistlib.load(open('/tmp/d.plist','rb')).get('$1'); print(v.decode() if isinstance(v,bytes) else v)"; }
 place() { R weather.place | python3 -c "
 import json,sys
-try: d=json.load(sys.stdin); print(d['name'] + ', ' + str(d.get('region')) + ', ' + str(d.get('country')))
+try: d=json.load(sys.stdin); print(d['name'], d.get('latitude'), d.get('longitude'))
 except Exception: print('none')"; }
 bring() { local i y; for i in $(seq 1 16); do y=$(puppet center "$1" --exact --role AXStaticText 2>/dev/null | cut -d' ' -f2); [ -n "$y" ] || { echo "no row $1"; return 1; }; if [ "$y" -gt 760 ]; then puppet scroll 1100 600 -160; elif [ "$y" -lt 330 ]; then puppet scroll 1100 600 90; else return 0; fi; sleep 0.4; done; return 1; }
 # ask PATTERN SECONDS WORDS : tells Perch these words on its test line and waits for the answer. A is that answer.
 M=/tmp/measure.txt; [ -f $M ] || : > $M
-ask() { local n i; n=$(wc -l < $M); tell perch.measure "$3"; waitm $((n+1)) "$1" "$2"; }
+ask() { local n i; n=$(wc -l < $M); ASKED=$((n+1)); tell perch.measure "$3"; waitm $((n+1)) "$1" "$2"; }
 waitm() { local i; A=""; for i in $(seq 1 $(($3*5))); do A=$(tail -n "+$1" $M | grep -E "$2" | tail -1 | cut -d' ' -f2-); [ -n "$A" ] && return 0; sleep 0.2; done; return 1; }
