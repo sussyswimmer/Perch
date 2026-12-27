@@ -403,7 +403,8 @@ enum AIControl {
     // MARK: Shortcuts and AppleScript
 
     /// Asks the user, above the launcher. True for yes.
-    private static func ask(_ question: String, detail: String, button: String) -> Bool {
+    /// `script`: a text too long for the question, shown whole in a box that scrolls.
+    private static func ask(_ question: String, detail: String, script: String? = nil, button: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText = detail
@@ -412,6 +413,16 @@ enum AIControl {
         // Return alone does not say yes. Esc says no.
         go.keyEquivalent = ""
         alert.addButton(withTitle: "Cancel")
+        if let script {
+            let box = NSTextView.scrollableTextView()
+            box.frame = NSRect(x: 0, y: 0, width: 460, height: 240)
+            if let view = box.documentView as? NSTextView {
+                view.string = script
+                view.isEditable = false
+                view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            }
+            alert.accessoryView = box
+        }
         alert.layout()
         alert.window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.modalPanelWindow)) + 1)
         NSApp.activate(ignoringOtherApps: true)
@@ -434,10 +445,11 @@ enum AIControl {
     }
 
     private static func runAppleScript(_ script: String, why: String) async -> Outcome {
-        let shown = script.count > 1400 ? String(script.prefix(1400)) + "\n…" : script
         if asks {
             let question = risky(script) ? "This AppleScript may delete something or stop the Mac. Run it?" : "Run this AppleScript?"
-            guard ask(question, detail: why + "\n\n" + shown, button: "Run Script") else {
+            // A yes counts for all of the script, so all of it can be read.
+            let long = script.count > 1400
+            guard ask(question, detail: long ? why : why + "\n\n" + script, script: long ? script : nil, button: "Run Script") else {
                 return Outcome(text: "The user said no. The script did not run.", failed: true)
             }
         }
