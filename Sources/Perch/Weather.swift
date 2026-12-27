@@ -742,7 +742,9 @@ enum CityLookup {
     /// Best first: in the named country, then large, with that name, near home, a capital.
     static func ranked(_ hits: [CityHit], name: String, areas: [String], home: String?) -> [CityHit] {
         func score(_ hit: CityHit) -> Double {
-            var score = log10(Double(max(hit.people, 1))) + match(hit, name)
+            // A place the service answers with under another name has the typed one too, only unseen:
+            // Baroda is Vadodara as well as a small town.
+            var score = log10(Double(max(hit.people, 1))) + max(match(hit, name), 0.5)
             if let home, hit.code == home { score += 1 }
             if hit.kind == "PPLC" { score += 0.5 }
             // A country, an island or an airport is meant only when no town of the name is large.
