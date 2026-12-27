@@ -462,10 +462,10 @@ struct SoloAppTile: View {
             previewing = false
             return
         }
-        // Window previews open over the main dock, where the icon's place on screen is known.
-        let panel = DockController.shared.panel
-        guard inDock, panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) else { return }
+        // Window previews open over the main dock, where the icon's place on screen is known. The dock
+        // may still be on its way up to the pointer.
         let place = DockController.shared.place
+        guard inDock, DockController.shared.panel.isVisible, place.contains(NSEvent.mouseLocation) else { return }
         let lift = prefs.magnify ? t.h * (prefs.magnifyScale - 1) : 0
         previews.iconEntered(
             id: item.id,
