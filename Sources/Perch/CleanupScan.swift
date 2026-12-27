@@ -412,14 +412,14 @@ enum CleanupConfirm {
         var out: [CleanupReviewLine] = []
         for row in rows {
             let size = DiskSize.text(row.bytes)
-            if !row.members.isEmpty {
+            if going([row], context).isEmpty {
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + " (stays: it is on your skip list, or something in it is)", size: ""))
+            } else if !row.members.isEmpty {
                 let going = row.members.filter { !context.keeps($0) }
                 for member in going { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
                 out.append(CleanupReviewLine(id: out.count, path: String(going.count) + " files from " + context.shows(row.url), size: size))
             } else if row.empties {
                 out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + (context.holdsSkipped(row.url) ? "/ (what is in it, without what you skip)" : "/ (what is in it)"), size: size))
-            } else if context.keeps(row.url) {
-                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + " (stays: it is on your skip list, or something in it is)", size: ""))
             } else {
                 out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url), size: size))
             }
@@ -429,7 +429,10 @@ enum CleanupConfirm {
 
     /// The rows of which something goes. One that is kept whole is only listed.
     private static func going(_ rows: [CleanupItem], _ context: CleanupContext) -> [CleanupItem] {
-        rows.filter { $0.empties || !$0.members.isEmpty || !context.keeps($0.url) }
+        rows.filter { row in
+            if !row.members.isEmpty { return row.members.contains { !context.keeps($0) } }
+            return row.empties ? !context.skips(row.url) : !context.keeps(row.url)
+        }
     }
 
     static func title(_ rows: [CleanupItem], context: CleanupContext) -> String {

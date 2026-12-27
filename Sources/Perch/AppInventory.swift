@@ -394,7 +394,9 @@ final class AppCenter: ObservableObject {
             note = app.name + " is on your skip list, so it stays, with its data."
             return
         }
-        let rows = chosenParts(reset: reset)
+        // Finder may have taken the app since. What is left is its data.
+        let own = app.url.standardizedFileURL.path
+        let rows = chosenParts(reset: reset).filter { $0.url.standardizedFileURL.path != own || FileManager.default.fileExists(atPath: own) }
         guard !rows.isEmpty else { return }
         CleanupRouter.shared.review = CleanupReview(rows: rows, context: context) { review in
             AppCenter.shared.move(app, review.rows, context: review.context, reset: reset)
@@ -421,13 +423,14 @@ final class AppCenter: ObservableObject {
     /// `held`: the app was to go and is still there, so nothing went.
     private func moved(_ app: AppEntry, _ result: CleanupMoved, gone: Bool, held: Bool, reset: Bool) {
         busy = false
+        // When nothing went, the ticks stay as they are.
         if reset {
-            loadParts(app)
+            if result.moved > 0 { loadParts(app) }
             note = result.moved == 0 ? result.summary
                 : app.name + " is reset. " + DiskSize.text(result.bytes) + " of its data is in the Trash." + result.keptNote + result.failedNote
         } else if !gone, !held {
             // Only some of its data was ticked, and not the app.
-            loadParts(app)
+            if result.moved > 0 { loadParts(app) }
             note = result.summary
         } else if gone {
             apps.removeAll { $0.id == app.id }
