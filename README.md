@@ -391,6 +391,7 @@ Dock stays as it was. Closing that window quits Perch.
   `~/Library/Application Support/Perch/license.json`.
 - Perch asks the server again about once a day and renews the receipt. With no network it keeps running
   until the receipt ends. A key that was turned off, has ended or was removed locks Perch at the next check.
+- While the date on the Mac is wrong Perch waits at the license window, and opens by itself once the date is right.
 - Settings > General shows who the license is for and has "Deactivate on This Mac", which frees the seat.
 - From a terminal: `--license-status`, `--license-activate <key>`, `--license-check`, `--license-deactivate`, and
   `--license-shot <dir>` to write pictures of the license window. The other checks (`--snapshot` and the

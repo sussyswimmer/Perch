@@ -89,6 +89,10 @@ final class License: ObservableObject {
     private var checkedAt: Double = 0
     private var timer: Timer?
     private var checking = false
+    /// When the receipt was last seen to hold: the date, and a clock that setting the date does not move.
+    private var held: (date: Date, at: ContinuousClock.Instant)?
+    /// A saved receipt that does not hold on the date this Mac shows.
+    private var waiting: LicenseReceipt?
     /// Off for the command-line checks, which report a lock instead of restarting Perch.
     var restartsWhenLocked = true
 
@@ -142,9 +146,25 @@ final class License: ObservableObject {
         guard let text = saved.receipt, let found = LicenseReceipt.read(text, device: Self.deviceID) else { return }
         if found.holds() {
             receipt = found
-        } else if notice == nil {
-            notice = Self.lapsed(found)
+        } else {
+            waiting = found
+            notice = notice ?? Self.waits(found)
         }
+    }
+
+    /// What the license window says over a saved receipt that does not hold on today's date.
+    private static func waits(_ receipt: LicenseReceipt) -> String {
+        guard Date().timeIntervalSince1970 >= receipt.iat else { return "The date on this Mac is wrong. Set it right, and Perch opens again." }
+        return lapsed(receipt) + " If the date on this Mac is wrong, set it right, and Perch opens again."
+    }
+
+    /// Unlocks Perch when the saved receipt holds after all, because the date is right again.
+    func lookAgain() -> Bool {
+        guard receipt == nil, let found = waiting, found.holds() else { return false }
+        waiting = nil
+        notice = nil
+        receipt = found
+        return true
     }
 
     private static func lapsed(_ receipt: LicenseReceipt) -> String {
@@ -215,6 +235,7 @@ final class License: ObservableObject {
             key = typed
             checkedAt = Date().timeIntervalSince1970
             notice = nil
+            waiting = nil
             UserDefaults.standard.removeObject(forKey: Self.lockMark)
             save(receiptText: text)
             receipt = found
@@ -256,12 +277,31 @@ final class License: ObservableObject {
     private func tick() {
         guard let receipt else { return }
         guard receipt.holds() else {
-            lock(Self.lapsed(receipt))
+            if dateMoved(receipt) { pause(receipt) } else { lock(Self.lapsed(receipt)) }
             return
         }
+        held = (Date(), .now)
         if Date().timeIntervalSince1970 - checkedAt >= LicenseServer.checkEvery {
             Task { await check() }
         }
+    }
+
+    /// True when the receipt would still hold if the date had only gone on since it last did. Then
+    /// someone or something set the date, and the receipt has not run out.
+    private func dateMoved(_ receipt: LicenseReceipt) -> Bool {
+        guard let held else { return false }
+        let passed = held.at.duration(to: .now).components.seconds
+        return receipt.holds(at: held.date.addingTimeInterval(Double(passed)))
+    }
+
+    /// Takes Perch to the license window until the date is right. The license stays as it is.
+    private func pause(_ receipt: LicenseReceipt) {
+        waiting = receipt
+        notice = Self.waits(receipt)
+        self.receipt = nil
+        timer?.invalidate()
+        timer = nil
+        if restartsWhenLocked { AppDelegate.shared?.restartLocked() }
     }
 
     /// Asks the server for a new receipt. A key that was turned off, ended or taken from this Mac
@@ -314,6 +354,7 @@ final class LicenseGate: NSObject, NSWindowDelegate {
 
     private(set) var window: NSWindow?
     private var whenUnlocked: (() -> Void)?
+    private var dateTimer: Timer?
 
     func show(key: String? = nil, message: String? = nil, whenUnlocked: @escaping () -> Void) {
         self.whenUnlocked = whenUnlocked
@@ -333,9 +374,17 @@ final class LicenseGate: NSObject, NSWindowDelegate {
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        // A license that only waits for the right date opens Perch once the date is right.
+        dateTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                if License.shared.lookAgain() { LicenseGate.shared.finish() }
+            }
+        }
     }
 
     private func finish() {
+        dateTimer?.invalidate()
+        dateTimer = nil
         let next = whenUnlocked
         whenUnlocked = nil
         window?.delegate = nil
@@ -473,9 +522,17 @@ struct LicenseGateView: View {
 
     private func paste() {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        key = String(line.trimmingCharacters(in: .whitespaces).prefix(64))
+        key = Self.key(in: text)
         message = nil
+    }
+
+    /// The key in a copied text, wherever it stands: a mail has words around it. Without one, the
+    /// first line that is not empty.
+    static func key(in text: String) -> String {
+        let shape = "(?<![A-Z0-9])PERCH(-[A-Z0-9]{5}){4}(?![A-Z0-9])"
+        if let found = text.range(of: shape, options: [.regularExpression, .caseInsensitive]) { return String(text[found]) }
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        return String((lines.first { !$0.isEmpty } ?? "").prefix(64))
     }
 
     private func activate() {
