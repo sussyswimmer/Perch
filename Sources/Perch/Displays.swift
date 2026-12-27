@@ -244,6 +244,12 @@ final class SecondaryDocks: ObservableObject {
         return load.iconSize(preferred: prefs.iconSize, spacing: prefs.spacing, screenWidth: width)
     }
 
+    /// The same as DockController.barHeight, for the dock on another display. Zero without one there.
+    func barHeight(on screen: NSScreen) -> CGFloat {
+        guard let key = Self.key(for: screen), let dock = docks[key] else { return 0 }
+        return max(dock.size.height - DockMetrics.nameRoom(iconSize: iconSize(for: key)), 0)
+    }
+
     /// Auto-hide, the same way the main dock does it.
     private func tick() {
         let prefs = Prefs.shared

@@ -1046,17 +1046,25 @@ final class DictationHUD: ObservableObject {
         }
     }
 
-    /// One panel per display, at the bottom middle, clear of the dock.
+    /// One panel per display, at the bottom middle, clear of the dock there. A dock that hides by
+    /// itself counts too: it comes up while you speak as soon as the pointer is at the bottom.
     private func layout() {
         let screens = NSScreen.screens
         while panels.count < screens.count { panels.append(make()) }
         while panels.count > screens.count { panels.removeLast().orderOut(nil) }
         for (panel, screen) in zip(panels, screens) {
             let area = screen.visibleFrame
-            let dock = screen == screens.first ? DockController.shared.reservedHeight : 0
-            let origin = NSPoint(x: (area.midX - Self.size.width / 2).rounded(), y: (area.minY + dock + 4).rounded())
+            let dock = screen == screens.first ? DockController.shared.barHeight : SecondaryDocks.shared.barHeight(on: screen)
+            let foot = Self.foot(of: screen.frame, visible: area, dock: dock)
+            let origin = NSPoint(x: (area.midX - Self.size.width / 2).rounded(), y: (foot + 4).rounded())
             panel.setFrame(NSRect(origin: origin, size: Self.size), display: false)
         }
+    }
+
+    /// Where the free part of a display begins: over the dock of macOS or over Perch's, whichever
+    /// is higher. Perch's stands on the very bottom of the display.
+    nonisolated static func foot(of screen: CGRect, visible: CGRect, dock: CGFloat) -> CGFloat {
+        max(visible.minY, screen.minY + dock)
     }
 
     private func make() -> NSPanel {
