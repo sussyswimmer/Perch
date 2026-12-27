@@ -294,15 +294,15 @@ enum Globe {
         "Taipei": "台北|臺北", "Hong Kong": "香港", "Singapore": "新加坡",
     ].mapValues { $0.split(separator: "|").map { fold(String($0)) } }
 
-    /// The name in the data of a city typed under another one, such as Vienna for Wien.
-    static func usualName(_ text: String) -> String? {
+    /// The city someone means by another name than the one in the data, such as Vienna by Wien.
+    static func city(alsoNamed text: String) -> GlobeCity? {
         let key = fold(text)
-        return cities.first { otherNames[$0.name]?.contains(key) == true }?.name
+        return cities.first { otherNames[$0.name]?.contains(key) == true }
     }
 
     /// Short and everyday names of countries, folded, with the start of the name they stand for.
     static let countryNames = [
-        "us": "united states", "usa": "united states", "america": "united states",
+        "us": "united states", "usa": "united states", "america": "united states", "united states of america": "united states",
         "uk": "united kingdom", "gb": "united kingdom", "britain": "united kingdom", "great britain": "united kingdom",
         "england": "united kingdom", "scotland": "united kingdom", "wales": "united kingdom", "northern ireland": "united kingdom",
         "uae": "united arab emirates", "emirates": "united arab emirates", "holland": "netherlands", "the netherlands": "netherlands",

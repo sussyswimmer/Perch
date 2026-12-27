@@ -197,6 +197,9 @@ and click a place to add it; on open land or at sea the time zone of that spot i
 new one takes the place of the last. Click a city first to replace that one, or type a name in Add City. Drag the small
 curve to try another time. The globe works without a connection. The cards can be turned off in Settings, Behavior.
 
+The weather is for the city your time zone is named after until you type one in Settings, Widgets. Write the country
+or the state after a comma if there are several, as in Paris, Texas, or pick one from Other Places beside the field.
+
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder. If Perch
 cannot read a part of the layout, or does not know a tile in it, the rest stays, and the file as it was is kept beside it as
 `layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number.
@@ -455,8 +458,9 @@ The helper also gives Caps Lock back when that is your one key for ⌃⌥⇧⌘.
 
 Perch keeps everything on the Mac, with these exceptions:
 
-- The Weather tile sends the place to Open-Meteo: the city (then its coordinates), or with the location setting on,
-  where the Mac is, rounded to about a kilometer. Apple's geocoder names the town for that rounded place.
+- The Weather tile sends the place to Open-Meteo: a city typed in Settings (then its coordinates), without one the
+  coordinates of the city your time zone is named after, or with the location setting on, where the Mac is, rounded to
+  about a kilometer. Apple's geocoder names the town for that rounded place.
 - Now Playing loads a Spotify track's artwork from Spotify. Up Next asks Spotify for the queue, if you sign in with a
   Client ID of your own.
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.

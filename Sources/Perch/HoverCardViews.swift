@@ -349,13 +349,13 @@ struct WeatherCard: View {
                     }
                     GridRow {
                         cell("Wind" + (report.windFrom.map { " " + Self.compass($0) } ?? ""),
-                             String(Int(report.wind.rounded())) + (report.imperial ? " mph" : " km/h"), "wind")
+                             String(Int(report.wind.rounded())) + (report.miles ? " mph" : " km/h"), "wind")
                         cell("UV Index", report.uv.map { String(Int($0.rounded())) } ?? "–", "sun.max")
                         cell("Sunset", report.sunset.map { clock($0, report.zone) } ?? "–", "sunset")
                     }
                 }
                 HStack(spacing: 0) {
-                    ForEach(report.hours.prefix(7)) { hour in
+                    ForEach(report.ahead().prefix(7)) { hour in
                         VStack(spacing: 7) {
                             Text(label(hour.time, report.zone)).font(.system(size: 9.5)).foregroundStyle(t.dim)
                             icon(hour.code, hour.day, 13).frame(height: 15)
@@ -378,7 +378,13 @@ struct WeatherCard: View {
 
     private func header(_ report: WeatherService.Report) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(report.city).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            HStack(spacing: 8) {
+                Text(report.city).font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+                // Only on a report too old to pass for the weather now.
+                if let age = report.age() { Text(age).font(.system(size: 11)).foregroundStyle(t.dim).fixedSize() }
+            }
+            .lineLimit(1)
             HStack(spacing: 9) {
                 icon(report.code, report.day, 27)
                 Text(degrees(report.temp)).font(.system(size: 31, weight: .semibold)).tracking(-0.5)
