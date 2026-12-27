@@ -579,8 +579,8 @@ enum TallyExport {
         board.setData(png, forType: .png)
         // Older apps paste TIFF only. It is not packed, so a very large picture goes without it.
         if made.rep.pixelsWide * made.rep.pixelsHigh <= 4_000_000, let tiff = made.rep.tiffRepresentation { board.setData(tiff, forType: .tiff) }
-        let title: String = made.rows < made.asked ? "Copied the first " + String(made.rows) + " lines as an image" : "Copied as an image"
-        NoticeCenter.shared.post(.info(symbol: "photo.fill", title: title, detail: ""), hold: made.rows < made.asked ? 4 : 2)
+        let part = made.rows < made.asked
+        NoticeCenter.shared.post(.info(symbol: "photo.fill", title: "Copied as an image", detail: part ? "Only the first " + String(made.rows) + " lines" : ""), hold: part ? 4 : 2)
     }
 
     /// Said when a sheet or a selection has nothing on it to copy or to save.

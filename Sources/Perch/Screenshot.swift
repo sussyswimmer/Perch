@@ -628,7 +628,7 @@ final class Screenshotter: ObservableObject {
             number += 1
         }
         guard let data = Shot.png(shot.image, scale: shot.scale), (try? data.write(to: url, options: .withoutOverwriting)) != nil else {
-            let title = "Could not save the screenshot", why = folder.lastPathComponent + " cannot be written to"
+            let title = "Could not save the screenshot", why = "Perch cannot write to " + folder.lastPathComponent
             // The thumbnail hangs over the notice, so while it is there it says so itself.
             if !ShotHUD.shared.explain(title, why) { say("exclamationmark.triangle.fill", title, why, hold: 5) }
             return nil
