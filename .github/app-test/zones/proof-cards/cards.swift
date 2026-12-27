@@ -2,6 +2,7 @@ import AppKit
 // Temporary: small tools for the proof of the hover cards. Points count from the top left.
 // cards behind                      : a window of another program over the whole screen, writes down what it gets
 // cards map X0 Y0 X1 Y1 STEP NUMBER : which window takes a click at each point; C is window NUMBER
+// cards place                       : puts the second display to the right of the first
 // cards wheel X Y NOTCHES           : turns the wheel of a plain mouse
 // cards pin FILE X0 Y0 X1 Y1        : the middle of the red pin in that part of a picture
 // cards works APP                   : the processes that work for an app but are not in it
@@ -44,6 +45,12 @@ case "map":
         let w = all.first { $0[kCGWindowNumber as String] as? Int == k }
         print("   \(c) = \(counts[c]!) points, \(w?[kCGWindowOwnerName as String] as? String ?? "-") layer \(w?[kCGWindowLayer as String] as? Int ?? -1)")
     }
+case "place": // the second display goes to the right of the first
+    let main = CGMainDisplayID(); var ids = [CGDirectDisplayID](repeating: 0, count: 8), c: UInt32 = 0
+    CGGetActiveDisplayList(8, &ids, &c); let m = CGDisplayBounds(main)
+    guard let other = ids.prefix(Int(c)).first(where: { $0 != main }) else { print("one display"); exit(1) }
+    var config: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&config); CGConfigureDisplayOrigin(config, other, Int32(m.width), 0)
+    print("placed", CGCompleteDisplayConfiguration(config, .forSession).rawValue, CGDisplayBounds(other))
 case "wheel":
     let p = CGPoint(x: n(2), y: n(3))
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(80_000)

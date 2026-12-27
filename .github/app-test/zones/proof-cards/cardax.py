@@ -16,8 +16,8 @@ if a == "box":
 elif a == "month":
     print(" ".join(sorted({word(r[0]) for r in inside(300, 660, 1700, 830) if re.fullmatch(r"JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC", word(r[0]))})))
 elif a == "hint":
-    x0, x1 = float(sys.argv[2]), float(sys.argv[3])
-    print(" / ".join(word(r[0]) for r in inside(x0, 940, x1, 985) if "AXStaticText" in r[0]))
+    x0, x1 = float(sys.argv[2]), float(sys.argv[3]); up = float(sys.argv[4]) if len(sys.argv) > 4 else 0
+    print(" / ".join(word(r[0]) for r in inside(x0, 940 - up, x1, 985 - up) if "AXStaticText" in r[0]))
 elif a == "field":
     at = [r for r in rows if word(r[0]) == sys.argv[2] and "AXStaticText" in r[0]]
     for r in at:
