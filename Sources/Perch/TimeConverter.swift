@@ -45,8 +45,8 @@ struct TimeConverterTile: View {
 
     var body: some View {
         TileShell(spec.size) {
-            TimelineView(ClockText.schedule(seconds: false)) { context in
-                let moment = target(context.date)
+            DayTimeline(every: 60) { now in
+                let moment = target(now)
                 let places = [Globe.city(inZone: TimeZone.current.identifier)] + Self.places(spec.label).prefix(shown)
                 if spec.size == .wide {
                     HStack(spacing: 0) {
@@ -54,14 +54,14 @@ struct TimeConverterTile: View {
                             if index > 0 {
                                 Rectangle().fill(t.fg.opacity(0.1)).frame(width: 1).padding(.vertical, 12 * t.u)
                             }
-                            column(place, here: index == 0, moment: moment, now: context.date)
+                            column(place, here: index == 0, moment: moment, now: now)
                         }
                     }
                     .padding(.horizontal, 3 * t.u)
                 } else {
                     VStack(spacing: 2.5 * t.u) {
                         ForEach(Array(places.enumerated()), id: \.offset) { index, place in
-                            row(place, here: index == 0, moment: moment, now: context.date)
+                            row(place, here: index == 0, moment: moment, now: now)
                         }
                     }
                     .padding(.horizontal, 9 * t.u)
