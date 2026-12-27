@@ -127,6 +127,19 @@ enum AppInventory {
         NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).contains { !$0.isTerminated }
     }
 
+    /// What is said after a reset. With a part of the data still there the app is not as if new, so then
+    /// it is not called that. `unticked` is how many parts were left out from the start.
+    static func resetNote(_ name: String, _ result: CleanupMoved, unticked: Int) -> String {
+        guard result.moved > 0 else { return result.summary }
+        var text = name + " is reset"
+        if result.failed + result.kept > 0 {
+            text = name + " is only partly reset"
+        } else if unticked > 0 {
+            text += ", apart from the " + (unticked == 1 ? "part that was" : String(unticked) + " parts that were") + " not ticked"
+        }
+        return text + ". " + DiskSize.text(result.bytes) + " of its data is in the Trash." + result.keptNote + result.failedNote
+    }
+
     /// When the app was last opened, from Spotlight. Nil when Spotlight has no record of it.
     static func lastOpened(_ url: URL) -> Date? {
         guard let item = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL) else { return nil }
@@ -430,6 +443,8 @@ final class AppCenter: ObservableObject {
 
     private func move(_ app: AppEntry, _ rows: [CleanupItem], context: CleanupContext, reset: Bool) {
         busy = true
+        let own = app.url.standardizedFileURL.path
+        let unticked = parts.filter { part in part.url.path != own && !rows.contains { $0.id == part.id } }.count
         DispatchQueue.global(qos: .userInitiated).async {
             // It can have been opened while the question was on the screen.
             guard !AppInventory.runs(app) else {
@@ -443,26 +458,24 @@ final class AppCenter: ObservableObject {
             }
             // The app goes first. When it can't, its data stays too: an app that is still there
             // without its data would open as if new.
-            let own = app.url.standardizedFileURL.path
             let first = reset ? [] : rows.filter { $0.url.path == own }
             var result = CleanupTrash.move(first, context: context)
             let held = !first.isEmpty && FileManager.default.fileExists(atPath: own)
             if !held { result.add(CleanupTrash.move(rows.filter { row in !first.contains { $0.id == row.id } }, context: context)) }
             let gone = !FileManager.default.fileExists(atPath: own)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { AppCenter.shared.moved(app, result, gone: gone, held: held, reset: reset) }
+                MainActor.assumeIsolated { AppCenter.shared.moved(app, result, gone: gone, held: held, reset: reset, unticked: unticked) }
             }
         }
     }
 
     /// `held`: the app was to go and is still there, so nothing went.
-    private func moved(_ app: AppEntry, _ result: CleanupMoved, gone: Bool, held: Bool, reset: Bool) {
+    private func moved(_ app: AppEntry, _ result: CleanupMoved, gone: Bool, held: Bool, reset: Bool, unticked: Int) {
         busy = false
         // When nothing went, the ticks stay as they are.
         if reset {
             if result.moved > 0 { loadParts(app) }
-            note = result.moved == 0 ? result.summary
-                : app.name + " is reset. " + DiskSize.text(result.bytes) + " of its data is in the Trash." + result.keptNote + result.failedNote
+            note = AppInventory.resetNote(app.name, result, unticked: unticked)
         } else if !gone, !held {
             // Only some of its data was ticked, and not the app.
             if result.moved > 0 { loadParts(app) }
