@@ -151,8 +151,9 @@ enum AppUpdates {
         guard let address = parts?.url, let (data, _) = try? await session.data(from: address),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let first = (root["results"] as? [[String: Any]])?.first, let version = first["version"] as? String else { return .unanswered }
-        // One for a newer macOS than this is no update here.
-        if let minimum = first["minimumOsVersion"] as? String, compare(minimum, macOS()) == .orderedDescending { return .current }
+        // One for a newer macOS than this is no update here. An app that is one purchase with its iPhone
+        // version can be answered with that one's entry, where the number is a version of iOS.
+        if first["kind"] as? String == "mac-software", let minimum = first["minimumOsVersion"] as? String, compare(minimum, macOS()) == .orderedDescending { return .current }
         guard compare(probe.short, version) == .orderedAscending else { return .current }
         return .update(AppUpdate(url: probe.url, name: probe.name, installed: probe.short, latest: version, source: .appStore, storeID: first["trackId"] as? Int))
     }
