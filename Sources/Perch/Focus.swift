@@ -352,7 +352,8 @@ final class KeepAwake: ObservableObject {
         until = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
         guard let minutes else { return }
         let mine = token
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(minutes) * 60) {
+        // By the clock on the wall: the other kind of deadline stands still while the Mac sleeps.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + Double(minutes) * 60) {
             MainActor.assumeIsolated { if KeepAwake.shared.token == mine { KeepAwake.shared.release() } }
         }
     }
