@@ -168,6 +168,13 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
                 : NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
             panel.setFrame(NSRect(origin: origin, size: size), display: true)
         }
+        // Earlier versions let the window be drawn smaller and kept it so. It grows to the right and down.
+        let kept = panel.frame
+        let size = windowWillResize(panel, to: kept.size)
+        if size != kept.size {
+            let seen = NSScreen.screens.first { $0.frame.intersects(kept) }?.visibleFrame ?? area
+            panel.setFrame(NSRect(x: min(kept.minX, seen.maxX - size.width), y: max(kept.maxY - size.height, seen.minY), width: size.width, height: size.height), display: true)
+        }
         if !demo { panel.setFrameAutosaveName(frameName) }
     }
 
