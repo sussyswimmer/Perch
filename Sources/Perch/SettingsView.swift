@@ -510,8 +510,9 @@ struct SettingsView: View {
         // Looked up once: each look goes through every name there is.
         let hits = hits
         return ScrollView {
-            // Only the rows in view are made: one letter alone finds hundreds.
-            LazyVStack(alignment: .leading, spacing: 2) {
+            Group {
+                if PaneProbe.eager {
+                    VStack(alignment: .leading, spacing: 2) {
                 if hits.isEmpty {
                     Text("No results")
                         .font(.system(size: 13))
@@ -522,6 +523,23 @@ struct SettingsView: View {
                 } else {
                     ForEach(hits) { hit in
                         ResultRow(hit: hit, current: hit.pane == router.pane) { router.pane = hit.pane }
+                    }
+                }
+                    }
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                if hits.isEmpty {
+                    Text("No results")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Film.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
+                } else {
+                    ForEach(hits) { hit in
+                        ResultRow(hit: hit, current: hit.pane == router.pane) { router.pane = hit.pane }
+                    }
+                }
                     }
                 }
             }
@@ -994,8 +1012,9 @@ private struct PerchSwitchLine: View {
             PerchSwitch(isOn: configuration.$isOn)
         }
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }
-                .toggleStyle(.switch)
+            Button { configuration.isOn.toggle() } label: { configuration.label }
+                .accessibilityAddTraits(.isToggle)
+                .accessibilityValue(configuration.isOn ? "On" : "Off")
         }
     }
 }
