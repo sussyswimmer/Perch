@@ -365,7 +365,10 @@ final class Updater: ObservableObject {
         let stray = entries.contains { entry in
             !entry.hasPrefix("Perch.app/") || entry.split(separator: "/").contains("..")
         }
-        guard listing.status == 0, !entries.isEmpty, !stray else {
+        guard listing.status == 0, !entries.isEmpty else {
+            return .failure(UpdateProblem("The download is damaged or not complete."))
+        }
+        guard !stray else {
             return .failure(UpdateProblem("The download holds more than Perch.app."))
         }
         let folder = work.appendingPathComponent("unpacked", isDirectory: true)
@@ -481,10 +484,17 @@ final class Updater: ObservableObject {
 
     func menuAction() {
         if offered != nil {
-            UpdateWindow.shared.show()
+            offerAgain()
         } else {
             Task { await check(asked: true, window: true) }
         }
+    }
+
+    /// Shows the release on offer, ready to install. After an install that failed, the window
+    /// would show that failure again and leave no way to try once more.
+    func offerAgain() {
+        if case .failed(_, let release?) = phase { phase = .available(release) }
+        UpdateWindow.shared.show()
     }
 
     var status: (text: String, symbol: String) {
@@ -859,6 +869,10 @@ struct UpdateView: View {
                 Button("Close") { UpdateWindow.shared.close() }
                     .buttonStyle(FilmButtonStyle(kind: .secondary))
                     .keyboardShortcut(.cancelAction)
+                if release?.download != nil {
+                    Button("Try Again") { updater.install() }
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
+                }
                 Button("Open Download Page") {
                     NSWorkspace.shared.open(release?.page ?? UpdateSource.page)
                     UpdateWindow.shared.close()
@@ -948,7 +962,7 @@ struct UpdatesSection: View {
             FeatureToggle("updates")
             SettingsRow("Perch " + Updater.current) {
                 if let release = updater.offered, release.download != nil {
-                    Button("Install " + release.version + "…") { UpdateWindow.shared.show() }
+                    Button("Install " + release.version + "…") { updater.offerAgain() }
                         .buttonStyle(FilmButtonStyle(kind: .secondary))
                         .disabled(updater.busy)
                 }
