@@ -16,6 +16,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var text: String?
     /// File name of the whole text in the clips folder, when it is longer than textLimit.
     var full: String?
+    /// A color as it was copied, when that is not its hex value: "rgb(255, 128, 0)", "#f80".
+    var original: String?
     var paths: [String]?
     /// File name of a copied picture in the clips folder.
     var image: String?
@@ -325,7 +327,8 @@ final class ClipboardService: ObservableObject {
                 var kind = Self.classify(long ? String(trimmed.prefix(Self.textLimit)) + String(trimmed.suffix(200)) : trimmed)
                 if long, kind != .code { kind = .text }
                 guard kind == .text || kind == .code else {
-                    add(Clip(kind: kind, text: kind == .color ? (Self.hex(of: trimmed) ?? trimmed) : trimmed, app: app))
+                    let text = kind == .color ? Self.hex(of: trimmed) ?? trimmed : trimmed
+                    add(Clip(kind: kind, text: text, original: text == trimmed ? nil : trimmed, app: app))
                     return
                 }
                 let start = String(string.prefix(Self.textLimit))
@@ -783,7 +786,7 @@ final class ClipboardService: ObservableObject {
 
     /// All of a clip's text, also when the index has only its beginning. Nil when its file is gone.
     func wholeText(of clip: Clip) -> String? {
-        guard let name = clip.full else { return clip.text ?? "" }
+        guard let name = clip.full else { return clip.original ?? clip.text ?? "" }
         return try? String(contentsOf: Self.directory.appendingPathComponent(name), encoding: .utf8)
     }
 
@@ -1170,11 +1173,17 @@ struct ClipsTab: View {
         .filmPane(radius: t.radius)
     }
 
+    /// Folders of your own come right after Recent: the end of the row is out of sight.
+    private var row: [ClipFilter] {
+        let folders = service.folders.map { ClipFilter.folder($0) }
+        return [.recent] + folders + ClipFilter.fixed.filter { $0 != .recent }
+    }
+
     private var filters: some View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(ClipFilter.fixed + service.folders.map { ClipFilter.folder($0) }, id: \.self) { item in
+                    ForEach(row, id: \.self) { item in
                         chip(item.title, active: filter == item) { filter = item }
                             .contextMenu {
                                 if case .folder(let name) = item {
@@ -1319,20 +1328,21 @@ private struct ClipCard: View {
         }
     }
 
+    /// The badge with the age lies over the lowest 23 of the 78 points, so words end above it.
     @ViewBuilder
     private var content: some View {
         switch clip.kind {
         case .text:
-            Text(clip.text ?? "").font(.system(size: 11)).foregroundStyle(Film.ink).lineLimit(4).padding(9)
+            Text(clip.text ?? "").font(.system(size: 11)).foregroundStyle(Film.ink).lineLimit(3).padding(9)
         case .code:
-            Text(service.highlighted(clip)).font(.system(size: 9, design: .monospaced)).lineLimit(5).padding(8)
+            Text(service.highlighted(clip)).font(.system(size: 9, design: .monospaced)).lineLimit(4).padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Film.well)
         case .color:
             let color = Color(hex: clip.text ?? "")
             color.overlay(alignment: .topLeading) {
-                Text(clip.text ?? "")
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                Text(clip.original ?? clip.text ?? "")
+                    .font(.system(size: 11, weight: .bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(color.luminance > 0.6 ? Color.black : Color.white)
                     .padding(9)
             }
@@ -1348,17 +1358,17 @@ private struct ClipCard: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Film.secondary)
                         .lineLimit(1)
-                    Text(clip.title ?? clip.text ?? "").font(.system(size: 11, weight: .medium)).lineLimit(3)
+                    Text(clip.title ?? clip.text ?? "").font(.system(size: 11, weight: .medium)).lineLimit(2)
                         .foregroundStyle(Film.ink)
                 }
                 .padding(9)
             }
         case .file:
             let paths = clip.paths ?? []
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 7) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: paths.first ?? "")).resizable().frame(width: 34, height: 34)
                 Text(paths.count > 1 ? String(paths.count) + " files" : ((paths.first ?? "") as NSString).lastPathComponent)
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Film.ink).lineLimit(2).truncationMode(.middle)
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Film.ink).lineLimit(3).truncationMode(.middle)
             }
             .padding(9)
         case .image:

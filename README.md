@@ -418,7 +418,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Permission | Used for | Without it |
 | --- | --- | --- |
 | Screen Recording | Window preview thumbnails | Preview shows a prompt instead |
-| Accessibility | Focus or close one exact window from a preview | Click brings the whole app forward |
+| Accessibility | Focus or close one exact window from a preview; Escape closes the notch panel while another app has the keys | Click brings the whole app forward; the panel closes when the pointer leaves it |
 | Automation (Music, Spotify, Finder) | Current track and playback buttons, Empty Trash | The music tile reads Not playing |
 | Calendar | The Next Events tile | The tile asks for access when clicked |
 | Files and Folders | The contents of a folder tile, the finished-downloads notice, shelf actions | macOS asks when the folder is first read |
