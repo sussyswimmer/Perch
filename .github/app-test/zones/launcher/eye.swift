@@ -57,6 +57,19 @@ case "rows": // rows [max]: the field, then each row. A star marks the chosen on
         }
         return true
     }
+case "keys": // keys TEXT TAIL: types 24 ms a key and stays alive TAIL seconds after the last one
+    let made = CGEventSource(stateID: .hidSystemState)
+    for ch in args[1] {
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: made, virtualKey: 0, keyDown: down)
+            let u: [UInt16] = Array(String(ch).utf16)
+            e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
+            e?.flags = []
+            e?.post(tap: .cghidEventTap)
+            usleep(12000)
+        }
+    }
+    usleep(UInt32((Double(args[2]) ?? 1) * 1_000_000))
 case "field": // what is typed in the launcher
     guard let w = launcher() else { print("(closed)"); exit(1) }
     var typed = "(no field)", got = false
