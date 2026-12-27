@@ -480,9 +480,12 @@ enum AIControl {
     /// Runs a program off the main thread. Stop in the launcher ends the program too.
     private static func execute(_ path: String, _ arguments: [String], timeout: Double) async -> (status: Int32, output: String) {
         let task = Process()
+        let work = Task.detached { finish(task, path, arguments, timeout: timeout) }
         return await withTaskCancellationHandler {
-            await Task.detached { finish(task, path, arguments, timeout: timeout) }.value
+            await work.value
         } onCancel: {
+            // It may not have started yet. Then finish() sees this and does not start it.
+            work.cancel()
             if task.isRunning { task.terminate() }
         }
     }
@@ -494,7 +497,9 @@ enum AIControl {
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = pipe
+        guard !Task.isCancelled else { return (-1, "Stopped.") }
         do { try task.run() } catch { return (-1, error.localizedDescription) }
+        if Task.isCancelled { task.terminate() }
         let stop = DispatchWorkItem { if task.isRunning { task.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
