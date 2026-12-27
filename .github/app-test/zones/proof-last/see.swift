@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import ApplicationServices
 import PDFKit
 import SwiftUI
@@ -132,6 +133,23 @@ case "grab": // grab FILE : the main display from the window server itself, with
     guard let lib = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW), let s = dlsym(lib, "CGWindowListCreateImage") else { print("no such call"); exit(1) }
     guard let im = unsafeBitCast(s, to: Make.self)(CGDisplayBounds(CGMainDisplayID()), 1, 0, 0)?.takeRetainedValue() else { print("no picture"); exit(1) }
     try? NSBitmapImageRep(cgImage: im).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: a[1])); print("grabbed \(im.width)x\(im.height)")
+case "sounds": // each process with sound: does it play, where is it, whom does it work for; and where Safari is
+    typealias Ask = @convention(c) (pid_t) -> pid_t
+    let ask = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: Ask.self) }
+    func place(_ p: pid_t) -> String { var b = [CChar](repeating: 0, count: 4096); return proc_pidpath(p, &b, 4096) > 0 ? String(cString: b) : "?" }
+    func value(_ o: AudioObjectID, _ s: AudioObjectPropertySelector) -> Int32 {
+        var at = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), v = Int32(-1), n = UInt32(4)
+        AudioObjectGetPropertyData(o, &at, 0, nil, &n, &v); return v
+    }
+    var at = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), size = UInt32(0)
+    AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &at, 0, nil, &size)
+    var objects = [AudioObjectID](repeating: 0, count: Int(size) / 4)
+    AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &at, 0, nil, &size, &objects)
+    for o in objects {
+        let p = value(o, kAudioProcessPropertyPID), boss = ask?(p) ?? -1
+        print("  sound \(o) pid \(p) plays \(value(o, kAudioProcessPropertyIsRunningOutput)) \(place(p)) FOR \(boss) \(place(boss))")
+    }
+    for r in NSWorkspace.shared.runningApplications where r.bundleIdentifier == "com.apple.Safari" { print("  Safari pid \(r.processIdentifier) kind \(r.activationPolicy.rawValue) at \(r.bundleURL?.path ?? "?"), runs from \(place(r.processIdentifier))") }
 case "hold": // hold FILE : right Command goes down and stays down until the file is gone
     let keys = CGEventSource(stateID: .hidSystemState), until = Date().addingTimeInterval(45)
     for down in [true, false] {
