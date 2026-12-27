@@ -65,6 +65,25 @@ enum CleanupRules {
     /// Folders in Caches that another rule counts.
     private static let countedElsewhere: Set<String> = ["homebrew", "yarn", "pip", "cocoapods", "go-build"]
 
+    /// Folders that some tools keep among their caches though nothing makes them again by itself.
+    private static let precious = [
+        ("virtualenvs", "Holds the Python environments of your projects"),
+        ("LocalHistory", "Holds the local history of your projects"),
+    ]
+    /// Caches of whole programs that come back only when somebody has the tool install them again.
+    private static let installed: Set<String> = ["ms-playwright", "cypress"]
+
+    /// Why a folder in Caches is more than a cache, or nil when it is only that. pypoetry has its
+    /// environments right inside it, JetBrains its history in a folder for each version.
+    static func beyondCache(_ url: URL) -> String? {
+        if installed.contains(url.lastPathComponent.lowercased()) { return "Its tool has to be told to download these again" }
+        guard CleanupFiles.isFolder(url) else { return nil }
+        for folder in [url] + CleanupFiles.children(url).filter(CleanupFiles.isFolder) {
+            for (name, reason) in precious where CleanupFiles.exists(folder.appendingPathComponent(name)) { return reason }
+        }
+        return nil
+    }
+
     static func appCaches(_ pass: CleanupPass) -> [CleanupItem] {
         let context = pass.context
         // iCloud's own process keeps the CloudKit cache open the whole time it runs.
@@ -84,6 +103,11 @@ enum CleanupRules {
             item.ownerApp = owner?.name
             item.ownerID = owner?.bundleID ?? (AppLeftovers.bundleLike(name) ? name : nil)
             item.ownerURL = owner?.url
+            if let more = beyondCache(url) {
+                item.confidence = .unsure
+                item.reason = more
+                item.chosen = false
+            }
             if name == "CloudKit", iCloudBusy {
                 item.locked = "Skipped while iCloud is using it"
             } else if let user = context.user(of: name, ownerID: owner?.bundleID) {
