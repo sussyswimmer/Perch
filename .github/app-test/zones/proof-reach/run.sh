@@ -143,3 +143,4 @@ json.dump([{"id":"big","text":"a line of an old and very long note\n"*28000,"dat
 PY
 start; closewin; go "Floating Notes" 2; puppet key cmd+down; sleep 1; T0=$(python3 -c 'import time;print(time.time())'); puppet type "typing goes on here "; for i in $(seq 1 60); do [[ "$(val | tail -c 21)" == *"goes on here"* ]] && break; sleep 0.1; done; python3 -c "import time;print('  20 letters typed (0.5 s) and shown after %.1f s'%(time.time()-$T0))"; cpu; sleep 1.5; cpu
 crashes; tail -20 "$OUT/perch-err.log"; echo "FAILS $FAILS"
+# run 1798378644
