@@ -1,0 +1,161 @@
+import AppKit
+
+/// The icon of Calendar with today's date on it. macOS gives every app the picture in the app: a page
+/// of July 17, or since macOS 26 a page without a day. In the Dock, Calendar draws the day itself.
+/// Perch cannot ask it to, so it takes macOS's picture, which has the look the Mac is set to, clears
+/// the page and writes the day on it as Calendar does.
+enum CalendarIcon {
+    /// What is written on the page: the month, or since macOS 26 the day of the week, and the day.
+    struct Words: Equatable {
+        var head: String
+        var day: String
+    }
+
+    /// True for Calendar itself. Other apps can have the same name.
+    static func isCalendar(_ path: String) -> Bool {
+        path.hasSuffix("/Calendar.app") && Bundle(path: path)?.bundleIdentifier == "com.apple.iCal"
+    }
+
+    /// Today's picture, or nil when macOS's cannot be drawn on: the app then keeps that one.
+    static func today(on plain: NSImage) -> NSImage? {
+        // The first language of the Mac, also where Perch itself does not speak it.
+        let locale = Locale(identifier: Locale.preferredLanguages.first ?? "en")
+        var weekly = false
+        if #available(macOS 26, *) { weekly = true }
+        return draw(words(Date(), locale: locale, weekly: weekly), on: plain, weekly: weekly)
+    }
+
+    static func words(_ date: Date, locale: Locale, weekly: Bool) -> Words {
+        func text(_ format: String) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.formattingContext = .beginningOfSentence
+            formatter.dateFormat = format
+            return formatter.string(from: date)
+        }
+        return Words(head: weekly ? text("ccc") : text("LLL").uppercased(with: locale), day: text("d"))
+    }
+
+    static func draw(_ words: Words, on plain: NSImage, weekly: Bool) -> NSImage? {
+        let side = 512
+        var box = CGRect(x: 0, y: 0, width: side, height: side)
+        guard let picture = plain.cgImage(forProposedRect: &box, context: nil, hints: nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ),
+              let data = context.data
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let pixels = UnsafeMutableBufferPointer(start: data.bindMemory(to: UInt32.self, capacity: side * side), count: side * side)
+        guard let page = CalendarPage(pixels, side: side, weekly: weekly) else { return nil }
+
+        /// A line of text with its middle at a height of the page, 0 to 1 from the top.
+        func write(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, at y: CGFloat, _ tone: CalendarPage.Tone) {
+            let color = CGColor(srgbRed: CGFloat(tone.x) / 255, green: CGFloat(tone.y) / 255, blue: CGFloat(tone.z) / 255, alpha: 1)
+            func line(_ font: NSFont) -> CTLine {
+                CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                    .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+                ]))
+            }
+            var font = NSFont.systemFont(ofSize: size * page.height, weight: weight)
+            var width = CGFloat(CTLineGetTypographicBounds(line(font), nil, nil, nil))
+            if width > page.width * 0.8 {
+                font = NSFont.systemFont(ofSize: font.pointSize * page.width * 0.8 / width, weight: weight)
+                width = page.width * 0.8
+            }
+            context.textPosition = CGPoint(
+                x: page.left + (page.width - width) / 2, y: CGFloat(side) - page.top - page.height * y - font.capHeight / 2
+            )
+            CTLineDraw(line(font), context)
+        }
+        write(words.head, weekly ? 0.2 : 0.17, .semibold, at: weekly ? 0.223 : 0.17, page.head)
+        write(words.day, weekly ? 0.62 : 0.56, weekly ? .regular : .light, at: weekly ? 0.614 : 0.62, page.ink)
+        return context.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: side / 2, height: side / 2)) }
+    }
+}
+
+/// The page in the picture of Calendar's icon: where it is, and what was on it cleared away. There is
+/// none in a picture that looks another way than it does on macOS 15 and 26.
+/// Pixels are read as red, green, blue and alpha, premultiplied, from the top left.
+struct CalendarPage {
+    /// Red, green and blue, 0 to 255.
+    typealias Tone = SIMD3<Float>
+
+    let left: CGFloat, top: CGFloat, width: CGFloat, height: CGFloat
+    /// The colors of the two lines: the month or the weekday, and the day.
+    let head: Tone, ink: Tone
+
+    init?(_ pixels: UnsafeMutableBufferPointer<UInt32>, side: Int, weekly: Bool) {
+        func alpha(_ x: Int, _ y: Int) -> Float { Float(pixels[y * side + x] >> 24) }
+        func tone(_ x: Int, _ y: Int) -> Tone {
+            let p = pixels[y * side + x]
+            return Tone(Float(p & 255), Float(p >> 8 & 255), Float(p >> 16 & 255)) * (255 / max(alpha(x, y), 1))
+        }
+        func set(_ x: Int, _ y: Int, _ tone: Tone) {
+            let c = (tone.clamped(lowerBound: Tone(repeating: 0), upperBound: Tone(repeating: 255)) * (alpha(x, y) / 255)).rounded(.toNearestOrEven)
+            pixels[y * side + x] = pixels[y * side + x] & 0xFF00_0000 | UInt32(c.x) | UInt32(c.y) << 8 | UInt32(c.z) << 16
+        }
+        func far(_ a: Tone, _ b: Tone) -> Float { let d = a - b; return max(abs(d.x), abs(d.y), abs(d.z)) }
+
+        let half = side / 2
+        guard let left = (0..<half).first(where: { alpha($0, half) > 127 }), let right = (half..<side).last(where: { alpha($0, half) > 127 }),
+              let top = (0..<half).first(where: { alpha(half, $0) > 127 }), let bottom = (half..<side).last(where: { alpha(half, $0) > 127 }),
+              right - left > half, bottom - top > half
+        else { return nil }
+        let (width, height) = (right - left + 1, bottom - top + 1)
+        (self.left, self.top, self.width, self.height) = (CGFloat(left), CGFloat(top), CGFloat(width), CGFloat(height))
+        // Beside what is on the page a column of it is free, from the band at the top to near the foot.
+        let free = left + width / 10
+        let foot = bottom - height / 8
+        guard let edge = (top + height / 10...top + height * 2 / 5).first(where: { far(tone(free, $0), tone(free, $0 - height / 40)) > 40 }) else { return nil }
+        let band = tone(free, edge - height / 20)
+        let red = band.x - max(band.y, band.z) > 60
+
+        guard weekly else {
+            // The band stays, the month and the day on it go. Every row takes the color it has beside them.
+            guard red else { return nil }
+            (head, ink) = (Tone(repeating: 255), Tone(repeating: 51))
+            for y in top + height / 16...bottom - height / 16 {
+                let clean = tone(free, min(y, foot))
+                for x in free...right - width / 10 { set(x, y, clean) }
+            }
+            return
+        }
+
+        // The band goes too. Up there the page goes on as it does in the middle, which grows lighter
+        // toward the top, and its rim is that of the foot,
+        // seen from the other side.
+        let middle = top + height * 2 / 5
+        func even(_ y: Int) -> Tone { (y - 4..<y + 4).map { tone(free, $0) }.reduce(Tone(repeating: 0), +) / 8 }
+        let light = even(middle)
+        guard far(band, light) > 40 else { return nil }
+        let step = (light - even(foot)) / Float(foot - middle)
+        func clean(_ y: Int) -> Tone { y < middle || y > foot ? light + step * Float(middle - y) : tone(free, y) }
+        // The dots of the month have the color to write in: another one with every style of the icons.
+        var (dot, most) = (light, Float(0))
+        for y in middle...foot {
+            for x in left + width / 7...right - width / 7 where far(tone(x, y), clean(y)) > most {
+                (dot, most) = (tone(x, y), far(tone(x, y), clean(y)))
+            }
+        }
+        guard most > 60 else { return nil }
+        let dark = light.x < 128
+        ink = red ? Tone(repeating: dark ? 236 : 28) : dot
+        head = red ? Tone(255, 56, 60) : (dot + light) / 2
+        let rim = height / 40
+        for y in max(top - 2, 0)...foot {
+            let start = (left...right).first { alpha($0, y) > 127 } ?? right, end = (left...right).last { alpha($0, y) > 127 } ?? left
+            for x in max(left - 2, 0)...min(right + 2, side - 1) {
+                if y >= top + rim, x >= start + rim, x <= end - rim {
+                    set(x, y, clean(y))
+                } else if y < edge + rim {
+                    let (across, below) = (left + right - x, bottom + top - y)
+                    set(x, y, clean(y) + tone(across, below) - clean(below))
+                }
+            }
+        }
+    }
+}
