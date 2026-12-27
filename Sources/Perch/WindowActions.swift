@@ -327,7 +327,11 @@ final class WindowMover {
         let dx = -dragged.width - 3
         let dy = -dragged.height - 3
         if let flight, CFEqual(flight.window, window) {
-            return frame.insetBy(dx: dx, dy: dy).contains(spot) || spot.insetBy(dx: dx, dy: dy).contains(frame)
+            // Edge by edge. With the pointer between two points, contains() can miss by a hair.
+            func within(_ a: CGRect, _ b: CGRect) -> Bool {
+                a.minX - b.minX > dx && a.minY - b.minY > dy && b.maxX - a.maxX > dx && b.maxY - a.maxY > dy
+            }
+            return within(spot, frame) || within(frame, spot)
         }
         return abs(spot.width - frame.width) < 3 && abs(spot.height - frame.height) < 3
             && abs(spot.minX - frame.minX) < -dx && abs(spot.minY - frame.minY) < -dy
