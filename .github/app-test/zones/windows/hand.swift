@@ -102,6 +102,17 @@ case "put": // put APP TITLE ATTRIBUTE true|false
 case "raise": // raise APP TITLE
     guard let w = window(args[1], args[2]), let a = running(args[1]) else { print("none"); exit(1) }
     AXUIElementPerformAction(w, "AXRaise" as CFString); AXUIElementSetAttributeValue(w, "AXMain" as CFString, kCFBooleanTrue); AXUIElementSetAttributeValue(AXUIElementCreateApplication(a.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue); nap(0.3)
+case "menu": // menu APP TITLE : chooses an entry of the app's menus by its name
+    guard let a = running(args[1]), let bar = attr(AXUIElementCreateApplication(a.processIdentifier), "AXMenuBar") else { print("none"); exit(1) }
+    func entry(_ e: AXUIElement, _ depth: Int) -> AXUIElement? {
+        for c in attr(e, "AXChildren") as? [AXUIElement] ?? [] {
+            if attr(c, "AXRole") as? String == "AXMenuItem", attr(c, "AXTitle") as? String == args[2] { return c }
+            if depth < 4, let found = entry(c, depth + 1) { return found }
+        }
+        return nil
+    }
+    guard let item = entry(bar as! AXUIElement, 0) else { print("no entry \(args[2])"); exit(1) }
+    print("entry pressed", AXUIElementPerformAction(item, "AXPress" as CFString).rawValue)
 case "button": // button APP TITLE AXCloseButton : the middle of a window button
     guard let w = window(args[1], args[2]), let b = attr(w, args[3]) else { print("none"); exit(1) }
     let f = rect(b as! AXUIElement); print(Int(f.midX), Int(f.midY))
