@@ -385,6 +385,9 @@ struct TogglesTile: View {
     private static let all = standard + controls + SystemToggles.ids
     /// Wi-Fi can be switched elsewhere, so its button looks again every few seconds.
     private static let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    /// Sent when the Mac turns dark or light, whoever did it.
+    private static let turned = DistributedNotificationCenter.default().publisher(for: Notification.Name("AppleInterfaceThemeChangedNotification"))
+    private static var isDark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
     private var chosen: [String] {
         let listed = (spec.label ?? "").split(separator: ",").map(String.init).filter(Self.all.contains)
         return listed.isEmpty ? Self.standard : listed
@@ -409,6 +412,7 @@ struct TogglesTile: View {
             let on = CWWiFiClient.shared().interface()?.powerOn() ?? false
             if on != wifi { wifi = on }
         }
+        .onReceive(Self.turned) { _ in dark = Self.isDark }
         .contextMenu {
             ForEach(Self.all, id: \.self) { id in
                 Button((shown.contains(id) ? "Hide " : "Show ") + title(id)) {
@@ -456,7 +460,7 @@ struct TogglesTile: View {
     }
 
     private func read() {
-        dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        dark = Self.isDark
         icons = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop") as? Bool ?? true
         if chosen.contains("wifi") { wifi = CWWiFiClient.shared().interface()?.powerOn() ?? false }
         if chosen.contains(where: SystemToggles.ids.contains) { system.read() }
@@ -466,8 +470,14 @@ struct TogglesTile: View {
         switch id {
         case "dark":
             dark.toggle()
-            MediaController.scriptQueue.async {
-                _ = MediaController.runScript("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")
+            // What the button now says is asked for, not "the other one", so the two cannot part.
+            let source = "tell application \"System Events\" to tell appearance preferences to set dark mode to " + (dark ? "true" : "false")
+            Task {
+                let done = await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+                    MediaController.scriptQueue.async { answer.resume(returning: MediaController.runScript(source) != nil) }
+                }
+                // macOS did not let Perch: the button goes back.
+                if !done { dark = Self.isDark }
             }
         case "awake":
             let menu = NSMenu()
