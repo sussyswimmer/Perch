@@ -324,10 +324,12 @@ final class CarrierServer: @unchecked Sendable {
         let exchange = Exchange(connection)
         exchange.host = host
         open[ObjectIdentifier(exchange)] = exchange
-        connection.stateUpdateHandler = { [weak self, weak exchange] state in
+        connection.stateUpdateHandler = { [weak self, weak exchange, weak connection] state in
             switch state {
             case .failed, .cancelled:
                 if let self, let exchange { self.close(exchange) }
+                // A connection that broke is ended here: what it still says for the request is dropped.
+                if case .failed = state { connection?.cancel() }
             default: break
             }
         }
