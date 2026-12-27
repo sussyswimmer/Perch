@@ -682,7 +682,7 @@ final class SwoopHands: SwoopWorld {
     }
 
     private func type(_ text: String) async throws {
-        let (app, _) = try await writing()
+        let (app, hand) = try await writing()
         let bundle = app?.bundleIdentifier ?? ""
         let place = SwoopThing(app: bundle, appName: app?.localizedName ?? "")
         if SwoopRules.hasCard(text), try await consent(.card, SwoopRules.question(.card, place)) { try await still(app, writes: true) }
@@ -693,7 +693,7 @@ final class SwoopHands: SwoopWorld {
             body.removeLast()
             returns += 1
         }
-        let lines = SwoopRules.isTerminal(bundle) && body.contains("\n")
+        let lines = SwoopRules.runs(bundle, focus: hand.focus) && body.contains("\n")
         if lines, try await consent(.run, SwoopRules.question(.run, place, typed: typed + body)) { try await still(app, writes: true) }
         if !body.isEmpty {
             await insert(body)
