@@ -67,6 +67,8 @@ final class Swoop: ObservableObject {
     private var reason = ""
     private var waiting: CheckedContinuation<SwoopAnswer, Never>?
     private var questionNumber = 0
+    /// The question that was up when the key to speak went down, if there was one.
+    private var spokenTo: Int?
     private var overNumber = 0
     /// The conversation so far. A request that follows soon goes on with it: "now send it to Anna".
     private var talk: (talk: SwoopTalk, asks: Bool)?
@@ -209,6 +211,7 @@ final class Swoop: ObservableObject {
         }
         if working, let run {
             run.hear(words)
+            hands?.heard()
             step = "Heard: " + words
             refresh()
             return
@@ -237,7 +240,9 @@ final class Swoop: ObservableObject {
         let hands = SwoopHands(asks: asks, sight: model.service.sight)
         hands.question = { words, kind in try await Swoop.shared.put(words, kind) }
         hands.step = { step in Swoop.shared.show(step) }
-        hands.waits = { Swoop.shared.typing || Swoop.shared.voice == .listening }
+        // Also while the words are being written down: they may well say to leave the next step be.
+        hands.waits = { Swoop.shared.typing || Swoop.shared.voice != .off }
+        hands.unread = { Swoop.shared.run?.unread == true }
         var before = SwoopTalk(model: model, asks: asks)
         if let talk, talk.asks == asks, talk.talk.model == model, talk.talk.goesOn, talk.talk.pictures < 40, Date().timeIntervalSince(talk.talk.touched) < 180 { before = talk.talk }
         let run = SwoopRun(talk: before, key: key, world: hands) { request in
@@ -306,6 +311,8 @@ final class Swoop: ObservableObject {
 
     func stop(_ why: String = "") {
         guard working, let task, !task.isCancelled else { return }
+        // What was being said was meant for what now stops. It must not begin something new.
+        dropVoice()
         reason = why
         step = "Stopping"
         task.cancel()
@@ -365,13 +372,15 @@ final class Swoop: ObservableObject {
         switch name {
         case "pressed": pressed()
         case "released", "enter": released()
-        default: dropVoice()
+        // Another shortcut with the same keys. Words that were said before it are still written down.
+        default: if voice == .writing { pressedAt = nil } else { dropVoice() }
         }
     }
 
     private func pressed() {
         guard enabled, talks, voice == .off, Dictation.shared.phase == .idle else { return }
         pressedAt = Date()
+        spokenTo = question == nil ? nil : questionNumber
         take += 1
         let mine = take
         // Held for a shortcut, the key is let go or joined by another at once. The microphone
@@ -410,11 +419,12 @@ final class Swoop: ObservableObject {
             return
         }
         voice = .writing
+        let mine = take
         refresh()
         let models = SpeechModelFiles.models
         Task {
             let answer = await Dictation.transcribe(samples, models: models)
-            guard voice == .writing else { return }
+            guard voice == .writing, take == mine else { return }
             voice = .off
             guard enabled else { return refresh() }
             let words = (answer.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -424,7 +434,14 @@ final class Swoop: ObservableObject {
                 return
             }
             if typing { closeLine() }
-            ask(words)
+            if question != nil, spokenTo != questionNumber {
+                // The question came up while they spoke, so this is no answer to it: "go ahead" was said
+                // of something else. The model hears the words, and the question stays.
+                run?.hear(words)
+                hands?.heard()
+            } else {
+                ask(words)
+            }
             refresh()
         }
     }

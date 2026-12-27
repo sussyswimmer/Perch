@@ -342,7 +342,7 @@ struct LauncherPane: View {
                         if let hotkeyNote { Text(hotkeyNote).settingsCaption() }
                     }
                 }
-                let off = store.disabled.filter { id in ["cmd.", "act.", "link.", "tile.", "feature.", "ai."].contains(where: { id.hasPrefix($0) }) && id != "ai.commands" && id != "ai.control" && id != "ai.noask" }.sorted()
+                let off = store.disabled.filter { id in ["cmd.", "act.", "link.", "tile.", "feature.", "ai."].contains(where: { id.hasPrefix($0) }) && id != "ai.commands" && id != "ai.control" && id != "ai.asks" && id != "ai.noask" }.sorted()
                 if !off.isEmpty {
                     SettingsSection("Switched-Off Commands") {
                         ForEach(off, id: \.self) { id in

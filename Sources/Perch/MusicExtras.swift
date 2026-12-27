@@ -282,7 +282,8 @@ final class SpotifyQueue: NSObject, ObservableObject {
             return
         }
         guard let parts = URLComponents(string: text), text.hasPrefix(Self.redirect) else { return }
-        let items = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).compactMap { item in item.value.map { (item.name, $0) } })
+        // Any web page can open a perch:// link, and one that names a thing twice must not stop Perch. The first counts.
+        let items = Dictionary((parts.queryItems ?? []).compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { first, _ in first })
         // The answer must carry the state this sign-in started with.
         guard let code = items["code"], items["state"] == state, !state.isEmpty else {
             note = "Spotify did not sign in" + (items["error"].map { ": " + $0 } ?? ".")
@@ -611,7 +612,7 @@ struct FocusSettings: View {
     @State private var sites = ""
 
     private func saveSites() {
-        let list = sites.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        let list = sites.split { $0 == "," || $0.isWhitespace }.map { $0.lowercased() }
         if list != focus.blockedSites { focus.blockedSites = list }
     }
 

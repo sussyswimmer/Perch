@@ -112,8 +112,20 @@ final class ProcessTools: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { ProcessTools.shared.refresh() } }
     }
 
-    /// Asks the process to quit, the way Quit does.
-    func quit(_ process: RunningProcess) { send(SIGTERM, to: process) }
+    /// Asks the process to quit, the way Quit does. An app gets the Quit of its own menu, so it can
+    /// ask about unsaved work. SIGTERM would end it on the spot; it is for what is no app, and for the
+    /// helpers an app starts for itself, which have no Quit and would not answer. Finder gets it as well:
+    /// macOS opens Finder again after a signal, but not after a Quit, and the desktop would stay empty.
+    func quit(_ process: RunningProcess) {
+        guard let app = NSRunningApplication(processIdentifier: process.id), app.bundleIdentifier != "com.apple.finder",
+              app.activationPolicy == .regular || (app.activationPolicy == .accessory && process.parent == 1 && app.bundleURL?.pathExtension == "app") else {
+            send(SIGTERM, to: process)
+            return
+        }
+        guard allowed(process) else { return }
+        note = app.terminate() ? "Asked " + process.name + " to quit." : process.name + " could not be asked to quit. Force Quit ends it, without saving."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { ProcessTools.shared.refresh() } }
+    }
 
     /// Stops the process at once. Unsaved work in it is lost.
     func forceQuit(_ process: RunningProcess) { send(SIGKILL, to: process) }

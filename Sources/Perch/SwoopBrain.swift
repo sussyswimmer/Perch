@@ -1075,6 +1075,9 @@ final class SwoopRun {
     /// A word from the person while it works.
     func hear(_ words: String) { heard.append(words) }
 
+    /// Whether they said something the model has not read yet.
+    var unread: Bool { !heard.isEmpty }
+
     func go(_ words: String) async -> Ending {
         do {
             if service == .deepseek, talk.messages.isEmpty { talk.aim = try await learnAim() }
@@ -1092,8 +1095,10 @@ final class SwoopRun {
                     talk.say(take(), picture: try await see())
                     continue
                 }
-                try await perform(reply.calls)
-                talk.say(take())
+                let changed = try await perform(reply.calls)
+                let news = take()
+                // A step was held back for what they said, after others were done: the model has to see where it is.
+                talk.say(news, picture: changed && !news.isEmpty ? try await see() : nil)
             }
             return .failed("It took " + String(Self.longest) + " steps and is not finished. Ask it to go on if it should.")
         } catch let no as SwoopNo {
@@ -1136,8 +1141,9 @@ final class SwoopRun {
         throw SwoopNo(service.title + " missed a test square twice, so it was not given the pointer. Try again, or choose another model in Settings, Swoop.")
     }
 
-    /// Does the calls of one answer in their order. The first that fails ends it.
-    private func perform(_ calls: [SwoopCall]) async throws {
+    /// Does the calls of one answer in their order. The first that fails ends it. True when the screen
+    /// has changed since the last picture.
+    private func perform(_ calls: [SwoopCall]) async throws -> Bool {
         var failed = false
         var stale = false
         for call in calls { try await approve(call) }
@@ -1185,9 +1191,10 @@ final class SwoopRun {
                 failed = true
             }
         }
-        guard talk.wantsPicture || (stale && !failed) else { return }
+        guard talk.wantsPicture || (stale && !failed) else { return stale }
         if stale { try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000)) }
         talk.attach(try await see())
+        return false
     }
 
     /// OpenAI can hold a call back until a person has looked at it. A no ends the request.

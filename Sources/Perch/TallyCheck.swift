@@ -316,6 +316,196 @@ enum TallyCheck {
         maybe 5 | 5
         I may need 3 more | 3
         """),
+        Group("Words with hyphens", phase: 6, """
+        T-shirt $20 | $20.00
+        Wi-Fi $10 | $10.00
+        $30 check-in fee | $30.00
+        x-ray $200 | $200.00
+        COVID-19 test $40 | $40.00
+        F-150 $30,000 | $30,000.00
+        and/or $5 | $5.00
+        3-night stay x $180 | $540.00
+        10-pack batteries $12 | $12.00
+        2 T-shirts x $20 | $40.00
+        5km-3km | 2 km
+        $50-$20 | $30.00
+        4 people-1 | 3
+        rent = $1,000 | $1,000.00
+        tax = 8% | 8%
+        rent-tax | $920.00
+        rent-5 | $995.00
+        tax-free $50 | $50.00
+        # Names with a digit or an apostrophe |
+        q1 = $500 | $500.00
+        q2 = $700 | $700.00
+        mom's = $40 | $40.00
+        q2-q1 | $200.00
+        $1,000-q1 | $500.00
+        q2-mom's | $660.00
+        # A minus after the unit of a rate, and before a currency with letters |
+        $120/month-10% | $108.00/month
+        100 km/h-20 km/h | 80 km/h
+        US$50-US$20 | $30.00
+        USD 50-USD 20 | $30.00
+        # Numbers inside a word |
+        7-in-1 hub $40 | $40.00
+        9-to-5 job $4,000 | $4,000.00
+        2 3-day passes x $45 | $90.00
+        2 12-packs x $8 | $16.00
+        2 x 3-day pass $45 | $90.00
+        $45 x 3-day pass | $135.00
+        27-in to cm | 68.58 cm
+        $300 27-in monitor | $300.00
+        $45 for a 3-day pass | $45.00
+        $999 MacBook 14-inch | $999.00
+        $8 for a 12-pack + $2 | $10.00
+        2 x 27-in monitor $300 | $600.00
+        2 x 3-day pass 45 USD | $90.00
+        # The size counts when the price is for each of its unit |
+        2 x 8-hour shifts x $25/hour | $400.00
+        2 8-hour shifts x $25/hour | $400.00
+        5 8-hour days x $30/hour | $1,200.00
+        3x 8-hour shift x $25/hour | $600.00
+        2 5-kg bags x $12/kg | $120.00
+        # A dash before the price |
+        T-shirt - $20 | $20.00
+        5-star hotel - $200 | $200.00
+        7-in-1 hub - $40 | $40.00
+        Refund - $20 | -$20.00
+        T-shirt - 20 EUR | €20.00
+        Wi-Fi - 40 | 40
+        T-shirt - 2 x $20 | $40.00
+        Wi-Fi bill: refund - $20 | -$20.00
+        8-hour shift - 30 min | 7.5 h
+        $45 + 3-day pass $10 | $55.00
+        $50 + 2 x 3-day pass $45 | $140.00
+        12-pack - 3 | 9
+        # All of a word goes, not its first half |
+        $12 gift for 7-year-old son | $12.00
+        $40 for 2-year-old's toys | $40.00
+        $20 for a 2-for-1 deal | $20.00
+        $12 at 7-Eleven + $5 | $17.00
+        45 € 3-day ticket | €45.00
+        # What a pack holds is no part of the price, how long a stay lasts is |
+        2 x 12-pack soda x $6 | $12.00
+        3 x 6-pack beer x $9 + $2 | $29.00
+        2 x 3-night stay x $180 | $1,080.00
+        $200 deposit, 3-night stay x $180 | $540.00
+        """),
+        Group("Rates and counts", phase: 6, """
+        40 hours x $25/hour | $1,000.00
+        40 hours x $25 per hour | $1,000.00
+        $25/hour x 40 hours | $1,000.00
+        5 days x $60/day | $300.00
+        2 people x $50/day x 5 days | $500.00
+        3 x $25/hour | $75.00/h
+        300 km x 6 L/100km | 18 L
+        100 km / 50 km/h | 2 h
+        4 nights x $180 / 2 people | $360.00
+        40 hours x $25/hour-20% | $800.00
+        $25/hour x 40 hours/week | $1,000.00/week
+        3 nights x $120/night | $360.00
+        4 nights at Hilton x $180/night | $720.00
+        3 people x $25 per person | $75.00
+        3 nights x 120 USD/night | $360.00
+        $120/night for 3 nights | $120.00
+        $25 per hour-20% | $20.00/h
+        $50/night-20% | $40.00
+        guests = 4 | 4
+        $600 / the guests | $150.00
+        $100 / people (4) | $25.00
+        $25/person (4) | $100.00
+        $30/class (8) | $240.00
+        1200 € / Personen (2) | €600.00
+        $25/person, $100 total | $100.00
+        Apt 4/B $1,200 | $1,200.00
+        120 €/night for 3 nights | €120.00
+        100 USD/night for 3 nights | $100.00
+        $20 per COVID-19 test | $20.00
+        $30 per B-12 shot | $30.00
+        # A rate leaves the hours beside it an answer |
+        8.5 h + 7 h at $20/h | 15.5 h
+        12 ft x 15 ft tiles at $4/sq ft | 180 ft²
+        # A count written on its x |
+        3x $25 | $75.00
+        3x $25 shirts | $75.00
+        3x eggs $2 | $6.00
+        2x $5 + 3x $4 | $22.00
+        $25 x3 | $75.00
+        $25 shirt x3 | $75.00
+        4 nights x3 | 12
+        3x iPhone 15 $999 | $999.00
+        $60,000 BMW X5 | $60,000.00
+        2 x4 lumber $5 | $5.00
+        2x 500g pasta $3 | $3.00
+        1x 1TB SSD $80 | $80.00
+        10x zoom lens $300 | $300.00
+        2x digital scale x $25 | $50.00
+        2x 500g pasta 3 dollars | $3.00
+        $45 in SF | $45.00
+        # A price is not lost to the size beside it |
+        8x10 rug $200 | $200.00
+        3/$10 deal | $10.00
+        w/ tax $50 | $50.00
+        $100 USD in EUR | €92.00
+        $450 USD + $35 | $485.00
+        rent $1,500 CAD | CA$1,500.00
+        $240 / party size 8 | $30.00
+        $240 / party members (6) | $40.00
+        Trade-in - $8,000 | -$8,000.00
+        3-day discount - $50 | -$50.00
+        2 45-lb plates in kg | 40.82 kg
+        AC/DC adapter $15 | $15.00
+        Tesla Model X - $80,000 | $80,000.00
+        9am-5pm x $20 | $20.00
+        Zimmer 3/A 850 € | €850.00
+        size 8-10 dress $30 | $30.00
+        W32/L34 jeans $50 | $50.00
+        $45,000 2022 bmw x3 | $45,000.00
+        $999 iPhone X + $50 case | $1,049.00
+        $999 iPhone X - $50 | $949.00
+        iPhone X $999 | $999.00
+        iPhone X $999 + $50 | $1,049.00
+        Tesla Model X $80,000 - $7,500 | $72,500.00
+        tickets x $45 + $10 | $55.00
+        $100 / $20 | 5
+        $60/200 as % | 30%
+        beer $6 (x2) + $3 | $9.00
+        # A sum goes on across a place |
+        4 nights at Hilton x $180 | $720.00
+        4 nights at the Hilton in Paris x $180 | $720.00
+        3 tickets to Hanoi x $50 | $150.00
+        3 bags of rice x $20 | $60.00
+        $180 at Hilton + $50 | $230.00
+        5 °C to -3 °C | -3 °C
+        5 in pipe / 2 | 2.5 in
+        10% off lunch $20 | $18.00
+        $1,200 flat in Berlin x 12 | $14,400.00
+        # What follows the mark is no amount |
+        $50 at Nike - shoes | $50.00
+        $40 on food + drinks | $40.00
+        $60 on dinner per person | $60.00
+        5 km to work - bike | 5 km
+        """),
+        Group("Launcher, hyphens and counts", phase: 6, launcher: true, """
+        3x $25 | $75.00
+        40 hours x $25/hour | $1,000.00
+        wi-fi |
+        t-shirt $20 |
+        windows 11 x64 |
+        Windows 11 X64 |
+        windows 10 x32 |
+        2x iphone 15 |
+        2024 bmw x5 |
+        7-in-1 hub |
+        9-to-5 mac |
+        1-800-CONTACTS |
+        2x 32gb ram |
+        2x 3 kg | 6 kg
+        2x 500g flour to lb | 2.2 lb
+        3x 20 min intervals in hours | 1 h
+        covid-19 |
+        """),
         Group("More tags and functions", phase: 6, """
         $12 coffee #food #treat | $12.00
         $8 bus #travel | $8.00

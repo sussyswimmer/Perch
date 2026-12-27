@@ -257,6 +257,8 @@ final class SwoopHands: SwoopWorld {
     var step: (String) -> Void = { _ in }
     /// True while the person writes or says something more. The keyboard is theirs then.
     var waits: () -> Bool = { false }
+    /// True when the person said something the model has not read yet.
+    var unread: () -> Bool = { false }
 
     private let asks: Bool
     private let sight: SwoopSight
@@ -271,7 +273,7 @@ final class SwoopHands: SwoopWorld {
     /// Sorts of steps that one yes covers for the whole request.
     private var granted = Set<SwoopStake>()
     /// A yes to the model's own question. It covers one step of that sort, soon after.
-    private var pass: (groups: Set<SwoopStake>, left: Int)?
+    private var pass: (question: String, left: Int)?
     private var woken = Set<pid_t>()
     private var met = Set<pid_t>()
 
@@ -382,8 +384,13 @@ final class SwoopHands: SwoopWorld {
 
     // MARK: Acting
 
+    /// The person said something more. A yes from before it may have been to another step.
+    func heard() { pass = nil }
+
     func act(_ act: SwoopAct) async throws -> String {
         while waits() { try await Task.sleep(for: .seconds(0.1)) }
+        // "No, not that one" has to come before the click it is about, so the model reads it first.
+        if unread() { throw SwoopNo("The user said something in the meantime. Their words come with this. Read them before you go on.") }
         await makeRoom()
         try ready()
         if let left = pass?.left {
@@ -479,13 +486,18 @@ final class SwoopHands: SwoopWorld {
     @discardableResult
     private func consent(_ stake: SwoopStake, _ words: String) async throws -> Bool {
         guard asks || stake.always, !granted.contains(stake) else { return false }
-        if let pass, pass.groups.contains(stake.group) {
+        if let pass, SwoopRules.covers(pass.question, stake, words) {
             self.pass = nil
             return false
         }
         switch try await question(words, .confirm) {
         case .yes:
             if stake.once { granted.insert(stake) }
+            // "Make it two", said just before the yes. The words may have changed the step, so it is asked
+            // about again once the model has read them.
+            if unread() {
+                throw SwoopNo("The user agreed, and also said something. Their words come with this. Read them before you go on.")
+            }
             return true
         case .no:
             throw SwoopNo("The user said no to this.")
@@ -498,7 +510,8 @@ final class SwoopHands: SwoopWorld {
         let answer = try await question(words, kind)
         switch (kind, answer) {
         case (.confirm, .yes):
-            pass = (SwoopRules.about(words), 6)
+            // Words said just before the yes may have changed the step.
+            pass = unread() ? nil : (words, 6)
             return "The user said yes."
         case (_, .yes): return "The user said yes."
         case (.confirm, .no): return "The user said no."
@@ -682,7 +695,7 @@ final class SwoopHands: SwoopWorld {
     }
 
     private func type(_ text: String) async throws {
-        let (app, _) = try await writing()
+        let (app, hand) = try await writing()
         let bundle = app?.bundleIdentifier ?? ""
         let place = SwoopThing(app: bundle, appName: app?.localizedName ?? "")
         if SwoopRules.hasCard(text), try await consent(.card, SwoopRules.question(.card, place)) { try await still(app, writes: true) }
@@ -693,7 +706,7 @@ final class SwoopHands: SwoopWorld {
             body.removeLast()
             returns += 1
         }
-        let lines = SwoopRules.isTerminal(bundle) && body.contains("\n")
+        let lines = SwoopRules.runs(bundle, focus: hand.focus) && body.contains("\n")
         if lines, try await consent(.run, SwoopRules.question(.run, place, typed: typed + body)) { try await still(app, writes: true) }
         if !body.isEmpty {
             await insert(body)

@@ -104,6 +104,33 @@ final class FocusSession: ObservableObject {
         NoticeCenter.shared.post(.blocked(app.localizedName ?? "That app"), hold: 5)
     }
 
+    /// Whether an entry of the list is this page. The site is matched by whole parts, so "x.com" is
+    /// x.com and mobile.x.com but not netflix.com, and "youtube" is youtube.com and youtube.co.uk. An
+    /// entry can be an address copied from a browser. One that goes on after the site, such as
+    /// "youtube.com/shorts", is only the pages below that.
+    nonisolated static func blocks(_ entry: String, page: String) -> Bool {
+        let wanted = place(entry)
+        let found = place(page)
+        guard !wanted.site.isEmpty, ("." + found.site + ".").contains("." + wanted.site + ".") else { return false }
+        return wanted.path.isEmpty || (found.path + "/").hasPrefix(wanted.path + "/")
+    }
+
+    /// The site of an address without www and its port, and the path after it.
+    nonisolated private static func place(_ address: String) -> (site: String, path: String) {
+        var text = String(address.trimmingCharacters(in: .whitespacesAndNewlines).prefix { $0 != "?" && $0 != "#" })
+        if let scheme = text.range(of: "://") { text = String(text[scheme.upperBound...]) }
+        // Browsers hand over a letter such as ü in its coded form.
+        if !text.allSatisfy(\.isASCII), let url = URL(string: "https://" + text), let host = url.host { text = host + url.path(percentEncoded: true) }
+        text = text.lowercased()
+        let whole = text.prefix { $0 != "/" }
+        let path = text.dropFirst(whole.count).trimmingCharacters(in: CharacterSet(charactersIn: "/*"))
+        // A name and a password can stand before the site.
+        let host = (whole.split(separator: "@").last ?? "").prefix { $0 != ":" }
+        var site = host.trimmingCharacters(in: CharacterSet(charactersIn: ".*"))
+        if site.hasPrefix("www.") { site.removeFirst(4) }
+        return (site, path)
+    }
+
     /// Looks at the address of the tab in front, in Safari or Chrome, and hides the browser on a blocked site.
     private func checkSite() {
         guard !blockedSites.isEmpty, let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier else { return }
@@ -113,11 +140,9 @@ final class FocusSession: ObservableObject {
         case "com.google.Chrome": script = "tell application \"Google Chrome\" to return URL of active tab of front window"
         default: return
         }
-        let sites = blockedSites.map { $0.lowercased() }
+        let sites = blockedSites
         MediaController.scriptQueue.async {
-            guard let address = MediaController.runScript(script), let host = URL(string: address)?.host?.lowercased(),
-                  let hit = sites.first(where: { !$0.isEmpty && host.contains($0) })
-            else { return }
+            guard let address = MediaController.runScript(script), let hit = sites.first(where: { Self.blocks($0, page: address) }) else { return }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard FocusSession.shared.active else { return }

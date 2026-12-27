@@ -295,16 +295,40 @@ enum AppLeftovers {
         plist?["Program"] as? String ?? (plist?["ProgramArguments"] as? [String])?.first
     }
 
+    /// Other copies of the app on this Mac. They have the same identifier, so they use the same
+    /// data: an old version in Downloads, or a second one in the Applications folder of the user.
+    static func copies(of app: AppRecord, _ pass: CleanupPass) -> [URL] {
+        let own = app.url.resolvingSymlinksInPath().path
+        let low = app.bundleID.lowercased()
+        var found = pass.apps.apps.filter { $0.bundleID.lowercased() == low }.map(\.url)
+        // Launch Services knows those outside the app folders too. It also remembers some that are gone.
+        if pass.context.real { found += NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID) }
+        var seen: Set<String> = [own]
+        return found.filter { url in
+            let path = url.resolvingSymlinksInPath().path
+            return !path.contains("/.Trash") && CleanupFiles.exists(url) && seen.insert(path).inserted
+        }
+    }
+
     /// The app, then everything it left: certain rows ticked, the rest unticked with the reason,
-    /// and the parts only an administrator can move listed and locked.
+    /// and the parts only an administrator can move listed and locked. With another copy of the
+    /// app on the Mac nothing but the app itself is certain, because that copy uses the rest.
     static func leftovers(_ app: AppRecord, _ pass: CleanupPass) -> [CleanupItem] {
         let context = pass.context
         let id = app.bundleID
         let low = id.lowercased()
         var out: [CleanupItem] = []
+        let other = copies(of: app, pass).first
 
-        func add(_ url: URL, _ what: String, _ confidence: Confidence, reason: String? = nil, locked: String? = nil, members: [URL] = []) {
+        // `own`: no other copy of the app can need it.
+        func add(_ url: URL, _ what: String, _ sure: Confidence, reason why: String? = nil, locked: String? = nil, members: [URL] = [], own: Bool = false) {
             guard !out.contains(where: { $0.url.path == url.path }), !CleanupGuard.forbidden(url, in: context), !context.skips(url) else { return }
+            var confidence = sure
+            var reason = why
+            if !own, sure == .certain, let other {
+                confidence = .unsure
+                reason = "Used by the other copy too: " + context.shows(other)
+            }
             let bytes = members.isEmpty ? DiskSize.of(url) : members.reduce(Int64(0)) { $0 + DiskSize.of($1) }
             var item = CleanupItem(
                 url, title: what, detail: context.shows(url), bytes: bytes,
@@ -319,7 +343,7 @@ enum AppLeftovers {
         }
 
         // The app itself is ticked though it is outside the home folder: it is what the user picked.
-        add(app.url, app.name + ".app", .certain)
+        add(app.url, app.name + ".app", .certain, own: true)
 
         let exact: [(String, String)] = [
             ("Application Support/" + id, "Its data"), ("Caches/" + id, "Cache"), ("Containers/" + id, "Sandbox container"),
@@ -355,8 +379,9 @@ enum AppLeftovers {
             let plist = CleanupFiles.plist(url)
             let names = [url.deletingPathExtension().lastPathComponent.lowercased(), (plist?["Label"] as? String)?.lowercased() ?? ""]
             let named = names.contains { $0 == low || $0.hasPrefix(low + ".") || $0.hasSuffix("." + low) }
-            let inside = program(plist).map { CleanupContext.path($0, isIn: app.url.path) } ?? false
-            if named || inside { add(url, "Starts at login", .certain) }
+            // One of the two can say /var and the other /private/var, or go through a link.
+            let inside = program(plist).map { CleanupContext.path(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path, isIn: app.url.resolvingSymlinksInPath().path) } ?? false
+            if named || inside { add(url, "Starts at login", .certain, own: inside) }
         }
 
         if let executable = app.executable {

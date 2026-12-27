@@ -153,7 +153,9 @@ struct CleanupContext: Sendable {
     /// The apps that were open when the context was made. Their caches are skipped.
     var running: [RunningApp] = []
     /// Paths the user said to always skip, with everything below them.
-    var ignored: [String] = []
+    var ignored: [String] = [] { didSet { skipped = ignored.flatMap(Self.forms) } }
+    /// The same paths as they are compared.
+    private var skipped: [String] = []
     /// False when Perch can't read the places macOS keeps behind Full Disk Access.
     var fullDiskAccess = true
     var uid: uid_t = getuid()
@@ -213,10 +215,30 @@ struct CleanupContext: Sendable {
         return "~" + path.dropFirst(home.path.count)
     }
 
+    /// A path as the skip list compares it, which people also write by hand: without "..", a last
+    /// slash or capitals, since a Mac's disk mostly does not tell a from A. One that goes through a
+    /// link also counts as the place it leads to.
+    private static func forms(_ path: String) -> [String] {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        let plain = url.path.lowercased()
+        let real = url.resolvingSymlinksInPath().path.lowercased()
+        return plain == real ? [plain] : [plain, real]
+    }
+
     /// True for a path the user said to always skip, or one below it.
     func skips(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.path
-        return ignored.contains { Self.path(path, isIn: $0) }
+        guard !skipped.isEmpty else { return false }
+        return Self.forms(url.path).contains { form in skipped.contains { Self.path(form, isIn: $0) } }
+    }
+
+    /// True for a path that has to stay where it is: one the user said to skip, or a folder with
+    /// such a path in it, which would take it along.
+    func keeps(_ url: URL) -> Bool { skips(url) || holdsSkipped(url) }
+
+    /// True for a folder that is not on the skip list itself but has something in it that is.
+    func holdsSkipped(_ url: URL) -> Bool {
+        guard !skipped.isEmpty, !skips(url) else { return false }
+        return Self.forms(url.path).contains { form in skipped.contains { Self.path($0, isIn: form) } }
     }
 
     /// The open app that a folder of that name belongs to, if one is open. Matches the bundle

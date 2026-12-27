@@ -311,14 +311,34 @@ struct CleanupMoved: Sendable {
     var failed = 0
     /// Rows left where they were because their app was open.
     var skipped = 0
+    /// Files and folders left where they were because the user skips them, or something in them.
+    var kept = 0
     var bytes: Int64 = 0
 
     /// What the user reads after a move.
     var summary: String {
         var text = "Moved " + DiskSize.text(bytes) + " to the Trash."
         if skipped > 0 { text += " " + String(skipped) + (skipped == 1 ? " item was" : " items were") + " in use and stayed." }
-        if failed > 0 { text += " " + String(failed) + (failed == 1 ? " item" : " items") + " could not be moved." }
-        return text + " Empty the Trash to get the room back."
+        text += keptNote + failedNote
+        return moved > 0 ? text + " Empty the Trash to get the room back." : text
+    }
+
+    /// What stayed for the skip list, as a sentence with a space before it, or nothing.
+    var keptNote: String {
+        kept == 0 ? "" : " " + String(kept) + (kept == 1 ? " item" : " items") + " stayed, as your skip list says."
+    }
+
+    /// What could not be moved, the same way.
+    var failedNote: String {
+        failed == 0 ? "" : " " + String(failed) + (failed == 1 ? " item" : " items") + " could not be moved."
+    }
+
+    mutating func add(_ other: CleanupMoved) {
+        moved += other.moved
+        failed += other.failed
+        skipped += other.skipped
+        kept += other.kept
+        bytes += other.bytes
     }
 }
 
@@ -334,7 +354,8 @@ enum CleanupTrash {
 
     /// Moves the rows to the Trash with FileManager.trashItem, and nothing else: nothing here
     /// deletes. A folder that empties keeps existing. A launch agent is stopped first. A cache
-    /// whose app opened since the scan stays where it is.
+    /// whose app opened since the scan stays where it is, and so does what the user skips: a row can
+    /// be a folder with a skipped folder in it, and then the part of it that holds that one stays.
     static func move(_ rows: [CleanupItem], context: CleanupContext) -> CleanupMoved {
         var result = CleanupMoved()
         let agents = context.library("LaunchAgents").standardizedFileURL.path
@@ -344,9 +365,16 @@ enum CleanupTrash {
                 continue
             }
             var any = false
+            var stayed: Int64 = 0
             for target in targets(of: row) {
+                if context.keeps(target) {
+                    result.kept += 1
+                    stayed += DiskSize.of(target)
+                    continue
+                }
                 guard CleanupGuard.movable(target, in: context) else {
                     result.failed += 1
+                    stayed += DiskSize.of(target)
                     continue
                 }
                 if context.real, target.pathExtension == "plist", target.deletingLastPathComponent().standardizedFileURL.path == agents {
@@ -358,9 +386,10 @@ enum CleanupTrash {
                     any = true
                 } else {
                     result.failed += 1
+                    stayed += DiskSize.of(target)
                 }
             }
-            if any { result.bytes += row.bytes }
+            if any { result.bytes += max(0, row.bytes - stayed) }
         }
         return result
     }
@@ -383,11 +412,14 @@ enum CleanupConfirm {
         var out: [CleanupReviewLine] = []
         for row in rows {
             let size = DiskSize.text(row.bytes)
-            if !row.members.isEmpty {
-                for member in row.members { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
-                out.append(CleanupReviewLine(id: out.count, path: String(row.members.count) + " files from " + context.shows(row.url), size: size))
+            if going([row], context).isEmpty {
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + " (stays: it is on your skip list, or something in it is)", size: ""))
+            } else if !row.members.isEmpty {
+                let going = row.members.filter { !context.keeps($0) }
+                for member in going { out.append(CleanupReviewLine(id: out.count, path: context.shows(member), size: "")) }
+                out.append(CleanupReviewLine(id: out.count, path: String(going.count) + " files from " + context.shows(row.url), size: size))
             } else if row.empties {
-                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + "/ (what is in it)", size: size))
+                out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url) + (context.holdsSkipped(row.url) ? "/ (what is in it, without what you skip)" : "/ (what is in it)"), size: size))
             } else {
                 out.append(CleanupReviewLine(id: out.count, path: context.shows(row.url), size: size))
             }
@@ -395,14 +427,25 @@ enum CleanupConfirm {
         return out
     }
 
-    static func title(_ rows: [CleanupItem]) -> String {
-        "Move " + String(rows.count) + (rows.count == 1 ? " item" : " items") + " to the Trash?"
+    /// The rows of which something goes. One that is kept whole is only listed.
+    private static func going(_ rows: [CleanupItem], _ context: CleanupContext) -> [CleanupItem] {
+        rows.filter { row in
+            if !row.members.isEmpty { return row.members.contains { !context.keeps($0) } }
+            return row.empties ? !context.skips(row.url) : !context.keeps(row.url)
+        }
     }
 
-    static func total(_ rows: [CleanupItem]) -> String {
-        DiskSize.text(rows.reduce(Int64(0)) { $0 + $1.bytes }) + " in all. It stays in the Trash until you empty it."
+    static func title(_ rows: [CleanupItem], context: CleanupContext) -> String {
+        let count = going(rows, context).count
+        return "Move " + String(count) + (count == 1 ? " item" : " items") + " to the Trash?"
     }
 
+    static func total(_ rows: [CleanupItem], context: CleanupContext) -> String {
+        let going = going(rows, context)
+        // What stays inside a folder that is emptied was measured with the rest of it.
+        let most = going.contains { context.holdsSkipped($0.url) }
+        return (most ? "At most " : "") + DiskSize.text(going.reduce(Int64(0)) { $0 + $1.bytes }) + " in all. It stays in the Trash until you empty it."
+    }
 }
 
 // MARK: Buttons

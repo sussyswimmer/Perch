@@ -264,8 +264,15 @@ else
     [ "$shared" = "Shared with Fixture Two" ] || fail "the shared group container says \"$shared\", not \"Shared with Fixture Two\""
 fi
 
+# With a second copy of Fixture on the Mac, the same data is in use by both. Only the app itself and
+# the login item that starts a program inside it may start ticked.
+app "$H/Applications/Fixture Old.app" com.example.Fixture Fixture
+twin="$("$PERCH" --leftovers-test com.example.Fixture --home "$FIX" 2>/dev/null | rows | sed -n 's/^1 //p')"
+expected_twin="$(printf '%s\n' "Library/LaunchAgents/com.example.Fixture.helper.plist" "root/Applications/Fixture.app")"
+[ "$twin" = "$expected_twin" ] || fail "with a second copy of the app these start ticked: $twin"
+
 rm -f "$FIX.diff"
 if [ "$failed" = 0 ]; then
-    echo "PASS: both checks found exactly the expected paths, nothing outside the fixture, and the hard links counted once."
+    echo "PASS: the checks found exactly the expected paths, nothing outside the fixture, the hard links counted once, and nothing a second copy uses starts ticked."
 fi
 exit "$failed"
