@@ -372,6 +372,25 @@ enum TallyCheck {
         5-star hotel - $200 | $200.00
         7-in-1 hub - $40 | $40.00
         Refund - $20 | -$20.00
+        T-shirt - 20 EUR | €20.00
+        Wi-Fi - 40 | 40
+        T-shirt - 2 x $20 | $40.00
+        Wi-Fi bill: refund - $20 | -$20.00
+        8-hour shift - 30 min | 7.5 h
+        $45 + 3-day pass $10 | $55.00
+        $50 + 2 x 3-day pass $45 | $140.00
+        12-pack - 3 | 9
+        # All of a word goes, not its first half |
+        $12 gift for 7-year-old son | $12.00
+        $40 for 2-year-old's toys | $40.00
+        $20 for a 2-for-1 deal | $20.00
+        $12 at 7-Eleven + $5 | $17.00
+        45 € 3-day ticket | €45.00
+        # What a pack holds is no part of the price, how long a stay lasts is |
+        2 x 12-pack soda x $6 | $12.00
+        3 x 6-pack beer x $9 + $2 | $29.00
+        2 x 3-night stay x $180 | $1,080.00
+        $200 deposit, 3-night stay x $180 | $540.00
         """),
         Group("Rates and counts", phase: 6, """
         40 hours x $25/hour | $1,000.00
@@ -395,6 +414,18 @@ enum TallyCheck {
         guests = 4 | 4
         $600 / the guests | $150.00
         $100 / people (4) | $25.00
+        $25/person (4) | $100.00
+        $30/class (8) | $240.00
+        1200 € / Personen (2) | €600.00
+        $25/person, $100 total | $100.00
+        Apt 4/B $1,200 | $1,200.00
+        120 €/night for 3 nights | €120.00
+        100 USD/night for 3 nights | $100.00
+        $20 per COVID-19 test | $20.00
+        $30 per B-12 shot | $30.00
+        # A rate leaves the hours beside it an answer |
+        8.5 h + 7 h at $20/h | 15.5 h
+        12 ft x 15 ft tiles at $4/sq ft | 180 ft²
         # A count written on its x |
         3x $25 | $75.00
         3x $25 shirts | $75.00
@@ -414,11 +445,23 @@ enum TallyCheck {
         $45 in SF | $45.00
         # A price is not lost to the size beside it |
         8x10 rug $200 | $200.00
+        3/$10 deal | $10.00
+        w/ tax $50 | $50.00
+        AC/DC adapter $15 | $15.00
+        Tesla Model X - $80,000 | $80,000.00
+        9am-5pm x $20 | $20.00
+        Zimmer 3/A 850 € | €850.00
         size 8-10 dress $30 | $30.00
         W32/L34 jeans $50 | $50.00
         $45,000 2022 bmw x3 | $45,000.00
         $999 iPhone X + $50 case | $1,049.00
+        $999 iPhone X - $50 | $949.00
+        iPhone X $999 | $999.00
+        iPhone X $999 + $50 | $1,049.00
+        Tesla Model X $80,000 - $7,500 | $72,500.00
+        tickets x $45 + $10 | $55.00
         $100 / $20 | 5
+        $60/200 as % | 30%
         beer $6 (x2) + $3 | $9.00
         # A sum goes on across a place |
         4 nights at Hilton x $180 | $720.00
@@ -451,6 +494,8 @@ enum TallyCheck {
         1-800-CONTACTS |
         2x 32gb ram |
         2x 3 kg | 6 kg
+        2x 500g flour to lb | 2.2 lb
+        3x 20 min intervals in hours | 1 h
         covid-19 |
         """),
         Group("More tags and functions", phase: 6, """
