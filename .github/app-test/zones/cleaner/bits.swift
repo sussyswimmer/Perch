@@ -27,5 +27,8 @@ case "layout":
     print("enable", TISEnableInputSource(one), "select", TISSelectInputSource(one))
     let now = TISCopyCurrentKeyboardLayoutInputSource().takeRetainedValue()
     print("now", Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty(now, kTISPropertyInputSourceID)).takeUnretainedValue())
+case "cursor":
+    typealias Visible = @convention(c) () -> Int32
+    if let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGCursorIsVisible") { print("pointer visible:", unsafeBitCast(f, to: Visible.self)()) } else { print("no call") }
 default: break
 }
