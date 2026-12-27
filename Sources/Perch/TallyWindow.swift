@@ -27,6 +27,20 @@ final class TallyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// To the front, with the keys. Perch is mostly not the active app here, and then
+    /// makeKeyAndOrderFront leaves a window behind those of the app in front.
+    func comeForward() {
+        orderFrontRegardless()
+        makeKey()
+    }
+
+    /// The same after a drag, when the keys go to another app although this window can still count
+    /// itself as the one that has them. It gives them up first, so makeKey asks for them anew.
+    func takeKeysBack() {
+        if isKeyWindow { resignKey() }
+        comeForward()
+    }
+
     // The window's own keys, and ⌘V and the other editing keys while Perch is not the active app.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -109,7 +123,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         ensurePanel()
         guard let panel else { return }
         if let wanted { setCompact(wanted, panel) }
-        panel.makeKeyAndOrderFront(nil)
+        panel.comeForward()
         isOpen = true
         TallyEditorView.active?.windowShown()
     }
@@ -543,7 +557,9 @@ struct TallyTroubleRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            // It wraps by itself. With fixedSize the smallest size of the window has room for one
+            // letter to a line, and the window grows down to the edge of the screen.
+            Text(text)
             Spacer(minLength: 0)
         }
         .font(.system(size: 12))

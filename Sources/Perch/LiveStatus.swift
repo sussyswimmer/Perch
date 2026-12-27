@@ -892,6 +892,8 @@ struct LiveTab: View {
                                     Spacer(minLength: 4)
                                     Text(session.state == .working ? "Working" : session.state == .done ? "Done" : "Needs permission")
                                         .font(.system(size: 11, weight: .medium)).foregroundStyle(color(session.state))
+                                        // The name gives way, not what the session needs.
+                                        .lineLimit(1).fixedSize()
                                 }
                                 .padding(.horizontal, 8).frame(height: 26)
                                 .filmPane(Film.lifted, radius: Film.Radius.m)
