@@ -381,6 +381,16 @@ enum AppLeftovers {
         return false
     }
 
+    /// The identifier of the app a crash report is about, in small letters. The first line of an .ips
+    /// file says it; older kinds do not.
+    static func crashed(_ url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let start = try? handle.read(upToCount: 4096), let line = start.split(separator: 10, maxSplits: 1).first,
+              let head = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let id = head["bundleID"] as? String, !id.isEmpty else { return nil }
+        return id.lowercased()
+    }
+
     /// The program a launch agent starts, when it names one.
     static func program(_ plist: [String: Any]?) -> String? {
         plist?["Program"] as? String ?? (plist?["ProgramArguments"] as? [String])?.first
@@ -448,10 +458,12 @@ enum AppLeftovers {
     static func belongsToAnother(_ url: URL, owner: String?, installed: [String: Set<String>], real: Bool) -> Bool {
         var name = url.lastPathComponent
         for suffix in [".plist", ".savedState", ".binarycookies"] where name.hasSuffix(suffix) { name = String(name.dropLast(suffix.count)) }
-        // A plug-in says whose it is in its Info.plist, a launch agent by its label and its program.
-        var names = [name, bundleID(of: url) ?? ""]
+        // A plug-in says whose it is in its Info.plist, a crash report in its first line, a launch agent
+        // by its label and its program.
+        let folder = url.deletingLastPathComponent().lastPathComponent
+        var names = [name, bundleID(of: url) ?? "", folder == "DiagnosticReports" ? crashed(url) ?? "" : ""]
         let own = owner?.lowercased()
-        if url.deletingLastPathComponent().lastPathComponent == "LaunchAgents", let plist = CleanupFiles.plist(url) {
+        if folder == "LaunchAgents", let plist = CleanupFiles.plist(url) {
             names.append(plist["Label"] as? String ?? "")
             let started = program(plist).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
             if let app = started.flatMap(outerApp), bundleID(of: app)?.lowercased() != own { return true }
@@ -589,8 +601,11 @@ enum AppLeftovers {
         }
 
         if let executable = app.executable {
-            let reports = CleanupFiles.children(context.library("Logs/DiagnosticReports")).filter { crashReport($0, of: executable) && !context.skips($0) }
-            let namesakes = others.filter { $0.executable == executable }.map(\.name)
+            // Many apps can have a program of one name, such as Electron. A report that says whose it is counts by that.
+            let named = CleanupFiles.children(context.library("Logs/DiagnosticReports")).filter { crashReport($0, of: executable) && !context.skips($0) }
+                .map { (url: $0, id: crashed($0)) }.filter { $0.id == nil || $0.id == low }
+            let reports = named.map(\.url)
+            let namesakes = named.contains { $0.id == nil } ? others.filter { $0.executable == executable }.map(\.name) : []
             if !reports.isEmpty {
                 add(context.library("Logs/DiagnosticReports"), "Crash reports", namesakes.isEmpty ? .certain : .unsure,
                     reason: namesakes.isEmpty ? nil : "Can be reports of " + namesakes.joined(separator: ", ") + " too", members: reports)
