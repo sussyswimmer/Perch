@@ -479,10 +479,82 @@ struct FolderMove {
 
 // MARK: Closed windows
 
+/// Measuring only, never merged: says on stderr what the list of closed windows goes through.
+enum MeasureReopen {
+    nonisolated(unsafe) static var round = 0
+
+    static func log(_ text: String) {
+        let clock = DateFormatter()
+        clock.dateFormat = "HH:mm:ss.SSS"
+        FileHandle.standardError.write(Data(("REOPEN " + clock.string(from: Date()) + " " + text + "\n").utf8))
+    }
+
+    static func shown(_ text: String?) -> String {
+        guard let text else { return "nil" }
+        return "«" + text.replacingOccurrences(of: "\t", with: "<TAB>").replacingOccurrences(of: "\n", with: "<LF>").replacingOccurrences(of: "\r", with: "<CR>") + "»"
+    }
+
+    static func about(_ element: AXUIElement) -> String {
+        let role = AppWindows.text(element, kAXRoleAttribute) ?? "no role"
+        let title = AppWindows.text(element, kAXTitleAttribute) ?? "no title"
+        return role + " \"" + title + "\" #" + (AX.number(of: element).map { String($0) } ?? "none")
+    }
+
+    /// Runs a script as Perch does and says what came of it, the error with it.
+    static func probe(_ name: String, _ source: String) {
+        var error: NSDictionary?
+        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error {
+            log("script " + name + " ERROR " + String(describing: error[NSAppleScript.errorNumber] ?? "?") + " " + String(describing: error[NSAppleScript.errorMessage] ?? "?") + " at " + String(describing: error[NSAppleScript.errorRange] ?? "?"))
+        } else {
+            log("script " + name + " " + shown(result?.stringValue) + " type " + String(describing: result?.descriptorType) + " count " + String(result?.numberOfItems ?? -1))
+        }
+    }
+
+    static func probes() {
+        round += 1
+        probe("plain", """
+        tell application "Finder"
+            set out to ""
+            repeat with one in (every Finder window)
+                set out to out & (id of one) & tab & (POSIX path of (target of one as alias)) & linefeed
+            end repeat
+            return out
+        end tell
+        """)
+        probe("told", """
+        tell application "Finder"
+            set out to ""
+            repeat with one in (every Finder window)
+                try
+                    set out to out & (id of one) & "|"
+                on error m number n
+                    set out to out & "ID" & n & m & "|"
+                end try
+                try
+                    set out to out & (POSIX path of ((target of one) as alias)) & "|"
+                on error m number n
+                    set out to out & "TARGET" & n & m & "|"
+                end try
+            end repeat
+            return out
+        end tell
+        """)
+        guard round < 4 else { return }
+        probe("count", "tell application \"Finder\" to return (count of Finder windows) as text")
+        probe("ids", "tell application \"Finder\"\nset out to \"\"\nrepeat with one in (every Finder window)\nset out to out & (id of one) & \",\"\nend repeat\nreturn out\nend tell")
+        probe("tab", "tell application \"Finder\" to return \"a\" & tab & \"b\"")
+        probe("linefeed", "tell application \"Finder\" to return \"a\" & linefeed & \"b\"")
+        probe("alias", "tell application \"Finder\" to return POSIX path of (target of front Finder window as alias)")
+        probe("alias2", "tell application \"Finder\" to return POSIX path of ((target of front Finder window) as alias)")
+    }
+}
+
 /// Remembers the folders of Finder windows that close, so ⇧⌘T can open them again. Finder says
 /// through Accessibility when its windows change, and then the folders are read through its
 /// scripting.
 private func finderWindowEvent(observer: AXObserver, element: AXUIElement, notification: CFString, refcon: UnsafeMutableRawPointer?) {
+    MeasureReopen.log("notice " + (notification as String) + " from " + MeasureReopen.about(element))
     MainActor.assumeIsolated { FinderWindows.shared.changed() }
 }
 
@@ -503,6 +575,7 @@ final class FinderWindows {
     }
 
     func apply() {
+        MeasureReopen.log("apply, wanted " + String(wanted) + ", trusted " + String(AX.trusted) + ", tools " + String(Tools.running) + ", option " + String(ToolPrefs.shared.finderReopenTab))
         FrontApp.shared.watch("finderWindows", wanted) { app, _ in
             guard app.bundleIdentifier == FinderKeys.finder else { return }
             FinderWindows.shared.attach()
@@ -515,10 +588,13 @@ final class FinderWindows {
         guard observer == nil || finder.processIdentifier != pid else { return }
         detach()
         var made: AXObserver?
-        guard AXObserverCreate(finder.processIdentifier, finderWindowEvent, &made) == .success, let made else { return }
+        MeasureReopen.log("attach to Finder " + String(finder.processIdentifier) + ", " + String(NSRunningApplication.runningApplications(withBundleIdentifier: FinderKeys.finder).count) + " of them")
+        let creating = AXObserverCreate(finder.processIdentifier, finderWindowEvent, &made)
+        MeasureReopen.log("AXObserverCreate " + String(creating.rawValue))
+        guard creating == .success, let made else { return }
         let element = AXUIElementCreateApplication(finder.processIdentifier)
         for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXTitleChangedNotification] {
-            AXObserverAddNotification(made, element, name as CFString, nil)
+            MeasureReopen.log("AXObserverAddNotification " + name + " " + String(AXObserverAddNotification(made, element, name as CFString, nil).rawValue))
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .defaultMode)
         observer = made
@@ -527,6 +603,7 @@ final class FinderWindows {
     }
 
     private func detach() {
+        MeasureReopen.log("detach, had one: " + String(observer != nil))
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
         observer = nil
         pid = 0
@@ -543,6 +620,7 @@ final class FinderWindows {
     private func sample() {
         pending = false
         let prefs = ToolPrefs.shared
+        MeasureReopen.log("sample")
         if prefs.finderFitColumns, prefs.finderFitAuto, FrontApp.shared.is_(FinderKeys.finder), !FocusCheck.dragging { ColumnFitter.fit(quiet: true) }
         guard prefs.finderReopenTab else { return }
         let source = """
@@ -557,6 +635,8 @@ final class FinderWindows {
         end tell
         """
         TweakScript.run(source) { answer in
+            MeasureReopen.log("answer " + MeasureReopen.shown(answer))
+            MediaController.scriptQueue.async { MeasureReopen.probes() }
             guard let answer else { return }
             var now: [String: String] = [:]
             for line in answer.split(separator: "\n") {
@@ -570,10 +650,12 @@ final class FinderWindows {
             }
             if shared.closed.count > 20 { shared.closed.removeFirst(shared.closed.count - 20) }
             shared.known = now
+            MeasureReopen.log("known " + String(describing: shared.known) + " closed " + String(describing: shared.closed))
         }
     }
 
     func reopen() {
+        MeasureReopen.log("reopen, closed " + String(describing: closed) + " known " + String(describing: known))
         while let path = closed.popLast() {
             guard FileManager.default.fileExists(atPath: path) else { continue }
             TweakScript.run("tell application \"Finder\"\nactivate\nmake new Finder window to (POSIX file " + TweakScript.quoted(path) + " as alias)\nend tell", failure: "Could not open the window")
