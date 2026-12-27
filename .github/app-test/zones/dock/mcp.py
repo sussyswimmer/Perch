@@ -1,7 +1,7 @@
 # Talks to `Perch --mcp` by hand, one line of JSON at a time.
 import json, os, subprocess, sys, time, threading, queue, base64, zlib, struct
 P = "/Applications/Perch.app/Contents/MacOS/Perch"
-OUT = os.environ["OUT"]; W = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "mcp"); os.makedirs(W, exist_ok=True)
+OUT = os.environ.get("OUT", "/tmp"); W = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "mcp"); os.makedirs(W, exist_ok=True)
 MODE = sys.argv[1]
 class S:
     def __init__(self):

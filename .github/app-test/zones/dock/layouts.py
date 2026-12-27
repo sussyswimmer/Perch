@@ -28,4 +28,15 @@ if kind == "many":
     out = file(space(*apps("Calculator")), space(*apps(*names)))
 if kind == "wide":
     out = file(space(*[tile(k, "wide") for k in ("monitor", "music", "weather", "events", "topCPU", "listening", "network", "cpu", "timeConverter")] + apps("Calculator")))
+import os
+HOME = os.path.expanduser("~")
+if kind == "ui":
+    out = file(space(*apps("Calculator", "Notes", "Chess"), tile("spacer"), tile("digitalClock", "medium"), tile("battery"),
+                     tile("appGroup", paths=[A % "Maps", A % "Mail", A % "Music"]), tile("folder", path=HOME + "/Stuff/F0"), tile("folder", path=HOME + "/Stuff/F1"),
+                     tile("folder", path=HOME + "/Stuff/F19"), tile("folder", path=HOME + "/Stuff/F300"), tile("folder", path=HOME + "/Stuff/Gone"), tile("downloads"),
+                     tile("shelf"), tile("link", path="http://localhost:8123/page"), tile("trash")))
+if kind == "two":
+    out = file(space(*apps("Calculator", "Notes"), tile("folder", path=HOME + "/Stuff/F19"), tile("trash")), space(*apps("Maps", "Chess"), tile("folder", path=HOME + "/Stuff/F19"), tile("digitalClock", "medium")), space(tile("date"), *apps("Mail")))
+if kind == "text":
+    out = file(space(*apps("Calculator", "TextEdit"), tile("folder", path=HOME + "/Stuff/F19"), tile("link", path="http://localhost:8123/page"), tile("trash")))
 json.dump(out, open(path, "w"))
