@@ -424,8 +424,9 @@ final class LayoutStore: ObservableObject {
             let known = Set(file.spaces.map(\.id))
             var taken: Set<String> = [file.spaces[current].id]
             displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
+            LayoutDisk.knows(encoded, of: url)
             // A layout that held tiles Perch no longer has is kept as it was (Migrations.swift).
-            if Migrations.changes(layout: data, read: file) { Migrations.keepCopy(of: data, as: Migrations.layoutCopy) }
+            if Migrations.changes(data, read: file) { Migrations.keepCopy(of: data, as: Migrations.layoutCopy) }
             separateAppRows(original: data)
             adoptFilmLooks()
             adoptSoftLooks()
@@ -433,19 +434,10 @@ final class LayoutStore: ObservableObject {
         }
         spaces = [Self.firstSpace()]
         current = 0
-        // A file Perch may not open or cannot read is kept beside the new one, never overwritten. If
-        // it cannot be moved, this run saves no layout over it.
-        if FileManager.default.fileExists(atPath: url.path) { persists = Self.setAside(url) }
+        LayoutDisk.setAside(url)
         // A new layout starts in the film's look: there is nothing to carry over.
         UserDefaults.standard.set(true, forKey: Self.filmLookKey)
         UserDefaults.standard.set(true, forKey: Self.softLookKey)
-    }
-
-    private static func setAside(_ url: URL) -> Bool {
-        let name = "layout-unreadable-\(Int(Date().timeIntervalSince1970)).json"
-        guard let place = Migrations.freePlace(for: nil, named: name, in: url.deletingLastPathComponent()) else { return false }
-        do { try FileManager.default.moveItem(at: url, to: place) } catch { return false }
-        return true
     }
 
     // MARK: The softened look
@@ -608,15 +600,21 @@ final class LayoutStore: ObservableObject {
 
     /// Takes an app out of a group and gives it a tile of its own, in the dock the group is in.
     func ungroup(_ path: String, from id: String) {
-        guard let at = home(of: id), at != current else {
-            edit(id) { $0.paths?.removeAll { $0 == path } }
-            keepApp(path)
+        edit(id) { $0.paths?.removeAll { $0 == path } }
+        placeApp(path, after: home(of: id) == current ? nil : id)
+    }
+
+    /// Gives an app a tile of its own unless it has one there, whatever groups it is in: after the
+    /// tile given, in the dock that tile is in, or after the other apps of the main dock.
+    func placeApp(_ path: String, after id: String? = nil) {
+        guard path.hasSuffix(".app") else { return }
+        guard let id, let at = home(of: id) else {
+            if appTile(for: path) == nil { add(.app, path: path) }
             return
         }
+        guard appTile(for: path, in: spaces[at]) == nil else { return }
         update(at: at) { space in
             guard let index = space.tiles.firstIndex(where: { $0.id == id }) else { return }
-            space.tiles[index].paths?.removeAll { $0 == path }
-            guard !space.tiles.contains(where: { $0.kind == .app && $0.path == path }) else { return }
             space.tiles.insert(TileSpec(.app, path: path), at: index + 1)
         }
     }
@@ -697,13 +695,15 @@ final class LayoutStore: ObservableObject {
         guard persists else { return }
         saveWork?.cancel()
         saveWork = nil
+        guard let data = encoded else { return }
+        LayoutDisk.save(data, to: Self.fileURL, copy: Migrations.layoutCopy)
+    }
+
+    /// The layout as it is saved.
+    private var encoded: Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(LayoutFile(current: current, spaces: spaces, displays: displays.isEmpty ? nil : displays)) else { return }
-        // The layout as it was before the trim is kept before it is first saved over.
-        guard Migrations.writeCopy(Migrations.layoutCopy) else { return }
-        try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        try? data.write(to: Self.fileURL, options: .atomic)
+        return try? encoder.encode(LayoutFile(current: current, spaces: spaces, displays: displays.isEmpty ? nil : displays))
     }
 
     @discardableResult

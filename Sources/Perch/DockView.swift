@@ -120,14 +120,17 @@ struct DockView: View {
             Button("Quit Perch") { NSApp.terminate(nil) }
         }
         .onDrop(of: [.fileURL, .url], isTargeted: nil) { providers in
+            if DraggedApp.land() { return true }
             loadURLs(providers) { url in
                 if !url.isFileURL {
-                    // An address dragged from a browser becomes a link tile.
-                    if !store.tiles.contains(where: { $0.kind == .link && $0.path == url.absoluteString }) {
+                    // An address dragged from a browser becomes a link tile, unless no link tile opens it.
+                    if LinkIcons.refusal(url.absoluteString) != nil {
+                        NoticeCenter.shared.post(.info(symbol: "link", title: "Not added to the dock", detail: "A link does not open this address"), hold: 4)
+                    } else if !store.tiles.contains(where: { $0.kind == .link && $0.path == url.absoluteString }) {
                         store.add(.link, path: url.absoluteString)
                     }
                 } else if url.pathExtension == "app" {
-                    store.keepApp(url.path)
+                    store.placeApp(url.path)
                 } else if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                     // A folder from Finder becomes a folder tile.
                     if !store.tiles.contains(where: { $0.kind == .folder && $0.path == url.path }) {
@@ -524,6 +527,7 @@ struct TileDrop: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         guard item.kind == .app else { return false }
+        if MainActor.assumeIsolated({ DraggedApp.land() }) { return true }
         let target = item
         let model = model
         loadURLs(info.itemProviders(for: [.fileURL])) { url in
