@@ -473,7 +473,9 @@ struct TogglesTile: View {
 
     private func read() {
         dark = Self.isDark
-        icons = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop") as? Bool ?? true
+        // Many guides set this in Terminal as the word false. Finder takes that for off, and so does this.
+        let shown = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop")
+        icons = shown as? Bool ?? (shown as? NSString)?.boolValue ?? true
         if chosen.contains("wifi") { wifi = CWWiFiClient.shared().interface()?.powerOn() ?? false }
         if chosen.contains(where: SystemToggles.ids.contains) { system.read() }
     }
