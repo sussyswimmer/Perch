@@ -675,10 +675,14 @@ final class KeyTap: @unchecked Sendable {
     @discardableResult
     func start() -> Bool {
         guard !running else { return true }
-        guard TapGuard.shared.admits(self), let made = CGEvent.tapCreate(
+        BackLog.want(name, true)
+        let admitted = TapGuard.shared.admits(self)
+        guard admitted else { BackLog.say("start \(name) not admitted"); return false }
+        guard let made = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: keyTapEvent, userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return false }
+        ) else { BackLog.say("start \(name) refused by macOS"); return false }
+        BackLog.say("start \(name) made")
         // Off until its thread is ready, so no key press waits on a tap nobody serves yet.
         CGEvent.tapEnable(tap: made, enable: false)
         lock.withLock {
@@ -725,6 +729,7 @@ final class KeyTap: @unchecked Sendable {
     }
 
     func stop() {
+        BackLog.want(name, false)
         TapGuard.shared.leave(self)
         lock.withLock {
             suspended = false
@@ -751,6 +756,7 @@ final class KeyTap: @unchecked Sendable {
         guard let made else { return }
         CGEvent.tapEnable(tap: made, enable: false)
         CFMachPortInvalidate(made)
+        BackLog.say("closed \(name)")
         if let current { CFRunLoopStop(current) }
     }
 
@@ -834,7 +840,20 @@ final class TapGuard: @unchecked Sendable {
     /// The taps may be from before the permission went and came back.
     private var stale = false
 
-    private init() {}
+    private init() { BackLog.begin() }
+
+    /// Until then nobody asks macOS while the permission is gone. Only with "w".
+    private var quiet: TimeInterval = 0
+    var waiting: Bool { BackLog.waits && lock.withLock { gone && Self.clock < quiet } }
+    var state: String {
+        let now = Self.clock
+        let (lost, times): (Bool, [TimeInterval?]) = lock.withLock { (gone, taps.values.map(\.back)) }
+        let words: [String] = times.map { time in
+            guard let time else { return "on" }
+            return time == 0 ? "0" : String(format: "%.0f", time - now)
+        }
+        return "gone=\(lost ? 1 : 0) held=\(times.count) back=[" + words.joined(separator: " ") + "]"
+    }
 
     /// True from the moment the permission was found gone until it is back.
     var revoked: Bool { lock.withLock { gone } }
@@ -889,6 +908,10 @@ final class TapGuard: @unchecked Sendable {
     /// again at once: without the permission macOS gives none.
     private static func permitted() -> Bool {
         guard AXIsProcessTrusted() else { return false }
+        return given()
+    }
+
+    static func given() -> Bool {
         guard let test = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(1) << CGEventType.keyDown.rawValue,
@@ -923,7 +946,15 @@ final class TapGuard: @unchecked Sendable {
     /// The quick look costs next to nothing. A close one asks macOS for a tap, so it comes only
     /// when there is a reason, and now and then in case nobody gave one.
     private func look() {
+        if waiting {
+            BackLog.say("look waits")
+            return
+        }
+        let before = BackLog.time
         let now = AXIsProcessTrusted()
+        let took = BackLog.time - before
+        var given = "-"
+        let was = trusted
         beat += 1
         let close = now != trusted || alert > 0 || beat % (revoked ? 5 : 15) == 0
         trusted = now
@@ -931,23 +962,35 @@ final class TapGuard: @unchecked Sendable {
         if !now {
             revoke()
         } else if close {
-            if Self.permitted() { restore() } else { revoke() }
+            let allowed = Self.permitted()
+            given = allowed ? "1" : "0"
+            if allowed { restore() } else { revoke() }
             if stale, alert == 0 { renew() }
         }
+        let times = String(format: "asked %.4f took %.1f ms", before, took * 1000)
+        BackLog.say("look ax=\(now ? 1 : 0) was=\(was ? 1 : 0) \(times) close=\(close ? 1 : 0) permitted=\(given) alert=\(alert) stale=\(stale ? 1 : 0) " + state)
         wakeRested()
     }
 
     /// macOS tells every program that some permission of some app has changed, a little before or
     /// after it counts. So the next looks are close ones too.
     private func changed(accessibility: Bool) {
+        BackLog.notice(accessibility ? "accessibility" : "any")
         guard timer != nil else { return }
         alert = 6
+        if BackLog.waits, revoked {
+            lock.withLock { quiet = Self.clock + 1 }
+            return
+        }
         // Off and on again may both fall between two looks.
         if accessibility, !revoked { stale = true }
         look()
     }
 
-    private func heard() { queue.async { self.changed(accessibility: true) } }
+    private func heard() {
+        BackLog.say("heard, active \(BackLog.active)")
+        queue.async { self.changed(accessibility: true) }
+    }
 
     private typealias Register = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<Int32>, DispatchQueue, @escaping @convention(block) (Int32) -> Void) -> UInt32
 
@@ -971,6 +1014,7 @@ final class TapGuard: @unchecked Sendable {
         let closing: [KeyTap] = lock.withLock {
             guard !gone else { return [] }
             gone = true
+            BackLog.say("REVOKE \(taps.count)")
             for id in Array(taps.keys) { taps[id]?.back = 0 }
             return taps.values.map(\.tap)
         }
@@ -979,7 +1023,7 @@ final class TapGuard: @unchecked Sendable {
     }
 
     private func restore() {
-        lock.withLock { gone = false }
+        lock.withLock { if gone { BackLog.say("RESTORE \(taps.count)") }; gone = false }
         tend()
     }
 
@@ -987,6 +1031,7 @@ final class TapGuard: @unchecked Sendable {
     /// permission back, and goes on holding everything up. So each open one is made anew.
     private func renew() {
         stale = false
+        BackLog.say("renew")
         let open: [KeyTap] = lock.withLock {
             let held = taps.filter { $0.value.back == nil }
             for id in held.keys { taps[id]?.back = 0 }

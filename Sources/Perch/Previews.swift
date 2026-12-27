@@ -15,7 +15,10 @@ struct WindowThumb: Identifiable {
 enum AX {
     /// macOS answers this from memory, and may go on saying yes after the permission was taken
     /// away. TapGuard looks closer while it has a tap to lose.
-    static var trusted: Bool { AXIsProcessTrusted() && !TapGuard.shared.revoked }
+    static var trusted: Bool {
+        if BackLog.waits { return !TapGuard.shared.revoked && AXIsProcessTrusted() }
+        return AXIsProcessTrusted() && !TapGuard.shared.revoked
+    }
 
     static func prompt() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
