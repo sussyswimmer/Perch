@@ -282,6 +282,14 @@ enum SwoopEyes {
         return AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
     }
 
+    /// Safari names what is in a page only after somebody has asked about it, and a moment later.
+    static func stir(_ pid: pid_t, at point: CGPoint) {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &hit) == .success, let hit else { return }
+        AXUIElementSetMessagingTimeout(hit, patience)
+        _ = value(hit, "AXRole")
+    }
+
     static func rest(_ pid: pid_t) {
         AXUIElementSetAttributeValue(application(pid), "AXManualAccessibility" as CFString, kCFBooleanFalse)
     }
@@ -444,7 +452,11 @@ final class SwoopHands: SwoopWorld {
         if let pid = front?.processIdentifier, pid != getpid() {
             // Asked for once for each app, before anything in it is clicked.
             if met.insert(pid).inserted, await Task.detached(operation: { SwoopEyes.wake(pid) }).value { woken.insert(pid) }
-            if let middle = await Task.detached(operation: { SwoopEyes.middle(of: pid) }).value { place = middle }
+            if let middle = await Task.detached(operation: { SwoopEyes.middle(of: pid) }).value {
+                place = middle
+                // A page may be new each time.
+                await Task.detached { SwoopEyes.stir(pid, at: middle) }.value
+            }
         }
         var found = CGDirectDisplayID(0)
         var count: UInt32 = 0
@@ -545,7 +557,13 @@ final class SwoopHands: SwoopWorld {
     private func clear(_ point: CGPoint, asking: Bool, dropping: Bool = false) async throws -> Landing {
         let landing = landing(at: point), window = landing.window
         guard !landing.perch else { throw Self.perch }
-        let spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: asking) }.value
+        var spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: asking) }.value
+        // A page that was just opened may not have named its parts yet.
+        for _ in 0..<4 where asking && !spot.closed && SwoopRules.isNameless(spot.thing) {
+            await Self.pause(0.12)
+            try Task.checkCancellation()
+            spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: true) }.value
+        }
         guard !spot.closed else { throw SwoopNo("A password manager or a question from macOS is there. It is kept out of the pictures and cannot be clicked. The user has to do that part.") }
         // Text dropped on a password field, and Paste chosen from a menu, would fill it in.
         if dropping, spot.thing?.secure == true { throw Self.secret }
@@ -784,6 +802,11 @@ final class SwoopHands: SwoopWorld {
         if now.hand.silent {
             await Self.pause(0.5)
             now = try await hand(around: around)
+        }
+        for _ in 0..<4 where around && !now.hand.silent && SwoopRules.isNameless(now.hand.focus) {
+            await Self.pause(0.12)
+            try Task.checkCancellation()
+            now = try await hand(around: true)
         }
         // The person may have taken over during the wait.
         try Task.checkCancellation()
