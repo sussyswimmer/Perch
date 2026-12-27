@@ -35,15 +35,23 @@ struct Card: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 22)
         let content = VStack(spacing: 20) {
-            Button { say("CARD arrow") } label: { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain)
+            Button { say("CARD arrow") } label: { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain)
             Canvas { c, s in c.fill(Path(ellipseIn: CGRect(origin: .zero, size: s)), with: .color(.white.opacity(0.06))) }
                 .frame(width: 120, height: 120).contentShape(Circle()).background(Track(name: "GLOBE")).onTapGesture { say("CARD globe") }
         }.frame(width: 300, height: 240).background { Color.clear.background(Track(name: "PANE")) }
+        let surface = shape.fill(LinearGradient(colors: [.black, .gray], startPoint: .top, endPoint: .bottom)).frame(width: 300, height: open ? 240 : 0)
         return ZStack(alignment: .topLeading) {
-            if variant == "fillhit" || variant == "allhit" { shape.fill(.black).frame(width: 300, height: open ? 240 : 0) } else { shape.fill(.black).frame(width: 300, height: open ? 240 : 0).allowsHitTesting(false) }
-            if variant == "nomask" { content.opacity(open ? 1 : 0).blur(radius: open ? 0 : 6) }
-            else if variant == "noblur" { content.opacity(open ? 1 : 0).mask(shape) }
-            else { content.opacity(open ? 1 : 0).blur(radius: open ? 0 : 6).mask(shape) }
+            switch variant {
+            case "fillhit": surface
+            case "fillshape": surface.contentShape(shape)
+            case "filltap": surface.contentShape(shape).onTapGesture { say("CARD surface") }
+            default: surface.allowsHitTesting(false)
+            }
+            if variant == "faint" {
+                content.background(Color.black.opacity(0.01)).opacity(open ? 1 : 0).blur(radius: open ? 0 : 6).mask(shape)
+            } else {
+                content.opacity(open ? 1 : 0).blur(radius: open ? 0 : 6).mask(shape)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation(.spring(response: 0.38)) { open = true } } }
@@ -53,14 +61,14 @@ var keep: [NSWindow] = []
 let high = NSScreen.screens[0].frame.height
 if args[1] == "behind" {
     app.setActivationPolicy(.regular)
-    let w = NSWindow(contentRect: NSRect(x: 100, y: 60, width: 1700, height: high - 560), styleMask: [.titled], backing: .buffered, defer: false)
-    let v = Back(frame: NSRect(x: 0, y: 0, width: 1700, height: high - 560)); w.contentView = v; w.makeKeyAndOrderFront(nil); w.makeFirstResponder(v)
+    let w = NSWindow(contentRect: NSRect(x: 100, y: high - 900, width: 1700, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+    let v = Back(frame: NSRect(x: 0, y: 0, width: 1700, height: 700)); w.contentView = v; w.makeKeyAndOrderFront(nil); w.makeFirstResponder(v)
     keep.append(w); app.activate(ignoringOtherApps: true)
 } else {
     app.setActivationPolicy(.accessory)
     // top left corner of the panel at 600,300 of the screen, counted from the top
     let p = Panel(contentRect: NSRect(x: 600, y: high - 300 - 300, width: 500, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     p.isFloatingPanel = true; p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1); p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = false; p.hidesOnDeactivate = false; p.becomesKeyOnlyIfNeeded = true
-    let h = Host(rootView: Card(variant: args[2])); h.sizingOptions = []; p.contentView = h; p.orderFrontRegardless(); keep.append(p)
+    let h = Host(rootView: Card(variant: args[2])); h.sizingOptions = []; p.contentView = h; if args[2] == "takesall" { p.ignoresMouseEvents = false }; p.orderFrontRegardless(); keep.append(p)
 }
 app.run()
