@@ -214,10 +214,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if prefs.dockEnabled {
             DockController.shared.show()
             SecondaryDocks.shared.apply()
-            if prefs.hideNativeDock { NativeDock.hide() }
+        }
+        if prefs.dockEnabled, prefs.hideNativeDock {
+            NativeDock.hide()
         } else {
-            // Perch's dock is switched off. If an earlier run ended without putting the system
-            // Dock back (a crash, a power cut), put it back now.
+            // The system Dock is to show. If an earlier run ended without putting it back (a crash,
+            // a power cut), put it back now.
             NativeDock.restore()
         }
         // The Dock's own shortcut, or another app, can bring the system Dock back. Put it away again.
@@ -259,6 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         guard started else { return }
+        // From here on nothing may put the system Dock away again.
+        dockWatch?.invalidate()
+        dockWatch = nil
         LayoutStore.shared.saveNow()
         ClipboardService.shared.saveNow(wait: true)
         ClipboardService.shared.removeScratch()
@@ -267,46 +272,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Tools.stop()
         Wheel.shared.stop()
         // A restart keeps the system Dock hidden; putting it back would only make it flash.
-        if Prefs.shared.hideNativeDock, !relaunching { NativeDock.restore() }
+        if !relaunching { NativeDock.restore() }
     }
 
     /// Quits and opens Perch again. macOS shows a new Screen Recording grant only to a fresh process.
     func relaunch() {
-        let reopen = Process()
-        reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
-        reopen.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
-        do {
-            try reopen.run()
-        } catch {
-            return
-        }
+        guard let reopen = openOnceGone() else { return }
         relaunching = true
-        // The Dock stays hidden across the restart, so the crash helper must not put it back.
-        NativeDock.disarmWatchdog()
+        // The Dock stays hidden across the restart. If no new copy comes up, the helper puts it back.
+        NativeDock.restarting(true)
         NSApp.terminate(nil)
+        // Still here: something held the quit back, so there is no restart. A later quit is a plain one.
+        relaunching = false
+        NativeDock.restarting(false)
+        kill(reopen.processIdentifier, SIGKILL)
     }
 
     /// Quits for an update whose new copy is already open and waiting for this one to go
     /// (Updates.swift). The system Dock stays hidden: the new copy hides it again at once and
-    /// takes over the watchdog's ticket. If it never gets that far, this copy's watchdog puts
-    /// the Dock back.
+    /// takes it over. If it never gets that far, this copy's helper puts the Dock back.
     func quitForUpdate() {
         relaunching = true
+        NativeDock.restarting(true)
         NSApp.terminate(nil)
     }
 
     /// Quits the normal way, so the system Dock comes back, and opens Perch again. Used when the
     /// license stops holding: the new copy starts at the license window.
     func restartLocked() {
+        _ = openOnceGone()
+        NSApp.terminate(nil)
+    }
+
+    /// A helper that opens Perch again once this copy is gone, however long quitting takes: before
+    /// that, open would only bring this copy forward. macOS can take a moment to see that it is
+    /// gone, so open gets three tries.
+    private func openOnceGone() -> Process? {
         let reopen = Process()
         reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // open only starts a new copy once this one is gone, however long quitting takes.
         reopen.arguments = [
-            "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"",
+            "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; for n in 1 2 3; do /usr/bin/open \"$0\" && exit; sleep 1; done",
             Bundle.main.bundlePath, String(ProcessInfo.processInfo.processIdentifier),
         ]
-        try? reopen.run()
-        NSApp.terminate(nil)
+        do { try reopen.run() } catch { return nil }
+        return reopen
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

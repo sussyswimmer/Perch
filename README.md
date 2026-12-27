@@ -477,9 +477,12 @@ that the Dock is still hidden, and restores your previous values when you turn t
 Perch's dock off, or quit Perch.
 
 If Perch crashes or is force-quit, a small helper process (a shell script Perch starts when it hides the Dock)
-notices within two seconds and puts the Dock back the same way. The values to put back are in
-`~/Library/Application Support/Perch/dock-restore` while the Dock is hidden. Should both be gone (a power cut),
-the next launch of Perch with its dock switched off restores the Dock, or do it by hand:
+notices within two seconds and puts the Dock back the same way. When Perch restarts, for an update for example, the
+Dock stays hidden for the new copy; if none comes up, the helper puts the Dock back after about 20 seconds.
+
+The values to put back are in Perch's own settings (`defaults read dev.perch.Perch | grep nativeDock`) until the Dock
+has them again. What you change in the Dock's settings while Perch is closed counts as yours from then on. Should the
+helper be gone too (a power cut), open Perch and quit it to get the Dock back, or do it by hand:
 
 ```sh
 defaults delete com.apple.dock autohide-delay
