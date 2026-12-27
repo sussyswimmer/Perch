@@ -289,7 +289,7 @@ func walkSwitches(_ pane: String, keepOn: Bool = false) {
         if skip.contains(s.key) { print("  skip \(s.key)"); return }
         if !s.on { done.remove(s.key); return }
         let before = keepOn ? [:] : prefs(), t0 = Date()
-        flip(s.e); flips += 1
+        flip(switches(w).first { $0.key == s.key }?.e ?? s.e); flips += 1 // the row may have been made anew since the list was read
         let took = Date().timeIntervalSince(t0)
         let pop = clear(pane + "-" + s.key)
         if !pop.isEmpty { bring() }
