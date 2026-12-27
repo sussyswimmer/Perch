@@ -189,6 +189,16 @@ final class ClipboardService: ObservableObject {
         let before = clips.count
         trim()
         if clips.count != before { save() }
+        // A long text is written before its clip. If Perch ended in between, no clip names the file,
+        // and nothing else would ever remove it.
+        let named = Set(clips.compactMap(\.full))
+        let folder = Self.directory
+        disk.async {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where name.hasSuffix(".txt") && UUID(uuidString: String(name.dropLast(4))) != nil && !named.contains(name) {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+        }
     }
 
     private func save() {
@@ -243,10 +253,12 @@ final class ClipboardService: ObservableObject {
             return
         }
         if let string = board.string(forType: .string) {
+            guard string.utf8.count < Self.byteLimit else { return }
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 guard !Self.looksSecret(trimmed) else { return }
-                let kind = Self.classify(trimmed)
+                // The beginning of a long text says what it is.
+                let kind = Self.classify(trimmed.utf8.count > Self.textLimit ? String(trimmed.prefix(Self.textLimit)) : trimmed)
                 guard kind == .text || kind == .code else {
                     add(Clip(kind: kind, text: kind == .color ? (Self.hex(of: trimmed) ?? trimmed) : trimmed, app: app))
                     return
@@ -254,7 +266,7 @@ final class ClipboardService: ObservableObject {
                 let start = String(string.prefix(Self.textLimit))
                 if start.utf8.count == string.utf8.count {
                     add(Clip(kind: kind, text: string, app: app))
-                } else if string.utf8.count < Self.byteLimit {
+                } else {
                     keepLong(string, Clip(kind: kind, text: start, full: UUID().uuidString + ".txt", app: app))
                 }
                 return
@@ -288,9 +300,11 @@ final class ClipboardService: ObservableObject {
         }
     }
 
-    /// Whether two clips with the same beginning go on the same way.
-    private func sameRest(_ one: Clip, _ other: Clip) -> Bool {
-        guard let first = one.full, let second = other.full else { return one.full == other.full }
+    /// Whether a new clip goes on the same way as one that begins the same.
+    private func sameRest(_ kept: Clip, _ new: Clip) -> Bool {
+        guard let second = new.full else { return kept.full == nil }
+        // Perch used to cut a long text at the limit. The whole one takes the place of the cut one.
+        guard let first = kept.full else { return kept.text?.count == Self.textLimit }
         let folder = Self.directory
         return FileManager.default.contentsEqual(atPath: folder.appendingPathComponent(first).path, andPath: folder.appendingPathComponent(second).path)
     }
@@ -298,7 +312,7 @@ final class ClipboardService: ObservableObject {
     /// Obvious keys and tokens. They are kept out whatever app they were copied in.
     static func looksSecret(_ text: String) -> Bool {
         if text.contains("PRIVATE KEY-----") { return true }
-        guard text.count >= 20, text.count <= 4096, !text.contains(where: \.isWhitespace) else { return false }
+        guard text.utf8.count <= 16_384, text.count >= 20, text.count <= 4096, !text.contains(where: \.isWhitespace) else { return false }
         let patterns = [
             #"^sk-[A-Za-z0-9_\-]{20,}$"#, #"^gh[pousr]_[A-Za-z0-9]{30,}$"#, #"^github_pat_[A-Za-z0-9_]{30,}$"#,
             #"^xox[baprs]-[A-Za-z0-9\-]{10,}$"#, #"^AKIA[0-9A-Z]{16}$"#, #"^AIza[0-9A-Za-z_\-]{35}$"#,
@@ -309,6 +323,7 @@ final class ClipboardService: ObservableObject {
 
     /// "#1A2B3C", "#abc" and "rgb(1, 2, 3)" as six hex digits; nil for anything else.
     static func hex(of text: String) -> String? {
+        guard text.utf8.count <= 200 else { return nil }
         var s = text.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("#") {
             s.removeFirst()
@@ -371,8 +386,11 @@ final class ClipboardService: ObservableObject {
         var clip = new
         // The same thing copied again moves to the front and keeps its pin and folder.
         if let index = clips.firstIndex(where: { $0.kind == clip.kind && $0.text == clip.text && $0.paths == clip.paths && clip.image == nil && $0.image == nil && sameRest($0, clip) }) {
-            // The new clip has the whole text in a file of its own.
-            if let old = clips[index].full { try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(old)) }
+            // The file that is there already stays: the index on disk and the rows of an open launcher name it.
+            if let old = clips[index].full, let new = clip.full {
+                try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(new))
+                clip.full = old
+            }
             clip.pinned = clips[index].pinned
             clip.folder = clips[index].folder
             clip.title = clips[index].title
