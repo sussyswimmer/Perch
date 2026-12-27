@@ -38,6 +38,7 @@ struct AnchorView: NSViewRepresentable {
 final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    var whole = false
 
     /// How far the pointer may slip between down and up and still click. macOS 26 gives up a tap
     /// after less than 5 points and makes it a drag, so the click on an app would be lost.
@@ -48,6 +49,7 @@ final class OverlayPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
+            ProofTrace.say("PRESS in the folder at \(event.locationInWindow)")
             pressed = event.locationInWindow
         case .leftMouseDragged:
             if let pressed {
@@ -184,6 +186,7 @@ final class FolderOverlay: ObservableObject {
         shown = false
         self.request = request
         prepareBackdrop(for: screen)
+        if let made = panel, made.whole != ProofTrace.whole { made.orderOut(nil); panel = nil }
         if panel == nil {
             let panel = OverlayPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             // Just under the dock, so the dock stays in front and the folder grows out from behind it.
@@ -199,6 +202,7 @@ final class FolderOverlay: ObservableObject {
             let host = FirstClickHostingView(rootView: FolderOverlayView())
             host.sizingOptions = []
             panel.contentView = host
+            if ProofTrace.whole { panel.ignoresMouseEvents = false; panel.whole = true }
             self.panel = panel
         }
         panel?.setFrame(screen.frame, display: true)
@@ -237,14 +241,29 @@ final class FolderOverlay: ObservableObject {
     /// one that has them. Once the drag is over the folder asks for them anew, so Escape closes it.
     func dragBegan() {
         let mine = token
+        ProofTrace.keysNow("drag begins")
         Task { [weak self] in
             while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            ProofTrace.keysNow("button is up")
             // What was dragged lands a moment after the button is let go.
             try? await Task.sleep(nanoseconds: 100_000_000)
-            guard let self, self.token == mine, let panel = self.panel else { return }
-            if panel.isKeyWindow { panel.resignKey() }
-            panel.makeKey()
+            guard let self, self.token == mine else { return }
+            self.takeKeys("after the drag")
+            for step in 1...12 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                ProofTrace.keysNow("0.\(step)")
+                if ProofTrace.keys == 2, step == 3 || step == 6, self.token == mine { self.takeKeys("again") }
+            }
         }
+    }
+
+    func takeKeys(_ why: String) {
+        guard let panel, request != nil else { return }
+        ProofTrace.keysNow(why + ", before")
+        if panel.isKeyWindow { panel.resignKey() }
+        if ProofTrace.keys == 3 { panel.orderFrontRegardless() }
+        panel.makeKey()
+        ProofTrace.keysNow(why + ", after")
     }
 
     private func putAway() {
