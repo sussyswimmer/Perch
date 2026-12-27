@@ -56,6 +56,19 @@ enum AXWindow {
         return nil
     }
 
+    /// The window under a point of the screen, in AppKit's coordinates, and its frame, as the window server
+    /// has them. No app is asked, so this is right at once and costs next to nothing.
+    @MainActor
+    static func under(_ point: CGPoint) -> (number: CGWindowID, frame: CGRect)? {
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard number > 0,
+              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [[String: Any]])?.first,
+              let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
+              let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"]
+        else { return nil }
+        return (CGWindowID(number), CGRect(x: x, y: y, width: width, height: height))
+    }
+
     private static func read(_ element: AXUIElement, _ attribute: String, _ silent: inout Bool) -> CFTypeRef? {
         var ref: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &ref)
@@ -89,30 +102,27 @@ enum AXWindow {
         return frame(window)
     }
 
-    /// The window under a point and its frame, for an app that may be busy. The window server says which
-    /// window it is without asking the app, and the app gets longer to answer: one that is busy again and
-    /// again can be asked in vain at every short look. Not for the main thread.
-    static func patientAt(_ point: CGPoint) -> (window: AXUIElement, frame: CGRect)? {
-        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        guard let row = rows.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && bounds($0)?.contains(point) == true }),
-              let id = row[kCGWindowNumber as String] as? CGWindowID, let pid = row[kCGWindowOwnerPID as String] as? pid_t,
-              pid != ProcessInfo.processInfo.processIdentifier
-        else { return nil }
+    /// The window with this number of the window server, and its frame. A drag looks for its window like this
+    /// when the pointer has left it, or when its app is busy: the app gets as long as `patience` says to
+    /// answer, and more than a moment is not for the main thread. `silent` turns true when it took longer.
+    static func numbered(_ number: CGWindowID, patience: Float, silent: inout Bool) -> (window: AXUIElement, frame: CGRect)? {
+        func row() -> [String: Any]? { (CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]])?.first }
+        guard let pid = row()?[kCGWindowOwnerPID as String] as? pid_t, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 1.5)
+        AXUIElementSetMessagingTimeout(app, patience)
         var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref) == .success,
-              let window = (ref as? [AXUIElement])?.first(where: { AXUIElementSetMessagingTimeout($0, 1.5); return AX.number(of: $0) == id })
-        else { return nil }
-        defer { AXUIElementSetMessagingTimeout(window, 0) }
-        guard !isFullScreen(window) else { return nil }
-        // Where it is by now: it may have gone on while the app took its time.
-        guard let now = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first else { return nil }
-        return bounds(now).map { (window, $0) }
-    }
-
-    private static func bounds(_ row: [String: Any]) -> CGRect? {
-        (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+        let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref)
+        if result == .cannotComplete { silent = true }
+        guard result == .success, let windows = ref as? [AXUIElement] else { return nil }
+        for window in windows {
+            AXUIElementSetMessagingTimeout(window, patience)
+            defer { AXUIElementSetMessagingTimeout(window, 0) }
+            guard AX.number(of: window) == number else { continue }
+            // Where it is by now: it may have gone on while the app took its time.
+            guard !isFullScreen(window), let bounds = row()?[kCGWindowBounds as String] as? [String: Any] else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary).map { (window, $0) }
+        }
+        return nil
     }
 
     static func size(_ window: AXUIElement) -> CGSize? {
