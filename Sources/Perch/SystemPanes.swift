@@ -433,9 +433,13 @@ struct LauncherPane: View {
                     Label("A key for " + provider.title + " is in the Keychain", systemImage: "key.fill").font(.system(size: 12))
                     Spacer(minLength: 8)
                     Button("Remove") {
-                        KeyVault.remove(provider.service)
-                        keyNote = nil
-                        refreshKey()
+                        let owner = provider.service
+                        // Another service may be chosen by the time it is gone.
+                        Task {
+                            guard await KeyVault.remove(owner), owner == provider.service else { return }
+                            keySaved = false
+                            keyNote = nil
+                        }
                     }
                 }
             } else {

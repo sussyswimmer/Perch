@@ -98,8 +98,15 @@ enum KeyVault {
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
-    static func remove(_ owner: AIService) {
-        SecItemDelete(query(owner) as CFDictionary)
+    /// Away from the main thread as well: while macOS asks about the key, this waits for the answer.
+    /// True when no key is stored any more.
+    static func remove(_ owner: AIService) async -> Bool {
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let status = SecItemDelete(query(owner) as CFDictionary)
+                done.resume(returning: status == errSecSuccess || status == errSecItemNotFound)
+            }
+        }
     }
 }
 
