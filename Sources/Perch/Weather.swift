@@ -143,6 +143,7 @@ final class WeatherService: ObservableObject {
         typing = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
+            self?.typing = nil
             self?.refresh()
         }
     }
@@ -241,8 +242,8 @@ final class WeatherService: ObservableObject {
                 self.fetched = .distantPast
             }
             self.loading = false
-            // Another city or unit was chosen meanwhile.
-            if self.again || self.wanted != key {
+            // Another city or unit was chosen meanwhile. One that is still being typed waits for the pause.
+            if self.again || self.wanted != key && self.typing == nil {
                 let force = self.again
                 self.again = false
                 self.refresh(force: force)
@@ -689,9 +690,14 @@ enum CityLookup {
         guard let name = parts.first else { return [] }
         let areas = parts.dropFirst().map(Globe.fold)
         let hits = try await look(name, areas: areas, home: home, languages: languages, ask: ask)
+        guard hits.isEmpty else { return hits }
+        // Nothing has the whole name: the word in front may only say that it is a city.
+        if let rest = afterPrefix(name) {
+            return try await find(([rest] + parts.dropFirst()).joined(separator: ","), home: home, languages: languages, ask: ask)
+        }
         let words = name.split(separator: " ")
-        guard hits.isEmpty, areas.isEmpty, words.count > 1 else { return hits }
-        // Nothing has the whole name: the last word or two may be the country, without a comma.
+        guard areas.isEmpty, words.count > 1 else { return [] }
+        // Or the last word or two are the country, without a comma.
         for tail in 1...min(2, words.count - 1) {
             let area = Globe.fold(words.suffix(tail).joined(separator: " "))
             let some = try await look(words.dropLast(tail).joined(separator: " "), areas: [area], home: home, languages: [], ask: ask)
@@ -701,12 +707,44 @@ enum CityLookup {
         return []
     }
 
+    /// Huế for TP Huế and Thành phố Huế, Perth for City of Perth. Nil for a name without such words.
+    private static func afterPrefix(_ name: String) -> String? {
+        let words = name.split { $0 == " " || $0 == "." }, keys = words.map { Globe.fold(String($0)) }
+        let front = keys.first == "tp" ? 1 : ["thanh pho", "city of"].contains(keys.prefix(2).joined(separator: " ")) ? 2 : 0
+        return front > 0 && words.count > front ? words.dropFirst(front).joined(separator: " ") : nil
+    }
+
+    /// The language spoken in a country, in two letters. Nil for English, which is asked anyway.
+    static func language(of country: String?) -> String? {
+        guard let country else { return nil }
+        let code = Locale.Language(identifier: "und-" + country).maximalIdentifier.split { "-_".contains($0) }.first.map(String.init)
+        return code == "en" || code == "und" ? nil : code
+    }
+
+    /// The ways to read a folded word as Vietnamese syllables, those with the fewest first: Da Lat for Dalat, Hoi An for Hoian.
+    static func syllables(_ word: String) -> [String] {
+        let shape = "^(ngh?|nh|gh?|gi|ch?|kh?|ph?|th?|tr|qu|[bdhlmnrsvx])?[aeiouy]{1,3}(ch|nh|ng|[cmnpt])?$"
+        func ways(_ rest: Substring) -> [[Substring]] {
+            guard !rest.isEmpty else { return [[]] }
+            // No syllable is longer than seven letters.
+            return (1...min(7, rest.count)).flatMap { length -> [[Substring]] in
+                let first = rest.prefix(length)
+                return first.range(of: shape, options: .regularExpression) == nil ? [] : ways(rest.dropFirst(length)).map { [first] + $0 }
+            }
+        }
+        guard word.count <= 14 else { return [] }
+        return ways(word[...]).filter { $0.count > 1 }.sorted { $0.count < $1.count }.map { $0.joined(separator: " ") }
+    }
+
     private static func look(_ name: String, areas: [String], home: String?, languages: [String], ask: Ask) async throws -> [CityHit] {
         let count = areas.isEmpty ? 20 : 100, key = Globe.fold(name)
         var hits: [CityHit] = []
         func add(_ more: [CityHit]) {
             for hit in more {
                 if let at = hits.firstIndex(where: { $0.isAt(hit.latitude, hit.longitude) }) {
+                    // The town counts and not a quarter or the zoo in the middle of it, as in the Bronx.
+                    let old = hits[at]
+                    if hit.kind.hasPrefix("PPL"), hit.people > old.people || !old.kind.hasPrefix("PPL") { hits[at] = hit }
                     if hits[at].alias == nil || Globe.fold(hit.name) == key { hits[at].alias = hit.name }
                 } else {
                     hits.append(hit)
@@ -716,7 +754,8 @@ enum CityLookup {
         add(try await ask(name, "en", count))
         // The service tells "St. Petersburg" from "St Petersburg", which people do not.
         if name.contains(".") { add(try await ask(name.replacingOccurrences(of: ".", with: ""), "en", count)) }
-        if let city = Globe.city(alsoNamed: name) {
+        // A city of the globe's list, which has the typed name too.
+        func add(_ city: GlobeCity) async throws {
             add(try await ask(city.name, "en", count))
             // The suburbs are near as well, so it is the largest there.
             let near = hits.indices.filter { abs(hits[$0].latitude - city.latitude) < 0.3 && abs(hits[$0].longitude - city.longitude) < 0.3 }
@@ -728,10 +767,43 @@ enum CityLookup {
                 ))
             }
         }
+        if let city = Globe.city(alsoNamed: name) { try await add(city) }
         // A name in the person's own language is often known in that language only: in English
         // Straßburg is a hamlet in Hesse.
         for language in languages { add(try await ask(name, language, count)) }
+        /// Whether a town with people in it has the very name, or a large one begins with it, where the
+        /// city was said to be.
+        var known: Bool {
+            hits.contains { hit in
+                let match = match(hit, key)
+                return (match == 2 && hit.people >= 1000 || match == 1 && hit.people >= 100_000) && areas.allSatisfy { isIn(hit, $0) }
+            }
+        }
+        // Then it is a short form, such as LA or HCMC, for which the service knows a hamlet or an airfield.
+        if !known, let city = Globe.city(shortened: name, country: home.flatMap(english)) { try await add(city) }
+        // Or a name from around here on a Mac set to English, such as Quy Nhơn.
+        if !known, let local = language(of: home), !languages.contains(local) { add(try await ask(name, local, count)) }
+        // Or a Vietnamese one in one word, as other languages write it: Dalat, Hoian, Phuquoc.
+        let there = home == "VN" || areas.contains { $0 == "vn" || (Globe.countryNames[$0] ?? $0) == "vietnam" }
+        if there, !hits.contains(where: { match($0, key) == 2 && $0.people >= ($0.code == "VN" ? 1000 : 100_000) }) {
+            for way in syllables(key).prefix(3) {
+                let found = try await ask(way, "en", count).filter { $0.code == "VN" && $0.people >= 1000 && match($0, way) > 0 }
+                add(found.map { calling($0, name) })
+                if !found.isEmpty { break }
+            }
+        }
+        // Or one that people leave the article out of, as in Bronx, NY.
+        if !known, afterPrefix(name) == nil {
+            add(try await ask("The " + name, "en", count).filter { Globe.fold($0.name) == "the " + key }.map { calling($0, name) })
+        }
         return ranked(hits, name: key, areas: areas, home: home)
+    }
+
+    /// The place with the typed name as its other one.
+    private static func calling(_ hit: CityHit, _ name: String) -> CityHit {
+        var hit = hit
+        hit.alias = name
+        return hit
     }
 
     /// How well a place answers to a folded name: 2 for the very name, 1 for a name that goes on
@@ -745,11 +817,15 @@ enum CityLookup {
 
     /// Best first: in the named country, then large, with that name, near home, a capital.
     static func ranked(_ hits: [CityHit], name: String, areas: [String], home: String?) -> [CityHit] {
+        let capital = hits.filter { $0.kind == "PPLC" && $0.code != home && match($0, name) == 2 }.map(\.people).max() ?? 0
         func score(_ hit: CityHit) -> Double {
             // A place the service answers with under another name has the typed one too, only unseen:
             // Baroda is Vadodara as well as a small town.
             var score = log10(Double(max(hit.people, 1))) + max(match(hit, name), 0.5)
-            if let home, hit.code == home { score += 1 }
+            // A town of some size in the person's own country is meant before one abroad up to some fifty
+            // times larger, as Perth in Scotland before the one in Australia, but not before a larger capital.
+            // It has to have the name: Braga is in Portugal, also for someone in Brazil, where there is a Bragança.
+            if let home, hit.code == home { score += match(hit, name) > 0 && hit.people >= max(30_000, capital) ? 1.75 : 1 }
             if hit.kind == "PPLC" { score += 0.5 }
             // A country, an island or an airport is meant only when no town of the name is large.
             if !hit.kind.hasPrefix("PPL") { score -= 1.5 }
@@ -782,7 +858,12 @@ enum CityLookup {
         if ["england", "scotland", "wales", "northern ireland"].contains(area) { return false }
         if Globe.countryNames[area] ?? area == Globe.countryNames[country] ?? country { return true }
         guard let code = hit.code else { return false }
-        return [Locale.current, Locale(identifier: "en_US")].contains { $0.localizedString(forRegionCode: code).map(Globe.fold) == area }
+        return english(code) == area || Locale.current.localizedString(forRegionCode: code).map(Globe.fold) == area
+    }
+
+    /// The English name of a country in two letters, folded.
+    private static func english(_ code: String) -> String? {
+        Locale(identifier: "en_US").localizedString(forRegionCode: code).map(Globe.fold)
     }
 
     /// The states and provinces people write in two letters after a city.

@@ -375,7 +375,9 @@ final class AppVolumes: ObservableObject {
 
     /// Looks at which apps make sound now, and builds or drops the routes to match.
     func refresh() {
-        guard !demo, Power.shared.awake else { return }
+        // With nobody at the screen the list can wait. A level cannot: a muted app that starts anew behind
+        // the lock is to stay silent.
+        guard !demo, Power.shared.awake || !levels.isEmpty || !muted.isEmpty else { return }
         let me = ProcessInfo.processInfo.processIdentifier
         let running = NSWorkspace.shared.runningApplications.filter { $0.bundleURL != nil && $0.processIdentifier != me && $0.activationPolicy != .prohibited }
         let roots = running.compactMap { app -> (path: String, name: String)? in

@@ -808,6 +808,7 @@ final class Dictation: ObservableObject {
         written = false
         copied = false
         target = DictationTarget.front()
+        DictationFocus.wake()
         startedAt = Date()
         phase = .listening
         startMeter()
@@ -935,7 +936,7 @@ final class Dictation: ObservableObject {
         // A panel of Perch, such as the launcher or a note, has the keyboard while another app stays
         // in front. The words are for the panel then, whatever is said of that app.
         let ours = NSApp.windows.contains { $0.isKeyWindow }
-        if let field, !ours, DictationFocus(of: field).takesNoText, Self.copy(words) { return true }
+        if !ours, DictationFocus(of: field).takesNoText, Self.copy(words) { return true }
         let text = field.map { Self.needsSpace(before: words, in: $0) } == true ? " " + words : words
         let key = KeyNames.code(for: "v").map { CGKeyCode($0) } ?? CGKeyCode(kVK_ANSI_V)
         DispatchQueue.global(qos: .userInteractive).async {
@@ -1049,6 +1050,8 @@ struct DictationFocus: Equatable {
     /// Whether it has a selection of text that can be set, as every text field has. Nil when the
     /// app did not say.
     var editable: Bool?
+    /// The app said that nothing in it has the keyboard.
+    var nothing = false
 
     /// Apps of macOS whose lists use a key only to jump to an item. Everything else is written into
     /// as before: an app that does not say what has the keyboard, and one where a list says little,
@@ -1062,19 +1065,50 @@ struct DictationFocus: Equatable {
     /// A file that is being renamed, a search field or a message that is being written has a role of
     /// its own, so none of them counts here.
     var takesNoText: Bool {
+        if onlyLooks { return true }
         guard let app, Self.apps.contains(app), let role, editable == false, subrole != kAXSearchFieldSubrole else { return false }
         return Self.lists.contains(role) || (app != "com.apple.mail" && Self.icons.contains(role))
+    }
+
+    /// Apps of macOS to look and listen in. Text goes into their text fields and nowhere else.
+    private static let players: Set<String> = [
+        "com.apple.Photos", "com.apple.Music", "com.apple.TV", "com.apple.podcasts", "com.apple.AppStore", "com.apple.systempreferences",
+    ]
+    /// A page in it in which no field was clicked takes letters for its own shortcuts, or not at all.
+    private static let safari = "com.apple.Safari"
+    private static let page = "AXWebArea"
+    private static let fields: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+
+    static func knows(_ app: String) -> Bool { apps.contains(app) || players.contains(app) || app == safari }
+
+    /// Whether nothing at all has the keyboard, in Finder or in an app to look and listen in, or what
+    /// has it there or in Safari is no text field.
+    private var onlyLooks: Bool {
+        guard let app else { return false }
+        if nothing { return app == FinderKeys.finder || Self.players.contains(app) }
+        guard let role, editable == false, subrole != kAXSearchFieldSubrole, !Self.fields.contains(role) else { return false }
+        return Self.players.contains(app) || app == Self.safari && role == Self.page
     }
 }
 
 extension DictationFocus {
+    /// - Parameter field: what macOS names, or nil when it names nothing.
     @MainActor
-    init(of field: AXUIElement) {
-        var owner: pid_t = 0
-        guard let front = NSWorkspace.shared.frontmostApplication, AXUIElementGetPid(field, &owner) == .success, owner == front.processIdentifier else { return }
-        app = front.bundleIdentifier
+    init(of field: AXUIElement?) {
         // Any other app is not asked further, so the words are no slower there.
-        guard let app, Self.apps.contains(app) else { return }
+        guard let front = NSWorkspace.shared.frontmostApplication, let name = front.bundleIdentifier, Self.knows(name) else { return }
+        guard let field else {
+            // Asked itself, an app that is only slow to answer is not taken for one without a field.
+            let element = AXUIElementCreateApplication(front.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.25)
+            var ref: CFTypeRef?
+            app = name
+            nothing = AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &ref) == .noValue
+            return
+        }
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(field, &owner) == .success, owner == front.processIdentifier else { return }
+        app = name
         role = AppWindows.text(field, kAXRoleAttribute)
         subrole = AppWindows.text(field, kAXSubroleAttribute)
         var settable: DarwinBoolean = false
@@ -1082,6 +1116,23 @@ extension DictationFocus {
         case .success: editable = settable.boolValue
         case .attributeUnsupported, .noValue: editable = false
         default: editable = nil
+        }
+        // A page that is written in as a whole, as in an old mail or blog editor, says so only here.
+        if role == Self.page, editable == false, AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue { editable = true }
+    }
+
+    /// Safari does not say what has the keyboard until it has been asked once, and a moment has
+    /// passed. So it is asked while you speak, and knows when the words are ready.
+    @MainActor
+    static func wake() {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == safari else { return }
+        let pid = front.processIdentifier
+        Task.detached(priority: .userInitiated) {
+            for element in [AXUIElementCreateSystemWide(), AXUIElementCreateApplication(pid)] {
+                AXUIElementSetMessagingTimeout(element, 0.25)
+                var ref: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &ref)
+            }
         }
     }
 }

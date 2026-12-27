@@ -205,8 +205,9 @@ and click a place to add it; on open land or at sea the time zone of that spot i
 new one takes the place of the last. Click a city first to replace that one, or type a name in Add City. Drag the small
 curve to try another time. The globe works without a connection. The cards can be turned off in Settings, Behavior.
 
-The weather is for the city your time zone is named after until you type one in Settings, Widgets. Write the country
-or the state after a comma if there are several, as in Paris, Texas, or pick one from Other Places beside the field.
+The weather is for the city your time zone is named after until you type one in Settings, Widgets. Short forms such as LA,
+SF or HCMC work too. If there are several, a larger one in your own country usually comes first. Write the country or the
+state after a comma for another, as in Paris, Texas, or pick one from Other Places beside the field.
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder. If Perch
 cannot read a part of the layout, or does not know a tile in it, the rest stays, and the file as it was is kept beside it as

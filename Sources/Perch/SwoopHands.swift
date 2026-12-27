@@ -191,8 +191,8 @@ enum SwoopEyes {
         return Spot(thing: own)
     }
 
-    /// What the keys go to. `around`: with what stands around it in a page.
-    static func hand(pid: pid_t, around: Bool = false) -> Hand {
+    /// What the keys go to. With what stands around it in a page, when one of these keys can do something there.
+    static func hand(pid: pid_t, pressing keys: [SwoopStroke] = []) -> Hand {
         let (app, title) = name(of: pid)
         let element = application(pid)
         var hand = Hand()
@@ -203,7 +203,8 @@ enum SwoopEyes {
             AXUIElementSetMessagingTimeout(focus, patience)
             let thing = describe(focus, app: app, name: title)
             hand.focus = thing
-            if around { hand.form = form(around: focus, thing) }
+            // In a field Space only writes, so there is nothing to find out.
+            if keys.contains(where: { $0.isReturn || ($0.presses && !thing.isText) }) { hand.form = form(around: focus, thing) }
         }
         hand.silent = answer == .cannotComplete
         if hand.silent { return hand }
@@ -778,8 +779,8 @@ final class SwoopHands: SwoopWorld {
     // MARK: Keys
 
     /// Where the keys go now. Throws when that is a place Swoop does not type in.
-    /// - Parameter around: whether to look at what stands around it as well.
-    private func hand(around: Bool = false) async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
+    /// - Parameter keys: what is to be pressed there.
+    private func hand(pressing keys: [SwoopStroke] = []) async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
         // A launcher left open would take the keys.
         if Launcher.shared.shown {
             Launcher.shared.hide()
@@ -789,20 +790,20 @@ final class SwoopHands: SwoopWorld {
         if SwoopRules.isClosed(app: app.bundleIdentifier ?? "", name: app.localizedName ?? "") { throw SwoopNo("A password manager is in front. Nothing is typed there. The user has to do that part.") }
         if app.processIdentifier == getpid() { throw SwoopNo("A window of Perch is in front. Use open_app to bring the app to the front that you want to type in.") }
         let pid = app.processIdentifier
-        return (app, await Task.detached { SwoopEyes.hand(pid: pid, around: around) }.value)
+        return (app, await Task.detached { SwoopEyes.hand(pid: pid, pressing: keys) }.value)
     }
 
     private static let secret = SwoopNo("A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). This was not done. Ask the user to do this part.")
 
     /// The same for something that would be written there. Throws when that is a password field.
-    private func writing(around: Bool = false) async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
+    private func writing(pressing keys: [SwoopStroke] = []) async throws -> (app: NSRunningApplication?, hand: SwoopEyes.Hand) {
         // An app needs a moment to say that a click or a Tab went to another field.
         let left = 0.25 - Date().timeIntervalSince(moved)
         if left > 0 { await Self.pause(left) }
-        var now = try await hand(around: around)
+        var now = try await hand(pressing: keys)
         if now.hand.silent {
             await Self.pause(0.5)
-            now = try await hand(around: around)
+            now = try await hand(pressing: keys)
         }
         let end = Date().addingTimeInterval(0.5)
         while around, !now.hand.silent, SwoopRules.isNameless(now.hand.focus), Date() < end {
@@ -886,7 +887,7 @@ final class SwoopHands: SwoopWorld {
         // Return and Space would press the button of a password question, and letters would fill it in.
         let writes = stroke.isReturn || stroke.writes
         // Return and Space also press what has the keyboard, or send the form it is in.
-        let (app, hand) = try await writes ? writing(around: stroke.presses) : hand()
+        let (app, hand) = try await writes ? writing(pressing: [stroke]) : hand()
         let code = code(stroke)
         if let code {
             var mods: UInt32 = 0
@@ -920,7 +921,7 @@ final class SwoopHands: SwoopWorld {
     }
 
     private func hold(_ strokes: [SwoopStroke], _ seconds: Double) async throws {
-        let (app, hand) = try await writing(around: strokes.contains(where: \.presses))
+        let (app, hand) = try await writing(pressing: strokes)
         let bundle = app?.bundleIdentifier ?? ""
         guard !strokes.contains(where: { $0.isReturn || $0.mods.contains(.command) || SwoopRules.key($0, front: bundle, focus: hand.focus, standard: hand.standard, form: hand.form) != nil }) else {
             throw SwoopNo("Return, shortcuts with Command and keys that need a question first are pressed with the key action, not held.")

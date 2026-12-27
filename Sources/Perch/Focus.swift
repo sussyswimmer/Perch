@@ -386,6 +386,8 @@ struct TogglesTile: View {
     @State private var dark = false
     @State private var icons = true
     @State private var dnd = UserDefaults.standard.bool(forKey: "toggles.dnd")
+    /// The shortcut for Focus runs.
+    @State private var switching = false
     @State private var wifi = false
     @ObservedObject private var system = SystemToggles.shared
 
@@ -473,7 +475,9 @@ struct TogglesTile: View {
 
     private func read() {
         dark = Self.isDark
-        icons = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop") as? Bool ?? true
+        // Many guides set this in Terminal as the word false. Finder takes that for off, and so does this.
+        let shown = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "CreateDesktop")
+        icons = shown as? Bool ?? (shown as? NSString)?.boolValue ?? true
         if chosen.contains("wifi") { wifi = CWWiFiClient.shared().interface()?.powerOn() ?? false }
         if chosen.contains(where: SystemToggles.ids.contains) { system.read() }
     }
@@ -524,11 +528,15 @@ struct TogglesTile: View {
             system.flip(other)
         default:
             // Focus has no switch an app may press. A shortcut named "Perch Focus", made once in
-            // Shortcuts with the action Set Focus (Toggle), does it.
+            // Shortcuts with the action Set Focus (Toggle), does it. A second click while it runs is
+            // left out: two at once end in any order, and the button would then show the wrong one.
+            guard !switching else { return }
+            switching = true
             dnd.toggle()
             let wanted = dnd
             Task {
                 let ran = await Task.detached(priority: .userInitiated) { runProcess("/usr/bin/shortcuts", ["run", "Perch Focus"]).status == 0 }.value
+                switching = false
                 if ran {
                     UserDefaults.standard.set(wanted, forKey: "toggles.dnd")
                 } else {
