@@ -33,3 +33,10 @@ choose() { tap 'AXTextField' 1 0.3; puppet key cmd+a; puppet type "$1"; sleep 1;
 detail() { dump | grep -E 'AXStaticText|AXCheckBox|AXButton' | grep -vE 'Finder"|AXButton desc="(Apps|Safari|Messages|Mail|Maps|Photos|FaceTime|Phone|Calendar|Contacts|Reminders|Notes|TV|Music|Games|App Store|iPhone Mirroring|System Settings|Downloads|Perch panel)"' | sed -E 's/ \{.*//' ; }
 # pane TITLE [n]: like settings, for a title that is also a tile in the dock
 pane() { open -a /Applications/Perch.app; sleep 1.2; puppet axpress "$1" --exact --role AXButton --n "${2:-0}"; sleep 0.8; }
+# reach REGEX: scrolls the pane until that line can be clicked, and says where it is
+reach() { local i p y; for i in $(seq 1 16); do p=$(axxy "$1"); [ -n "$p" ] || return 1; y=${p#* }; if [ "$y" -gt 230 ] && [ "$y" -lt 800 ]; then echo "$p"; return 0; fi; if [ "$y" -ge 800 ]; then puppet scroll 1070 600 -320; else puppet scroll 1070 600 320; fi; sleep 0.5; done; return 1; }
+flip() { reach "value=\"$1\"" >/dev/null || { echo "no option $1"; return 1; }; local p; p=$(dump | awk -v t="value=\"$1\"" 'index($0,t){f=1;next} f&&/AXSwitch/{print;exit}' | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' | awk '{print int($1+$3/2), int($2+$4/2)}'); [ -n "$p" ] || { echo "no switch $1"; return 1; }; puppet click $p; echo "flipped $1 at $p"; sleep 1.2; }
+press() { local p; p=$(reach "AXButton desc=\"$1\"") || { echo "no button $1"; return 1; }; puppet click $p; echo "pressed $1 at $p"; sleep 1.2; }
+on() { local k; for k in "$@"; do defaults write $D "$k" -bool true; done; }
+off() { local k; for k in "$@"; do defaults delete $D "$k" 2>/dev/null; done; }
+one() { local host="" ; [ "$1" = -host ] && { host=-currentHost; shift; }; local v; v=$(defaults $host read "$1" "$2" 2>/dev/null) && echo "  $1 $2 = $v ($(defaults $host read-type "$1" "$2" 2>/dev/null | sed 's/Type is //'))" || echo "  $1 $2 = not set"; }
