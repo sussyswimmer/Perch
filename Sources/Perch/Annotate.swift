@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreImage
 import SwiftUI
 
@@ -310,6 +311,8 @@ final class AnnotateModel: ObservableObject {
     }
 
     var canUndo: Bool { !steps.isEmpty }
+    /// True when closing the editor would lose something.
+    var changed: Bool { !marks.isEmpty || crop != nil }
 
     /// The finished picture: the marks drawn in, cut to the crop.
     func export() -> CGImage? {
@@ -368,9 +371,6 @@ struct AnnotateView: View {
         }
         .background(Film.ground)
         .environment(\.colorScheme, .dark)
-        .onExitCommand {
-            if model.editing != nil { model.commitText() } else { close() }
-        }
     }
 
     // MARK: Toolbar
@@ -604,6 +604,17 @@ private struct WordsField: NSViewRepresentable {
     }
 }
 
+/// The editor's window. Esc reaches it when nothing in it has the keyboard, which is nearly always.
+private final class AnnotateWindow: NSWindow {
+    var onEsc: () -> Void = {}
+
+    override func keyDown(with event: NSEvent) {
+        if Int(event.keyCode) == kVK_Escape { onEsc() } else { super.keyDown(with: event) }
+    }
+
+    override func cancelOperation(_ sender: Any?) { onEsc() }
+}
+
 @MainActor
 final class Annotator: NSObject, NSWindowDelegate {
     static let shared = Annotator()
@@ -617,7 +628,7 @@ final class Annotator: NSObject, NSWindowDelegate {
 
     func open(_ shot: Shot) {
         let model = AnnotateModel(shot)
-        let window = NSWindow(
+        let window = AnnotateWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 520),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false
         )
@@ -643,9 +654,31 @@ final class Annotator: NSObject, NSWindowDelegate {
         window.setContentSize(size)
         window.center()
         window.delegate = self
+        window.onEsc = { [weak window] in
+            if let window { Self.leave(window, model) }
+        }
         windows.append(window)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Esc: ends the words being typed, else closes the editor. It asks first when something was drawn.
+    private static func leave(_ window: NSWindow, _ model: AnnotateModel) {
+        guard window.attachedSheet == nil else { return }
+        guard model.editing == nil else { return model.commitText() }
+        guard model.changed else { return window.close() }
+        let alert = NSAlert()
+        alert.messageText = "Close without saving?"
+        alert.informativeText = "What you drew and cropped here is lost. Save or Done keeps it."
+        let close = alert.addButton(withTitle: "Close")
+        close.hasDestructiveAction = true
+        // Return alone does not throw it away. Esc is Cancel.
+        close.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { answer in
+            guard answer == .alertFirstButtonReturn else { return }
+            MainActor.assumeIsolated { window.close() }
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
