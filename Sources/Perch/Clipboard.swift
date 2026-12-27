@@ -951,7 +951,7 @@ enum SecretShapes {
         // GitHub, GitLab
         Shape("ghp_", .word, 30), Shape("gho_", .word, 30), Shape("ghu_", .word, 30), Shape("ghs_", .word, 30), Shape("ghr_", .word, 30),
         Shape("github_pat_", .word, 30), Shape("glpat-", .word, 20), Shape("gldt-", .word, 20), Shape("glrt-", .word, 20),
-        Shape("glptt-", .word, 20), Shape("glcbt-", .word, 20), Shape("glft-", .word, 20), Shape("glsoat-", .word, 20),
+        Shape("glptt-", .word, 20), Shape("glcbt-", .word, 20), Shape("glft-", .word, 20), Shape("glsoat-", .word, 20), Shape("gloas-", .word, 40),
         // Slack
         Shape("xoxb-", .word, 10), Shape("xoxp-", .word, 10), Shape("xoxa-", .word, 10), Shape("xoxr-", .word, 10), Shape("xoxs-", .word, 10),
         Shape("xoxc-", .word, 10), Shape("xoxd-", .word, 10), Shape("xoxe-", .word, 10), Shape("xapp-", .word, 20),
@@ -964,6 +964,7 @@ enum SecretShapes {
         Shape("sq0atp-", .word, 20), Shape("sq0csp-", .word, 20),
         // Models
         Shape("hf_", .plain, 30), Shape("gsk_", .plain, 40), Shape("xai-", .plain, 60), Shape("pplx-", .plain, 40), Shape("r8_", .plain, 37),
+        Shape("sk_", .hex, 40), Shape("nvapi-", .word, 40), Shape("csk-", .plain, 40), Shape("tvly-", .word, 20), Shape("lsv2_pt_", .word, 40), Shape("lsv2_sk_", .word, 40),
         // Packages, servers, tools
         Shape("npm_", .plain, 30), Shape("pypi-", .word, 40), Shape("dckr_pat_", .word, 20), Shape("dckr_oat_", .word, 20),
         Shape("dop_v1_", .hex, 64), Shape("doo_v1_", .hex, 64), Shape("dor_v1_", .hex, 64), Shape("hvs.", .word, 20), Shape("hvb.", .word, 20),
@@ -971,7 +972,12 @@ enum SecretShapes {
         Shape("sb_secret_", .word, 20), Shape("glsa_", .word, 32), Shape("sntrys_", .word, 40), Shape("sntryu_", .hex, 40),
         Shape("PMAK-", .word, 50), Shape("NRAK-", .capitals, 27), Shape("figd_", .word, 30),
         Shape("ntn_", .plain, 40), Shape("secret_", .plain, 43, exact: true), Shape("lin_api_", .plain, 32), Shape("lin_oauth_", .plain, 32),
-        Shape("ATATT3", .word, 60), Shape("AGE-SECRET-KEY-1", .capitals, 50),
+        Shape("ATATT3", .word, 60), Shape("AGE-SECRET-KEY-1", .capitals, 50), Shape("ops_eyJ", .word, 60), Shape("rubygems_", .hex, 48),
+        Shape("HRKU-", .word, 36), Shape("nfp_", .plain, 36), Shape("napi_", .plain, 60), Shape("sl.", .word, 100), Shape("sl.u.", .word, 100),
+        Shape("pscale_tkn_", .word, 32), Shape("pscale_pw_", .word, 32), Shape("dp.pt.", .plain, 40), Shape("pul-", .hex, 40), Shape("phx_", .plain, 40),
+        // A private key block in base 64, as Kubernetes keeps it: "-----BEGIN PRIVATE", with RSA, EC or OPENSSH
+        Shape("LS0tLS1CRUdJTiBQUklWQVRF", .plain, 20), Shape("LS0tLS1CRUdJTiBSU0EgUFJJVkFURS", .plain, 20),
+        Shape("LS0tLS1CRUdJTiBFQyBQUklWQVRF", .plain, 20), Shape("LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUg", .plain, 20),
     ]
     /// The shapes by their first byte.
     private static let byStart: [[Shape]] = {
@@ -981,7 +987,7 @@ enum SecretShapes {
     }()
     /// Keys that look like any other text and are known by the name in front of them, and their length.
     private static let named: [(name: [UInt8], length: Int)] = [
-        (Array("secretaccesskey".utf8), 40), (Array("privatekey".utf8), 44), (Array("accountkey".utf8), 88),
+        (Array("secretaccesskey".utf8), 40), (Array("secretkey".utf8), 40), (Array("privatekey".utf8), 44), (Array("accountkey".utf8), 88),
     ]
 
     private typealias Bytes = UnsafeBufferPointer<UInt8>
@@ -1007,6 +1013,8 @@ enum SecretShapes {
             while start < at, all[start] == 45 || all[start] == 95 { start += 1 }
             // So does the letter of a line break that is written out, as in "\n".
             if start > 0, all[start - 1] == 92, start < at, all[start] == 110 || all[start] == 114 || all[start] == 116 { start += 1 }
+            // And a sign that a link writes out, as in "token%3D".
+            if start > 0, all[start - 1] == 37, at - start > 2, isHex(all[start]), isHex(all[start + 1]) { start += 2 }
             guard at - start > 1 else { continue }
             for shape in byStart[Int(all[start])] where fits(shape, all, start) { return true }
             if isOther(all, start ..< at) { return true }
@@ -1062,6 +1070,11 @@ enum SecretShapes {
                 let number = Data(base64Encoded: Data(all[start ..< end]) + Data(repeating: 61, count: (4 - (end - start) % 4) % 4))
                 return last - end >= 35 && number?.allSatisfy(isDigit) == true
             }
+        case UInt8(ascii: "p"):
+            // Airtable: "pat", a name, a point and the key.
+            if end - start == 17, has(Array("pat".utf8), all, start), end < all.count, all[end] == 46 {
+                return run(all, end + 1) { isOf(.hex, $0) } - end == 65
+            }
         case UInt8(ascii: "P"):
             if has(Array("PRIVATE KEY-----".utf8), all, start) || has(Array("PRIVATE KEY BLOCK-----".utf8), all, start) { return true }
             if has(Array("PuTTY-User-Key-File-".utf8), all, start) { return true }
@@ -1070,7 +1083,15 @@ enum SecretShapes {
             if (8 ... 10).contains(end - start), all[word].allSatisfy(isDigit), has(Array(":AA".utf8), all, end) {
                 return run(all, end + 1, isWord) - end == 36
             }
+            // A Google sign-in that renews itself: "1//0" and the key.
+            if end - start >= 40, start >= 3, has(Array("1//0".utf8), all, start - 3) {
+                return isDrawn(all[word], digits: true)
+            }
         default: break
+        }
+        // Microsoft Entra: three characters, a digit, "Q~" and the key.
+        if end - start == 5, all[end - 1] == 81, isDigit(all[end - 2]), end < all.count, all[end] == 126 {
+            return run(all, end) { isWord($0) || $0 == 46 || $0 == 126 } - end >= 32
         }
         return isNamed(all, word)
     }
@@ -1101,6 +1122,8 @@ enum SecretShapes {
     private static func isPlain(_ byte: UInt8) -> Bool { isDigit(byte) || (byte | 32 >= 97 && byte | 32 <= 122) }
     private static func isWord(_ byte: UInt8) -> Bool { isPlain(byte) || byte == 95 || byte == 45 }
     private static func isBase64(_ byte: UInt8) -> Bool { isPlain(byte) || byte == 43 || byte == 47 || byte == 61 }
+
+    private static func isHex(_ byte: UInt8) -> Bool { isDigit(byte) || (byte | 32 >= 97 && byte | 32 <= 102) }
 
     private static func isOf(_ kind: Kind, _ byte: UInt8) -> Bool {
         switch kind {
