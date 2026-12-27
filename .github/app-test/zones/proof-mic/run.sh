@@ -30,3 +30,4 @@ room 110 "Control and Option" && { group controlOption function; usual controlOp
 room 110 "Control" && { group rightControl rightCommand; usual rightControl; swoopkey rightCommand; }
 room 110 "Hyper" && { group hyper rightOption; usual hyper; swoopkey rightOption; }
 section "end"; kill $WATCH $CAFF; echo "let-gos that Perch noticed by itself: $(unseen)"; quit; crashes; grep -v "let go unseen" "$OUT/perch-err.log" | tail -5; tally 25
+# run 1798407633
