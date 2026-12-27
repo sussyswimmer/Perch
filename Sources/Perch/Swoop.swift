@@ -988,8 +988,9 @@ struct SwoopPane: View {
                     SettingsStatus(text: "A key for " + service.title + " is in the Keychain", symbol: "key.fill")
                     Spacer(minLength: 8)
                     Button("Remove") {
-                        KeyVault.remove(service)
-                        hasKey = KeyVault.has(service)
+                        let owner = service
+                        // Another service may be chosen by the time it is gone.
+                        Task { if await KeyVault.remove(owner), owner == service { hasKey = false } }
                     }
                 }
             } else {
