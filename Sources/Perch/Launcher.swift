@@ -1667,11 +1667,11 @@ final class Launcher: ObservableObject {
         refresh()
     }
 
-    func say(_ text: String) {
+    func say(_ text: String, for seconds: Double = 2.6) {
         toast = text
         toastToken += 1
         let mine = toastToken
-        after(2.6) {
+        after(seconds) {
             if Launcher.shared.toastToken == mine { Launcher.shared.toast = nil }
         }
     }
@@ -1720,8 +1720,12 @@ final class Launcher: ObservableObject {
     @discardableResult
     func setHotkey(_ combo: KeyCombo?, for id: String) -> String {
         endRecording()
-        let note = changeHotkey(combo, for: id)
-        say(note)
+        var note = changeHotkey(combo, for: id)
+        // The keys are taken all the same, as in Settings, Shortcuts, but not without a word.
+        if let combo, LauncherStore.shared.hotkeys[id] == combo, let meaning = CommonShortcuts.meaning(combo) {
+            note += ". In other apps it is no longer " + meaning
+        }
+        say(note, for: note.count > 40 ? 6 : 2.6)
         return note
     }
 
