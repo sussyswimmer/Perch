@@ -280,6 +280,8 @@ final class AIChat: ObservableObject {
         update(id) { turn in
             switch piece {
             case .text(let more):
+                // Words that were on their way when Stop was pressed do not start the answer again.
+                guard !Task.isCancelled else { return }
                 if breakNext {
                     breakNext = false
                     if !turn.answer.isEmpty { turn.answer += "\n\n" }
