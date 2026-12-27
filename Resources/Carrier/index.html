@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-key="__KEY__" data-mac="__MAC__">
+<html lang="en" data-key="__KEY__" data-mac="__MAC__" data-limit="__LIMIT__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -156,6 +156,8 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
   var thumb = null;
 
   var mac = root.dataset.mac.indexOf('__') === 0 ? 'your Mac' : root.dataset.mac;
+  // The largest picture the Mac takes, in bytes.
+  var LIMIT = Number(root.dataset.limit) || Infinity;
   var state = 'checking', problem = '', canRetry = false;
   // `at` is the picture on its way, `sent` how many landed, `refused` the ones the Mac would not take.
   var queue = [], total = 0, at = 0, sent = 0, refused = [], part = 0, batch = '', flown = null, thumbURL = '';
@@ -257,6 +259,8 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
         }, 110);
         return;
       }
+      // A phone does not hear the Mac's no while it sends, and would stay at this picture for ever.
+      if (file.size > LIMIT) return reject({ status: 413, message: 'That picture is larger than 300 MB.' });
       var q = new URLSearchParams({ k: KEY, name: file.name || 'Picture', batch: batch, n: String(total - refused.length) });
       var x = new XMLHttpRequest();
       // A space comes out as "+" here, and the Mac reads that as a plus.

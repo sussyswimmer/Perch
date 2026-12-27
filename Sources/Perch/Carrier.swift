@@ -406,6 +406,7 @@ final class CarrierServer: @unchecked Sendable {
             }
             page = page.replacingOccurrences(of: "__KEY__", with: key)
             page = page.replacingOccurrences(of: "__MAC__", with: Self.escaped(macName))
+            page = page.replacingOccurrences(of: "__LIMIT__", with: String(Self.pictureLimit))
             respond(exchange, 200, type: html, body: Data(page.utf8))
         case ("GET", "/manifest.webmanifest"):
             guard allowed else { return respond(exchange, 403, error: "This code is old.") }
