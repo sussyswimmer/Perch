@@ -77,57 +77,23 @@ enum Hardware {
 @MainActor
 final class MediaKeys {
     static let shared = MediaKeys()
-    fileprivate var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    /// Event type 14 is the system-defined event the special keys send. MediaKeyTap decides on the
+    /// main thread, so the tap runs on the main run loop.
+    private let tap = KeyTap(name: "perch.media", mask: CGEventMask(1) << 14, onMain: true) { type, event in keepsMediaKey(type, event) }
 
     private init() {}
 
     func apply() {
-        let on = MediaKeyTap.shared.wanted && AX.trusted
-        if on, tap == nil {
-            // Event type 14 is the system-defined event the special keys send.
-            guard let port = CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                eventsOfInterest: CGEventMask(1) << 14, callback: mediaKeyEvent, userInfo: nil
-            ) else { return }
-            let made = CFMachPortCreateRunLoopSource(nil, port, 0)
-            CFRunLoopAddSource(CFRunLoopGetMain(), made, .commonModes)
-            CGEvent.tapEnable(tap: port, enable: true)
-            tap = port
-            source = made
-        } else if !on {
-            stopTap()
-        }
-    }
-
-    private func stopTap() {
-        guard let port = tap else { return }
-        CGEvent.tapEnable(tap: port, enable: false)
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        CFMachPortInvalidate(port)
-        tap = nil
-        source = nil
-    }
-
-    fileprivate func wake() {
-        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        if MediaKeyTap.shared.wanted, AX.trusted { tap.start() } else { tap.stop() }
     }
 }
 
-private func mediaKeyEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated { MediaKeys.shared.wake() }
-        }
-    } else if type.rawValue == 14, let key = NSEvent(cgEvent: event), key.subtype.rawValue == 8 {
-        let code = (key.data1 & 0xFFFF_0000) >> 16
-        let down = ((key.data1 & 0xFF00) >> 8) == 0xA
-        let repeated = key.data1 & 0x1 != 0
-        // The tap runs on the main run loop.
-        let kept = MainActor.assumeIsolated { MediaKeyTap.shared.take(code, down: down, repeated: repeated) }
-        if kept { return nil }
-    }
-    return Unmanaged.passUnretained(event)
+private func keepsMediaKey(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    guard type.rawValue == 14, let key = NSEvent(cgEvent: event), key.subtype.rawValue == 8 else { return false }
+    let code = (key.data1 & 0xFFFF_0000) >> 16
+    let down = ((key.data1 & 0xFF00) >> 8) == 0xA
+    let repeated = key.data1 & 0x1 != 0
+    return MainActor.assumeIsolated { MediaKeyTap.shared.take(code, down: down, repeated: repeated) }
 }
 
 // MARK: Loudness

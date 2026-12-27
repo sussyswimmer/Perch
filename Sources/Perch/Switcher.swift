@@ -196,8 +196,8 @@ final class WindowSwitcher: ObservableObject {
                 }
             }
             if watch == nil {
-                // The permission can come or go while Perch runs. A tap that outlives it can
-                // hold up the keyboard, so it is checked every few seconds.
+                // The permission can come or go while Perch runs. TapGuard closes the tap at once
+                // when it goes. This starts the switcher that waited for it, and ends one that is open.
                 watch = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
                     MainActor.assumeIsolated { WindowSwitcher.shared.syncTap() }
                 }
@@ -214,9 +214,10 @@ final class WindowSwitcher: ObservableObject {
 
     private func syncTap() {
         let wanted = Prefs.shared.switcher && AX.trusted
-        if wanted, !SwitcherTap.shared.running {
+        if wanted {
             SwitcherTap.shared.start()
-        } else if !wanted, SwitcherTap.shared.running {
+        } else {
+            // Also when it is closed already: TapGuard would open it again with the permission.
             SwitcherTap.shared.stop()
             if open { end() }
         }
@@ -928,17 +929,20 @@ final class SwitcherTap: @unchecked Sendable {
     static let shared = SwitcherTap()
 
     private let lock = NSLock()
-    private var port: CFMachPort?
-    private var loop: CFRunLoop?
+    private let tap = KeyTap(name: "perch.switcher", events: [.keyDown, .keyUp, .flagsChanged]) { type, event in
+        SwitcherTap.shared.handle(type, event)
+    }
     private var session = false
     /// Counts the sessions, so the controller can end the one it means and no other.
     private var number = 0
     /// Keys whose press was kept. Their release is kept too, and no other.
     private var swallowed = Set<Int64>()
 
-    private init() {}
+    private init() {
+        tap.reset = { [unowned self] in self.closed() }
+    }
 
-    var running: Bool { lock.withLock { port != nil } }
+    var running: Bool { tap.running }
 
     /// True from ⌘ Tab until ⌘ is let go. While it is, the tap keeps every key press.
     var active: Bool { lock.withLock { session } }
@@ -953,53 +957,28 @@ final class SwitcherTap: @unchecked Sendable {
     @discardableResult
     func start() -> Bool {
         guard !running else { return true }
-        let mask = CGEventMask(1) << CGEventType.keyDown.rawValue
-            | CGEventMask(1) << CGEventType.keyUp.rawValue
-            | CGEventMask(1) << CGEventType.flagsChanged.rawValue
-        guard let made = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-            eventsOfInterest: mask, callback: switcherTapEvent, userInfo: nil
-        ) else { return false }
-        // Off until its thread is ready, so no key press waits on a tap nobody serves yet.
-        CGEvent.tapEnable(tap: made, enable: false)
-        lock.withLock {
-            port = made
-            session = false
-            swallowed = []
-        }
-        let thread = Thread { [self] in
-            let current = CFRunLoopGetCurrent()
-            let wanted: Bool = lock.withLock {
-                guard port === made else { return false }
-                loop = current
-                return true
-            }
-            // A port that stop() has already closed gives no source.
-            let source: CFRunLoopSource? = CFMachPortCreateRunLoopSource(nil, made, 0)
-            guard wanted, let source else { return }
-            CFRunLoopAddSource(current, source, .commonModes)
-            CGEvent.tapEnable(tap: made, enable: true)
-            CFRunLoopRun()
-        }
-        thread.name = "perch.switcher"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-        return true
+        forget()
+        return tap.start()
     }
 
     func stop() {
-        let (made, current): (CFMachPort?, CFRunLoop?) = lock.withLock {
-            let pair = (port, loop)
-            port = nil
-            loop = nil
+        tap.stop()
+        forget()
+    }
+
+    private func forget() {
+        lock.withLock {
             session = false
             swallowed = []
-            return pair
         }
-        guard let made else { return }
-        CGEvent.tapEnable(tap: made, enable: false)
-        CFMachPortInvalidate(made)
-        if let current { CFRunLoopStop(current) }
+    }
+
+    /// The tap was closed under an open switcher: nobody would see ⌘ let go. A tap that only fell
+    /// for a moment goes on where it was.
+    private func closed() {
+        guard !running else { return }
+        if endSession() { send(.cancel) }
+        forget()
     }
 
     /// Ends the session. True when there was one.
@@ -1018,12 +997,8 @@ final class SwitcherTap: @unchecked Sendable {
     }
 
     /// True when the key press is the switcher's and must not reach the app in front.
-    fileprivate func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // macOS switched the tap off. While this object still has it, it goes back on.
-            if let made = lock.withLock({ port }) { CGEvent.tapEnable(tap: made, enable: true) }
-            return false
         case .flagsChanged:
             if !event.flags.contains(.maskCommand), endSession() { send(.commit) }
             return false
@@ -1095,10 +1070,6 @@ extension SwitcherTap {
         guard text.count == 1, let character = text.first, character.isLetter || character.isNumber || character == " " else { return nil }
         return text
     }
-}
-
-private func switcherTapEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
-    SwitcherTap.shared.handle(type, event) ? nil : Unmanaged.passUnretained(event)
 }
 
 // MARK: Views

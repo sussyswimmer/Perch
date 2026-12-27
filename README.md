@@ -426,6 +426,9 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Microphone | Dictation, and speaking to Swoop | Neither hears you; Swoop still takes typed requests |
 | Camera | The camera mirror | The mirror stays empty |
 
+Switch Accessibility off while Perch runs and those options let go of the keys and clicks within a second or two.
+They start again by themselves when it is back on.
+
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
 

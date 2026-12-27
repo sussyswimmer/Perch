@@ -843,6 +843,11 @@ final class SwoopWatch: @unchecked Sendable {
         let made = KeyTap(name: "perch.swoop", events: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] type, event in
             self?.handle(type, event) ?? false
         }
+        // Closed for a while although Perch may have it: Esc would not be seen, so Swoop stops.
+        // Without the permission its next step says what is wrong.
+        made.reset = { [weak self, weak made] in
+            if made?.running == false, AX.trusted { self?.tell(false) }
+        }
         guard made.start() else { return false }
         tap = made
         return true

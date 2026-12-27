@@ -13,7 +13,9 @@ struct WindowThumb: Identifiable {
 
 /// Accessibility helpers for focusing and closing one specific window of another app.
 enum AX {
-    static var trusted: Bool { AXIsProcessTrusted() }
+    /// macOS answers this from memory, and may go on saying yes after the permission was taken
+    /// away. TapGuard looks closer while it has a tap to lose.
+    static var trusted: Bool { AXIsProcessTrusted() && !TapGuard.shared.revoked }
 
     static func prompt() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
