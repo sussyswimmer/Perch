@@ -327,6 +327,28 @@ enum LauncherMatch {
     /// How well a name answers what was typed, or nil when it does not. The typed text is in
     /// lower case already.
     static func score(_ query: String, title: String, keywords: [String] = [], alias: String? = nil) -> Int? {
+        let found = asTyped(query, title: title, keywords: keywords, alias: alias)
+        let accents = !isASCII(query)
+        guard found ?? 0 < 50, accents || !isASCII(title) || !isASCII(alias ?? "") else { return found }
+        // "resume" finds Résumé and "résumé" finds Resume. A name with the accents that were typed
+        // comes before one without them.
+        guard let plain = asTyped(plain(query), title: plain(title), keywords: keywords, alias: alias.map(plain)) else { return found }
+        return max(found ?? 0, accents ? plain / 2 : plain)
+    }
+
+    private static func isASCII(_ text: String) -> Bool { text.utf8.allSatisfy { $0 < 128 } }
+
+    /// In lower case and without accents.
+    static func plain(_ text: String) -> String {
+        isASCII(text) ? text.lowercased() : text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    /// The words of a name in lower case.
+    static func words(_ name: String) -> [Substring] {
+        name.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == ":" || $0 == "." })
+    }
+
+    private static func asTyped(_ query: String, title: String, keywords: [String], alias: String?) -> Int? {
         guard !query.isEmpty else { return nil }
         if let alias, !alias.isEmpty {
             if alias == query { return 200 }
@@ -335,7 +357,7 @@ enum LauncherMatch {
         let name = title.lowercased()
         if name == query { return 120 }
         if name.hasPrefix(query) { return 100 }
-        let words = name.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == ":" || $0 == "." }).map(String.init)
+        let words = Self.words(name)
         if words.contains(where: { $0.hasPrefix(query) }) { return 80 }
         // "vsc" for Visual Studio Code.
         if query.count >= 2, String(words.compactMap(\.first)).hasPrefix(query) { return 70 }
@@ -351,6 +373,63 @@ enum LauncherMatch {
             return 30
         }
         return nil
+    }
+}
+
+/// What was typed with a slip or two in it, for when no name answers it as it stands: "saffari",
+/// "calender", "caclulator", and also "text edit" for TextEdit.
+struct MistypedName {
+    private let typed: [Character]
+    /// The slips it may hold: one from four letters on, two from eight.
+    private let most: Int
+
+    init?(_ query: String) {
+        typed = LauncherMatch.words(LauncherMatch.plain(query)).flatMap(Array.init)
+        guard typed.count >= 4 else { return nil }
+        most = typed.count >= 8 ? 2 : 1
+    }
+
+    /// How many letters are too many, missing, wrong or swapped with the next, against the name or
+    /// one of its words and what follows. nil for more than there may be. The first letter counts
+    /// as right, which keeps the names apart and the search quick.
+    func slips(in title: String) -> Int? {
+        let words = LauncherMatch.words(LauncherMatch.plain(title))
+        guard words.contains(where: { $0.first == typed[0] }) else { return nil }
+        var name: [Character] = []
+        var starts: [Int] = []
+        var ends: Set<Int> = []
+        for word in words {
+            starts.append(name.count)
+            name += word
+            ends.insert(name.count)
+        }
+        return starts.filter { name[$0] == typed[0] }.compactMap { slips(in: name, from: $0, ends: ends) }.min()
+    }
+
+    private func slips(in name: [Character], from start: Int, ends: Set<Int>) -> Int? {
+        let width = min(name.count - start, typed.count + most)
+        guard width >= typed.count - most else { return nil }
+        // Each row is one more typed letter, each column one more letter of the name.
+        var before: [Int] = []
+        var last = Array(0...width)
+        for row in 1...typed.count {
+            var now = [row]
+            for column in 1...width {
+                let letter = name[start + column - 1]
+                var count = min(last[column] + 1, now[column - 1] + 1, last[column - 1] + (typed[row - 1] == letter ? 0 : 1))
+                if row > 1, column > 1, typed[row - 1] == name[start + column - 2], typed[row - 2] == letter { count = min(count, before[column - 2] + 1) }
+                now.append(count)
+            }
+            if (now.min() ?? 0) > most { return nil }
+            before = last
+            last = now
+        }
+        // The name may go on after what was typed, when that is long enough to tell. A slip in the
+        // last letter counts only at the end of a word: before that the word is still being typed.
+        let found = (1...width).filter { column in
+            ends.contains(start + column) || (typed.count >= 6 && name[start + column - 1] == typed[typed.count - 1])
+        }
+        return found.map { last[$0] }.filter { $0 <= most }.min()
     }
 }
 

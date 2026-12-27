@@ -182,11 +182,25 @@ final class CustomShortcuts: ObservableObject {
 
     private static var fileURL: URL { LayoutStore.directory.appendingPathComponent("shortcuts.json") }
 
+    private var file: ListFile
+
     private init() {
-        bindings = (try? Data(contentsOf: Self.fileURL)).flatMap { try? JSONDecoder().decode([ShortcutBinding].self, from: $0) } ?? Self.standard
+        var file = ListFile(url: Self.fileURL)
+        let read = file.read(ShortcutBinding.self)
+        // Nothing left of a damaged file is as having none. A list that was emptied stays empty.
+        bindings = read.flatMap { $0.isEmpty && file.note != nil ? nil : $0 } ?? Self.standard
+        self.file = file
+        note = file.note
+        // A damaged file has another name now: what still read of it is written at once.
+        if file.kept != nil { save() }
     }
 
     private func save() {
+        if file.blocked {
+            file.tryAgain()
+            note = file.note
+        }
+        guard !file.blocked else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(bindings) else { return }
@@ -542,6 +556,7 @@ enum Phase13 {
         timer = nil
         HotkeyCenter.shared.enabled = false
         Swoop.shared.shutdown()
+        FloatingNotes.shared.saveIfNeeded()
         HotkeyCenter.shared.refresh()
         applyAll()
         WindowRing.shared.shutdown()

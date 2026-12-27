@@ -312,12 +312,12 @@ enum LauncherMath {
             map[city.lowercased().replacingOccurrences(of: "_", with: " ")] = id
         }
         let more = [
-            "sf": "America/Los_Angeles", "san francisco": "America/Los_Angeles", "la": "America/Los_Angeles", "seattle": "America/Los_Angeles", "pst": "America/Los_Angeles", "pdt": "America/Los_Angeles",
+            "sf": "America/Los_Angeles", "san francisco": "America/Los_Angeles", "la": "America/Los_Angeles", "seattle": "America/Los_Angeles", "california": "America/Los_Angeles", "pst": "America/Los_Angeles", "pdt": "America/Los_Angeles",
             "nyc": "America/New_York", "ny": "America/New_York", "boston": "America/New_York", "washington": "America/New_York", "est": "America/New_York", "edt": "America/New_York",
             "cst": "America/Chicago", "mst": "America/Denver", "ldn": "Europe/London", "uk": "Europe/London", "cet": "Europe/Paris", "utc": "UTC", "gmt": "UTC",
             "hcmc": "Asia/Ho_Chi_Minh", "saigon": "Asia/Ho_Chi_Minh", "ho chi minh city": "Asia/Ho_Chi_Minh", "hanoi": "Asia/Ho_Chi_Minh", "vietnam": "Asia/Ho_Chi_Minh",
-            "beijing": "Asia/Shanghai", "china": "Asia/Shanghai", "delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata", "india": "Asia/Kolkata", "ist": "Asia/Kolkata",
-            "japan": "Asia/Tokyo", "jst": "Asia/Tokyo", "korea": "Asia/Seoul", "sgt": "Asia/Singapore", "germany": "Europe/Berlin", "france": "Europe/Paris",
+            "beijing": "Asia/Shanghai", "china": "Asia/Shanghai", "delhi": "Asia/Kolkata", "new delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata", "india": "Asia/Kolkata", "ist": "Asia/Kolkata",
+            "japan": "Asia/Tokyo", "jst": "Asia/Tokyo", "korea": "Asia/Seoul", "sgt": "Asia/Singapore", "germany": "Europe/Berlin", "france": "Europe/Paris", "brazil": "America/Sao_Paulo",
         ]
         for (name, id) in more { map[name] = id }
         return map
@@ -326,7 +326,7 @@ enum LauncherMath {
     private static func zone(_ name: String) -> TimeZone? {
         let clean = name.trimmingCharacters(in: .whitespaces)
         if clean == "here" || clean == "local" { return .current }
-        return zones[clean].flatMap { TimeZone(identifier: $0) }
+        return zones[LauncherMatch.plain(clean)].flatMap { TimeZone(identifier: $0) }
     }
 
     private static func place(_ zone: TimeZone) -> String {
@@ -384,6 +384,16 @@ enum LauncherMath {
         date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
     }
 
+    /// The day meant by "until dec 25" once that day has passed: the one of next year. A date with
+    /// its year, and a day such as "last friday", stay as they are.
+    private static func coming(_ date: Date, typed: String) -> Date {
+        let calendar = Calendar.current
+        guard date < calendar.startOfDay(for: Date()),
+              match(typed, #"^(?:the )?(?:\p{L}+\.? \d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th|\.)? (?:of )?\p{L}+\.?|\d{1,2}[/.-]\d{1,2}\.?)$"#) != nil
+        else { return date }
+        return calendar.date(byAdding: .year, value: 1, to: date) ?? date
+    }
+
     private static func daysAway(_ date: Date) -> String {
         let calendar = Calendar.current
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: date)).day ?? 0
@@ -396,7 +406,8 @@ enum LauncherMath {
         let calendar = Calendar.current
         let units: [String: Calendar.Component] = ["day": .day, "week": .weekOfYear, "month": .month, "year": .year]
         // "days until dec 25"
-        if let parts = match(query, #"^(?:days? |time )?(?:until|till) (.+)$"#), let target = parse(parts[0]) {
+        if let parts = match(query, #"^(?:days? |time )?(?:until|till) (.+)$"#), let found = parse(parts[0]) {
+            let target = coming(found, typed: parts[0])
             let away = daysAway(target)
             return Calculator.Answer(text: away.replacingOccurrences(of: "In ", with: ""), detail: "Until " + long(target), copy: away.replacingOccurrences(of: "In ", with: ""))
         }

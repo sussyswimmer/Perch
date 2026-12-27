@@ -535,6 +535,7 @@ the Dock as it found it on quit.
 - `Sources/Perch/AssistantServer.swift`: what an assistant sees of Perch, an MCP server (`Perch --mcp`).
   `AssistantDoor.swift`: its way to the running Perch, and the buttons that connect an assistant
 - `Sources/Perch/Layout.swift`: tiles, Spaces, palettes and presets as data, saved as JSON
+- `Sources/Perch/ListFile.swift`: how the snippets, the shortcuts and the floating notes are read, also from a damaged file
 - `Sources/Perch/Migrations.swift`: the legacy tile table, so a saved layout or notch panel still reads after a tile
   kind is retired, `--layout-check`, and the heal that runs once at launch: it puts back what features that left
   Perch changed outside it and moves their settings to what took their place
@@ -687,6 +688,9 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
   on the screen (English, Vietnamese, Chinese where macOS reads them).
 - The launcher answers a line as the calculator does: sums ("12*8.5", "15% of 230"), units ("5 km to mi") and currencies ("45 usd to
   vnd", rates from open.er-api.com, kept twelve hours, with their time shown). Return copies the answer.
+- The launcher's snippets and floating notes and your own shortcuts are one file each in `~/Library/Application Support/Perch`
+  (`snippets.json`, `notes.json`, `shortcuts.json`). If one is damaged, what still reads of it goes on and the file as it
+  was stays beside the new one as `snippets-unreadable-<time>.json` and so on.
 - Music: colors from the album art (optional), a menu of sound outputs, a sleep timer that fades the volume, and
   Spotify's Up Next. The queue needs an app of your own at developer.spotify.com with the redirect address
   `perch://spotify`; its Client ID goes in Settings, and the token is kept in the Keychain.

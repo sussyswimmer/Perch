@@ -440,12 +440,13 @@ struct ShortcutRecorder: View {
     let combo: KeyCombo?
     var width: CGFloat = 104
     let onChange: (KeyCombo?) -> Void
-    @State private var recording = false
-    @State private var monitor: Any?
+    @ObservedObject private var keys = KeyRecording.shared
+    @State private var id = UUID()
+    private var recording: Bool { keys.owner == id }
 
     var body: some View {
         HStack(spacing: 4) {
-            Button(action: toggle) {
+            Button { recording ? keys.stop(id) : keys.start(id, onChange) } label: {
                 Text(recording ? "Type the keys" : combo?.display ?? "Record")
                     .font(.system(size: 12, weight: combo == nil || recording ? .regular : .semibold))
                     .foregroundStyle(recording ? Film.ink : combo == nil ? Film.secondary : Film.ink)
@@ -469,39 +470,68 @@ struct ShortcutRecorder: View {
                 .help("Remove the shortcut")
             }
         }
-        .onDisappear(perform: stop)
+        .onDisappear { keys.stop(id) }
     }
+}
 
-    private func toggle() {
-        recording ? stop() : start()
-    }
+/// The recording of a key combination under way, one at most: a second recorder ends the first.
+/// It also ends when its window is closed or another one is used. A closed window of Perch keeps
+/// its views, which hear nothing of it, and no hot key works while a recording goes on.
+@MainActor
+final class KeyRecording: ObservableObject {
+    static let shared = KeyRecording()
+    /// The recorder that waits for keys.
+    @Published private(set) var owner: UUID?
+    private var onChange: ((KeyCombo?) -> Void)?
+    private var monitor: Any?
+    private var watches: [NSObjectProtocol] = []
 
-    private func start() {
-        recording = true
+    private init() {}
+
+    func start(_ id: UUID, _ onChange: @escaping (KeyCombo?) -> Void) {
+        stop()
+        owner = id
+        self.onChange = onChange
         // The keys that are hot keys now must reach this window while one is being recorded.
         HotkeyCenter.shared.paused = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let bare = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
-            if event.keyCode == 53, bare {
-                stop()
-            } else if event.keyCode == 51 || event.keyCode == 117, bare {
-                stop()
-                onChange(nil)
-            } else if let made = KeyCombo(event: event) {
-                stop()
-                onChange(made)
-            } else {
-                NSSound.beep()
-            }
+            MainActor.assumeIsolated { KeyRecording.shared.take(event) }
             return nil
+        }
+        let window = NSApp.keyWindow
+        watches = [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { KeyRecording.shared.stop() }
+            }
         }
     }
 
-    private func stop() {
+    /// Ends the recording, or with an id only the one of that recorder.
+    func stop(_ id: UUID? = nil) {
+        guard owner != nil, id == nil || id == owner else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if recording { HotkeyCenter.shared.paused = false }
-        recording = false
+        watches.forEach { NotificationCenter.default.removeObserver($0) }
+        watches = []
+        onChange = nil
+        owner = nil
+        HotkeyCenter.shared.paused = false
+    }
+
+    private func take(_ event: NSEvent) {
+        let bare = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        let tell = onChange
+        if event.keyCode == 53, bare {
+            stop()
+        } else if event.keyCode == 51 || event.keyCode == 117, bare {
+            stop()
+            tell?(nil)
+        } else if let made = KeyCombo(event: event) {
+            stop()
+            tell?(made)
+        } else {
+            NSSound.beep()
+        }
     }
 }
 

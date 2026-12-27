@@ -157,7 +157,8 @@ final class AIChat: ObservableObject {
         breakNext = false
     }
 
-    /// Stops the answer being written. What has arrived stays.
+    /// Stops the answer being written and what the model still had to do. What has arrived stays,
+    /// and so does what was done.
     func cancel() {
         task?.cancel()
         task = nil
@@ -215,6 +216,10 @@ final class AIChat: ObservableObject {
                     self.acting = true
                     var done: [(call: Call, outcome: AIControl.Outcome)] = []
                     for call in reply.calls {
+                        // Most of what a call does never leaves the main thread. This pause lets a
+                        // click on Stop come in, and Stop ends what is left of the list too.
+                        try? await Task.sleep(for: .milliseconds(50))
+                        guard !Task.isCancelled else { return }
                         let outcome: AIControl.Outcome
                         if let input = call.input {
                             outcome = await AIControl.run(call.name, input)
@@ -228,6 +233,7 @@ final class AIChat: ObservableObject {
                         }
                         done.append((call, outcome))
                     }
+                    guard !Task.isCancelled else { return }
                     messages += AIChat.results(done, for: provider)
                     self.breakNext = true
                 }

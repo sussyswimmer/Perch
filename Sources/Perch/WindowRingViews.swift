@@ -160,6 +160,8 @@ struct RingKeyRecorder: View {
     @State private var down: [UInt16] = []
     @State private var taken: [UInt16] = []
     @State private var shift = false
+    /// Ends the recorder that waits now. One at a time, or the first takes the keys of the second.
+    private static var ending: (@MainActor () -> Void)?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -187,6 +189,8 @@ struct RingKeyRecorder: View {
             .help("Remove the keys")
         }
         .onDisappear(perform: stop)
+        // Its window closed or left: the monitor would go on taking the keys of every Perch window.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
     }
 
     private var label: String {
@@ -197,6 +201,8 @@ struct RingKeyRecorder: View {
     }
 
     private func start() {
+        Self.ending?()
+        Self.ending = stop
         recording = true
         down = []
         taken = []
@@ -233,6 +239,7 @@ struct RingKeyRecorder: View {
     private func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if recording { Self.ending = nil }
         recording = false
     }
 }
