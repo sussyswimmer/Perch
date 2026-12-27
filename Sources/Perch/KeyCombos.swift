@@ -823,23 +823,36 @@ final class TapGuard: @unchecked Sendable {
     private let lock = NSLock()
     private var taps: [ObjectIdentifier: Held] = [:]
     private var gone = false
+    /// Until then AXIsProcessTrusted is not asked: a change was announced and may not count yet.
+    private var unsettled: TimeInterval = 0
+    /// What it said last.
+    private var said = false
 
     // These are used on the queue only.
     private var timer: DispatchSourceTimer?
-    private var listening = false
     private var trusted = true
     private var beat = 0
     /// Looks to come that have to be close ones.
     private var alert = 0
     /// The taps may be from before the permission went and came back.
     private var stale = false
-    /// Until then AXIsProcessTrusted is not asked: a change was announced and may not count yet.
-    private var unsettled: TimeInterval = 0
 
-    private init() {}
+    private init() { queue.async { self.listen() } }
 
     /// True from the moment the permission was found gone until it is back.
     var revoked: Bool { lock.withLock { gone } }
+
+    /// Whether Perch has the permission. Nobody asks macOS past this: just after a change was
+    /// announced it gives the last answer again, see `changed`.
+    var allowed: Bool {
+        let known: Bool? = lock.withLock { gone ? false : Self.clock < unsettled ? said : nil }
+        if let known { return known }
+        let now = AXIsProcessTrusted()
+        lock.withLock { said = now }
+        return now
+    }
+
+    private var settled: Bool { lock.withLock { Self.clock >= unsettled } }
 
     // MARK: What the taps ask
 
@@ -867,7 +880,7 @@ final class TapGuard: @unchecked Sendable {
 
     /// macOS switched a tap off. True when it goes back on at once.
     func mayWake(_ tap: KeyTap) -> Bool {
-        guard Self.permitted() else {
+        guard permitted() else {
             revoke()
             return false
         }
@@ -889,10 +902,8 @@ final class TapGuard: @unchecked Sendable {
     /// Whether macOS lets Perch have a tap right now. AXIsProcessTrusted answers from memory, and
     /// after Perch was taken off the list it goes on saying yes. So a tap is asked for and closed
     /// again at once: without the permission macOS gives none.
-    private static func permitted() -> Bool { AXIsProcessTrusted() && givesTap() }
-
-    private static func givesTap() -> Bool {
-        guard let test = CGEvent.tapCreate(
+    private func permitted() -> Bool {
+        guard !settled || AXIsProcessTrusted(), let test = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(1) << CGEventType.keyDown.rawValue,
             callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil
@@ -911,10 +922,9 @@ final class TapGuard: @unchecked Sendable {
             timer = nil
             return
         }
-        listen()
-        trusted = AXIsProcessTrusted()
-        // What was heard before is about taps that are gone.
-        alert = 0
+        trusted = allowed
+        // What was heard before is about taps that are gone, unless it was just now.
+        alert = settled ? 0 : 6
         stale = false
         let made = DispatchSource.makeTimerSource(queue: queue)
         made.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
@@ -926,8 +936,8 @@ final class TapGuard: @unchecked Sendable {
     /// The quick look costs next to nothing. A close one asks macOS for a tap, so it comes only
     /// when there is a reason, and now and then in case nobody gave one.
     private func look() {
-        guard Self.clock >= unsettled else {
-            if !revoked, !Self.givesTap() { revoke() }
+        guard settled else {
+            if !revoked, !permitted() { revoke() }
             return
         }
         let now = AXIsProcessTrusted()
@@ -938,7 +948,7 @@ final class TapGuard: @unchecked Sendable {
         if !now {
             revoke()
         } else if close {
-            if Self.permitted() { restore() } else { revoke() }
+            if permitted() { restore() } else { revoke() }
             if stale, alert == 0 { renew() }
         }
         wakeRested()
@@ -952,34 +962,36 @@ final class TapGuard: @unchecked Sendable {
     /// runs, with the permission long back. So for a second only a tap is asked for, and only
     /// while there are taps to close: a few times soon, because macOS loses every key until then.
     private func changed(accessibility: Bool) {
-        guard timer != nil else { return }
-        alert = 6
-        unsettled = Self.clock + 1
-        // Off and on again may both fall between two looks.
-        if accessibility, !revoked { stale = true }
-        look()
+        // Also for a tap that starts only now.
         for wait in [0.05, 0.15, 0.4] {
             queue.asyncAfter(deadline: .now() + wait) { if self.timer != nil { self.look() } }
         }
+        guard timer != nil else { return }
+        alert = 6
+        // Off and on again may both fall between two looks.
+        if accessibility, !revoked { stale = true }
+        look()
     }
 
-    private func heard() { queue.async { self.changed(accessibility: true) } }
+    /// At once, so that nobody asks before the queue gets to it.
+    private func heard(accessibility: Bool) {
+        lock.withLock { unsettled = Self.clock + 1 }
+        queue.async { self.changed(accessibility: accessibility) }
+    }
 
     private typealias Register = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<Int32>, DispatchQueue, @escaping @convention(block) (Int32) -> Void) -> UInt32
 
     /// Two notices: one for a change of Accessibility, one for a change of any permission. Neither
     /// is promised by macOS. Without them the looks of the timer remain.
     private func listen() {
-        guard !listening else { return }
-        listening = true
         DispatchQueue.main.async {
             DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { _ in
-                TapGuard.shared.heard()
+                TapGuard.shared.heard(accessibility: true)
             }
         }
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_register_dispatch") else { return }
         var token: Int32 = 0
-        _ = unsafeBitCast(symbol, to: Register.self)("com.apple.tcc.access.changed", &token, queue) { [weak self] _ in self?.changed(accessibility: false) }
+        _ = unsafeBitCast(symbol, to: Register.self)("com.apple.tcc.access.changed", &token, queue) { [weak self] _ in self?.heard(accessibility: false) }
     }
 
     /// The permission is gone. Every tap is closed before anything else is done.
