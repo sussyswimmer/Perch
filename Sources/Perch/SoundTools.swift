@@ -342,6 +342,19 @@ final class AppVolumes: ObservableObject {
         if let data = try? JSONEncoder().encode(levels) { UserDefaults.standard.set(data, forKey: "sound.levels") }
     }
 
+    /// Before, "Safari Graphics and Media" had a line of its own on some Macs. What was set there goes on for
+    /// the app the service works for, unless that has its own.
+    private func handOver(_ service: String, to id: String) {
+        if let level = levels.removeValue(forKey: service) {
+            if levels[id] == nil { levels[id] = level }
+            save()
+        }
+        if let index = pinned.firstIndex(of: service) {
+            if pinned.contains(id) { pinned.remove(at: index) } else { pinned[index] = id }
+            UserDefaults.standard.set(pinned.joined(separator: "\n"), forKey: "sound.pinned")
+        }
+    }
+
     private func gain(_ id: String) -> Float { muted.contains(id) ? 0 : Float(level(id)) }
     private func wantsRoute(_ id: String) -> Bool { muted.contains(id) || levels[id] != nil }
 
@@ -364,8 +377,9 @@ final class AppVolumes: ObservableObject {
         let me = ProcessInfo.processInfo.processIdentifier
         let running = NSWorkspace.shared.runningApplications.filter { $0.bundleURL != nil && $0.processIdentifier != me && $0.activationPolicy != .prohibited }
         let roots = running.compactMap { app -> (path: String, name: String)? in
-            // Not Perch, and not a helper of it: what they play is no app's.
-            guard let url = app.bundleURL, url.path != Bundle.main.bundlePath else { return nil }
+            // Not Perch, and not a helper of it: what they play is no app's. macOS also counts the service that
+            // plays the pages of Safari as an app, "Safari Graphics and Media". Its sound is Safari's.
+            guard let url = app.bundleURL, url.path != Bundle.main.bundlePath, url.pathExtension != "xpc" else { return nil }
             return (url.path, app.localizedName ?? url.deletingPathExtension().lastPathComponent)
         }
         var found: [String: App] = [:]
@@ -377,6 +391,9 @@ final class AppVolumes: ObservableObject {
                       roots.filter { path.hasPrefix($0.path + "/") }.min { $0.path.count < $1.path.count }
                   })
             else { continue }
+            if let service = running.first(where: { $0.processIdentifier == pid })?.bundleURL, service.pathExtension == "xpc" {
+                handOver(service.path, to: owner.path)
+            }
             let playing = (AudioHW.get(object, kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal, UInt32(0)) ?? 0) != 0
             var entry = found[owner.path] ?? App(id: owner.path, name: owner.name, objects: [], playing: false)
             entry.objects.append(object)
