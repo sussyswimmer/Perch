@@ -22,6 +22,11 @@ struct ListeningPort: Identifiable, Equatable {
     let address: String
     let pid: pid_t
     let command: String
+    /// False when only this Mac reaches it: it listens at an address of the Mac to itself. The last
+    /// one is what lsof makes of fe80::1 on that interface.
+    var open: Bool {
+        !(address.hasPrefix("127.") || address.hasPrefix("[::ffff:127.") || ["localhost", "[::1]", "[fe80:1::1]"].contains(address))
+    }
 }
 
 @MainActor
@@ -87,7 +92,12 @@ final class ProcessTools: ObservableObject {
             case "n":
                 guard let colon = value.lastIndex(of: ":"), let port = Int(value[value.index(after: colon)...]) else { continue }
                 let entry = ListeningPort(port: port, address: String(value[..<colon]), pid: pid, command: command)
-                if !out.contains(where: { $0.port == port && $0.pid == pid }) { out.append(entry) }
+                // At several addresses, the one that other devices reach is the one to tell of.
+                if let known = out.firstIndex(where: { $0.port == port && $0.pid == pid }) {
+                    if entry.open, !out[known].open { out[known] = entry }
+                } else {
+                    out.append(entry)
+                }
             default: break
             }
         }

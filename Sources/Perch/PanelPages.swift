@@ -174,7 +174,7 @@ struct PortsPage: View {
                             Text(String(port.port)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(PanelStyle.text).frame(width: 52, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(port.command).font(PanelStyle.title).foregroundStyle(PanelStyle.text).lineLimit(1)
-                                Text(port.address == "*" ? "Open to the network" : "This Mac only").font(PanelStyle.caption).foregroundStyle(port.address == "*" ? PanelStyle.warn : PanelStyle.faint)
+                                Text(port.open ? "Open to the network" : "This Mac only").font(PanelStyle.caption).foregroundStyle(port.open ? PanelStyle.warn : PanelStyle.faint)
                             }
                             Spacer(minLength: 4)
                             Button { tools.free(port) } label: {
