@@ -45,6 +45,19 @@ enum AXWindow {
         return nil
     }
 
+    /// The window under a point of the screen, in AppKit's coordinates, and its frame, as the window server
+    /// has them. No app is asked, so this is right at once and costs next to nothing.
+    @MainActor
+    static func under(_ point: CGPoint) -> (number: CGWindowID, frame: CGRect)? {
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard number > 0,
+              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [[String: Any]])?.first,
+              let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
+              let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"]
+        else { return nil }
+        return (CGWindowID(number), CGRect(x: x, y: y, width: width, height: height))
+    }
+
     private static func child(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success,

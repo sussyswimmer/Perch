@@ -749,6 +749,10 @@ final class WindowDragSnap {
         var snaps = false
         /// Whether the window was where Perch had put it when the drag began.
         var placed = false
+        /// The window under the pointer when the button went down, and its frame.
+        var under: (number: CGWindowID, frame: CGRect)?
+        /// What the window goes back to when the drag gives it a place.
+        var before: WindowMover.Before?
     }
 
     private var monitors: [Any] = []
@@ -788,11 +792,17 @@ final class WindowDragSnap {
         WindowPreview.shared.hide()
     }
 
+    /// What a window goes back to that is in the hand now, for keys pressed during the drag.
+    func before(_ window: AXUIElement) -> WindowMover.Before? {
+        guard let drag, drag.moving, let held = drag.window, CFEqual(held, window) else { return nil }
+        return drag.before
+    }
+
     private func pointer(_ type: NSEvent.EventType) {
         let mouse = NSEvent.mouseLocation
         switch type {
         case .leftMouseDown:
-            drag = Drag(start: mouse)
+            drag = Drag(start: mouse, under: AXWindow.under(mouse))
             turn += 1
         case .leftMouseDragged:
             guard var now = drag else { return }
@@ -801,13 +811,15 @@ final class WindowDragSnap {
                 guard abs(mouse.x - now.start.x) > 6 || abs(mouse.y - now.start.y) > 6 else { return }
                 now.resolved = true
                 now.snaps = snapping
-                // The window under the place the drag began. Asked once per drag.
-                let point = CGPoint(x: now.start.x, y: AXWindow.mainHeight - now.start.y)
-                if let window = AXWindow.at(point), !AXWindow.isFullScreen(window), let frame = AXWindow.frame(window) {
+                if let window = Self.grabbed(now, at: mouse), !AXWindow.isFullScreen(window), let frame = AXWindow.frame(window) {
                     now.window = window
                     now.origin = frame
                     let way = CGSize(width: abs(mouse.x - now.start.x), height: abs(mouse.y - now.start.y))
                     now.placed = WindowMover.shared.wasPlaced(window, at: frame, dragged: way)
+                    // By now the window has moved a little. Where it was is what the first press found.
+                    var first = frame
+                    if let under = now.under, under.number == AX.number(of: window), under.frame.size == frame.size { first = under.frame }
+                    now.before = WindowMover.shared.before(window, at: first, placed: now.placed)
                 }
             }
             guard let window = now.window else { return }
@@ -848,13 +860,24 @@ final class WindowDragSnap {
             }
             WindowPreview.shared.hide()
             let screen = WindowMover.screen(at: mouse)
+            let before = ended.before
             // A moment for the app to finish its own drag before the window is moved again.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                MainActor.assumeIsolated { WindowMover.shared.perform(zone, on: window, screen: screen) }
+                MainActor.assumeIsolated { WindowMover.shared.perform(zone, on: window, screen: screen, before: before) }
             }
         default:
             break
         }
+    }
+
+    /// The window the drag began on. Asked once per drag. A quick hand has pulled it from under that place
+    /// by now: then it is under the pointer, and its number says that it is the one that was pressed.
+    private static func grabbed(_ drag: Drag, at mouse: CGPoint) -> AXUIElement? {
+        func window(_ place: CGPoint) -> AXUIElement? { AXWindow.at(CGPoint(x: place.x, y: AXWindow.mainHeight - place.y)) }
+        let first = window(drag.start)
+        guard let pressed = drag.under?.number, first.flatMap(AX.number(of:)) != pressed else { return first }
+        if let other = window(mouse), AX.number(of: other) == pressed { return other }
+        return first
     }
 
     /// A window Perch placed goes back to the size it had before, under the pointer at the same
@@ -953,6 +976,8 @@ final class WindowStash {
         let window: AXUIElement
         let pid: pid_t
         let side: Side
+        /// What Size Before and Undo go back to.
+        let origin: WindowMover.Before
         /// Where the window sits while it is out, whole on the screen.
         var shown: CGRect
         /// Where it waits, with a strip at the edge of the screen.
@@ -976,6 +1001,9 @@ final class WindowStash {
         didSet { keep() }
     }
     private var monitors: [Any] = []
+    private var screens: NSObjectProtocol?
+    /// The look at the edges that comes a moment after the displays changed.
+    private var look: DispatchWorkItem?
     private var recovered = false
 
     private init() {}
@@ -997,11 +1025,24 @@ final class WindowStash {
         return CGRect(x: x.rounded(), y: y.rounded(), width: frame.width, height: height)
     }
 
+    /// Where a window that waits here is while it is out: whole, at the same side of the screen.
+    private func shownFrame(for hidden: CGRect, side: Side, on screen: NSScreen) -> CGRect {
+        let area = WindowMover.shared.area(of: screen)
+        let gap = CGFloat(SystemPrefs.shared.tilingGap)
+        let width = min(hidden.width, area.width)
+        return CGRect(x: side == .left ? area.minX + gap : area.maxX - width - gap, y: hidden.minY, width: width, height: hidden.height)
+    }
+
+    /// What a window that is stashed goes back to with Size Before and Undo. Nil for any other.
+    func before(_ window: AXUIElement) -> WindowMover.Before? {
+        entries.first { CFEqual($0.window, window) }?.origin
+    }
+
     /// Stashes a window, or brings back one that is stashed.
     func toggle(_ window: AXUIElement, side: Side) {
         if let index = entries.firstIndex(where: { CFEqual($0.window, window) }) {
             let entry = entries.remove(at: index)
-            if let now = AXWindow.frame(window) { WindowMover.shared.move(window, from: now, to: entry.shown) }
+            if let now = AXWindow.frame(window) { WindowMover.shared.move(window, from: now, to: WindowMover.shared.reachable(entry.shown)) }
             watch()
             return
         }
@@ -1013,34 +1054,61 @@ final class WindowStash {
             NoticeCenter.shared.post(.info(symbol: side == .left ? "arrow.left.to.line" : "arrow.right.to.line", title: "No edge to stash at", detail: "Another display is past that side"), hold: 3)
             return
         }
-        let area = WindowMover.shared.area(of: screen)
-        let gap = CGFloat(SystemPrefs.shared.tilingGap)
-        let width = min(frame.width, area.width)
-        let shown = CGRect(x: side == .left ? area.minX + gap : area.maxX - width - gap, y: hidden.minY, width: width, height: hidden.height)
+        let shown = shownFrame(for: hidden, side: side, on: screen)
         var pid: pid_t = 0
         AXUIElementGetPid(window, &pid)
-        entries.append(Entry(window: window, pid: pid, side: side, shown: shown, hidden: hidden))
-        WindowMover.shared.move(window, from: frame, to: hidden) { landed in
-            // An app may keep its window from going all the way: where it stopped is where it waits.
-            WindowStash.shared.update(window) { $0.hidden = landed }
-        }
+        entries.append(Entry(window: window, pid: pid, side: side, origin: WindowMover.shared.before(window, at: frame), shown: shown, hidden: hidden))
+        wait(window, from: frame, at: hidden)
         focusAnother(than: window)
         watch()
     }
 
-    func forget(_ window: AXUIElement) {
-        guard entries.contains(where: { CFEqual($0.window, window) }) else { return }
+    /// The window has another place now. Returns what it goes back to, when it was stashed.
+    @discardableResult
+    func forget(_ window: AXUIElement) -> WindowMover.Before? {
+        guard let origin = before(window) else { return nil }
         entries.removeAll { CFEqual($0.window, window) }
         watch()
+        return origin
+    }
+
+    /// The displays changed. A window waits at the same side of a screen that is there now. One that has no
+    /// edge to wait at any more comes back whole, and one that was out stays where it is.
+    private func settle() {
+        let mover = WindowMover.shared
+        for entry in entries {
+            guard let screen = mover.screen(of: entry.shown), let now = AXWindow.frame(entry.window) else { continue }
+            let hidden = entry.out ? nil : hiddenFrame(for: entry.shown, side: entry.side, on: screen)
+            guard let hidden else {
+                forget(entry.window)
+                mover.move(entry.window, from: now, to: mover.reachable(entry.out ? now : entry.shown))
+                continue
+            }
+            let shown = shownFrame(for: hidden, side: entry.side, on: screen)
+            // The same edge as before: what the app made of the two frames stands.
+            let edge = entry.side == .left ? shown.minX - entry.shown.minX : shown.maxX - entry.shown.maxX
+            if abs(edge) < 3, abs(shown.minY - entry.shown.minY) < 3, WindowMover.close(now, entry.hidden) { continue }
+            update(entry.window) { $0.shown = shown }
+            wait(entry.window, from: now, at: hidden)
+        }
+    }
+
+    /// Takes a window to the edge. An app may keep it from going all the way: where it stopped is where it waits.
+    private func wait(_ window: AXUIElement, from now: CGRect, at hidden: CGRect) {
+        update(window) { $0.hidden = hidden }
+        WindowMover.shared.move(window, from: now, to: hidden) { landed in
+            WindowStash.shared.update(window) { $0.hidden = landed }
+        }
     }
 
     /// Brings every stashed window back, at once.
     func releaseAll() {
         guard !entries.isEmpty else { return }
         for entry in entries {
-            AXWindow.setFrame(entry.window, entry.shown)
+            let shown = WindowMover.shared.reachable(entry.shown)
+            AXWindow.setFrame(entry.window, shown)
             // Stops a glide still on its way to the edge, which would take the window back there.
-            WindowGlide.shared.run(entry.window, from: entry.shown, to: entry.shown, animated: false, fps: 60) { _ in }
+            WindowGlide.shared.run(entry.window, from: shown, to: shown, animated: false, fps: 60) { _ in }
         }
         entries = []
         watch()
@@ -1062,7 +1130,7 @@ final class WindowStash {
             guard let shown = rect(item.shown), let hidden = rect(item.hidden) else { continue }
             for window in AppWindows.list(item.pid) {
                 guard let frame = AXWindow.frame(window), abs(frame.minX - hidden.minX) < 8, abs(frame.minY - hidden.minY) < 8 else { continue }
-                AXWindow.setFrame(window, shown)
+                AXWindow.setFrame(window, WindowMover.shared.reachable(shown))
                 break
             }
         }
@@ -1096,10 +1164,27 @@ final class WindowStash {
                 MainActor.assumeIsolated { WindowStash.shared.pointer() }
                 return event
             }) { monitors.append(local) }
+            screens = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { WindowStash.shared.screensChanged() }
+            }
         } else if !wanted, !monitors.isEmpty {
             monitors.forEach(NSEvent.removeMonitor)
             monitors = []
+            if let screens { NotificationCenter.default.removeObserver(screens) }
+            screens = nil
+            look?.cancel()
+            look = nil
         }
+    }
+
+    /// One change comes as several, and macOS moves windows itself meanwhile. So the look comes after both.
+    private func screensChanged() {
+        look?.cancel()
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated { WindowStash.shared.settle() }
+        }
+        look = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
     private func pointer() {
