@@ -102,8 +102,26 @@ final class TallyStore: ObservableObject {
     /// never more than a few seconds, so a long stretch of typing is not all held in memory.
     private var dirtySince: Date?
     /// True when a file that could not be read could not be put aside either. Nothing is saved
-    /// then, so it is never written over.
+    /// then, so it is never written over. It is looked at again before each save.
     private var blocked = false
+    /// The sheets the file held when it was read, so one deleted since does not come back from it.
+    private var loadedIDs: Set<UUID> = []
+    /// What keeps the sheets from being saved, for as long as it does. The window says it.
+    @Published private(set) var trouble: Trouble?
+
+    enum Trouble {
+        /// The file can be neither read nor put aside.
+        case unread
+        /// The file cannot be written.
+        case unsaved
+
+        var text: String {
+            switch self {
+            case .unread: return "Your saved sheets cannot be read right now, so nothing is saved. Perch keeps trying."
+            case .unsaved: return "Not saved. Perch cannot write your sheets to the disk and keeps trying."
+            }
+        }
+    }
     /// Fixed sheets for the screenshots of the window. They are never written to the file.
     private(set) var demo = false
 
@@ -119,10 +137,15 @@ final class TallyStore: ObservableObject {
         } else {
             let read = Self.read(Self.fileURL)
             sheets = read.sheets
+            loadedIDs = Set(read.sheets.map(\.id))
             blocked = !read.safe
         }
         current = sheets.max { $0.edited < $1.edited }?.id
         Self.loaded = true
+        if blocked {
+            trouble = .unread
+            tryAgain()
+        }
     }
 
     /// The sheets in a file. A file that cannot be read is put beside it under another name; a
@@ -250,13 +273,40 @@ final class TallyStore: ObservableObject {
     func save() {
         pending?.cancel()
         pending = nil
-        dirtySince = nil
-        guard !demo else { return }
-        guard !blocked else {
-            NSLog("Perch: the Calculator sheets were not saved, so the file that could not be read is not written over.")
+        guard !demo else {
+            dirtySince = nil
             return
         }
-        Self.write(sheets, to: Self.fileURL)
+        if blocked { readAgain() }
+        guard !blocked, Self.write(sheets, to: Self.fileURL) else {
+            if blocked { NSLog("Perch: the Calculator sheets were not saved, so the file that could not be read is not written over.") }
+            // Still to be saved: with the next change, when Perch quits, or in a moment by itself.
+            dirtySince = Date()
+            let now: Trouble = blocked ? .unread : .unsaved
+            if trouble != now { trouble = now }
+            tryAgain()
+            return
+        }
+        dirtySince = nil
+        if trouble != nil { trouble = nil }
+    }
+
+    private func tryAgain() {
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.save() }
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: work)
+    }
+
+    /// The file that could be neither read nor put aside, once more. When it can be, the sheets in
+    /// it join the ones made meanwhile.
+    private func readAgain() {
+        let read = Self.read(Self.fileURL)
+        guard read.safe else { return }
+        blocked = false
+        let known = loadedIDs.union(sheets.map(\.id))
+        sheets.append(contentsOf: read.sheets.filter { !known.contains($0.id) })
     }
 
     @discardableResult
@@ -271,6 +321,8 @@ final class TallyStore: ObservableObject {
         let temp = folder.appendingPathComponent(".sheets-" + UUID().uuidString + ".tmp")
         guard FileManager.default.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
             NSLog("Perch: the Calculator sheets could not be saved.")
+            // A full disk can leave a part of it.
+            try? FileManager.default.removeItem(at: temp)
             return false
         }
         if rename(temp.path, url.path) != 0 {
