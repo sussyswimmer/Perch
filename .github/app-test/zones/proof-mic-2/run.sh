@@ -22,3 +22,4 @@ room 120 "a busy Mac" && {
 room 100 "Accessibility" && { section "Accessibility taken away"; forbidden box controlOption; sleep 6; held "with Accessibility back, rightCommand" rightCommand 3; forbidden pill rightCommand; sleep 4; }
 room 30 "another user" && { section "macOS itself, not judged"; settings Swoop > /dev/null; touch "$W/held"; mic hold controlOption "$W/held" - "$(pid)" > "$W/held.txt" & K=$!; sleep 2; echo "  microphone $(live)"; guard 5 mic switch; sleep 3; echo "  microphone $(live) 3 s after the login window came"; rm -f "$W/held"; wait $K; cat "/tmp/gap-news-$(pid)"; tail -3 "$LV"; }
 finish 45
+# run 1798414434
