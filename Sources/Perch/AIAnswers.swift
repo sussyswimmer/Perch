@@ -708,6 +708,10 @@ struct AIChatView: View {
                 }
                 .onChange(of: chat.lastAnswer) { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.turns.count) { proxy.scrollTo("end", anchor: .bottom) }
+                // Why an answer stopped halfway stands below its words, and would be under the buttons.
+                .onChange(of: chat.turns.last?.state) { _, state in
+                    if case .failed? = state { proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
         }
     }
