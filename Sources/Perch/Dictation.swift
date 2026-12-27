@@ -654,6 +654,10 @@ final class DictationKeys: @unchecked Sendable {
     private var lookedAt: TimeInterval = 0
     /// When the tap was last shown a modifier that changed.
     private var shownAt: TimeInterval = 0
+    /// When the key went down. How long it is held is told here: the main thread hears of the press
+    /// and the let-go late when Perch is busy or the microphone is slow to start, and a hold would
+    /// look like a tap, or a tap like a hold.
+    private var downAt: TimeInterval = 0
     /// Enter and Esc taken for dictation, so their let-go is kept from the app too.
     private var swallowed: Set<Int64> = []
 
@@ -682,6 +686,7 @@ final class DictationKeys: @unchecked Sendable {
             defer { wasDown = down }
             if down, !wasDown, !holding {
                 holding = true
+                downAt = shownAt
                 hold += 1
                 held = HeldKey()
                 lookedAt = 0
@@ -694,7 +699,8 @@ final class DictationKeys: @unchecked Sendable {
                 holding = false
                 let finished = !interrupted
                 interrupted = false
-                if finished { send("released") { $0.released() } }
+                let long = shownAt - downAt
+                if finished { send("released") { $0.released(held: long) } }
             }
         case .keyDown:
             let code = event.getIntegerValueField(.keyboardEventKeycode)
@@ -747,7 +753,7 @@ final class DictationKeys: @unchecked Sendable {
     }
 
     /// Asked all the time while the microphone is on. When the key that is held came up and the tap
-    /// was not shown it, the hold is over: how many seconds ago that was.
+    /// was not shown it, the hold is over: how many seconds it was down.
     func letGoUnseen() -> TimeInterval? {
         let now = ProcessInfo.processInfo.systemUptime
         let asked: (key: RingTrigger, hold: Int)? = lock.withLock {
@@ -757,17 +763,16 @@ final class DictationKeys: @unchecked Sendable {
         }
         guard let asked else { return nil }
         let records = asked.key.records
-        let up: TimeInterval? = lock.withLock {
+        let long: TimeInterval? = lock.withLock {
             // The tap may have seen the let-go in the meantime.
             guard holding, !interrupted, hold == asked.hold, chosen == asked.key,
                   let up = held.look(records, shown: shownAt) else { return nil }
             holding = false
             wasDown = false
-            return up
+            return up - downAt
         }
-        guard let up else { return nil }
-        NSLog("Perch: the key to speak was let go unseen")
-        return max(0, now - up)
+        if long != nil { NSLog("Perch: the key to speak was let go unseen") }
+        return long
     }
 
     /// Each call to Dictation is named here instead of made: for check runs, and for Swoop, which
@@ -921,10 +926,10 @@ final class Dictation: ObservableObject {
     }
 
     /// The key came up: just now, or a moment ago when that went by unseen.
-    fileprivate func released(ago: TimeInterval = 0) {
-        guard let start = pressedAt else { return }
+    /// - Parameter held: how many seconds it was down.
+    fileprivate func released(held: TimeInterval) {
+        guard pressedAt != nil else { return }
         pressedAt = nil
-        let held = Date().timeIntervalSince(start) - ago
         guard phase == .listening else {
             // Nothing was recorded. A tap passes; a hold says why.
             if held >= 0.3, SystemPrefs.shared.dictation, phase == .idle { explain() }
@@ -1121,7 +1126,7 @@ final class Dictation: ObservableObject {
                 let heard = min(1, Double(shared.recorder.loudness).squareRoot() * 2.2)
                 shared.level = shared.level * 0.6 + heard * 0.4
                 // The key is up and the tap was not shown it: the take ends all the same.
-                if let ago = shared.keys.letGoUnseen() { shared.released(ago: ago) }
+                if let held = shared.keys.letGoUnseen() { shared.released(held: held) }
                 // Ten minutes is the longest take: the microphone goes off and the words are written,
                 // also when the key was let go unseen and macOS cannot say so.
                 if let start = shared.startedAt, shared.phase == .listening, Date().timeIntervalSince(start) > 600 {
