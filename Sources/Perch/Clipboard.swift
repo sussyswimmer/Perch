@@ -257,8 +257,11 @@ final class ClipboardService: ObservableObject {
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 guard !Self.looksSecret(trimmed) else { return }
-                // The beginning of a long text says what it is.
-                let kind = Self.classify(trimmed.utf8.count > Self.textLimit ? String(trimmed.prefix(Self.textLimit)) : trimmed)
+                // The beginning and the end of a long text say whether it is code. An address of that
+                // length is a text like any other.
+                let long = trimmed.utf8.count > Self.textLimit
+                var kind = Self.classify(long ? String(trimmed.prefix(Self.textLimit)) + String(trimmed.suffix(200)) : trimmed)
+                if long, kind != .code { kind = .text }
                 guard kind == .text || kind == .code else {
                     add(Clip(kind: kind, text: kind == .color ? (Self.hex(of: trimmed) ?? trimmed) : trimmed, app: app))
                     return
@@ -385,12 +388,14 @@ final class ClipboardService: ObservableObject {
     private func add(_ new: Clip) {
         var clip = new
         // The same thing copied again moves to the front and keeps its pin and folder.
-        if let index = clips.firstIndex(where: { $0.kind == clip.kind && $0.text == clip.text && $0.paths == clip.paths && clip.image == nil && $0.image == nil && sameRest($0, clip) }) {
+        if let index = clips.firstIndex(where: { ($0.kind == clip.kind || clip.full != nil) && $0.text == clip.text && $0.paths == clip.paths && clip.image == nil && $0.image == nil && sameRest($0, clip) }) {
             // The file that is there already stays: the index on disk and the rows of an open launcher name it.
             if let old = clips[index].full, let new = clip.full {
                 try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(new))
                 clip.full = old
+                clip.id = clips[index].id
             }
+            clip.kind = clips[index].kind
             clip.pinned = clips[index].pinned
             clip.folder = clips[index].folder
             clip.title = clips[index].title
