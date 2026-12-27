@@ -102,7 +102,9 @@ enum IconFilmCheck {
         let before = (try? files.contentsOfDirectory(atPath: icons.path))?.count
         let empty = sources.appendingPathComponent("empty", isDirectory: true)
         try? files.createDirectory(at: empty, withIntermediateDirectories: true)
-        for (what, url) in [("text", text), ("a missing file", sources.appendingPathComponent("none.png")), ("an empty folder", empty)] {
+        let half = sources.appendingPathComponent("half.png")
+        if let whole = try? Data(contentsOf: still) { try? whole.prefix(whole.count / 2).write(to: half) }
+        for (what, url) in [("text", text), ("a missing file", sources.appendingPathComponent("none.png")), ("an empty folder", empty), ("half of a PNG", half)] {
             check(await make(url) == nil, what + " is refused")
         }
         check((try? files.contentsOfDirectory(atPath: icons.path))?.count == before, "nothing is left of what was refused")
@@ -263,5 +265,10 @@ enum IconFilmCheck {
             check(CodexConfig.adding(path, to: text) == nil, "left alone: " + text.replacingOccurrences(of: "\n", with: " "))
         }
         check(CodexConfig.adding(path, to: "[mcp_servers]\nother = { command = \"x\" }\n") != nil, "a server beside it is no hindrance")
+        let told = "notes = \"\"\"\nWrite this:\n[mcp_servers.perch]\ncommand = \"/old\"\n\"\"\"\n"
+        check(CodexConfig.removing(from: told) == told && CodexConfig.command(in: told) == nil && CodexConfig.adding(path, to: told)?.hasPrefix(told) == true,
+              "a text that holds such a table stays whole")
+        let open = "[mcp_servers.perch]\ncommand = \"/old\"\nargs = [\n  \"--mcp\",\n[tools]\nweb = true\n"
+        check(CodexConfig.removing(from: open) == "[tools]\nweb = true\n", "a list of Perch's that never ends does not take the next table along")
     }
 }

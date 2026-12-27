@@ -194,7 +194,9 @@ and click a place to add it; on open land or at sea the time zone of that spot i
 new one takes the place of the last. Click a city first to replace that one, or type a name in Add City. Drag the small
 curve to try another time. The globe works without a connection. The cards can be turned off in Settings, Behavior.
 
-The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder.
+The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder. If Perch
+cannot read a part of the layout, or does not know a tile in it, the rest stays, and the file as it was is kept beside it as
+`layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number.
 
 The notch panel's + menu has Presets for the panel.
 
@@ -477,9 +479,12 @@ that the Dock is still hidden, and restores your previous values when you turn t
 Perch's dock off, or quit Perch.
 
 If Perch crashes or is force-quit, a small helper process (a shell script Perch starts when it hides the Dock)
-notices within two seconds and puts the Dock back the same way. The values to put back are in
-`~/Library/Application Support/Perch/dock-restore` while the Dock is hidden. Should both be gone (a power cut),
-the next launch of Perch with its dock switched off restores the Dock, or do it by hand:
+notices within two seconds and puts the Dock back the same way. When Perch restarts, for an update for example, the
+Dock stays hidden for the new copy; if none comes up, the helper puts the Dock back after about 20 seconds.
+
+The values to put back are in Perch's own settings (`defaults read dev.perch.Perch | grep nativeDock`) until the Dock
+has them again. What you change in the Dock's settings while Perch is closed counts as yours from then on. Should the
+helper be gone too (a power cut), open Perch and quit it to get the Dock back, or do it by hand:
 
 ```sh
 defaults delete com.apple.dock autohide-delay
@@ -588,7 +593,8 @@ check once after each build before you trust its number: the first launch of a n
 
 `--layout-check` reads a made-up `layout.json` and `notch.json` that hold every retired tile kind, a kind Perch never
 had and entries that are not tiles, first as Perch reads them now and then as if every retired kind were already
-gone. It prints PASS or FAIL for each case and exits 1 if any failed. No file on disk is read or written.
+gone, and a layout with damaged Spaces and values. It prints PASS or FAIL for each case and exits 1 if any failed. No
+file on disk is read or written.
 
 Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
 Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).

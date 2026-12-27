@@ -407,8 +407,9 @@ final class AssistantLinks: ObservableObject {
             if FileManager.default.fileExists(atPath: file.path) {
                 text = try String(contentsOf: file, encoding: .utf8)
                 // The copy is of the file without Perch in it, so a later change does not replace it.
-                if CodexConfig.removing(from: text) == text {
-                    let backup = folder.appendingPathComponent("config.toml.before-perch")
+                // With Perch in the file from the start, the first change makes one all the same.
+                let backup = folder.appendingPathComponent("config.toml.before-perch")
+                if CodexConfig.removing(from: text) == text || !FileManager.default.fileExists(atPath: backup.path) {
                     try? FileManager.default.removeItem(at: backup)
                     try FileManager.default.copyItem(at: file, to: backup)
                 }

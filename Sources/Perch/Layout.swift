@@ -417,29 +417,35 @@ final class LayoutStore: ObservableObject {
 
     private init() {
         let url = Self.fileURL
-        if let data = try? Data(contentsOf: url) {
-            if let file = try? JSONDecoder().decode(LayoutFile.self, from: data), !file.spaces.isEmpty {
-                spaces = file.spaces
-                current = min(max(file.current, 0), file.spaces.count - 1)
-                // Only Spaces that exist, each on one display, none of them the current one.
-                let known = Set(file.spaces.map(\.id))
-                var taken: Set<String> = [file.spaces[current].id]
-                displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
-                // A layout that held tiles Perch no longer has is kept as it was (Migrations.swift).
-                if Migrations.changes(layout: data) { Migrations.keepCopy(of: data, as: Migrations.layoutCopy) }
-                separateAppRows(original: data)
-                adoptFilmLooks()
-                adoptSoftLooks()
-                return
-            }
-            // A file this version cannot read is kept beside the new one, never overwritten.
-            try? FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent("layout-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
+        if let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(LayoutFile.self, from: data), !file.spaces.isEmpty {
+            spaces = file.spaces
+            current = min(max(file.current, 0), file.spaces.count - 1)
+            // Only Spaces that exist, each on one display, none of them the current one.
+            let known = Set(file.spaces.map(\.id))
+            var taken: Set<String> = [file.spaces[current].id]
+            displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
+            // A layout that held tiles Perch no longer has is kept as it was (Migrations.swift).
+            if Migrations.changes(layout: data, read: file) { Migrations.keepCopy(of: data, as: Migrations.layoutCopy) }
+            separateAppRows(original: data)
+            adoptFilmLooks()
+            adoptSoftLooks()
+            return
         }
         spaces = [Self.firstSpace()]
         current = 0
+        // A file Perch may not open or cannot read is kept beside the new one, never overwritten. If
+        // it cannot be moved, this run saves no layout over it.
+        if FileManager.default.fileExists(atPath: url.path) { persists = Self.setAside(url) }
         // A new layout starts in the film's look: there is nothing to carry over.
         UserDefaults.standard.set(true, forKey: Self.filmLookKey)
         UserDefaults.standard.set(true, forKey: Self.softLookKey)
+    }
+
+    private static func setAside(_ url: URL) -> Bool {
+        let name = "layout-unreadable-\(Int(Date().timeIntervalSince1970)).json"
+        guard let place = Migrations.freePlace(for: nil, named: name, in: url.deletingLastPathComponent()) else { return false }
+        do { try FileManager.default.moveItem(at: url, to: place) } catch { return false }
+        return true
     }
 
     // MARK: The softened look
@@ -695,7 +701,7 @@ final class LayoutStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(LayoutFile(current: current, spaces: spaces, displays: displays.isEmpty ? nil : displays)) else { return }
         // The layout as it was before the trim is kept before it is first saved over.
-        Migrations.writeCopy(Migrations.layoutCopy)
+        guard Migrations.writeCopy(Migrations.layoutCopy) else { return }
         try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         try? data.write(to: Self.fileURL, options: .atomic)
     }

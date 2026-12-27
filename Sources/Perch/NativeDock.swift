@@ -20,14 +20,19 @@ enum NativeDock {
     /// Writes in a row that did not leave the Dock hidden (for example on a managed Mac).
     private static var failures = 0
     private static var showingChecks = 0
+    /// True while the kept values are the ones from before this run of Perch hid the Dock. Until
+    /// then they come from an earlier run, and the person may have changed the Dock since.
+    private static var holding = false
 
-    private struct State {
+    private struct State: Equatable {
         var autohide: Bool?
         var delay: Double?
         var orientation: String?
 
+        /// The delay no person sets: Perch's, or that of another dock replacement.
+        var longDelay: Bool { (delay ?? 0) >= NativeDock.hiddenDelay }
         /// Auto-hide with the long delay, whoever set it.
-        var delayed: Bool { autohide == true && (delay ?? 0) >= NativeDock.hiddenDelay }
+        var delayed: Bool { autohide == true && longDelay }
         /// Everything Perch sets.
         var hidden: Bool { delayed && orientation == NativeDock.parkedEdge }
     }
@@ -42,38 +47,96 @@ enum NativeDock {
         )
     }
 
+    /// Runs a tool and waits for it with the main run loop at rest. runProcess turns the loop while
+    /// it waits, and then the check for a Dock that came back, or a second quit, would run in the
+    /// middle of putting the Dock back and take its half-changed values for the person's own.
+    nonisolated private static func run(_ path: String, _ arguments: [String]) {
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            runProcess(path, arguments)
+            done.signal()
+        }
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        done.wait()
+    }
+
+    /// Writes one setting of the Dock, or takes it away when there is no value.
+    private static func write(_ key: String, _ value: [String]?) {
+        run(defaultsTool, value.map { ["write", domain, key] + $0 } ?? ["delete", domain, key])
+    }
+
     /// True while the Dock carries every setting Perch uses to hide it.
     static var isHidden: Bool { current().hidden }
 
-    /// Records the auto-hide values from before Perch touched them. The long delay is never
-    /// recorded as an original value: it only ever comes from a dock replacement.
-    private static func snapshot(_ state: State, foreign: Bool) {
+    // MARK: The values from before
+
+    /// Keeps the values the Dock had before Perch touched them. The long delay is never kept as an
+    /// original value: it only ever comes from a dock replacement.
+    private static func keep(_ state: State, foreign: Bool) {
         let autohide = foreign ? "" : state.autohide.map { $0 ? "1" : "0" } ?? ""
-        let delay = foreign ? "" : state.delay.flatMap { $0 < hiddenDelay ? String($0) : nil } ?? ""
+        let delay = foreign || state.longDelay ? "" : state.delay.map { String($0) } ?? ""
         store.set(foreign, forKey: "nativeDock.foreign")
         store.set(autohide, forKey: "nativeDock.autohide")
         store.set(delay, forKey: "nativeDock.delay")
+        store.set(state.orientation ?? "", forKey: "nativeDock.orientation")
         store.set(true, forKey: "nativeDock.saved")
     }
 
+    /// What the Dock holds once Perch's part is taken out of it: a setting that still has Perch's
+    /// value gets the kept one, and anything changed by hand in the meantime stands. Nil when
+    /// nothing is kept. Auto-hide that another app had set stays, unless it is to be shown anyway.
+    private static func cleared(_ state: State, showing: Bool = false) -> State? {
+        guard store.bool(forKey: "nativeDock.saved") else { return nil }
+        let foreign = store.bool(forKey: "nativeDock.foreign")
+        // The long delay is the first thing Perch sets and the last it takes back. A Dock without
+        // it was put back after an earlier run, so all it holds is the person's, the right edge too.
+        guard holding || foreign || state.longDelay else { return state }
+        func kept(_ key: String) -> String? {
+            store.string(forKey: "nativeDock." + key).flatMap { $0.isEmpty ? nil : $0 }
+        }
+        var cleared = state
+        if state.orientation == parkedEdge { cleared.orientation = kept("orientation") }
+        if state.longDelay, showing || !foreign {
+            cleared.delay = kept("delay").flatMap { Double($0) }
+            // If the user switched auto-hide off since (the Dock's shortcut), that choice stands.
+            if state.autohide == true { cleared.autohide = kept("autohide").map { $0 == "1" } }
+        }
+        return cleared
+    }
+
+    // MARK: Hiding and putting back
+
+    /// What the Dock holds as a run of Perch first looks at it. After a crash the helper of the copy
+    /// before can still be at work, and halfway the Dock is neither hidden nor the person's: the one
+    /// of 0.19 and before takes auto-hide back last. So the values count once they stay the same for
+    /// half a second. A Dock put back by a normal quit has no kept values and is not waited for.
+    private static func settled() -> State {
+        var state = current()
+        while !holding, store.bool(forKey: "nativeDock.saved"), !state.hidden {
+            Thread.sleep(forTimeInterval: 0.5)
+            let now = current()
+            if now == state { break }
+            state = now
+        }
+        return state
+    }
+
     static func hide() {
-        let state = current()
-        let saved = store.bool(forKey: "nativeDock.saved")
-        if !saved {
+        let state = settled()
+        if let own = cleared(state) {
+            let foreign = store.bool(forKey: "nativeDock.foreign")
+            // Values kept by an earlier run are brought up to date: after a crash the helper put the
+            // Dock back, and it was the person's until now. The same goes for a Dock the other app
+            // has put back. Otherwise the kept values stand: the Dock was shown again after Perch hid
+            // it (the Dock's shortcut), and its values now are partly Perch's own.
+            if !holding || (foreign && !state.delayed) { keep(own, foreign: foreign && state.delayed) }
+        } else {
             // A Dock that already has the long delay was hidden by another dock app, so its
             // auto-hide values say nothing about what the user had before.
-            snapshot(state, foreign: state.delayed)
-        } else if !state.delayed, store.bool(forKey: "nativeDock.foreign") {
-            // The other app has put the Dock back, so these are the user's own values.
-            snapshot(state, foreign: false)
+            keep(state, foreign: state.delayed)
         }
-        // Otherwise the earlier snapshot stands: the Dock was shown again after Perch hid it
-        // (the Dock's shortcut, a crash), and its values now are partly Perch's own.
-
-        // The edge is recorded once, while it is still the user's.
-        if store.object(forKey: "nativeDock.orientation") == nil {
-            store.set(state.orientation ?? "", forKey: "nativeDock.orientation")
-        }
+        holding = true
 
         armWatchdog()
         lastApplied = Date()
@@ -81,10 +144,11 @@ enum NativeDock {
             failures = 0
             return
         }
-        runProcess(defaultsTool, ["write", domain, "autohide", "-bool", "true"])
-        runProcess(defaultsTool, ["write", domain, "autohide-delay", "-float", String(hiddenDelay)])
-        runProcess(defaultsTool, ["write", domain, "orientation", "-string", parkedEdge])
-        runProcess("/usr/bin/killall", ["Dock"])
+        // The delay goes first: beside it, and only there, the other two can be Perch's.
+        write("autohide-delay", ["-float", String(hiddenDelay)])
+        write("autohide", ["-bool", "true"])
+        write("orientation", ["-string", parkedEdge])
+        run("/usr/bin/killall", ["Dock"])
         failures = isHidden ? 0 : failures + 1
     }
 
@@ -95,74 +159,63 @@ enum NativeDock {
         hide()
     }
 
-    /// Puts the saved Dock settings back. On quit, auto-hide that another app had set is left as
+    /// Puts the kept Dock settings back. On quit, auto-hide that another app had set is left as
     /// found; when the user turns the option off, the Dock is shown again either way.
     static func restore(userInitiated: Bool = false) {
-        disarmWatchdog()
-        guard store.bool(forKey: "nativeDock.saved") else { return }
-        let foreign = store.bool(forKey: "nativeDock.foreign")
-        let autohide = store.string(forKey: "nativeDock.autohide") ?? ""
-        let delay = store.string(forKey: "nativeDock.delay") ?? ""
-        let orientation = store.string(forKey: "nativeDock.orientation") ?? ""
-        for key in ["saved", "foreign", "autohide", "delay", "orientation"] {
+        dropFile()
+        // Another copy of Perch has hidden the Dock since. It is that copy's to put back, unless the
+        // person asks for the Dock here: the switch is the same for both.
+        guard userInitiated || !holding || store.string(forKey: "nativeDock.owner") == String(getpid()) else { return }
+        let state = current()
+        guard let own = cleared(state, showing: userInitiated) else { return }
+        failures = 0
+        // The delay goes last, so a Dock left halfway still shows what is Perch's in it.
+        if own.orientation != state.orientation { write("orientation", own.orientation.map { ["-string", $0] }) }
+        if own.autohide != state.autohide { write("autohide", own.autohide.map { ["-bool", $0 ? "true" : "false"] }) }
+        if own.delay != state.delay { write("autohide-delay", own.delay.map { ["-float", String($0)] }) }
+        if own != state { run("/usr/bin/killall", ["Dock"]) }
+
+        // The kept values go only once the Dock has them. Until then the helper, or the next start,
+        // can still finish the work.
+        let after = current()
+        guard cleared(after, showing: userInitiated) == after else { return }
+        for key in ["saved", "foreign", "autohide", "delay", "orientation", "owner", "restarting"] {
             store.removeObject(forKey: "nativeDock." + key)
         }
-        failures = 0
-
-        let state = current()
-        var changed = false
-        // Each setting goes back only if it still holds Perch's value. Anything changed by hand
-        // in the meantime stands.
-        if state.orientation == parkedEdge, orientation != parkedEdge {
-            if orientation.isEmpty {
-                runProcess(defaultsTool, ["delete", domain, "orientation"])
-            } else {
-                runProcess(defaultsTool, ["write", domain, "orientation", "-string", orientation])
-            }
-            changed = true
-        }
-        if (state.delay ?? 0) >= hiddenDelay, userInitiated || !foreign {
-            if delay.isEmpty {
-                runProcess(defaultsTool, ["delete", domain, "autohide-delay"])
-            } else {
-                runProcess(defaultsTool, ["write", domain, "autohide-delay", "-float", delay])
-            }
-            // Auto-hide goes back only if it is still on. If the user switched it off since
-            // (the Dock's shortcut), that choice stands.
-            if state.autohide == true {
-                if autohide.isEmpty {
-                    runProcess(defaultsTool, ["delete", domain, "autohide"])
-                } else {
-                    runProcess(defaultsTool, ["write", domain, "autohide", "-bool", autohide == "1" ? "true" : "false"])
-                }
-            }
-            changed = true
-        }
-        if changed { runProcess("/usr/bin/killall", ["Dock"]) }
+        store.synchronize()
+        holding = false
     }
 
     // MARK: Watchdog
 
-    /// The values to put back, kept in a file while the Dock is hidden. If Perch dies without
-    /// quitting (a crash, a force quit), a small helper process reads the file and puts the
-    /// Dock back. A normal quit removes the file first, and the helper then does nothing.
-    /// The file ends with the pid of the copy that wrote it: after an update, the new copy
-    /// writes its own, and the helper of the copy it replaced then leaves the Dock alone.
-    private static var ticket: URL { LayoutStore.directory.appendingPathComponent("dock-restore") }
     private static var watchdogRunning = false
 
-    /// Waits for Perch to end, then restores the Dock the same way restore() does: each setting
-    /// goes back only if it still holds the value Perch gave it.
+    /// If Perch dies without quitting (a crash, a force quit), a small helper process puts the Dock
+    /// back the same way restore() does, from the values kept in Perch's settings. After a normal
+    /// quit there are none, and the helper then does nothing. The settings also say which copy of
+    /// Perch the Dock belongs to: after an update or a restart that is the new copy, and the helper
+    /// of the copy it replaced leaves the Dock alone. While a restart is under way it gives the new
+    /// copy 20 seconds, and puts the Dock back if none has come by then.
     nonisolated static let watchdogScript = """
     pid="$1"
-    ticket="$2"
+    perch="$2"
+    kept() { defaults read "$perch" "nativeDock.$1" 2>/dev/null; }
+    dock() { defaults read com.apple.dock "$1" 2>/dev/null; }
+    mine() { [ "$(kept saved)" = "1" ] && [ "$(kept owner)" = "$pid" ]; }
     while kill -0 "$pid" 2>/dev/null; do sleep 2; done
-    [ -f "$ticket" ] || exit 0
-    { IFS= read -r orientation; IFS= read -r autohide; IFS= read -r delay; IFS= read -r foreign; IFS= read -r owner; } < "$ticket"
-    [ -z "$owner" ] || [ "$owner" = "$pid" ] || exit 0
-    rm -f "$ticket"
+    left=20
+    while [ "$left" -gt 0 ] && mine && [ "$(kept restarting)" = "1" ]; do
+      sleep 1
+      left=$((left - 1))
+    done
+    orientation=$(kept orientation)
+    autohide=$(kept autohide)
+    delay=$(kept delay)
+    foreign=$(kept foreign)
+    # Asked after the values were read: a new copy can take them away in between.
+    mine || exit 0
     changed=0
-    if [ "$(defaults read com.apple.dock orientation 2>/dev/null)" = "right" ] && [ "$orientation" != "right" ]; then
+    if [ "$(dock orientation)" = "right" ] && [ "$orientation" != "right" ]; then
       if [ -z "$orientation" ]; then
         defaults delete com.apple.dock orientation
       else
@@ -170,14 +223,9 @@ enum NativeDock {
       fi
       changed=1
     fi
-    now=$(defaults read com.apple.dock autohide-delay 2>/dev/null)
+    now=$(dock autohide-delay)
     if [ "$foreign" != "1" ] && [ "${now%%.*}" -ge 1000 ] 2>/dev/null; then
-      if [ -z "$delay" ]; then
-        defaults delete com.apple.dock autohide-delay
-      else
-        defaults write com.apple.dock autohide-delay -float "$delay"
-      fi
-      if [ "$(defaults read com.apple.dock autohide 2>/dev/null)" = "1" ]; then
+      if [ "$(dock autohide)" = "1" ]; then
         if [ -z "$autohide" ]; then
           defaults delete com.apple.dock autohide
         elif [ "$autohide" = "1" ]; then
@@ -186,6 +234,11 @@ enum NativeDock {
           defaults write com.apple.dock autohide -bool false
         fi
       fi
+      if [ -z "$delay" ]; then
+        defaults delete com.apple.dock autohide-delay
+      else
+        defaults write com.apple.dock autohide-delay -float "$delay"
+      fi
       changed=1
     fi
     if [ "$changed" = "1" ]; then killall Dock; fi
@@ -193,19 +246,16 @@ enum NativeDock {
     """
 
     private static func armWatchdog() {
-        let lines = [
-            store.string(forKey: "nativeDock.orientation") ?? "",
-            store.string(forKey: "nativeDock.autohide") ?? "",
-            store.string(forKey: "nativeDock.delay") ?? "",
-            store.bool(forKey: "nativeDock.foreign") ? "1" : "0",
-            String(getpid()),
-        ]
-        try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
-        try? (lines.joined(separator: "\n") + "\n").write(to: ticket, atomically: true, encoding: .utf8)
+        store.set(String(getpid()), forKey: "nativeDock.owner")
+        store.removeObject(forKey: "nativeDock.restarting")
+        // On record before the Dock is touched, so the helper finds them whatever happens to Perch.
+        store.synchronize()
+        dropFile()
         guard !watchdogRunning else { return }
+        let settings = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-        helper.arguments = ["-c", watchdogScript, "perch-watchdog", String(getpid()), ticket.path]
+        helper.arguments = ["-c", watchdogScript, "perch-watchdog", String(getpid()), settings]
         helper.environment = ["PATH": "/usr/bin:/bin"]
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice
@@ -218,9 +268,18 @@ enum NativeDock {
         }
     }
 
-    /// Tells the helper there is nothing to put back: Perch does it itself, or restarts.
-    static func disarmWatchdog() {
-        try? FileManager.default.removeItem(at: ticket)
+    /// Up to 0.19 the values to put back were in this file. The helper of a copy that an update
+    /// replaced looks for it, and leaves the Dock alone once it is gone.
+    private static func dropFile() {
+        try? FileManager.default.removeItem(at: LayoutStore.directory.appendingPathComponent("dock-restore"))
+    }
+
+    /// Perch restarts, so the helper waits for the new copy to take over before it puts the Dock
+    /// back. False when the restart does not happen after all.
+    static func restarting(_ on: Bool) {
+        guard store.bool(forKey: "nativeDock.saved") else { return }
+        store.set(on, forKey: "nativeDock.restarting")
+        store.synchronize()
     }
 
     // MARK: Diagnostics
