@@ -92,6 +92,23 @@ final class FloatingNotes: ObservableObject {
         if isOpen, current == nil { add() }
     }
 
+    /// Asks before written words go, since there is no way back to them. True when the note is gone.
+    @discardableResult
+    func confirmDelete(_ id: String) -> Bool {
+        guard let note = notes.first(where: { $0.id == id }) else { return false }
+        if !note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Delete “" + note.title + "”?"
+            alert.informativeText = "The note cannot be brought back."
+            alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        }
+        delete(id)
+        return true
+    }
+
     func choose(_ id: String) {
         if notes.contains(where: { $0.id == id }) { current = id }
     }
@@ -170,6 +187,23 @@ final class FloatingNotes: ObservableObject {
         save()
         panel?.orderOut(nil)
         isOpen = false
+    }
+
+    /// ⌘Z belongs to the note that was typed in. The window has one text field for all notes, and
+    /// its undo would take what was typed in one note out of the next.
+    func forgetUndo() {
+        let editor = Self.editor(in: panel?.contentView)
+        editor?.breakUndoCoalescing()
+        editor?.undoManager?.removeAllActions()
+    }
+
+    private static func editor(in view: NSView?) -> NSTextView? {
+        guard let view else { return nil }
+        if let text = view as? NSTextView { return text }
+        for inner in view.subviews {
+            if let text = editor(in: inner) { return text }
+        }
+        return nil
     }
 
     /// Puts the window away when the feature is switched off.
@@ -263,6 +297,10 @@ struct FloatingNotesView: View {
     private func load() {
         shown = store.current
         draft = store.shownNote?.text ?? ""
+        // Once the field holds the text of this note.
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { FloatingNotes.shared.forgetUndo() }
+        }
     }
 
     private var header: some View {
@@ -288,7 +326,7 @@ struct FloatingNotesView: View {
             button("plus", "New Note") { store.add() }
                 .keyboardShortcut("n", modifiers: .command)
             button("trash", "Delete This Note") {
-                if let shown { store.delete(shown) }
+                if let shown { store.confirmDelete(shown) }
                 if store.notes.isEmpty { store.add() }
             }
         }

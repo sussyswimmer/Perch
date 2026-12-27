@@ -954,7 +954,7 @@ final class Launcher: ObservableObject {
                 Item(id: "window." + entry.id, section: entry.isWindow ? "Windows" : "Open Apps Without a Window", title: entry.label, detail: entry.title.isEmpty ? "" : entry.appName, kind: entry.isWindow ? "Window" : "Application", icon: .image(entry.icon), target: .window(entry))
             }
         case .notes:
-            items = FloatingNotes.shared.notes.filter { text.isEmpty || $0.text.localizedCaseInsensitiveContains(text) }.map { note in
+            items = FloatingNotes.shared.notes.filter { text.isEmpty || $0.text.localizedStandardContains(text) }.map { note in
                 Item(id: "note." + note.id, section: "Notes", title: note.title, detail: note.date.formatted(date: .abbreviated, time: .omitted), icon: .tile("note.text", Color(hex: "#F5A524")), target: .note(note.id))
             }
         case .sheets:
@@ -1278,7 +1278,7 @@ final class Launcher: ObservableObject {
                 act("open", "Open Note", "note.text", enter) { self.perform(item) },
                 act("copy", "Copy Text", "doc.on.doc", copyKey) { self.copyOut(FloatingNotes.shared.notes.first { $0.id == id }?.text ?? "", "Note copied") },
                 act("remove", "Delete Note", "trash", removeKey, destructive: true) {
-                    FloatingNotes.shared.delete(id)
+                    guard FloatingNotes.shared.confirmDelete(id) else { return }
                     self.refresh()
                     self.say("Note deleted")
                 },
