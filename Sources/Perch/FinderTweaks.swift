@@ -636,7 +636,7 @@ final class FinderWindows {
     }
 
     private func attach() {
-        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: FinderKeys.finder).first else { return }
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: FinderKeys.finder).first else { return detach() }
         guard observer == nil || finder.processIdentifier != pid else { return }
         detach()
         var made: AXObserver?
@@ -690,7 +690,9 @@ final class FinderWindows {
         let prefs = ToolPrefs.shared
         if fits, prefs.finderFitColumns, prefs.finderFitAuto, FrontApp.shared.is_(FinderKeys.finder), !FocusCheck.dragging { ColumnFitter.fit(quiet: true) }
         fits = false
-        if reading { read() }
+        // To ask a Finder that somebody quit would open it again.
+        let there = NSRunningApplication.runningApplications(withBundleIdentifier: FinderKeys.finder).contains { $0.processIdentifier == pid }
+        if reading, there { read() }
     }
 
     /// Reads what the windows show. Says false when Finder did not answer.
