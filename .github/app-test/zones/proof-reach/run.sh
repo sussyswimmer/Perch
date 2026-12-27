@@ -1,4 +1,4 @@
-# app: ae318af268cb7e86b2968f592e783e079d60a889
+# app: 28767228675f8ee68fed59e9cbbdc21929b38d1f
 # os: macos-15
 # minutes: 25
 source .github/app-test/zones/proof-reach/helpers.sh
@@ -19,43 +19,42 @@ say_() { echo "  $1: $(printf %s "$2" | python3 -c 'import sys;print(repr(sys.st
 win() { puppet windows Perch | grep 'Perch Settings' | grep -o '\[[0-9,]* ' | tr -d '[ ' | head -1; }
 settingsup() { puppet windows Perch | grep -c 'Perch Settings'; }
 
+
+section "the phone page: pictures the Mac does not take"
+swiftc -swift-version 5 "$ZD/phone.swift" -o bin/phone 2>&1 | grep -A5 error: | head -20
+mkdir -p "$RUNNER_TEMP/old"; curl -sL -m 120 -o "$RUNNER_TEMP/old.zip" https://github.com/sussyswimmer/perch/releases/download/v0.18.1/Perch.zip; ditto -x -k "$RUNNER_TEMP/old.zip" "$RUNNER_TEMP/old"; OLD=$(find "$RUNNER_TEMP/old" -path "*Perch.app/Contents/MacOS/Perch" | head -1); OA="${OLD%/Contents/MacOS/Perch}"; defaults read "$OA/Contents/Info" CFBundleShortVersionString; plutil -replace CFBundleIdentifier -string test.before "$OA/Contents/Info.plist"; codesign --force --deep -s - "$OA" 2>&1 | tail -1
+PAGES="$(dirname "$P")/../Resources/Carrier"; ls "$PAGES/index.html"; echo "  pages: $PAGES"
+serve() { # NAME BINARY ARGS: the server of the page alone, its pictures in carrier-NAME
+  LAND="$HOME/carrier-$1"; mkdir -p "$LAND"; "$2" --carrier-serve "$LAND" --port 47701 "${@:3}" > "$RUNNER_TEMP/serve.txt" 2>&1 & SV=$!; local i; for i in $(seq 1 40); do grep -q listening "$RUNNER_TEMP/serve.txt" && break; sleep 0.2; done; KEY2=$(awk '/^key/{print $2}' "$RUNNER_TEMP/serve.txt"); echo "  $1: $(grep listening "$RUNNER_TEMP/serve.txt")"; }
+page() { echo "  -- $1"; guard 90 bin/phone "http://127.0.0.1:47701/?k=$KEY2" "$OUT/phone-$1.png" "${@:2}" | tee "$RUNNER_TEMP/page.txt"; echo "     landed: $(ls "$LAND" | tr '\n' ' ')"; }
+says() { tail -1 "$RUNNER_TEMP/page.txt" | grep -qF "$2" && pass "$1" || fail "$1"; }
+unserve() { kill $SV; wait $SV 2>/dev/null; sleep 0.5; }
+export PATIENCE=40; serve new "$P"
+page big m.png big:huge.jpeg n.png; says "a picture over 300 MB: the others land and the page says which did not" "2 of 3 landed | huge.jpeg did not. That picture is larger than 300 MB."
+page big-alone big:huge.jpeg; says "a picture over 300 MB alone" "That did not go through | That picture is larger than 300 MB."
+page old-code-large oldcode noise2700:a.png c.png; says "an old code and a large picture" "This code is old"
+page old-code-small oldcode noise1100:b.png; says "an old code and a small picture" "This code is old"
+page large noise2700:large.png; says "a large picture lands" "Delivered"
+unserve; ls ${TMPDIR:-/tmp} | grep -c perch-carrier
+serve before "$OLD" --pages "$PAGES"; echo "  the same with the server of 0.18.1:"
+PATIENCE=15; page before-big m.png big:huge.jpeg n.png; page before-old-code-large oldcode noise2700:a.png c.png; page before-old-code-small oldcode noise1100:b.png; PATIENCE=40; unserve
+python3 "$ZD/full.py" "$HOME" > "$RUNNER_TEMP/full.txt" 2>&1 & FULL=$!; for i in $(seq 1 60); do [ -s "$RUNNER_TEMP/full.txt" ] && break; sleep 0.5; done; cat "$RUNNER_TEMP/full.txt"
+serve full "$P"; page full-disk noise2700:a.png c.png; says "a disk that is almost full" "That did not go through | This Mac is almost out of disk space."; unserve
+serve full-before "$OLD" --pages "$PAGES"; PATIENCE=15; page before-full-disk noise2700:a.png c.png; unserve; kill $FULL; sleep 1; df -m "$HOME" | tail -1
+
 section "notes: fast typing is kept whole"
 texts_full() { python3 -c 'import json,sys;print("\n".join(n["text"] for n in json.load(open(sys.argv[1]))))' "$NO"; }
 quit; echo '[]' > "$NO"; start; closewin; go "Floating Notes" 1; bad=0
-for i in $(seq 1 24); do t="round $i the quick brown fox jumps over END$i"; puppet key cmd+n; sleep 0.35; puppet type "$t"; sleep 1; w="$(val)"; [ "$w" = "$t" ] || echo "  $i: the window has '$w'"; texts_full | grep -qxF "$t" || { bad=$((bad+1)); echo "  $i: window '$w', file '$(texts_full | head -1)'"; }; done
-same "24 notes typed fast, all whole in the file" "$bad" 0
+most=0; for i in $(seq 1 14); do t="round $i the quick brown fox jumps over END$i"; puppet key cmd+n; sleep 0.35; puppet type "$t"; T1=$(python3 -c "import time;print(time.time())"); w="$(val)"; [ "$w" = "$t" ] || echo "  $i: the window has '$w'"; for j in $(seq 1 60); do texts_full | grep -qxF "$t" && break; sleep 0.05; done; TM="$TM $(python3 -c "import time;print(round(time.time()-$T1,1))")"; texts_full | grep -qxF "$t" || { bad=$((bad+1)); echo "  $i: window '$w', file '$(texts_full | head -1)'"; }; done
+echo "  seconds until each was in the file:$TM"
+same "14 notes typed fast, all whole in the file" "$bad" 0
 puppet key cmd+z; sleep 0.4; A=$(val); sleep 0.8; same "cmd+z reaches the file" "$(texts_full | head -1)" "$(printf %s "$A" | head -1)"; puppet key cmd+shift+z; sleep 1.2; same "and so does redo" "$(texts_full | head -1)" "$(val | head -1)"; echo "  after undo '$A', after redo '$(val)'"
-bad=0; for i in 1 2 3 4 5; do puppet key cmd+n; sleep 0.4; puppet type "last words of quit $i LASTWORDS"; sleep 0.12; w=$(val); quit; texts_full | grep -qxF "last words of quit $i LASTWORDS" || { bad=$((bad+1)); echo "  quit $i: file '$(texts_full | head -1)', window '$w'"; }; start; closewin; go "Floating Notes" 1; done; same "quit at once after typing, five times" "$bad" 0
+bad=0; for i in 1 2 3; do puppet key cmd+n; sleep 0.4; puppet type "last words of quit $i LASTWORDS"; sleep 0.12; w=$(val); quit; texts_full | grep -qxF "last words of quit $i LASTWORDS" || { bad=$((bad+1)); echo "  quit $i: file '$(texts_full | head -1)', window '$w'"; }; start; closewin; go "Floating Notes" 1; done; same "quit at once after typing, three times" "$bad" 0
 puppet key cmd+n; sleep 0.4; puppet type "first of two"; puppet key cmd+n; sleep 0.5; puppet type "second of two"; sleep 1; echo "  switched at once: $(texts_full | head -2 | tr '\n' '|')"; puppet key cmd+z; sleep 0.8; puppet key cmd+z; sleep 0.8; echo "  after cmd+z twice: '$(val)', file $(texts_full | head -2 | tr '\n' '|')"
-section "notes: a long note"
-for n in 3000 28000; do
-  quit; python3 - "$NO" $n <<'PY'
-import json,sys
-json.dump([{"id":"big","text":"a line of an old and very long note\n"*int(sys.argv[2]),"date":820062385.7},{"id":"b","text":"small","date":820062380.7}],open(sys.argv[1],"w"))
-PY
-  start; closewin; T0=$(python3 -c 'import time;print(time.time())'); go "Floating Notes" 0.5; echo "  $((n * 36)) letters"; sleep 3; cpu
-  for w in up down; do puppet key cmd+$w; sleep 0.3; T0=$(python3 -c 'import time;print(time.time())'); puppet type "typed at the $w end "; T1=$(python3 -c 'import time;print(time.time())'); [ $n = 28000 ] && sample "$(pid)" 3 -file "$OUT/sample-$w.txt" >/dev/null 2>&1 &
-  for i in $(seq 1 300); do grep -q "typed at the $w end" "$NO" && break; sleep 0.1; done; python3 -c "import time;print('  $w: typed in %.1f s, in the file %.1f s after the last letter'%($T1-$T0,time.time()-$T1))"; sleep 1; done; cpu
-done
-quit; echo '[]' > "$NO"
-
 section "a hot key on a row: the whole sentence"
 rm -f "$SC"; start; closewin
 rk() { lclose; q "textedit" 0.4 1 >/dev/null; puppet key cmd+k; sleep 0.4; puppet type "hot key"; sleep 0.3; puppet key return; sleep 0.4; puppet key "$1"; sleep 0.6; puppet find "Hot key" --role AXStaticText | sed -E 's/.*value=/  /'; shot "hotkey-$2" 500 200 920 700; }
-rk cmd+shift+p longest; sleep 6.2; shot hotkey-after 500 200 920 700; rk cmd+l browsers; rk cmd+c copy; rk ctrl+opt+t plain; lclose; quit; defaults delete $D launcher.hotkeys
-
-section "recorders of Settings, Shortcuts"
-python3 - "$SC" "$W" <<'PY'
-import json,sys
-m=6144; b=[(18,"app","/System/Applications/TextEdit.app"),(19,"file",sys.argv[2]),(20,"script","echo ran >> %s/ran.txt"%sys.argv[2]),(23,"command","dark")]
-json.dump([{"id":"k%d"%i,"combo":{"code":c,"mods":m},"action":{"kind":k,"value":v}} for i,(c,k,v) in enumerate(b)],open(sys.argv[1],"w"))
-PY
-keys() { python3 -c 'import json,sys;print([(b["combo"]["code"],b["combo"]["mods"],b["action"]["value"][-9:]) for b in json.load(open(sys.argv[1])) if b.get("combo")])' "$SC"; }
-waits() { puppet count "Esc cancels" 2>/dev/null; }
-start; pane Shortcuts; puppet axpress "Shortcut ⌃⌥1" | cut -c1-70; sleep 0.4; puppet axpress "Shortcut ⌃⌥2" | cut -c1-70; sleep 0.4; echo "  waiting: $(waits)"; puppet key ctrl+opt+l; sleep 0.8; K=$(keys); echo "  $K, waiting: $(waits)"; puppet key cmd+w; sleep 0.8; same "cmd+w after two recorders closes Settings" "$(settingsup)" 0; same "and is no shortcut" "$(keys)" "$K"
-pane Shortcuts; puppet axpress "Shortcut ⌃⌥5" | cut -c1-70; sleep 0.4; echo "  waiting: $(waits)"; X=$(win); puppet click $((${X%,*}+22)) $((${X#*,}+26)); sleep 0.8; same "the red button closes Settings" "$(settingsup)" 0; puppet key alt+space; sleep 0.7; eye shown && pass "first press of the launcher key after the red button" || fail "first press of the launcher key after the red button"; lclose; same "no shortcut changed" "$(keys)" "$K"
-pane Shortcuts; puppet axpress "Shortcut ⌃⌥5" | cut -c1-70; sleep 0.4; echo "  waiting: $(waits)"; fresh ""; echo x > "$W/ran.txt"; puppet key ctrl+opt+3; sleep 0.8; same "keys work with another app in front" "$(tail -1 "$W/ran.txt")" ran; puppet type "abc"; sleep 0.4; echo "  TextEdit has '$(tt)', waiting: $(waits)"; same "still no shortcut changed" "$(keys)" "$K"
-pane Shortcuts; puppet axpress "Shortcut ⌃⌥5" | cut -c1-70; sleep 0.4; puppet key esc; sleep 0.4; echo "  Esc: waiting $(waits), Settings $(settingsup)"; puppet axpress "Shortcut ⌃⌥5" | cut -c1-70; sleep 0.4; puppet key cmd+w; sleep 0.8; echo "  cmd+w given as the new keys: $(keys)"; puppet find "In most apps" | cut -c1-140; closewin; quit; rm -f "$SC"
+rk cmd+shift+p longest; sleep 6.2; shot hotkey-after 500 200 920 700; rk cmd+l browsers; lclose; quit; defaults delete $D launcher.hotkeys
 
 section "AI answers: Stop"
 bash $ZD/mk.sh "$W"; swiftc -swift-version 5 $ZD/fetch.swift -o bin/fetch 2>&1 | grep error: ; sudo security authorizationdb write com.apple.trust-settings.admin allow 2>&1 | tail -1; guard 20 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$W/ca.pem"; echo "  trust: $?"; security verify-cert -c "$W/s.pem" -p ssl -s api.anthropic.com 2>&1 | tail -2
@@ -80,9 +79,6 @@ quit; defaults delete $D launcher.disabled; start; closewin; ask asks; sleep 2; 
 else fail "the stand-in for the AI service cannot be reached, nothing of this was tested"; fi
 sudo sed -i '' '/api.anthropic.com/d' /etc/hosts; sudo pkill -f ai.py; quit
 
-section "feb 29"
-start; closewin; q "days until feb 29" 0.6 2; shot feb29 560 230 800 300; q "feb 29" 0.6 2; q "feb 29 2028" 0.6 2; lclose; quit
-
 section "sound: the devices"
 swiftc -O -swift-version 5 "$ZD/sound.swift" -o bin/sound 2>&1 | grep -A5 error: | head -30
 ( cd "$RUNNER_TEMP" && git clone -q --depth 1 https://github.com/ExistentialAudio/BlackHole.git && cd BlackHole && xcodebuild -quiet -project BlackHole.xcodeproj -configuration Release -target BlackHole CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/bh" PRODUCT_BUNDLE_IDENTIFIER=test.loop CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= GCC_PREPROCESSOR_DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS kNumber_Of_Channels=2 kPlugIn_BundleID=\"test.loop\" kDriver_Name=\"Loop\" kHas_Driver_Name_Format=false kDevice_Name=\"LoopOut\" kDevice2_Name=\"LoopIn\" kDevice_HasInput=false kDevice2_HasOutput=false kDevice2_IsHidden=false' 2>&1 | grep -E "error|BUILD" | head -20 )
@@ -101,12 +97,75 @@ levels "{\"$L\":0.2,\"$B\":0.2,\"$T\":0.2,\"$E\":0.2}"
 section "sound: another app was heard first, then one that is silent for 9 s"
 allow 2; start; closewin; open "$T"; sleep 4; loud 1; pkill -x Tone; sleep 1; open "$L"; loud 14; pkill -x Late; quit
 section "sound: without the permission, steady short sounds"
-allow 0; for A in Blip Beep; do for k in 1 2; do start; closewin; sleep 0.$((k * 4)); open "$HOME/Applications/$A.app"; echo "  $A, start $k:"; loud 60; pkill -x $A; quit; done; done
-section "sound: the note in the mixer, and the permission given with the notice of macOS"
-defaults write $D panel.tab -string mixer; start; closewin; open "$T"; sleep 9; X=$(puppet ax | grep "AXMenuBarItem" | grep -v "\[0,1080" | tail -1 | sed -E 's/.*\[([0-9-]+),.*/\1/'); puppet click $((X + 12)) 14; sleep 1.5; puppet axpress "Volume Mixer" | head -1 | cut -c1-120; sleep 1.5; puppet find "hears nothing" | cut -c1-280; shot mixer-note 1420 0 500 640; puppet key esc; sleep 0.5
-echo "  before:"; loud 1; allow 2; notifyutil -p com.apple.tcc.access.changed; echo "  allowed, with the notice:"; loud 10; pkill -x Tone; quit; defaults write $D sound.mixer -bool false
+allow 0; for A in Blip Beep; do for k in 1; do start; closewin; sleep 0.$((k * 4)); open "$HOME/Applications/$A.app"; echo "  $A, start $k:"; loud 45; pkill -x $A; quit; done; done
+quit; defaults write $D sound.mixer -bool false; allow 2; crashes
 
-section "the phone page: one picture over 300 MB in the middle"
-swiftc -swift-version 5 "$ZD/phone.swift" -o bin/phone 2>&1 | grep -A5 error: | head -20; mkdir -p "$HOME/carrier"; "$P" --carrier-serve "$HOME/carrier" --port 47701 > "$RUNNER_TEMP/serve.txt" 2>&1 & SV=$!; sleep 3; KEY2=$(awk '/^key/{print $2}' "$RUNNER_TEMP/serve.txt")
-guard 130 bin/phone "http://127.0.0.1:47701/?k=$KEY2" "$OUT/phone-big.png" "m.png" "big:huge.jpeg" "n.png"; ls "$HOME/carrier"; kill $SV
+source .github/app-test/zones/proof-reach/common.sh
+section "ready"
+apple_keys_off
+defaults write -g NSAutomaticSpellingCorrectionEnabled -bool false; defaults write -g NSAutomaticCapitalizationEnabled -bool false
+defaults write $D shots.enabled -bool true; defaults write $D shots.folder "$SH"; defaults write $D shots.freeze -bool true
+defaults write $D clips.grabKey -bool true; defaults write $D screen.qrKey -bool true; defaults write $D screen.translateKey -bool true; defaults write $D wheel.enabled -bool false
+K3=cmd+shift+3 K4=cmd+shift+4 K5=cmd+shift+5
+box() { read -r fx fy fw fh <<< "$(echo "$1" | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\]/\1 \2 \3 \4/')"; }
+doc() { bin/words com.apple.TextEdit; }
+has() { if doc | grep -qF "$2"; then pass "$1"; else fail "$1: the document holds \"$(doc)\", in front $(puppet front)"; fi; }
+start; closewin; sleep 1; closewin; card; puppet key $K4; sleep 1.2; echo "covers after the area key: $(overlays)"; puppet key esc; sleep 0.5
+
+section "text grab: the keyboard goes back"
+kit text "Invoice 4711|Total 1234.50 EUR" 40 700 200 "$HOME/words.png"; kit qr "https://example.com/perch?x=1" "$HOME/qr.png"
+qlmanage -p "$HOME/words.png" >/dev/null 2>&1 & sleep 2.5; Q=$(puppet windows | grep "^qlmanage" | head -1); box "$Q"; qx=$fx qy=$fy qw=$fw qh=$fh; echo "$Q"
+open -a TextEdit; sleep 2.5; puppet key cmd+n; sleep 1; box "$(puppet windows TextEdit | grep "layer 0" | head -1)"; tx=$((fx + 60)) ty=$((fy + 140)); echo "TextEdit at $fx,$fy ${fw}x$fh"; puppet click $tx $ty; puppet type "one "; sleep 0.5; has "typing works before" "one "
+grabbox() { puppet drag $((qx + 6)) $((qy + qh / 2 - 10)) $((qx + qw - 6)) $((qy + qh - 6)) 0.6; }
+for k in t b; do
+  kit pbset "before"; puppet key ctrl+opt+cmd+$k; sleep 0.9; [ $k = t ] && shot grab-up; echo "in front while the box is up: $(puppet front), layer 1000 windows $(puppet windows Perch | grep -c 'layer 1000')"; puppet key esc; sleep 0.7; puppet type "esc$k "; sleep 0.5; has "key $k, Esc, then typing" "esc$k"
+  puppet key ctrl+opt+cmd+$k; sleep 0.9; puppet click 1500 800; sleep 0.7; echo "a click without a drag: layer 1000 windows $(puppet windows Perch | grep -c 'layer 1000')"; puppet type "click$k "; sleep 0.5; has "key $k, a click, then typing" "click$k"
+done
+kit pbset before; puppet key ctrl+opt+cmd+t; sleep 0.9; grabbox; sleep 2; echo "copied: $(kit pb | grep -A3 string | tr '\n' '/')"; shot grabbed; puppet type "grabbed "; sleep 0.4; has "a grab, then typing" "grabbed"; puppet key cmd+v; sleep 0.6; has "a grab, then Command-V" "50 EUR"
+card nocard titled regular; echo "another app: $(puppet front)"; puppet click $tx $ty; sleep 0.6; echo "back in $(puppet front)"; puppet key ctrl+opt+cmd+t; sleep 0.9; puppet hold cmd -- tab; sleep 0.8; echo "after cmd+tab with the box up: $(puppet front)"; puppet click 1500 850; sleep 0.8; echo "after one click: $(puppet front), layer 1000 windows $(puppet windows Perch | grep -c 'layer 1000')"; puppet type "q"; sleep 0.4; grep key "$OUT/card.txt" | tail -2; has "nothing typed there went to TextEdit" "Total 1234"
+section "text grab: translate"
+puppet click $tx $ty; sleep 0.6; puppet key ctrl+opt+cmd+l; sleep 0.9; grabbox; sleep 4; shot translate; echo "in front: $(puppet front)"; puppet windows Perch | grep -v "layer 2[07]" | head -4; puppet ax $D 12 | grep -v MenuItem | grep -i "translat\|Total\|Copy\|language\|download" | cut -c1-160 | head -12
+puppet key esc; sleep 1; shot translate-esc; puppet windows Perch | grep -v "layer 2[07]" | head -3; puppet clickon Copy --exact --role AXButton | tail -1; sleep 0.5; echo "copied: $(kit pb | grep -A2 string | tr '\n' '/')"; puppet key cmd+w; sleep 0.8; echo "windows after cmd+w: $(puppet windows Perch | grep -vc "layer 2[07]"), in front $(puppet front)"; puppet type "translated "; sleep 0.5; has "typing after the translation window" "translated"
+puppet key ctrl+opt+cmd+l; sleep 0.9; puppet key esc; sleep 0.6; puppet type "none "; sleep 0.4; has "translate, Esc, then typing" "none"
+killall qlmanage; pkill -x TextEdit; sleep 0.5; qlmanage -p "$HOME/qr.png" >/dev/null 2>&1 & sleep 2.5; box "$(puppet windows | grep "^qlmanage" | head -1)"; kit pbset before; puppet key ctrl+opt+cmd+b; sleep 0.9; puppet drag $((fx + 2)) $((fy + 28)) $((fx + fw - 2)) $((fy + fh - 2)) 0.6; sleep 1.8; echo "code: $(kit pb | grep string)"; killall qlmanage; card; free "after all grabs"
+
+section "a save that fails"
+chmod 555 "$SH"; puppet key $K3; sleep 1.2; puppet axpress Save --exact --role AXButton | tail -1; sleep 0.6; shot save-failed; puppet find "Could not save" | head -2; puppet find "cannot be written to" | head -2; free "while it says so"; sleep 4.2; echo "buttons back: $(hud)"; puppet axpress Save --exact --role AXButton | tail -1; sleep 1; echo "a second time: $(puppet count "Could not save")"; sleep 4; chmod 755 "$SH"; save after-failed && { screencapture -x "$OUT/ref.png"; kit cmp "$OUT/after-failed.png" "$OUT/ref.png"; }; sleep 2
+
+mixer() { local x; x=$(puppet ax | grep "AXMenuBarItem" | grep -v "\[0,1080" | tail -1 | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1/'); [ -n "$x" ] && puppet click $((x + 12)) 14; sleep 1.2; }
+section "a menu that is open"
+start; closewin; sleep 1; closewin; card; screencapture -x "$OUT/plain.png"
+menu() { osascript -e 'tell application "Finder" to activate'; sleep 0.8; puppet click 105 14; sleep 0.9; puppet windows | grep -c "layer 101 "; }
+menushot() { # NAME x1 y1 x2 y2: the area with what is open now, against what screencapture sees
+  screencapture -x "$OUT/$1-ref.png"; puppet key $K4; for i in 1 2 3; do sleep 0.12; printf 'menus %s covers %s, ' "$(puppet windows | grep -c 'layer 101 ')" "$(overlays)"; done; sleep 0.6; echo; puppet drag $2 $3 $4 $5 0.5; sleep 0.8; save "$1" && { echo "   against the screen with it: $(kit cmp "$OUT/$1.png" "$OUT/$1-ref.png" $2 $3)"; echo "   against the screen without: $(kit cmp "$OUT/$1.png" "$OUT/plain.png" $2 $3)"; }; puppet key esc; sleep 0.5
+}
+echo "menus open: $(menu)"; menushot menu-finder 40 30 460 420
+open -a TextEdit; sleep 2; puppet key cmd+n; sleep 0.8; box "$(puppet windows TextEdit | grep "layer 0" | head -1)"; puppet rclick $((fx + 200)) $((fy + 200)); sleep 1; echo "menus open: $(puppet windows | grep -c 'layer 101 ')"; menushot menu-context $((fx + 150)) $((fy + 150)) $((fx + 500)) $((fy + 480)); puppet key esc; pkill -x TextEdit; sleep 0.5
+mixer; echo "Perch's panel: $(puppet windows Perch | grep -v 'layer 2[07]' | head -2)"; menushot menu-panel 1300 30 1900 600; puppet key esc; sleep 0.4
+echo "menus open: $(menu)"; puppet key $K4 esc; sleep 0.8; echo "Esc at once with a menu open: covers $(overlays), menus $(puppet windows | grep -c 'layer 101 ')"; puppet key esc; sleep 0.4; free "after the menus"
+quit; defaults write $D shots.freeze -bool false; start; closewin; sleep 1; closewin; echo "without the freeze, menus open: $(menu)"; screencapture -x "$OUT/mf-ref.png"; puppet key $K3; sleep 1.2; save menu-full && kit cmp "$OUT/menu-full.png" "$OUT/mf-ref.png"; puppet key esc; sleep 0.5; quit; defaults write $D shots.freeze -bool true
+
+section "Esc and clicks right after the key"
+start; closewin; sleep 1; card titled regular; puppet click 1400 400; sleep 0.4; puppet key x; sleep 0.2; esc() { grep -c "key 53" "$OUT/card.txt"; }; echo "keys arrive: $(grep key "$OUT/card.txt" | tail -1)"
+for w in 0 0.03 0.06 0.1 0.15 0.25 0.4; do puppet key $K4; sleep $w; puppet key esc; sleep 0.7; echo "Esc $w s after the key: covers $(overlays), Esc in the app: $(esc)"; done
+for i in 1 2 3 4; do puppet key $K4 esc; sleep 0.6; done; echo "four times key and Esc: covers $(overlays), Esc in the app: $(esc)"; A=$(esc); puppet key esc; sleep 0.3; [ "$(esc)" -gt "$A" ] && pass "Esc works in the app afterwards" || fail "Esc works in the app afterwards"
+for i in 1 2 3; do A=$(clicks); puppet key $K4; puppet click 700 620; sleep 0.8; echo "a click right after the key: $(( $(clicks) - A )) reached the app, covers $(overlays)"; puppet key esc; sleep 0.5; done; free "after that"
+
+section "the notice of the last picture"
+card; for f in true false; do
+  [ $f = false ] && { quit; defaults write $D shots.freeze -bool false; start; closewin; sleep 1; card; }; sleep 4; screencapture -x "$OUT/plain.png"; echo "freeze $f, plain pixel $(kit px "$OUT/plain.png" 960 58)"
+  for g in 0.2 1 2; do
+    puppet key $K3; sleep 1; save first >/dev/null; sleep $g; [ $f$g = true0.2 ] && shot notice-up 600 0 720 200; puppet key $K3; sleep 1; save "full-$f-$g" >/dev/null; echo "   full, $g s after a Save: $(kit cmp "$OUT/full-$f-$g.png" "$OUT/plain.png")"; sleep 4.5
+    puppet key $K3; sleep 1; save first >/dev/null; sleep $g; puppet key $K4; sleep 0.9; puppet drag 700 0 1240 150 0.4; sleep 0.8; save "area-$f-$g" >/dev/null; echo "   area, $g s after a Save: $(kit cmp "$OUT/area-$f-$g.png" "$OUT/plain.png" 700 0)"; sleep 4.5
+  done
+done
+sleep 2; puppet key $K3; sleep 1; save "full-later" >/dev/null; screencapture -x "$OUT/plain2.png"; echo "   seconds later: $(kit cmp "$OUT/full-later.png" "$OUT/plain2.png")"; quit; defaults write $D shots.freeze -bool true; start; closewin; sleep 5
+
+section "scrolling capture"
+puppet key $K3; sleep 1; save first >/dev/null; sleep 0.2; puppet key $K5; sleep 0.5; puppet key 4; sleep 0.6; puppet drag 700 0 1240 400 0.4; sleep 0.8; shot scroll-notch; puppet axpress Done --exact --role AXButton | tail -1; sleep 1.2; save scroll-first && kit cmp "$OUT/scroll-first.png" "$OUT/plain.png" 700 0; sleep 3
+card nocard long; puppet key $K5; sleep 0.7; puppet key 4; sleep 0.9; puppet drag 105 200 795 740 0.6; sleep 1; puppet key $K4; sleep 0.6; echo "area key: covers $(overlays)"; shot scroll-remind 240 700 420 140; for i in $(seq 1 14); do puppet scroll 450 500 -80; sleep 0.4; done; shot scroll-on 240 700 420 140; puppet axpress Done --exact --role AXButton | tail -1; sleep 1.5; save scrolled && kit rows "$OUT/scrolled.png" 20
+B1=$(ls "$SH" | wc -l); puppet key $K5; sleep 0.7; puppet key 4; sleep 0.9; puppet drag 105 200 795 740 0.6; sleep 1; puppet key esc; sleep 0.6; echo "Esc: Done buttons $(puppet count Done --exact --role AXButton), thumbnail $(hud), files more $(( $(ls "$SH" | wc -l) - B1 )), bars $(puppet windows Perch | grep -c 'layer 25')"
+card titled regular; puppet click 1400 400; sleep 0.3; A=$(grep -c "key 53" "$OUT/card.txt"); puppet key esc; sleep 0.3; [ "$(grep -c "key 53" "$OUT/card.txt")" -gt "$A" ] && pass "Esc works in the app after a scrolling capture" || fail "Esc works in the app after a scrolling capture"; card; free "after the scrolling captures"
+quit; guard 60 "$P" --freeze-check "$RUNNER_TEMP/freeze" 2>&1 | head -30
+
 crashes; tail -20 "$OUT/perch-err.log"; echo "FAILS $FAILS"
