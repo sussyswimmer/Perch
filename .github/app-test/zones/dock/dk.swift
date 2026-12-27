@@ -78,6 +78,17 @@ case "place": // place below|right|left|above: where the second display is
     if a[1] == "below" { x = Int32((m.width - o.width) / 2); y = Int32(m.height) }; if a[1] == "left" { x = -Int32(o.width) }; if a[1] == "above" { x = 0; y = -Int32(o.height) }
     var config: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&config); CGConfigureDisplayOrigin(config, other, x, y)
     print("placed", a[1], CGCompleteDisplayConfiguration(config, .forSession).rawValue, CGDisplayBounds(other))
+case "hits": // hits y [x0 x1]: whose window a click would reach, along a line
+    let y = n(1), main = CGDisplayBounds(CGMainDisplayID()), from = a.count > 3 ? n(2) : main.minX, to = a.count > 3 ? n(3) : main.maxX
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    var owner: [Int: String] = [:]
+    for w in list { owner[w["kCGWindowNumber"] as? Int ?? 0] = (w["kCGWindowOwnerName"] as? String ?? "?") + " " + String(w["kCGWindowLayer"] as? Int ?? 0) }
+    var runs: [(String, CGFloat, CGFloat)] = []
+    for x in stride(from: from, to: to, by: 3) {
+        let id = NSWindow.windowNumber(at: NSPoint(x: x, y: main.height - y), belowWindowWithWindowNumber: 0), who = owner[id] ?? "none"
+        if runs.last?.0 == who { runs[runs.count - 1].2 = x } else { runs.append((who, x, x)) }
+    }
+    print("y \(Int(y)):", runs.map { "\($0.0) \(Int($0.1))-\(Int($0.2))" }.joined(separator: ", "))
 case "same": // same A B: how many pixels of two pictures differ, in percent
     guard let p = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: a[1]))) ?? Data()), let q = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: a[2]))) ?? Data()) else { print("no picture"); exit(1) }
     var diff = 0, all = 0
