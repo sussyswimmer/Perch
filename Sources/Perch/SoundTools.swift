@@ -410,7 +410,9 @@ final class AppVolumes: ObservableObject {
             if wanted, doubted.contains(app.id), gain(app.id) > 0 {
                 // Between its sounds too: a short one is over before the next look.
                 listen(to: app, on: output, uid: uid)
-                problem = "Perch hears nothing from " + app.name + ", so its level is left alone. If it is playing, allow Perch under Privacy & Security, System Audio Recording Only."
+                if app.playing {
+                    problem = "Perch hears nothing from " + app.name + ", so its level is left alone. If it is playing, allow Perch under Privacy & Security, System Audio Recording Only."
+                }
                 continue
             }
             stopListening(app.id)
@@ -449,11 +451,11 @@ final class AppVolumes: ObservableObject {
         !heard && !allowed && level > 0 && open >= 4
     }
 
-    /// Listens to an app that plays by itself. Made anew each minute: one made before macOS allowed it
-    /// may stay deaf.
+    /// Listens to an app that plays by itself. Made anew each minute while the app has its sound open: one
+    /// made before macOS allowed it may stay deaf.
     private func listen(to app: App, on output: AudioDeviceID, uid: String) {
         if let old = listeners[app.id] {
-            if old.objects == app.objects, old.outputUID == uid, Date().timeIntervalSince(old.madeAt) < 60 { return }
+            if old.objects == app.objects, old.outputUID == uid, !app.playing || Date().timeIntervalSince(old.madeAt) < 60 { return }
             stopListening(app.id)
         }
         listeners[app.id] = AppRoute(objects: app.objects, output: output, level: 0, mutes: false)
