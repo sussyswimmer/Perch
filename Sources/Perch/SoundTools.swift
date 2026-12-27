@@ -310,6 +310,12 @@ final class AppVolumes: ObservableObject {
 
     func level(_ id: String) -> Double { levels[id] ?? 1 }
 
+    var measured: String {
+        let taken = routes.keys.sorted().joined(separator: ",")
+        let names = apps.map { $0.playing ? $0.name + "*" : $0.name }.joined(separator: ",")
+        return "levels=\(levels) muted=\(muted) routes=\(taken) apps=\(names)"
+    }
+
     func setLevel(_ id: String, _ value: Double) {
         let level = max(0, min(2, value))
         if abs(level - 1) < 0.02 { levels[id] = nil } else { levels[id] = level }

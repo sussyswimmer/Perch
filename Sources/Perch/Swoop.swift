@@ -257,7 +257,7 @@ final class Swoop: ObservableObject {
     }
 
     private func start(_ words: String, key: String?) {
-        guard let key else {
+        guard let key = key ?? (UserDefaults.standard.bool(forKey: "measure.answers") ? "none" : nil) else {
             end(words, .failed, "Swoop needs a key for " + model.service.title + ". Add it in Settings, Swoop.")
             return
         }
@@ -287,6 +287,7 @@ final class Swoop: ObservableObject {
         var before = SwoopTalk(model: model, asks: asks)
         if let talk, talk.asks == asks, talk.talk.model == model, talk.talk.goesOn, talk.talk.pictures < 40, Date().timeIntervalSince(talk.talk.touched) < 180 { before = talk.talk }
         let run = SwoopRun(talk: before, key: key, world: hands) { request in
+            if UserDefaults.standard.bool(forKey: "measure.answers") { return try await SmallMeasure.real(request) }
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             return (data, http)
