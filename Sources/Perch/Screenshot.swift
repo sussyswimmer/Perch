@@ -111,6 +111,8 @@ final class Screenshotter: ObservableObject {
     fileprivate private(set) var shields: [NSPanel] = []
     /// Goes up each time a selection ends, so stills that come back after an Esc are dropped.
     private var ended = 0
+    /// Until when a notice of this tool can be on the screen.
+    private var noticeUntil = Date.distantPast
 
     private init() {
         keys = UserDefaults.standard.data(forKey: "shots.keys").flatMap { try? JSONDecoder().decode(SavedKeys.self, from: $0) } ?? SavedKeys()
@@ -175,7 +177,11 @@ final class Screenshotter: ObservableObject {
     func start(_ mode: ShotMode) {
         guard SystemPrefs.shared.shots else { return }
         guard PermissionAsk.screenRecording("A screenshot is a picture of the screen, and macOS lets an app take one only with Screen Recording.") else { return }
-        guard !busy, scroll == nil else { return }
+        if let scroll {
+            scroll.remind()
+            return
+        }
+        guard !busy else { return }
         // Taken before they close: a selection or a picker that has not left the screen yet must
         // not be in a still.
         let own = ownWindows
@@ -271,6 +277,8 @@ final class Screenshotter: ObservableObject {
         all.append(picker)
         all.append(ShotHUD.shared.window)
         all += scroll?.windows ?? []
+        // The notice of the screenshot before this one is drawn in the notch.
+        if Date() < noticeUntil { all += NotchController.shared.surfaces.filter { !$0.expanded }.map { $0.panel } }
         return Set(all.compactMap { $0 }.filter { $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
     }
 
@@ -347,7 +355,7 @@ final class Screenshotter: ObservableObject {
 
     private func finish(_ image: CGImage?, scale: CGFloat, place: CGRect?) {
         guard let image else {
-            NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: "No screenshot", detail: "Check Screen Recording in Settings, Permissions"), hold: 5)
+            say("exclamationmark.triangle.fill", "No screenshot", "Check Screen Recording in Settings, Permissions", hold: 5)
             return
         }
         adopt(Shot(image: image, scale: scale, place: place))
@@ -473,7 +481,7 @@ final class Screenshotter: ObservableObject {
         Task {
             // A moment for the selection to leave the screen.
             try? await Task.sleep(nanoseconds: 70_000_000)
-            let image = await Self.grab(display: id, rect: area, scale: scale, hiding: [])
+            let image = await Self.grab(display: id, rect: area, scale: scale, hiding: self.ownWindows)
             self.busy = false
             self.finish(image, scale: scale, place: place)
         }
@@ -494,7 +502,11 @@ final class Screenshotter: ObservableObject {
     // MARK: The mode picker
 
     func showPicker() {
-        guard SystemPrefs.shared.shots, scroll == nil else { return }
+        guard SystemPrefs.shared.shots else { return }
+        if let scroll {
+            scroll.remind()
+            return
+        }
         if picker?.isVisible == true {
             hidePicker()
             return
@@ -589,11 +601,19 @@ final class Screenshotter: ObservableObject {
             number += 1
         }
         guard let data = Shot.png(shot.image, scale: shot.scale), (try? data.write(to: url, options: .withoutOverwriting)) != nil else {
-            NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: "Could not save the screenshot", detail: folder.lastPathComponent + " cannot be written to"), hold: 5)
+            let title = "Could not save the screenshot", why = folder.lastPathComponent + " cannot be written to"
+            // The thumbnail hangs over the notice, so while it is there it says so itself.
+            if !ShotHUD.shared.explain(title, why) { say("exclamationmark.triangle.fill", title, why, hold: 5) }
             return nil
         }
-        NoticeCenter.shared.post(.info(symbol: "square.and.arrow.down.fill", title: "Saved to " + folder.lastPathComponent, detail: url.lastPathComponent))
+        say("square.and.arrow.down.fill", "Saved to " + folder.lastPathComponent, url.lastPathComponent)
         return url
+    }
+
+    /// A notice, and until when it can be on the screen, with the moment it needs to leave.
+    private func say(_ symbol: String, _ title: String, _ detail: String, hold: Double = 3) {
+        NoticeCenter.shared.post(.info(symbol: symbol, title: title, detail: detail), hold: hold)
+        noticeUntil = Date().addingTimeInterval(hold + 0.8)
     }
 
     func pin(_ shot: Shot) {
@@ -614,8 +634,8 @@ final class Screenshotter: ObservableObject {
     }
 }
 
-/// Esc while another app has the keyboard: it stops the stills of a frozen screen. No other app
-/// gets the key while it is held, so it is held only that long.
+/// Esc while another app has the keyboard: it stops the stills of a frozen screen, and a scrolling
+/// capture. No other app gets the key while it is held, so it is held only that long.
 @MainActor
 private enum EscKey {
     /// 'PRSC'
@@ -1105,7 +1125,14 @@ final class ScrollCapture: ObservableObject {
         }
         RunLoop.main.add(made, forMode: .common)
         timer = made
+        EscKey.hold { [weak self] in self?.cancel() }
         tick()
+    }
+
+    /// A screenshot key was pressed: this capture has to end first.
+    func remind() {
+        status = "Press Done or Cancel"
+        warning = true
     }
 
     private func tick() {
@@ -1120,12 +1147,12 @@ final class ScrollCapture: ObservableObject {
                 self.pixels = image.height
             case .added(let total):
                 self.pixels = total
-                self.status = "Keep scrolling, then press Done"
+                self.status = "Scroll on or press Done"
                 self.warning = false
             case .same:
                 break
             case .lost:
-                self.status = "Lost the place. Scroll back up a little"
+                self.status = "Scroll back up a little"
                 self.warning = true
             case .full(let total):
                 self.pixels = total
@@ -1151,6 +1178,7 @@ final class ScrollCapture: ObservableObject {
 
     private func close() {
         ended = true
+        EscKey.release()
         timer?.invalidate()
         timer = nil
         frame?.orderOut(nil)
@@ -1282,6 +1310,9 @@ final class ShotHUD: ObservableObject {
     @Published private(set) var shot: Shot?
     @Published private(set) var shown = false
     @Published private(set) var note: String?
+    /// What did not work and why, in the place of the buttons for a few seconds.
+    @Published private(set) var trouble: (title: String, why: String)?
+    private var troubles = 0
     private var panel: NSPanel?
     private var timer: Timer?
     private var hovering = false
@@ -1324,6 +1355,7 @@ final class ShotHUD: ObservableObject {
         panel.setFrameOrigin(home)
         shot = new
         note = nil
+        trouble = nil
         panel.orderFrontRegardless()
         // The card starts above the panel and drops in.
         shown = false
@@ -1455,6 +1487,21 @@ final class ShotHUD: ObservableObject {
         hovering = false
     }
 
+    /// Says what did not work and why, then gives the buttons back. False when no card is up.
+    func explain(_ title: String, _ why: String) -> Bool {
+        guard shown, note == nil else { return false }
+        trouble = (title, why)
+        troubles += 1
+        let mine = troubles
+        restartTimer(9)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            MainActor.assumeIsolated {
+                if ShotHUD.shared.troubles == mine { ShotHUD.shared.trouble = nil }
+            }
+        }
+        return true
+    }
+
     /// A drawn screenshot for the snapshot development aid.
     func showDemo() {
         let size = CGSize(width: 1280, height: 800)
@@ -1496,6 +1543,19 @@ struct ShotHUDView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Film.ink)
                         .frame(height: 52)
+                } else if let trouble = hud.trouble {
+                    VStack(spacing: 3) {
+                        Text(trouble.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Film.ink)
+                        Text(trouble.why)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Film.secondary)
+                            .truncationMode(.middle)
+                    }
+                    .lineLimit(1)
+                    .frame(height: 52)
+                    .accessibilityElement(children: .combine)
                 } else {
                     HStack(spacing: 4) {
                         action("Copy", "doc.on.doc") {
