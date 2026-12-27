@@ -1238,9 +1238,7 @@ final class SwoopRun {
             let code = (error?["details"] as? [String: Any])?["error_code"] as? String ?? ""
             if talk.refused(code) { continue }
             let status = response.statusCode
-            // OpenAI says the same for too many requests and for no money left.
-            let kind = (error?["type"] as? String ?? "") + " " + (error?["code"] as? String ?? "")
-            let broke = kind.contains("insufficient_quota") || kind.contains("credit_balance") || kind.contains("_limit_exceeded")
+            let broke = Self.outOfCredit((error?["type"] as? String ?? "") + " " + (error?["code"] as? String ?? ""))
             if (status == 429 && !broke) || status >= 500, tries < waits.count {
                 let asked = response.value(forHTTPHeaderField: "retry-after").flatMap(Double.init) ?? 0
                 try await rest(min(max(waits[tries], asked), 60))
@@ -1249,6 +1247,12 @@ final class SwoopRun {
             }
             throw SwoopNo(Self.problem(service, broke ? 402 : status, error?["message"] as? String))
         }
+    }
+
+    /// OpenAI answers with the same number for too many requests and for no money left. Only its
+    /// words tell them apart. rate_limit_exceeded is the first of the two, and passes by waiting.
+    static func outOfCredit(_ kind: String) -> Bool {
+        ["insufficient_quota", "credit_balance", "spend_limit_exceeded", "usage_limit_exceeded"].contains { kind.contains($0) }
     }
 
     private func rest(_ seconds: Double) async throws {
