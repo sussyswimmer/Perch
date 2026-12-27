@@ -142,6 +142,8 @@ struct TimerTab: View {
     @ObservedObject private var countdown = Countdown.shared
     @ObservedObject private var pomodoro = Pomodoro.shared
     @Environment(\.tile) private var t
+    /// The tab can be open in the panel and in a window of its own.
+    @State private var place = UUID().uuidString
 
     /// The time and its ruler are white; a break is the quieter white.
     private var ink: Color { Film.ink }
@@ -205,7 +207,7 @@ struct TimerTab: View {
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 6) {
-                    Button { DockUI.shared.toggle("notch.pomodoro") } label: {
+                    Button { DockUI.shared.toggle("notch.pomodoro." + place) } label: {
                         Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).frame(width: 26, height: 22)
                             .background(Film.control, in: Film.shape(Film.Radius.s))
                             .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
@@ -213,7 +215,7 @@ struct TimerTab: View {
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityLabel("Pomodoro settings")
-                    .tilePopover("notch.pomodoro") { PomodoroSettings() }
+                    .tilePopover("notch.pomodoro." + place) { PomodoroSettings() }
                     Text("Today " + String(pomodoro.today.sessions) + " · " + String(Int(pomodoro.today.focusSeconds / 60)) + " min")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Film.secondary)

@@ -461,6 +461,8 @@ struct MusicControls: View {
     /// none of those can show over the lock screen.
     @Environment(\.lockScreenCard) private var onLockScreen
     @ObservedObject private var media = MediaController.shared
+    /// The same controls can stand in the dock and in the panel; a popover opens at the one clicked.
+    @State private var place = UUID().uuidString
 
     var body: some View {
         Group {
@@ -500,13 +502,13 @@ struct MusicControls: View {
 
     @ViewBuilder
     private var outputs: some View {
-        button("speaker.wave.2.fill", "Volume", small: true) { DockUI.shared.toggle("music.volume") }
-            .tilePopover("music.volume") { VolumePopover() }
+        button("speaker.wave.2.fill", "Volume", small: true) { DockUI.shared.toggle("music.volume." + place) }
+            .tilePopover("music.volume." + place) { VolumePopover() }
         button("hifispeaker.fill", "Sound output", small: true) { AudioOutputs.showMenu() }
         button(SleepTimer.shared.active ? "moon.fill" : "moon", "Sleep timer", small: true, on: SleepTimer.shared.active) { SleepTimer.shared.showMenu() }
         if now.player == "com.spotify.client", SpotifyQueue.shared.connected {
-            button("list.bullet", "Up Next", small: true) { DockUI.shared.toggle("music.queue") }
-                .tilePopover("music.queue") {
+            button("list.bullet", "Up Next", small: true) { DockUI.shared.toggle("music.queue." + place) }
+                .tilePopover("music.queue." + place) {
                     QueueList().frame(width: 280).padding(12).background(Film.lifted).environment(\.colorScheme, .dark)
                 }
         }

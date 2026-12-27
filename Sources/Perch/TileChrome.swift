@@ -299,7 +299,27 @@ final class DockUI: ObservableObject {
 extension View {
     /// A popover above a tile, tracked by DockUI so the dock does not hide under it.
     func tilePopover<Panel: View>(_ id: String, @ViewBuilder panel: @escaping () -> Panel) -> some View {
-        popover(isPresented: DockUI.shared.binding(for: id), arrowEdge: .top, content: panel)
+        modifier(TilePopover(id: id, panel: panel))
+    }
+}
+
+/// Watches DockUI by itself: a view that only sets the popover is not drawn again, so its popover
+/// would never come, and the dock and the panel would stay open for it.
+private struct TilePopover<Panel: View>: ViewModifier {
+    let id: String
+    let panel: () -> Panel
+    @ObservedObject private var ui = DockUI.shared
+
+    init(id: String, panel: @escaping () -> Panel) {
+        self.id = id
+        self.panel = panel
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .popover(isPresented: ui.binding(for: id), arrowEdge: .top, content: panel)
+            // With its button gone, nothing else could say that it is closed.
+            .onDisappear { if ui.popover == id { ui.popover = nil } }
     }
 }
 
