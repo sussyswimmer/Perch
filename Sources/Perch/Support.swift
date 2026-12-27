@@ -71,11 +71,13 @@ struct HoverTracker: NSViewRepresentable {
             let at = window.mouseLocationOutsideOfEventStream
             for view in all.allObjects where view.window === window && (near || view.inside) {
                 let there = near && view.bounds.intersection(view.visibleRect).contains(view.convert(at, from: nil))
-                if there != view.inside, open || !there { view.tell(there) }
+                if there != view.inside, open || !there { view.tell(there, "check") }
             }
         }
 
-        private func tell(_ there: Bool) {
+        private func tell(_ there: Bool, _ from: String) {
+            let box = convert(bounds, to: nil)
+            if box.width < 200 { ProofTrace.say("TELL \(there) by \(from) was \(inside) box \(Int(box.minX)),\(Int(box.minY)) \(Int(box.width))x\(Int(box.height)) window \(window?.frame ?? .zero) mouse \(NSEvent.mouseLocation)") }
             inside = there
             onChange?(there)
         }
@@ -92,8 +94,8 @@ struct HoverTracker: NSViewRepresentable {
             ))
         }
 
-        override func mouseEntered(with event: NSEvent) { tell(true) }
-        override func mouseExited(with event: NSEvent) { tell(false) }
+        override func mouseEntered(with event: NSEvent) { tell(true, "macOS") }
+        override func mouseExited(with event: NSEvent) { tell(false, "macOS") }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
@@ -341,4 +343,57 @@ func axString(_ element: AXUIElement, _ attribute: String) -> String? {
     var ref: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success else { return nil }
     return ref as? String
+}
+
+/// Temporary, only in the build for a test: writes down what happens and when.
+enum ProofTrace {
+    private static let file: FileHandle? = {
+        let path = "/tmp/perch-trace.log"
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        let made = FileHandle(forWritingAtPath: path)
+        _ = try? made?.seekToEnd()
+        return made
+    }()
+    static func say(_ s: String) {
+        file?.write((String(format: "%.3f ", Date().timeIntervalSince1970) + s + "\n").data(using: .utf8)!)
+    }
+    static var old: Bool { UserDefaults.standard.bool(forKey: "proofOld") }
+    static var keys: Int { UserDefaults.standard.integer(forKey: "proofKeys") }
+    nonisolated(unsafe) static var last = Date()
+    nonisolated(unsafe) static var checks = 0
+    nonisolated(unsafe) static var spent = 0.0
+    nonisolated(unsafe) static var most = 0.0
+    static func timed(_ work: () -> Void) {
+        let now = Date()
+        let gap = now.timeIntervalSince(last)
+        last = now
+        if gap > 0.16 { say(String(format: "GAP %.3f", gap)) }
+        let start = DispatchTime.now().uptimeNanoseconds
+        work()
+        let took = Double(DispatchTime.now().uptimeNanoseconds - start) / 1000
+        checks += 1; spent += took; most = max(most, took)
+        if checks == 50 { say(String(format: "CHECK 50 took %.0f us each, at most %.0f", spent / 50, most)); checks = 0; spent = 0; most = 0 }
+    }
+    @MainActor static func keysNow(_ when: String) {
+        say("KEYS " + when + " key " + (NSApp.keyWindow.map { String(describing: type(of: $0)) + " " + String($0.windowNumber) } ?? "none") + " active " + String(NSApp.isActive)
+            + " front " + (NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"))
+    }
+    @MainActor static func watch() {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                let window = note.object as? NSWindow
+                let word = name == NSWindow.didBecomeKeyNotification ? "BECAME KEY " : "LOST KEY "
+                MainActor.assumeIsolated { say(word + (window.map { String(describing: type(of: $0)) + " " + String($0.windowNumber) } ?? "?")) }
+            }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            say("KEYDOWN " + String(event.keyCode) + " in " + (event.window.map { String(describing: type(of: $0)) } ?? "none"))
+            return event
+        }
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didDeactivateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { note in
+                say(name.rawValue + " " + ((note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.localizedName ?? "?"))
+            }
+        }
+    }
 }

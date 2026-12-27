@@ -191,9 +191,12 @@ struct TrashTile: View {
                 // An app out of a group only leaves the group, and one out of Active Apps goes back: the
                 // app stays on the Mac. A file out of an open folder or off the shelf is the file itself.
                 if let app = DraggedApp.current { return app.leave() }
+                ProofTrace.keysNow("dropped on the Trash")
                 loadURLs(providers) { url in
                     NSWorkspace.shared.recycle([url]) { moved, _ in
                         Task { @MainActor in
+                            ProofTrace.keysNow("recycled")
+                            if ProofTrace.keys == 1 { FolderOverlay.shared.takeKeys("recycled") }
                             for (file, place) in moved {
                                 Shelf.shared.remove(file.path)
                                 TrashWatch.shared.took(place)
