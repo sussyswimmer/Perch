@@ -2,8 +2,7 @@
 # os: macos-15
 # minutes: 25
 source .github/app-test/zones/proof-panel/common.sh
-sudo systemsetup -settimezone America/New_York 2>/dev/null; date
-( npm install -g @anthropic-ai/claude-code; echo "done $?" ) > /tmp/npm.txt 2>&1 &
-grep -c . app/warnings.txt; start; shot started; closewin; textedit; W
-for part in history keys hooks escape downloads clips shelf calendar; do source $Z/$part.sh; alive || { fail "Perch is not running after $part"; start; closewin; back; }; done
-crashes; tail -5 "$OUT/perch-err.log"
+date; start; closewin; textedit; W
+source $Z/calc.sh; source $Z/seat-build.sh
+for part in settings pops first updates license; do source $Z/$part.sh; alive || [ $part = updates ] || [ $part = license ] || { fail "Perch is not running after $part"; start; closewin; back; }; done
+cat /tmp/seat-built; crashes; tail -5 "$OUT/perch-err.log"

@@ -1,4 +1,5 @@
 # Temporary: shared by the parts of this zone.
+export LC_ALL=en_US.UTF-8
 Z=.github/app-test/zones/proof-panel
 swiftc -O $Z/nt.swift -o bin/nt 2>&1 | grep -A4 error:
 USR="$HOME/Library/Application Support/com.apple.TCC/TCC.db"; SYS="/Library/Application Support/com.apple.TCC/TCC.db"

@@ -211,6 +211,30 @@ case "photo": // photo png|tiff W H : a picture a third of which is noise, so it
     let rep = NSBitmapImageRep(cgImage: c.makeImage()!); let type: NSPasteboard.PasteboardType = a[1] == "png" ? .png : .tiff
     guard let data = a[1] == "png" ? rep.representation(using: .png, properties: [:]) : rep.tiffRepresentation else { print("no data"); exit(1) }
     board.declareTypes([type], owner: nil); board.setData(data, forType: type); print(a[1], "bytes", data.count)
+case "custom": // custom LABEL ACTION : performs an action of its own (as VoiceOver lists it) on the first element whose label holds LABEL
+    for r in NSWorkspace.shared.runningApplications where r.bundleIdentifier == "dev.perch.Perch" {
+        var queue = [AXUIElementCreateApplication(r.processIdentifier)], seen = 0
+        while !queue.isEmpty, seen < 6000 {
+            let q = queue.removeFirst(); seen += 1; var k: CFTypeRef?; AXUIElementCopyAttributeValue(q, "AXChildren" as CFString, &k); queue += k as? [AXUIElement] ?? []
+            guard attr(q, "AXDescription").contains(a[1]) else { continue }
+            var names: CFArray?; AXUIElementCopyActionNames(q, &names); let list = names as? [String] ?? []
+            guard let name = list.first(where: { $0.contains(a[2]) }) else { print("no such action on", attr(q, "AXDescription"), list); exit(1) }
+            print(attr(q, "AXDescription"), a[2], AXUIElementPerformAction(q, name as CFString).rawValue); exit(0)
+        }
+    }
+    print("no element", a[1]); exit(1)
+case "same": // same A.png B.png : how many pixels differ, and in which rows
+    func bits(_ p: String) -> (Int, Int, [UInt8])? {
+        guard let s = CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, nil) else { return nil }
+        var px = [UInt8](repeating: 0, count: i.width * i.height * 4)
+        let c = CGContext(data: &px, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height)); return (i.width, i.height, px)
+    }
+    guard let x = bits(a[1]), let y = bits(a[2]), x.0 == y.0, x.1 == y.1 else { print("cannot compare"); exit(1) }
+    var count = 0, rows = Set<Int>()
+    func off(_ i: Int) -> Int { let p = Int(x.2[i]), q = Int(y.2[i]); return p > q ? p - q : q - p }
+    for i in stride(from: 0, to: x.2.count, by: 4) { let d = off(i) + off(i + 1) + off(i + 2); if d > 6 { count += 1; rows.insert(i / 4 / x.0) } }
+    print(count, "pixels differ", rows.isEmpty ? "" : "in rows \(rows.min()!) to \(rows.max()!)"); exit(count == 0 ? 0 : 1)
 case "boardimage": // the picture on the pasteboard, in pixels
     let i = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first?.representations.first; print(i.map { "\($0.pixelsWide)x\($0.pixelsHigh)" } ?? "none", board.types?.map(\.rawValue) ?? [])
 default: print("unknown", a); exit(1)
