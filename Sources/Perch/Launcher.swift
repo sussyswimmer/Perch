@@ -112,6 +112,8 @@ final class Launcher: ObservableObject {
     private var toastToken = 0
     /// It lost the keyboard while the key of the AI answers was read.
     private var left = false
+    /// Until then the launcher takes the keys back when it loses them.
+    private var regains = Date.distantPast
     private var demo = false
 
     private init() {}
@@ -207,6 +209,7 @@ final class Launcher: ObservableObject {
         clipFilter = .recent
         loading = false
         left = false
+        regains = .distantPast
         fileHits = []
         query = ""
         selection = 0
@@ -248,11 +251,14 @@ final class Launcher: ObservableObject {
     /// If it did not, a click elsewhere in the meantime puts the launcher away after all.
     func resume(asked: Bool) {
         defer { left = false }
-        guard shown, let panel, !panel.isKeyWindow else { return }
+        guard shown, let panel else { return }
         guard asked else {
-            if left { hide() }
+            if left, !panel.isKeyWindow { hide() }
             return
         }
+        // The question goes away a moment later, and macOS then gives the keys to the app in front.
+        regains = Date().addingTimeInterval(1)
+        guard !panel.isKeyWindow else { return }
         panel.makeKeyAndOrderFront(nil)
         focusField()
     }
@@ -289,8 +295,16 @@ final class Launcher: ObservableObject {
             // neither does macOS asking about the key of the AI answers.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard Launcher.shared.shown, NSApp.modalWindow == nil else { return }
-                    if Launcher.shared.chat.opening == nil { Launcher.shared.hide() } else { Launcher.shared.left = true }
+                    let launcher = Launcher.shared
+                    guard launcher.shown, NSApp.modalWindow == nil else { return }
+                    if launcher.chat.opening != nil {
+                        launcher.left = true
+                    } else if Date() < launcher.regains {
+                        launcher.panel?.makeKeyAndOrderFront(nil)
+                        launcher.focusField()
+                    } else {
+                        launcher.hide()
+                    }
                 }
             }
         }
