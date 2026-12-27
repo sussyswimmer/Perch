@@ -834,8 +834,8 @@ enum TallyCheck {
         out.append(("a time here, read in another place: " + String(describing: read), read[0] == there[0] && read[1] == there[1] && read[2] != there[0]))
         let leap = Calendar.current.nextDate(after: Calendar.current.startOfDay(for: Date()).addingTimeInterval(-1), matching: DateComponents(month: 2, day: 29), matchingPolicy: .strict)
         let days = leap.map { Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: $0).day ?? -1 }
-        let until = ["days until feb 29", "days until 29 february"].map { LauncherMath.answer(for: $0)?.text }
-        out.append(("days until February 29 are to the next one there is: " + String(describing: until), days.map { until == Array(repeating: $0 == 0 ? "Today" : String($0) + ($0 == 1 ? " day" : " days"), count: 2) } ?? false))
+        let until = ["days until feb 29", "days until 29 february", "days until 02/29"].map { LauncherMath.answer(for: $0)?.text }
+        out.append(("days until February 29 are to the next one there is: " + String(describing: until), days.map { until == Array(repeating: $0 == 0 ? "Today" : String($0) + ($0 == 1 ? " day" : " days"), count: 3) } ?? false))
         let dated = [launcher.answer(for: "June 20 + 3 weeks")?.answer, launcher.dateAnswer(for: "June 20 + 3 weeks")?.answer, launcher.dateAnswer(for: "2 + 2")?.answer, launcher.dateAnswer(for: "June 20")?.answer]
         out.append(("a sum with a date is the Launcher's last resort: " + String(describing: dated), dated == [nil, "11 July", nil, nil]))
         return out.map { (name: $0.0, ok: $0.1) }

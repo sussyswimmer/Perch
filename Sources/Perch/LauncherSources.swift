@@ -292,8 +292,10 @@ enum SelectedText {
 @MainActor
 enum LauncherMath {
     static func answer(for typed: String) -> Calculator.Answer? {
-        if let sum = Calculator.answer(for: typed) { return sum }
         let query = typed.lowercased().trimmingCharacters(in: .whitespaces)
+        // "days until 02/29" asks for a day. The calculator would divide.
+        if match(query, #"^(?:days? |time )?(?:until|till) \d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4}|\.)?$"#) != nil, let day = date(query) { return day }
+        if let sum = Calculator.answer(for: typed) { return sum }
         guard query.count >= 4, query.count < 80 else { return nil }
         return time(query) ?? date(query) ?? define(query) ?? Calculator.dateAnswer(for: typed)
     }
