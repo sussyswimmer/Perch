@@ -201,6 +201,7 @@ struct DraggedApp {
         var group: String?
         if case .group(let id) = source { group = id }
         last = DraggedApp(path: path, group: group, press: presses)
+        FolderOverlay.shared.dragBegan()
         // The pasteboard is filled once this has returned.
         DispatchQueue.main.async { MainActor.assumeIsolated { last?.board = NSPasteboard(name: .drag).changeCount } }
         return NSItemProvider(object: URL(fileURLWithPath: path) as NSURL)

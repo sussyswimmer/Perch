@@ -233,6 +233,20 @@ final class FolderOverlay: ObservableObject {
         }
     }
 
+    /// A drag leaves the keys with the app in front, although the folder can still count itself as the
+    /// one that has them. Once the drag is over the folder asks for them anew, so Escape closes it.
+    func dragBegan() {
+        let mine = token
+        Task { [weak self] in
+            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            // What was dragged lands a moment after the button is let go.
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard let self, self.token == mine, let panel = self.panel else { return }
+            if panel.isKeyWindow { panel.resignKey() }
+            panel.makeKey()
+        }
+    }
+
     private func putAway() {
         panel?.orderOut(nil)
         request = nil
