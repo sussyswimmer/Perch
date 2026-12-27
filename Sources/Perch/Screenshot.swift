@@ -193,13 +193,17 @@ final class Screenshotter: ObservableObject {
     /// Without the pictures (no permission, a display that went away) the screen stays live.
     private func freezeThenSelect(hiding hide: Set<CGWindowID>) {
         let displays = NSScreen.screens.compactMap { screen in screen.displayID.map { (id: $0, scale: screen.backingScaleFactor) } }
-        raiseShields()
+        // The stills come first and the keyboard after them: a menu or a search box closes when it loses
+        // the keyboard, and would be gone from the picture. While a menu is open the covers wait too.
+        if !Self.menuOpen { raiseShields() }
+        EscKey.hold { Screenshotter.shared.cancelSelection() }
         let hide = hide.union(shields.compactMap { $0.windowNumber > 0 ? CGWindowID($0.windowNumber) : nil })
         let started = ended
         busy = true
         Task {
             let pictures = await Self.grabStills(displays, hiding: hide)
             self.busy = false
+            EscKey.release()
             // Esc, or the tool switched off, while the pictures were taken.
             guard started == self.ended, SystemPrefs.shared.shots, self.overlays.isEmpty, self.scroll == nil else {
                 self.dropShields()
@@ -212,7 +216,20 @@ final class Screenshotter: ObservableObject {
         }
     }
 
-    /// Puts a clear cover over every display, with the crosshair and Esc, until the stills are in.
+    /// True while an app has a menu open.
+    private static var menuOpen: Bool {
+        showsMenu(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+    }
+
+    /// Menus have a window level of their own. One that is fading or kept for later is clear.
+    nonisolated static func showsMenu(_ windows: [[String: Any]]) -> Bool {
+        windows.contains {
+            $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0.01
+        }
+    }
+
+    /// Puts a clear cover over every display, with the crosshair, until the stills are in. The keyboard
+    /// stays where it is.
     fileprivate func raiseShields() {
         for screen in NSScreen.screens {
             let panel = Self.coverPanel(on: screen)
@@ -223,10 +240,6 @@ final class Screenshotter: ObservableObject {
             panel.orderFrontRegardless()
             shields.append(panel)
         }
-        let mouse = NSEvent.mouseLocation
-        let front = shields.first { $0.frame.contains(mouse) } ?? shields.first
-        front?.makeKeyAndOrderFront(nil)
-        front?.makeFirstResponder(front?.contentView)
         NSCursor.crosshair.set()
     }
 
@@ -425,6 +438,7 @@ final class Screenshotter: ObservableObject {
     func cancelSelection() {
         ended += 1
         stills = [:]
+        EscKey.release()
         dropShields()
         guard !overlays.isEmpty else { return }
         overlays.forEach { $0.orderOut(nil) }
@@ -600,10 +614,51 @@ final class Screenshotter: ObservableObject {
     }
 }
 
+/// Esc while another app has the keyboard: it stops the stills of a frozen screen. No other app
+/// gets the key while it is held, so it is held only that long.
+@MainActor
+private enum EscKey {
+    /// 'PRSC'
+    nonisolated private static let signature: OSType = 0x5052_5343
+    private static var action: (() -> Void)?
+    private static var key: EventHotKeyRef?
+    private static var handles = false
+
+    static func hold(_ action: @escaping () -> Void) {
+        release()
+        self.action = action
+        install()
+        RegisterEventHotKey(UInt32(kVK_Escape), 0, EventHotKeyID(signature: signature, id: 1), GetApplicationEventTarget(), 0, &key)
+    }
+
+    static func release() {
+        action = nil
+        if let old = key { UnregisterEventHotKey(old) }
+        key = nil
+    }
+
+    /// The handler is installed once; the key comes and goes.
+    private static func install() {
+        guard !handles else { return }
+        handles = true
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            // Every other key belongs to another handler.
+            guard id.signature == EscKey.signature else { return OSStatus(eventNotHandledErr) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { EscKey.action?() }
+            }
+            return noErr
+        }, 1, &spec, nil, nil)
+    }
+}
+
 // MARK: Selection overlay
 
-/// Covers a screen, clear, while the stills of a frozen screen are taken: the crosshair shows at
-/// once, a click or a scroll in that moment reaches no app, and Esc lets the screen go.
+/// Covers a screen, clear, while the stills of a frozen screen are taken: a click or a scroll in
+/// that moment reaches no app. Esc is EscKey's, unless a click gave a cover the keyboard.
 private final class ShieldView: NSView {
     var onCancel: () -> Void = {}
     private var tracking: NSTrackingArea?
