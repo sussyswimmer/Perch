@@ -478,7 +478,7 @@ to allow it. The line goes by itself once the permission is there. macOS does no
 Recording or Files and Folders is allowed, so those two have no such line.
 
 Switch Accessibility off while Perch runs and those options let go of the keys and clicks within a second or two.
-They start again by themselves when it is back on.
+They start again by themselves a few seconds after it is back on. Perch need not be started again for that.
 
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
