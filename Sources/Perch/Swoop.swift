@@ -664,16 +664,17 @@ final class SwoopStage {
     }
 
     /// Lets clicks through the box while Swoop clicks, so it can work under it.
-    func aside(_ work: @MainActor () async -> Void) async {
+    func aside<Value>(_ work: @MainActor () async -> Value) async -> Value {
         asides += 1
         panel?.ignoresMouseEvents = true
         Swoop.shared.boxMoved()
         try? await Task.sleep(for: .seconds(0.02))
-        await work()
+        let result = await work()
         try? await Task.sleep(for: .seconds(0.05))
         asides -= 1
         if asides == 0 { panel?.ignoresMouseEvents = false }
         Swoop.shared.boxMoved()
+        return result
     }
 
     /// Shows a ring where the next click lands, counted from the top left.

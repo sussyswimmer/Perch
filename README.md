@@ -162,7 +162,8 @@ key for, and it needs Screen Recording and Accessibility.
   System Settings, holds for the rest of the request; logging out, restarting and shutting down are asked about each
   time. The switch for these questions leaves the one before it pays in place.
 - It does not type, paste or press Return in a password field, as far as the app says that it is one. Password managers and the questions macOS asks about
-  permissions are left out of the pictures and never clicked. It does not click Perch's own windows.
+  permissions are left out of the pictures and never clicked. It does not click Perch's own windows; one that lies
+  behind the app in front is not in the way.
 - Swoop is not among the commands the AI answers in the launcher can run. Those answers can open and quit apps, tidy
   folders and run your shortcuts or an AppleScript. Moving to the Trash, a shortcut, an AppleScript and commands such as
   Restart ask first, unless you turn on Do everything without asking in Settings > Features.

@@ -93,9 +93,15 @@ enum SwoopEyes {
     }
 
     /// What a click at this place would hit.
-    static func spot(at point: CGPoint) -> Spot {
-        let below = owner(at: point)
-        if let below, SwoopRules.isClosed(app: name(of: below.pid).app, name: below.name) { return Spot(closed: true) }
+    /// - Parameter window: the one the click lands in, or 0 when macOS does not say.
+    static func spot(at point: CGPoint, window: CGWindowID) -> Spot {
+        let panes = panes()
+        let below = panes.first { $0.id == window } ?? SwoopRules.pane(at: point, in: panes, displays: displays(), own: getpid())
+        // One that is above that one and lets the click through may still be a question from macOS.
+        for pane in panes where pane.pid != getpid() && pane.alpha > 0.01 && pane.frame.contains(point) {
+            if SwoopRules.isClosed(app: name(of: pane.pid).app, name: pane.owner) { return Spot(closed: true) }
+            if pane.id == below?.id { break }
+        }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, patience)
         var hit: AXUIElement?
@@ -161,18 +167,19 @@ enum SwoopEyes {
         (window[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
     }
 
-    /// The app whose window is the first under a place, Perch's own left out.
-    private static func owner(at point: CGPoint) -> (pid: pid_t, name: String)? {
-        for window in windows() {
-            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != getpid(),
-                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0.01,
-                  let frame = frame(window), frame.contains(point) else { continue }
-            let name = window[kCGWindowOwnerName as String] as? String ?? ""
-            // The menu bar and the pointer. Clicks there go to the app in front.
-            if name == "Window Server" { continue }
-            return (pid, name)
+    /// All windows on the screen, the first in front.
+    static func panes() -> [SwoopPane] {
+        windows().compactMap { window in
+            guard let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value, let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, let frame = frame(window) else { return nil }
+            return SwoopPane(id: id, pid: pid, owner: window[kCGWindowOwnerName as String] as? String ?? "", layer: (window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0,
+                             alpha: (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1, frame: frame)
         }
-        return nil
+    }
+
+    static func displays() -> [CGRect] {
+        var list = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &list, &count) == .success else { return [] }
+        return list.prefix(Int(count)).map(CGDisplayBounds)
     }
 
     /// Windows no picture may show.
@@ -406,25 +413,28 @@ final class SwoopHands: SwoopWorld {
         case .click(let button, let times, let at, let holding):
             let point = try place(at)
             // The right button only opens a menu.
-            try await clear(point, asking: button != .right)
+            let landing = try await clear(point, asking: button != .right)
             typed = ""
-            await click(button, at: point, times: times, flags: Self.flags(holding))
+            guard await click(button, at: point, on: landing, times: times, flags: Self.flags(holding)) else { throw Self.covered }
         case .drag(let from, let to, let through, let holding):
             let start = try place(from), end = try place(to), between = try through.map(place)
-            try await clear(start, asking: false)
+            let landing = try await clear(start, asking: false)
             try await clear(end, asking: true, dropping: true)
-            await drag(from: start, along: between + [end], flags: Self.flags(holding))
+            guard await drag(from: start, on: landing, along: between + [end], flags: Self.flags(holding)) else { throw Self.covered }
         case .move(let at):
             await glide(to: try place(at), flags: [])
         case .press(let down):
             let point = Self.pointer
             if down {
-                try await clear(point, asking: true)
-                await SwoopStage.shared.aside {
+                let landing = try await clear(point, asking: true)
+                let pressed = await SwoopStage.shared.aside { () -> Bool in
+                    guard self.landing(at: point).fits(landing) else { return false }
                     self.mouse(.leftMouseDown, at: point)
                     self.held = true
                     await Self.pause(0.05)
+                    return true
                 }
+                guard pressed else { throw Self.covered }
             } else {
                 mouse(.leftMouseUp, at: point)
                 held = false
@@ -432,7 +442,7 @@ final class SwoopHands: SwoopWorld {
             }
         case .scroll(let way, let amount, let at, let holding):
             let point = try at.map(place) ?? Self.pointer
-            guard !isPerch(at: point) else { throw Self.perch }
+            guard !landing(at: point).perch else { throw Self.perch }
             if at != nil { await glide(to: point, flags: []) }
             await scroll(way, amount, at: point, flags: Self.flags(holding))
         case .type(let text):
@@ -457,6 +467,7 @@ final class SwoopHands: SwoopWorld {
     }
 
     private static let perch = SwoopNo("That is a part of Perch, which cannot be clicked. Use open_app to open an app or bring it to the front.")
+    private static let covered = SwoopNo("Another window came up at that place just before the click, so nothing was clicked. Look again.")
 
     private func place(_ at: CGPoint?) throws -> CGPoint {
         guard let at else { return Self.pointer }
@@ -467,19 +478,22 @@ final class SwoopHands: SwoopWorld {
         return point
     }
 
-    /// Makes sure a click may land here, and asks the person first when it has to.
-    private func clear(_ point: CGPoint, asking: Bool, dropping: Bool = false) async throws {
-        guard !isPerch(at: point) else { throw Self.perch }
-        let spot = await Task.detached { SwoopEyes.spot(at: point) }.value
+    /// Makes sure a click may land here, and asks the person first when it has to. Says which window it is for.
+    @discardableResult
+    private func clear(_ point: CGPoint, asking: Bool, dropping: Bool = false) async throws -> Landing {
+        let landing = landing(at: point), window = landing.window
+        guard !landing.perch else { throw Self.perch }
+        let spot = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
         guard !spot.closed else { throw SwoopNo("A password manager or a question from macOS is there. It is kept out of the pictures and cannot be clicked. The user has to do that part.") }
         // Text dropped on a password field, and Paste chosen from a menu, would fill it in.
         if dropping, spot.thing?.secure == true { throw Self.secret }
         if let thing = spot.thing, SwoopRules.pastes(thing) { _ = try await writing() }
-        guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing) else { return }
-        guard try await consent(stake, SwoopRules.question(stake, thing)) else { return }
+        guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing) else { return landing }
+        guard try await consent(stake, SwoopRules.question(stake, thing)) else { return landing }
         // Time went by while the person read it.
-        let now = await Task.detached { SwoopEyes.spot(at: point) }.value
-        guard now.thing == thing, !isPerch(at: point) else { throw SwoopNo("The user agreed, but the screen has changed since. Look again before you click.") }
+        let now = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
+        guard now.thing == thing, self.landing(at: point).fits(landing) else { throw SwoopNo("The user agreed, but the screen has changed since. Look again before you click.") }
+        return landing
     }
 
     /// True when a question was asked and answered with yes, false when none was needed.
@@ -520,11 +534,22 @@ final class SwoopHands: SwoopWorld {
         }
     }
 
-    /// True when a click here would land in a window of Perch: the dock, the panel, the settings.
-    private func isPerch(at point: CGPoint) -> Bool {
+    /// The window a click lands in.
+    private struct Landing {
+        /// 0 when that is not known.
+        var window = CGWindowID(0)
+        /// It is one of Perch: the dock, the panel, the settings.
+        var perch = false
+
+        /// Whether a click that was meant for that window still gets there.
+        func fits(_ meant: Landing) -> Bool { !perch && (window == meant.window || window == 0 || meant.window == 0) }
+    }
+
+    /// Only the window that is first here counts. The settings of Perch may well lie behind the app in front.
+    private func landing(at point: CGPoint) -> Landing {
         let spot = NSPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
         let own = SwoopStage.shared.windows
-        return NSApp.windows.contains { window in
+        func takes(_ window: NSWindow) -> Bool {
             guard window.isVisible, window.alphaValue > 0.01, !window.ignoresMouseEvents, window.frame.contains(spot),
                   !own.contains(CGWindowID(max(window.windowNumber, 0))) else { return false }
             if window.isOpaque || window.styleMask.contains(.titled) { return true }
@@ -533,6 +558,18 @@ final class SwoopHands: SwoopWorld {
             let inside = window.convertPoint(fromScreen: spot)
             return content.hitTest(content.superview?.convert(inside, from: nil) ?? inside) != nil
         }
+        // macOS says which window a click would hit. Swoop's own box lets it through.
+        var number = NSWindow.windowNumber(at: spot, belowWindowWithWindowNumber: 0)
+        while number > 0, let window = NSApp.window(withWindowNumber: number) {
+            if takes(window) { return Landing(window: CGWindowID(number), perch: true) }
+            let next = NSWindow.windowNumber(at: spot, belowWindowWithWindowNumber: number)
+            number = next == number ? 0 : next
+        }
+        if number > 0 { return Landing(window: CGWindowID(number)) }
+        // At times it says nothing, and then the list of all windows has to do.
+        let taking = Set(NSApp.windows.filter(takes).map { CGWindowID(max($0.windowNumber, 0)) })
+        let first = SwoopRules.pane(at: point, in: SwoopEyes.panes(), displays: SwoopEyes.displays(), own: getpid(), taking: taking)
+        return Landing(window: first?.id ?? 0, perch: first.map { $0.pid == getpid() } ?? !taking.isEmpty)
     }
 
     private func open(_ name: String) async throws -> String {
@@ -587,16 +624,18 @@ final class SwoopHands: SwoopWorld {
         await Self.pause(0.06)
     }
 
-    private func click(_ button: SwoopAct.Button, at point: CGPoint, times: Int, flags: CGEventFlags) async {
+    /// False when nothing was clicked, because another window came up there in the meantime.
+    private func click(_ button: SwoopAct.Button, at point: CGPoint, on landing: Landing, times: Int, flags: CGEventFlags) async -> Bool {
         let down: CGEventType, up: CGEventType, which: CGMouseButton
         switch button {
         case .left: (down, up, which) = (.leftMouseDown, .leftMouseUp, .left)
         case .right: (down, up, which) = (.rightMouseDown, .rightMouseUp, .right)
         case .middle: (down, up, which) = (.otherMouseDown, .otherMouseUp, .center)
         }
-        await SwoopStage.shared.aside {
+        return await SwoopStage.shared.aside { () -> Bool in
             await self.glide(to: point, flags: flags)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return true }
+            guard self.landing(at: point).fits(landing) else { return false }
             for count in 1...times {
                 self.mouse(down, at: point, button: which, clicks: count, flags: flags)
                 await Self.pause(0.03)
@@ -604,13 +643,15 @@ final class SwoopHands: SwoopWorld {
                 self.moved = Date()
                 await Self.pause(0.04)
             }
+            return true
         }
     }
 
-    private func drag(from start: CGPoint, along path: [CGPoint], flags: CGEventFlags) async {
-        await SwoopStage.shared.aside {
+    private func drag(from start: CGPoint, on landing: Landing, along path: [CGPoint], flags: CGEventFlags) async -> Bool {
+        await SwoopStage.shared.aside { () -> Bool in
             await self.glide(to: start, flags: flags)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return true }
+            guard self.landing(at: start).fits(landing) else { return false }
             self.mouse(.leftMouseDown, at: start, flags: flags)
             self.held = true
             await Self.pause(0.12)
@@ -629,6 +670,7 @@ final class SwoopHands: SwoopWorld {
             self.mouse(.leftMouseUp, at: Task.isCancelled ? Self.pointer : last, flags: flags)
             self.held = false
             self.moved = Date()
+            return true
         }
     }
 

@@ -24,6 +24,16 @@ struct SwoopThing: Equatable {
     var isButton: Bool { ["AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXDockItem"].contains(role) }
 }
 
+/// A window on the screen, whoever it belongs to, as macOS lists them.
+struct SwoopPane: Equatable {
+    var id: UInt32
+    var pid: Int32
+    var owner = ""
+    var layer = 0
+    var alpha = 1.0
+    var frame = CGRect.zero
+}
+
 enum SwoopStake: String, CaseIterable {
     case send, post, submit, delete, pay, sign, install, end, leave, run, settings, card
 
@@ -393,6 +403,22 @@ enum SwoopRules {
             return .send
         default:
             return nil
+        }
+    }
+
+    // MARK: Windows
+
+    /// The first window from the front that a click at this place lands in, when macOS does not say it.
+    /// - Parameters:
+    ///   - own: Perch, whose windows count only when they are among those `taking` the click.
+    static func pane(at point: CGPoint, in panes: [SwoopPane], displays: [CGRect], own: Int32, taking: Set<UInt32> = []) -> SwoopPane? {
+        panes.first { pane in
+            guard pane.alpha > 0.01, pane.frame.contains(point) else { return false }
+            if pane.pid == own { return taking.contains(pane.id) }
+            // The menu bar and the pointer. Clicks there go to the app in front.
+            if pane.owner == "Window Server" { return false }
+            // A window over a whole display and above the others is clear, as the one of the Dock is. The click goes through.
+            return pane.layer <= 0 || !displays.contains { pane.frame.insetBy(dx: -1, dy: -1).contains($0) }
         }
     }
 
