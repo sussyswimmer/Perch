@@ -1525,10 +1525,7 @@ final class Launcher: ObservableObject {
         if FocusSession.shared.active {
             note = "A focus session is running"
         } else {
-            let countdown = Countdown.shared
-            if countdown.active { countdown.cancel() }
-            countdown.minutes = seconds / 60
-            countdown.start()
+            Countdown.shared.start(for: seconds)
             note = LauncherUtilities.spoken(seconds) + " timer started"
         }
         NoticeCenter.shared.post(.info(symbol: "timer", title: note, detail: ""), hold: 2)

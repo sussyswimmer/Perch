@@ -37,11 +37,14 @@ final class Countdown: ObservableObject {
 
     var progress: Double { length > 0 ? 1 - remaining / length : 0 }
 
-    func start() {
+    /// - Parameter seconds: a new timer of this length, as the launcher asks for. The minutes set
+    ///   on the ruler stay as they are for the next one.
+    func start(for seconds: Double? = nil) {
         // One timer at a time: a focus session holds the others.
         guard !FocusSession.shared.active else { return }
+        if seconds != nil, active { cancel() }
         if !active {
-            length = minutes * 60
+            length = seconds ?? minutes * 60
             remaining = length
             active = true
         }
