@@ -2,11 +2,11 @@ watching() { local i; for i in $(seq 1 "$1"); do echo "  $(date +%T) $(hand arri
 # words NAME-OF-APP : types abc with real keys and counts what the window got
 words() { local a b; a=$(grep -c KEY "$OUT/$1-keys.log"); hand type a b c d e f; sleep 0.6; b=$(grep -c KEY "$OUT/$1-keys.log"); [ $((b-a)) = 6 ] && pass "6 keys arrive ($2)" || fail "$((b-a)) of 6 keys arrive ($2)"; }
 clicks() { local a b; a=$(grep -c DOWN "$OUT/$1-keys.log"); puppet click 420 420; puppet click 440 440; sleep 0.4; b=$(grep -c DOWN "$OUT/$1-keys.log"); [ $((b-a)) = 2 ] && pass "2 clicks arrive ($2)" || fail "$((b-a)) of 2 clicks arrive ($2)"; }
-takeaway() { tccutil reset Accessibility dev.perch.Perch; }
+takeaway() { tccutil reset Accessibility dev.perch.Perch >/dev/null; sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null; }
 round_trip() { # what
   section "Accessibility taken away: $1"
   hand raise WinB "Beta one"; hand raise WinA "Alpha one"; hand taps Perch; watching 1; words WinA "before"; clicks WinA before
-  ( sleep 1.5; takeaway ) & watching 9; hand raise WinA "Alpha one"; words WinA "without"; clicks WinA without; hand state; hand taps Perch; hand cmdtab tab | tail -3; alive && echo "Perch runs"; shot "without-$1"
+  ( sleep 1.5; tccutil reset Accessibility dev.perch.Perch ) & watching 5; "$P" --swoop-check | head -1; echo "  the permission service starts again"; ( sleep 1; sudo killall tccd; killall tccd ) 2>/dev/null & watching 7; hand raise WinA "Alpha one"; words WinA "without"; clicks WinA without; hand state; hand taps Perch; hand cmdtab tab | tail -3; alive && echo "Perch runs"; shot "without-$1"
   section "Accessibility given back: $1"
   giveback; sleep 9; hand taps Perch; hand raise WinB "Beta one"; hand raise WinA "Alpha one"; watching 2; words WinA "again"; clicks WinA again; hand cmdtab quick tab | tail -1; hand cmdtab tab | tail -3; hand raise WinA "Alpha one"; hand set WinA "Alpha one" 303 207 701 503; hand ring left; echo "ring after: $(hand frame WinA "Alpha one")"; hand hot 5; sleep 1; echo "key for right after: $(hand frame WinA "Alpha one")"; hand state
 }

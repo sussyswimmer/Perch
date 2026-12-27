@@ -4,6 +4,7 @@ import Carbon.HIToolbox
 // Temporary: what puppet does not have. Right-hand modifiers, the cards of the switcher, exact
 // frames, the state of the keys, the taps there are, and how long an event takes to arrive.
 setvbuf(stdout, nil, _IOLBF, 0)
+alarm(75) // nothing here takes longer; a hand that stands still is let go
 let args = Array(CommandLine.arguments.dropFirst())
 func nap(_ s: Double) { usleep(useconds_t(max(s, 0) * 1_000_000)) }
 @_silgen_name("_AXUIElementGetWindow") func AXGetWindow(_ e: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -44,7 +45,7 @@ func front() -> (app: String, title: String, id: Int, top: Int, topApp: String) 
     let top = list().first { $0.layer == 0 && $0.app != "Perch" && $0.frame.width >= 120 && $0.frame.height >= 80 }
     return (app?.localizedName ?? "none", title, id, top?.id ?? 0, top?.app ?? "none")
 }
-func again(_ words: [String]) -> String { let p = Process(); p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); p.arguments = words; let pipe = Pipe(); p.standardOutput = pipe; try? p.run(); let d = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(data: d, encoding: .utf8)!.trimmingCharacters(in: .newlines) }
+func again(_ words: [String]) -> String { let p = Process(); p.executableURL = Bundle.main.executableURL!; p.arguments = words; let pipe = Pipe(); p.standardOutput = pipe; try? p.run(); let d = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(data: d, encoding: .utf8)!.trimmingCharacters(in: .newlines) }
 /// The cards of the switcher as Accessibility tells them: the words, the place, marked or not.
 func cards() -> [(label: String, frame: CGRect, marked: Bool)] {
     guard let perch = running("dev.perch.Perch") else { return [] }
