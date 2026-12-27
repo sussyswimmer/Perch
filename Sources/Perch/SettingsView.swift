@@ -176,7 +176,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .general: return [
-            "Use Perch as the dock", "Hide the system Dock", "Open Perch at login", "Start at login", "Launch at login", "Features", "Updates",
+            "Use Perch as the dock", "Hide the system Dock", "Startup", "Open Perch at login", "Start at login", "Launch at login", "Features", "Updates",
             "Check for updates", "Check Now", "Install the new version", "Version", "What's New", "License", "Key", "Deactivate on This Mac",
         ]
         case .features: return ["Turn features off", "Switch off parts of Perch", "Customize", "Tabs of the panel", "Tiles in the dock and the panel"]
@@ -187,8 +187,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .dock: return [
             "Dock", "Tile and icon size", "Spacing", "Gap from screen edge", "Magnification", "Hide Perch automatically", "Hide after",
             "Open apps that are not in the dock", "Dots under open apps", "Window previews", "Widgets open into a card under the pointer",
-            "A dock on every display", "Magnify the icon under the pointer", "Autohide", "Show open apps that are not in the dock", "Middle click",
-            "Opens",
+            "A dock on every display", "Magnify the icon under the pointer", "Autohide", "Auto-hide", "Auto hide",
+            "Show open apps that are not in the dock", "Middle click", "Opens",
         ]
         case .appearance: return ["Palette", "Match the wallpaper", "Border", "Tile strength", "Gauge colors", "Bright colors", "One color for every gauge", "Theme"]
         case .icons: return [
@@ -267,7 +267,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         ]
         case .shortcuts: return ["Custom shortcuts", "Record keys", "Import shortcuts", "Export shortcuts", "Shell script", "Use custom shortcuts", "Hot keys"]
         case .carrier: return [
-            "Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved", "Put arrivals on the Shelf",
+            "Receive pictures from a phone", "Pairing code", "Arrivals on the Shelf", "Where pictures are saved", "Save to", "Put arrivals on the Shelf",
             "Use this Mac's address in the code", "Wifi", "iPhone", "Copy Link", "New Code",
         ]
         case .portal: return [
@@ -287,7 +287,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
             "Capture and Translate", "QR code", "After the pointer rests for", "Key that pastes plain text", "Empty it after",
             "Move the image to the Trash after installing", "Keys to hold", "Bring the window forward", "Bring back", "Move to", "Device name",
             "Older than", "Without their alarms", "Key for scanning a code", "Key for the camera mirror", "Key for the color picker",
-            "Key for Capture and Translate",
+            "Key for Capture and Translate", "Apps that hide", "Apps that stay open",
         ]
         case .tally: return [
             "Tally", "How to Use", "Tutorial", "Examples", "Open This Sheet in Calculator", "Sheets", "Keep the calculator above other windows",
@@ -307,7 +307,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         ]
         case .appsSystem: return [
             "Quit apps left unused", "Hide apps left unused", "Quit all apps", "Disk image licenses", "Shortcuts banners", "Text clippings",
-            "Safari Delete key", "TextEdit blank document", "Add an app",
+            "Safari Delete key", "TextEdit blank document", "Add an app", "Apps that stay open",
         ]
         case .permissions: return [
             "Screen Recording", "Accessibility", "Automation", "Calendar", "Files and Folders", "Privacy", "Restart Perch", "Full Disk Access",
@@ -329,6 +329,8 @@ struct SettingsHit: Identifiable {
         for group in FeatureCatalog.groups {
             for feature in group.switches { names[SettingsPane.home(of: feature.id, in: group.id), default: []].append(feature.title) }
         }
+        names[.appearance, default: []] += Palette.all.map(\.name)
+        names[.windows, default: []] += WindowAction.allCases.map(\.title)
         // Panes first, so Return on the name of a pane opens that pane and not a setting that
         // happens to hold the same word.
         let panes = SettingsPane.sidebarOrder.map { SettingsHit(pane: $0, title: $0.title) }

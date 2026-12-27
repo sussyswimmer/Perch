@@ -4,8 +4,9 @@
     python3 Scripts/check-settings-search.py
 
 Reads the source, not the running app: the panes and the rows they show, and the names the search
-knows (`keywords` and `homes` in SettingsView.swift, and the switches of FeatureCatalog). Prints each row whose own name does not lead to its pane, and exits with 1 if there
-is one. Rows whose name is put together while Perch runs are left out.
+knows (`keywords` and `homes` in SettingsView.swift, and the switches of FeatureCatalog). Prints
+each row whose own name does not lead to its pane, and exits with 1 if there is one. Rows whose
+name is put together while Perch runs are left out, and so are the headings over the rows.
 """
 import pathlib
 import re
@@ -15,7 +16,7 @@ import unicodedata
 SOURCES = pathlib.Path(__file__).resolve().parent.parent / "Sources" / "Perch"
 TEXT = r'"((?:[^"\\]|\\.)*)"'
 # A row's name is its first argument, or the one called title.
-ROW = re.compile(r"\b(?:Toggle|Settings|Picker|Slider|Choice|Permission|Folder|ToolKey)Row\(\s*(?:id: \"\w+\",\s*)?(?:title:\s*)?" + TEXT + r"\s*[,)]")
+ROW = re.compile(r"\b(?:(?:Toggle|Settings|Picker|Slider|Choice|Permission|Folder|ToolKey|AppList)Rows?|pick)\(\s*(?:id: \"\w+\",\s*)?(?:title:\s*)?" + TEXT + r"\s*[,)]")
 TOGGLE = re.compile(r'\bFeatureToggle\("([\w.]+)"(\s*\+)?')
 # Pictures of tiles and players, which have menus of their own but no rows.
 PICTURE = re.compile(r"(Tile|Preview|Player|Stage|Art)$")
