@@ -8,16 +8,16 @@ mdimport ~/Documents/zone 2>&1 | head -2
 section "launcher off: the magnifying glass in the panel"
 start; closewin
 puppet key alt+space; sleep 0.5; eye shown && fail "opens with its switch off" || pass "stays closed while off"
-puppet axpress "Perch panel" --exact; sleep 1; shot notch-open 480 0 960 420
+puppet move 700 300; puppet move 960 14; sleep 1; shot notch-open 480 0 960 420
 puppet clickon "Launcher" --exact --role AXButton || puppet find Launcher; sleep 0.8
 eye shown && pass "the magnifying glass opens it" || fail "the magnifying glass opens it"
 puppet type "calc"; sleep 0.5; eye rows 6; shot magnifier
 puppet key esc; sleep 0.3; eye rows 3; puppet key esc; sleep 0.4; eye shown && fail "Esc twice closes" || pass "Esc twice closes"
 section "switch on in Settings"
-settings Launcher; shot settings-launcher
+pane Launcher; shot settings-launcher
 puppet find "Use the launcher"; puppet ax $D 9 | grep -A1 "Use the launcher" | head -4
 read -r sx sy < <(puppet center "Use the launcher"); puppet ax $D 9 | grep -m1 -A1 'value="Use the launcher"' | tail -1
-SW=$(puppet ax $D 9 | grep -A1 'value="Use the launcher"' | grep -o '\[[0-9]*,[0-9]* [0-9]*x[0-9]*\]' | tail -1 | tr -d '[]' | tr ',x' '  '); set -- $SW; puppet click $(( $1 + $3/2 )) $(( $2 + $4/2 )); sleep 1.5
+SW=$(puppet ax $D 9 | grep -A1 'value="Use the launcher"' | grep -o '\[[0-9]*,[0-9]* [0-9]*x[0-9]*\]' | tail -1 | tr -d '[]' | tr ',x' '  '); set -- ${SW:-960 400 0 0}; echo "switch at $*"; puppet click $(( $1 + $3/2 )) $(( $2 + $4/2 )); sleep 1.5
 shot guide; puppet windows Perch | head -6
 defaults read $D launcher.enabled
 puppet axpress "Later" --exact; sleep 0.6; shot settings-launcher-on; closewin

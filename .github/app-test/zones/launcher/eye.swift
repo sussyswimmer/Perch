@@ -21,7 +21,13 @@ func perch() -> AXUIElement? {
     NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "dev.perch.Perch" }.map { AXUIElementCreateApplication($0.processIdentifier) }
 }
 func windows() -> [AXUIElement] { perch().flatMap { attr($0, "AXWindows") as? [AXUIElement] } ?? [] }
-func launcher() -> AXUIElement? { windows().first { let f = frame($0); return Int(f.width) == 870 && Int(f.height) == 610 } }
+func launcher() -> AXUIElement? {
+    for w in windows() {
+        let f: CGRect = frame(w)
+        if Int(f.width) == 870 && Int(f.height) == 610 { return w }
+    }
+    return nil
+}
 func walk(_ e: AXUIElement, _ depth: Int = 0, _ visit: (AXUIElement, Int) -> Bool) { if visit(e, depth) { for k in kids(e) { walk(k, depth + 1, visit) } } }
 switch args.first ?? "" {
 case "shown": exit(launcher() == nil ? 1 : 0)
@@ -33,10 +39,16 @@ case "rows": // rows [max]: the field, then each row. A star marks the chosen on
         if n >= most { return false }
         let role = text(e, "AXRole")
         if role == "AXTextField" || role == "AXTextArea" || role == "AXSecureTextField" { print("  [" + text(e, "AXValue") + "]"); return false }
-        let label = [text(e, "AXTitle"), text(e, "AXDescription"), role == "AXStaticText" || role == "AXHeading" ? text(e, "AXValue") : ""].filter { !$0.isEmpty }.joined(separator: " | ")
-        if !label.isEmpty, role != "AXGroup" || kids(e).isEmpty {
-            let on = (attr(e, "AXSelected") as? Bool) == true
-            print("  " + (on ? "* " : "- ") + (role == "AXButton" ? "" : "(" + role.dropFirst(2) + ") ") + label.replacingOccurrences(of: "\n", with: "⏎").prefix(170))
+        let value: String = (role == "AXStaticText" || role == "AXHeading") ? text(e, "AXValue") : ""
+        let parts: [String] = [text(e, "AXTitle"), text(e, "AXDescription"), value]
+        let label: String = parts.filter { !$0.isEmpty }.joined(separator: " | ")
+        let shell: Bool = role == "AXGroup" && !kids(e).isEmpty
+        if !label.isEmpty && !shell {
+            let on: Bool = (attr(e, "AXSelected") as? Bool) == true
+            let flat: String = String(label.replacingOccurrences(of: "\n", with: "⏎").prefix(170))
+            var line: String = on ? "  * " : "  - "
+            if role != "AXButton" { line += "(" + String(role.dropFirst(2)) + ") " }
+            print(line + flat)
             n += 1
             return role != "AXButton"
         }
@@ -44,9 +56,12 @@ case "rows": // rows [max]: the field, then each row. A star marks the chosen on
     }
 case "said": // every text in the windows of Perch above the ordinary level: the notices
     var out: [String] = []
-    for w in windows() where text(w, "AXSubrole") != "AXStandardWindow" && Int(frame(w).height) != 610 && frame(w).minY < 5 {
+    for w in windows() {
+        let f: CGRect = frame(w)
+        if text(w, "AXSubrole") == "AXStandardWindow" || Int(f.height) == 610 || f.minY >= 5 { continue }
         walk(w) { e, _ in
-            let s = [text(e, "AXDescription"), text(e, "AXValue"), text(e, "AXTitle")].filter { !$0.isEmpty }.joined(separator: " | ")
+            let all: [String] = [text(e, "AXDescription"), text(e, "AXValue"), text(e, "AXTitle")]
+            let s: String = all.filter { !$0.isEmpty }.joined(separator: " | ")
             if !s.isEmpty { out.append(s.replacingOccurrences(of: "\n", with: "⏎")) }
             return true
         }
@@ -56,7 +71,8 @@ case "get": // the text on the clipboard, byte for byte
     FileHandle.standardOutput.write((NSPasteboard.general.string(forType: .string) ?? "(nil)").data(using: .utf8)!)
 case "types": print("  types:", (NSPasteboard.general.types ?? []).map(\.rawValue).joined(separator: ", "))
 case "put": // put FILE [extra type]: a text on the clipboard, as an app copies it
-    let s = String(decoding: (try? Data(contentsOf: URL(fileURLWithPath: args[1]))) ?? Data(), as: UTF8.self)
+    let bytes: Data = (try? Data(contentsOf: URL(fileURLWithPath: args[1]))) ?? Data()
+    let s: String = String(decoding: bytes, as: UTF8.self)
     NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string)
     if args.count > 2 { NSPasteboard.general.setData(Data(), forType: .init(args[2])) }
 case "say": NSPasteboard.general.clearContents(); NSPasteboard.general.setString(args.dropFirst().joined(separator: " "), forType: .string)
