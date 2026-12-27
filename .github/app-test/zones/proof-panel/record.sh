@@ -1,0 +1,4 @@
+section "8 a recording without the permission"
+closewin; quit; tcc() { sudo sqlite3 -cmd ".timeout 8000" "$SYS" "$1"; }; tcc "delete from access where client='dev.perch.Perch' and service='kTCCServiceScreenCapture'"; sudo killall tccd; killall tccd; sleep 1
+start; closewin; back; hoverpill; tab Now; panel record-before; puppet clickon Record --exact --role AXButton | cut -c1-120; sleep 1.5; shot record-asked; puppet windows | grep -v "Perch\|Window Server\|Dock\|TextEdit\|Control" | head -3
+away; hoverpill; tab Now; sleep 0.4; panel record-note; puppet find "Allow Screen Recording" | head -1 | cut -c1-200; puppet find "Allow Screen Recording" >/dev/null && pass "the camera card says what is missing" || fail "no message"; no_ "and its label has made room" puppet find "Camera and microphone"; away

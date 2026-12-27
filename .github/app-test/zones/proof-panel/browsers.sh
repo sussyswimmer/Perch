@@ -1,5 +1,8 @@
 section "5b downloads by real browsers"
 closewin; quit; defaults write $D notch.noticeDownloads -bool true; start; closewin; back; away; rm -f ~/Downloads/*
+# The two browsers of this Mac as a person has them: opened before, and allowed to write into Downloads.
+for a in "Google Chrome" Firefox; do sudo xattr -dr com.apple.quarantine "/Applications/$a.app" 2>/dev/null; done
+for b in com.google.Chrome org.mozilla.firefox; do sudo sqlite3 "$USR" "INSERT OR REPLACE INTO access ($C) VALUES('kTCCServiceSystemPolicyDownloadsFolder','$b',0,2,3,1,NULL,NULL,NULL,'UNUSED',NULL,0,$(date +%s));"; done; killall tccd; sudo killall tccd
 python3 $Z/slow.py 8932 > /tmp/slow.log 2>&1 & SLOW=$!
 U=http://127.0.0.1:8932; sleep 1
 # by NAME APP SECONDS arguments : nothing in here can wait longer than its limit
