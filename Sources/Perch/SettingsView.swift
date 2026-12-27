@@ -1097,7 +1097,10 @@ struct SettingsRow<Trailing: View>: View {
 
     var body: some View {
         LabeledContent {
+            // As wide as its buttons need: the row would give them half of itself and cut their
+            // words. A long name wraps instead.
             HStack(spacing: 8) { trailing }
+                .fixedSize(horizontal: true, vertical: false)
         } label: {
             SettingsLabel(title: title, caption: caption)
         }
