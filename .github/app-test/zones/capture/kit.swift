@@ -199,6 +199,15 @@ case "hit":
     let n = NSWindow.windowNumber(at: NSPoint(x: x, y: top - y), belowWindowWithWindowNumber: 0)
     let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).first { ($0["kCGWindowNumber"] as? Int) == n }
     print("hit \(Int(x)),\(Int(y)): window \(n) of \(info?["kCGWindowOwnerName"] as? String ?? "?") \"\(info?["kCGWindowName"] as? String ?? "")\" layer \(info?["kCGWindowLayer"] ?? "?")")
+case "mode2":
+    // mode2 W H: the second display shows W by H points with two pixels a point
+    var ids = [CGDirectDisplayID](repeating: 0, count: 8), n = UInt32(0); CGGetActiveDisplayList(8, &ids, &n)
+    guard let id = ids.prefix(Int(n)).first(where: { $0 != CGMainDisplayID() }) else { die("no second display") }
+    let modes = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
+    for m in modes { print("mode \(m.width)x\(m.height) pixels \(m.pixelWidth)x\(m.pixelHeight)") }
+    guard let m = modes.first(where: { $0.width == Int(arg(1))! && $0.pixelWidth == Int(arg(1))! * 2 }) else { die("no such mode") }
+    var config: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&config); CGConfigureDisplayWithDisplayMode(config, id, m, nil); print("set", CGCompleteDisplayConfiguration(config, .permanently).rawValue)
 case "mod":
     // mod CODE FLAGHEX SECONDS: holds one modifier key down
     let src = CGEventSource(stateID: .hidSystemState), codeN = CGKeyCode(UInt16(arg(1))!), f = UInt64(arg(2), radix: 16)!
