@@ -91,10 +91,10 @@ The sheets are one file, `tally/sheets.json` in Application Support/Perch. A fil
 aside and never written over. While the sheets cannot be saved, a line in the window says so and Perch keeps trying.
 Currency rates come from open.er-api.com and are kept twelve hours; nothing you write is sent. Without them the line
 and the foot say that there are no rates yet, and the answers fill in once the network is back. Rest the pointer on a
-converted answer to see how old its rate is. Settings > Calculator holds the switch, How to Use, the definition sheet, the sheet of the Dock tile and the key:
-Control-Option-Command-K opens the calculator once you turn the key on. How to Use shows a short sheet with the answers
-it gives, and the clicks and keys of the window; Open This Sheet in Calculator puts that sheet in the calculator to
-try. `Perch --calc '$100 in EUR'` prints one answer in a terminal.
+converted answer to see how old its rate is. Settings > Calculator holds the switch, How to Use, the definition sheet,
+the sheet of the Dock tile and the key: Control-Option-Command-K opens the calculator once you turn the key on. How to
+Use shows a short sheet with the answers it gives, and the clicks and keys of the window; Open This Sheet in
+Calculator puts that sheet in the calculator to try. `Perch --calc '$100 in EUR'` prints one answer in a terminal.
 
 ## Build and run
 

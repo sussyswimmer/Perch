@@ -126,13 +126,27 @@ final class TallyTextView: NSTextView {
     var onHover: ((NSPoint?) -> Void)?
     /// The stretch before the caret that completing replaces; nil leaves it to the text view.
     var completionRange: (() -> NSRange?)?
+    /// The answers on the sheet, from the top. A text view does not name its subviews to VoiceOver.
+    var answers: (() -> [NSView])?
+
+    override func accessibilityChildren() -> [Any]? {
+        let rows: [Any] = answers?() ?? []
+        return (super.accessibilityChildren() ?? []) + rows
+    }
+
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        let rows = answers?() ?? []
+        if let found = rows.first(where: { $0.accessibilityFrame().contains(point) }) { return found }
+        return super.accessibilityHitTest(point)
+    }
     private var hoverArea: NSTrackingArea?
 
     override var rangeForUserCompletion: NSRange { completionRange?() ?? super.rangeForUserCompletion }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
+        // One is enough: it follows the visible part of the view by itself.
+        guard hoverArea == nil else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverArea = area
@@ -271,6 +285,8 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
     private var waiting: Set<UUID> = []
     /// True when a rate is missing for a line, or for adding up the sheet.
     private var ratesMissing = false
+    /// True when Perch held no rates at all the last time the answers were worked out.
+    private var noRates = false
     private var pendingRates: DispatchWorkItem?
     private var scrolled: NSObjectProtocol?
 
@@ -366,8 +382,12 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         view.extendMenu = { [weak self] menu, point in self?.extend(menu, at: point) }
         view.copyText = { [weak self] range in self?.copyText(range) }
         view.pasteStored = { [weak self] text, copied, range in self?.pasteStored(text, copied: copied, at: range) ?? false }
-        view.onHover = { [weak self] point in self?.hover(at: point) }
+        view.onHover = { [weak self] point in
+            self?.hover(at: point)
+            if point == nil { self?.syncHover() }
+        }
         view.completionRange = { [weak self] in self?.completionRange() }
+        view.answers = { [weak self] in self?.answers.filter { !$0.isHidden } ?? [] }
     }
 
     // MARK: Sheet
@@ -934,7 +954,7 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
         if used == nil { engine.notation = sheet.notation }
         let found = engine.summary(ordered, mode: sheet.totalMode)
         var note: String?
-        if ratesMissing { note = engine.rates.isEmpty ? "no rates yet" : "rate missing" }
+        if ratesMissing { note = noRates ? "no rates yet" : "rate missing" }
         let converted = engine.moneyCodes(ordered.compactMap(\.counts)).count > 1 || ordered.contains(where: \.usesRates)
         foot.show(mode: sheet.totalMode, answer: found?.answer, copy: found?.copy, note: note, detail: converted ? rateDate : nil)
     }
@@ -990,6 +1010,7 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
             if result.answer == nil, result.waitsForRates || (result.kind == .subtotal && !addsUp) { waiting.insert(result.id) }
         }
         ratesMissing = !waiting.isEmpty || !addsUp
+        noRates = engine.rates.isEmpty
         askForRates()
         // A value shown over a name may be an old one now.
         if !chip.isHidden || pendingValue != nil { hideValue() }
@@ -1030,7 +1051,7 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
 
     /// What stands beside a line that has no answer for want of a rate, and more about it.
     private var missingRate: (text: String, detail: String) {
-        TallyEngine.shared.rates.isEmpty
+        noRates
             ? ("No rates yet", "Perch has no exchange rates yet. It asks for them every minute.")
             : ("No rate", "There is no exchange rate for one of the currencies here.")
     }
@@ -1224,7 +1245,9 @@ final class TallyEditorView: NSView, NSTextViewDelegate {
             point = window.mouseLocationOutsideOfEventStream
         }
         for view in answers where !view.isHidden {
-            view.setHover(point.map { view.visibleRect.contains(view.convert($0, from: nil)) } ?? false)
+            // Both: a view that does not clip what it draws can see more of the sheet than its own row.
+            let at = point.map { view.convert($0, from: nil) }
+            view.setHover(at.map { view.bounds.contains($0) && view.visibleRect.contains($0) } ?? false)
         }
     }
 
@@ -1358,7 +1381,7 @@ final class TallyAnswerView: NSView, NSDraggingSource {
         if text != shown, restore == nil { label.stringValue = text }
         shown = text
         self.line = line
-        setAccessibilityLabel(text)
+        setAccessibilityLabel(text + ", line " + String(line + 1))
         if baseline != self.baseline {
             self.baseline = baseline
             needsLayout = true
@@ -1376,7 +1399,9 @@ final class TallyAnswerView: NSView, NSDraggingSource {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
+        // One is enough, as it follows the view. A new one for each move of the row would not
+        // tell when a pointer that rests on it leaves.
+        guard tracking == nil else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
