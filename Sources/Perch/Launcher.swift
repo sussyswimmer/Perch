@@ -599,7 +599,7 @@ final class Launcher: ObservableObject {
         if let page {
             rebuildPage(page, text)
             if page == .files {
-                fileHits = text.isEmpty ? [] : fileHits.filter { $0.title.localizedCaseInsensitiveContains(text) }
+                fileHits = text.isEmpty ? [] : fileHits.filter { $0.title.localizedStandardContains(text) }
                 later { $0.searchFiles(text, limit: 40, recent: text.isEmpty) }
             }
             return
@@ -612,7 +612,7 @@ final class Launcher: ObservableObject {
         }
         // Files found for the letters before stay while they still match, so the list does not jump.
         let files = LauncherStore.shared.isOn(.files)
-        fileHits = files ? fileHits.filter { $0.title.localizedCaseInsensitiveContains(text) } : []
+        fileHits = files ? fileHits.filter { $0.title.localizedStandardContains(text) } : []
         rebuildRoot(text)
         guard files, text.count >= 2, !text.hasPrefix("?"), !text.hasPrefix(":") else {
             stopSpotlight()
@@ -796,19 +796,25 @@ final class Launcher: ObservableObject {
             // A keyword in front is a clear wish, so the search comes first.
             hits.append((Item(id: "web." + link.id, section: "Results", title: "Search " + link.name + " for “" + words + "”", kind: "Quicklink", icon: .tile("magnifyingglass", Color(hex: "#0090FF")), target: .quicklink(link, words)), 1000))
         }
+        // An answer, a timer or the keyword of a quicklink is what was meant as it stands.
+        var best = out.isEmpty && hits.isEmpty ? 0 : 100
         for entry in entries {
             guard let score = LauncherMatch.score(lower, title: entry.title, keywords: entry.keywords, alias: store.aliases[entry.id]) else { continue }
+            best = max(best, score)
             hits.append((item(entry), score + store.weight(entry.id)))
         }
         for app in apps {
             let id = "app." + app.path
             guard let score = LauncherMatch.score(lower, title: app.name, alias: store.aliases[id]) else { continue }
+            best = max(best, score)
             // An app comes before a command of the same worth.
             hits.append((item(app: app.path, name: app.name), score + 6 + store.weight(id)))
         }
         hits.sort { $0.score != $1.score ? $0.score > $1.score : $0.item.title.lowercased() < $1.item.title.lowercased() }
         out += hits.prefix(9).map(\.item)
         out += fileHits.prefix(4)
+        // No name holds what was typed. What comes close goes after all that was found.
+        if best < 50 { out += mistyped(lower, except: Set(hits.map(\.item.id))) }
         if SystemPrefs.shared.launcherClipboard, NotchPrefs.shared.clipsEnabled, lower.count >= 2 {
             var clips = 0
             for clip in ClipboardService.shared.clips where clips < 2 {
@@ -839,6 +845,24 @@ final class Launcher: ObservableObject {
             out += more
         }
         items = out
+    }
+
+    /// The apps and commands whose name is a slip or two away from what was typed.
+    private func mistyped(_ text: String, except found: Set<String>) -> [Item] {
+        guard let typed = MistypedName(text) else { return [] }
+        let store = LauncherStore.shared
+        var close: [(slips: Int, weight: Int, make: () -> Item)] = []
+        for app in apps where !found.contains("app." + app.path) {
+            guard let slips = typed.slips(in: app.name) else { continue }
+            close.append((slips, 6 + store.weight("app." + app.path), { self.item(app: app.path, name: app.name, section: "Did You Mean") }))
+        }
+        for entry in entries where !found.contains(entry.id) {
+            guard let slips = typed.slips(in: entry.title) else { continue }
+            close.append((slips, store.weight(entry.id), { self.item(entry, section: "Did You Mean") }))
+        }
+        // Of the closest only.
+        let least = close.map(\.slips).min()
+        return close.filter { $0.slips == least }.sorted { $0.weight > $1.weight }.prefix(3).map { $0.make() }
     }
 
     /// What shows before anything is typed: the favorites, a call about to start, the things
@@ -926,7 +950,7 @@ final class Launcher: ObservableObject {
                 Item(id: "menu." + hit.entry.id, section: lower.isEmpty ? (hit.entry.path.components(separatedBy: " › ").first ?? "Menus") : "Results", title: hit.entry.title, detail: hit.entry.path, kind: hit.entry.keys, icon: icon, target: .menu(hit.entry))
             }
         case .windows:
-            items = windowEntries.filter { text.isEmpty || $0.label.localizedCaseInsensitiveContains(text) || $0.appName.localizedCaseInsensitiveContains(text) }.map { entry in
+            items = windowEntries.filter { text.isEmpty || $0.label.localizedStandardContains(text) || $0.appName.localizedStandardContains(text) }.map { entry in
                 Item(id: "window." + entry.id, section: entry.isWindow ? "Windows" : "Open Apps Without a Window", title: entry.label, detail: entry.title.isEmpty ? "" : entry.appName, kind: entry.isWindow ? "Window" : "Application", icon: .image(entry.icon), target: .window(entry))
             }
         case .notes:
