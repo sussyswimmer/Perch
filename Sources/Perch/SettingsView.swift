@@ -428,7 +428,7 @@ struct SettingsView: View {
             Rectangle()
                 .fill(Film.hairline)
                 .frame(width: 1)
-            detail
+            SettingsDetail(pane: router.pane)
         }
         .frame(
             minWidth: SettingsMetrics.window.width, maxWidth: .infinity,
@@ -532,29 +532,55 @@ struct SettingsView: View {
         .onAppear { searched = true }
     }
 
-    // MARK: Pane
+    /// Perch has no menu bar of its own, so the window's key commands need a home: Command-W,
+    /// Command-F for the search field, and Command-1 to 9 for the first nine panes of the sidebar.
+    private var shortcuts: some View {
+        Group {
+            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+                .keyboardShortcut("w", modifiers: .command)
+            Button("Search Settings") { search.focus() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("Back") { router.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+            Button("Forward") { router.goForward() }
+                .keyboardShortcut("]", modifiers: .command)
+            ForEach(Array(SettingsPane.sidebarOrder.prefix(9).enumerated()), id: \.element) { index, pane in
+                Button(pane.title) { router.pane = pane }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            }
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The right side of the window. It is a view of its own so that a letter typed in the search field
+/// does not make the pane anew: some panes ask macOS something each time, and that can take half a second.
+private struct SettingsDetail: View {
+    let pane: SettingsPane
 
     /// The pane's name under the film's lines: they come level from the left edge, over the
     /// title, and fall away off the bottom at the right. The light follows the pointer.
-    private var detail: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
                 LineField(shape: .rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .pointer, rest: 0.13, mirror: true)
-                PaneTitle(pane: router.pane)
+                PaneTitle(pane: pane)
                     .padding(.horizontal, SettingsMetrics.margin)
                     .padding(.bottom, 18)
             }
             .frame(height: SettingsMetrics.titleBar + 66)
-            PermissionLines(pane: router.pane)
+            PermissionLines(pane: pane)
             paneBody
-                .id(router.pane)
+                .id(pane)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder
     private var paneBody: some View {
-        switch router.pane {
+        switch pane {
         case .general: GeneralPane()
         case .features: FeaturesPane()
         case .cleaner: CleanerPane()
@@ -588,28 +614,6 @@ struct SettingsView: View {
         case .appsSystem: AppsSystemPane()
         case .permissions: PermissionsPane()
         }
-    }
-
-    /// Perch has no menu bar of its own, so the window's key commands need a home: Command-W,
-    /// Command-F for the search field, and Command-1 to 9 for the first nine panes of the sidebar.
-    private var shortcuts: some View {
-        Group {
-            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
-                .keyboardShortcut("w", modifiers: .command)
-            Button("Search Settings") { search.focus() }
-                .keyboardShortcut("f", modifiers: .command)
-            Button("Back") { router.goBack() }
-                .keyboardShortcut("[", modifiers: .command)
-            Button("Forward") { router.goForward() }
-                .keyboardShortcut("]", modifiers: .command)
-            ForEach(Array(SettingsPane.sidebarOrder.prefix(9).enumerated()), id: \.element) { index, pane in
-                Button(pane.title) { router.pane = pane }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-            }
-        }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
     }
 }
 
