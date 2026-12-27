@@ -400,6 +400,9 @@ private struct FolderSheet: View {
             if let folderURL { load(folderURL) }
         }
         .onChange(of: pages) { _, new in overlay.pageCount = new }
+        .onReceive(FolderWatch.changed) { path in
+            if let folderURL, folderURL.path == path { load(folderURL) }
+        }
         .onChange(of: open) { _, now in if !now { commitName() } }
         // Another folder opened in its place: keep a name that was being typed.
         .onDisappear { commitName() }
@@ -509,9 +512,7 @@ private struct FolderSheet: View {
         if loading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if unreadable {
-            Text("No access to this folder")
-                .font(.system(size: 13)).foregroundStyle(Film.secondary).multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            FolderTrouble(folder: folderURL, tile: request.id)
         } else if files.isEmpty {
             // The empty state: the film's rise line with light drifting along it, run out to both
             // edges of the pane, and the one line of status below it in the clear.

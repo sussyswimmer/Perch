@@ -74,7 +74,7 @@ struct Arrivals {
         waiting.values.contains { now.timeIntervalSince($0.since) < 600 }
     }
 
-    private static func isPartial(_ name: String) -> Bool { partial.contains((name as NSString).pathExtension.lowercased()) }
+    static func isPartial(_ name: String) -> Bool { partial.contains((name as NSString).pathExtension.lowercased()) }
 
     /// The files that are complete since the last look. `names` are those in the folder now, or nil
     /// when none came or went.

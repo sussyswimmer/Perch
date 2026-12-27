@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Quartz
 import QuickLookThumbnailing
 import SwiftUI
@@ -142,28 +143,229 @@ struct AppGroupTile: View {
 
 // MARK: Folders
 
-/// Counts files that arrive in a folder while its tile is in the dock.
+/// Tells when something in a folder comes, goes or gets another name, and when the folder itself does.
+/// macOS says so, so nothing runs in between. A burst of changes is told once.
 @MainActor
-final class FolderWatch: ObservableObject {
-    @Published var fresh = 0
-    private var source: DispatchSourceFileSystemObject?
+final class FolderEvents {
+    private let source: DispatchSourceFileSystemObject
+    private var waiting = false
+    /// True once the folder moved, was deleted or lost its drive. What is at its path then is another one.
+    private(set) var ended = false
 
-    /// Starts watching. Called only after the user has opened the folder once, so Perch never
-    /// asks for access to a folder nobody clicked.
-    func start(_ url: URL) {
-        guard source == nil else { return }
-        let descriptor = open(url.path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+    init?(_ path: String, changed: @escaping @MainActor () -> Void) {
+        let descriptor = open(path, O_EVTONLY)
+        guard descriptor >= 0 else { return nil }
+        source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: .main
+        )
         source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.fresh += 1 }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !self.source.data.isDisjoint(with: [.delete, .rename, .revoke]) { self.ended = true }
+                guard !self.waiting else { return }
+                self.waiting = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    MainActor.assumeIsolated {
+                        self.waiting = false
+                        changed()
+                    }
+                }
+            }
         }
         source.setCancelHandler { close(descriptor) }
         source.resume()
-        self.source = source
     }
 
-    deinit { source?.cancel() }
+    deinit { source.cancel() }
+}
+
+/// Which files came to a folder since it was last open. A file is known by its name and by its number
+/// on the disk, so one that got another name, was saved again or went away is no news.
+struct FolderNews {
+    private var names = Set<String>()
+    private var numbers = Set<UInt64>()
+    /// The numbers of the files that came.
+    private(set) var fresh = Set<UInt64>()
+
+    /// The files in a folder by name, each with its number. Without the hidden ones, and without
+    /// downloads that are still arriving. Nil when the folder cannot be read.
+    static func files(in folder: String) -> [String: UInt64]? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return nil }
+        var out: [String: UInt64] = [:]
+        for name in names where !name.hasPrefix(".") && !Arrivals.isPartial(name) {
+            var info = stat()
+            if lstat(folder + "/" + name, &info) == 0 { out[name] = UInt64(info.st_ino) }
+        }
+        return out
+    }
+
+    /// The folder is open: everything in it is known.
+    mutating func see(_ files: [String: UInt64]) {
+        names = Set(files.keys)
+        numbers = Set(files.values)
+        fresh = []
+    }
+
+    /// Something in the folder changed. True when a file came.
+    mutating func look(_ files: [String: UInt64]) -> Bool {
+        let before = fresh
+        let known = files.filter { names.contains($0.key) || numbers.contains($0.value) }
+        names = Set(known.keys)
+        numbers = Set(known.values)
+        fresh = Set(files.values).subtracting(numbers)
+        return !fresh.isSubset(of: before)
+    }
+}
+
+/// Knows whether files came to a folder since it was last open, while its tile is in the dock.
+@MainActor
+final class FolderWatch: ObservableObject {
+    /// The path of a folder that changed while it is open, for the panel that shows it.
+    static let changed = PassthroughSubject<String, Never>()
+    private static let queue = DispatchQueue(label: "perch.folders", qos: .userInitiated)
+
+    /// True while the folder holds files that came since it was last open.
+    @Published private(set) var fresh = false
+    /// Goes up each time a file lands.
+    @Published private(set) var landed = 0
+    private var news = FolderNews()
+    private var events: FolderEvents?
+
+    /// The user opens the folder and sees what came.
+    func opened() { fresh = false }
+
+    /// The open folder shows its files. Watching starts only here, so Perch never asks for access to
+    /// a folder nobody clicked.
+    func shown(_ path: String) {
+        if events?.ended != false { watch(path) }
+        read(path) { [weak self] files in
+            guard let self, let files else { return }
+            self.news.see(files)
+            self.fresh = false
+        }
+    }
+
+    private func watch(_ path: String) {
+        events = FolderEvents(path) { [weak self] in self?.look(path) }
+    }
+
+    private func look(_ path: String) {
+        // Another folder took its place, or none did: that one is watched when it is opened.
+        if events?.ended == true { watch(path) }
+        read(path) { [weak self] files in
+            guard let self else { return }
+            // What comes while the folder is open is seen at once.
+            if FolderOverlay.shared.shows(path) {
+                Self.changed.send(path)
+                return
+            }
+            if let files, self.news.look(files) { self.landed += 1 }
+            self.fresh = files != nil && !self.news.fresh.isEmpty
+        }
+    }
+
+    private func read(_ path: String, then: @escaping @MainActor ([String: UInt64]?) -> Void) {
+        Self.queue.async {
+            let files = FolderNews.files(in: path)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { then(files) }
+            }
+        }
+    }
+}
+
+extension FolderOverlay {
+    /// True while this folder is open.
+    func shows(_ path: String) -> Bool {
+        guard isOpen, case .folder(let url, _) = request?.source else { return false }
+        return url.path == path
+    }
+}
+
+/// Why a folder cannot be shown.
+enum FolderState: Equatable {
+    /// It is there, and macOS does not let Perch in.
+    case shut
+    case gone
+    /// It is on a drive or a server that is not connected: its name.
+    case away(String)
+
+    /// Goes along a path, through its links, to the first part that is missing.
+    init(_ path: String, volumes: String = "/Volumes") {
+        func device(_ path: String) -> dev_t? {
+            var info = stat()
+            return stat(path, &info) == 0 ? info.st_dev : nil
+        }
+        var folder = true
+        var parts = path.split(separator: "/").map(String.init)
+        var at = ""
+        var links = 0
+        while !parts.isEmpty {
+            let part = parts.removeFirst()
+            if part == "." { continue }
+            if part == ".." {
+                at = at.split(separator: "/").dropLast().map { "/" + $0 }.joined()
+                continue
+            }
+            let next = at + "/" + part
+            var info = stat()
+            guard lstat(next, &info) == 0 else {
+                let missing = errno == ENOENT || errno == ENOTDIR
+                self = missing ? .gone : .shut
+                // A drive that is not connected has no folder in Volumes, or only an empty one left behind.
+                guard missing, next.hasPrefix(volumes + "/") else { return }
+                let drive = String(next.dropFirst(volumes.count + 1).split(separator: "/")[0])
+                let there = device(volumes + "/" + drive)
+                if there == nil || there == device(volumes) { self = .away(drive) }
+                return
+            }
+            if info.st_mode & S_IFMT == S_IFLNK, links < 32, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: next) {
+                links += 1
+                parts = target.split(separator: "/").map(String.init) + parts
+                if target.hasPrefix("/") { at = "" }
+            } else {
+                at = next
+                folder = info.st_mode & S_IFMT == S_IFDIR
+            }
+        }
+        self = folder ? .shut : .gone
+    }
+
+    var words: String {
+        switch self {
+        case .shut: return "No access to this folder"
+        case .gone: return "This folder was moved or deleted"
+        case .away(let drive): return "“" + drive + "” is not connected"
+        }
+    }
+}
+
+/// What an open folder says in place of its files when it cannot be read.
+struct FolderTrouble: View {
+    let folder: URL?
+    /// The tile it was opened from.
+    let tile: String
+    @State private var state: FolderState?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(state?.words ?? "")
+                .font(.system(size: 13)).foregroundStyle(Film.secondary).multilineTextAlignment(.center)
+            if state == .gone {
+                Button(NotchStore.shared.has(tile) ? "Remove from Panel" : "Remove from Dock") {
+                    FolderOverlay.shared.close()
+                    LayoutStore.shared.remove(tile)
+                }
+                .buttonStyle(FilmButtonStyle(kind: .secondary))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Not in body: a server that is gone can take seconds to answer.
+        .task {
+            let path = folder?.path ?? "/"
+            state = await Task.detached { FolderState(path) }.value
+        }
+    }
 }
 
 struct FolderTile: View {
@@ -183,14 +385,14 @@ struct FolderTile: View {
 
     var body: some View {
         let name = FileManager.default.displayName(atPath: url.path)
-        let folder = url
+        let folder = url.path
         // Downloads is drawn like the Trash beside it: the system's own icon, with no box.
         TileShell(spec.size, bare: spec.kind == .downloads) {
             if spec.kind == .downloads {
                 MovingIcon(path: url.path, image: PerchIcon.image(for: url.path), hovering: hovering)
                     .frame(width: t.h, height: t.h)
                     // The icon dips when a file lands.
-                    .phaseAnimator([false, true], trigger: watch.fresh) { icon, down in
+                    .phaseAnimator([false, true], trigger: watch.landed) { icon, down in
                         icon.offset(y: down && !reduceMotion ? 3 * t.u : 0)
                     } animation: { down in
                         down ? Motion.press : Motion.release
@@ -201,7 +403,7 @@ struct FolderTile: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if watch.fresh > 0 {
+            if watch.fresh {
                 Circle()
                     .fill(t.fg)
                     .frame(width: 7 * t.u, height: 7 * t.u)
@@ -211,7 +413,7 @@ struct FolderTile: View {
         .onHoverAlways { hovering = $0 }
         .opensFolder(
             spec, .folder(url, newestFirst: spec.kind == .downloads), anchor: anchor, radius: t.radius,
-            before: { watch.fresh = 0 }, onLoaded: { [watch] in watch.start(folder) }
+            before: { watch.opened() }, onLoaded: { [watch] in watch.shown(folder) }
         )
         .contextMenu {
             Button("Open in Finder") { NSWorkspace.shared.open(url) }
@@ -225,7 +427,7 @@ struct FolderTile: View {
             TileMenu(spec: spec)
         }
         .accessibilityLabel(name)
-        .accessibilityValue(watch.fresh > 0 ? "New files" : "")
+        .accessibilityValue(watch.fresh ? "New files" : "")
         .accessibilityAddTraits(.isButton)
         .help(name)
     }
