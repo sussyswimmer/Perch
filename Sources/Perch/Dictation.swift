@@ -1060,6 +1060,15 @@ struct DictationFocus: Equatable {
     private static let lists: Set<String> = [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole]
     /// Finder's icons and the desktop. In other apps these can be anything.
     private static let icons: Set<String> = [kAXScrollAreaRole, kAXGroupRole, kAXImageRole]
+
+    /// A file that is being renamed, a search field or a message that is being written has a role of
+    /// its own, so none of them counts here.
+    var takesNoText: Bool {
+        if onlyLooks { return true }
+        guard let app, Self.apps.contains(app), let role, editable == false, subrole != kAXSearchFieldSubrole else { return false }
+        return Self.lists.contains(role) || (app == FinderKeys.finder && Self.icons.contains(role))
+    }
+
     /// Apps of macOS to look and listen in. Text goes into their text fields and nowhere else.
     private static let players: Set<String> = [
         "com.apple.Photos", "com.apple.Music", "com.apple.TV", "com.apple.podcasts", "com.apple.AppStore", "com.apple.systempreferences",
@@ -1071,15 +1080,13 @@ struct DictationFocus: Equatable {
 
     static func knows(_ app: String) -> Bool { apps.contains(app) || players.contains(app) || app == safari }
 
-    /// A file that is being renamed, a search field or a message that is being written has a role of
-    /// its own, so none of them counts here.
-    var takesNoText: Bool {
+    /// Whether nothing at all has the keyboard, in Finder or in an app to look and listen in, or what
+    /// has it there or in Safari is no text field.
+    private var onlyLooks: Bool {
         guard let app else { return false }
         if nothing { return app == FinderKeys.finder || Self.players.contains(app) }
         guard let role, editable == false, subrole != kAXSearchFieldSubrole, !Self.fields.contains(role) else { return false }
-        if Self.players.contains(app) { return true }
-        if app == Self.safari { return role == Self.page }
-        return Self.apps.contains(app) && Self.lists.contains(role) || app == FinderKeys.finder && Self.icons.contains(role)
+        return Self.players.contains(app) || app == Self.safari && role == Self.page
     }
 }
 
