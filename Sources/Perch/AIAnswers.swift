@@ -287,7 +287,7 @@ final class AIChat: ObservableObject {
     private func opened(_ id: UUID) {
         guard opening == id else { return }
         opening = nil
-        if keyAsked { Launcher.shared.resume() }
+        Launcher.shared.resume(asked: keyAsked)
         keyAsked = false
     }
 
