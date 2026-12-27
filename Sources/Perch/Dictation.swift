@@ -946,11 +946,12 @@ final class Dictation: ObservableObject {
 
     /// Temporary: what comes after the words were heard, without speaking them.
     func measured(_ words: String) {
-        SmallMeasure.log("focus " + Self.focusSeen())
+        // The words first, so the app is asked for the first time as it would be.
         let kept = insert(words)
         if kept { NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: "Copied your words", detail: "No text field here. Press ⌘V in one"), hold: 5) }
         let how = kept ? "copied" : "written"
         SmallMeasure.log("say \(how) \(words)")
+        SmallMeasure.log("after " + Self.focusSeen())
     }
 
     static func focusSeen() -> String {
@@ -966,7 +967,13 @@ final class Dictation: ObservableObject {
             let owner = NSRunningApplication(processIdentifier: pid)?.localizedName ?? String(pid)
             let role = AppWindows.text(found, kAXRoleAttribute) ?? "none"
             let sub = AppWindows.text(found, kAXSubroleAttribute) ?? ""
-            return "owner=\(owner) role=\(role) sub=\(sub) range=\(answer.rawValue)/\(can.boolValue)"
+            var set: [String] = []
+            for name in ["AXValue", "AXSelectedText", "AXSelectedTextMarkerRange", "AXFocused"] {
+                var able: DarwinBoolean = false
+                let code = AXUIElementIsAttributeSettable(found, name as CFString, &able)
+                set.append("\(name):\(code.rawValue)/\(able.boolValue)")
+            }
+            return "owner=\(owner) role=\(role) sub=\(sub) range=\(answer.rawValue)/\(can.boolValue) \(set.joined(separator: ","))"
         }
         let all = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(all, 0.25)
@@ -1143,6 +1150,8 @@ extension DictationFocus {
         case .attributeUnsupported, .noValue: editable = false
         default: editable = nil
         }
+        // A page that is written in as a whole says so only here.
+        if role == "AXWebArea", editable == false, AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue { editable = true }
     }
 }
 

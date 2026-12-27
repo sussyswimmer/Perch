@@ -29,6 +29,7 @@ enum SmallMeasure {
         switch what {
         case "say": Dictation.shared.measured(rest)
         case "focus": log("focus " + Dictation.focusSeen())
+        case "front": log("front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") spaces=\(LayoutStore.shared.spaces.count) now=\(LayoutStore.shared.current) popover=\(DockUI.shared.popover ?? "none")")
         case "hand": Task { await hand() }
         case "memory": Task { await memory(rest) }
         case "mute":
@@ -141,9 +142,36 @@ enum SmallMeasure {
         return (Data(text.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!)
     }
 
-    static func real(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+    /// Asks a program on this Mac in place of the service, in one of several ways.
+    static func real(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         reals += 1
         mark("real", reals)
-        return answer(request, reals)
+        guard let way = UserDefaults.standard.string(forKey: "measure.way"), way != "none" else { return answer(request, reals) }
+        var request = request
+        request.url = URL(string: "http://localhost:8099/v1/messages")
+        let data: Data
+        let response: URLResponse
+        switch way {
+        case "each":
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            (data, response) = try await session.data(for: request)
+        case "own":
+            (data, response) = try await own.data(for: request)
+        case "upload":
+            let body = request.httpBody ?? Data()
+            request.httpBody = nil
+            (data, response) = try await URLSession.shared.upload(for: request, from: body)
+        default:
+            (data, response) = try await URLSession.shared.data(for: request)
+        }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, http)
     }
+
+    private static let own: URLSession = {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.urlCache = nil
+        return URLSession(configuration: settings)
+    }()
 }
