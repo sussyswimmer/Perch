@@ -45,6 +45,8 @@ struct Mark: Identifiable {
     var text = ""
     var number = 0
     var color: Color
+    /// What a Pixelate box shows in place of the picture, made when the box is done.
+    var patch: CGImage?
 
     var rect: CGRect {
         CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
@@ -52,6 +54,7 @@ struct Mark: Identifiable {
 }
 
 /// Draws a picture and its marks. Everything is in the pixels of the picture; the caller scales.
+/// `pixelated` is the whole picture in blocks, for a Pixelate box that is still being drawn.
 enum MarkPainter {
     static func draw(_ context: inout GraphicsContext, image: CGImage, pixelated: CGImage?, marks: [Mark], unit: CGFloat, skip: UUID?) {
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -62,7 +65,9 @@ enum MarkPainter {
                 let rect = mark.rect
                 context.drawLayer { layer in
                     layer.clip(to: Path(rect))
-                    if let pixelated {
+                    if let patch = mark.patch {
+                        layer.draw(Image(decorative: patch, scale: 1), in: rect.integral)
+                    } else if let pixelated {
                         layer.draw(Image(decorative: pixelated, scale: 1), in: full)
                     } else {
                         layer.fill(Path(rect), with: .color(Color(white: 0.5)))
@@ -160,10 +165,43 @@ final class AnnotateModel: ObservableObject {
         let input = CIImage(cgImage: image)
         guard let filter = CIFilter(name: "CIPixellate") else { return nil }
         filter.setValue(input, forKey: kCIInputImageKey)
-        filter.setValue(max(12, Double(max(image.width, image.height)) / 80), forKey: kCIInputScaleKey)
+        filter.setValue(leastBlock(image), forKey: kCIInputScaleKey)
         filter.setValue(CIVector(x: 0, y: 0), forKey: kCIInputCenterKey)
         guard let output = filter.outputImage else { return nil }
         return CIContext().createCGImage(output, from: input.extent)
+    }
+
+    nonisolated private static func leastBlock(_ image: CGImage) -> Double {
+        max(12, Double(max(image.width, image.height)) / 80)
+    }
+
+    /// How many blocks cover a box: three rows at most, and no block smaller than the least one. Large
+    /// letters are about as high as the box drawn over them, so a third of it hides them too.
+    nonisolated static func blocks(over size: CGSize, least: Double) -> (columns: Int, rows: Int) {
+        let rows = min(max(Int(size.height / least), 1), 3)
+        let side = max(size.height / Double(rows), least)
+        return (max(Int(size.width / side), 1), rows)
+    }
+
+    /// The picture inside a box in large blocks, each the average of what it covers.
+    nonisolated private static func patch(_ image: CGImage, over box: CGRect) -> CGImage? {
+        guard let part = image.cropping(to: box.integral) else { return nil }
+        let size = CGSize(width: part.width, height: part.height)
+        let count = blocks(over: size, least: leastBlock(image))
+        guard let few = redraw(part, CGSize(width: count.columns, height: count.rows), .high) else { return nil }
+        return redraw(few, size, .none)
+    }
+
+    nonisolated private static func redraw(_ image: CGImage, _ size: CGSize, _ quality: CGInterpolationQuality) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
+        context.interpolationQuality = quality
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        return context.makeImage()
     }
 
     private func inside(_ point: CGPoint) -> CGPoint {
@@ -230,7 +268,9 @@ final class AnnotateModel: ObservableObject {
         case .arrow:
             if let draft, abs(draft.end.x - draft.start.x) + abs(draft.end.y - draft.start.y) > unit * 3 { add(draft) }
         case .box, .blur:
-            if let draft, draft.rect.width > unit * 2, draft.rect.height > unit * 2 { add(draft) }
+            guard var made = draft, made.rect.width > unit * 2, made.rect.height > unit * 2 else { return }
+            if made.tool == .blur { made.patch = Self.patch(shot.image, over: made.rect) }
+            add(made)
         }
     }
 
@@ -260,12 +300,12 @@ final class AnnotateModel: ObservableObject {
         let area = (crop ?? full).intersection(full).integral
         guard area.width >= 1, area.height >= 1 else { return nil }
         let image = shot.image
-        let patches = pixelated
         let all = marks
         let line = unit
         let content = Canvas { context, _ in
             context.translateBy(x: -area.minX, y: -area.minY)
-            MarkPainter.draw(&context, image: image, pixelated: patches, marks: all, unit: line, skip: nil)
+            // Every box has its own blocks by now; one without them comes out gray, never as the picture.
+            MarkPainter.draw(&context, image: image, pixelated: nil, marks: all, unit: line, skip: nil)
         }
         .frame(width: area.width, height: area.height)
         let renderer = ImageRenderer(content: content)
@@ -287,6 +327,9 @@ final class AnnotateModel: ObservableObject {
             Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.45), end: .zero, number: 1, color: Self.palette[3]),
             Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.58), end: .zero, number: 2, color: Self.palette[3]),
         ]
+        for index in marks.indices where marks[index].tool == .blur {
+            marks[index].patch = Self.patch(shot.image, over: marks[index].rect)
+        }
         steps = marks.map { .mark($0.id) }
     }
 }
