@@ -612,7 +612,7 @@ struct FocusSettings: View {
     @State private var sites = ""
 
     private func saveSites() {
-        let list = sites.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        let list = sites.split { $0 == "," || $0.isWhitespace }.map { $0.lowercased() }
         if list != focus.blockedSites { focus.blockedSites = list }
     }
 
