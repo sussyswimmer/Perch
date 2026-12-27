@@ -261,6 +261,8 @@ final class WeatherService: ObservableObject {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Failure(message: "No weather data")
         }
+        // Too many questions, for one. Taken for an answer it would say that nobody knows the city.
+        if object["error"] as? Bool == true { throw Failure(message: "No weather data") }
         return object
     }
 
