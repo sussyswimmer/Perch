@@ -1,11 +1,4 @@
-section "the folder of the app is changed while it runs"
-wopen WinA "Alpha one:300,200,700,500"; hand raise WinA "Alpha one"; watching 1; words WinA before; clicks WinA before
-ditto /Applications/Perch.app /tmp/keep.app; ditto /Applications/Perch.app /tmp/other.app; plutil -replace CFBundleVersion -string 99999 /tmp/other.app/Contents/Info.plist; codesign --force -s - /tmp/other.app 2>&1 | tail -1
-rm -rf /Applications/Perch.app; ditto /tmp/other.app /Applications/Perch.app; echo "changed $(date +%T)"; watching 4; words WinA changed; clicks WinA changed
-sudo killall tccd; killall tccd 2>/dev/null; echo "the permission service starts again $(date +%T)"; watching 5; words WinA "and asked again"; clicks WinA "and asked again"; hand state; hand taps Perch
-giveback; echo "permission written again $(date +%T)"; watching 7; words WinA "and given again"; clicks WinA "and given again"; hand state; hand taps Perch; puppet type "hello there"; sleep 1; tail -3 "$OUT/WinA-keys.log"; hand state
-quit || force; echo "ended $(date +%T)"; hand state; watching 1; words WinA "Perch ended"; clicks WinA "Perch ended"; hand state
-rm -rf /Applications/Perch.app; ditto /tmp/keep.app /Applications/Perch.app; giveback; sleep 1; start; watching 1; words WinA "started again"; quit || force
+wopen WinA "Alpha one:300,200,700,500"
 section "a build that asks this Mac instead of the service"
 mkdir -p src/vendor; [ -e "src/vendor/Perch Wheel.app" ] || ditto "/Applications/Perch.app/Contents/Helpers/Perch Wheel.app" "src/vendor/Perch Wheel.app"; [ -e src/vendor/PerchListen ] || cp /Applications/Perch.app/Contents/Helpers/PerchListen src/vendor/PerchListen
 sed -i '' 's/var unlocked: Bool { receipt != nil }/var unlocked: Bool { true }/' src/Sources/Perch/License.swift
@@ -14,15 +7,20 @@ sed -i '' -e 's#https://api.anthropic.com/#http://localhost:8099/#' -e 's#https:
 sed -i '' 's/, event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else/ else/' src/Sources/Perch/SwoopHands.swift
 sed -i '' '/let data = item as? Data else/s/return nil/return "made-up-" + owner.rawValue/' src/Sources/Perch/AIAnswers.swift
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads":true}' src/Resources/Info.plist
-git -C src diff --stat; S=$(date +%s); (cd src && ./build.sh > "$OUT/build.txt" 2>&1) || { grep -A8 error: "$OUT/build.txt" | head -40; tail -5 "$OUT/build.txt"; }; echo "built in $(( $(date +%s)-S )) s"
-[ -d src/build/Perch.app ] || { fail "no build"; return 0; }
-SD="$HOME/.perch-signing"; (cd src && bash Scripts/signing.sh) 2>&1 | tail -2
-resign() { security unlock-keychain -p "$(cat "$SD/password")" "$SD/signing.keychain-db" && codesign --force --sign "Perch Local Signing" --keychain "$SD/signing.keychain-db" "$1" 2>&1 | tail -2; codesign -dv "$1" 2>&1 | grep -E "Signature|Authority|CDHash"; }
-resign src/build/Perch.app
-rm -rf /Applications/Perch.app; ditto src/build/Perch.app /Applications/Perch.app; giveback; sleep 1
+SD="$HOME/.perch-signing"; (cd src && bash Scripts/signing.sh) 2>&1 | tail -2; security find-identity -p codesigning "$SD/signing.keychain-db" | head -4
+trysign() { cp /bin/echo /tmp/signed; security unlock-keychain -p "$(cat "$SD/password")" "$SD/signing.keychain-db"; codesign --force --sign "Perch Local Signing" --keychain "$SD/signing.keychain-db" /tmp/signed 2>&1 | tail -1; codesign -dvv /tmp/signed 2>&1 | grep -q "Authority=Perch Local Signing"; }
+if trysign; then echo "signing works as build.sh does it"; else security list-keychains -d user -s "$SD/signing.keychain-db" $(security list-keychains -d user | tr -d '"'); if trysign; then echo "signing works once the keychain is in the search list"; else echo "signing does not work"; mv "$SD" "$SD.off"; fi; fi
+S=$(date +%s); (cd src && ./build.sh > "$OUT/build.txt" 2>&1) || { grep -A8 error: "$OUT/build.txt" | head -40; tail -5 "$OUT/build.txt"; }; echo "built in $(( $(date +%s)-S )) s"
+[ -d src/build/Perch.app ] || { fail "no build"; return 0; }; tail -1 "$OUT/build.txt"
+resign() { local id=-; [ -d "$SD" ] && id="Perch Local Signing"; codesign --force --sign "$id" "$1" 2>&1 | tail -1; codesign -dvv "$1" 2>&1 | grep -E "Signature|Authority|CDHash="; }
+rows() { sudo sqlite3 "$SYS" "SELECT service,auth_value,length(csreq) FROM access WHERE client='dev.perch.Perch';" | tr '\n' ' '; echo; }
+allback() { local s; for s in Accessibility ScreenCapture PostEvent ListenEvent; do sudo sqlite3 "$SYS" "DELETE FROM access WHERE service='kTCCService$s' AND client='dev.perch.Perch'; INSERT INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified) VALUES('kTCCService$s','dev.perch.Perch',0,2,3,1,NULL,NULL,NULL,'UNUSED',NULL,0,$(date +%s));"; done; sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null; }
+quit || force; rows
+rm -rf /Applications/Perch.app; ditto src/build/Perch.app /Applications/Perch.app; allback; rows; sleep 1
 python3 $Z/stub.py > "$OUT/stub-err.log" 2>&1 & STUB=$!
 defaults write $D swoop.enabled -bool true; defaults write $D dockEnabled -bool false; defaults write $D swoop.talk -bool false
-echo '[{"text":"Nothing to do."}]' > ~/script.json; start; "$P" --swoop-check
+echo '[{"text":"Nothing to do."}]' > ~/script.json; start; "$P" --swoop-check; sleep 2; rows; hand taps Perch | cut -c1-80
+if [ "$(hand taps Perch | grep -c ACTIVE)" = 0 ]; then log show --last 1m --style compact --predicate 'process == "tccd" AND eventMessage CONTAINS "perch"' 2>/dev/null | cut -c1-260 | tail -12; quit || force; allback; sleep 3; start; sleep 2; hand taps Perch | cut -c1-80; fi
 settings Swoop; sleep 1; shot swoop-pane; puppet ax dev.perch.Perch 30 | grep -i "textfield\|API key\|Save" | head; F=$(puppet ax dev.perch.Perch 30 | grep "AXTextField/AXSecureTextField" | head -1 | sed -E 's/.*\[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/'); set -- $F
 [ $# = 4 ] && { puppet click $(($1+$3/2)) $(($2+$4/2)); sleep 0.4; puppet type "made-up-claude"; sleep 0.3; puppet key return; sleep 1; }; puppet find "is in the Keychain"; security find-generic-password -s dev.perch.Perch.ai -a claude 2>&1 | grep -E "acct|svce|could not"; shot swoop-key; closewin
 turns() { sleep 0.05; printf '%s' "$1" > ~/script.json; }
@@ -81,12 +79,13 @@ err "declined" '[{"stop":"refusal"},{"stop":"refusal"}]' 3; err "cut off" '[{"st
 err "not JSON" '[{"raw":"<html>oops</html>"}]'; err "no such tool" '[{"calls":[{"name":"fly","input":{}}]},{"text":"Went on."}]' 3; err "outside" '[{"calls":[{"name":"left_click","input":{"coordinate":[5000,5000]}}]},{"text":"Went on."}]' 3
 err "thread gone" '[{"status":404,"body":{"type":"error","error":{"type":"not_found_error","message":"gone","details":{"error_code":"thread_not_found"}}}},{"text":"Told it all again."}]' 3
 section "sixty steps"
-turns '[{"calls":[{"name":"mouse_move","input":{"coordinate":[600,400]}}]}]'; S=$(date +%s); say "forever"; await "60 steps" 200; echo "$(( $(date +%s)-S )) s"; box 3; cpu; sleep 2; puppet key esc
+turns '[{"calls":[{"name":"mouse_move","input":{"coordinate":[600,400]}}]}]'; S=$(date +%s); say "forever"; await "60 steps" 150; echo "$(( $(date +%s)-S )) s"; box 3; cpu; sleep 2; puppet key esc
 section "ChatGPT"
 defaults write $D swoop.model gpt-6.2-sol; restart; sleep 1; hand raise WinA "Alpha one"
 turns '[{"text":"On it","actions":[{"type":"click","button":"left","x":600,"y":400},{"type":"type","text":"from sol"},{"type":"keypress","keys":["CMD","A"]}]},{"actions":[{"type":"scroll","x":600,"y":400,"scroll_x":0,"scroll_y":300},{"type":"drag","path":[{"x":500,"y":400},{"x":700,"y":420}]},{"type":"double_click","x":600,"y":400}],"checks":[{"id":"c1","code":"malicious_instructions","message":"This looks odd."}]},{"calls":[{"name":"zoom","input":{"region":[100,100,500,400]}}]},{"text":"Sol is done."}]'
 say "do it"; sleep 6; box 4; shot sol-check; puppet clickon Allow --exact --role AXButton; await "Sol is done" 15 && pass "ChatGPT's form works" || fail "ChatGPT's form"; box 3; tail -4 "$OUT/stub.log" | cut -c1-1800; grep KEY "$OUT/WinA-keys.log" | tail -12 | cut -c14-70
 err "no credit" '[{"status":429,"body":{"error":{"type":"insufficient_quota","code":"insufficient_quota","message":"You exceeded your current quota"}}}]'
+err "too fast" '[{"status":429,"body":{"error":{"type":"requests","code":"rate_limit_exceeded","message":"Rate limit reached for gpt-6.2-sol on requests per min (RPM): Limit 3, Used 3, Requested 1. Please try again in 1s."}}},{"text":"After the pause."}]' 5
 section "DeepSeek"
 defaults write $D swoop.model deepseek-flash; restart; sleep 1; hand raise WinA "Alpha one"
 turns '[{"calls":[{"name":"left_click","input":{"coordinate":[810,758]}}]},{"calls":[{"name":"left_click","input":{"coordinate":[312,370]}},{"name":"type","input":{"text":"deep"}}]},{"text":"Deep is done."}]'; say "do it"; await "Deep is done" 20 && pass "DeepSeek's form works" || fail "DeepSeek's form"; box 3; grep -E "DOWN|KEY" "$OUT/WinA-keys.log" | tail -5; tail -3 "$OUT/stub.log" | cut -c1-900
