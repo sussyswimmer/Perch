@@ -10,6 +10,9 @@ struct TallyMemory {
     private(set) var gone: [TallyLine] = []
     /// The lines that came in with the last change.
     private(set) var arrived: Set<UUID> = []
+    /// The line written in last, as it read before that writing began, and where in it the writing
+    /// stands. Words put in front of a line may get a return after them.
+    private(set) var written: (line: TallyLine, at: Int)?
     /// The ids of the lines for each text the sheet has had, by the hash of the text. Undo and Redo
     /// bring back a text the sheet had, and with it every line it was made of.
     private var states: [Int: [UUID]] = [:]
@@ -24,6 +27,7 @@ struct TallyMemory {
         if states.isEmpty { states[old.map(\.text).joined(separator: "\n").hashValue] = old.map(\.id) }
         states[text.hashValue] = new.map(\.id)
         arrived = []
+        follow(old, to: new)
         // Typing in a line: every line is still there.
         if old.count == new.count, zip(old, new).allSatisfy({ $0.id == $1.id && ($0.text == $1.text || !$1.isBlank) }) { return }
         let before = Set(old.map(\.id))
@@ -37,6 +41,17 @@ struct TallyMemory {
         gone.removeAll { line in left.contains(line) }
         gone.append(contentsOf: left)
         if gone.count > Self.limit { gone.removeFirst(gone.count - Self.limit) }
+    }
+
+    /// Notes which line the change wrote in. Letters typed one after the other are one writing.
+    private mutating func follow(_ old: [TallyLine], to new: [TallyLine]) {
+        let head = zip(old, new).prefix { $0 == $1 }.count
+        let tail = zip(old.dropFirst(head).reversed(), new.dropFirst(head).reversed()).prefix { $0 == $1 }.count
+        guard let line = old.dropFirst(head).dropLast(tail).last(where: { !$0.isBlank }),
+              let now = new.dropFirst(head).dropLast(tail).first(where: { $0.id == line.id && $0.text != line.text }) else { return }
+        let same = zip(line.text, now.text).prefix { $0 == $1 }.count
+        if let last = written, last.line.id == line.id, abs(last.at - same) < 2 { written = (last.line, same) } else { written = (line, same) }
+        written?.at += max(0, now.text.count - line.text.count)
     }
 }
 
@@ -127,10 +142,20 @@ extension TallySheet {
             found[i] = nil
             returned = Set(found.compactMap { $0?.id })
         }
+        // The line each new one stands in the place of.
+        var stood = now.indices.map { $0 < before.count && !returned.contains(before[$0].id) ? before[$0] : nil }
+        // Text put in right before the words of a line leaves them at the end of the last new line,
+        // so that one is the line it was, unless it stands for another that is referred to.
+        if let line = before.last, let end = now.indices.last, end != before.count - 1, found[end] == nil, !line.isBlank, !returned.contains(line.id),
+           now[end].hasSuffix(line.text), edit.map({ tail < $0.below }) ?? !now[..<min(end, before.count)].contains(where: { $0.contains(line.text) }),
+           stood[end].map({ used.contains(line.id) && !used.contains($0.id) }) ?? true {
+            if before.count <= end { stood[before.count - 1] = nil }
+            stood[end] = line
+        }
         var middle: [TallyLine] = []
         middle.reserveCapacity(now.count)
         for (i, part) in now.enumerated() {
-            let here = i < before.count && !returned.contains(before[i].id) ? before[i] : nil
+            let here = stood[i]
             if let line = found[i] {
                 middle.append(TallyLine(id: line.id, text: part, decimals: line.decimals))
             } else if let here, used.contains(here.id) || here.isBlank || !part.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -177,6 +202,10 @@ extension TallySheet {
         var known: [String: [TallyLine]] = [:]
         for line in memory.gone where wanted.contains(line.text) && !nearIDs.contains(line.id) && !staying.contains(line.id) {
             known[line.text, default: []].append(line)
+        }
+        // The words of a line that was written in, with a return put between them and what was written.
+        if let line = memory.written?.line, wanted.contains(line.text), !brought.contains(line.id), let now = before.first(where: { $0.id == line.id }), now.text != line.text {
+            known[line.text, default: []].append(TallyLine(id: line.id, text: line.text, decimals: now.decimals))
         }
         for line in near where wanted.contains(line.text) { known[line.text, default: []].append(line) }
         var left: [String: Int] = [:]
