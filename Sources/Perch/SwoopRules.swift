@@ -671,29 +671,39 @@ enum SwoopRules {
 
     // MARK: Text
 
-    /// A card number by its length and its check digit.
+    /// A card number by its length and its check digit, also when its date and code stand behind it or
+    /// other signs between its parts.
     static func hasCard(_ text: String) -> Bool {
-        var digits: [Int] = []
-        func isCard() -> Bool {
-            guard (13...19).contains(digits.count), Set(digits).count > 1 else { return false }
-            let sum = digits.reversed().enumerated().reduce(0) { total, item in
-                guard item.offset % 2 == 1 else { return total + item.element }
-                let double = item.element * 2
-                return total + (double > 9 ? double - 9 : double)
-            }
-            return sum % 10 == 0
+        func isDigit(_ sign: Character) -> Bool { sign.isASCII && sign.isNumber }
+        func digits(_ part: Substring) -> [Int] { part.compactMap(\.wholeNumberValue) }
+        if text.split(whereSeparator: { !isDigit($0) && $0 != " " && $0 != "-" }).contains(where: { checks(digits($0)) }) { return true }
+        return text.split(whereSeparator: \.isLetter).contains { part in
+            let groups = part.split { !isDigit($0) }.map(digits)
+            return groups.indices.contains { start in cardShapes.contains { isCard(groups, from: start, $0) } }
         }
-        for character in text {
-            if let digit = character.wholeNumberValue, character.isASCII {
-                digits.append(digit)
-            } else if character == " " || character == "-" {
-                continue
-            } else {
-                if isCard() { return true }
-                digits = []
-            }
+    }
+
+    /// How the digits of a card stand together.
+    private static let cardShapes = [[4, 4, 4, 4], [4, 6, 5], [4, 6, 4], [4, 4, 4, 4, 3], [13], [14], [15], [16], [19]]
+
+    private static func isCard(_ groups: [[Int]], from start: Int, _ shape: [Int]) -> Bool {
+        let end = start + shape.count
+        guard end <= groups.count, groups[start..<end].map(\.count) == shape else { return false }
+        // In a row of numbers, as a table has them, some four in a row always pass the check.
+        guard start == 0 || groups[start - 1].count != shape[0], !(groups.count > end + 1 && groups[end...(end + 1)].allSatisfy { $0.count == shape[0] }) else { return false }
+        let number = groups[start..<end].flatMap { $0 }
+        // What the numbers of cards begin with. Years do not.
+        return [22...27, 30...30, 34...67, 81...82, 97...97].contains { $0.contains(number[0] * 10 + number[1]) } && checks(number)
+    }
+
+    private static func checks(_ digits: [Int]) -> Bool {
+        guard (13...19).contains(digits.count), Set(digits).count > 1 else { return false }
+        let sum = digits.reversed().enumerated().reduce(0) { total, item in
+            guard item.offset % 2 == 1 else { return total + item.element }
+            let double = item.element * 2
+            return total + (double > 9 ? double - 9 : double)
         }
-        return isCard()
+        return sum % 10 == 0
     }
 
     // MARK: Answers
