@@ -343,6 +343,14 @@ final class PreviewController: ObservableObject {
         position()
     }
 
+    /// The main display has another size or place: the pane stays over its icon.
+    func follow(from old: DisplaySpot, to new: DisplaySpot) {
+        guard isVisible, old.frame != new.frame else { return }
+        anchor = old.carry(CGRect(origin: anchor, size: .zero), to: new, foot: true).origin
+        objectWillChange.send()
+        position()
+    }
+
     private func position() {
         guard let panel, size.width > 1 else { return }
         let screen = NSScreen.screens.first?.frame ?? .zero

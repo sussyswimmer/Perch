@@ -14,6 +14,8 @@ final class DockController {
     let panel: DockPanel
     private var contentSize = CGSize(width: 400, height: 110)
     private var hidden = false
+    /// The display the dock is on: the main one.
+    private var spot = DisplaySpot.all.first
     private var lastInside = Date()
     private var lastNearPreview = Date()
     private var timer: Timer?
@@ -49,11 +51,7 @@ final class DockController {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                // The tiles are as large as the display lets them be (DockModel.iconSize).
-                DockModel.shared.objectWillChange.send()
-                self?.layout()
-            }
+            MainActor.assumeIsolated { self?.displaysChanged() }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -72,10 +70,34 @@ final class DockController {
 
     /// Takes the dock off the screen, for the switch that turns Perch's dock off.
     func hide() {
+        letGo()
+        panel.orderOut(nil)
+    }
+
+    /// Ends what is open over the dock, for a dock that goes or comes up on another display. Each
+    /// of these keeps the docks from hiding, and where it was nobody can close it any more.
+    private func letGo() {
         PreviewController.shared.close()
         HoverCards.shared.close()
+        FolderOverlay.shared.dockGone(nil)
+        DockUI.shared.closePopovers()
         DockUI.shared.editing = false
-        panel.orderOut(nil)
+    }
+
+    private func displaysChanged() {
+        let displays = DisplaySpot.all
+        if let spot {
+            if let now = spot.now(among: displays, dock: true) {
+                PreviewController.shared.follow(from: spot, to: now)
+            } else {
+                letGo()
+            }
+        }
+        spot = displays.first
+        // The tiles are as large as the display lets them be (DockModel.iconSize).
+        DockModel.shared.objectWillChange.send()
+        layout()
+        HoverCards.shared.followDock()
     }
 
     /// How much of the bottom of the main display the bar itself takes, for window tiling. Zero

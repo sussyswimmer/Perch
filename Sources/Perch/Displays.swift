@@ -5,6 +5,36 @@ import SwiftUI
 // display shows a Space of its own, so its tiles, apps and colors can differ. No two displays
 // show the same Space at once: a tile exists once on the screen, and so does its popover.
 
+/// A display as the docks see it: the name it keeps, its place, and whether it is the main one.
+/// What opens over a dock remembers its display this way. The place alone would not do, because the
+/// next main display takes the place of one that is gone.
+struct DisplaySpot: Equatable {
+    var key: String?
+    var frame: CGRect
+    var main: Bool
+
+    /// The displays there are now, the main one first.
+    @MainActor
+    static var all: [DisplaySpot] {
+        NSScreen.screens.enumerated().map { DisplaySpot(key: SecondaryDocks.key(for: $1), frame: $1.frame, main: $0 == 0) }
+    }
+
+    /// This display as it is now, or nil when it is gone. For what hangs on a dock, a display that
+    /// became the main one, or no longer is it, counts as gone too: it has another dock now.
+    func now(among displays: [DisplaySpot], dock: Bool) -> DisplaySpot? {
+        guard let same = displays.first(where: { key == nil ? $0.frame == frame : $0.key == key }),
+              !dock || same.main == main
+        else { return nil }
+        return same
+    }
+
+    /// Where something on this display is once the display is `new`. A dock stands in the middle of
+    /// the foot of its display and a notch panel in the middle of its top, and both keep that place.
+    func carry(_ rect: CGRect, to new: DisplaySpot, foot: Bool) -> CGRect {
+        rect.offsetBy(dx: new.frame.midX - frame.midX, dy: foot ? new.frame.minY - frame.minY : new.frame.maxY - frame.maxY)
+    }
+}
+
 /// What a bar is made of, as far as its width goes. Every tile is a multiple of the tile height
 /// wide, so that width is a simple sum. The docks of all displays are sized by this one rule.
 @MainActor
@@ -51,6 +81,15 @@ struct BarLoad {
     }
 }
 
+extension DockUI {
+    /// For a dock or a panel that goes, with the views its popovers hang on. A popover that stayed
+    /// marked as open would keep every other dock from hiding, and nobody could close it.
+    func closePopovers() {
+        popover = nil
+        Shelf.shared.popoverOpen = false
+    }
+}
+
 @MainActor
 final class SecondaryDocks: ObservableObject {
     static let shared = SecondaryDocks()
@@ -94,13 +133,36 @@ final class SecondaryDocks: ObservableObject {
 
     private var docks: [String: Dock] = [:]
     private var timer: Timer?
+    /// The menu that is open, and the display it was opened on.
+    private var menu: (open: NSMenu, spot: DisplaySpot)?
 
     private init() {
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.apply() }
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.closeLostMenu()
+                self?.apply()
+            }
         }
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
+            let open = note.object as? NSMenu
+            MainActor.assumeIsolated {
+                // Opened by a click, so the pointer is on its display.
+                let mouse = NSEvent.mouseLocation
+                guard let open, let spot = DisplaySpot.all.first(where: { $0.frame.contains(mouse) }) else { return }
+                self?.menu = (open, spot)
+            }
+        }
+        center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menu = nil }
+        }
+    }
+
+    /// Closes a menu whose display is gone.
+    private func closeLostMenu() {
+        guard let menu, menu.spot.now(among: DisplaySpot.all, dock: false) == nil else { return }
+        menu.open.cancelTracking()
+        self.menu = nil
     }
 
     /// A name for a display that stays the same when it is unplugged and connected again.
@@ -122,6 +184,9 @@ final class SecondaryDocks: ObservableObject {
             }
         }
         for (key, dock) in docks where wanted[key] == nil {
+            // What is open over it goes with it.
+            FolderOverlay.shared.dockGone(key)
+            DockUI.shared.closePopovers()
             dock.panel.orderOut(nil)
             dock.panel.contentView = nil
             docks[key] = nil
@@ -138,6 +203,7 @@ final class SecondaryDocks: ObservableObject {
             dock.panel.orderFrontRegardless()
         }
         store.showSpaces(onDisplays: Set(wanted.keys))
+        HoverCards.shared.followDock()
         if docks.isEmpty {
             timer?.invalidate()
             timer = nil
@@ -197,7 +263,7 @@ final class SecondaryDocks: ObservableObject {
             }
             let headroom = DockMetrics.nameRoom(iconSize: iconSize(for: dock.key))
             let bar = NSRect(x: frame.minX, y: dock.screenFrame.minY, width: frame.width, height: max(frame.height - headroom, 20))
-            if DockUI.shared.popover != nil || HoverCards.shared.open || FolderOverlay.shared.isOpen || bar.insetBy(dx: -16, dy: -16).contains(mouse) {
+            if DockUI.shared.popover != nil || Shelf.shared.popoverOpen || HoverCards.shared.open || FolderOverlay.shared.isOpen || bar.insetBy(dx: -16, dy: -16).contains(mouse) {
                 dock.lastInside = Date()
             } else if Date().timeIntervalSince(dock.lastInside) > prefs.hideDelay {
                 set(dock, hidden: true)

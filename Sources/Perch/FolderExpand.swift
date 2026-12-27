@@ -120,15 +120,44 @@ final class FolderOverlay: ObservableObject {
     /// Called when a Finder folder has been read, so its tile can start to watch it.
     var onLoaded: (() -> Void)?
     private(set) var screenFrame = CGRect.zero
+    /// The display the folder is open on.
+    private var spot: DisplaySpot?
     private var panel: OverlayPanel?
     private var token = 0
     /// The last click on a tile that opened or closed its folder.
     private var lastToggle: (id: String, at: Date) = ("", .distantPast)
     private var backdropURL: URL?
 
-    private init() {}
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displaysChanged() }
+        }
+    }
 
     var isOpen: Bool { shown }
+
+    /// An open folder goes along when its display changes size or place, and closes with its display.
+    private func displaysChanged() {
+        guard let request, let spot else { return }
+        guard let now = spot.now(among: DisplaySpot.all, dock: request.aboveDock) else {
+            close(atOnce: true)
+            return
+        }
+        self.spot = now
+        guard now.frame != spot.frame else { return }
+        screenFrame = now.frame
+        self.request?.origin = spot.carry(request.origin, to: now, foot: request.aboveDock)
+        panel?.setFrame(now.frame, display: true)
+    }
+
+    /// The dock on a display is gone, or with nil the one on the main display. A folder that was
+    /// opened from it goes too.
+    func dockGone(_ key: String?) {
+        guard let request, request.aboveDock, let spot, key == nil ? spot.main : !spot.main && spot.key == key else { return }
+        close(atOnce: true)
+    }
 
     func toggle(_ request: Request, onLoaded: (() -> Void)? = nil) {
         // The second half of a double click would undo the first: the folder would only flash.
@@ -149,6 +178,7 @@ final class FolderOverlay: ObservableObject {
         token += 1
         self.onLoaded = onLoaded
         screenFrame = screen.frame
+        spot = DisplaySpot.all.first { $0.frame == screen.frame }
         page = 0
         pageCount = 1
         shown = false
@@ -179,26 +209,34 @@ final class FolderOverlay: ObservableObject {
         let mine = token
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if self.token == mine, self.request == request { self.shown = true }
+                if self.token == mine { self.shown = true }
             }
         }
     }
 
-    func close() {
+    /// Closes the folder. At once is without the way back into the tile, for when that is gone.
+    func close(atOnce: Bool = false) {
         guard request != nil else { return }
         // Closed by a click elsewhere or a key: the next click on the tile opens it at once.
         lastToggle = ("", .distantPast)
         shown = false
         token += 1
+        if atOnce {
+            putAway()
+            return
+        }
         let mine = token
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
             MainActor.assumeIsolated {
-                guard self.token == mine else { return }
-                self.panel?.orderOut(nil)
-                self.request = nil
-                self.onLoaded = nil
+                if self.token == mine { self.putAway() }
             }
         }
+    }
+
+    private func putAway() {
+        panel?.orderOut(nil)
+        request = nil
+        onLoaded = nil
     }
 
     func step(_ offset: Int) {

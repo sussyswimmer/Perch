@@ -255,7 +255,7 @@ With Settings > Behavior > A dock on every display, each display other than the 
 its own, so its tiles, apps and colors can differ. A display seen for the first time takes a Space no display
 shows, or a copy of the current one. Right-click that dock to add widgets, or to show another Space there. A Space
 is on one display at a time: showing it somewhere else trades the two. When a Space is too wide for its display, the
-tiles get smaller there, down to 24 points.
+tiles get smaller there, down to 24 points. Unplug a display, and what was open over its dock closes.
 
 ## The notch panel
 

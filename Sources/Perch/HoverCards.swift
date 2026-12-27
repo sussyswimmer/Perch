@@ -331,6 +331,12 @@ final class HoverCards: ObservableObject {
         }
     }
 
+    /// The displays have changed. The card goes along with its dock, or closes when that dock is gone.
+    func followDock() {
+        guard card != nil, let host else { return }
+        if host.window() == nil { close() } else { moved(host) }
+    }
+
     func close() {
         showTask?.cancel()
         hideTask?.cancel()
