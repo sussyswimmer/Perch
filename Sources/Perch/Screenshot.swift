@@ -104,6 +104,8 @@ final class Screenshotter: ObservableObject {
     private var pickerMonitor: Any?
     private var scroll: ScrollCapture?
     private var busy = false
+    /// True while the stills of a frozen screen are on their way. Another shot may begin meanwhile.
+    private var freezing = false
     /// The still pictures of the displays while an area is chosen on a frozen screen, by display.
     private var stills: [CGDirectDisplayID: CGImage] = [:]
     /// Clear covers over every display while the stills are taken, so the crosshair shows at once
@@ -182,6 +184,8 @@ final class Screenshotter: ObservableObject {
             return
         }
         guard !busy else { return }
+        // The area key again while its stills are on their way: the choice comes by itself.
+        if freezing, mode == .area { return }
         // Taken before they close: a selection or a picker that has not left the screen yet must
         // not be in a still.
         let own = ownWindows
@@ -196,7 +200,8 @@ final class Screenshotter: ObservableObject {
     }
 
     /// Takes a still picture of every display, then lets the area be chosen on top of them.
-    /// Without the pictures (no permission, a display that went away) the screen stays live.
+    /// Without the pictures (no permission, a display that went away) the screen stays live, and so it does
+    /// when macOS has not answered after two seconds: the covers must not take the clicks any longer.
     private func freezeThenSelect(hiding hide: Set<CGWindowID>) {
         let displays = NSScreen.screens.compactMap { screen in screen.displayID.map { (id: $0, scale: screen.backingScaleFactor) } }
         // The stills come first and the keyboard after them: a menu or a search box closes when it loses
@@ -205,21 +210,37 @@ final class Screenshotter: ObservableObject {
         EscKey.hold { Screenshotter.shared.cancelSelection() }
         let hide = hide.union(shields.compactMap { $0.windowNumber > 0 ? CGWindowID($0.windowNumber) : nil })
         let started = ended
-        busy = true
+        freezing = true
         Task {
-            let pictures = await Self.grabStills(displays, hiding: hide)
-            self.busy = false
+            let pictures = await Self.inTime(2) { await Self.grabStills(displays, hiding: hide) } ?? [:]
+            // Esc, another shot or the tool switched off meanwhile took the covers down. Those that are up
+            // now belong to a later press of the key.
+            guard started == self.ended else { return }
+            guard SystemPrefs.shared.shots else { return self.cancelSelection() }
+            self.freezing = false
             EscKey.release()
-            // Esc, or the tool switched off, while the pictures were taken.
-            guard started == self.ended, SystemPrefs.shared.shots, self.overlays.isEmpty, self.scroll == nil else {
-                self.dropShields()
-                return
-            }
             self.stills = pictures
             self.select(.area)
             // The covers go once the selection lies over them, so no click falls through in between.
             self.dropShields()
         }
+    }
+
+    /// What the work brings, or nil when it takes longer than this. It is told to stop then, and what it still
+    /// brings is dropped. macOS's capture service can hang, and nothing else ends the wait for it.
+    nonisolated static func inTime<Answer>(_ seconds: Double, _ work: @escaping @Sendable () async -> Answer) async -> Answer? {
+        let (answers, door) = AsyncStream.makeStream(of: Answer.self)
+        let working = Task { _ = door.yield(await work()) }
+        let clock = Task {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            door.finish()
+        }
+        var first = answers.makeAsyncIterator()
+        let answer = await first.next()
+        door.finish()
+        working.cancel()
+        clock.cancel()
+        return answer
     }
 
     /// True while an app has a menu open.
@@ -287,11 +308,21 @@ final class Screenshotter: ObservableObject {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main, let id = screen.displayID else { return }
         let scale = screen.backingScaleFactor
         let hide = ownWindows
+        take(scale: scale, place: nil) { await Self.grab(display: id, rect: nil, scale: scale, hiding: hide) }
+    }
+
+    /// Takes one picture and hands it on. No other one is taken meanwhile, so when macOS does not answer the
+    /// keys get free again after ten seconds, and the person is told.
+    private func take(scale: CGFloat, place: CGRect?, _ grab: @escaping @Sendable () async -> CGImage?) {
         busy = true
         Task {
-            let image = await Self.grab(display: id, rect: nil, scale: scale, hiding: hide)
+            let image = await Self.inTime(10, grab)
             self.busy = false
-            self.finish(image, scale: scale, place: nil)
+            if let image {
+                self.finish(image, scale: scale, place: place)
+            } else {
+                self.say("exclamationmark.triangle.fill", "No screenshot", "macOS did not answer. Try again", hold: 5)
+            }
         }
     }
 
@@ -313,7 +344,8 @@ final class Screenshotter: ObservableObject {
     }
 
     nonisolated private static func grab(display id: CGDirectDisplayID, rect: CGRect?, scale: CGFloat, hiding: Set<CGWindowID>, pointer: Bool, in content: SCShareableContent) async -> CGImage? {
-        guard let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
+        // An answer that came too late takes no picture any more.
+        guard !Task.isCancelled, let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
         let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { hiding.contains($0.windowID) })
         let config = SCStreamConfiguration()
         let area = rect ?? CGRect(x: 0, y: 0, width: CGFloat(display.width), height: CGFloat(display.height))
@@ -326,7 +358,7 @@ final class Screenshotter: ObservableObject {
     }
 
     nonisolated static func grab(window id: CGWindowID, scale: CGFloat) async -> CGImage? {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true), !Task.isCancelled,
               let window = content.windows.first(where: { $0.windowID == id }), window.frame.width > 1, window.frame.height > 1
         else { return nil }
         let config = SCStreamConfiguration()
@@ -445,6 +477,7 @@ final class Screenshotter: ObservableObject {
 
     func cancelSelection() {
         ended += 1
+        freezing = false
         stills = [:]
         EscKey.release()
         dropShields()
@@ -477,25 +510,19 @@ final class Screenshotter: ObservableObject {
             finish(piece.image, scale: piece.scale, place: place)
             return
         }
-        busy = true
-        Task {
+        take(scale: scale, place: place) {
             // A moment for the selection to leave the screen.
             try? await Task.sleep(nanoseconds: 70_000_000)
-            let image = await Self.grab(display: id, rect: area, scale: scale, hiding: self.ownWindows)
-            self.busy = false
-            self.finish(image, scale: scale, place: place)
+            return await Self.grab(display: id, rect: area, scale: scale, hiding: self.ownWindows)
         }
     }
 
     private func chose(window id: CGWindowID, frame: CGRect, on screen: NSScreen) {
         cancelSelection()
         let scale = screen.backingScaleFactor
-        busy = true
-        Task {
+        take(scale: scale, place: AXWindow.flip(frame)) {
             try? await Task.sleep(nanoseconds: 70_000_000)
-            let image = await Self.grab(window: id, scale: scale)
-            self.busy = false
-            self.finish(image, scale: scale, place: AXWindow.flip(frame))
+            return await Self.grab(window: id, scale: scale)
         }
     }
 

@@ -80,6 +80,9 @@ final class Carrier: ObservableObject {
         }
     }
 
+    /// Perch quits. Nothing of a picture that is still coming stays behind.
+    func quit() { server?.stop("Perch was closed on the Mac. Try again when it is open.", wait: true) }
+
     private func start() {
         generation += 1
         let mine = generation
@@ -279,12 +282,26 @@ final class CarrierServer: @unchecked Sendable {
         }
     }
 
-    func stop() {
-        queue.async {
+    /// Ends every request at once and deletes what came of its picture. This is done here, because the server
+    /// may be gone before a connection says that it was cancelled. A phone in the middle of a picture is told
+    /// why it stops. With `wait` all of it is over when this returns, or a second has passed.
+    func stop(_ why: String = "Carrier was switched off on the Mac. Try again when it is on.", wait: Bool = false) {
+        let ending = DispatchGroup()
+        queue.async(group: ending) {
             self.listener?.cancel()
             self.listener = nil
-            for exchange in self.open.values { exchange.connection.cancel() }
+            for exchange in self.open.values {
+                let sending = exchange.handle != nil
+                self.close(exchange)
+                guard sending else {
+                    exchange.connection.cancel()
+                    continue
+                }
+                ending.enter()
+                self.respond(exchange, 503, error: why) { ending.leave() }
+            }
         }
+        if wait { _ = ending.wait(timeout: .now() + 1) }
     }
 
     private static func describe(_ error: NWError, port: Int) -> String {
@@ -300,17 +317,19 @@ final class CarrierServer: @unchecked Sendable {
         // A few places for each device, so one device cannot take them all.
         var host = ""
         if case .hostPort(let from, _) = connection.endpoint { host = "\(from)" }
-        guard open.count < 24, open.values.filter({ $0.host == host }).count < 8 else {
+        guard listener != nil, open.count < 24, open.values.filter({ $0.host == host }).count < 8 else {
             connection.cancel()
             return
         }
         let exchange = Exchange(connection)
         exchange.host = host
         open[ObjectIdentifier(exchange)] = exchange
-        connection.stateUpdateHandler = { [weak self, weak exchange] state in
+        connection.stateUpdateHandler = { [weak self, weak exchange, weak connection] state in
             switch state {
             case .failed, .cancelled:
                 if let self, let exchange { self.close(exchange) }
+                // A connection that broke is ended here: what it still says for the request is dropped.
+                if case .failed = state { connection?.cancel() }
             default: break
             }
         }
@@ -333,6 +352,9 @@ final class CarrierServer: @unchecked Sendable {
         open[ObjectIdentifier(exchange)] = nil
     }
 
+    /// False once the request was let go of. What still comes in for it is dropped.
+    private func holds(_ exchange: Exchange) -> Bool { open[ObjectIdentifier(exchange)] != nil }
+
     /// A connection that sends nothing for half a minute is dropped.
     private func touch(_ exchange: Exchange, after seconds: Double = 30) {
         exchange.timer?.cancel()
@@ -343,7 +365,7 @@ final class CarrierServer: @unchecked Sendable {
 
     private func readHead(_ exchange: Exchange) {
         exchange.connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, complete, error in
-            guard let self else { return }
+            guard let self, self.holds(exchange) else { return }
             if let data { exchange.head.append(data) }
             if let end = exchange.head.range(of: Data("\r\n\r\n".utf8)) {
                 let text = String(decoding: exchange.head.subdata(in: exchange.head.startIndex..<end.lowerBound), as: UTF8.self)
@@ -451,7 +473,7 @@ final class CarrierServer: @unchecked Sendable {
         }
         if exchange.remaining <= 0 { return finish(exchange) }
         exchange.connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, complete, error in
-            guard let self else { return }
+            guard let self, self.holds(exchange) else { return }
             self.touch(exchange)
             if let data, !data.isEmpty {
                 self.take(exchange, data)
@@ -512,19 +534,19 @@ final class CarrierServer: @unchecked Sendable {
 
     // MARK: Answers
 
-    private func respond(_ exchange: Exchange, _ status: Int, error: String) {
-        respond(exchange, status, json: ["error": error])
+    private func respond(_ exchange: Exchange, _ status: Int, error: String, sent: @escaping @Sendable () -> Void = {}) {
+        respond(exchange, status, json: ["error": error], sent: sent)
     }
 
-    private func respond(_ exchange: Exchange, _ status: Int, json: [String: Any]) {
-        respond(exchange, status, type: "application/json", body: (try? JSONSerialization.data(withJSONObject: json)) ?? Data())
+    private func respond(_ exchange: Exchange, _ status: Int, json: [String: Any], sent: @escaping @Sendable () -> Void = {}) {
+        respond(exchange, status, type: "application/json", body: (try? JSONSerialization.data(withJSONObject: json)) ?? Data(), sent: sent)
     }
 
-    private func respond(_ exchange: Exchange, _ status: Int, type: String, body: Data, cache: Bool = false) {
+    private func respond(_ exchange: Exchange, _ status: Int, type: String, body: Data, cache: Bool = false, sent: @escaping @Sendable () -> Void = {}) {
         let reasons = [
             200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 411: "Length Required",
             413: "Content Too Large", 415: "Unsupported Media Type", 500: "Internal Server Error",
-            507: "Insufficient Storage",
+            503: "Service Unavailable", 507: "Insufficient Storage",
         ]
         var head = "HTTP/1.1 " + String(status) + " " + (reasons[status] ?? "Error") + "\r\n"
         head += "Content-Type: " + type + "\r\n"
@@ -539,7 +561,10 @@ final class CarrierServer: @unchecked Sendable {
         var out = Data(head.utf8)
         out.append(body)
         let connection = exchange.connection
-        connection.send(content: out, completion: .contentProcessed { _ in connection.cancel() })
+        connection.send(content: out, completion: .contentProcessed { _ in
+            connection.cancel()
+            sent()
+        })
     }
 
     private static let refusal = """
