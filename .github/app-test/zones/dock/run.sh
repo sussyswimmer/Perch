@@ -6,3 +6,4 @@ tools
 defaults write com.apple.universalaccess reduceMotion -bool false
 . $Z/part-last.sh
 section "end"; quit; crashes; head -40 "$OUT/perch-err.log"; echo "FAILS $FAILS"
+# run 1798372912
