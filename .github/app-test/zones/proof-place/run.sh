@@ -1,4 +1,4 @@
-# app: 9578ff7461ca6271b5dcf1c682b6c30b2ecb44e3
+# app: 4500634aee2ef34bb0de4e2a8c4a658258d1724a
 # os: macos-15 macos-26
 # minutes: 25
 # Where windows go back to: tiles, drags to the edges, displays that go away. How soon after its start Perch takes a key. All windows into the Dock and back, other desktops.
@@ -8,4 +8,4 @@ defaults write com.apple.universalaccess reduceMotion -bool false
 defaults write com.apple.WindowManager EnableTilingByEdgeDrag -bool false; defaults write com.apple.WindowManager EnableTopTilingByEdgeDrag -bool false
 echo "this is $(git -C src rev-parse --short=7 HEAD), macOS $(sw_vers -productVersion), up $(uptime)"
 for part in a-first b-tiles c-away d-edges e-displays g-windows f-macos; do echo; echo "##### $part $(date +%T)"; NOW="$part"; time_left && source $Z/$part.sh; done
-section "end"; quit; tally 90; crashes; head -20 "$OUT/perch-err.log"
+section "end"; quit; tally 105; crashes; head -20 "$OUT/perch-err.log"

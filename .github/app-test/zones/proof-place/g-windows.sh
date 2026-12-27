@@ -38,7 +38,7 @@ desk 1; hand raise WinA Marble; hand put WinA Marble AXFullScreen true; sleep 3;
 full() { hand spaces | tail -1 | grep -qE " $(now)\(full\)"; }
 desk 1; hand raise WinB Beta; sleep 0.8
 for r in 1 2; do time_left || break
-  try "from the desktop to a window in full screen ($r)"; had "Beta is in front" at WinB Beta; had "Marble is in full screen" eq "$(hand isset WinA Marble AXFullScreen)" true; had "this is not a full screen" not full; to WinA Marble m a r b; saw "this is the full screen" full; saw "what is typed goes there" keys WinA
+  try "from the desktop to a window in full screen ($r)"; had "Beta is in front" at WinB Beta; had "a window is in full screen, on a desktop of its own" has "$(hand spaces | tail -1)" "\(full\)"; had "this is not a full screen" not full; to WinA Marble m a r b; saw "this is the full screen" full; saw "what is typed goes there" keys WinA
   try "from full screen to the desktop ($r)"; had "Marble is in front" at WinA Marble; had "this is a full screen" full; to WinB Beta b e t a; saw "this is the desktop" not full; saw "what is typed goes there" keys WinB
 done
 hand put WinA Marble AXFullScreen false >/dev/null; sleep 2; wquit WinA WinB WinC; desk 1
