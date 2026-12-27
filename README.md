@@ -428,6 +428,9 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Microphone | Dictation, and speaking to Swoop | Neither hears you; Swoop still takes typed requests |
 | Camera | The camera mirror | The mirror stays empty |
 
+Switch Accessibility off while Perch runs and those options let go of the keys and clicks within a second or two.
+They start again by themselves when it is back on.
+
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
 
@@ -435,6 +438,7 @@ The options that change a setting of macOS or of another app (Universal Clipboar
 keep the earlier value in `defaults-restore.json` in Application Support/Perch and put it back when
 the option goes off or Perch quits. A small helper started with Perch puts them back if Perch ends any other way.
 Caps Lock's wait is the exception: the keyboard driver keeps no earlier value, so it comes back with the next restart.
+The helper also gives Caps Lock back when that is your one key for ⌃⌥⇧⌘. Key mappings of other tools stay as they are.
 
 Perch keeps everything on the Mac, with these exceptions:
 

@@ -239,6 +239,15 @@ enum DefaultsKeeper {
         if let restart = entry.restart { runProcess("/usr/bin/killall", [restart]) }
     }
 
+    /// Notes the shell lines that undo a change, for the helper to run if Perch ends suddenly. Nil
+    /// when there is nothing to undo any more.
+    static func noteUndo(_ id: String, _ lines: String?) {
+        guard undo[id] != lines else { return }
+        undo[id] = lines
+        UserDefaults.standard.set(undo, forKey: "tweaks.undo")
+        save()
+    }
+
     private static func save() {
         try? FileManager.default.createDirectory(at: LayoutStore.directory, withIntermediateDirectories: true)
         if entries.isEmpty {
@@ -257,7 +266,9 @@ enum DefaultsKeeper {
             try? FileManager.default.removeItem(at: script)
             return
         }
-        var lines: [String] = []
+        // After an update or a restart the helper of the copy before may still be waiting when this
+        // copy writes its own lines. While this copy runs there is nothing to undo.
+        var lines = ["kill -0 " + String(getpid()) + " 2>/dev/null && exit 1"]
         var restarts = Set<String>()
         for entry in entries {
             let host = entry.currentHost ? "-currentHost " : ""
@@ -270,6 +281,7 @@ enum DefaultsKeeper {
         }
         lines += undo.values.sorted()
         lines += restarts.sorted().map { "killall " + quote($0) + " 2>/dev/null" }
+        lines.append("exit 0")
         try? (lines.joined(separator: "\n") + "\n").write(to: script, atomically: true, encoding: .utf8)
         armWatchdog()
     }
@@ -280,8 +292,7 @@ enum DefaultsKeeper {
     script="$2"
     while kill -0 "$pid" 2>/dev/null; do sleep 2; done
     [ -f "$script" ] || exit 0
-    /bin/sh "$script"
-    rm -f "$script"
+    /bin/sh "$script" && rm -f "$script"
     exit 0
     """
 

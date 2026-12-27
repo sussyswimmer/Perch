@@ -531,51 +531,74 @@ enum Synthetic {
     }
 }
 
+// MARK: Event taps
+
 /// An event tap on a thread of its own. The handler says whether an event is kept from the app
 /// in front; it may also change the event before it goes on. Needs the Accessibility permission.
+/// Every event tap of Perch is one of these, so the rule in TapGuard holds for all of them.
 final class KeyTap: @unchecked Sendable {
     typealias Handler = (CGEventType, CGEvent) -> Bool
 
     private let lock = NSLock()
     private var port: CFMachPort?
     private var loop: CFRunLoop?
+    /// Closed by TapGuard while the feature behind it still counts on it.
+    private var suspended = false
+    /// Closed by TapGuard only to be made again: the new tap tells the feature that keys went by.
+    private var behind = false
     private let name: String
     private let mask: CGEventMask
+    private let onMain: Bool
     private let handler: Handler
-    /// Called when macOS switched the tap off for a moment. Keys went by unseen, so what the
-    /// handler remembers about keys that are down is out of date.
+    /// Called when macOS switched the tap off for a moment, and when TapGuard closed it. Keys went
+    /// by unseen, so what the handler remembers about keys that are down is out of date.
     var reset: (() -> Void)?
 
-    init(name: String, events: [CGEventType], handler: @escaping Handler) {
+    /// - Parameter onMain: serves the tap on the main run loop, for a handler that needs the main
+    ///   thread. Such a tap is not told through `reset` that it was closed.
+    init(name: String, mask: CGEventMask, onMain: Bool = false, handler: @escaping Handler) {
         self.name = name
-        self.mask = events.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << $1.rawValue }
+        self.mask = mask
+        self.onMain = onMain
         self.handler = handler
+    }
+
+    convenience init(name: String, events: [CGEventType], handler: @escaping Handler) {
+        self.init(name: name, mask: events.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << $1.rawValue }, handler: handler)
     }
 
     var running: Bool { lock.withLock { port != nil } }
 
+    /// Called on the main thread, like stop().
     @discardableResult
     func start() -> Bool {
         guard !running else { return true }
-        guard let made = CGEvent.tapCreate(
+        guard TapGuard.shared.admits(self), let made = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: keyTapEvent, userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else { return false }
         // Off until its thread is ready, so no key press waits on a tap nobody serves yet.
         CGEvent.tapEnable(tap: made, enable: false)
-        lock.withLock { port = made }
+        lock.withLock {
+            port = made
+            suspended = false
+        }
+        guard TapGuard.shared.join(self) else {
+            // The permission was taken away in this very moment.
+            close()
+            return false
+        }
+        if onMain { return serve(made, on: CFRunLoopGetMain()) }
+        let missed: Bool = lock.withLock {
+            defer { behind = false }
+            return behind
+        }
         let thread = Thread { [self] in
-            let current = CFRunLoopGetCurrent()
-            let wanted: Bool = lock.withLock {
-                guard port === made else { return false }
-                loop = current
-                return true
-            }
-            let source: CFRunLoopSource? = CFMachPortCreateRunLoopSource(nil, made, 0)
-            guard wanted, let source else { return }
-            CFRunLoopAddSource(current, source, .commonModes)
-            CGEvent.tapEnable(tap: made, enable: true)
+            if missed { reset?() }
+            guard serve(made, on: CFRunLoopGetCurrent()) else { return }
             CFRunLoopRun()
+            // The tap is closed. When its feature did not do that itself, it is told here.
+            if lock.withLock({ suspended }) { reset?() }
         }
         thread.name = name
         thread.qualityOfService = .userInteractive
@@ -583,7 +606,40 @@ final class KeyTap: @unchecked Sendable {
         return true
     }
 
+    /// Puts the tap on its run loop and switches it on. False when it was closed before that.
+    private func serve(_ made: CFMachPort, on current: CFRunLoop) -> Bool {
+        let wanted: Bool = lock.withLock {
+            guard port === made else { return false }
+            // The main run loop is not one to stop.
+            if !onMain { loop = current }
+            return true
+        }
+        // A port that is already closed gives no source.
+        let source: CFRunLoopSource? = CFMachPortCreateRunLoopSource(nil, made, 0)
+        guard wanted, let source else { return false }
+        CFRunLoopAddSource(current, source, .commonModes)
+        CGEvent.tapEnable(tap: made, enable: true)
+        return true
+    }
+
     func stop() {
+        TapGuard.shared.leave(self)
+        lock.withLock {
+            suspended = false
+            behind = false
+        }
+        close()
+    }
+
+    /// Closes the tap for TapGuard, which starts it again: later, or at once when it is only to be
+    /// made anew. On any thread.
+    fileprivate func suspend(anew: Bool = false) {
+        lock.withLock { if anew { behind = true } else { suspended = true } }
+        close()
+    }
+
+    /// Switches the tap off and closes its port. Only then does macOS stop waiting for it.
+    private func close() {
         let (made, current): (CFMachPort?, CFRunLoop?) = lock.withLock {
             let pair = (port, loop)
             port = nil
@@ -598,9 +654,12 @@ final class KeyTap: @unchecked Sendable {
 
     fileprivate func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            // macOS switched the tap off. While this object still has it, it goes back on.
-            if let made = lock.withLock({ port }) { CGEvent.tapEnable(tap: made, enable: true) }
-            reset?()
+            // macOS switched the tap off. It goes back on when the rule allows it, and while this
+            // object still has it.
+            if TapGuard.shared.mayWake(self) {
+                if let made = lock.withLock({ port }) { CGEvent.tapEnable(tap: made, enable: true) }
+                reset?()
+            }
             return false
         }
         return handler(type, event)
@@ -611,6 +670,254 @@ private func keyTapEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEve
     guard let info else { return Unmanaged.passUnretained(event) }
     let tap = Unmanaged<KeyTap>.fromOpaque(info).takeUnretainedValue()
     return tap.receive(type, event) ? nil : Unmanaged.passUnretained(event)
+}
+
+/// How often in a row a tap goes back on after macOS switched it off. A slow moment costs it
+/// nothing. A tap that falls again and again would hold up every key each time, so it rests, and
+/// longer each time. A minute without a fall and all is forgotten.
+struct TapPatience {
+    static let limit = 5
+    static let calm: TimeInterval = 60
+    private var falls = 0
+    private var rests = 0
+    private var last: TimeInterval?
+
+    /// It fell. Nil when it goes on again at once, otherwise the seconds it stays off first.
+    mutating func fell(at now: TimeInterval) -> TimeInterval? {
+        if let last, now - last > Self.calm {
+            falls = 0
+            rests = 0
+        }
+        last = now
+        falls += 1
+        guard falls > Self.limit else { return nil }
+        let rest = min(15 * pow(2, Double(rests)), 240)
+        falls = 0
+        rests += 1
+        // The rest itself is no calm.
+        last = now + rest
+        return rest
+    }
+}
+
+/// The one rule for every event tap. A tap stands before the whole Mac: when the Accessibility
+/// permission is taken away while one is on, macOS goes on waiting for it with every key, click
+/// and move, and throws away what it hands back. No event tells the tap so. That is why the
+/// permission itself is watched here for as long as there are taps. Once it is gone all of them
+/// are closed at once, and those still wanted are made again when it is back. A tap that macOS
+/// switched off goes back on only through here: with the permission, and not without end.
+final class TapGuard: @unchecked Sendable {
+    static let shared = TapGuard()
+
+    private struct Held {
+        let tap: KeyTap
+        var patience = TapPatience()
+        /// When a tap closed here may start again. Nil while it is not closed.
+        var back: TimeInterval?
+    }
+
+    /// Not the main thread, which may itself be waiting for an app that does not answer.
+    private let queue = DispatchQueue(label: "perch.taps", qos: .userInteractive)
+    private let lock = NSLock()
+    private var taps: [ObjectIdentifier: Held] = [:]
+    private var gone = false
+
+    // These are used on the queue only.
+    private var timer: DispatchSourceTimer?
+    private var listening = false
+    private var trusted = true
+    private var beat = 0
+    /// Looks to come that have to be close ones.
+    private var alert = 0
+    /// The taps may be from before the permission went and came back.
+    private var stale = false
+
+    private init() {}
+
+    /// True from the moment the permission was found gone until it is back.
+    var revoked: Bool { lock.withLock { gone } }
+
+    // MARK: What the taps ask
+
+    /// False while a tap may not start: the permission is gone, or the tap has to rest.
+    func admits(_ tap: KeyTap) -> Bool {
+        lock.withLock { !gone && taps[ObjectIdentifier(tap)]?.back == nil }
+    }
+
+    /// A tap was made. False when it has to be closed again.
+    func join(_ tap: KeyTap) -> Bool {
+        let welcome: Bool = lock.withLock {
+            guard !gone else { return false }
+            if taps[ObjectIdentifier(tap)] == nil { taps[ObjectIdentifier(tap)] = Held(tap: tap) }
+            return true
+        }
+        queue.async { self.tend() }
+        return welcome
+    }
+
+    /// The feature behind a tap has no more use for it.
+    func leave(_ tap: KeyTap) {
+        let known = lock.withLock { taps.removeValue(forKey: ObjectIdentifier(tap)) != nil }
+        if known { queue.async { self.tend() } }
+    }
+
+    /// macOS switched a tap off. True when it goes back on at once.
+    func mayWake(_ tap: KeyTap) -> Bool {
+        guard Self.permitted() else {
+            revoke()
+            return false
+        }
+        let now = Self.clock
+        let rests: Bool = lock.withLock {
+            guard let rest = taps[ObjectIdentifier(tap)]?.patience.fell(at: now) else { return false }
+            taps[ObjectIdentifier(tap)]?.back = now + rest
+            return true
+        }
+        if rests { tap.suspend() }
+        return !rests && !revoked
+    }
+
+    /// Seconds that go on while the Mac sleeps, so a tap that rests then is back in the morning.
+    private static var clock: TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
+
+    // MARK: The permission
+
+    /// Whether macOS lets Perch have a tap right now. AXIsProcessTrusted answers from memory, and
+    /// after Perch was taken off the list it goes on saying yes. So a tap is asked for and closed
+    /// again at once: without the permission macOS gives none.
+    private static func permitted() -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        guard let test = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+            eventsOfInterest: CGEventMask(1) << CGEventType.keyDown.rawValue,
+            callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil
+        ) else { return false }
+        CGEvent.tapEnable(tap: test, enable: false)
+        CFMachPortInvalidate(test)
+        return true
+    }
+
+    /// The watch runs while there is a tap, or while one may have to come back.
+    private func tend() {
+        let needed = lock.withLock { gone || !taps.isEmpty }
+        guard needed != (timer != nil) else { return }
+        guard needed else {
+            timer?.cancel()
+            timer = nil
+            return
+        }
+        listen()
+        trusted = AXIsProcessTrusted()
+        // What was heard before is about taps that are gone.
+        alert = 0
+        stale = false
+        let made = DispatchSource.makeTimerSource(queue: queue)
+        made.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
+        made.setEventHandler { [weak self] in self?.look() }
+        timer = made
+        made.resume()
+    }
+
+    /// The quick look costs next to nothing. A close one asks macOS for a tap, so it comes only
+    /// when there is a reason, and now and then in case nobody gave one.
+    private func look() {
+        let now = AXIsProcessTrusted()
+        beat += 1
+        let close = now != trusted || alert > 0 || beat % (revoked ? 5 : 15) == 0
+        trusted = now
+        alert = max(alert - 1, 0)
+        if !now {
+            revoke()
+        } else if close {
+            if Self.permitted() { restore() } else { revoke() }
+            if stale, alert == 0 { renew() }
+        }
+        wakeRested()
+    }
+
+    /// macOS tells every program that some permission of some app has changed, a little before or
+    /// after it counts. So the next looks are close ones too.
+    private func changed(accessibility: Bool) {
+        guard timer != nil else { return }
+        alert = 6
+        // Off and on again may both fall between two looks.
+        if accessibility, !revoked { stale = true }
+        look()
+    }
+
+    private func heard() { queue.async { self.changed(accessibility: true) } }
+
+    private typealias Register = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<Int32>, DispatchQueue, @escaping @convention(block) (Int32) -> Void) -> UInt32
+
+    /// Two notices: one for a change of Accessibility, one for a change of any permission. Neither
+    /// is promised by macOS. Without them the looks of the timer remain.
+    private func listen() {
+        guard !listening else { return }
+        listening = true
+        DispatchQueue.main.async {
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { _ in
+                TapGuard.shared.heard()
+            }
+        }
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_register_dispatch") else { return }
+        var token: Int32 = 0
+        _ = unsafeBitCast(symbol, to: Register.self)("com.apple.tcc.access.changed", &token, queue) { [weak self] _ in self?.changed(accessibility: false) }
+    }
+
+    /// The permission is gone. Every tap is closed before anything else is done.
+    private func revoke() {
+        let closing: [KeyTap] = lock.withLock {
+            guard !gone else { return [] }
+            gone = true
+            for id in Array(taps.keys) { taps[id]?.back = 0 }
+            return taps.values.map(\.tap)
+        }
+        for tap in closing { tap.suspend() }
+        queue.async { self.tend() }
+    }
+
+    private func restore() {
+        lock.withLock { gone = false }
+        tend()
+    }
+
+    /// A tap that was on while the permission was gone never works again, not even with the
+    /// permission back, and goes on holding everything up. So each open one is made anew.
+    private func renew() {
+        stale = false
+        let open: [KeyTap] = lock.withLock {
+            let held = taps.filter { $0.value.back == nil }
+            for id in held.keys { taps[id]?.back = 0 }
+            return held.values.map(\.tap)
+        }
+        for tap in open { tap.suspend(anew: true) }
+    }
+
+    /// Starts the closed taps whose time has come. The features start and stop theirs on the main
+    /// thread, so this does too.
+    private func wakeRested() {
+        let now = Self.clock
+        let due: [KeyTap] = lock.withLock {
+            guard !gone else { return [] }
+            return taps.values.filter { held in held.back.map { $0 <= now } ?? false }.map(\.tap)
+        }
+        guard !due.isEmpty else { return }
+        DispatchQueue.main.async {
+            for tap in due { self.wake(tap) }
+        }
+    }
+
+    private func wake(_ tap: KeyTap) {
+        let id = ObjectIdentifier(tap)
+        let wanted: Bool = lock.withLock {
+            // Its feature may have let go of it since.
+            guard !gone, taps[id]?.back != nil else { return false }
+            taps[id]?.back = nil
+            return true
+        }
+        guard wanted, !tap.start() else { return }
+        lock.withLock { taps[id]?.back = Self.clock + 15 }
+    }
 }
 
 /// Keeps the one event tap a feature runs. The tap is made again only when the events it asks
