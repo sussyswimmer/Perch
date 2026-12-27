@@ -1033,7 +1033,12 @@ final class SwitcherTap: @unchecked Sendable {
         case .keyDown:
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
+            // A key held down comes again and again.
+            let again = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             guard active else {
+                // Return or Esc held a little too long after it ended the switcher is not for the app
+                // that came to the front, where ⌘ Return may send something.
+                if again, lock.withLock({ swallowed.contains(code) }) { return true }
                 // Tab with ⌘, with or without Shift, and nothing else.
                 guard code == 48, flags.contains(.maskCommand), !flags.contains(.maskControl), !flags.contains(.maskAlternate) else { return false }
                 let id: Int = lock.withLock {
@@ -1051,9 +1056,9 @@ final class SwitcherTap: @unchecked Sendable {
                 return false
             }
             lock.withLock { _ = swallowed.insert(code) }
-            // A key held down comes again and again. The selection may run along with it, but one press
-            // of Q or W ends one app or window, not every one that slides into its place.
-            if [12, 13, 36, 53, 76].contains(code), event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+            // The selection may run along with a key that is held, but one press of Q or W ends one app
+            // or window, not every one that slides into its place.
+            if again, code == 12 || code == 13 { return true }
             switch code {
             case 48: send(.step(flags.contains(.maskShift) ? -1 : 1))
             case 50, 123: send(.step(-1))

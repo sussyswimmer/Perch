@@ -113,9 +113,11 @@ final class ProcessTools: ObservableObject {
     }
 
     /// Asks the process to quit, the way Quit does. An app gets the Quit of its own menu, so it can
-    /// ask about unsaved work. SIGTERM would end it on the spot; it is for what is no app.
+    /// ask about unsaved work. SIGTERM would end it on the spot; it is for what is no app, and for the
+    /// helpers an app starts for itself, which have no Quit and would not answer.
     func quit(_ process: RunningProcess) {
-        guard let app = NSRunningApplication(processIdentifier: process.id), app.activationPolicy != .prohibited else {
+        guard let app = NSRunningApplication(processIdentifier: process.id), app.bundleURL?.pathExtension == "app",
+              app.activationPolicy == .regular || (app.activationPolicy == .accessory && process.parent == 1) else {
             send(SIGTERM, to: process)
             return
         }
