@@ -813,8 +813,15 @@ final class Launcher: ObservableObject {
         hits.sort { $0.score != $1.score ? $0.score > $1.score : $0.item.title.lowercased() < $1.item.title.lowercased() }
         out += once(hits.map(\.item)).prefix(9)
         out += fileHits.prefix(4)
-        // No name holds what was typed. What comes close goes after all that was found.
-        if best < 50 { out += mistyped(lower, except: Set(hits.map(\.item.id))) }
+        // No name holds what was typed. What comes close goes after all that was found, and a command
+        // after the searches too: it runs at once, and Return must not lock the screen for "luck".
+        let close = best < 50 ? mistyped(lower, except: Set(hits.map(\.item.id))) : []
+        var opens = false
+        switch close.first?.target {
+        case .open, .page: opens = true
+        default: break
+        }
+        if opens { out += close }
         if SystemPrefs.shared.launcherClipboard, NotchPrefs.shared.clipsEnabled, lower.count >= 2 {
             var clips = 0
             for clip in ClipboardService.shared.clips where clips < 2 {
@@ -844,6 +851,7 @@ final class Launcher: ObservableObject {
             }
             out += more
         }
+        if !opens { out += close }
         items = out
     }
 
