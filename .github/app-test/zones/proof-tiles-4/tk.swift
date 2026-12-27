@@ -1,0 +1,165 @@
+import AppKit
+import ApplicationServices
+// Temporary: the eyes and the hand of this zone. Everything it reads comes out as JSON. Coordinates from the top left, in points.
+setvbuf(stdout, nil, _IOLBF, 0)
+let a = Array(CommandLine.arguments.dropFirst())
+func nap(_ s: Double) { usleep(useconds_t(s * 1_000_000)) }
+func n(_ i: Int) -> CGFloat { guard a.indices.contains(i), let d = Double(a[i]) else { print("a number is missing:", a); exit(1) }; return CGFloat(d) }
+func out(_ x: Any) { print(String(data: try! JSONSerialization.data(withJSONObject: x, options: [.sortedKeys]), encoding: .utf8)!) }
+let source = CGEventSource(stateID: .hidSystemState)
+func post(_ t: CGEventType, _ p: CGPoint) {
+    let e = CGEvent(mouseEventSource: source, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
+    if t != .mouseMoved { e?.setIntegerValueField(.mouseEventClickState, value: 1) }
+    e?.post(tap: .cghidEventTap)
+}
+func here() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
+func slide(_ t: CGEventType, _ b: CGPoint, _ secs: Double) {
+    let a = here(), steps = max(Int(secs / 0.015), 4)
+    for i in 1...steps { let k = CGFloat(i) / CGFloat(steps); post(t, CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)); nap(0.015) }
+}
+func attr(_ e: AXUIElement, _ k: String) -> AnyObject? { var v: CFTypeRef?; AXUIElementCopyAttributeValue(e, k as CFString, &v); return v }
+func point(_ v: AnyObject?) -> CGPoint { var p = CGPoint.zero; if let v, CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgPoint, &p) }; return p }
+func size(_ v: AnyObject?) -> CGSize { var s = CGSize.zero; if let v, CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgSize, &s) }; return s }
+func box(_ e: AXUIElement) -> CGRect { CGRect(origin: point(attr(e, "AXPosition")), size: size(attr(e, "AXSize"))) }
+func words(_ v: AnyObject?) -> String {
+    guard let v, CFGetTypeID(v) != AXValueGetTypeID() else { return "" }
+    if let s = v as? String { return s }
+    if let s = v as? NSAttributedString { return s.string }
+    if let n = v as? NSNumber { return n.stringValue }
+    return ""
+}
+func windows() -> [[String: Any]] {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).map { w in
+        let b = w["kCGWindowBounds"] as? [String: CGFloat] ?? [:]
+        return ["owner": w["kCGWindowOwnerName"] as? String ?? "?", "pid": w["kCGWindowOwnerPID"] as? Int ?? 0, "num": w["kCGWindowNumber"] as? Int ?? 0,
+                "name": w["kCGWindowName"] as? String ?? "", "layer": w["kCGWindowLayer"] as? Int ?? 0, "alpha": w["kCGWindowAlpha"] as? Double ?? 1,
+                "x": Int(b["X"] ?? 0), "y": Int(b["Y"] ?? 0), "w": Int(b["Width"] ?? 0), "h": Int(b["Height"] ?? 0)]
+    }
+}
+/// What a drag carries: how often the pasteboard of drags was filled, and the files in it.
+func board() -> [String: Any] {
+    let p = NSPasteboard(name: .drag)
+    let urls = p.readObjects(forClasses: [NSURL.self], options: nil) as? [NSURL] ?? []
+    return ["count": p.changeCount, "files": urls.map { ($0.filePathURL ?? $0 as URL).path }]
+}
+struct Item { var title: String; var rect: CGRect; var on: Bool }
+/// The open menus, the deepest first: each with its items.
+func menus() -> [[Item]] {
+    var out: [[Item]] = []
+    for w in windows() where w["layer"] as? Int == 101 {
+        let r = CGRect(x: w["x"] as! Int, y: w["y"] as! Int, width: w["w"] as! Int, height: w["h"] as! Int)
+        var menu: AXUIElement?
+        for y in stride(from: r.minY + 8, to: r.maxY, by: 7) {
+            var e: AXUIElement?
+            AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(r.midX), Float(y), &e)
+            guard let e, attr(e, "AXRole") as? String == "AXMenuItem", let up = attr(e, "AXParent") else { continue }
+            menu = (up as! AXUIElement); break
+        }
+        guard let menu else { continue }
+        out.append((attr(menu, "AXChildren") as? [AXUIElement] ?? []).map { Item(title: attr($0, "AXTitle") as? String ?? "", rect: box($0), on: attr($0, "AXEnabled") as? Bool ?? true) })
+    }
+    return out
+}
+func displays() -> [(id: CGDirectDisplayID, frame: CGRect)] {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 8), c: UInt32 = 0
+    CGGetActiveDisplayList(8, &ids, &c)
+    return ids.prefix(Int(c)).map { ($0, CGDisplayBounds($0)) }.sorted { $0.0 == CGMainDisplayID() && $1.0 != CGMainDisplayID() }
+}
+switch a.first ?? "" {
+case "wins": out(windows())
+case "board": out(board())
+case "screens": out(displays().map { ["id": Int($0.id), "x": Int($0.frame.minX), "y": Int($0.frame.minY), "w": Int($0.frame.width), "h": Int($0.frame.height)] })
+case "tree": // tree PID [SKIP TITLE] : every element of every window of the app
+    let root = AXUIElementCreateApplication(pid_t(n(1))); AXUIElementSetMessagingTimeout(root, 4)
+    let keys = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXHelp", "AXPosition", "AXSize", "AXEnabled", "AXChildren"]
+    var list = attr(root, "AXWindows") as? [AXUIElement] ?? []
+    for k in attr(root, "AXChildren") as? [AXUIElement] ?? [] where !list.contains(where: { CFEqual($0, k) }) { list.append(k) }
+    var rows: [[String: Any]] = [], win = -1
+    func walk(_ e: AXUIElement, _ depth: Int) {
+        guard rows.count < 6000, depth < 40 else { return }
+        var v: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(e, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &v) == .success, let v = v as? [AnyObject], v.count == keys.count else { return }
+        let role = words(v[0])
+        if role == "AXMenuBar" { return }
+        if depth == 0 { win += 1 }
+        if depth == 0, a.count > 2, words(v[2]) == a[2] { return }
+        let p = point(v[6]), s = size(v[7])
+        rows.append(["win": win, "depth": depth, "role": role, "sub": words(v[1]), "title": words(v[2]), "desc": words(v[3]), "value": words(v[4]), "help": words(v[5]),
+                     "x": Int(p.x), "y": Int(p.y), "w": Int(s.width), "h": Int(s.height), "on": (v[8] as? Bool) ?? true])
+        for k in v[9] as? [AXUIElement] ?? [] { walk(k, depth + 1) }
+    }
+    for w in list { walk(w, 0) }
+    out(rows)
+case "closewin": // closewin PID TITLE
+    let root = AXUIElementCreateApplication(pid_t(n(1))); AXUIElementSetMessagingTimeout(root, 4)
+    for w in attr(root, "AXWindows") as? [AXUIElement] ?? [] where words(attr(w, "AXTitle")) == a[2] {
+        guard let b = attr(w, "AXCloseButton") else { continue }
+        print("closed", AXUIElementPerformAction(b as! AXUIElement, "AXPress" as CFString).rawValue); exit(0)
+    }
+    print("no window \(a[2])"); exit(1)
+case "items": out(menus().map { $0.map { ["title": $0.title, "on": $0.on] as [String: Any] } })
+case "menu": // menu A [B [C]]: goes through the open menu and clicks the last one
+    var trail: [String] = []
+    for (i, want) in a.dropFirst().enumerated() {
+        var hit: Item?
+        for _ in 0..<12 {
+            hit = menus().flatMap { $0 }.first { $0.title.lowercased().hasPrefix(want.lowercased()) && !trail.contains($0.title) && $0.rect.width > 0 }
+            if hit != nil { break }; nap(0.1)
+        }
+        guard let hit else { print("no menu item \"\(want)\"; saw", menus().map { $0.map(\.title).filter { !$0.isEmpty } }); exit(1) }
+        let p = CGPoint(x: hit.rect.midX, y: hit.rect.midY)
+        slide(.mouseMoved, CGPoint(x: i == 0 ? here().x : p.x, y: i == 0 ? p.y : here().y), 0.12); slide(.mouseMoved, p, 0.15); nap(0.15)
+        trail.append(hit.title)
+        if i == a.count - 2 { post(.leftMouseDown, p); nap(0.05); post(.leftMouseUp, p) } else { nap(0.45) }
+    }
+    print("menu:", trail.joined(separator: " > "))
+case "drag": // drag SECS PICTURE|- DISPLAY x1 y1 x2 y2 …: down at the first, up at the last, a rest at each stop; the picture is taken before the button comes up
+    guard a.count % 2 == 0, a.count > 7 else { print("a place is missing:", a); exit(1) }
+    let pts = stride(from: 4, to: a.count - 1, by: 2).map { CGPoint(x: n($0), y: n($0 + 1)) }
+    let before = board()
+    slide(.mouseMoved, pts[0], 0.3); nap(0.25); post(.leftMouseDown, pts[0]); nap(0.4)
+    slide(.leftMouseDragged, CGPoint(x: pts[0].x + 8, y: pts[0].y - 8), 0.15)
+    for p in pts.dropFirst() { slide(.leftMouseDragged, p, Double(a[1])!); nap(0.35) }
+    let q = pts.last!; post(.leftMouseDragged, CGPoint(x: q.x + 1, y: q.y)); nap(0.1); post(.leftMouseDragged, q); nap(0.25)
+    let held = board()
+    if a[2] != "-" { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-D" + a[3], a[2]]; try? p.run(); p.waitUntilExit() }
+    post(.leftMouseUp, q); nap(0.4)
+    out(["before": before["count"]!, "held": held["count"]!, "files": held["files"]!])
+case "place": // place right|below|base : where the other display is. place main : the other display becomes the main one, and the main one goes to its right
+    let all = displays()
+    guard all.count > 1 else { print("one display"); exit(1) }
+    let (main, m) = all[0], (other, o) = all[1]
+    var config: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&config)
+    switch a[1] {
+    case "below": CGConfigureDisplayOrigin(config, other, Int32((m.width - o.width) / 2), Int32(m.height))
+    case "far": CGConfigureDisplayOrigin(config, other, Int32(m.width), 120)
+    case "base": // the 1920x1080 one, which the Mac has of its own, is the main one again
+        guard let own = all.first(where: { $0.frame.size == CGSize(width: 1920, height: 1080) }) else { print("no display of 1920x1080"); exit(1) }
+        for d in all { CGConfigureDisplayOrigin(config, d.id, d.id == own.id ? 0 : 1920, 0) }
+    case "main": CGConfigureDisplayOrigin(config, other, 0, 0); CGConfigureDisplayOrigin(config, main, Int32(o.width), 0)
+    default: CGConfigureDisplayOrigin(config, other, Int32(m.width), 0)
+    }
+    print("placed", a[1], CGCompleteDisplayConfiguration(config, .forSession).rawValue)
+case "same": // same A B [x y w h]: how many pixels of two pictures differ, in percent, in all or in a part of them
+    guard let p = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: a[1]))) ?? Data()), let q = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: a[2]))) ?? Data()) else { print("no picture"); exit(1) }
+    let r = a.count > 6 ? CGRect(x: n(3), y: n(4), width: n(5), height: n(6)) : CGRect(x: 0, y: 0, width: min(p.pixelsWide, q.pixelsWide), height: min(p.pixelsHigh, q.pixelsHigh))
+    var diff = 0, all = 0
+    for y in stride(from: Int(r.minY), to: Int(r.maxY), by: 1) { for x in stride(from: Int(r.minX), to: Int(r.maxX), by: 1) {
+        guard let c = p.colorAt(x: x, y: y), let d = q.colorAt(x: x, y: y) else { continue }
+        all += 1
+        if abs(c.redComponent - d.redComponent) + abs(c.greenComponent - d.greenComponent) + abs(c.blueComponent - d.blueComponent) > 0.1 { diff += 1 } } }
+    print(String(format: "%.2f", Double(diff) * 100 / Double(max(all, 1))))
+case "bright": // bright PICTURE x y w h: the brightest point there, 0 to 1
+    guard let p = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: a[1]))) ?? Data()) else { print("0"); exit(1) }
+    var top = 0.0
+    for y in Int(n(3))..<Int(n(3) + n(5)) { for x in Int(n(2))..<Int(n(2) + n(4)) { if let c = p.colorAt(x: x, y: y) { top = max(top, Double(min(c.redComponent, c.greenComponent, c.blueComponent))) } } }
+    print(String(format: "%.2f", top))
+case "motion": print("less motion:", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+case "arrow": // arrow left|right mod mod…: as from a keyboard, with the flags an arrow key carries of its own
+    let codes: [String: CGKeyCode] = ["cmd": 55, "shift": 56, "opt": 58, "ctrl": 59], bits: [String: CGEventFlags] = ["cmd": .maskCommand, "shift": .maskShift, "opt": .maskAlternate, "ctrl": .maskControl]
+    var held = CGEventFlags(); let mods = a.dropFirst(2)
+    for m in mods { held.insert(bits[m]!); let e = CGEvent(keyboardEventSource: source, virtualKey: codes[m]!, keyDown: true); e?.flags = held; e?.post(tap: .cghidEventTap); nap(0.03) }
+    for down in [true, false] { let e = CGEvent(keyboardEventSource: source, virtualKey: a[1] == "left" ? 123 : 124, keyDown: down); e?.flags = held.union([.maskSecondaryFn, .maskNumericPad]); e?.post(tap: .cghidEventTap); nap(0.04) }
+    for m in mods.reversed() { held.remove(bits[m]!); let e = CGEvent(keyboardEventSource: source, virtualKey: codes[m]!, keyDown: false); e?.flags = held; e?.post(tap: .cghidEventTap); nap(0.03) }
+default: print("?"); exit(1)
+}
