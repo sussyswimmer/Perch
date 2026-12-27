@@ -1,5 +1,5 @@
 # app: 0.19.0
-# os: macos-26
+# os: macos-15
 # minutes: 40
 source .github/app-test/zones/cleaner/tools.sh
 C="$HOME/Library/Caches"; L="$HOME/Library"
