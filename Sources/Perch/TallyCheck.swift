@@ -335,6 +335,27 @@ enum TallyCheck {
         rent-tax | $920.00
         rent-5 | $995.00
         tax-free $50 | $50.00
+        # Names with a digit or an apostrophe |
+        q1 = $500 | $500.00
+        q2 = $700 | $700.00
+        mom's = $40 | $40.00
+        q2-q1 | $200.00
+        $1,000-q1 | $500.00
+        q2-mom's | $660.00
+        # A minus after the unit of a rate, and before a currency with letters |
+        $120/month-10% | $108.00/month
+        100 km/h-20 km/h | 80 km/h
+        US$50-US$20 | $30.00
+        USD 50-USD 20 | $30.00
+        # Numbers inside a word |
+        7-in-1 hub $40 | $40.00
+        9-to-5 job $4,000 | $4,000.00
+        2 3-day passes x $45 | $90.00
+        2 12-packs x $8 | $16.00
+        2 x 3-day pass $45 | $90.00
+        $45 x 3-day pass | $135.00
+        27-in to cm | 68.58 cm
+        T-shirt - $20 | $20.00
         """),
         Group("Rates and counts", phase: 6, """
         40 hours x $25/hour | $1,000.00
@@ -346,6 +367,11 @@ enum TallyCheck {
         300 km x 6 L/100km | 18 L
         100 km / 50 km/h | 2 h
         4 nights x $180 / 2 people | $360.00
+        40 hours x $25/hour-20% | $800.00
+        $25/hour x 40 hours/week | $1,000.00/week
+        3 nights x $120/night | $360.00
+        4 nights at Hilton x $180/night | $720.00
+        3 people x $25 per person | $75.00
         # A count written on its x |
         3x $25 | $75.00
         3x $25 shirts | $75.00
@@ -357,6 +383,10 @@ enum TallyCheck {
         3x iPhone 15 $999 | $999.00
         $60,000 BMW X5 | $60,000.00
         2 x4 lumber $5 | $5.00
+        2x 500g pasta $3 | $3.00
+        1x 1TB SSD $80 | $80.00
+        10x zoom lens $300 | $300.00
+        beer $6 (x2) + $3 | $9.00
         # A sum goes on across a place |
         4 nights at Hilton x $180 | $720.00
         4 nights at the Hilton in Paris x $180 | $720.00
@@ -366,6 +396,12 @@ enum TallyCheck {
         5 °C to -3 °C | -3 °C
         5 in pipe / 2 | 2.5 in
         10% off lunch $20 | $18.00
+        $1,200 flat in Berlin x 12 | $14,400.00
+        # What follows the mark is no amount |
+        $50 at Nike - shoes | $50.00
+        $40 on food + drinks | $40.00
+        $60 on dinner per person | $60.00
+        5 km to work - bike | 5 km
         """),
         Group("Launcher, hyphens and counts", phase: 6, launcher: true, """
         3x $25 | $75.00
@@ -373,6 +409,12 @@ enum TallyCheck {
         wi-fi |
         t-shirt $20 |
         windows 11 x64 |
+        Windows 11 X64 |
+        windows 10 x32 |
+        2x iphone 15 |
+        2024 bmw x5 |
+        7-in-1 hub |
+        9-to-5 mac |
         covid-19 |
         """),
         Group("More tags and functions", phase: 6, """

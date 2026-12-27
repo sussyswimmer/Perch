@@ -206,8 +206,10 @@ struct TallyEngine: CalcEngine {
     private func single(_ line: String) -> LineResult? {
         let text = line.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, text.count < 120 else { return nil }
-        let result = read(text, id: UUID())
-        guard result.kind == .calc, result.worked || result.waitsForRates else { return nil }
+        let reading = reading(text, id: UUID(), names: definitions.names, before: nil)
+        let result = reading.result
+        // "windows 10 x32", "2x iphone 15": more likely a search than a sum.
+        guard !reading.loose, result.kind == .calc, result.worked || result.waitsForRates else { return nil }
         return result
     }
 
@@ -456,6 +458,8 @@ struct TallyEngine: CalcEngine {
         var tags: [String] = []
         /// "total of #food": what to work out over the lines with a tag.
         var tagSum: (mode: TallyTotalMode, tag: String)?
+        /// A plain number that came from a count written on its x.
+        var loose = false
     }
 
     private func read(_ text: String, id: UUID) -> LineResult {
@@ -480,7 +484,8 @@ struct TallyEngine: CalcEngine {
             tokens.insert(TallyToken(kind: .value(before), text: ""), at: 0)
             joined = true
         }
-        guard let (amount, worked, start, dated) = best(tokens) else { return reading }
+        guard let (amount, worked, start, dated, counted) = best(tokens) else { return reading }
+        reading.loose = (counted || lexer.counted) && amount.isBare
         if joined, start == 0 { reading.from = before }
         if amount.currencies.count > 1, amount.currencies.contains(where: { rate($0) == nil }) {
             reading.result.waitsForRates = true
@@ -525,7 +530,7 @@ struct TallyEngine: CalcEngine {
     }
 
     /// The longest run of tokens that works out, and where it starts; on a tie, the later one.
-    private func best(_ all: [TallyToken]) -> (TallyAmount, Bool, Int, Bool)? {
+    private func best(_ all: [TallyToken]) -> (TallyAmount, Bool, Int, Bool, Bool)? {
         let tokens = Array(all.suffix(48))
         let skipped = all.count - tokens.count
         let count = tokens.count
@@ -543,13 +548,15 @@ struct TallyEngine: CalcEngine {
                 // Nor the sign from its number: in "3x iPhone 15 $999" the $ is not the 15's.
                 if start + length < count, let last = run.last, last.lead, last.isUnit, last.text.last?.isLetter == false,
                    case .number = tokens[start + length].kind { continue }
+                // "2x 500g pasta $3": the size is no answer when the price is still to come.
+                if case .times? = run.first?.kind, length > 1, !run.contains(where: \.isPrice), tokens[(start + length)...].contains(where: \.isPrice) { continue }
                 var parser = TallyParser(tokens: run, engine: self)
                 if let found = parser.whole() {
                     let dated = found.moment != nil || run.contains { token in
                         if case .value(let amount) = token.kind { return amount.moment != nil }
                         return false
                     }
-                    return (found, parser.worked, start + skipped, dated)
+                    return (found, parser.worked, start + skipped, dated, parser.counted)
                 }
             }
         }
@@ -914,6 +921,8 @@ struct TallyToken {
         if case .unit = kind { return true }
         return false
     }
+    /// The "$" before a number.
+    var isPrice: Bool { lead && isUnit }
 
     var needsLeft: Bool {
         guard case .op(let op) = kind else { return false }
@@ -1138,6 +1147,8 @@ struct TallyParser {
     let engine: TallyEngine
     /// Something was worked out, not just a number read back.
     private(set) var worked = false
+    /// A count written on its x was multiplied: "3x $25".
+    private(set) var counted = false
     private var at = 0
 
     init(tokens: [TallyToken], engine: TallyEngine) {
@@ -1270,6 +1281,7 @@ struct TallyParser {
                 guard let right = power(), let found = engine.multiply(left, right) else { return nil }
                 left = found
                 worked = true
+                counted = true
             } else if case .op(.open) = next {
                 // 2(3 + 4)
                 guard let right = power(), let found = engine.multiply(left, right) else { return nil }
@@ -1283,10 +1295,11 @@ struct TallyParser {
     }
 
     /// "$25/hour" after a times is one amount, a rate: 40 hours of it are $1,000, not $1,000 an hour.
-    /// So is "6 L/100 km", and what "100 km / 50 km/h" divides by. Everything else goes from left to right.
+    /// So is "6 L/100 km", and what "100 km / 50 km/h" divides by. Everything else goes from left to right,
+    /// such as "$25/hour x 40 hours/week".
     private mutating func rate(_ value: TallyAmount, after left: TallyAmount, _ op: TallyOp) -> TallyAmount {
         guard case .op(.divide)? = kind(), !left.isBare, left.form == .plain, !value.isBare, value.form == .plain,
-              op == .times ? left.dims != .money || value.dims == .money : op == .divide && left.dims == value.dims else { return value }
+              op == .times || (op == .divide && left.dims == value.dims) else { return value }
         let below: TallyAmount
         let length: Int
         if case .unit(let unit)? = kind(1), !isNumber(kind(2)) {
@@ -1298,7 +1311,7 @@ struct TallyParser {
         } else {
             return value
         }
-        guard let found = engine.divide(value, below) else { return value }
+        guard op == .divide || left.dims == below.dims, let found = engine.divide(value, below) else { return value }
         at += length
         return found
     }
@@ -1480,6 +1493,8 @@ final class TallyLexer {
     private var keywordSpans: [Int: NSRange] = [:]
     /// The references read as part of the sum, by order.
     private(set) var consumed: [Int] = []
+    /// A count written on its x stands after an amount: "$25 x3".
+    private(set) var counted = false
 
     init(text: String, locale: Locale, names: TallyNames = TallyNames(), refs: [TallyAmount?] = []) {
         chars = Array(text)
@@ -1508,6 +1523,8 @@ final class TallyLexer {
     ]
     /// The keywords that also start a remark: "at Hilton", "to Hanoi", "of rice", "and drinks".
     private static let places: Set<String> = ["at", "to", "of", "on", "in", "off", "from", "after", "before", "into", "as", "and"]
+    /// After "10x" they say how strong a thing is, not how many there are.
+    private static let strengths: Set<String> = ["zoom", "optical", "digital", "magnification", "speed", "faster", "ply"]
     private static let tagModes: [String: TallyTotalMode] = [
         "total": .sum, "sum": .sum, "subtotal": .sum, "average": .average, "avg": .average, "mean": .average, "median": .median, "count": .count,
     ]
@@ -1728,11 +1745,47 @@ final class TallyLexer {
     private func hyphen(_ i: Int) -> Int? {
         guard i + 1 < end, letter(chars[i + 1]), let last = raws.last, last.to == i, case .number = last.piece else { return nil }
         let (word, stop) = letters(i + 1)
-        if names.starts(word) || TallyCalendar.words.contains(word) { return nil }
+        if names.starts(nameWord(i + 1)) || TallyCalendar.words.contains(word) { return nil }
+        // "US$50-US$20", "USD 50-USD 20"
+        let typed = String(chars[(i + 1)..<stop])
+        if stop < end, TallyUnits.currencySigns[typed + String(chars[stop])] != nil { return nil }
+        let next = afterSpaces(stop)
+        if TallyUnits.isoCodes.contains(typed) || TallyUnits.everydayCodes.contains(typed), next < end, isDigit(chars[next]) { return nil }
         // The unit of the number, a word that says nothing, or the "off" of "10%-off".
-        guard Self.keywords.contains(word) || Self.opWords[word] != nil, chars[i - 1] != "%" else { return i + 1 }
+        guard Self.keywords.contains(word) || Self.opWords[word] != nil, chars[i - 1] != "%" else {
+            // "2 12-packs x $8": two of them, whatever their size.
+            guard chars[i - 1] != "%", describes(last) else { return i + 1 }
+            raws.removeLast()
+            colours.append((span(last.from, stop), .word))
+            return stop
+        }
+        // "7-in-1 hub", "9-to-5 job": all of it is one word.
+        if stop + 1 < end, chars[stop] == "-", isDigit(chars[stop + 1]) {
+            var j = stop + 1
+            while j < end, isDigit(chars[j]) || letter(chars[j]) { j += 1 }
+            raws.removeLast()
+            colours.append((span(last.from, j), .word))
+            return j
+        }
+        // "27-in to cm" is in inches.
+        if word == "in" { return i + 1 }
         colours.append((span(i, stop), .word))
         return stop
+    }
+
+    /// Whether the number before a hyphen only describes what a number before it counts: the 3 of
+    /// "2 3-day passes", and of "2 x 3-day pass $45".
+    private func describes(_ number: Raw) -> Bool {
+        guard raws.count > 1 else { return false }
+        // In "$45 x 3-day pass" the 3 counts.
+        let priced = raws.contains { if case .sign = $0.piece { return true } else { return false } }
+        let toCome = raws.count > 2 && !priced && chars[..<end].contains(where: { Self.signs.contains($0) })
+        switch raws[raws.count - 2].piece {
+        case .number: return true
+        case .op(.times, _): return toCome
+        case .word(let word): return toCome && Self.opWords[word.lowercased()] == .times
+        default: return false
+        }
     }
 
     /// Past the parts of a word with hyphens in it, from the end of its first part: "T-shirt", "check-in",
@@ -1749,14 +1802,19 @@ final class TallyLexer {
                 if case .number = raw.piece { return raw.to == start || afterSpaces(raw.to) == start }
                 return false
             } == true
-            let valued = names.ends(low) || (counted && (known(left) || names.unit(left) != nil || left == "M" || left == "B"))
+            // The unit of a rate has a value too: "$25/hour-20%".
+            let under = from == start && raws.last.map { raw in
+                if case .op(.divide, _) = raw.piece { return raw.to == start }
+                return false
+            } == true
+            let valued = names.ends(low) || ((counted || under) && (known(left) || names.unit(left) != nil || left == "M" || left == "B"))
             if slash {
                 let (right, _) = letters(j + 1)
                 func measures(_ word: String) -> Bool { TallyUnits.find(word) != nil || TallyUnits.currencyWords[word.lowercased()] != nil || names.unit(word) != nil }
-                guard letter(chars[j + 1]), !valued, !counted, !measures(left), !measures(right), !names.starts(right) else { return j }
+                guard letter(chars[j + 1]), !valued, !counted, !measures(left), !measures(right), !names.starts(nameWord(j + 1)) else { return j }
             } else if letter(chars[j + 1]) {
                 let (right, _) = letters(j + 1)
-                if valued, names.starts(right) || TallyCalendar.words.contains(right) || TallyUnits.find(right) != nil { return j }
+                if valued, names.starts(nameWord(j + 1)) || TallyCalendar.words.contains(right) || TallyUnits.find(right) != nil { return j }
             } else {
                 // "4 people-1" takes one away. "F-150" and "COVID-19" are names of things.
                 let wordy = !Self.keywords.contains(low) && Self.opWords[low] == nil && Self.scales[low] == nil && !Self.percentWords.contains(low)
@@ -1774,7 +1832,7 @@ final class TallyLexer {
     /// "x3" after an amount is times three: "$25 x3", "4 nights x3". Before one, or as part of a name
     /// ("BMW X5", "Windows 11 x64"), it is a word.
     private func timesBefore(_ text: String) -> Bool {
-        guard text.count > 1, text.first == "x" || text.first == "X", text.dropFirst().allSatisfy(isDigit), !["x64", "x86"].contains(text), let last = raws.last else { return false }
+        guard text.count > 1, text.first == "x" || text.first == "X", text.dropFirst().allSatisfy(isDigit), !["x64", "x86"].contains(text.lowercased()), let last = raws.last else { return false }
         func isSign(_ raw: Raw) -> Bool {
             if case .sign = raw.piece { return true }
             return false
@@ -1782,6 +1840,8 @@ final class TallyLexer {
         // "2 x4 lumber $5": the price is still to come, so this is no more than the size of the lumber.
         if !raws.contains(where: isSign), chars[..<end].contains(where: { Self.signs.contains($0) }) { return false }
         if case .number = last.piece { return true }
+        // "beer $6 (x2)": the count is a remark there.
+        if case .op(let op, _) = last.piece { return op == .close }
         guard text.first == "x" else { return false }
         return raws.contains { raw in
             switch raw.piece {
@@ -1896,6 +1956,13 @@ final class TallyLexer {
         var j = i
         while j < end, letter(chars[j]) { j += 1 }
         return (String(chars[i..<j]).lowercased(), j)
+    }
+
+    /// The word at i as names are written, with digits and an apostrophe in it: "q1", "mom's".
+    private func nameWord(_ i: Int) -> String {
+        var j = i
+        while j < end, letter(chars[j]) || isDigit(chars[j]) || "'’".contains(chars[j]) { j += 1 }
+        return String(chars[i..<j]).lowercased()
     }
 
     private func afterSpaces(_ i: Int) -> Int {
@@ -2061,6 +2128,7 @@ final class TallyLexer {
             return j + 1
         }
         if timesBefore(text) {
+            counted = true
             add(.op(.times, "x"), i, i + 1)
             return i + 1
         }
@@ -2115,11 +2183,21 @@ final class TallyLexer {
                 switch form {
                 case .plain: out.append(TallyToken(kind: .number(value), text: text))
                 case .percent: out.append(TallyToken(kind: .percent(value), text: text))
-                case .multiplier: out.append(TallyToken(kind: .times(value), text: text))
+                case .multiplier:
+                    // "10x zoom lens $300" is one lens.
+                    if p + 1 < raws.count, case .word(let next) = raws[p + 1].piece, Self.strengths.contains(next.lowercased()), chars[..<end].contains(where: { Self.signs.contains($0) }) {
+                        remarks.insert(out.count)
+                        colours.append((span(raw.from, raw.to), .word))
+                    } else {
+                        out.append(TallyToken(kind: .times(value), text: text))
+                    }
                 }
             case .sign(let code):
                 out.append(TallyToken(kind: .unit(TallyUnits.money(code)), text: text, lead: true))
                 colours.append((span(raw.from, raw.to), .unit))
+            case .op(.minus, _) where out.isEmpty && spaced(raw) && raws[..<p].contains(where: { chars[$0.from..<$0.to].contains("-") }):
+                // "T-shirt - $20", "Wi-Fi - $10": the dash only stands between the thing and its price.
+                break
             case .op(let op, _):
                 if op != .open, op != .close, op != .minus || (raw.to < end && chars[raw.to].isWhitespace) { between.insert(out.count) }
                 out.append(TallyToken(kind: .op(op), text: text))
@@ -2146,16 +2224,21 @@ final class TallyLexer {
         return withoutPlaces(out, between)
     }
 
+    private func spaced(_ raw: Raw) -> Bool {
+        raw.from > 0 && raw.to < end && chars[raw.from - 1].isWhitespace && chars[raw.to].isWhitespace
+    }
+
     /// "4 nights at Hilton x $180": what follows "at" is a comment, so "at" is one too, and the sum
-    /// goes on across it. The words before an operator are looked at from right to left.
+    /// goes on across it. The words before an operator are looked at from right to left. In "$50 at
+    /// Nike - shoes" no amount follows, so nothing goes on.
     private func withoutPlaces(_ tokens: [TallyToken], _ between: Set<Int>) -> [TallyToken] {
         guard !remarks.isEmpty, !between.isEmpty else { return tokens }
         var drop = IndexSet()
-        for index in between where remarks.contains(index) {
+        for index in between where remarks.contains(index) && amountFollows(tokens, index) {
             var k = index - 1
             while k > 0, case .word(let word) = tokens[k].kind, Self.places.contains(word), remarks.contains(k + 1) {
-                // "5 in pipe / 2" is in inches, and "10% off lunch" waits for a price.
-                if word == "in", case .number = tokens[k - 1].kind { break }
+                // "5 in pipe / 2" is in inches, "$45 in SF" is not, and "10% off lunch" waits for a price.
+                if word == "in", case .number = tokens[k - 1].kind, k < 2 || !tokens[k - 2].lead { break }
                 if case .percent = tokens[k - 1].kind { break }
                 drop.insert(k)
                 if let place = keywordSpans[k] { colours.append((place, .word)) }
@@ -2163,6 +2246,15 @@ final class TallyLexer {
             }
         }
         return drop.isEmpty ? tokens : tokens.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
+    }
+
+    private func amountFollows(_ tokens: [TallyToken], _ index: Int) -> Bool {
+        guard index + 1 < tokens.count, case .op(let op) = tokens[index].kind else { return false }
+        switch tokens[index + 1].kind {
+        case .number, .percent, .times, .value, .op(.open), .op(.minus): return true
+        case .unit: return tokens[index + 1].lead || op == .divide
+        default: return false
+        }
     }
 
     /// Reads the word at p, and the words after it when they form one name. Returns how many it used.
@@ -2269,6 +2361,12 @@ final class TallyLexer {
             out.append(TallyToken(kind: .custom(text), text: text))
             colour(1, .unit)
             return 1
+        }
+        // "$180/night": a word that is no unit only says what the price is for.
+        if out.count > 1, case .op(.divide)? = out.last?.kind, case .number = out[out.count - 2].kind {
+            var number = false
+            if p + 1 < raws.count, case .number = raws[p + 1].piece { number = true }
+            if !number { out.removeLast() }
         }
         // Any other word is a comment.
         remarks.insert(out.count)
