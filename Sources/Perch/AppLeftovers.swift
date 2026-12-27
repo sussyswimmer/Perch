@@ -94,7 +94,11 @@ struct AppIndex: Sendable {
     /// Another app that has this one inside it, and so uses the same data.
     func host(of app: AppRecord) -> String? {
         let own = app.bundleID.lowercased()
-        return holders[own]?.first { $0.bundleID.lowercased() != own }?.name
+        if let host = holders[own]?.first(where: { $0.bundleID.lowercased() != own }) { return host.name }
+        guard lookUp else { return nil }
+        // Launch Services is not told of every part, but of the app: com.example.app has com.example.app.helper.
+        return AppLeftovers.starts(of: app.bundleID).dropFirst().lazy.compactMap { AppLeftovers.elsewhere($0, besides: own) }
+            .first { AppLeftovers.nestedIDs(of: $0).contains(own) }?.deletingPathExtension().lastPathComponent
     }
 
     func app(id: String) -> AppRecord? {
