@@ -102,6 +102,29 @@ enum AXWindow {
         return frame(window)
     }
 
+    /// The window with this number of the window server, and its frame. A drag looks for its window like this
+    /// when the pointer has left it, or when its app is busy: the app gets as long as `patience` says to
+    /// answer, and more than a moment is not for the main thread. `silent` turns true when it took longer.
+    static func numbered(_ number: CGWindowID, patience: Float, silent: inout Bool) -> (window: AXUIElement, frame: CGRect)? {
+        func row() -> [String: Any]? { (CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]])?.first }
+        guard let pid = row()?[kCGWindowOwnerPID as String] as? pid_t, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, patience)
+        var ref: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref)
+        if result == .cannotComplete { silent = true }
+        guard result == .success, let windows = ref as? [AXUIElement] else { return nil }
+        for window in windows {
+            AXUIElementSetMessagingTimeout(window, patience)
+            defer { AXUIElementSetMessagingTimeout(window, 0) }
+            guard AX.number(of: window) == number else { continue }
+            // Where it is by now: it may have gone on while the app took its time.
+            guard !isFullScreen(window), let bounds = row()?[kCGWindowBounds as String] as? [String: Any] else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary).map { (window, $0) }
+        }
+        return nil
+    }
+
     static func size(_ window: AXUIElement) -> CGSize? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &ref) == .success,
