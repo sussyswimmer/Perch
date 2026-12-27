@@ -935,7 +935,8 @@ final class Dictation: ObservableObject {
         // A panel of Perch, such as the launcher or a note, has the keyboard while another app stays
         // in front. The words are for the panel then, whatever is said of that app.
         let ours = NSApp.windows.contains { $0.isKeyWindow }
-        if let field, !ours, DictationFocus(of: field).takesNoText, Self.copy(words) { return true }
+        let nowhere = field.map { DictationFocus(of: $0).takesNoText } ?? DictationFocus.finderNamesNone
+        if !ours, nowhere, Self.copy(words) { return true }
         let text = field.map { Self.needsSpace(before: words, in: $0) } == true ? " " + words : words
         let key = KeyNames.code(for: "v").map { CGKeyCode($0) } ?? CGKeyCode(kVK_ANSI_V)
         DispatchQueue.global(qos: .userInteractive).async {
@@ -1055,15 +1056,21 @@ struct DictationFocus: Equatable {
     /// as chat apps pass keys on to their text field and the cells of a spreadsheet are text.
     private static let apps: Set<String> = ["com.apple.finder", "com.apple.mail", "com.apple.Preview"]
     private static let lists: Set<String> = [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole]
-    /// Finder's icons and the desktop. In other apps these can be anything.
+    /// Finder's icons and the desktop, Preview's pages and the small ones beside them. In Mail these
+    /// can be a message that is being written.
     private static let icons: Set<String> = [kAXScrollAreaRole, kAXGroupRole, kAXImageRole]
 
     /// A file that is being renamed, a search field or a message that is being written has a role of
     /// its own, so none of them counts here.
     var takesNoText: Bool {
         guard let app, Self.apps.contains(app), let role, editable == false, subrole != kAXSearchFieldSubrole else { return false }
-        return Self.lists.contains(role) || (app == FinderKeys.finder && Self.icons.contains(role))
+        return Self.lists.contains(role) || (app != "com.apple.mail" && Self.icons.contains(role))
     }
+
+    /// Finder is in front and macOS names nothing that has the keyboard, as after a click on the
+    /// desktop. A name, a search or a comment in Finder is always named.
+    @MainActor
+    static var finderNamesNone: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == FinderKeys.finder }
 }
 
 extension DictationFocus {
