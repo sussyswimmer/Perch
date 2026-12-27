@@ -27,6 +27,22 @@ enum AXWindow {
         return (value as! AXUIElement)
     }
 
+    /// The app whose window lies over all others, as the window server has them. Perch's own windows do not
+    /// count, and neither do those of `other`.
+    static func appOnTop(except other: pid_t? = nil) -> NSRunningApplication? {
+        let mine = ProcessInfo.processInfo.processIdentifier
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for info in list {
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  let owner = info[kCGWindowOwnerPID as String] as? pid_t, owner != other, owner != mine,
+                  let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
+                  (bounds["Width"] ?? 0) > 120, (bounds["Height"] ?? 0) > 80
+            else { continue }
+            return NSRunningApplication(processIdentifier: owner)
+        }
+        return nil
+    }
+
     /// The window under a point of the screen, unless it is one of Perch's own.
     static func at(_ point: CGPoint) -> AXUIElement? {
         var silent = false

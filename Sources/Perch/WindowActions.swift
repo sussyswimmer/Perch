@@ -232,8 +232,8 @@ final class WindowMover {
     private var placed: [AXUIElement: (frame: CGRect, action: WindowAction)] = [:]
     /// The window that is gliding now, and where to.
     private var flight: (window: AXUIElement, target: CGRect)?
-    /// The app that was in front when Perch was opened, until its own window has been there for a moment.
-    private var opening: NSRunningApplication?
+    /// True while Perch is being opened, until its own window has been there for a moment.
+    private var opening = false
 
     private init() {}
 
@@ -373,8 +373,7 @@ final class WindowMover {
         }
         // Perch's own windows answer Accessibility on this thread, which would wait for itself.
         let mine = ProcessInfo.processInfo.processIdentifier
-        let front = NSWorkspace.shared.frontmostApplication
-        let app = front?.processIdentifier == mine ? opening : front
+        let app = opening ? AXWindow.appOnTop() : NSWorkspace.shared.frontmostApplication
         guard let app, app.processIdentifier != mine, let window = AXWindow.focused(in: app) else {
             NSSound.beep()
             return
@@ -383,12 +382,12 @@ final class WindowMover {
     }
 
     /// Perch has just been opened, and its own window comes to the front. That takes a second or more, and a
-    /// shortcut pressed meanwhile is heard only after it. It is meant for the window that was in front before.
+    /// shortcut pressed meanwhile is heard only after it. It is meant for the window that was in front then,
+    /// which lies right under Perch's own.
     func noteOpening() {
-        let front = NSWorkspace.shared.frontmostApplication
-        opening = front == .current ? NSWorkspace.shared.menuBarOwningApplication : front
+        opening = true
         // The first wait ends when the window is there. The second one is for the keys that waited.
-        after(0.05) { after(0.5) { self.opening = nil } }
+        after(0.05) { after(0.5) { self.opening = false } }
     }
 
     /// Where an action takes a window, in Accessibility coordinates. Nil for an action that is

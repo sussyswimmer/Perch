@@ -1335,16 +1335,6 @@ final class WindowStash {
     private func focusAnother(than window: AXUIElement) {
         var pid: pid_t = 0
         AXUIElementGetPid(window, &pid)
-        let mine = ProcessInfo.processInfo.processIdentifier
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return }
-        for info in list {
-            guard (info[kCGWindowLayer as String] as? Int) == 0,
-                  let owner = info[kCGWindowOwnerPID as String] as? pid_t, owner != pid, owner != mine,
-                  let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
-                  (bounds["Width"] ?? 0) > 120, (bounds["Height"] ?? 0) > 80
-            else { continue }
-            NSRunningApplication(processIdentifier: owner)?.activate()
-            return
-        }
+        AXWindow.appOnTop(except: pid)?.activate()
     }
 }
