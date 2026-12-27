@@ -944,6 +944,42 @@ final class Dictation: ObservableObject {
         return false
     }
 
+    /// Temporary: what comes after the words were heard, without speaking them.
+    func measured(_ words: String) {
+        SmallMeasure.log("focus " + Self.focusSeen())
+        let kept = insert(words)
+        if kept { NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: "Copied your words", detail: "No text field here. Press ⌘V in one"), hold: 5) }
+        let how = kept ? "copied" : "written"
+        SmallMeasure.log("say \(how) \(words)")
+    }
+
+    static func focusSeen() -> String {
+        func seen(_ element: AXUIElement) -> String {
+            var ref: CFTypeRef?
+            let code = AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &ref)
+            guard code == .success, let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return "code=\(code.rawValue)" }
+            let found = ref as! AXUIElement
+            var pid: pid_t = 0
+            AXUIElementGetPid(found, &pid)
+            var can: DarwinBoolean = false
+            let answer = AXUIElementIsAttributeSettable(found, kAXSelectedTextRangeAttribute as CFString, &can)
+            let owner = NSRunningApplication(processIdentifier: pid)?.localizedName ?? String(pid)
+            let role = AppWindows.text(found, kAXRoleAttribute) ?? "none"
+            let sub = AppWindows.text(found, kAXSubroleAttribute) ?? ""
+            return "owner=\(owner) role=\(role) sub=\(sub) range=\(answer.rawValue)/\(can.boolValue)"
+        }
+        let all = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(all, 0.25)
+        let front = NSWorkspace.shared.frontmostApplication
+        let its = AXUIElementCreateApplication(front?.processIdentifier ?? 0)
+        AXUIElementSetMessagingTimeout(its, 0.25)
+        let focus = DictationFocus(of: focused())
+        let name = front?.localizedName ?? "none", app = focus.app ?? "none", role = focus.role ?? "none"
+        let can = focus.editable.map { $0 ? "yes" : "no" } ?? "unknown"
+        let ours = NSApp.windows.contains { $0.isKeyWindow }
+        return "front=\(name) | mac: \(seen(all)) | app: \(seen(its)) | taken as app=\(app) role=\(role) editable=\(can) nothing=\(focus.nothing) noText=\(focus.takesNoText) ours=\(ours)"
+    }
+
     /// Puts the words on the clipboard, for this Mac only. They carry no mark that they are passing
     /// through, so the clipboard history keeps them too, and the next copy does not lose them.
     private static func copy(_ words: String) -> Bool {

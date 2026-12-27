@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Everything Perch does at launch, once this Mac holds a license.
     private func start() {
         started = true
+        SmallMeasure.start()
         let args = CommandLine.arguments
         let prefs = Prefs.shared
 
