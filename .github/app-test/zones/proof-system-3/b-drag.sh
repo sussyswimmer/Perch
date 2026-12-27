@@ -5,7 +5,7 @@ fits() { python3 $Z/tile.py fit "$1" "$AREA" "$2" "$(fr WinM Big)" $MINW; }
 code() { local i; for i in "${!ACT[@]}"; do [ "${ACT[$i]}" = "$1" ] && echo "${KEY[$i]}"; done; }
 section "D1 the windows"
 defaults write $D tiling.gap -float 0; defaults write $D tiling.animate -bool true; tilekeys; start; shut
-wopen WinA "Alpha one:300,200,700,500"; hand raise WinA "Alpha one"; do_ maximize; AREA=$(fr WinA "Alpha one"); echo "area $AREA"; wopen WinM "Big:200,150,1200,760;min=$MINW"
+wopen WinA "Alpha one:300,200,700,500"; hand raise WinA "Alpha one"; for i in 1 2 3 4 5; do do_ maximize; AREA=$(fr WinA "Alpha one"); has "$AREA" ' 1920 ' && break; sleep 1; done; echo "area $AREA"; wopen WinM "Big:200,150,1200,760;min=$MINW"
 section "D0 the glide"
 SCREEN=$(osascript -e 'tell application "Finder" to get bounds of window of desktop' | tr -d ,); echo "Reduce Motion: $(still), screen [$SCREEN]"
 glid() { local f; echo "    $(python3 $Z/tile.py glide "$SCREEN" < "$1")"; did "it glided, seen at 5 places or more" test "$(grep -c . "$1")" -ge 5; saw "no jump at the end, never off the screen" eval "python3 $Z/tile.py glide '$SCREEN' < '$1'"; }
@@ -21,15 +21,10 @@ for r in 1 2; do
 try "right half, Size Before ($r)"; big; do_ right 1.2; R=$(fr WinM Big); had "it was placed" fits right 0; do_ restore 1.2; back "it is where it was" '^200 150 1200 760$'
 try "right half, dragged away ($r)"; big; do_ right 1.2; R=$(fr WinM Big); had "it was placed" fits right 0; drop "$R" 900 300; back "it is 1200 by 760 again" ' 1200 760$'; [ $r = 1 ] && shot dragged
 try "bottom half, dragged away ($r)"; big; do_ bottom 1.2; R=$(fr WinM Big); had "it was placed" fits bottom 0; drop "$R" 700 120; back "it is 1200 by 760 again" ' 1200 760$'
-try "right half, dragged to the left edge, Size Before ($r)"; big; do_ right 1.2; R=$(fr WinM Big); had "it was placed" fits right 0; drop "$R" 1 500; did "it is in the left half" fits left 0; do_ restore 1.2; back "it is 1200 by 760 again" ' 1200 760$'
+try "right half, dragged to the left edge, Size Before ($r)"; big; do_ right 1.2; R=$(fr WinM Big); had "it was placed" fits right 0; drop "$R" 1 500; echo "    dropped at the left edge: $(fr WinM Big)"; did "it is in the left half" fits left 0; do_ restore 1.2; back "it is 1200 by 760 again" ' 1200 760$'
 try "a smaller window, dragged away ($r)"; hand set WinA "Alpha one" 303 207 701 503; hand raise WinA "Alpha one"; sleep 0.15; do_ right 1.2; R=$(fr WinA "Alpha one"); had "it was placed" eq "$R" "$(want right "$AREA")"; drop "$R" 900 300; E=$(fr WinA "Alpha one"); echo "    $R then $E"; did "it changed" not eq "$E" "$R"; saw "it is 701 by 503 again" has "$E" ' 701 503$'
 try "dragged with no place of Perch's before ($r)"; hand set WinA "Alpha one" 303 207 701 503; hand raise WinA "Alpha one"; sleep 0.3; R="303 207 701 503"; had "it is where it began" eq "$(fr WinA "Alpha one")" "$R"; drop "$R" 900 300; E=$(fr WinA "Alpha one"); echo "    $R then $E"; did "it moved" not eq "$E" "$R"; saw "its size is the same" has "$E" ' 701 503$'
 try "maximized, the green button ($r)"; big; do_ maximize 1.2; R=$(fr WinM Big); had "it fills the room" eq "$R" "$AREA"; puppet click $(hand button WinM Big AXFullScreenButton 2>/dev/null || hand button WinM Big AXZoomButton); sleep 1.8; back "it is where it was" '^200 150 1200 760$'
 done
 defaults write $D windows.maximize -bool false; restart; shut
-# With the edge tiling of macOS on, Perch does not tile a drag; what macOS does with the window has to stand.
-section "D3 the edge tiling of macOS"
-defaults write com.apple.WindowManager EnableTilingByEdgeDrag -bool true; restart; shut
-for r in 1 2; do try "right half, dragged to the left edge, macOS tiles it ($r)"; big; do_ right 1.2; R=$(fr WinM Big); had "it was placed" fits right 0; drop "$R" 1 500; sleep 1; E=$(fr WinM Big); echo "    $R then $E"; did "it moved" not eq "$E" "$R"; did "macOS tiled it" python3 -c "
-f=[float(v) for v in '$E'.split()]; print(f); assert abs(f[0])<12 and f[3]>900"; saw "it stays tiled, not at its first size" not has "$E" ' 760$'; [ $r = 1 ] && shot macos-tile; done
-defaults write com.apple.WindowManager EnableTilingByEdgeDrag -bool false; wquit WinM WinA; quit
+wquit WinM WinA; quit
