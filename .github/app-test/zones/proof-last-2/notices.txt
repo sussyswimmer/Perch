@@ -1,0 +1,106 @@
+xmark.rectangle.portrait.fill|No app is in front|So nothing was quit
+light.max|No keyboard light to set|
+exclamationmark.triangle.fill|Could not reach |Allow Automation in System Settings
+doc.on.clipboard|Screenshot copied|Paste it anywhere.
+doc.on.clipboard|Could not copy|The rest of this text is gone
+mic.slash|The microphone changed|Hold the key again
+waveform|Dictation|No words were heard
+doc.on.clipboard|Copied your words|No text field here. Press ⌘V in one
+arrow.down.circle|Dictation|The speech model is still on its way
+arrow.down.circle|Speech model missing|Download it in Settings, Dictation
+mic.slash|Microphone not allowed|Allow Perch in Privacy & Security
+link|Not added to the dock|A link does not open this address
+folder|Nothing is selected in Finder|
+macwindow|No closed window to reopen|
+rectangle.split.3x1.fill|No column view in front|Switch Finder to columns first
+exclamationmark.triangle.fill|Could not close the windows|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not change the selection|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not read the selection|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not find Finder's folder|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not open the window|Allow Automation in System Settings
+moon.fill|Perch Focus did not run|Make it in Shortcuts, with Set Focus
+leaf.fill|Low Power Mode|Already on
+leaf.fill|Low Power Mode|On
+doc.on.clipboard|Copied|
+doc.on.clipboard|Copied|Press ⌘V to paste it
+menubar.dock.rectangle|Could not show the desktop|This macOS does not let apps do it
+switch.2|Reopening windows is off|Turn on ⇧⌘T in Settings, Finder
+lock.fill|Could not lock the screen|Press ⌃⌘Q
+wifi.slash|No Wi-Fi on this Mac|
+exclamationmark.triangle.fill|Could not switch Bluetooth|This macOS does not let apps do it
+eject.fill|Nothing to eject|
+exclamationmark.triangle.fill|Could not restart|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not empty the Trash|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not switch Dark Mode|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not shut down|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not log out|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not change the sound|Allow Automation in System Settings
+exclamationmark.triangle.fill|Could not change the volume|Allow Automation in System Settings
+video.slash.fill|The camera is not allowed|Allow Perch in Privacy & Security
+video.slash.fill|No camera found|
+character.bubble|No text found|
+qrcode|No picture on the clipboard|
+qrcode|No code found|Nothing was copied
+photo|No screenshot found|
+clipboard|Clipboard cleared|
+pin.slash.fill|No screenshot to pin|Take one first
+exclamationmark.triangle.fill|No screenshot|macOS did not answer. Try again
+exclamationmark.triangle.fill|No screenshot|Check Screen Recording in Settings
+doc.on.clipboard|Copied the snippet|Press ⌘V. Typing it needs Accessibility
+terminal|The script is still running|Its last run has not ended
+mic.slash|This microphone has no mute|Its level is set in Sound settings
+macwindow.on.rectangle|Could not go to that window|On another desktop or in full screen
+bell.fill|No notification to open|
+network|DNS cache flushed|
+envelope|No message selected in Mail|
+envelope.fill|Copied the message link|
+note.text|Notes is not open|
+note.text|No note selected in Notes|
+note.text|Copied the note link|
+exclamationmark.triangle.fill|Could not reach Mail|Allow Automation in System Settings
+doc.on.doc.fill|Copied with answers|
+doc|Nothing on these lines yet|
+text.viewfinder|No text found|Nothing was copied
+text.viewfinder|Screen Recording needed|Allow it, then quit and reopen Perch
+text.viewfinder|Could not read the screen|Check Screen Recording, reopen Perch
+text.viewfinder|Could not read the screen|Nothing was copied
+switch.2|The calculator is switched off|Turn it on in Settings, Calculator
+macwindow.on.rectangle|Moving needs Accessibility|Allow Perch in Settings, Windows
+arrow.left.to.line|No edge to stash at|Another display is past that side
+checkmark.circle.fill|Password copied|It stays out of the clipboard history
+checkmark.circle.fill|UUID copied|
+exclamationmark.triangle.fill|No network address|This Mac is on no network now
+checkmark.circle.fill|192.168.100.100 copied|
+exclamationmark.triangle.fill|Nothing was decoded|The copied text is not Base64 of text
+checkmark.circle.fill|123456 words|1234567 characters, 12345 lines
+exclamationmark.triangle.fill|That did not work|The copied text is as it was
+checkmark.circle.fill|Nothing to change|The copied text is like that already
+exclamationmark.triangle.fill|The image did not open|It may ask for a license or a password
+exclamationmark.triangle.fill|The old copy is in the way|It could not be moved to the Trash
+exclamationmark.triangle.fill|The app was not installed|It could not be copied to Applications
+checkmark.circle.fill|Installed Visual Studio Code|The image went to the Trash
+checkmark.circle.fill|Installed Visual Studio Code|It is in Applications
+exclamationmark.triangle.fill|Quit Visual Studio Code first|Then install again
+timer|Timer started|1 Hour 30 Minute 30 Second timer
+bolt.horizontal.circle.fill|WindowServer is left alone|It keeps your session or Perch going
+bolt.horizontal.circle.fill|httpd belongs to root|macOS did not let Perch stop it
+bolt.horizontal.circle.fill|Safari did not quit|Force Quit ends it, without saving
+arrow.uturn.backward.circle.fill|Put back 12 items|3 could not be moved back
+exclamationmark.triangle.fill|The notch panel is not saved|Perch cannot open or move notch.json
+exclamationmark.triangle.fill|The dock is not saved|Perch cannot open or move layout.json
+exclamationmark.triangle.fill|The notch panel is not saved|Perch cannot open or move layout.json
+exclamationmark.triangle.fill|The notch panel was not read|Kept: notch-unreadable-1735306742
+exclamationmark.triangle.fill|The dock was not read|Kept: layout-unreadable-1735306742
+exclamationmark.triangle.fill|The notch panel is not saved|notch.json links to a missing folder
+exclamationmark.triangle.fill|The dock is not saved|layout.json links to a missing folder
+shippingbox.fill|Little Tool 2.1.dmg|Install it from Perch, under Tools
+square.and.arrow.up.fill|Settings exported|This app keeps more in its own files
+exclamationmark.triangle.fill|Could not import the settings|Visual Studio Code
+exclamationmark.triangle.fill|Could not export the settings|Visual Studio Code
+exclamationmark.triangle.fill|Could not reset permissions|Visual Studio Code
+menubar.rectangle|Now Playing was not found|It is not in the menu bar
+switch.2|Night Shift|Not available on this Mac
+exclamationmark.triangle.fill|True Tone|It could not be changed
+switch.2|Window layouts is off|Turn it on in Settings, Windows
+cpu|The processor is busy|Open the panel to see what uses it
+mic.slash|Dictation|The words could not be written
