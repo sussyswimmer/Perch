@@ -209,10 +209,12 @@ final class AnnotateModel: ObservableObject {
     }
 
     /// The pointer went down or moved. Both points are in pixels of the picture.
-    func drag(from first: CGPoint, to now: CGPoint) {
-        if editing != nil {
-            // A click away from the words ends them, and makes nothing new.
-            commitText()
+    func drag(from first: CGPoint, to now: CGPoint, scale: CGFloat) {
+        if let id = editing {
+            // A click in the words is the field's. One away from them ends them, and makes nothing new.
+            let field = marks.first { $0.id == id }.map { fieldFrame($0, scale: scale) }
+            let inWords = field?.contains(CGPoint(x: first.x * scale, y: first.y * scale)) ?? false
+            if !inWords { commitText() }
             ignoreDrag = true
         }
         guard !ignoreDrag else { return }
@@ -229,6 +231,17 @@ final class AnnotateModel: ObservableObject {
             if draft == nil { draft = Mark(tool: tool, start: start, end: end, color: color) }
             draft?.end = end
         }
+    }
+
+    /// The size of the letters while they are typed, in points of the window: never too small to read.
+    func fieldSize(_ scale: CGFloat) -> CGFloat { max(unit * 5.5 * scale, 9) }
+
+    /// Where the field for the words stands, in points of the window.
+    func fieldFrame(_ words: Mark, scale: CGFloat) -> CGRect {
+        CGRect(
+            x: words.start.x * scale, y: words.start.y * scale,
+            width: max((size.width - words.start.x) * scale - 4, 80), height: fieldSize(scale) * 1.3
+        )
     }
 
     private func add(_ mark: Mark) {
@@ -279,6 +292,11 @@ final class AnnotateModel: ObservableObject {
         editing = nil
         // Nothing can be done while words are open, so words that stayed empty are the last step.
         if let words = marks.first(where: { $0.id == id }), words.text.trimmingCharacters(in: .whitespaces).isEmpty { undo() }
+    }
+
+    func setText(_ text: String, of id: UUID) {
+        guard let index = marks.firstIndex(where: { $0.id == id }) else { return }
+        marks[index].text = text
     }
 
     /// Takes back the last thing done. While words are typed that is those words.
@@ -338,7 +356,6 @@ struct AnnotateView: View {
     @ObservedObject var model: AnnotateModel
     let close: () -> Void
     @State private var note: String?
-    @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -484,16 +501,17 @@ struct AnnotateView: View {
                         context.stroke(Path(crop), with: .color(.white), lineWidth: 1 / scale)
                     }
                 }
-                if let id = model.editing, let index = model.marks.firstIndex(where: { $0.id == id }) {
-                    TextField("Type, then Return", text: $model.marks[index].text)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: max(unit * 5.5 * scale, 9), weight: .bold))
-                        .foregroundStyle(model.marks[index].color)
-                        .focused($typing)
-                        .onSubmit { model.commitText() }
-                        .frame(width: max(shown.width - model.marks[index].start.x * scale - 4, 80), alignment: .leading)
-                        .offset(x: model.marks[index].start.x * scale, y: model.marks[index].start.y * scale)
-                        .onAppear { typing = true }
+                if let words = model.marks.first(where: { $0.id == editing }) {
+                    let place = model.fieldFrame(words, scale: scale)
+                    WordsField(text: words.text, size: model.fieldSize(scale), color: words.color) {
+                        model.setText($0, of: words.id)
+                    } done: {
+                        model.commitText()
+                    }
+                    .frame(width: place.width, height: place.height, alignment: .topLeading)
+                    // A text field keeps 2 points free before its first letter.
+                    .offset(x: place.minX - 2, y: place.minY)
+                    .id(words.id)
                 }
             }
             .frame(width: shown.width, height: shown.height)
@@ -505,7 +523,8 @@ struct AnnotateView: View {
                     .onChanged { value in
                         model.drag(
                             from: CGPoint(x: value.startLocation.x / scale, y: value.startLocation.y / scale),
-                            to: CGPoint(x: value.location.x / scale, y: value.location.y / scale)
+                            to: CGPoint(x: value.location.x / scale, y: value.location.y / scale),
+                            scale: scale
                         )
                     }
                     .onEnded { value in
@@ -514,6 +533,73 @@ struct AnnotateView: View {
             )
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
             .accessibilityLabel("Screenshot with " + String(model.marks.count) + " marks")
+        }
+    }
+}
+
+/// The field for the words, where they will stand in the picture. AppKit's own, because SwiftUI's did
+/// not get the keyboard here on macOS 26, and then nothing can be typed.
+private struct WordsField: NSViewRepresentable {
+    let text: String
+    let size: CGFloat
+    let color: Color
+    let typed: (String) -> Void
+    let done: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = Field()
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.textColor = NSColor(color)
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel("Words")
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        let font = NSFont.systemFont(ofSize: size, weight: .bold)
+        if field.font != font {
+            field.font = font
+            field.placeholderAttributedString = NSAttributedString(string: "Type, then Return", attributes: [
+                .foregroundColor: NSColor(color).withAlphaComponent(0.6), .font: font,
+            ])
+        }
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    private final class Field: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // One turn later, when the click that made the field is over.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.window?.makeFirstResponder(self)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: WordsField
+
+        init(_ parent: WordsField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.typed(field.stringValue)
+        }
+
+        // Return and Esc end the words.
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) || selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            parent.done()
+            return true
         }
     }
 }
