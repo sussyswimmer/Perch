@@ -3,8 +3,9 @@
 # minutes: 40
 . .github/app-test/zones/dock/d.sh
 tools
-. $Z/part-ui.sh
-. $Z/part-folders.sh
-. $Z/part-library.sh
-. $Z/part-again.sh
+. $Z/part-group.sh
+defaults write com.apple.universalaccess reduceMotion -bool false; echo "reduce motion: $(defaults read com.apple.universalaccess reduceMotion)"
+. $Z/part-hits.sh
+. $Z/part-displays.sh
+. $Z/part-looks.sh
 section "end"; kill $WEB; quit; crashes; head -40 "$OUT/perch-err.log"; echo "FAILS $FAILS"

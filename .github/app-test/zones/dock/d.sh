@@ -20,7 +20,7 @@ looks() { defaults write $D film.lookMigrated -bool true; defaults write $D soft
 # the interface
 tools() { swiftc -O $Z/dk.swift -o bin/dk 2>&1 | grep -A4 error:; }
 F="$SUP/layout.json"
-put() { quit >/dev/null 2>&1; python3 $Z/layouts.py "$1" "$F" && echo "layout $1 written"; }
+put() { quit >/dev/null 2>&1; mkdir -p "$SUP"; python3 $Z/layouts.py "$1" "$F" && echo "layout $1 written"; }
 at() { python3 $Z/dockax.py at "$@"; }       # anything, by its name
 tp() { python3 $Z/dockax.py tile "$@"; }     # a tile of the dock, by a pattern
 edge() { python3 $Z/dockax.py edge "$@"; }   # a free place at the left end of the bar
