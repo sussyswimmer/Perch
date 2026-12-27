@@ -278,6 +278,9 @@ enum SwoopEyes {
         let electron = app.bundleURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
         guard electron || chromium.contains(app.bundleIdentifier?.lowercased() ?? "") else { return false }
         let element = application(pid)
+        // A browser does so once it is asked what it is, and goes on until it quits. The switch below is
+        // one that only Electron knows.
+        if !electron { _ = value(element, "AXRole") }
         if (value(element, "AXManualAccessibility") as? NSNumber)?.boolValue == true { return false }
         return AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
     }
