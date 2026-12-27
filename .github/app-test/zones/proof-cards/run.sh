@@ -7,3 +7,4 @@ sw_vers | tr '\n' ' '; echo; echo "started $(date +%T)"
 section end
 alive && pass "still runs" || fail "gone"; quit; crashes; head -30 "$OUT/perch-err.log"; echo "ended $(date +%T)"
 # run 1798389526
+# run 1798392576
