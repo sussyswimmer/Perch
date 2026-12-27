@@ -50,19 +50,27 @@ agent() {
     printf '%s\n<dict><key>Label</key><string>%s</string><key>Program</key><string>%s</string></dict></plist>\n' "$PLIST_HEAD" "$2" "$3" > "$1"
 }
 
-# A signed app bundle in the shared app group: app <path.app> <bundle id> <executable>
-printf '%s\n<dict><key>com.apple.security.application-groups</key><array><string>ABCDE12345.com.example.shared</string></array></dict></plist>\n' "$PLIST_HEAD" > "$FIX/.entitlements.plist"
-app() {
+# An app bundle: bundle <path.app> <bundle id> <executable>
+bundle() {
     mkdir -p "$1/Contents/MacOS"
     cp /usr/bin/true "$1/Contents/MacOS/$3"
     printf '%s\n<dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleExecutable</key><string>%s</string><key>CFBundleName</key><string>%s</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n' \
         "$PLIST_HEAD" "$2" "$3" "$(basename "$1" .app)" > "$1/Contents/Info.plist"
+}
+
+# The same, signed and in the shared app group.
+printf '%s\n<dict><key>com.apple.security.application-groups</key><array><string>ABCDE12345.com.example.shared</string></array></dict></plist>\n' "$PLIST_HEAD" > "$FIX/.entitlements.plist"
+app() {
+    bundle "$@"
     codesign --force --sign - --entitlements "$FIX/.entitlements.plist" "$1" 2>/dev/null
 }
 
-# Two apps from the same team.
+# Three apps from the same team. The identifier of the third starts with the whole identifier of the
+# first, and it lies deeper than the list of apps looks. A fourth app has no plain identifier.
 app "$R/Applications/Fixture.app" com.example.Fixture Fixture
 app "$H/Applications/Fixture Two.app" com.example.FixtureTwo FixtureTwo
+app "$R/Applications/Suite/Tools/Fixture Beta.app" com.example.Fixture.beta FixtureBeta
+bundle "$R/Applications/Odd.app" com.example/Odd Odd
 
 # Everything Fixture leaves, in every place the uninstaller looks.
 put "$L/Application Support/com.example.Fixture/data.json"
@@ -100,6 +108,17 @@ put "$L/Application Support/com.example.FixtureTwo/data.json"
 blob "$L/Caches/com.example.FixtureTwo/cache.bin" 2000000
 agent "$L/LaunchAgents/com.example.FixtureTwo.agent.plist" com.example.FixtureTwo.agent "$H/Applications/Fixture Two.app/Contents/MacOS/FixtureTwo"
 agent "$R/Library/LaunchDaemons/com.example.FixtureTwo.daemon.plist" com.example.FixtureTwo.daemon "$H/Applications/Fixture Two.app/Contents/MacOS/FixtureTwo"
+
+# What the third app keeps, by names that start like Fixture's. None of it is Fixture's either.
+cp "$FIX/.valid.plist" "$L/Preferences/ByHost/com.example.Fixture.beta.0F1E2D3C-1111-2222-3333-444455556666.plist"
+put "$L/Group Containers/group.com.example.Fixture.beta/shared.db"
+agent "$L/LaunchAgents/com.example.Fixture.beta.agent.plist" com.example.Fixture.beta.agent "$R/Applications/Suite/Tools/Fixture Beta.app/Contents/MacOS/FixtureBeta"
+
+# A folder that an identifier with a slash in it leads to. Only the app itself is offered for that one.
+put "$L/Application Support/com.example/Odd/data.json"
+
+# A cache folder that also holds the environments of somebody's projects.
+blob "$L/Caches/pypoetry/virtualenvs/project/bin/python" 2000000
 
 # An app that is gone and left data, a fresh folder of one that may be reinstalling, a folder
 # that is not named like an app, and an Apple folder.
@@ -160,6 +179,7 @@ expected_dry_run() {
 1 Library/Caches/com.example.Fixture
 1 Library/Caches/com.example.FixtureTwo
 1 Library/Caches/Fixture
+0 Library/Caches/pypoetry
 0 root/Library/Caches
 1 Library/Logs/com.example.Fixture
 1 Library/Logs/Fixture
@@ -258,11 +278,15 @@ else
     fi
     stray="$(printf '%s' "$left" | outside)"
     [ -z "$stray" ] || fail "paths outside the fixture: $stray"
-    two="$(printf '%s' "$left" | jq -r '.[] | .path | select(contains("FixtureTwo"))')"
-    [ -z "$two" ] || fail "the second app's files are among Fixture's leftovers: $two"
+    two="$(printf '%s' "$left" | jq -r '.[] | .path | select(contains("FixtureTwo") or contains("Fixture.beta"))')"
+    [ -z "$two" ] || fail "the files of another app are among Fixture's leftovers: $two"
     shared="$(printf '%s' "$left" | jq -r --arg p "$L/Group Containers/ABCDE12345.com.example.shared" '.[] | select(.path == $p) | .reason // ""')"
-    [ "$shared" = "Shared with Fixture Two" ] || fail "the shared group container says \"$shared\", not \"Shared with Fixture Two\""
+    [ "$shared" = "Shared with Fixture Beta, Fixture Two" ] || fail "the shared group container says \"$shared\", not \"Shared with Fixture Beta, Fixture Two\""
 fi
+
+# An identifier with a slash in it is not looked for in the Library.
+odd="$("$PERCH" --leftovers-test com.example/Odd --home "$FIX" 2>/dev/null | rows)"
+[ "$odd" = "1 root/Applications/Odd.app" ] || fail "for the app without a plain identifier: $odd"
 
 # With a second copy of Fixture on the Mac, the same data is in use by both. Only the app itself and
 # the login item that starts a program inside it may start ticked.
@@ -273,6 +297,6 @@ expected_twin="$(printf '%s\n' "Library/LaunchAgents/com.example.Fixture.helper.
 
 rm -f "$FIX.diff"
 if [ "$failed" = 0 ]; then
-    echo "PASS: the checks found exactly the expected paths, nothing outside the fixture, the hard links counted once, and nothing a second copy uses starts ticked."
+    echo "PASS: the checks found exactly the expected paths, nothing outside the fixture, the hard links counted once, and nothing another app or a second copy uses starts ticked."
 fi
 exit "$failed"

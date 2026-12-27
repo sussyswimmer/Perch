@@ -343,7 +343,7 @@ Command-9 open the first nine panes. The window can be made taller.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. An app goes before its data, and if macOS will not let the app go, its data stays. With a second copy of the app on the Mac, the data both use starts unticked. Also the places it skips, which stay even inside a folder that is emptied, and Full Disk Access. The buttons that run a command of Homebrew, Xcode or macOS go by the rules of that command. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
+| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. An app goes before its data, and if macOS will not let the app go, its data stays. With a second copy of the app on the Mac, the data both use starts unticked, and so does data the apps of one maker can share. What belongs to another installed app is not listed, also when its name starts the same. A cache that holds more than a cache, such as the Python environments Poetry keeps there, starts unticked. Updates offers a beta only for an app that is one already, and says when apps could not be checked. Also the places it skips, which stay even inside a folder that is emptied, and Full Disk Access. The buttons that run a command of Homebrew, Xcode or macOS go by the rules of that command. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
 | Behavior | Size, magnification, auto-hide, widgets that open into cards, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
 | Icons | New icons for apps and folders, whether animated ones play, the assistants that may change them |
@@ -617,14 +617,16 @@ file on disk is read or written.
 `python3 Scripts/check-settings-search.py` reads the panes in the source and prints each row that the search field of
 the settings window would not find by its name. Run it after adding a row. It needs no build.
 
-Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
-Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
-`--leftovers-test com.example.App` prints what the uninstaller would offer for that app. Both take `--home /path`
-to look at a made-up home folder instead, with `/path/root` standing for the top of the disk (`--root` names
-another). `Scripts/make-cleanup-fixture.sh` builds such a home in `$TMPDIR/perch-fixture`: two apps from one team,
-their leftovers in every place the uninstaller looks, an app that is gone, broken files, Apple and iCloud folders
+Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this Mac
+(category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
+`--leftovers-test com.example.App` prints what the uninstaller would offer for that app. Both take `--home /path` to
+look at a made-up home folder instead, with `/path/root` standing for the top of the disk (`--root` names another).
+`Scripts/make-cleanup-fixture.sh` builds such a home in `$TMPDIR/perch-fixture`: three apps from one team, one of them
+with an identifier that starts like another's, their leftovers in every place the uninstaller looks, an app without a
+plain identifier, an app that is gone, broken files, a cache with Python environments in it, Apple and iCloud folders
 that must never be offered, and a hard-linked pair of 50 MB files. With `--check` it runs both checks on it and
-compares the rows with the lists written in the script, then adds a second copy of one app and looks again. Run the checks outside the sandbox.
+compares the rows with the lists written in the script, then adds a second copy of one app and looks again. Run the
+checks outside the sandbox.
 
 `--apps-check` lists the apps the Applications module reads on this Mac (name, version, source, what it runs on,
 last opened, size) and checks the Mach-O reader. `--updates-check` checks the version and appcast readers on
@@ -632,9 +634,10 @@ made-up input, then runs the real check.
 
 Updates in Perch Cleaner is the one part of it that uses the network, and only when Updates is opened or its weekly
 notice is on: it reads each Sparkle app's own appcast (the `SUFeedURL` in its Info.plist) and asks `itunes.apple.com`
-about App Store apps, at most six requests at a time, and keeps the answer for 12 hours. Homebrew apps are asked of
-Homebrew. Nothing is downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at the app,
-and Homebrew updates casks after a question that shows the command.
+about App Store apps, at most six requests at a time, and keeps the answer for 12 hours, unless nobody answered.
+Versions for another system or another macOS are left out, and betas unless the app here is one. Homebrew apps are
+asked of Homebrew. Nothing is downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at
+the app, and Homebrew updates casks after a question that shows the command.
 
 `--calc-check` works every example of the calculator's language, with fixed rates and in US English, then checks the foot, the
 sheet file, the pads taken over from the Scratchpad, the definition sheet, copying and saving, and references. It
