@@ -19,8 +19,8 @@ case "files":
     let count = fm.enumerator(atPath: self1.path)?.reduce(0) { n, _ in n + 1 } ?? 0
     print("items inside after:", count)
     do { try fm.moveItem(at: self1, to: self1.appendingPathComponent("moved")); print("move into itself: no error") } catch { print("move into itself:", error.localizedDescription) }
-case "quick", "quickshift":
-    press(Int(a[1])!, a[0] == "quickshift" ? .maskShift : []); usleep(useconds_t(Double(a[3])! * 1_000_000)); press(Int(a[2])!)
+case "quick", "quickshift", "quickfn":
+    press(Int(a[1])!, a[0] == "quickshift" ? .maskShift : a[0] == "quickfn" ? .maskSecondaryFn : []); usleep(useconds_t(Double(a[3])! * 1_000_000)); press(Int(a[2])!)
 case "layout":
     let list = TISCreateInputSourceList([kTISPropertyInputSourceID: a[1]] as CFDictionary, true).takeRetainedValue() as! [TISInputSource]
     guard let one = list.first else { print("no layout"); exit(1) }
