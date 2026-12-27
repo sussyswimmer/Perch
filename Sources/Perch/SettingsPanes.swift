@@ -539,6 +539,8 @@ struct WidgetsPane: View {
                             ForEach(weather.choices, id: \.self) { hit in
                                 Toggle(hit.title, isOn: Binding(get: { weather.isChosen(hit) }, set: { _ in weather.choose(hit) }))
                             }
+                            // The switch of the pane would take two lines here: a grey name and a line without one.
+                            .toggleStyle(.automatic)
                         }
                         .filmMenu()
                     }
