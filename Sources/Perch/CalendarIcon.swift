@@ -18,11 +18,20 @@ enum CalendarIcon {
 
     /// Today's picture, or nil when macOS's cannot be drawn on: the app then keeps that one.
     static func today(on plain: NSImage) -> NSImage? {
-        // The first language of the Mac, also where Perch itself does not speak it.
-        let locale = Locale(identifier: Locale.preferredLanguages.first ?? "en")
         var weekly = false
         if #available(macOS 26, *) { weekly = true }
         return draw(words(Date(), locale: locale, weekly: weekly), on: plain, weekly: weekly)
+    }
+
+    /// The first language of the Mac, also where Perch itself does not speak it, with the calendar and
+    /// the digits the Mac is set to: these need not be the usual ones of that language.
+    static var locale: Locale {
+        let now = Locale.current
+        var parts = Locale.Components(locale: now)
+        parts.languageComponents = Locale.Language.Components(identifier: Locale.preferredLanguages.first ?? "en")
+        parts.calendar = now.calendar.identifier
+        parts.numberingSystem = now.numberingSystem
+        return Locale(components: parts)
     }
 
     static func words(_ date: Date, locale: Locale, weekly: Bool) -> Words {
