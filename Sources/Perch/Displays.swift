@@ -200,6 +200,7 @@ struct SecondaryDockView: View {
             .environment(\.tile, TileStyle(h: size, look: look))
             .foregroundStyle(Prefs.foreground(tint: Color(hex: look.barHex), opacity: look.barOpacity, blur: look.blur))
             .contextMenu { menu(space) }
+            .takesDraggedApp(into: space)
             .animation(reduceMotion ? nil : Motion.smooth, value: space.tiles)
             .padding(.horizontal, 24)
             .padding(.top, 30)

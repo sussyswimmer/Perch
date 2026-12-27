@@ -210,7 +210,10 @@ struct DraggedApp {
     /// fills the pasteboard once, so one that left Perch and came back still counts, and one from Finder,
     /// even of the same app, never does. Either will do: a click right after the drag is a press more.
     static var current: DraggedApp? {
-        last.flatMap { $0.press == presses || $0.board == NSPasteboard(name: .drag).changeCount ? $0 : nil }
+        guard let last else { return nil }
+        // A count of nought means macOS gives none, and says nothing about the drag.
+        let held = last.press > 0 && last.press == presses
+        return held || last.board == NSPasteboard(name: .drag).changeCount ? last : nil
     }
 
     /// How often the button went down since the Mac started, by the count of macOS.
@@ -233,6 +236,26 @@ struct DraggedApp {
         guard let group else { return false }
         LayoutStore.shared.edit(group) { $0.paths?.removeAll { $0 == path } }
         return true
+    }
+}
+
+/// The bar of a display that is not the main one takes an app out of a group or out of Active Apps,
+/// and nothing from Finder.
+private struct DraggedAppDrop: DropDelegate {
+    let space: DockSpace
+
+    func validateDrop(info: DropInfo) -> Bool { MainActor.assumeIsolated { DraggedApp.current != nil } }
+
+    func performDrop(info: DropInfo) -> Bool {
+        // After the apps there, as on the main display.
+        let last = space.tiles.last { $0.kind == .app } ?? space.tiles.last
+        return MainActor.assumeIsolated { DraggedApp.land(after: last?.id) }
+    }
+}
+
+extension View {
+    func takesDraggedApp(into space: DockSpace) -> some View {
+        onDrop(of: [.fileURL], delegate: DraggedAppDrop(space: space))
     }
 }
 
