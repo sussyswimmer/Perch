@@ -4,5 +4,5 @@
 source .github/app-test/zones/windows/common.sh
 defaults write com.apple.WindowManager EnableTilingByEdgeDrag -bool false; defaults write com.apple.WindowManager EnableTopTilingByEdgeDrag -bool false
 tilekeys; start; closewin
-source $Z/part-switch.sh; source $Z/part-tile.sh
+source $Z/part-swoop.sh
 crashes; quit; hand state

@@ -36,3 +36,6 @@ typed() { : > "$OUT/typed.tmp"; hand type a b c; sleep 0.3; tail -3 "$OUT/$1-key
 feel() { hand arrive key 15; hand arrive move 15; hand arrive click 0 >/dev/null; hand state; }
 SYS="/Library/Application Support/com.apple.TCC/TCC.db"
 giveback() { sudo sqlite3 "$SYS" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified) VALUES('kTCCServiceAccessibility','dev.perch.Perch',0,2,3,1,NULL,NULL,NULL,'UNUSED',NULL,0,$(date +%s));"; sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null; }
+watching() { local i; for i in $(seq 1 "$1"); do echo "  $(date +%T) $(hand arrive key 8) | $(hand arrive move 8) | Perch taps $(hand taps Perch | grep -c ' on ')"; done; }
+words() { local a b; a=$(grep -c KEY "$OUT/$1-keys.log"); hand type a b c d e f; sleep 0.6; b=$(grep -c KEY "$OUT/$1-keys.log"); [ $((b-a)) = 6 ] && pass "6 keys arrive ($2)" || fail "$((b-a)) of 6 keys arrive ($2)"; }
+clicks() { local a b; a=$(grep -c DOWN "$OUT/$1-keys.log"); puppet click 420 420; puppet click 440 440; sleep 0.4; b=$(grep -c DOWN "$OUT/$1-keys.log"); [ $((b-a)) = 2 ] && pass "2 clicks arrive ($2)" || fail "$((b-a)) of 2 clicks arrive ($2)"; }

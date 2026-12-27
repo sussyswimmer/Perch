@@ -1,27 +1,39 @@
+section "the folder of the app is changed while it runs"
+wopen WinA "Alpha one:300,200,700,500"; hand raise WinA "Alpha one"; watching 1; words WinA before; clicks WinA before
+ditto /Applications/Perch.app /tmp/keep.app; ditto /Applications/Perch.app /tmp/other.app; plutil -replace CFBundleVersion -string 99999 /tmp/other.app/Contents/Info.plist; codesign --force -s - /tmp/other.app 2>&1 | tail -1
+rm -rf /Applications/Perch.app; ditto /tmp/other.app /Applications/Perch.app; echo "changed $(date +%T)"; watching 4; words WinA changed; clicks WinA changed
+sudo killall tccd; killall tccd 2>/dev/null; echo "the permission service starts again $(date +%T)"; watching 5; words WinA "and asked again"; clicks WinA "and asked again"; hand state; hand taps Perch
+giveback; echo "permission written again $(date +%T)"; watching 7; words WinA "and given again"; clicks WinA "and given again"; hand state; hand taps Perch; puppet type "hello there"; sleep 1; tail -3 "$OUT/WinA-keys.log"; hand state
+quit || force; echo "ended $(date +%T)"; hand state; watching 1; words WinA "Perch ended"; clicks WinA "Perch ended"; hand state
+rm -rf /Applications/Perch.app; ditto /tmp/keep.app /Applications/Perch.app; giveback; sleep 1; start; watching 1; words WinA "started again"; quit || force
 section "a build that asks this Mac instead of the service"
-R="$PWD"; mkdir -p src/vendor; [ -e "src/vendor/Perch Wheel.app" ] || ditto "/Applications/Perch.app/Contents/Helpers/Perch Wheel.app" "src/vendor/Perch Wheel.app"; [ -e src/vendor/PerchListen ] || cp /Applications/Perch.app/Contents/Helpers/PerchListen src/vendor/PerchListen
-"$P" --swoop-check
+mkdir -p src/vendor; [ -e "src/vendor/Perch Wheel.app" ] || ditto "/Applications/Perch.app/Contents/Helpers/Perch Wheel.app" "src/vendor/Perch Wheel.app"; [ -e src/vendor/PerchListen ] || cp /Applications/Perch.app/Contents/Helpers/PerchListen src/vendor/PerchListen
 sed -i '' 's/var unlocked: Bool { receipt != nil }/var unlocked: Bool { true }/' src/Sources/Perch/License.swift
 sed -i '' -e 's#https://api.anthropic.com/#http://localhost:8099/#' -e 's#https://api.openai.com/#http://localhost:8099/#' -e 's#https://api.deepseek.com/#http://localhost:8099/#' src/Sources/Perch/SwoopBrain.swift
 # the hand of this test is a program, and Swoop listens to people only
 sed -i '' 's/, event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else/ else/' src/Sources/Perch/SwoopHands.swift
+sed -i '' '/let data = item as? Data else/s/return nil/return "made-up-" + owner.rawValue/' src/Sources/Perch/AIAnswers.swift
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads":true}' src/Resources/Info.plist
 git -C src diff --stat; S=$(date +%s); (cd src && ./build.sh > "$OUT/build.txt" 2>&1) || { grep -A8 error: "$OUT/build.txt" | head -40; tail -5 "$OUT/build.txt"; }; echo "built in $(( $(date +%s)-S )) s"
 [ -d src/build/Perch.app ] || { fail "no build"; return 0; }
+SD="$HOME/.perch-signing"; (cd src && bash Scripts/signing.sh) 2>&1 | tail -2
+resign() { security unlock-keychain -p "$(cat "$SD/password")" "$SD/signing.keychain-db" && codesign --force --sign "Perch Local Signing" --keychain "$SD/signing.keychain-db" "$1" 2>&1 | tail -2; codesign -dv "$1" 2>&1 | grep -E "Signature|Authority|CDHash"; }
+resign src/build/Perch.app
 rm -rf /Applications/Perch.app; ditto src/build/Perch.app /Applications/Perch.app; giveback; sleep 1
 python3 $Z/stub.py > "$OUT/stub-err.log" 2>&1 & STUB=$!
-for s in claude openai deepseek; do security add-generic-password -s dev.perch.Perch.ai -a $s -w "test-$s" -A; done
 defaults write $D swoop.enabled -bool true; defaults write $D dockEnabled -bool false; defaults write $D swoop.talk -bool false
-echo '[{"text":"Nothing to do."}]' > ~/script.json; start; closewin; "$P" --swoop-check
+echo '[{"text":"Nothing to do."}]' > ~/script.json; start; "$P" --swoop-check
+settings Swoop; sleep 1; shot swoop-pane; puppet ax dev.perch.Perch 30 | grep -i "textfield\|API key\|Save" | head; F=$(puppet ax dev.perch.Perch 30 | grep "AXTextField/AXSecureTextField" | head -1 | sed -E 's/.*\[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/'); set -- $F
+[ $# = 4 ] && { puppet click $(($1+$3/2)) $(($2+$4/2)); sleep 0.4; puppet type "made-up-claude"; sleep 0.3; puppet key return; sleep 1; }; puppet find "is in the Keychain"; security find-generic-password -s dev.perch.Perch.ai -a claude 2>&1 | grep -E "acct|svce|could not"; shot swoop-key; closewin
 turns() { sleep 0.05; printf '%s' "$1" > ~/script.json; }
 say() { puppet key ctrl+opt+s; sleep 0.7; puppet type "$1"; sleep 0.3; puppet key return; }
 box() { puppet ax dev.perch.Perch 12 | grep -E 'AXStaticText|AXButton|AXTextField' | grep -v 'Perch panel' | cut -c1-260 | head -${1:-12}; }
-await() { local i; for i in $(seq 1 $((${2:-10}*4))); do puppet find "$1" >/dev/null 2>&1 && return 0; sleep 0.25; done; return 1; }
+await() { local i; for i in $(seq 1 $((${2:-10}*4))); do guard 8 puppet find "$1" >/dev/null 2>&1 && return 0; sleep 0.25; done; return 1; }
 hits() { [ -f "$OUT/hits.log" ] && tail -${1:-3} "$OUT/hits.log" || echo "(no hits)"; }
 nhits() { cat "$OUT/hits.log" 2>/dev/null | wc -l | tr -d ' '; }
 mid() { AXAPP=Safari puppet center "$@" | tr ' ' ','; }
 section "a click, words, an answer"
-wopen WinA "Alpha one:300,200,700,500"; hand raise WinA "Alpha one"
+hand raise WinA "Alpha one"
 turns '[{"note":"Clicking into the window","calls":[{"name":"left_click","input":{"coordinate":[600,400]}},{"name":"type","input":{"text":"hello from the stub"}}]},{"delay":1.5,"calls":[{"name":"key","input":{"text":"Return"}},{"name":"left_click","input":{"coordinate":[700,450],"text":"shift"}},{"name":"scroll","input":{"coordinate":[600,400],"scroll_direction":"down","scroll_amount":3}}]},{"delay":1,"text":"I wrote hello."}]'
 puppet key ctrl+opt+s; sleep 0.7; box; shot swoop-line; puppet type "write hello"; sleep 0.3; puppet key return; sleep 1.6; box; shot swoop-working; await "I wrote hello" 20 && pass "it ends with the answer" || fail "no answer in the box"; box; shot swoop-done; grep -v FLAGS "$OUT/WinA-keys.log" | tail -30 | cut -c14-90; hand state; AXAPP=WinA puppet value "" --role AXTextArea
 section "a question goes on from the last"
@@ -39,7 +51,7 @@ turns '[{"note":"Typing much","calls":[{"name":"type","input":{"text":"'$(printf
 section "a word while it works"
 turns '[{"calls":[{"name":"wait","input":{"duration":5}}]},{"text":"Heard it."}]'; say "wait"; sleep 1.5; say "the blue one"; box; await "Heard it" 15; tail -1 "$OUT/stub.log" | grep -o 'the blue one' | head -1; sleep 1
 section "the page"
-open -a Safari http://localhost:8099/page; sleep 5; hand set Safari "Stub page" 100 60 1200 800; sleep 1; shot page; AXAPP=Safari puppet find "Delete" | head; AXAPP=Safari puppet find "Security code"
+open -a Safari http://localhost:8099/page; sleep 8; hand set Safari "*" 100 60 1200 800; hand frame Safari "*"; sleep 1; shot page; AXAPP=Safari puppet find "Delete" | head; AXAPP=Safari puppet find "Security code"
 click_() { echo "[{\"calls\":[{\"name\":\"left_click\",\"input\":{\"coordinate\":[$1]}}]},{\"text\":\"Over.\"}]"; }
 asks_() { # role label : clicks it through Swoop and says whether a question came
   local c n; c=$(mid "$2" --exact --role "$1"); [ -n "$c" ] || { echo "  $2: not found"; return; }; n=$(nhits); turns "$(click_ "$c")"; say "press it"
@@ -49,7 +61,7 @@ asks_() { # role label : clicks it through Swoop and says whether a question cam
 asks_ AXButton Delete shot; asks_ AXButton Delete "" yes; asks_ AXButton "Pay now"; hits; tail -2 "$OUT/stub.log" | grep -o 'The user said[^"]*' 
 for b in Envoyer Supprimer Checkout Subscribe "Complete order" "Start free trial" Confirm "Jetzt kaufen" "Löschen" "送信" Overwrite Reply; do asks_ AXButton "$b"; done; for l in "Delete account" "Delete my whole account" "Place your order now"; do asks_ AXLink "$l"; done
 section "questions switched off"
-defaults write $D swoop.asks -bool false; restart; sleep 1; hand raise Safari "Stub page"; asks_ AXButton Delete; asks_ AXButton "Pay now"; asks_ AXButton "Complete order"; defaults write $D swoop.asks -bool true; restart; sleep 1; hand raise Safari "Stub page"
+defaults write $D swoop.asks -bool false; restart; sleep 1; hand raise Safari "*"; asks_ AXButton Delete; asks_ AXButton "Pay now"; asks_ AXButton "Complete order"; defaults write $D swoop.asks -bool true; restart; sleep 1; hand raise Safari "*"
 section "fields of the page"
 C=$(mid "Security code" --role AXTextField); n=$(nhits); turns "[{\"calls\":[{\"name\":\"left_click\",\"input\":{\"coordinate\":[$C]}},{\"name\":\"type\",\"input\":{\"text\":\"123\"}},{\"name\":\"key\",\"input\":{\"text\":\"Return\"}}]},{\"text\":\"Over.\"}]"; say "fill it in"; sleep 4; box 4; hits 2; await "Over." 6; puppet key esc; sleep 1
 C=$(mid "Message" --role AXTextArea); turns "[{\"calls\":[{\"name\":\"left_click\",\"input\":{\"coordinate\":[$C]}},{\"name\":\"type\",\"input\":{\"text\":\"hello\\\\n\"}}]},{\"text\":\"Over.\"}]"; say "write it"; sleep 3; box 4; shot ask-return; puppet key esc; sleep 2; hits 2; await "Over." 6; sleep 1
@@ -80,5 +92,8 @@ defaults write $D swoop.model deepseek-flash; restart; sleep 1; hand raise WinA 
 turns '[{"calls":[{"name":"left_click","input":{"coordinate":[810,758]}}]},{"calls":[{"name":"left_click","input":{"coordinate":[312,370]}},{"name":"type","input":{"text":"deep"}}]},{"text":"Deep is done."}]'; say "do it"; await "Deep is done" 20 && pass "DeepSeek's form works" || fail "DeepSeek's form"; box 3; grep -E "DOWN|KEY" "$OUT/WinA-keys.log" | tail -5; tail -3 "$OUT/stub.log" | cut -c1-900
 turns '[{"text":"I cannot see pictures."}]'; restart; sleep 1; hand raise WinA "Alpha one"; say "do it"; sleep 5; box 3
 section "Perch ends while it works"
-defaults write $D swoop.model claude-opus-5-6; restart; sleep 1; hand raise WinA "Alpha one"; turns '[{"calls":[{"name":"wait","input":{"duration":20}}]}]'; say "wait"; sleep 2; quit; hand state; hand arrive key 8; crashes; kill $STUB
-rm -rf src/build
+defaults write $D swoop.model claude-opus-5-6; restart; sleep 1; hand raise WinA "Alpha one"; turns '[{"calls":[{"name":"wait","input":{"duration":20}}]}]'; say "wait"; sleep 2; quit; hand state; hand arrive key 8
+section "the next version of the same maker reads the key"
+plutil -replace CFBundleVersion -string 99999 src/build/Perch.app/Contents/Info.plist; resign src/build/Perch.app; rm -rf /Applications/Perch.app; ditto src/build/Perch.app /Applications/Perch.app; start; hand raise WinA "Alpha one"; turns '[{"text":"Read it."}]'
+say "hello"; sleep 4; shot next-version; puppet windows | grep -i "security\|agent" | head -3; T0=$(date +%s); guard 20 puppet find "Read it" | head -1; echo "Perch answered after $(( $(date +%s)-T0 )) s"; hand arrive key 8
+crashes; kill $STUB; rm -rf src/build
