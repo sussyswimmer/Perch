@@ -284,7 +284,8 @@ in front a moment before, and text that is plainly a key or a token (a private k
 shapes). The list starts with the common password managers and is edited in Settings. This is a filter, not a
 guarantee: a password copied in an app that is not on the list, and that does not mark it, is kept like any text.
 The history is a JSON file, with pictures and long texts beside it, in `~/Library/Application Support/Perch/Clips`, readable only by your
-user, left out of backups, not encrypted. A clip that is not starred or in a folder goes after 30 days.
+user, left out of backups, not encrypted. A clip that is not starred or in a folder goes after 30 days. If the file is
+damaged, the clips that still read go on and the file stays beside the new one as `index-unreadable-<time>.json`.
 Titles and pictures for copied links are off by default, because loading a page opens the link once. With the
 setting on, Perch still skips any address with a query or a fragment, where a one-time token would be.
 

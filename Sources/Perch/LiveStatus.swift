@@ -387,90 +387,51 @@ struct HookText {
 
     // MARK: Where it is
 
-    private static let open = UInt8(ascii: "{"), list = UInt8(ascii: "["), quote = UInt8(ascii: "\"")
-    private static func isSpace(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || byte == 10 || byte == 13 }
-
-    private func skip(_ start: Int) -> Int {
-        var at = start
-        while at < bytes.count, Self.isSpace(bytes[at]) { at += 1 }
-        return at
-    }
-
-    /// The place behind the value that starts here.
-    private func end(_ start: Int) -> Int? {
-        guard start < bytes.count else { return nil }
-        var at = start, depth = 0
-        repeat {
-            switch bytes[at] {
-            case Self.quote:
-                at += 1
-                while at < bytes.count, bytes[at] != Self.quote { at += bytes[at] == UInt8(ascii: "\\") ? 2 : 1 }
-            case Self.open, Self.list: depth += 1
-            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
-            default:
-                // A number, true, false or null, or what stands between the values.
-                if depth == 0 {
-                    while at < bytes.count, !Self.isSpace(bytes[at]), !",]}".utf8.contains(bytes[at]) { at += 1 }
-                    return at
-                }
-            }
-            at += 1
-        } while depth > 0 && at < bytes.count
-        return depth == 0 && at <= bytes.count ? at : nil
-    }
-
     private var root: Range<Int>? {
-        // Some editors put a mark of three bytes in front.
-        let start = skip(bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0)
-        return end(start).map { start ..< $0 }
+        let start = JSONText.start(of: bytes)
+        return JSONText.end(of: bytes, at: start).map { start ..< $0 }
     }
 
     /// What is in an object or a list, or nil when it is not one.
     private func parts(_ range: Range<Int>, of kind: UInt8) -> [Part]? {
         guard bytes[range.lowerBound] == kind else { return nil }
         var out: [Part] = []
-        var at = skip(range.lowerBound + 1)
+        var at = JSONText.skip(bytes, range.lowerBound + 1)
         while at < range.upperBound - 1 {
             var part = Part(start: at, value: at ..< at)
-            if kind == Self.open {
-                guard bytes[at] == Self.quote, let after = end(at), let key = string(at ..< after) else { return nil }
-                let colon = skip(after)
-                guard colon < range.upperBound, bytes[colon] == UInt8(ascii: ":") else { return nil }
-                part.key = key
-                at = skip(colon + 1)
+            if kind == JSONText.object {
+                guard let name = JSONText.key(of: bytes, at: at) else { return nil }
+                part.key = name.key
+                at = name.value
             }
-            guard let after = end(at), after > at else { return nil }
+            guard let after = JSONText.end(of: bytes, at: at), after > at else { return nil }
             part.value = at ..< after
             out.append(part)
-            at = skip(after)
+            at = JSONText.skip(bytes, after)
             guard at < range.upperBound - 1 else { break }
             // A comma with nothing behind it is not JSON, though some readers let it pass.
             guard bytes[at] == UInt8(ascii: ",") else { return nil }
-            at = skip(at + 1)
+            at = JSONText.skip(bytes, at + 1)
             guard at < range.upperBound - 1 else { return nil }
         }
         return out
-    }
-
-    private func string(_ range: Range<Int>) -> String? {
-        (try? JSONSerialization.jsonObject(with: Data([Self.list] + bytes[range] + [UInt8(ascii: "]")])) as? [Any])?.first as? String
     }
 
     // MARK: Taking out
 
     /// A piece of the text to take out: a hook of Perch that is not wanted, with all that held only it.
     private func unwanted(_ wanted: [(event: String, command: String)], mark: String) -> Range<Int>? {
-        guard let root, let members = parts(root, of: Self.open), let at = members.firstIndex(where: { $0.key == "hooks" }),
-              let events = parts(members[at].value, of: Self.open) else { return nil }
+        guard let root, let members = parts(root, of: JSONText.object), let at = members.firstIndex(where: { $0.key == "hooks" }),
+              let events = parts(members[at].value, of: JSONText.object) else { return nil }
         for (number, event) in events.enumerated() {
             var seen = false
-            let entries = parts(event.value, of: Self.list) ?? []
+            let entries = parts(event.value, of: JSONText.list) ?? []
             for (row, entry) in entries.enumerated() {
-                guard let inside = parts(entry.value, of: Self.open)?.first(where: { $0.key == "hooks" })?.value else { continue }
-                let hooks = parts(inside, of: Self.list) ?? []
+                guard let inside = parts(entry.value, of: JSONText.object)?.first(where: { $0.key == "hooks" })?.value else { continue }
+                let hooks = parts(inside, of: JSONText.list) ?? []
                 for (place, hook) in hooks.enumerated() {
-                    guard let line = parts(hook.value, of: Self.open)?.first(where: { $0.key == "command" })?.value,
-                          let command = string(line), command.contains(mark) else { continue }
+                    guard let line = parts(hook.value, of: JSONText.object)?.first(where: { $0.key == "command" })?.value,
+                          let command = JSONText.string(bytes[line]), command.contains(mark) else { continue }
                     if !seen, wanted.contains(where: { $0.event == event.key && $0.command == command }) {
                         seen = true
                         continue
@@ -497,7 +458,7 @@ struct HookText {
     private typealias Line = (depth: Int, text: String)
 
     private mutating func add(_ event: String, _ command: String) -> Bool {
-        guard let root, let members = parts(root, of: Self.open),
+        guard let root, let members = parts(root, of: JSONText.object),
               let line = try? JSONSerialization.data(withJSONObject: [command], options: .withoutEscapingSlashes) else { return false }
         let entry: [Line] = [
             (0, "{"), (1, "\"hooks\": ["), (2, "{"), (3, "\"type\": \"command\","),
@@ -508,12 +469,12 @@ struct HookText {
             insert(Self.wrap("\"hooks\": {", whole, "}"), into: root, holding: members)
             return true
         }
-        guard let events = parts(hooks, of: Self.open) else { return false }
+        guard let events = parts(hooks, of: JSONText.object) else { return false }
         guard let list = events.first(where: { $0.key == event })?.value else {
             insert(whole, into: hooks, holding: events)
             return true
         }
-        guard let entries = parts(list, of: Self.list) else { return false }
+        guard let entries = parts(list, of: JSONText.list) else { return false }
         insert(entry, into: list, holding: entries)
         return true
     }
@@ -548,7 +509,7 @@ struct HookText {
 
     private func space(before place: Int) -> [UInt8] {
         var at = place
-        while at > 0, Self.isSpace(bytes[at - 1]) { at -= 1 }
+        while at > 0, JSONText.isSpace(bytes[at - 1]) { at -= 1 }
         return Array(bytes[at ..< place])
     }
 
@@ -559,10 +520,89 @@ struct HookText {
 
     /// How far one level goes in: as far as the first member of the file.
     private var unit: String {
-        guard let root, let first = parts(root, of: Self.open)?.first else { return "  " }
+        guard let root, let first = parts(root, of: JSONText.object)?.first else { return "  " }
         let lead = space(before: first.start)
         guard let line = lead.lastIndex(of: 10) else { return "  " }
         return String(decoding: lead[(line + 1)...], as: UTF8.self)
+    }
+}
+
+/// Finds its way in the bytes of a JSON text, also of one that is cut short.
+enum JSONText {
+    static let object = UInt8(ascii: "{"), list = UInt8(ascii: "["), quote = UInt8(ascii: "\"")
+
+    static func isSpace(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || byte == 10 || byte == 13 }
+
+    static func skip(_ bytes: [UInt8], _ start: Int) -> Int {
+        var at = start
+        while at < bytes.count, isSpace(bytes[at]) { at += 1 }
+        return at
+    }
+
+    /// Where the text begins. Some editors put a mark of three bytes in front.
+    static func start(of bytes: [UInt8]) -> Int { skip(bytes, bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0) }
+
+    /// The place behind the value that starts here. nil when the text ends before it does.
+    static func end(of bytes: [UInt8], at start: Int) -> Int? {
+        guard start < bytes.count else { return nil }
+        var at = start, depth = 0
+        repeat {
+            switch bytes[at] {
+            case quote:
+                at += 1
+                while at < bytes.count, bytes[at] != quote { at += bytes[at] == UInt8(ascii: "\\") ? 2 : 1 }
+            case object, list: depth += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+            default:
+                // A number, true, false or null, or what stands between the values.
+                if depth == 0 {
+                    while at < bytes.count, !isSpace(bytes[at]), !",]}".utf8.contains(bytes[at]) { at += 1 }
+                    return at
+                }
+            }
+            at += 1
+        } while depth > 0 && at < bytes.count
+        return depth == 0 && at <= bytes.count ? at : nil
+    }
+
+    static func string(_ bytes: ArraySlice<UInt8>) -> String? {
+        (try? JSONSerialization.jsonObject(with: Data([list] + bytes + [UInt8(ascii: "]")])) as? [Any])?.first as? String
+    }
+
+    /// The name of a member and where its value starts.
+    static func key(of bytes: [UInt8], at start: Int) -> (key: String, value: Int)? {
+        guard start < bytes.count, bytes[start] == quote, let after = end(of: bytes, at: start), let key = string(bytes[start ..< after]) else { return nil }
+        let colon = skip(bytes, after)
+        guard colon < bytes.count, bytes[colon] == UInt8(ascii: ":") else { return nil }
+        return (key, skip(bytes, colon + 1))
+    }
+
+    /// The members of the object the text is, as far as it goes.
+    static func members(of bytes: [UInt8], _ tell: (String, Int) -> Void) {
+        var at = start(of: bytes)
+        guard at < bytes.count, bytes[at] == object else { return }
+        at = skip(bytes, at + 1)
+        while let member = key(of: bytes, at: at) {
+            tell(member.key, member.value)
+            guard let after = end(of: bytes, at: member.value) else { return }
+            at = skip(bytes, after)
+            guard at < bytes.count, bytes[at] == UInt8(ascii: ",") else { return }
+            at = skip(bytes, at + 1)
+        }
+    }
+
+    /// The whole entries of the list that starts here.
+    static func entries(of bytes: [UInt8], at start: Int) -> [Range<Int>] {
+        guard start < bytes.count, bytes[start] == list else { return [] }
+        var out: [Range<Int>] = []
+        var at = skip(bytes, start + 1)
+        while at < bytes.count, bytes[at] != UInt8(ascii: "]"), let after = end(of: bytes, at: at), after > at {
+            out.append(at ..< after)
+            at = skip(bytes, after)
+            guard at < bytes.count, bytes[at] == UInt8(ascii: ",") else { break }
+            at = skip(bytes, at + 1)
+        }
+        return out
     }
 }
 

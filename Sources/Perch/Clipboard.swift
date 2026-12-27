@@ -135,6 +135,8 @@ final class ClipboardService: ObservableObject {
 
     static var directory: URL { LayoutStore.directory.appendingPathComponent("Clips", isDirectory: true) }
     private static var indexURL: URL { directory.appendingPathComponent("index.json") }
+    /// How the name of a history begins that did not read.
+    nonisolated private static let unreadable = "index-unreadable-"
 
     private init() {
         excluded = UserDefaults.standard.stringArray(forKey: "clips.excluded") ?? Self.defaultExcluded
@@ -183,21 +185,74 @@ final class ClipboardService: ObservableObject {
     private func load() {
         guard !loaded else { return }
         loaded = true
-        guard let data = try? Data(contentsOf: Self.indexURL), let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
-        clips = index.clips
-        folders = index.folders
+        guard FileManager.default.fileExists(atPath: Self.indexURL.path) else { return }
+        let data = try? Data(contentsOf: Self.indexURL)
+        var index = data.flatMap { try? JSONDecoder().decode(Index.self, from: $0) }
+        if index == nil {
+            // A history this version cannot read is kept beside the new one, never overwritten. The
+            // clips in it that do read go on.
+            let aside = Self.directory.appendingPathComponent(Self.unreadable + "\(Int(Date().timeIntervalSince1970)).json")
+            guard (try? FileManager.default.moveItem(at: Self.indexURL, to: aside)) != nil else {
+                // It cannot be put aside either: saveNow() then leaves it alone.
+                loaded = false
+                return
+            }
+            index = Self.readable(in: data ?? Data())
+            save()
+        }
+        clips = index?.clips ?? []
+        folders = index?.folders ?? []
         let before = clips.count
         trim()
         if clips.count != before { save() }
-        // A long text is written before its clip. If Perch ended in between, no clip names the file,
-        // and nothing else would ever remove it.
-        let named = Set(clips.compactMap(\.full))
-        let folder = Self.directory
-        disk.async {
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            where name.hasSuffix(".txt") && UUID(uuidString: String(name.dropLast(4))) != nil && !named.contains(name) {
-                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        removeStrays()
+    }
+
+    /// What still reads of a history that does not as a whole: the file was cut short, or holds a
+    /// clip of a kind only a later Perch knows.
+    private static func readable(in data: Data) -> Index {
+        let bytes = Array(data)
+        var out = Index(clips: [], folders: [])
+        JSONText.members(of: bytes) { key, start in
+            guard key == "clips" || key == "folders" else { return }
+            for entry in JSONText.entries(of: bytes, at: start) {
+                if key == "folders", let name = JSONText.string(bytes[entry]) { out.folders.append(name) }
+                if key == "clips", let clip = try? JSONDecoder().decode(Clip.self, from: Data(bytes[entry])) { out.clips.append(clip) }
             }
+        }
+        // The list of folders may be in the part that is gone. The clips name theirs.
+        for name in out.clips.compactMap(\.folder) where !out.folders.contains(name) { out.folders.append(name) }
+        return out
+    }
+
+    /// A long text or a picture is written before its clip. If Perch ended in between, no clip names
+    /// the file, and nothing else would ever remove it. One that a history put aside names stays.
+    private func removeStrays() {
+        let named = Set(clips.flatMap { [$0.image, $0.preview, $0.full].compactMap { $0 } })
+        let folder = Self.directory
+        let started = Date()
+        disk.async {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            let strays = files.filter { !named.contains($0) && Self.isOwnFile($0) }
+            guard !strays.isEmpty else { return }
+            let aside = files.filter { $0.hasPrefix(Self.unreadable) }.compactMap { try? Data(contentsOf: folder.appendingPathComponent($0)) }
+            for name in strays where !aside.contains(where: { $0.range(of: Data(name.utf8)) != nil }) {
+                let file = folder.appendingPathComponent(name)
+                // One written since the list was made has its clip on the way.
+                guard let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
+                      written < started.addingTimeInterval(-60) else { continue }
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+
+    /// The names Perch gives to the files beside the history.
+    nonisolated private static func isOwnFile(_ name: String) -> Bool {
+        let base = (name as NSString).deletingPathExtension
+        switch (name as NSString).pathExtension {
+        case "txt", "preview": return UUID(uuidString: base) != nil
+        case "png": return UUID(uuidString: base.hasPrefix("shot-") ? String(base.dropFirst(5)) : base) != nil
+        default: return false
         }
     }
 
