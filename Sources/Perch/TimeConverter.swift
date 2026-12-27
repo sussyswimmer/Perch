@@ -249,6 +249,7 @@ struct TimeConverterTile: View {
 final class WheelSteps {
     private var monitor: Any?
     private var carried: CGFloat = 0
+    var running: Bool { monitor != nil }
 
     func start(_ step: @escaping (Int) -> Void) {
         stop()
