@@ -61,6 +61,7 @@ struct HoverTracker: NSViewRepresentable {
 
         /// Tells the views of a window where the pointer is, as far as macOS did not. It can stay silent
         /// when the pointer comes to rest on a tile at once, or when a list is scrolled under it.
+        /// `shown` is false for a dock that is hidden or still on its way: its tiles only pass the pointer.
         static func check(_ window: NSWindow, shown: Bool = true) {
             // During a drag nothing is said, as macOS does it.
             guard NSEvent.pressedMouseButtons == 0 else { return }
@@ -77,6 +78,8 @@ struct HoverTracker: NSViewRepresentable {
         }
 
         private func tell(_ there: Bool) {
+            // Once each time: macOS often says it a moment after the check has.
+            guard there != inside else { return }
             inside = there
             onChange?(there)
         }

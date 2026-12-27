@@ -160,7 +160,7 @@ final class DockController {
             DockUI.shared.draggingTile = nil
         }
         let mouse = NSEvent.mouseLocation
-        HoverTracker.TrackingView.check(panel, shown: !hidden)
+        HoverTracker.TrackingView.check(panel, shown: !hidden && abs(panel.frame.minY - place.minY) < 1)
         if let pictures = PreviewController.shared.panel, pictures.isVisible { HoverTracker.TrackingView.check(pictures) }
         // Safety net: close a preview the pointer has left, even if a mouse-exit was never delivered.
         if let previewFrame = PreviewController.shared.visibleFrame {

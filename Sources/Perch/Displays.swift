@@ -255,7 +255,7 @@ final class SecondaryDocks: ObservableObject {
         let prefs = Prefs.shared
         let mouse = NSEvent.mouseLocation
         for dock in docks.values {
-            HoverTracker.TrackingView.check(dock.panel, shown: !dock.hidden)
+            HoverTracker.TrackingView.check(dock.panel, shown: !dock.hidden && abs(dock.panel.frame.minY - dock.frame.minY) < 1)
             guard prefs.autohide else {
                 if dock.hidden { set(dock, hidden: false) }
                 continue
