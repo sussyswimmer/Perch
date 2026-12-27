@@ -293,11 +293,17 @@ enum FinderExtras {
     tell application "Finder"
         set out to ""
         repeat with one in (selection as alias list)
-            set out to out & POSIX path of one & linefeed
+            set out to out & POSIX path of one & "//" & linefeed & "//"
         end repeat
         return out
     end tell
     """
+
+    /// The paths in that answer. A name can have a line break in it, but no path has two slashes in
+    /// a row, so those around the break tell where one path ends.
+    nonisolated static func selected(_ answer: String) -> [URL] {
+        answer.components(separatedBy: "//\n//").filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
+    }
 
     static func invertSelection() {
         let source = """
@@ -316,8 +322,8 @@ enum FinderExtras {
 
     static func moveOrCopy(copy: Bool) {
         TweakScript.run(selectionScript, failure: "Could not read Finder's selection") { answer in
-            let paths = (answer ?? "").split(separator: "\n").map(String.init).filter { $0.hasPrefix("/") }
-            guard !paths.isEmpty else {
+            let items = selected(answer ?? "")
+            guard !items.isEmpty else {
                 if answer != nil { Tweaks.say("folder", "Nothing is selected in Finder") }
                 return
             }
@@ -327,26 +333,13 @@ enum FinderExtras {
             panel.canCreateDirectories = true
             panel.allowsMultipleSelection = false
             panel.prompt = copy ? "Copy Here" : "Move Here"
-            panel.message = (copy ? "Copy " : "Move ") + (paths.count == 1 ? (paths[0] as NSString).lastPathComponent : String(paths.count) + " items")
+            panel.message = (copy ? "Copy " : "Move ") + (items.count == 1 ? items[0].lastPathComponent : String(items.count) + " items")
             NSApp.activate(ignoringOtherApps: true)
             guard panel.runModal() == .OK, let folder = panel.url else { return }
             DispatchQueue.global(qos: .userInitiated).async {
-                var failed = 0
-                for path in paths {
-                    let from = URL(fileURLWithPath: path)
-                    let to = FinderExtras.free(folder.appendingPathComponent(from.lastPathComponent))
-                    do {
-                        if copy { try FileManager.default.copyItem(at: from, to: to) } else { try FileManager.default.moveItem(at: from, to: to) }
-                    } catch {
-                        failed += 1
-                    }
-                }
-                let missed = failed
+                let said = FolderMove.run(items, to: folder, copy: copy).said
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        let done = paths.count - missed
-                        Tweaks.say(copy ? "doc.on.doc.fill" : "folder.fill", (copy ? "Copied " : "Moved ") + String(done) + (done == 1 ? " item" : " items"), missed > 0 ? String(missed) + " could not be reached" : folder.lastPathComponent)
-                    }
+                    MainActor.assumeIsolated { Tweaks.say(copy ? "doc.on.doc.fill" : "folder.fill", said.title, said.detail) }
                 }
             }
         }
@@ -399,6 +392,88 @@ enum FinderExtras {
     private static func looksLikeMarkdown(_ text: String) -> Bool {
         let lines = text.split(whereSeparator: \.isNewline).prefix(40)
         return lines.contains { $0.hasPrefix("# ") || $0.hasPrefix("## ") || $0.hasPrefix("- ") || $0.hasPrefix("* ") || $0.hasPrefix("```") } || text.contains("](")
+    }
+}
+
+// MARK: Move to and copy to
+
+/// Items on their way to a folder, and what came of it.
+struct FolderMove {
+    /// A folder does not go into itself or into a folder inside it: a copy would find its own copy in
+    /// there and copy that too, over and over. An item moved to the folder it is in stays as it is.
+    enum Way: Equatable { case goes, stays, inside }
+
+    let copy: Bool
+    let folder: String
+    var done = 0
+    var failed = 0
+    /// The names of the items that were left alone, by the reason.
+    var inside: [String] = []
+    var stayed: [String] = []
+
+    static func run(_ items: [URL], to folder: URL, copy: Bool) -> FolderMove {
+        var result = FolderMove(copy: copy, folder: folder.lastPathComponent)
+        for item in items {
+            switch way(of: item, to: folder, copy: copy) {
+            case .inside: result.inside.append(item.lastPathComponent)
+            case .stays: result.stayed.append(item.lastPathComponent)
+            case .goes:
+                let target = FinderExtras.free(folder.appendingPathComponent(item.lastPathComponent))
+                do {
+                    if copy { try FileManager.default.copyItem(at: item, to: target) } else { try FileManager.default.moveItem(at: item, to: target) }
+                    result.done += 1
+                } catch {
+                    result.failed += 1
+                }
+            }
+        }
+        return result
+    }
+
+    static func way(of item: URL, to folder: URL, copy: Bool) -> Way {
+        if let own = Spot(item.path, link: true), own.folder {
+            // From the folder up to the top of the disk, along where it really is.
+            var path = folder.path
+            if let real = realpath(folder.path, nil) {
+                path = String(cString: real)
+                free(real)
+            }
+            while true {
+                if Spot(path) == own { return .inside }
+                let up = (path as NSString).deletingLastPathComponent
+                if up == path || up.isEmpty { break }
+                path = up
+            }
+        }
+        if !copy, let here = Spot(item.deletingLastPathComponent().path), here == Spot(folder.path) { return .stays }
+        return .goes
+    }
+
+    /// A file or folder as the disk knows it. One folder has many paths: in capitals, through a link,
+    /// with /private in front. Its number on its disk is always the same.
+    private struct Spot: Equatable {
+        let disk: Int64
+        let number: UInt64
+        let folder: Bool
+
+        /// `link`: a link counts as itself, not as what it leads to.
+        init?(_ path: String, link: Bool = false) {
+            var info = stat()
+            guard (link ? lstat(path, &info) : stat(path, &info)) == 0 else { return nil }
+            disk = Int64(info.st_dev)
+            number = UInt64(info.st_ino)
+            folder = info.st_mode & S_IFMT == S_IFDIR
+        }
+    }
+
+    /// What the notice says after it.
+    var said: (title: String, detail: String) {
+        var notes: [String] = []
+        if inside.count == 1 { notes.append(inside[0] + " cannot go into itself") } else if inside.count > 1 { notes.append(String(inside.count) + " folders cannot go into themselves") }
+        if stayed.count == 1 { notes.append(stayed[0] + " is already in " + folder) } else if stayed.count > 1 { notes.append(String(stayed.count) + " are already in " + folder) }
+        if failed > 0 { notes.append(String(failed) + " could not be reached") }
+        let title = done == 0 ? (copy ? "Nothing was copied" : "Nothing was moved") : (copy ? "Copied " : "Moved ") + String(done) + (done == 1 ? " item" : " items")
+        return (title, notes.isEmpty ? folder : notes.joined(separator: ", "))
     }
 }
 
