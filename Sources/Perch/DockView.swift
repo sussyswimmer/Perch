@@ -123,8 +123,10 @@ struct DockView: View {
             if DraggedApp.land() { return true }
             loadURLs(providers) { url in
                 if !url.isFileURL {
-                    // An address dragged from a browser becomes a link tile.
-                    if !store.tiles.contains(where: { $0.kind == .link && $0.path == url.absoluteString }) {
+                    // An address dragged from a browser becomes a link tile, unless no link tile opens it.
+                    if LinkIcons.refusal(url.absoluteString) != nil {
+                        NoticeCenter.shared.post(.info(symbol: "link", title: "Not added to the dock", detail: "A link does not open this address"), hold: 4)
+                    } else if !store.tiles.contains(where: { $0.kind == .link && $0.path == url.absoluteString }) {
                         store.add(.link, path: url.absoluteString)
                     }
                 } else if url.pathExtension == "app" {

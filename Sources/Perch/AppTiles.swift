@@ -55,11 +55,17 @@ enum TilePrompt {
         alert.window.initialFirstResponder = addressField
         NotchController.shared.collapseAll()
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let typed = addressField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty else { return nil }
-        let label = nameField.stringValue.trimmingCharacters(in: .whitespaces)
-        return (label.isEmpty ? nil : label, typed)
+        while alert.runModal() == .alertFirstButtonReturn {
+            let typed = addressField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            // An address a tile would not open is said here, and what was typed stays to be put right.
+            if let reason = LinkIcons.refusal(typed) {
+                alert.informativeText = reason
+                continue
+            }
+            let label = nameField.stringValue.trimmingCharacters(in: .whitespaces)
+            return (label.isEmpty ? nil : label, typed)
+        }
+        return nil
     }
 }
 
@@ -520,6 +526,9 @@ final class LinkIcons: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
+        // "file:/etc/hosts" is no web address either; "nas:8080" is.
+        let parts = lower.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        if parts.count > 1, refused.contains(String(parts[0])), parts[1].first?.isNumber != true { return nil }
         var made: URL?
         if trimmed.contains("://") || lower.hasPrefix("mailto:") || lower.hasPrefix("tel:") {
             made = URL(string: trimmed)
@@ -527,8 +536,18 @@ final class LinkIcons: ObservableObject {
             let local = lower.hasPrefix("localhost") || lower.hasPrefix("127.0.0.1")
             made = URL(string: (local ? "http://" : "https://") + trimmed)
         }
-        guard let url = made, let scheme = url.scheme?.lowercased(), !refused.contains(scheme) else { return nil }
+        guard let url = made, let scheme = url.scheme?.lowercased(), !scheme.isEmpty, !refused.contains(scheme) else { return nil }
+        if ["http", "https"].contains(scheme), url.host?.isEmpty != false { return nil }
         return url
+    }
+
+    /// Why a link tile cannot have an address, for the person who typed it. Nil when it can.
+    nonisolated static func refusal(_ text: String) -> String? {
+        guard url(text) == nil else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scheme = trimmed.split(separator: ":", maxSplits: 1).first.map { $0.lowercased() } ?? ""
+        if refused.contains(scheme) { return "A link does not open " + scheme + ": addresses. Type a web address, such as example.com/page." }
+        return "This is not an address Perch can open. Type a web address, such as example.com/page, or one that opens an app, with :// in it."
     }
 
     private static func fileName(_ host: String) -> String {
