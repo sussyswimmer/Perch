@@ -302,6 +302,8 @@ enum AppLeftovers {
         }
         if folder == "HTTPStorages", id.hasSuffix(".binarycookies") { id.removeLast(".binarycookies".count) }
         if folder == "Group Containers" {
+            // An app can use one that does not carry its identifier: its signature names it.
+            if apps.apps.contains(where: { $0.groups.contains(name) }) { return nil }
             let parts = id.split(separator: ".", maxSplits: 1).map(String.init)
             if parts.count == 2, teamShaped(parts[0]) {
                 return apps.teams.contains(parts[0]) || apps.owns(parts[1]) ? nil : id
@@ -463,6 +465,16 @@ enum AppLeftovers {
                 if real, elsewhere(id, besides: own) != nil { return true }
             }
             return false
+        }
+    }
+
+    /// The signatures of the apps in the app folders now. Slower to read than their identifiers, so this
+    /// is asked only for a shared container.
+    static func signatures(_ context: CleanupContext) -> [(id: String, team: String?, groups: [String])] {
+        everyApp(context).compactMap { url in
+            guard let id = bundleID(of: url)?.lowercased() else { return nil }
+            let signed = signature(of: url)
+            return (id, signed.team, signed.groups)
         }
     }
 

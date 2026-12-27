@@ -363,12 +363,18 @@ enum CleanupTrash {
         let agents = context.library("LaunchAgents").standardizedFileURL.path
         var tops: [CleanupCategory: Set<String>] = [:]
         lazy var installed = AppLeftovers.installed(context)
+        lazy var signatures = AppLeftovers.signatures(context)
         func mayGo(_ target: URL, _ row: CleanupItem) -> Bool {
             let places = tops[row.category] ?? CleanupGuard.tops(row.category, in: context)
             tops[row.category] = places
             guard CleanupGuard.movable(target, in: context), CleanupGuard.fits(target, row.category, app: row.ownerURL, tops: places) else { return false }
             guard row.category == .uninstall || row.category == .leftovers, target.standardizedFileURL.path != row.ownerURL?.standardizedFileURL.path else { return true }
-            return !AppLeftovers.belongsToAnother(target, owner: row.category == .uninstall ? row.ownerID : nil, installed: installed, real: context.real)
+            let own = row.category == .uninstall ? row.ownerID : nil
+            guard !AppLeftovers.belongsToAnother(target, owner: own, installed: installed, real: context.real) else { return false }
+            // Only signatures say who shares a container. A row that named the others was ticked by hand, so it goes.
+            guard target.deletingLastPathComponent().lastPathComponent == "Group Containers", own == nil || row.confidence == .certain else { return true }
+            let name = target.lastPathComponent, team = String(name.prefix { $0 != "." })
+            return !signatures.contains { $0.id != own?.lowercased() && ($0.groups.contains(name) || (own == nil && $0.team == team)) }
         }
         for row in rows where row.selectable {
             if row.category == .appCaches, context.user(of: row.url.lastPathComponent, ownerID: row.ownerID) != nil {
