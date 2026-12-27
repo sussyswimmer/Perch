@@ -174,7 +174,8 @@ final class PreviewController: ObservableObject {
     private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 320_000_000)
+            // Long enough to cross the Space numbers on the way up to the pictures.
+            try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
             self?.close()
         }

@@ -154,7 +154,9 @@ final class DockController {
         }
         let iconSize = model.iconSize(preferred: Prefs.shared.iconSize, spacing: Prefs.shared.spacing)
         let headroom = DockMetrics.headroom(iconSize: iconSize)
-        let bar = NSRect(x: frame.minX, y: screen.minY, width: frame.width, height: max(frame.height - headroom, 20))
+        // The Space numbers belong to it: the dock must not leave from under a click on one.
+        let strip = Prefs.shared.showSpaces ? DockMetrics.stripGap + DockMetrics.stripHeight : 0
+        let bar = NSRect(x: frame.minX, y: screen.minY, width: frame.width, height: max(frame.height - headroom, 20) + strip)
         // A preview holds the dock open only while the pointer is on it or on its way to it.
         let onPreview = PreviewController.shared.visibleFrame?.insetBy(dx: -16, dy: -16).contains(mouse) ?? false
         let ui = DockUI.shared

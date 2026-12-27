@@ -22,12 +22,14 @@ struct DockView: View {
     var body: some View {
         let size = model.iconSize(preferred: prefs.iconSize, spacing: prefs.spacing)
         let tiles = store.visibleTiles(editing: ui.editing, playing: media.now != nil)
-        bar(tiles: tiles, size: size)
+        var style = TileStyle(h: size, look: store.look)
+        if prefs.showSpaces { style.numbersEnd = DockMetrics.numbersEnd(spaces: store.spaces.count) }
+        return bar(tiles: tiles, size: size)
             // The strip sits in the room above the bar and takes the bar's width.
             .padding(.top, DockMetrics.stripHeight + DockMetrics.stripGap)
             .overlay(alignment: .top) { strip }
             .onHoverAlways { pointerInside = $0 }
-            .environment(\.tile, TileStyle(h: size, look: store.look))
+            .environment(\.tile, style)
             .foregroundStyle(prefs.foreground)
             .animation(Motion.smooth, value: model.items)
             .animation(reduceMotion ? nil : Motion.smooth, value: tiles)
@@ -416,7 +418,7 @@ struct AppTile: View {
             .onHoverAlways { hoverChanged($0) }
             .overlay(alignment: .top) {
                 if hovering && !(prefs.previews && running) {
-                    NameBubble(text: model.name(for: item.path)).offset(y: -(size * (scale - 1)) - 30)
+                    TileName(text: model.name(for: item.path), lift: size * (scale - 1))
                 }
             }
             .overlay(alignment: .bottom) {
@@ -499,7 +501,7 @@ struct AppTile: View {
         let lift = prefs.magnify ? size * (prefs.magnifyScale - 1) : 0
         let anchor = CGPoint(
             x: panelFrame.minX + frame.midX,
-            y: panelFrame.maxY - frame.minY + lift + 10
+            y: panelFrame.maxY - frame.minY + DockMetrics.previewFoot(lift: lift)
         )
         previews.iconEntered(
             id: item.id,
