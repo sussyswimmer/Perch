@@ -780,7 +780,9 @@ final class WindowDragSnap {
         if wanted, monitors.isEmpty {
             if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp], handler: { event in
                 let type = event.type
-                MainActor.assumeIsolated { WindowDragSnap.shared.pointer(type) }
+                // On the screen: the event is not one of a window of Perch.
+                let place = event.locationInWindow
+                MainActor.assumeIsolated { WindowDragSnap.shared.pointer(type, at: place) }
             }) { monitors.append(monitor) }
         } else if !wanted, !monitors.isEmpty {
             stop()
@@ -794,11 +796,12 @@ final class WindowDragSnap {
         WindowPreview.shared.hide()
     }
 
-    private func pointer(_ type: NSEvent.EventType) {
+    private func pointer(_ type: NSEvent.EventType, at place: CGPoint) {
         let mouse = NSEvent.mouseLocation
         switch type {
         case .leftMouseDown:
-            drag = Drag(start: mouse)
+            // Perch may hear of it a little late, with the pointer on its way.
+            drag = Drag(start: place)
             turn += 1
         case .leftMouseDragged:
             guard var now = drag else { return }
@@ -812,7 +815,8 @@ final class WindowDragSnap {
                 let point = CGPoint(x: mouse.x, y: AXWindow.mainHeight - mouse.y)
                 if let window = AXWindow.at(point, silent: &now.late) {
                     if AXWindow.isFullScreen(window) { return }
-                    if let frame = AXWindow.frame(window) { hold(window, at: frame, mouse: mouse, in: &now) } else { now.late = true }
+                    // A busy app takes a moment to answer, and the window has gone on with the pointer.
+                    if let frame = AXWindow.frame(window) { hold(window, at: frame, mouse: NSEvent.mouseLocation, in: &now) } else { now.late = true }
                 }
                 if now.window == nil, now.late { askAgain(from: now.start) }
             }
@@ -830,7 +834,7 @@ final class WindowDragSnap {
                 }
                 guard abs(frame.minX - now.origin.minX) > 2 || abs(frame.minY - now.origin.minY) > 2 else { return }
                 now.moving = true
-                if now.placed { restoreSize(window, frame: frame, mouse: mouse) }
+                if now.placed { restoreSize(window, frame: frame, mouse: NSEvent.mouseLocation) }
             }
             guard now.snaps else { return }
             let screen = WindowMover.screen(at: mouse)
