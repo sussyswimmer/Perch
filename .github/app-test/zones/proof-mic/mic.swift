@@ -52,9 +52,12 @@ final class Ear: @unchecked Sendable {
     let lock = NSLock()
     private var heard: [(t: Double, code: Int64, flags: UInt64, says: String)] = []
     var asked: RingTrigger?, eating = false, eaten = 0
+    private var last = 0.0, listener: CFMachPort?
+    var shown: Double { lock.withLock { last } } // when the listener was last shown a change, by the clock of the app
+    func listen(_ on: Bool) { if let listener { CGEvent.tapEnable(tap: listener, enable: on) } }
     static let own: [Int64: UInt64] = [54: 0x10, 55: 0x8, 56: 0x2, 58: 0x20, 59: 0x1, 60: 0x4, 61: 0x40, 62: 0x2000, 63: 0x800000]
     func clear(_ t: RingTrigger) { lock.withLock { heard = []; asked = t; eaten = 0; eating = false } }
-    func note(_ code: Int64, _ f: UInt64) { let s = asked.map { signs($0) } ?? ""; lock.withLock { heard.append((now(), code, f, s)) } }
+    func note(_ code: Int64, _ f: UInt64) { let s = asked.map { signs($0) } ?? ""; lock.withLock { last = ProcessInfo.processInfo.systemUptime; heard.append((now(), code, f, s)) } }
     func downs(_ t: RingTrigger) -> [(t: Double, code: Int64, flags: UInt64, says: String)] { lock.withLock { heard.filter { t.down(CGEventFlags(rawValue: $0.flags)) } } }
     func ups(_ t: RingTrigger, after: Double) -> [(t: Double, code: Int64, flags: UInt64, says: String)] { lock.withLock { heard.filter { $0.t >= after && !t.down(CGEventFlags(rawValue: $0.flags)) } } }
     func open(eats: Bool) -> Bool {
@@ -73,7 +76,7 @@ final class Ear: @unchecked Sendable {
             let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: eats ? .headInsertEventTap : .tailAppendEventTap, options: eats ? .defaultTap : .listenOnly, eventsOfInterest: mask, callback: eats ? eat : hear, userInfo: nil)
             guard let port else { done.signal(); return }
             CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
-            CGEvent.tapEnable(tap: port, enable: true); ok.on = true; done.signal(); CFRunLoopRun()
+            CGEvent.tapEnable(tap: port, enable: true); if !eats { Ear.shared.listener = port }; ok.on = true; done.signal(); CFRunLoopRun()
         }
         thread.qualityOfService = .userInteractive; thread.start(); done.wait(); return ok.on
     }
@@ -82,14 +85,14 @@ final class Flag: @unchecked Sendable { var on = false }
 /// Follows one hold with the logic of the app, and keeps what macOS said in each part of it.
 final class Follow {
     let t: RingTrigger
-    var watch = HeldKey(), looked = 0.0, called: Double?, parts: [(String, [(String, Int)])] = []
+    var watch = HeldKey(), looked = 0.0, called: Double?, ago = 0.0, parts: [(String, [(String, Int)])] = []
     init(_ t: RingTrigger) { self.t = t }
     func look(_ name: String, _ seconds: Double, until: (() -> Bool)? = nil) {
         var said: [(String, Int)] = []; let end = now() + seconds; var last = now()
         while now() < end {
             let s = signs(t), n = now(), ms = Int((n - last) * 1000); last = n
             if let i = said.firstIndex(where: { $0.0 == s }) { said[i].1 += ms } else { said.append((s, ms)) }
-            if n - looked >= 0.1 { looked = n; if watch.look(t.seenDown, at: n) != nil, called == nil { called = n } }
+            if n - looked >= 0.1 { looked = n; if let up = watch.look(t.records, shown: Ear.shared.shown), called == nil { called = n; ago = ProcessInfo.processInfo.systemUptime - up } }
             if let until, until() { break }
             nap(0.008)
         }
@@ -102,37 +105,51 @@ var passed = 0, failed = 0, void = 0
 func judge(_ what: String, _ ready: Bool, _ happened: Bool, _ right: Bool, _ why: String) {
     if !ready { void += 1; print("VOID \(what): not ready. \(why)") } else if !happened { void += 1; print("VOID \(what): the step itself did not take place. \(why)") } else if right { passed += 1; print("PASS \(what). \(why)") } else { failed += 1; print("FAIL \(what). \(why)") }
 }
-/// One hold of about three seconds: still, with Shift, with the mouse, with keys that carry no modifiers, and while a password field has the keyboard.
-func trial(_ t: RingTrigger, _ way: Way) {
-    let ear = Ear.shared, name = "\(t.rawValue) by \(way.rawValue)"; ear.clear(t); flags = 0; let idle = signs(t)
-    let f = Follow(t); press(t, way); f.look("still", 0.5)
-    if t != .hyper { flags |= shiftKey.bits; send(way, shiftKey, true, flags); f.look("Shift", 0.15); flags &= ~shiftKey.bits; send(way, shiftKey, false, flags); f.look("Shift up", 0.2) }
+func mouse(_ n: Int, cleared: Bool) {
     let here = CGEvent(source: nil)?.location ?? .zero
-    for i in 0..<8 { let e = CGEvent(mouseEventSource: hidSource, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: here.x + CGFloat(i % 2) * 6, y: here.y), mouseButton: .left); e?.flags = []; e?.post(tap: i < 4 ? .cghidEventTap : .cgSessionEventTap); f.look("mouse", 0.03) }
-    f.look("after", 0.2); plain(80, .cgSessionEventTap); f.look("key", 0.3); plain(80, .cghidEventTap); f.look("key at the keyboards", 0.3)
-    let guardian = run("mic", ["secure", "0.9"], wait: false); f.look("password soon", 1.2) { IsSecureEventInputEnabled() }; let hidden = IsSecureEventInputEnabled()
-    f.look("password", 1.4) { !IsSecureEventInputEnabled() }; guardian.waitUntilExit(); f.look("password over", 0.4)
-    let early = f.called, known = f.watch.known, up = now(); letGo(t, way); f.look("up", 1.0) { f.called != nil && signs(t) == "----" }
-    let downs = ear.downs(t), ups = ear.ups(t, after: up - 0.002), held = String(format: "%.1f s", up - (downs.first?.t ?? up))
-    let why = "at the tap down \(downs.first?.says ?? "never") up \(ups.last?.says ?? "never"); \(f.text)" + (f.called.map { "; called up " + String(format: "%.2f s after", $0 - up) } ?? "; never called up")
-    let last = signs(t); letGo(t, .hid); nap(0.1)
-    if !known, early == nil, idle == "----", !downs.isEmpty { passed += 1; print("PASS \(name): macOS never says the key itself is down, so nothing is done. \(why)"); return }
-    judge("\(name), held \(held)\(hidden ? "" : ", NO password field")", idle == "----", !downs.isEmpty && !ups.isEmpty && last == "----", early == nil && f.called != nil && f.called! - up < 0.7, why)
+    for i in 0..<n { let e = CGEvent(mouseEventSource: cleared ? hidSource : nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: here.x + CGFloat(i % 2) * 6, y: here.y), mouseButton: .left); if cleared { e?.flags = [] }; e?.post(tap: i % 2 == 0 ? .cghidEventTap : .cgSessionEventTap); nap(0.015) }
 }
-/// A let-go that the taps are not shown: eaten by another one, sent past them, or by a tool that ends at once.
+func hidden(_ seconds: Double) -> Process { let p = run("mic", ["secure", String(seconds)], wait: false); let give = now() + 2; while !IsSecureEventInputEnabled(), now() < give { nap(0.005) }; return p }
+/// When a modifier last changed in both records, counted from a moment.
+func changes(_ t: RingTrigger, since: Double) -> String { let shift = now() - ProcessInfo.processInfo.systemUptime; return t.records.map { let d = $0.changed + shift - since; return abs(d) > 60 ? "long ago" : String(format: "%+.3f", d) }.joined(separator: "/") }
+/// One hold, with something in between that must not end it.
+func trial(_ t: RingTrigger, _ way: Way, _ what: String) {
+    let ear = Ear.shared; ear.clear(t); flags = 0; let idle = signs(t)
+    let f = Follow(t); press(t, way); let began = now(); f.look("still", 0.25); let quiet = changes(t, since: began); var guardian: Process?
+    func shift() { flags |= shiftKey.bits; send(way, shiftKey, true, flags); f.look("Shift", 0.15); flags &= ~shiftKey.bits; send(way, shiftKey, false, flags) }
+    switch what {
+    case "Shift": shift()
+    case "a mouse without modifiers": mouse(6, cleared: true)
+    case "a mouse as tools post it": mouse(6, cleared: false)
+    case "a key without modifiers": plain(80, .cgSessionEventTap); plain(80, .cghidEventTap)
+    case "Shift, then a mouse without modifiers": shift(); mouse(4, cleared: true)
+    case "a password field": guardian = hidden(0.5)
+    case "Shift in a password field": guardian = hidden(0.5); shift()
+    default: break
+    }
+    let secret = IsSecureEventInputEnabled(); f.look("then", 0.6); let say = changes(t, since: began); guardian?.waitUntilExit(); f.look("on", 0.15)
+    let up = now(); letGo(t, way); let early = f.called; f.look("up", 0.4); let ups = ear.ups(t, after: up - 0.002), last = signs(t), downs = ear.downs(t)
+    let why = "\(f.text); changed \(quiet), then \(say), then \(changes(t, since: up)) after the let-go; a listener saw \(downs.count) down, \(ups.count) up" + (guardian == nil ? "" : secret ? "" : ", NO password field") + (f.called.map { "; CALLED UP " + String(format: "%.2f s after the let-go", $0 - up) } ?? "")
+    flags = 0; letGo(t, .hid); if way == .board { letGo(t, .board) }; nap(0.08)
+    judge("\(t.rawValue) by \(way.rawValue), \(what)", idle == "----" && !downs.isEmpty, last == "----" && !ups.isEmpty && (guardian == nil || secret), early == nil && (f.called == nil || f.called! - up > 0.25), why)
+}
+/// A let-go that the taps are not shown.
 func lost(_ t: RingTrigger, _ way: Way, _ how: String) {
     let ear = Ear.shared; ear.clear(t); flags = 0; let idle = signs(t)
-    let f = Follow(t); press(t, way); f.look("held", 0.6); let early = f.called, up = now()
-    switch how {
-    case "eaten": ear.eating = true; letGo(t, way)
-    case "past": letGo(t, way, beyond: true)
-    default: run("mic", ["let", t.rawValue, way.rawValue]); flags = 0
-    }
-    f.look("lost", 1.0); let seen = ear.ups(t, after: up).count, says = signs(t); ear.eating = false
-    let text = "\(f.text); a listener saw \(seen) of it, \(ear.eaten) eaten" + (f.called.map { "; called up " + String(format: "%.2f s after", $0 - up) } ?? "; never called up")
-    flags = 0; letGo(t, .hid); nap(0.15); let clean = signs(t)
-    if says != "----" { print("NOTE \(t.rawValue) by \(way.rawValue), let-go \(how): macOS itself says it is down. \(text); cleaned \(clean)"); return }
-    judge("\(t.rawValue) by \(way.rawValue), let-go \(how)", idle == "----" && early == nil, how != "eaten" || ear.eaten > 0, f.called != nil && f.called! - up < 0.7, text)
+    let f = Follow(t); press(t, way); f.look("held", 0.4); let downs = ear.downs(t).count; var guardian: Process?
+    if how.hasSuffix("cleared before") { mouse(4, cleared: true); f.look("cleared", 0.4) }
+    let early = f.called
+    if how == "in a password field" { guardian = hidden(0.6) }
+    if how == "eaten" { ear.eating = true }
+    if how.hasPrefix("the tap is off") { ear.listen(false); nap(0.03) }
+    let secret = IsSecureEventInputEnabled(), up = now(); letGo(t, way)
+    if how.hasPrefix("the tap is off") { nap(0.03); ear.listen(true) }
+    f.look("lost", 0.7); let seen = ear.ups(t, after: up).count, says = signs(t); ear.eating = false; guardian?.waitUntilExit()
+    let text = "\(f.text); changed \(changes(t, since: up)); a listener saw \(downs) down, \(seen) up, \(ear.eaten) eaten" + (f.called.map { "; called up " + String(format: "%.2f s after, as %.2f s ago", $0 - up, f.ago) } ?? "; never called up")
+    flags = 0; letGo(t, .hid); if way == .board { letGo(t, .board) }; nap(0.1); let name = "\(t.rawValue) by \(way.rawValue), let-go \(how)"
+    if says != "----" { print("NOTE \(name): macOS itself says it is down. \(text); cleaned \(signs(t))"); return }
+    if seen > 0 { print("NOTE \(name): the tap is shown it all the same\(guardian == nil || secret ? "" : ", NO password field"). \(text)"); return }
+    judge(name, idle == "----" && downs > 0, guardian == nil || secret, early == nil && f.called != nil && f.called! - up < 0.7, text)
 }
 // MARK: what is on screen
 func attr(_ e: AXUIElement, _ n: String) -> AnyObject? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success ? v : nil }
@@ -169,30 +186,40 @@ case "signs": for t in RingTrigger.allCases { print("  \(t.rawValue): \(signs(t)
 case "measure": // measure WAYS : every key to speak, each way
     guard Ear.shared.open(eats: false), Ear.shared.open(eats: true) else { print("no tap, nothing can be measured"); exit(1) }
     let ways = a[1].split(separator: ",").compactMap { Way(rawValue: String($0)) }
-    for way in ways { for t in RingTrigger.allCases { trial(t, way) } }
-    for way in ways where way == .hid || way == .board || way == .session { for t in RingTrigger.allCases { lost(t, way, "eaten") } }
-    for t in [RingTrigger.rightCommand, .function, .controlOption] { lost(t, .hid, "past"); lost(t, .session, "past") }
-    for _ in 0..<6 { lost(.rightCommand, .hid, "by a tool that ends") }
+    for way in ways { // which keys macOS has down when one is
+        for m in [Mod(code: 54, bits: 0x100010, board: 7), Mod(code: 55, bits: 0x100008, board: 3), Mod(code: 61, bits: 0x80040, board: 6), Mod(code: 62, bits: 0x42000, board: 4), Mod(code: 63, bits: 0x800000, board: 8)] {
+            func codes(_ s: CGEventSourceStateID) -> String { (50...63).filter { CGEventSource.keyState(s, key: CGKeyCode($0)) }.map(String.init).joined(separator: " ") }
+            send(way, m, true, m.bits); nap(0.1); let text = "session [\(codes(.combinedSessionState))] keyboards [\(codes(.hidSystemState))] flags \(String(CGEventSource.flagsState(.combinedSessionState).rawValue, radix: 16)) \(String(CGEventSource.flagsState(.hidSystemState).rawValue, radix: 16))"
+            send(way, m, false, 0); nap(0.1); print("  key \(m.code) by \(way.rawValue): \(text)")
+        }
+    }
+    for way in ways { for t in RingTrigger.allCases { for what in ["nothing else", "Shift", "a mouse without modifiers", "a mouse as tools post it", "a key without modifiers", "Shift, then a mouse without modifiers", "a password field", "Shift in a password field"] where t != .hyper || !what.contains("Shift") { trial(t, way, what) } } }
+    for way in ways { for t in RingTrigger.allCases { for how in ["the tap is off", "the tap is off, cleared before", "in a password field", "eaten"] { lost(t, way, how) } } }
     print("measured: \(passed) passed, \(failed) failed, \(void) void")
-case "hold": // hold KEY WAY FILE [HOW] [PID] : down until the file is gone. HOW: shifted, eaten, past, asleep (Perch does not answer meanwhile), dozes (the same, and the key stays down)
+case "hold": // hold KEY WAY FILE [HOW] [PID] : down until the file is gone. HOW: shifted, wiped (a mouse without modifiers), eaten, password, gone (Perch's taps are off while the key comes up), told (the same, and Perch hears of it), doze (told, and the key stays down)
     let t = RingTrigger(rawValue: a[1])!, way = Way(rawValue: a[2])!, how = a.count > 4 ? a[4] : "", pid = pid_t(a.count > 5 ? Int32(a[5]) ?? 0 : 0), end = now() + 60
     if how == "eaten" { guard Ear.shared.open(eats: true) else { print("no tap"); exit(1) } }
     print("before \(signs(t))"); press(t, way); let began = now(); print("down \(stamp(began)) \(signs(t))")
     func wait(_ file: String) { while FileManager.default.fileExists(atPath: file), now() < end { nap(0.008) } }
-    func sleepy(_ then: () -> Void) {
-        kill(pid, SIGSTOP); nap(0.1); let before = taps(of: pid); flags |= shiftKey.bits; send(way, shiftKey, true, flags); nap(0.05); flags &= ~shiftKey.bits; send(way, shiftKey, false, flags)
-        let give = now() + 25; while taps(of: pid).contains(true), now() < give { nap(0.05) }
-        print("asleep \(stamp()) taps \(before.filter { $0 }.count) on, then \(taps(of: pid).filter { $0 }.count) on"); then(); nap(0.2); kill(pid, SIGCONT); print("awake \(stamp())")
+    func on() -> Int { taps(of: pid).filter { $0 }.count }
+    func gap(_ tell: Bool, _ during: () -> Void) {
+        if tell { FileManager.default.createFile(atPath: "/tmp/gap-tell", contents: nil) } else { try? FileManager.default.removeItem(atPath: "/tmp/gap-tell") }
+        let before = on(); if before > 0, FileManager.default.fileExists(atPath: "/tmp/gap-\(pid)") { kill(pid, SIGUSR1) }
+        var give = now() + 1; while on() > 0, now() < give { nap(0.005) }
+        let off = on(); during(); nap(0.12); let still = on(); if FileManager.default.fileExists(atPath: "/tmp/gap-\(pid)") { kill(pid, SIGUSR2) }
+        give = now() + 2; while on() < before, now() < give { nap(0.005) }
+        print("taps \(before) on, then \(max(off, still)) on, then \(on()) on")
     }
     if how == "shifted" { nap(0.5); flags |= shiftKey.bits; send(way, shiftKey, true, flags); nap(0.3); print("shift \(signs(t))"); flags &= ~shiftKey.bits; send(way, shiftKey, false, flags) }
-    if how == "dozes" { wait(a[3] + ".doze"); sleepy {} }
+    if how == "wiped" { nap(1); mouse(8, cleared: true); print("wiped \(signs(t))") }
+    if how == "doze" { nap(1); gap(true) { nap(0.3) } }
     wait(a[3]); nap(began + 0.12 - now()); print("held \(signs(t))")
-    if how == "asleep" { sleepy { print("up \(stamp())"); letGo(t, way) } } else {
-        if how == "eaten" { Ear.shared.eating = true }
-        print("up \(stamp())"); letGo(t, way, beyond: how == "past")
-    }
+    var guardian: Process?
+    if how == "eaten" { Ear.shared.eating = true }
+    if how == "password" { guardian = hidden(0.4); print("password \(IsSecureEventInputEnabled() ? "yes" : "no")") }
+    if how == "gone" || how == "told" { gap(how == "told") { print("up \(stamp())"); letGo(t, way) } } else { print("up \(stamp())"); letGo(t, way) }
     let off = now() + 2; while signs(t) != "----", now() < off { nap(0.005) }
-    print(signs(t) == "----" ? "off \(stamp())" : "STILL \(signs(t))"); nap(how == "eaten" ? 0.8 : 0.35); print("eaten \(Ear.shared.eaten)")
+    print(signs(t) == "----" ? "off \(stamp())" : "STILL \(signs(t))"); nap(how == "eaten" ? 0.8 : 0.35); print("eaten \(Ear.shared.eaten)"); guardian?.waitUntilExit()
 case "watch": // watch FILE : each time the bubble, the box of Swoop or the notices change, one line with the time
     FileManager.default.createFile(atPath: a[1], contents: nil)
     guard let log = FileHandle(forWritingAtPath: a[1]) else { exit(1) }
