@@ -267,11 +267,8 @@ final class PreviewController: ObservableObject {
     func focus(_ thumb: WindowThumb) {
         guard let app = currentApp else { return }
         if AX.trusted {
-            if let window = AX.window(pid: app.processIdentifier, id: thumb.id, title: thumb.title, frame: thumb.frame) {
-                AX.raise(window)
-            }
-            AX.bringToFront(pid: app.processIdentifier)
-            app.activate(options: [])
+            // As in the window switcher: the window can be on another desktop or in full screen.
+            WindowSwitcher.go(to: thumb.id, pid: app.processIdentifier, title: thumb.title, frame: thumb.frame)
         } else if let url = app.bundleURL {
             // Without Accessibility, Launch Services is the reliable way to bring an app forward.
             let config = NSWorkspace.OpenConfiguration()

@@ -148,7 +148,7 @@ enum WindowMenu {
 
     /// The entries that can be a window which is not among the ones Accessibility lists. Nil when
     /// nothing says that it is a window. It waits on the app, so it is called off the main thread.
-    static func entries(of pid: pid_t, title: String) -> [Entry]? {
+    static func entries(for id: CGWindowID, of pid: pid_t, title: String) -> [Entry]? {
         let listed = AX.windows(pid: pid)
         let numbers = Set(listed.compactMap(AX.number(of:)))
         let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -159,7 +159,12 @@ enum WindowMenu {
             else { return false }
             return (bounds["Width"] ?? 0) >= 120 && (bounds["Height"] ?? 0) >= 80 && (MacSpaces.count(number) ?? 0) > 0
         }
-        return pick(all(pid), title: title, here: listed.compactMap { axString($0, kAXTitleAttribute as String) }, elsewhere: elsewhere.count)
+        let found = pick(all(pid), title: title, here: listed.compactMap { axString($0, kAXTitleAttribute as String) }, elsewhere: elsewhere.count)
+        guard MacSpaces.count(id) == 0 else { return found }
+        // On no Space it is a tab behind a window, and that has an entry of its name, or a window that its
+        // app closed and kept.
+        let tab = found?.filter { same($0.title, title) } ?? []
+        return tab.isEmpty ? nil : tab
     }
 
     /// The likeliest first, and three at most. By title, a main window comes last: it is mostly the one in
@@ -524,10 +529,11 @@ final class WindowSwitcher: ObservableObject {
     /// Brings the window forward. Accessibility calls wait on the other app, so they run off
     /// the main thread and a slow app cannot hold Perch up.
     static func activate(_ entry: SwitchEntry) {
-        let pid = entry.pid
-        let id = entry.windowID
-        let title = entry.title
-        let frame = entry.frame
+        go(to: entry.windowID, pid: entry.pid, title: entry.title, frame: entry.frame)
+    }
+
+    /// The same for a window that is no card here, such as one in the previews over the dock.
+    static func go(to id: CGWindowID?, pid: pid_t, title: String, frame: CGRect) {
         asked += 1
         let turn = asked
         Task.detached(priority: .userInitiated) {
@@ -587,7 +593,7 @@ final class WindowSwitcher: ObservableObject {
         // Window menu takes macOS there. Without such an entry nothing is brought forward that
         // was not asked for, unless the window is listed by now: its app was only hidden.
         let here = row != nil && !AppWindows.open(pid).isEmpty
-        let ways = here ? WindowMenu.entries(of: pid, title: name) : nil
+        let ways = here ? WindowMenu.entries(for: id, of: pid, title: name) : nil
         if let ways, ways.isEmpty, AX.window(pid: pid, id: id, title: title, frame: frame) == nil { return .missed }
         var entries = ways
         AX.bringToFront(pid: pid)
@@ -605,7 +611,7 @@ final class WindowSwitcher: ObservableObject {
             look += 1
             found = AX.window(pid: pid, id: id, title: title, frame: frame)
             guard found == nil, row != nil, look >= next, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { continue }
-            if entries == nil { entries = WindowMenu.entries(of: pid, title: name) ?? [] }
+            if entries == nil { entries = WindowMenu.entries(for: id, of: pid, title: name) ?? [] }
             guard let entry = entries?.first else { continue }
             entries?.removeFirst()
             WindowMenu.choose(entry)
