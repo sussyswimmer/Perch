@@ -1,4 +1,4 @@
-# app: 0f2bb15959805087aa1a96809268edb7818064b8
-# os: macos-26 macos-15
+# app: 3b5c07e14324a9185579335e418c325827392adc
+# os: macos-26
 # minutes: 32
-source .github/app-test/zones/back2/first.sh
+source .github/app-test/zones/back2/proof.sh

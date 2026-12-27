@@ -24,9 +24,13 @@ now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 since() { perl -e 'printf "%.1f", $ARGV[0]-$ARGV[1]' "$(now)" "$1"; }
 n() { hand taps Perch | grep -c ' on '; }
 press() { local p; p="$(flip press)"; T0=$(echo "$p" | sed -nE 's/^pressed ([0-9.]+) .*/\1/p'); [ "$T0" ] || { T0=$(now); echo "    the switch: $p"; }; echo "    $1 $p"; }
+# still : keys are sent all the time around the next press. stood WHAT : how long none arrived after it
+still() { hand gap 3 > "$OUT/gap.txt" & GAP=$!; sleep 0.4; }
+stood() { wait $GAP; read -r LOSTKEYS STOOD < <(perl -ne 'if (/lost (\d+) from (\S+) to (\S+)/) { print $1, " ", $1 ? sprintf("%.2f", $3-$2+0.025) : 0, "\n" }' "$OUT/gap.txt"); echo "    $(cat "$OUT/gap.txt"), switch pressed at $T0"
+  [ "$STOOD" ] || { fail "$1: the keys were not measured"; return; }; soon "$STOOD" 0.5 && pass "$1: keys stood still for $STOOD s, $LOSTKEYS lost" || fail "$1: keys stood still for $STOOD s, $LOSTKEYS lost"; }
 stored() { local i; for i in $(seq 1 24); do [ "$(DB)" = "$1" ] && return 0; sleep 0.25; done; return 1; }
 # watch TARGET SECONDS : looks again and again, seconds since the switch was pressed:watchers/keys of 3
-watch() { local e c k s="" after=0; HIT=""; DEAD=0; LOOKS=0; while :; do c=$(n); k=$(hand arrive key 3 | sed -E 's/.*arrived ([0-9]+).*/\1/'); e=$(since $T0); s="$s $e:$c/$k"; LOOKS=$((LOOKS+1)); [ "$k" -ge 1 ] 2>/dev/null || DEAD=$((DEAD+1))
+watch() { local e c k s="" after=0; HIT=""; DEAD=0; LOOKS=0; while :; do c=$(n); e=$(since $T0); k=$(hand arrive key 3 | sed -E 's/.*arrived ([0-9]+).*/\1/'); s="$s $e:$c/$k"; LOOKS=$((LOOKS+1)); [ "$k" -ge 1 ] 2>/dev/null || DEAD=$((DEAD+1))
   if [ "$c" = "$1" ]; then [ -z "$HIT" ] && HIT=$e; after=$((after+1)); [ $after -ge 4 ] && break; else HIT=""; after=0; fi; [ "${e%.*}" -ge "$2" ] && break; done; echo "   $s"; }
 W0="303 207 701 503"
 # does Perch itself hear the keys: right Option and the left arrow put the window on the left half

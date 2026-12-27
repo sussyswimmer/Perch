@@ -85,7 +85,26 @@ func arrivals(_ n: Int, _ what: String) {
     let ms = box.got.map { ($0.value - sent[$0.key]!) * 1000 }.sorted()
     print(what + " sent \(n) arrived \(ms.count) middle \(ms.isEmpty ? "-" : String(format: "%.1f", ms[ms.count / 2])) ms worst \(ms.isEmpty ? "-" : String(format: "%.1f", ms.last!)) ms")
 }
+/// A key every 25 ms for so many seconds: how many never arrived, and from when to when.
+func gap(_ seconds: Double) {
+    final class Box { var got = Set<Int64>() }
+    let box = Box()
+    guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: 1 << CGEventType.keyDown.rawValue, callback: { _, _, e, info in
+        Unmanaged<Box>.fromOpaque(info!).takeUnretainedValue().got.insert(e.getIntegerValueField(.eventSourceUserData)); return Unmanaged.passUnretained(e)
+    }, userInfo: Unmanaged.passUnretained(box).toOpaque()) else { print("gap no tap"); return }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes); CGEvent.tapEnable(tap: port, enable: true)
+    var sent: [(Int64, Double)] = []; let end = Date().timeIntervalSince1970 + seconds
+    while Date().timeIntervalSince1970 < end {
+        let mark = Int64(5000 + sent.count), e = CGEvent(keyboardEventSource: src, virtualKey: 105, keyDown: true), u = CGEvent(keyboardEventSource: src, virtualKey: 105, keyDown: false)
+        e?.flags = []; u?.flags = []; e?.setIntegerValueField(.eventSourceUserData, value: mark); sent.append((mark, Date().timeIntervalSince1970)); e?.post(tap: .cghidEventTap); u?.post(tap: .cghidEventTap)
+        CFRunLoopRunInMode(.defaultMode, 0.025, false)
+    }
+    CFRunLoopRunInMode(.defaultMode, 1, false)
+    let lost = sent.filter { !box.got.contains($0.0) }
+    print("gap sent \(sent.count) lost \(lost.count) from \(lost.first.map { String(format: "%.3f", $0.1) } ?? "-") to \(lost.last.map { String(format: "%.3f", $0.1) } ?? "-")")
+}
 switch args.first ?? "" {
+case "gap": gap(Double(args[1])!)
 case "front": let f = front(); print("\(f.app)|\(f.title)|\(f.id)|\(f.top)|\(f.topApp)")
 case "list": for w in list(args.contains("all")) where w.layer == 0 { print("\(w.id) \(w.app) \"\(w.title)\" [\(whole(w.frame))]") }
 case "frame": if let w = window(args[1], args[2]) { print(whole(rect(w))) } else { print("none"); exit(1) }
