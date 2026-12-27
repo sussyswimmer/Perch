@@ -1055,14 +1055,15 @@ struct DictationFocus: Equatable {
     /// as chat apps pass keys on to their text field and the cells of a spreadsheet are text.
     private static let apps: Set<String> = ["com.apple.finder", "com.apple.mail", "com.apple.Preview"]
     private static let lists: Set<String> = [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole]
-    /// Finder's icons and the desktop. In other apps these can be anything.
-    private static let icons: Set<String> = [kAXScrollAreaRole, kAXGroupRole, kAXImageRole]
+    /// Finder's icons and the desktop, Preview's pages and pictures, and a window where nothing is
+    /// chosen, such as Get Info. In Mail these can be a message that is being written.
+    private static let icons: Set<String> = [kAXScrollAreaRole, kAXGroupRole, kAXImageRole, kAXWindowRole]
 
     /// A file that is being renamed, a search field or a message that is being written has a role of
     /// its own, so none of them counts here.
     var takesNoText: Bool {
         guard let app, Self.apps.contains(app), let role, editable == false, subrole != kAXSearchFieldSubrole else { return false }
-        return Self.lists.contains(role) || (app == FinderKeys.finder && Self.icons.contains(role))
+        return Self.lists.contains(role) || (app != "com.apple.mail" && Self.icons.contains(role))
     }
 }
 
