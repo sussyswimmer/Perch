@@ -681,6 +681,8 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
 - Tiles: Quick Toggles (Focus through a shortcut you name "Perch Focus", dark mode, keep awake, desktop icons,
   microphone; from its right-click menu also brightness, volume, mute, lock screen and Wi-Fi), Screen Time (apps in front today, counted by Perch
   itself, paused while idle or locked), Listening (this week's artists and tracks, from Perch's own log).
+- Screenshots: a menu that is open stays in the picture with the full screen key, and with the area key while "Freeze
+  the screen while choosing" is on. Choosing on the live screen closes it. Esc ends a scrolling capture without a picture.
 - Text from pictures: Copy Text on the Shelf tab and on picture clips, and Control-Option-Command-T to drag a box
   on the screen (English, Vietnamese, Chinese where macOS reads them).
 - The launcher answers a line as the calculator does: sums ("12*8.5", "15% of 230"), units ("5 km to mi") and currencies ("45 usd to

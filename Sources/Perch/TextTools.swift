@@ -57,8 +57,16 @@ enum TextReader {
     }
 }
 
-private final class GrabWindow: NSWindow {
+/// Covers a screen while a box is dragged. It takes the keys without bringing Perch to the front, so the
+/// app in front has them again as soon as it is gone.
+private final class GrabWindow: NSPanel {
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        NSCursor.crosshair.set()
+    }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { MainActor.assumeIsolated { TextGrab.shared.cancel() } } else { super.keyDown(with: event) }
     }
@@ -125,14 +133,18 @@ final class TextGrab {
         }
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
-        let made = GrabWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let made = GrabWindow(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         made.level = .screenSaver
+        made.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        made.hidesOnDeactivate = false
         made.backgroundColor = .clear
         made.isOpaque = false
         made.isReleasedWhenClosed = false
-        made.contentView = NSHostingView(rootView: GrabView { rect in TextGrab.shared.finish(rect, on: screen) })
+        let host = FirstClickHostingView(rootView: GrabView { rect in TextGrab.shared.finish(rect, on: screen) })
+        // The crosshair, which only an app in front keeps by itself.
+        host.addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseMoved, .cursorUpdate, .inVisibleRect], owner: made))
+        made.contentView = host
         window = made
-        NSApp.activate(ignoringOtherApps: true)
         made.makeKeyAndOrderFront(nil)
         NSCursor.crosshair.push()
     }
@@ -180,7 +192,7 @@ private struct GrabView: View {
     @State private var to = CGPoint.zero
 
     var body: some View {
-        let box = from.map { CGRect(x: min($0.x, to.x), y: min($0.y, to.y), width: abs($0.x - to.x), height: abs($0.y - to.y)) }
+        let box = from.map { Self.box($0, to) }
         ZStack(alignment: .topLeading) {
             Color.black.opacity(0.25)
             if let box {
@@ -193,13 +205,18 @@ private struct GrabView: View {
             }
         }
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 2)
+        // From the first point on, so a click without a drag ends it too.
+        .gesture(DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if from == nil { from = value.startLocation }
                 to = value.location
             }
-            .onEnded { _ in if let box { done(box) } })
+            .onEnded { done(Self.box($0.startLocation, $0.location)) })
         .ignoresSafeArea()
+    }
+
+    static func box(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+        CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 }
 

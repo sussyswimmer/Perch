@@ -30,12 +30,13 @@ body{margin:0;background:var(--ground);color:var(--ink);font:400 var(--t-body)/1
 h1,p{margin:0}
 
 /* One screen: the Mac it talks to, the film's lines, the bird, what is happening, the one button. */
-.app{position:relative;display:grid;grid-template-rows:auto auto minmax(200px,1fr) auto auto;gap:var(--s4);height:100vh;height:100dvh;
+.app{position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(200px,1fr) auto auto;gap:var(--s4);height:100vh;height:100dvh;
   padding:calc(env(safe-area-inset-top) + var(--s4)) calc(env(safe-area-inset-right) + var(--s5)) calc(env(safe-area-inset-bottom) + var(--s5)) calc(env(safe-area-inset-left) + var(--s5))}
 
 .bar{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:var(--s3);font:500 var(--t-label)/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--label)}
 .bar p{display:flex;align-items:center;gap:var(--s2);min-width:0}
 #mac{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+#link{flex:none}
 .lamp{flex:none;width:var(--s2);height:var(--s2);border-radius:50%;background:var(--strong);transition:background-color .16s var(--ease)}
 [data-state=ready] .lamp,[data-state=sending] .lamp,[data-state=delivered] .lamp{background:var(--ink)}
 [data-state=offline] .lamp,[data-state=oldcode] .lamp,[data-state=failed] .lamp{background:transparent;border:1px solid var(--ink)}
@@ -76,7 +77,7 @@ h1,p{margin:0}
 
 .say{position:relative;z-index:2}
 h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:-.04em;text-wrap:balance}
-#detail{max-width:34ch;min-height:2.9em;color:var(--ink-2)}
+#detail{max-width:34ch;min-height:2.9em;color:var(--ink-2);overflow-wrap:anywhere}
 .meter{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;height:6px;margin-top:var(--s4);visibility:hidden}
 [data-state=sending] .meter{visibility:visible}
 .meter i{border-radius:3px;background:var(--hair)}
@@ -94,7 +95,8 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
 @keyframes flap{0%{opacity:1}50%,100%{opacity:0}}
 @keyframes swing{from{transform:rotate(-5deg)}to{transform:rotate(5deg)}}
 
-@media (max-height:540px){
+/* On a short screen the longest words push the button down: the page scrolls to it. */
+@media (max-height:680px){
   body{overflow:auto}
   .app{height:auto;min-height:100dvh}
 }
@@ -155,7 +157,8 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
 
   var mac = root.dataset.mac.indexOf('__') === 0 ? 'your Mac' : root.dataset.mac;
   var state = 'checking', problem = '', canRetry = false;
-  var queue = [], total = 0, sent = 0, part = 0, batch = '', flown = null, thumbURL = '';
+  // `at` is the picture on its way, `sent` how many landed, `refused` the ones the Mac would not take.
+  var queue = [], total = 0, at = 0, sent = 0, refused = [], part = 0, batch = '', flown = null, thumbURL = '';
   // Which way the picture leaves. The Mac names it (Perch Settings, Portal), so both screens match.
   var look = 'courier';
 
@@ -176,13 +179,25 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
   for (var i = 0; i < 16; i++) meter.appendChild(document.createElement('i'));
 
   function pictures(n) { return n === 1 ? '1 picture' : n + ' pictures'; }
+  // A long name keeps its beginning and its end.
+  function brief(name) {
+    var letters = Array.from(name);
+    return letters.length > 22 ? letters.slice(0, 10).join('') + '…' + letters.slice(-10).join('') : name;
+  }
+  var MANY = 'This Mac cannot read them, or they are too large.';
+  // Which pictures did not land, and why.
+  function left() {
+    var first = refused[0], more = refused.length - 1;
+    if (!more) return brief(first.name) + ' did not. ' + first.why;
+    return brief(first.name) + ' and ' + more + ' more did not. ' + MANY;
+  }
 
   // What each state says: headline, one line under it, the word in the corner, the button.
   function words() {
     switch (state) {
       case 'ready': return ['Ready to carry', 'Choose pictures and they fly to ' + mac + '.', 'Ready', 'Choose pictures'];
-      case 'sending': return [total > 1 ? 'Carrying ' + Math.min(sent + 1, total) + ' of ' + total : 'Carrying it over', 'Keep this page open until it lands.', 'Sending', 'Sending'];
-      case 'delivered': return ['Delivered', pictures(total) + ' landed on ' + mac + '.', 'Ready', 'Send more pictures'];
+      case 'sending': return [total > 1 ? 'Carrying ' + Math.min(at + 1, total) + ' of ' + total : 'Carrying it over', 'Keep this page open until it lands.', 'Sending', 'Sending'];
+      case 'delivered': return refused.length ? [sent + ' of ' + total + ' landed', left(), 'Ready', 'Send more pictures'] : ['Delivered', pictures(total) + ' landed on ' + mac + '.', 'Ready', 'Send more pictures'];
       case 'offline': return ['Can’t reach your Mac', 'Put this phone on the same wifi as ' + mac + ', and keep Perch open there.', 'Offline', 'Choose pictures'];
       case 'oldcode': return ['This code is old', 'On the Mac, open Perch Settings, then Carrier. Scan the code again.', 'Refused', 'Choose pictures'];
       case 'failed': return ['That did not go through', problem, 'Stopped', 'Choose other pictures'];
@@ -202,7 +217,7 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
     retry.hidden = !again;
     choose.hidden = again;
     pick.disabled = !(state === 'ready' || state === 'delivered' || (state === 'failed' && !canRetry));
-    var done = total ? (sent + part) / total : 0;
+    var done = total ? (at + part) / total : 0;
     var lit = Math.round(done * 16);
     for (var n = 0; n < 16; n++) meter.children[n].className = n < lit ? 'on' : '';
     meter.setAttribute('aria-valuenow', String(Math.round(done * 100)));
@@ -242,9 +257,10 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
         }, 110);
         return;
       }
-      var q = new URLSearchParams({ k: KEY, name: file.name || 'Picture', batch: batch, n: String(total) });
+      var q = new URLSearchParams({ k: KEY, name: file.name || 'Picture', batch: batch, n: String(total - refused.length) });
       var x = new XMLHttpRequest();
-      x.open('POST', 'send?' + q.toString());
+      // A space comes out as "+" here, and the Mac reads that as a plus.
+      x.open('POST', 'send?' + q.toString().replace(/\+/g, '%20'));
       x.upload.onprogress = function (e) { if (e.lengthComputable) { part = e.loaded / e.total; paint(); } };
       x.onload = function () {
         var told = null;
@@ -269,7 +285,8 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
     thumb.height = 138;
     thumb.src = thumbURL;
     card.insertBefore(thumb, more);
-    more.textContent = total > 1 ? '+' + (total - 1) : '';
+    var others = total - refused.length - 1;
+    more.textContent = others > 0 ? '+' + others : '';
     app.classList.add('loaded');
     if (!still.matches) {
       card.animate([{ opacity: 0, transform: 'translateY(-14px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
@@ -407,7 +424,7 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
   }
 
   function begin(files) {
-    queue = files; total = files.length; sent = 0; part = 0; flown = null;
+    queue = files; total = files.length; at = 0; sent = 0; refused = []; part = 0; flown = null;
     batch = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     hang(DEMO && !files[0].size ? null : files[0]);
     resume();
@@ -417,12 +434,19 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
     next();
   }
   function next() {
-    if (sent >= total) {
+    if (at >= total) {
+      if (!sent) {
+        canRetry = false;
+        problem = total === 1 ? refused[0].why : 'None of the ' + total + ' pictures landed. ' + MANY;
+        queue = [];
+        return set('failed');
+      }
       (flown || Promise.resolve()).then(function () { queue = []; set('delivered'); });
       return;
     }
-    upload(queue[sent]).then(function (told) {
-      sent++; part = 0;
+    var file = queue[at];
+    upload(file).then(function (told) {
+      at++; sent++; part = 0;
       if (sent === 1) {
         // The Mac says which arrival it plays for these pictures.
         if (told && told.style) look = told.style;
@@ -434,8 +458,17 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
       part = 0;
       if (why.status === 403) return set('oldcode');
       if (why.status === 0) return set('offline');
-      canRetry = why.status !== 413 && why.status !== 415;
       problem = why.message || 'The Mac answered with a problem.';
+      // This one is empty, too large or no picture. Sending it again changes nothing, and the others still go.
+      if (why.status === 411 || why.status === 413 || why.status === 415) {
+        refused.push({ name: file.name || 'One picture', why: problem });
+        at++;
+        // The card shows the picture that leaves first.
+        if (!sent && at < total) hang(queue[at]);
+        paint();
+        return next();
+      }
+      canRetry = true;
       set('failed');
     });
   }
@@ -446,7 +479,7 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
     if (files.length) begin(files);
   });
   retry.addEventListener('click', function () {
-    if (queue.length && sent < total) {
+    if (queue.length && at < total) {
       hello().then(resume, function (why) { set(why && why.status === 403 ? 'oldcode' : 'offline'); });
     } else {
       check();
@@ -454,7 +487,7 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
   });
   // Back from the Home Screen or another app: look for the Mac again if it was gone.
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && state === 'offline' && !(queue.length && sent < total)) check();
+    if (!document.hidden && state === 'offline' && !(queue.length && at < total)) check();
   });
 
   // A drawn evening sky, for showing the page without a picture of anyone's.
@@ -462,7 +495,7 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
 
   if (DEMO) {
     var show = location.hash.slice(1);
-    if (show === 'loaded' || show === 'sending') { total = 3; sent = 1; part = 0.4; hang(null); set('sending'); }
+    if (show === 'loaded' || show === 'sending') { total = 3; at = 1; sent = 1; part = 0.4; hang(null); set('sending'); }
     else if (show === 'delivered') { total = 3; sent = 3; set('delivered'); }
     else if (show === 'offline' || show === 'oldcode' || show === 'checking') { set(show); }
     else if (show === 'failed') { problem = 'That file is not a picture this Mac can read.'; set('failed'); }

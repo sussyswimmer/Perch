@@ -104,20 +104,27 @@ enum AudioHW {
 /// Takes the sound of one app before it reaches the speakers (a process tap that mutes the
 /// original), and plays it again at another level on the output device. Only output is opened:
 /// a device that also has a microphone is refused, because a device that joins the route brings
-/// its inputs with it.
+/// its inputs with it. With `mutes` off the app keeps playing by itself and Perch only listens.
 final class AppRoute: @unchecked Sendable {
     let objects: [AudioObjectID]
     let outputUID: String
     let madeAt = Date()
+    /// How long the app had its sound open on this route, over all the times it opened it.
+    private(set) var openFor: TimeInterval
+    /// The last look at the app, when it had its sound open then.
+    private var openAt: Date?
+    private let mutes: Bool
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
     private let gain: UnsafeMutablePointer<Float>
     private let heard: UnsafeMutablePointer<Int32>
 
-    init?(objects: [AudioObjectID], output: AudioDeviceID, level: Float) {
+    init?(objects: [AudioObjectID], output: AudioDeviceID, level: Float, mutes: Bool = true, openFor: TimeInterval = 0) {
         guard let uid = AudioHW.string(output, kAudioDevicePropertyDeviceUID) else { return nil }
         self.objects = objects
+        self.openFor = openFor
+        self.mutes = mutes
         outputUID = uid
         gain = .allocate(capacity: 1)
         gain.initialize(to: level)
@@ -140,11 +147,26 @@ final class AppRoute: @unchecked Sendable {
     /// True once the tap has delivered a sample that was not silence.
     var hasHeard: Bool { heard.pointee != 0 }
 
+    /// Notes whether the app has its sound open now. The time up to a look that finds it closed counts too:
+    /// many apps open their sound for a second or two at a time.
+    func look(open: Bool) {
+        let now = Date()
+        if let openAt { openFor += now.timeIntervalSince(openAt) }
+        openAt = open ? now : nil
+    }
+
+    /// Forgets what was heard, so the route has to hear the app again.
+    func forget() {
+        heard.pointee = 0
+        openFor = 0
+        openAt = nil
+    }
+
     private func build() -> Bool {
         let description = CATapDescription(stereoMixdownOfProcesses: objects)
         description.uuid = UUID()
         description.isPrivate = true
-        description.muteBehavior = CATapMuteBehavior.mutedWhenTapped
+        description.muteBehavior = mutes ? CATapMuteBehavior.mutedWhenTapped : CATapMuteBehavior.unmuted
         description.name = "Perch mixer"
         guard AudioHardwareCreateProcessTap(description, &tapID) == noErr, let tapUID = AudioHW.string(tapID, kAudioTapPropertyUID) else { return false }
         var format = AudioStreamBasicDescription()
@@ -250,7 +272,15 @@ final class AppVolumes: ObservableObject {
     /// Why the levels do nothing right now, when they do nothing.
     @Published private(set) var note: String?
     private var routes: [String: AppRoute] = [:]
-    private var blocked: [String: Date] = [:]
+    /// True once any app was heard: macOS has allowed System Audio Recording, and an app that is
+    /// silent is only silent.
+    private var allowed = false
+    /// Apps Perch took the sound of and heard nothing from. They play by themselves again, and Perch
+    /// takes them as soon as it hears anything.
+    private var doubted = Set<String>()
+    private var listeners: [String: AppRoute] = [:]
+    private var listenTimer: Timer?
+    private var watching = false
     private var timer: Timer?
     private var demo = false
 
@@ -262,6 +292,7 @@ final class AppVolumes: ObservableObject {
     func apply() {
         let wanted = ToolPrefs.shared.mixer && Tools.running
         if wanted, timer == nil {
+            watchPermissions()
             timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
                 MainActor.assumeIsolated { AppVolumes.shared.refresh() }
             }
@@ -280,19 +311,23 @@ final class AppVolumes: ObservableObject {
     func setLevel(_ id: String, _ value: Double) {
         let level = max(0, min(2, value))
         if abs(level - 1) < 0.02 { levels[id] = nil } else { levels[id] = level }
-        blocked[id] = nil
         save()
-        if let route = routes[id], wantsRoute(id) {
-            route.set(gain(id))
-        } else {
-            reconcile()
-        }
+        retune(id)
     }
 
     func toggleMute(_ id: String) {
         if muted.contains(id) { muted.remove(id) } else { muted.insert(id) }
-        blocked[id] = nil
-        if let route = routes[id], wantsRoute(id) { route.set(gain(id)) } else { reconcile() }
+        retune(id)
+    }
+
+    private func retune(_ id: String) {
+        if let route = routes[id], wantsRoute(id) {
+            route.set(gain(id))
+            return
+        }
+        // The permission may have come since: listen anew. Not at every step of a slider.
+        if let old = listeners[id], Date().timeIntervalSince(old.madeAt) > 2 { stopListening(id) }
+        reconcile()
     }
 
     func togglePin(_ id: String) {
@@ -352,33 +387,38 @@ final class AppVolumes: ObservableObject {
         if !usable, apps.contains(where: { wantsRoute($0.id) }) {
             problem = "Not available on an output with a microphone"
         }
+        if (Array(routes.values) + Array(listeners.values)).contains(where: { $0.hasHeard }) { allowed = true }
+        if allowed { doubted = [] }
         for app in apps {
             let wanted = usable && wantsRoute(app.id) && !app.objects.isEmpty
+            var openFor: TimeInterval = 0
             if let route = routes[app.id] {
-                // No sound in the first seconds while the app plays: macOS has most likely not
-                // allowed System Audio Recording. The app must not stay silent because of Perch.
-                if app.playing, !route.hasHeard, Date().timeIntervalSince(route.madeAt) > 4, gain(app.id) > 0 {
+                route.look(open: app.playing)
+                openFor = route.openFor
+                if Self.givesUp(openFor, heard: route.hasHeard, allowed: allowed, level: gain(app.id)) {
                     route.close()
                     routes[app.id] = nil
-                    blocked[app.id] = Date()
-                    continue
-                }
-                if !wanted || route.objects != app.objects || route.outputUID != uid {
+                    doubted.insert(app.id)
+                } else if !wanted || route.objects != app.objects || route.outputUID != uid {
                     route.close()
                     routes[app.id] = nil
                 } else {
                     continue
                 }
             }
-            guard wanted else { continue }
-            if let since = blocked[app.id] {
-                if Date().timeIntervalSince(since) < 60 {
-                    problem = "Perch heard nothing from " + app.name + ", so its level was left alone. Allow Perch under Privacy & Security, System Audio Recording Only, then move the slider again."
-                    continue
+            // An app turned all the way down needs no permission: it is to be silent.
+            if wanted, doubted.contains(app.id), gain(app.id) > 0 {
+                // Between its sounds too: a short one is over before the next look.
+                listen(to: app, on: output, uid: uid)
+                if app.playing {
+                    problem = "Perch hears nothing from " + app.name + ", so its level is left alone. If it is playing, allow Perch under Privacy & Security, System Audio Recording Only."
                 }
-                blocked[app.id] = nil
+                continue
             }
-            if let made = AppRoute(objects: app.objects, output: output, level: gain(app.id)) {
+            stopListening(app.id)
+            guard wanted else { continue }
+            if let made = AppRoute(objects: app.objects, output: output, level: gain(app.id), openFor: openFor) {
+                made.look(open: app.playing)
                 routes[app.id] = made
             } else {
                 problem = "The sound of " + app.name + " could not be taken. Its level was left alone."
@@ -388,12 +428,81 @@ final class AppVolumes: ObservableObject {
             routes[id]?.close()
             routes[id] = nil
         }
+        for id in listeners.keys where !apps.contains(where: { $0.id == id }) { stopListening(id) }
+        lookForSound(!listeners.isEmpty)
         if problem != note { note = problem }
     }
 
     func closeAll() {
         routes.values.forEach { $0.close() }
         routes = [:]
+        listeners.values.forEach { $0.close() }
+        listeners = [:]
+        lookForSound(false)
+    }
+
+    // MARK: Apps that were not heard
+
+    /// Whether the app gets its own sound back: Perch has it, the app had its sound open for four
+    /// seconds in all, and nothing came. macOS has most likely not allowed System Audio Recording, and
+    /// the app must not stay silent because of Perch. Once any app was heard the silence is the app's
+    /// own, and its level has to be there when it starts to play.
+    nonisolated static func givesUp(_ open: TimeInterval, heard: Bool, allowed: Bool, level: Float) -> Bool {
+        !heard && !allowed && level > 0 && open >= 4
+    }
+
+    /// Listens to an app that plays by itself. Made anew each minute while the app has its sound open: one
+    /// made before macOS allowed it may stay deaf.
+    private func listen(to app: App, on output: AudioDeviceID, uid: String) {
+        if let old = listeners[app.id] {
+            if old.objects == app.objects, old.outputUID == uid, !app.playing || Date().timeIntervalSince(old.madeAt) < 60 { return }
+            stopListening(app.id)
+        }
+        listeners[app.id] = AppRoute(objects: app.objects, output: output, level: 0, mutes: false)
+    }
+
+    private func stopListening(_ id: String) {
+        listeners[id]?.close()
+        listeners[id] = nil
+    }
+
+    /// Four looks a second while Perch listens, so a level comes in right after the first sound.
+    private func lookForSound(_ on: Bool) {
+        if on, listenTimer == nil {
+            listenTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    if AppVolumes.shared.listeners.values.contains(where: { $0.hasHeard }) { AppVolumes.shared.reconcile() }
+                }
+            }
+            listenTimer?.tolerance = 0.05
+        } else if !on {
+            listenTimer?.invalidate()
+            listenTimer = nil
+        }
+    }
+
+    private typealias Register = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<Int32>, DispatchQueue, @escaping @convention(block) (Int32) -> Void) -> UInt32
+
+    /// A permission changed somewhere on this Mac. It may have been this one, given or taken away, so
+    /// every app has to be heard again. macOS does not promise this notice; without it Perch listens
+    /// anew each minute.
+    private func watchPermissions() {
+        guard !watching, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_register_dispatch") else { return }
+        watching = true
+        var token: Int32 = 0
+        _ = unsafeBitCast(symbol, to: Register.self)("com.apple.tcc.access.changed", &token, .main) { _ in
+            // A moment for the change to be in force.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                MainActor.assumeIsolated { AppVolumes.shared.permissionsChanged() }
+            }
+        }
+    }
+
+    private func permissionsChanged() {
+        allowed = false
+        routes.values.forEach { $0.forget() }
+        for id in Array(listeners.keys) { stopListening(id) }
+        reconcile()
     }
 
     /// Fixed rows for the snapshot development aid.
