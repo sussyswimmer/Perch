@@ -116,8 +116,8 @@ final class ProcessTools: ObservableObject {
     /// ask about unsaved work. SIGTERM would end it on the spot; it is for what is no app, and for the
     /// helpers an app starts for itself, which have no Quit and would not answer.
     func quit(_ process: RunningProcess) {
-        guard let app = NSRunningApplication(processIdentifier: process.id), app.bundleURL?.pathExtension == "app",
-              app.activationPolicy == .regular || (app.activationPolicy == .accessory && process.parent == 1) else {
+        guard let app = NSRunningApplication(processIdentifier: process.id),
+              app.activationPolicy == .regular || (app.activationPolicy == .accessory && process.parent == 1 && app.bundleURL?.pathExtension == "app") else {
             send(SIGTERM, to: process)
             return
         }

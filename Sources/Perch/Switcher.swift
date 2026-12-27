@@ -1039,6 +1039,9 @@ final class SwitcherTap: @unchecked Sendable {
                 // Return or Esc held a little too long after it ended the switcher is not for the app
                 // that came to the front, where ⌘ Return may send something.
                 if again, lock.withLock({ swallowed.contains(code) }) { return true }
+                // A new press is no part of that. macOS keeps the release from Perch while a password
+                // field has the keyboard, so the key may still be on the list.
+                if !again { lock.withLock { _ = swallowed.remove(code) } }
                 // Tab with ⌘, with or without Shift, and nothing else.
                 guard code == 48, flags.contains(.maskCommand), !flags.contains(.maskControl), !flags.contains(.maskAlternate) else { return false }
                 let id: Int = lock.withLock {
