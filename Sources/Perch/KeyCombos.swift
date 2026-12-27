@@ -338,7 +338,7 @@ enum MenuScan {
     /// "App: Menu Item" for each app that uses the combination, a few at most. It asks every
     /// open app in turn, so it runs off the main thread and gives up after a few seconds.
     nonisolated static func users(of combo: KeyCombo, character: String?, limit: Int = 4) -> [String] {
-        guard AXIsProcessTrusted() else { return [] }
+        guard AX.trusted else { return [] }
         let me = ProcessInfo.processInfo.processIdentifier
         let deadline = Date().addingTimeInterval(4)
         var found: [String] = []
@@ -833,6 +833,8 @@ final class TapGuard: @unchecked Sendable {
     private var alert = 0
     /// The taps may be from before the permission went and came back.
     private var stale = false
+    /// Until then AXIsProcessTrusted is not asked: a change was announced and may not count yet.
+    private var unsettled: TimeInterval = 0
 
     private init() {}
 
@@ -887,8 +889,9 @@ final class TapGuard: @unchecked Sendable {
     /// Whether macOS lets Perch have a tap right now. AXIsProcessTrusted answers from memory, and
     /// after Perch was taken off the list it goes on saying yes. So a tap is asked for and closed
     /// again at once: without the permission macOS gives none.
-    private static func permitted() -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+    private static func permitted() -> Bool { AXIsProcessTrusted() && givesTap() }
+
+    private static func givesTap() -> Bool {
         guard let test = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(1) << CGEventType.keyDown.rawValue,
@@ -923,6 +926,10 @@ final class TapGuard: @unchecked Sendable {
     /// The quick look costs next to nothing. A close one asks macOS for a tap, so it comes only
     /// when there is a reason, and now and then in case nobody gave one.
     private func look() {
+        guard Self.clock >= unsettled else {
+            if !revoked, !Self.givesTap() { revoke() }
+            return
+        }
         let now = AXIsProcessTrusted()
         beat += 1
         let close = now != trusted || alert > 0 || beat % (revoked ? 5 : 15) == 0
@@ -939,12 +946,21 @@ final class TapGuard: @unchecked Sendable {
 
     /// macOS tells every program that some permission of some app has changed, a little before or
     /// after it counts. So the next looks are close ones too.
+    ///
+    /// The first answer AXIsProcessTrusted gives after the notice is the one it goes on giving,
+    /// until the next notice. Asked before the change counts, it would say no for as long as Perch
+    /// runs, with the permission long back. So for a second only a tap is asked for, and only
+    /// while there are taps to close: a few times soon, because macOS loses every key until then.
     private func changed(accessibility: Bool) {
         guard timer != nil else { return }
         alert = 6
+        unsettled = Self.clock + 1
         // Off and on again may both fall between two looks.
         if accessibility, !revoked { stale = true }
         look()
+        for wait in [0.05, 0.15, 0.4] {
+            queue.asyncAfter(deadline: .now() + wait) { if self.timer != nil { self.look() } }
+        }
     }
 
     private func heard() { queue.async { self.changed(accessibility: true) } }
@@ -979,7 +995,12 @@ final class TapGuard: @unchecked Sendable {
     }
 
     private func restore() {
-        lock.withLock { gone = false }
+        let back: Bool = lock.withLock {
+            defer { gone = false }
+            return gone
+        }
+        // Every tap starts anew now, so none is left from before.
+        if back { stale = false }
         tend()
     }
 
