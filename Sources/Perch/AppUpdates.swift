@@ -240,7 +240,12 @@ enum AppUpdates {
     }
 
     /// True for a beta, a release candidate and the like.
-    static func unfinished(_ version: String) -> Bool { parts(bare(version)).rest.first.map { stages[$0] != nil } ?? false }
+    static func unfinished(_ version: String) -> Bool {
+        let version = bare(version).trimmingCharacters(in: .whitespaces)
+        // A nightly build can be called after its commit: the a in 5a4fa5eb3 is no alpha.
+        if version.count > 6, version.allSatisfy(\.isHexDigit), version.split(whereSeparator: \.isNumber).count > 1 { return false }
+        return parts(version).rest.first.map { stages[$0] != nil } ?? false
+    }
 
     /// The same for a build number, which can be written as Apple does: 14B47 is no beta.
     static func unfinished(build: String?) -> Bool {

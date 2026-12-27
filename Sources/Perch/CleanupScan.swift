@@ -581,6 +581,7 @@ enum CleanupCheck {
             <item><enclosure url="https://example.com/e.zip" sparkle:os="windows" sparkle:version="170" sparkle:shortVersionString="1.7"/></item>
             </channel></rss>
             """
+            if AppUpdates.unfinished("5a4fa5eb3 (2026-12-15)") || !AppUpdates.unfinished("20241105b1") { wrong.append("a commit was read as a beta, or a beta as a commit") }
             let items = AppUpdates.items(appcast: Data(feed.utf8)) ?? []
             for (trying, version) in [(false, "140"), (true, "145")] {
                 let newest = AppUpdates.newest(items, unfinished: trying)
