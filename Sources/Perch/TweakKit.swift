@@ -345,8 +345,10 @@ enum DefaultsKeeper {
         if (try? helper.run()) != nil { watchdogRunning = true }
     }
 
-    /// Makes sure the helper waits on this run of Perch while anything is held.
+    /// Makes sure the helper waits on this run of Perch while anything is held. Tweaks.applyAll calls
+    /// it on quit too, and then what the other copy holds is no longer this one's.
     static func arm() {
+        guard !handedOver else { return }
         reload()
         if !entries.isEmpty || !undo.isEmpty { writeScript() }
     }
