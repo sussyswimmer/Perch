@@ -207,7 +207,8 @@ The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom
 cannot read a part of the layout, or does not know a tile in it, the rest stays, and the file as it was is kept beside it as
 `layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number, and Perch
 says so. `layout.json` can be a link to a file elsewhere, such as in a folder you sync: Perch saves to that file and the link
-stays. If the layout cannot be saved, a notice tells you once.
+stays. Perch reads it when it opens; when two Macs use one file, the last change made on either is the one that stays. If
+the layout cannot be saved, a notice tells you once.
 
 The notch panel's + menu has Presets for the panel.
 

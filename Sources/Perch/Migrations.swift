@@ -169,6 +169,8 @@ enum LayoutDisk {
     private static var blocked = Set<URL>()
     /// Files that could not be saved. That is said once and not at every change, until a save works again.
     private static var unsaved = Set<URL>()
+    /// What each file holds as far as this run knows: as it was read, or as it was last saved.
+    private static var held: [URL: Data] = [:]
 
     /// The file itself. The layout may be a link to a file elsewhere, such as in a folder that is synced.
     static func target(of url: URL) -> URL {
@@ -207,14 +209,20 @@ enum LayoutDisk {
         say(url, "cannot be read or saved", why)
     }
 
-    /// Saves a file, after the copy of what it held (Migrations.keepCopy).
+    /// A file was read, and would be saved like this without a change.
+    static func knows(_ data: Data?, of url: URL) { held[url] = data }
+
+    /// Saves a file, after the copy of what it held (Migrations.keepCopy). Without a change nothing is
+    /// written: a file that is synced can hold a newer layout by now, from Perch on another Mac.
     static func save(_ data: Data, to url: URL, copy: String) {
         guard !blocked.contains(url) else { return }
+        if held[url] == data, FileManager.default.fileExists(atPath: url.path) { return }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard Migrations.writeCopy(copy) else { throw CocoaError(.fileWriteUnknown) }
             try data.write(to: target(of: url), options: .atomic)
             unsaved.remove(url)
+            held[url] = data
         } catch {
             NSLog("Perch: %@ could not be saved: %@", url.lastPathComponent, error.localizedDescription)
             if unsaved.insert(url).inserted { say(url, "is not saved", "Perch cannot write " + url.lastPathComponent) }

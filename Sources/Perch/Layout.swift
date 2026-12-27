@@ -424,6 +424,7 @@ final class LayoutStore: ObservableObject {
             let known = Set(file.spaces.map(\.id))
             var taken: Set<String> = [file.spaces[current].id]
             displays = (file.displays ?? [:]).filter { known.contains($0.value) && taken.insert($0.value).inserted }
+            LayoutDisk.knows(encoded, of: url)
             // A layout that held tiles Perch no longer has is kept as it was (Migrations.swift).
             if Migrations.changes(data, read: file) { Migrations.keepCopy(of: data, as: Migrations.layoutCopy) }
             separateAppRows(original: data)
@@ -694,10 +695,15 @@ final class LayoutStore: ObservableObject {
         guard persists else { return }
         saveWork?.cancel()
         saveWork = nil
+        guard let data = encoded else { return }
+        LayoutDisk.save(data, to: Self.fileURL, copy: Migrations.layoutCopy)
+    }
+
+    /// The layout as it is saved.
+    private var encoded: Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(LayoutFile(current: current, spaces: spaces, displays: displays.isEmpty ? nil : displays)) else { return }
-        LayoutDisk.save(data, to: Self.fileURL, copy: Migrations.layoutCopy)
+        return try? encoder.encode(LayoutFile(current: current, spaces: spaces, displays: displays.isEmpty ? nil : displays))
     }
 
     @discardableResult
