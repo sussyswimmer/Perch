@@ -38,9 +38,45 @@ enum AppWindows {
         AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, on ? kCFBooleanTrue : kCFBooleanFalse)
     }
 
-    /// The windows a person thinks of as windows: not sheets, panels of tools or pop-ups.
+    /// The windows a person thinks of as windows: not sheets, panels of tools or pop-ups. The ones in
+    /// the Dock are among them.
     static func standard(_ pid: pid_t) -> [AXUIElement] {
-        list(pid).filter { text($0, kAXSubroleAttribute) == kAXStandardWindowSubrole }
+        list(pid).filter { isOpen($0) || isInDock($0) }
+    }
+
+    /// The standard windows that are not in the Dock. A hidden app has none.
+    static func open(_ pid: pid_t) -> [AXUIElement] { list(pid).filter(isOpen) }
+
+    /// The windows somebody put into the Dock.
+    static func inDock(_ pid: pid_t) -> [AXUIElement] { list(pid).filter(isInDock) }
+
+    private static func isOpen(_ window: AXUIElement) -> Bool {
+        text(window, kAXSubroleAttribute) == kAXStandardWindowSubrole && !minimized(window)
+    }
+
+    private static func isInDock(_ window: AXUIElement) -> Bool {
+        minimized(window) && canBeInDock(role: text(window, kAXRoleAttribute), subrole: text(window, kAXSubroleAttribute))
+    }
+
+    /// The kind of a window in the Dock says little: macOS calls every one a dialog as long as it is there.
+    /// So only what nobody can put there is left out: sheets, panels of tools and messages of macOS.
+    static func canBeInDock(role: String?, subrole: String?) -> Bool {
+        guard role == kAXWindowRole else { return false }
+        return ![kAXFloatingWindowSubrole, kAXSystemFloatingWindowSubrole, kAXSystemDialogSubrole].contains(subrole)
+    }
+
+    /// The windows in the Dock of an app that has no other window: none is open here, and none is on
+    /// another Space, where macOS goes when the app comes forward. None for a hidden app: which of its
+    /// windows are open does not show until it is back.
+    static func allInDock(_ app: NSRunningApplication) -> [AXUIElement] {
+        guard !app.isHidden else { return [] }
+        let all = list(app.processIdentifier)
+        let away = all.filter(isInDock)
+        guard !away.isEmpty, !all.contains(where: isOpen) else { return [] }
+        let numbers = all.compactMap(AX.number(of:))
+        // Without its number a window in the Dock cannot be told from one on another Space.
+        guard numbers.count == all.count else { return away }
+        return SpaceLookup.hasWindow(app.processIdentifier, besides: Set(numbers)) ? [] : away
     }
 }
 
@@ -60,16 +96,20 @@ private enum SpaceLookup {
         return CFArrayGetCount(spaces)
     }
 
-    /// True when the app has a window of ordinary size on some Space, this one or another.
-    static func hasWindow(_ pid: pid_t) -> Bool {
+    /// True when the app has a window of ordinary size on some Space, this one or another. With windows
+    /// that are known already, only another one counts, and not a helper without a title.
+    static func hasWindow(_ pid: pid_t, besides known: Set<CGWindowID> = []) -> Bool {
         guard let all = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return true }
+        // Titles can be read only with Screen Recording.
+        let titled = !known.isEmpty && CGPreflightScreenCaptureAccess()
         for info in all {
             guard (info[kCGWindowOwnerPID as String] as? pid_t) == pid, (info[kCGWindowLayer as String] as? Int) == 0,
-                  let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID, !known.contains(id),
                   let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
                   (bounds["Width"] ?? 0) > 120, (bounds["Height"] ?? 0) > 80,
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0
             else { continue }
+            if titled, (info[kCGWindowName as String] as? String ?? "").isEmpty { continue }
             if count(id) > 0 { return true }
         }
         return false
@@ -283,27 +323,24 @@ enum DockClicks {
         let prefs = ToolPrefs.shared
         guard prefs.dockMinimize || prefs.dockCycle, AX.trusted, !app.isTerminated else { return false }
         if let id = app.bundleIdentifier, prefs.leaveAloneIDs.contains(id) { return false }
-        let windows = AppWindows.standard(app.processIdentifier)
-        guard !windows.isEmpty else { return false }
-        let open = windows.filter { !AppWindows.minimized($0) }
         guard app.isActive else {
             // Coming back to an app whose windows were all put away: they come back with it.
-            if prefs.dockMinimize, open.isEmpty { windows.forEach { AppWindows.setMinimized($0, false) } }
+            if prefs.dockMinimize { AppWindows.allInDock(app).forEach { AppWindows.setMinimized($0, false) } }
             return false
         }
+        let open = AppWindows.open(app.processIdentifier)
         if prefs.dockCycle, open.count > 1, let last = open.last {
             // The list runs front to back, so the last one is the one that waited longest.
             AX.raise(last)
             return true
         }
-        if prefs.dockMinimize {
-            if open.isEmpty {
-                windows.forEach { AppWindows.setMinimized($0, false) }
-            } else {
-                open.forEach { AppWindows.setMinimized($0, true) }
-            }
-            return true
+        guard prefs.dockMinimize else { return false }
+        if open.isEmpty {
+            let away = AppWindows.allInDock(app)
+            away.forEach { AppWindows.setMinimized($0, false) }
+            return !away.isEmpty
         }
-        return false
+        open.forEach { AppWindows.setMinimized($0, true) }
+        return true
     }
 }

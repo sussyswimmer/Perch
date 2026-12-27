@@ -130,6 +130,116 @@ private enum MacSpaces {
     }
 }
 
+/// The Window menu of an app. macOS keeps an entry there for every window, on any desktop and in full
+/// screen, and choosing one goes to its window, wherever that is. Accessibility reaches the menu of any app.
+enum WindowMenu {
+    struct Entry {
+        var title: String
+        /// The name of what the entry does, the same in every language.
+        var does = window
+        /// What stands before the title: ✓ for the main window, ◆ for one in the Dock.
+        var mark = ""
+        var item: AXUIElement?
+    }
+
+    static let window = "makeKeyAndOrderFront:"
+    /// Entries that only the Window menu has.
+    private static let marks: Set = [window, "arrangeInFront:", "performMiniaturize:", "performZoom:"]
+
+    /// The entries that can be a window which is not among the ones Accessibility lists. Nil when
+    /// nothing says that it is a window. It waits on the app, so it is called off the main thread.
+    static func entries(for id: CGWindowID, of pid: pid_t, title: String) -> [Entry]? {
+        let listed = AX.windows(pid: pid)
+        let numbers = Set(listed.compactMap(AX.number(of:)))
+        let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let elsewhere = rows.filter { row in
+            guard (row[kCGWindowOwnerPID as String] as? pid_t) == pid, (row[kCGWindowLayer as String] as? Int) == 0,
+                  let number = row[kCGWindowNumber as String] as? CGWindowID, !numbers.contains(number),
+                  let bounds = row[kCGWindowBounds as String] as? [String: CGFloat]
+            else { return false }
+            return (bounds["Width"] ?? 0) >= 120 && (bounds["Height"] ?? 0) >= 80 && (MacSpaces.count(number) ?? 0) > 0
+        }
+        let found = pick(all(pid), title: title, here: listed.compactMap { axString($0, kAXTitleAttribute as String) }, elsewhere: elsewhere.count)
+        guard MacSpaces.count(id) == 0 else { return found }
+        // On no Space it is a tab behind a window, and that has an entry of its name, or a window that its
+        // app closed and kept.
+        let tab = found?.filter { same($0.title, title) } ?? []
+        return tab.isEmpty ? nil : tab
+    }
+
+    /// The likeliest first, and three at most. By title, a main window comes last: it is mostly the one in
+    /// view. One in the Dock is listed, so it is never the one looked for. Without a title to go by, which
+    /// takes Screen Recording, it is an entry that names no listed window. The tabs behind a window have such
+    /// entries too, and choosing one would change the tab, so then the count has to fit. When every entry
+    /// names a listed window, what was asked for is a helper of the app and no window: nil.
+    static func pick(_ entries: [Entry], title: String, here: [String], elsewhere: Int) -> [Entry]? {
+        let open = entries.filter { $0.mark != "◆" }
+        func ordered(_ some: [Entry]) -> [Entry] {
+            Array((some.filter { $0.mark.isEmpty } + some.filter { !$0.mark.isEmpty }).prefix(3))
+        }
+        let named = open.filter { same($0.title, title) }
+        if !named.isEmpty {
+            let windows = named.filter { $0.does == window }
+            return ordered(windows.isEmpty ? named : windows)
+        }
+        let rest = open.filter { entry in
+            // A browser gives Accessibility the title with its own name after it.
+            entry.does == window && !here.contains { same(entry.title, $0) || $0.hasPrefix(entry.title + " ") }
+        }
+        if title.isEmpty, rest.isEmpty { return nil }
+        return rest.count == 1 || rest.count == elsewhere ? ordered(rest) : []
+    }
+
+    /// A long title can be cut in the menu, with an ellipsis in place of what is missing.
+    static func same(_ entry: String, _ title: String) -> Bool {
+        let entry = entry.trimmingCharacters(in: .whitespaces)
+        let title = title.trimmingCharacters(in: .whitespaces)
+        if entry == title { return !entry.isEmpty }
+        guard let cut = entry.range(of: "…") else { return false }
+        let head = entry[..<cut.lowerBound]
+        let tail = entry[cut.upperBound...]
+        let kept = head.count + tail.count
+        return kept >= 8 && title.count > kept && title.hasPrefix(head) && title.hasSuffix(tail)
+    }
+
+    private static func all(_ pid: pid_t) -> [Entry] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        guard let bar = AppWindows.element(app, kAXMenuBarAttribute) else { return [] }
+        let deadline = Date().addingTimeInterval(2)
+        // It stands near the end, with Help after it.
+        for top in children(bar).suffix(4).reversed() {
+            guard Date() < deadline else { break }
+            guard let menu = children(top).first else { continue }
+            let entries = children(menu).compactMap { Date() < deadline ? read($0) : nil }
+            guard entries.contains(where: { marks.contains($0.does) }) else { continue }
+            return entries.filter { !$0.title.isEmpty && ($0.does == window || !marks.contains($0.does)) }
+        }
+        return []
+    }
+
+    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &ref) == .success else { return [] }
+        return ref as? [AXUIElement] ?? []
+    }
+
+    private static func read(_ item: AXUIElement) -> Entry? {
+        let names = [kAXTitleAttribute, kAXIdentifierAttribute, kAXMenuItemMarkCharAttribute, kAXEnabledAttribute] as CFArray
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(item, names, [], &values) == .success, let list = values as? [Any], list.count == 4,
+              list[3] as? Bool ?? true
+        else { return nil }
+        return Entry(title: list[0] as? String ?? "", does: list[1] as? String ?? "", mark: list[2] as? String ?? "", item: item)
+    }
+
+    /// Chooses an entry, while it still has the name it was found by: the app can build its menu anew.
+    static func choose(_ entry: Entry) {
+        guard let item = entry.item, axString(item, kAXTitleAttribute as String) == entry.title else { return }
+        AXUIElementPerformAction(item, kAXPressAction as CFString)
+    }
+}
+
 @MainActor
 final class WindowSwitcher: ObservableObject {
     static let shared = WindowSwitcher()
@@ -419,17 +529,21 @@ final class WindowSwitcher: ObservableObject {
     /// Brings the window forward. Accessibility calls wait on the other app, so they run off
     /// the main thread and a slow app cannot hold Perch up.
     static func activate(_ entry: SwitchEntry) {
-        let pid = entry.pid
-        let id = entry.windowID
-        let title = entry.title
-        let frame = entry.frame
+        go(to: entry.windowID, pid: entry.pid, title: entry.title, frame: entry.frame)
+    }
+
+    /// The same for a window that is no card here, such as one in the previews over the dock.
+    static func go(to id: CGWindowID?, pid: pid_t, title: String, frame: CGRect) {
         asked += 1
         let turn = asked
         Task.detached(priority: .userInitiated) {
             guard let app = NSRunningApplication(processIdentifier: pid) else { return }
             if app.isHidden { app.unhide() }
             if let id {
-                await bring(id, of: app, title: title, frame: frame, turn: turn)
+                guard await bring(id, of: app, title: title, frame: frame, turn: turn) == .missed else { return }
+                await MainActor.run {
+                    NoticeCenter.shared.post(.info(symbol: "macwindow.on.rectangle", title: "Perch cannot go to that window", detail: "It is on another desktop or in full screen"), hold: 4)
+                }
             } else if let url = app.bundleURL {
                 // An app with no window: Launch Services brings it forward and lets it open one.
                 let config = NSWorkspace.OpenConfiguration()
@@ -450,10 +564,12 @@ final class WindowSwitcher: ObservableObject {
     enum Brought: String {
         /// Accessibility had the window and raised it.
         case raised = "raised on this Space"
-        /// macOS went to a Space of the window's app, and there the window was raised.
+        /// macOS went to the window's Space, and there the window was raised.
         case fetched = "raised after macOS went to its Space"
         /// Only the app came forward.
         case app = "the app alone"
+        /// The app has another window in view, and there was no way from there to this one.
+        case missed = "not reached, it is on another Space"
     }
 
     /// Brings this one window forward, and no other window of its app. The window is found by
@@ -468,19 +584,42 @@ final class WindowSwitcher: ObservableObject {
             app.activate(options: [])
             return .raised
         }
+        let row = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
+        let name = [row?[kCGWindowName as String] as? String, title].compactMap { $0 }.first { !$0.isEmpty } ?? ""
         // Accessibility lists only the windows of the Space in view, so a window on another
-        // Space cannot be raised yet. Its app comes forward, macOS goes to a Space of that app
-        // (about half a second), and once the window is listed there it is raised over the
-        // app's other windows.
+        // Space cannot be raised yet. macOS has to go there first. When the app comes forward
+        // and has no window here, macOS does that by itself (about half a second). When it has
+        // one, macOS stays and that other window comes up, so the window's entry in the app's
+        // Window menu takes macOS there. Without such an entry nothing is brought forward that
+        // was not asked for, unless the window is listed by now: its app was only hidden.
+        let here = row != nil && !AppWindows.open(pid).isEmpty
+        let ways = here ? WindowMenu.entries(for: id, of: pid, title: name) : nil
+        if let ways, ways.isEmpty, AX.window(pid: pid, id: id, title: title, frame: frame) == nil { return .missed }
+        var entries = ways
         AX.bringToFront(pid: pid)
         app.activate(options: [])
+        // Once the window is listed it is raised over the app's other windows. An app with
+        // windows on two other Spaces can bring macOS to the wrong one. So the menu is tried
+        // there too, after the time macOS takes.
         var found: AXUIElement?
-        for _ in 0..<25 where found == nil {
+        var look = 0
+        var next = here ? 1 : 13
+        var last = 25
+        while found == nil, look < last {
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard await MainActor.run(body: { asked == turn }) else { return .app }
+            look += 1
             found = AX.window(pid: pid, id: id, title: title, frame: frame)
+            guard found == nil, row != nil, look >= next, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { continue }
+            if entries == nil { entries = WindowMenu.entries(for: id, of: pid, title: name) ?? [] }
+            guard let entry = entries?.first else { continue }
+            entries?.removeFirst()
+            WindowMenu.choose(entry)
+            // A second for this one before the next is tried.
+            next = look + 17
+            last = look + 25
         }
-        guard let found else { return .app }
+        guard let found else { return ways == nil ? .app : .missed }
         AX.raise(found)
         // The change of Space can still be under way, and macOS can end it with another window
         // or another app in front. So the window is looked at every tenth of a second, for a

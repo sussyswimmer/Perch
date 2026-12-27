@@ -411,7 +411,8 @@ final class WindowMover {
             placed[window] = (target, moved && stillPlaced ? (last?.action ?? action) : action)
             trim()
         }
-        move(window, from: seen, to: target) { landed in
+        let place = screen(of: target).map { area(of: $0).insetBy(dx: gap, dy: gap) }
+        move(window, from: seen, to: target, inside: place ?? target) { landed in
             // Some windows have a smallest size and end up larger than asked. What they took is kept.
             let mover = WindowMover.shared
             if let now = mover.placed[window], now.frame == target { mover.placed[window] = (landed, now.action) }
@@ -419,18 +420,19 @@ final class WindowMover {
     }
 
     /// Takes a window to a frame: in a glide, or at once when the setting or Reduce Motion asks
-    /// for that. `landed` gets the frame the window took.
-    func move(_ window: AXUIElement, from: CGRect, to target: CGRect, landed: @escaping @MainActor (CGRect) -> Void = { _ in }) {
+    /// for that. `landed` gets the frame the window took. A window that does not get as small as the
+    /// target stays inside the area, when one is given.
+    func move(_ window: AXUIElement, from: CGRect, to target: CGRect, inside area: CGRect? = nil, landed: @escaping @MainActor (CGRect) -> Void = { _ in }) {
         let animated = SystemPrefs.shared.tilingAnimate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !Self.close(from, target)
-        // Nothing gliding and nothing to animate: the frame is set here and now.
-        if !animated, flight == nil {
+        // Nothing gliding, nothing to animate and nothing to look after: the frame is set here and now.
+        if !animated, flight == nil, area == nil {
             AXWindow.setFrame(window, target)
             landed(AXWindow.frame(window) ?? target)
             return
         }
         flight = (window, target)
         let fps = (screen(of: target) ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
-        WindowGlide.shared.run(window, from: from, to: target, animated: animated, fps: fps) { end in
+        WindowGlide.shared.run(window, from: from, to: target, inside: area, animated: animated, fps: fps) { end in
             let mover = WindowMover.shared
             if let now = mover.flight, CFEqual(now.window, window), now.target == target { mover.flight = nil }
             landed(end ?? target)
