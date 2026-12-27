@@ -63,18 +63,18 @@ P
   local u="$HOME/Library/Application Support/com.apple.TCC/TCC.db"; sudo sqlite3 "$u" "DELETE FROM access WHERE service='kTCCServiceAppleEvents' AND client='dev.perch.Perch' AND indirect_object_identifier='com.spotify.client'; INSERT INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified) VALUES('kTCCServiceAppleEvents','dev.perch.Perch',0,2,3,1,NULL,NULL,0,'com.spotify.client',NULL,0,$(date +%s));" 2>&1 | head -2; killall tccd 2>/dev/null; sleep 1
   echo "  the made-up player says: $(cat /tmp/song.txt 2>&1)"
 }
-# card NAME STYLE PLAYERSTYLE : both looks as they were saved, on the screen
+# card NAME STYLE PLAYERSTYLE : both looks as they were saved, on the screen. The panel has the one widget for music
 card() {
-  quit || force; local k; for k in music.cardStyle music.floatStyle lockScreen.style; do defaults write $D $k "$2"; done; defaults write $D music.playerStyle "$3"; hstart || return 1; closewin
-  hoverpill; tab Now; sleep 2.2; shot "music-$1-card" 480 0 960 420; CARD="$OUT/$(printf %03d $N)-music-$1-card.png"; READ=$(letters "$CARD"); puppet move 330 760; sleep 0.8
-  FULL=""; pane_ "Now Playing"; if puppet axpress "Open the Full-Screen Player" | tail -1 | cut -c1-90; then sleep 2.4; shot "music-$1-full"; FULL="$OUT/$(printf %03d $N)-music-$1-full.png"; puppet key esc; sleep 1; closewin; fi
+  quit || force; local k; for k in music.cardStyle music.floatStyle lockScreen.style; do defaults write $D $k "$2"; done; defaults write $D music.playerStyle "$3"; mkdir -p "$SUP"; echo '[{"id":"M1","kind":"music","size":"medium"}]' > "$SUP/notch.json"; hstart || return 1; closewin
+  hoverpill; tab Widgets; sleep 2.2; shot "music-$1-card" 480 0 960 420; CARD="$OUT/$(printf %03d $N)-music-$1-card.png"; READ=$(letters "$CARD"); puppet move 330 760; sleep 0.8
+  FULL=""; pane_ "Now Playing"; puppet axpress "Show the Floating Player" | tail -1 | cut -c1-90; sleep 1.4; shot "music-$1-float" 1500 0 420 460; FLOAT=$(letters "$OUT/$(printf %03d $N)-music-$1-float.png"); if puppet axpress "Open the Full-Screen Player" | tail -1 | cut -c1-90; then sleep 2.4; shot "music-$1-full"; FULL="$OUT/$(printf %03d $N)-music-$1-full.png"; puppet key esc; sleep 1; closewin; fi
 }
 part_music() {
   section "music looks: a real card with what 0.19.0 saved"; local a b c fa fb r; player
-  card saved-glow glow glow; a=$CARD; fa=$FULL; r=$READ; judge "the card shows the song" $(is "$(pgrep -x Spotify | wc -l | tr -d ' ')" 1) $([ -f "$a" ] && echo 1 || echo 0) $(has "$r" "WeightlessTest") "macOS reads: $(echo "$r" | cut -c1-160)"; touch /tmp/asksong; sleep 1.5; echo "  Perch hears: $(cat /tmp/heard.txt 2>&1)"
+  card saved-glow glow glow; a=$CARD; fa=$FULL; r=$READ; judge "the card shows the song" $(is "$(pgrep -x Spotify | wc -l | tr -d ' ')" 1) $([ -f "$a" ] && echo 1 || echo 0) $(has "$r" "WeightlessTest") "macOS reads: $(echo "$r" | cut -c1-160)"; judge "the floating player shows the song" $(is "$(pgrep -x Spotify | wc -l | tr -d ' ')" 1) $(has "$(puppet windows Perch)" "240x368") $(has "$FLOAT" "WeightlessTest") "macOS reads: $(echo "$FLOAT" | cut -c1-160)"; touch /tmp/asksong; sleep 1.5; echo "  Perch hears: $(cat /tmp/heard.txt 2>&1)"
   room 40 "Art Beside" || return; card artside artSide glow; b=$CARD
   room 40 "Record" || return; card record vinyl vinyl; c=$CARD; fb=$FULL
   local same other; same=$(nt same "$a" "$b" | head -1); other=$(nt same "$a" "$c" | head -1); judge "a card saved as Glow looks like Art Beside, and not like Record" $(has "$r" "WeightlessTest") $([ -f "$b" ] && [ -f "$c" ] && echo 1 || echo 0) $(( $(num "$(echo "$same" | grep -oE '[0-9]+' | head -1)" 999999) * 4 < $(num "$(echo "$other" | grep -oE '[0-9]+' | head -1)" 0) )) "with Art Beside: $same; with Record: $other"
   [ -n "$fa" ] && [ -n "$fb" ] && echo "  full screen, saved Glow and Record: $(nt same "$fa" "$fb" | head -1)"
-  pkill -x Spotify; quit || force; for r in music.cardStyle music.floatStyle lockScreen.style music.playerStyle; do defaults delete $D $r 2>/dev/null; done; hstart
+  pkill -x Spotify; quit || force; rm -f "$SUP/notch.json"; for r in music.cardStyle music.floatStyle lockScreen.style music.playerStyle; do defaults delete $D $r 2>/dev/null; done; hstart
 }

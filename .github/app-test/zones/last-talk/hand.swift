@@ -100,6 +100,12 @@ case "asker": // answers every question of the box, no unless the file /tmp/answ
 case "at": // at X Y : the windows that lie there, from the front
     let p = CGPoint(x: Double(a[1])!, y: Double(a[2])!)
     print(list().filter { box($0).contains(p) }.map { "\($0["kCGWindowOwnerName"] as? String ?? "?") “\($0["kCGWindowName"] as? String ?? "")” layer \($0["kCGWindowLayer"] as? Int ?? 0)" }.joined(separator: " > "))
+case "looks": // looks MX MY X Y : what macOS says of a place at the first look and a moment later, after a look at the middle
+    let n = a.dropFirst().compactMap { Float($0) }; guard n.count == 4 else { exit(2) }
+    let all = AXUIElementCreateSystemWide()
+    func look(_ x: Float, _ y: Float) -> String { var h: AXUIElement?; return AXUIElementCopyElementAtPosition(all, x, y, &h) == .success && h != nil ? "\(text(h!, "AXRole")) “\(text(h!, "AXTitle"))\(text(h!, "AXDescription"))”" : "nothing" }
+    _ = look(n[0], n[1]); usleep(400_000); let middle = look(n[0], n[1]), one = look(n[2], n[3]); usleep(120_000)
+    print("the middle is \(middle); the place is \(one) at the first look and \(look(n[2], n[3])) at the second")
 case "late": // late X Y W H : a window of its own opens there as soon as the ring of Swoop shows
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)
     let high = NSScreen.screens[0].frame.height, n = a.dropFirst().map { CGFloat(Double($0)!) }

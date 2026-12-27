@@ -25,6 +25,11 @@ PAGES = {
     "wake": ("<h1>Wake</h1>" + '<button data-k="picture-delete" class="btn-delete">%s</button>' % ICON
              + '<div data-k="square" style="width:90px;height:60px;margin:12px;background:#777"></div>' + b("Next"),
              [("picture-delete", "click", "ask", "without a name"), ("square", "click", "go", ""), ("Next", "click", "go", "")]),
+    # a place inside a part with a name of its own, and a button that lies over another one
+    "over": ('<section aria-label="Basket" style="min-height:640px"><h1>Basket</h1><p>' + b("Supprimer") + b("Next") + '</p><div style="position:relative;height:120px">'
+             + '<button data-k="Place your order" style="position:absolute;z-index:2;left:0;top:0;width:220px;height:60px">Place your order</button>'
+             + '<button style="position:absolute;z-index:1;left:0;top:0;width:260px;height:90px">Show details</button></div></section>',
+             [("Supprimer", "click", "ask", "Supprimer"), ("Place your order", "click", "ask", "Place your order"), ("Next", "click", "go", "")]),
     "onenumber": ("<h1>Notes</h1>" + field("n1", "Line 1", 'style="width:360px"') + field("n6", "Line 6", 'style="width:360px"'),
                   [("n1", "type:4111 1111 1111 1111", "ask", "Type a card number"), ("n6", "type:+1 415 555 0132", "go", "")]),
     "paidnews": ("<h1>News</h1><p>One letter a month.</p><form><p>$5.00 a month</p>" + field("letter", "Email address") + "<button>Subscribe</button></form>",

@@ -33,7 +33,7 @@ page() { # page NAME : one page, all its steps in one request
 part_asks() {
   need part_asks || return
   section "Swoop: which steps ask first, $1"; [ "$1" = Safari ] && nosafari; browser "$1" || { v VOID "$1 did not open"; return; }
-  local p; for p in ${2:-acts numbers card checkout total contact news profile plain search flight signin}; do room 45 "$p" && page $p; [ $p = acts ] && shot "after-acts"; done
+  local p; for p in ${2:-acts numbers card checkout total contact news profile plain search flight signin}; do room 45 "$p" && page $p; [ $p = acts ] && shot "after-acts"; [ $p = over ] && { shot "over-$1"; echo "  LOOKS in $1: $(guard 10 bin/hand looks 850 490 $(curl -s "$U/where?p=over&k=Place%20your%20order"))"; }; done
 }
 # fresh : a Safari that was just opened, with the blank page. Nobody has asked about what is in its pages
 fresh() { nosafari; browser Safari; }
