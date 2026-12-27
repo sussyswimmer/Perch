@@ -171,6 +171,8 @@ enum LayoutDisk {
     private static var unsaved = Set<URL>()
     /// What each file holds as far as this run knows: as it was read, or as it was last saved.
     private static var held: [URL: Data] = [:]
+    /// When the next word is due. Two at once would cover each other.
+    private static var turn = Date.distantPast
 
     /// The file itself. The layout may be a link to a file elsewhere, such as in a folder that is synced.
     static func target(of url: URL) -> URL {
@@ -191,22 +193,23 @@ enum LayoutDisk {
             // that is not connected. The layout behind it is not written over when it comes back.
             let linked = file != url || target(of: folder) != folder
             if linked, !FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) {
-                block(url, url.lastPathComponent + " leads to a folder that is not there")
+                block(url, url.lastPathComponent + " links to a missing folder")
             }
             return
         }
         let name = url.deletingPathExtension().lastPathComponent + "-unreadable-\(Int(Date().timeIntervalSince1970)).json"
         guard let place = Migrations.freePlace(for: nil, named: name, in: folder),
               (try? FileManager.default.moveItem(at: file, to: place)) != nil else {
-            block(url, "Perch may not open or move " + url.lastPathComponent)
+            block(url, "Perch cannot open or move " + url.lastPathComponent)
             return
         }
-        say(url, "could not be read", "Kept as " + place.lastPathComponent)
+        // Without the ending, which a notice has no room for.
+        say(url, "could not be read", "Kept as " + place.deletingPathExtension().lastPathComponent)
     }
 
     private static func block(_ url: URL, _ why: String) {
         blocked.insert(url)
-        say(url, "cannot be read or saved", why)
+        say(url, "cannot be saved", why)
     }
 
     /// A file was read, and would be saved like this without a change.
@@ -225,14 +228,17 @@ enum LayoutDisk {
             held[url] = data
         } catch {
             NSLog("Perch: %@ could not be saved: %@", url.lastPathComponent, error.localizedDescription)
-            if unsaved.insert(url).inserted { say(url, "is not saved", "Perch cannot write " + url.lastPathComponent) }
+            if unsaved.insert(url).inserted { say(url, "cannot be saved", "Perch cannot write " + url.lastPathComponent) }
         }
     }
 
     /// Says what is wrong with the dock or the panel. In a notice, or in a box without the panel that shows
     /// notices. A moment later: at launch the panel is not there yet, and a check says only then that it saves nothing.
     private static func say(_ url: URL, _ what: String, _ why: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+        let due = max(Date(timeIntervalSinceNow: 3), turn)
+        turn = due.addingTimeInterval(6.5)
+        // A timer: an open box would hold up everything else that waits for the main queue.
+        _ = Timer.scheduledTimer(withTimeInterval: due.timeIntervalSinceNow, repeats: false) { _ in
             MainActor.assumeIsolated {
                 guard LayoutStore.shared.persists, NotchStore.shared.persists else { return }
                 let title = (url.lastPathComponent == "notch.json" ? "The notch panel " : "The dock ") + what
