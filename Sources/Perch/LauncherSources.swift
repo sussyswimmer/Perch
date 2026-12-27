@@ -380,7 +380,7 @@ enum LauncherMath {
 
     /// The next February 29, for that day typed without a year. In a year that has none the Mac reads it as March 1.
     private static func leapDay(_ text: String) -> Date? {
-        guard match(text, #"^(?:the )?(?:feb(?:ruary)?\.? 29(?:th)?|29(?:th|\.)? (?:of )?feb(?:ruary)?|2[/.-]29|29[/.-]2)\.?$"#) != nil else { return nil }
+        guard match(text, #"^(?:the )?(?:feb(?:ruary)?\.? 29(?:th)?|29(?:th|\.)? (?:of )?feb(?:ruary)?|0?2[/.-]29|29[/.-]0?2)\.?$"#) != nil else { return nil }
         let calendar = Calendar(identifier: .gregorian)
         let today = calendar.startOfDay(for: Date())
         let year = calendar.component(.year, from: today)
