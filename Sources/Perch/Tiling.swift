@@ -29,17 +29,28 @@ enum AXWindow {
 
     /// The window under a point of the screen, unless it is one of Perch's own.
     static func at(_ point: CGPoint) -> AXUIElement? {
+        var silent = false
+        return at(point, silent: &silent)
+    }
+
+    /// The same. `silent` turns true when an app did not answer in time, so nil may not mean that there
+    /// is no window.
+    static func at(_ point: CGPoint, silent: inout Bool) -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.25)
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, var element = hit else { return nil }
+        let result = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)
+        guard result == .success, var element = hit else {
+            silent = result != .success && result != .noValue
+            return nil
+        }
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
         guard pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         for _ in 0..<12 {
-            if axString(element, kAXRoleAttribute) == kAXWindowRole { return element }
-            if let window = child(element, kAXWindowAttribute) { return window }
-            guard let parent = child(element, kAXParentAttribute) else { return nil }
+            if read(element, kAXRoleAttribute, &silent) as? String == kAXWindowRole { return element }
+            if let window = child(element, kAXWindowAttribute, &silent) { return window }
+            guard let parent = child(element, kAXParentAttribute, &silent) else { return nil }
             element = parent
         }
         return nil
@@ -58,11 +69,15 @@ enum AXWindow {
         return (CGWindowID(number), CGRect(x: x, y: y, width: width, height: height))
     }
 
-    private static func child(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    private static func read(_ element: AXUIElement, _ attribute: String, _ silent: inout Bool) -> CFTypeRef? {
         var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success,
-              let value = ref, CFGetTypeID(value) == AXUIElementGetTypeID()
-        else { return nil }
+        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &ref)
+        if result == .cannotComplete { silent = true }
+        return result == .success ? ref : nil
+    }
+
+    private static func child(_ element: AXUIElement, _ attribute: String, _ silent: inout Bool) -> AXUIElement? {
+        guard let value = read(element, attribute, &silent), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 
@@ -78,6 +93,13 @@ enum AXWindow {
         AXValueGetValue(p as! AXValue, .cgPoint, &origin)
         AXValueGetValue(s as! AXValue, .cgSize, &extent)
         return CGRect(origin: origin, size: extent)
+    }
+
+    /// The frame of a window whose app may be busy: it gets longer to answer. Not for the main thread.
+    static func patientFrame(_ window: AXUIElement) -> CGRect? {
+        AXUIElementSetMessagingTimeout(window, 1.5)
+        defer { AXUIElementSetMessagingTimeout(window, 0) }
+        return frame(window)
     }
 
     static func size(_ window: AXUIElement) -> CGSize? {
@@ -268,7 +290,8 @@ final class WindowGlide: @unchecked Sendable {
             AXWindow.setFrame(window, CGRect(origin: place, size: to.size))
             if let fit { settle(window, fit, at: place, shrinks: shrinks, ticket: ticket) }
             if animated || fit != nil, overtaken(ticket, window) == .bySame { return }
-            let end = AXWindow.frame(window)
+            // What a busy app says late counts: the place kept for the window has the size it really took.
+            let end = AXWindow.patientFrame(window)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { landed(end) }
             }

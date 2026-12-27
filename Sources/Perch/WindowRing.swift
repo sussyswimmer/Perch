@@ -753,6 +753,8 @@ final class WindowDragSnap {
         var under: (number: CGWindowID, frame: CGRect)?
         /// What the window goes back to when the drag gives it a place.
         var before: WindowMover.Before?
+        /// The app is busy: it has not said yet which window this is, or where it is now.
+        var late = false
     }
 
     private var monitors: [Any] = []
@@ -760,6 +762,10 @@ final class WindowDragSnap {
     /// Counts the drags, and one more when a window lands at an edge. Whoever still looks after an
     /// earlier drag stops.
     private var turn = 0
+    /// The turn whose late app is being asked again.
+    private var asking = 0
+    /// Where the button was let go.
+    private var dropped = CGPoint.zero
 
     private init() {}
 
@@ -778,7 +784,9 @@ final class WindowDragSnap {
         if wanted, monitors.isEmpty {
             if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp], handler: { event in
                 let type = event.type
-                MainActor.assumeIsolated { WindowDragSnap.shared.pointer(type) }
+                // On the screen: the event is not one of a window of Perch.
+                let place = event.locationInWindow
+                MainActor.assumeIsolated { WindowDragSnap.shared.pointer(type, at: place) }
             }) { monitors.append(monitor) }
         } else if !wanted, !monitors.isEmpty {
             stop()
@@ -798,11 +806,12 @@ final class WindowDragSnap {
         return drag.before
     }
 
-    private func pointer(_ type: NSEvent.EventType) {
+    private func pointer(_ type: NSEvent.EventType, at place: CGPoint) {
         let mouse = NSEvent.mouseLocation
         switch type {
         case .leftMouseDown:
-            drag = Drag(start: mouse, under: AXWindow.under(mouse))
+            // Perch may hear of it a little late, with the pointer on its way.
+            drag = Drag(start: place, under: AXWindow.under(mouse))
             turn += 1
         case .leftMouseDragged:
             guard var now = drag else { return }
@@ -811,30 +820,31 @@ final class WindowDragSnap {
                 guard abs(mouse.x - now.start.x) > 6 || abs(mouse.y - now.start.y) > 6 else { return }
                 now.resolved = true
                 now.snaps = snapping
-                if let window = Self.grabbed(now, at: mouse), !AXWindow.isFullScreen(window), let frame = AXWindow.frame(window) {
-                    now.window = window
-                    now.origin = frame
-                    let way = CGSize(width: abs(mouse.x - now.start.x), height: abs(mouse.y - now.start.y))
-                    now.placed = WindowMover.shared.wasPlaced(window, at: frame, dragged: way)
-                    // By now the window has moved a little. Where it was is what the first press found.
-                    var first = frame
-                    if let under = now.under, under.number == AX.number(of: window), under.frame.size == frame.size { first = under.frame }
-                    now.before = WindowMover.shared.before(window, at: first, placed: now.placed)
+                // The window under the pointer, which has come along if this is its drag. Asked once per drag,
+                // unless its app is late.
+                let point = CGPoint(x: mouse.x, y: AXWindow.mainHeight - mouse.y)
+                if let window = AXWindow.at(point, silent: &now.late) {
+                    if AXWindow.isFullScreen(window) { return }
+                    // A busy app takes a moment to answer, and the window has gone on with the pointer.
+                    if let frame = AXWindow.frame(window) { hold(window, at: frame, mouse: NSEvent.mouseLocation, in: &now) } else { now.late = true }
                 }
+                if now.window == nil, now.late { askAgain(from: now.start) }
             }
             guard let window = now.window else { return }
             if !now.moving {
                 // Only a window that moves without changing size is being dragged by its title bar.
                 guard Date().timeIntervalSince(now.lastLook) > 0.08 else { return }
                 now.lastLook = Date()
-                guard let frame = AXWindow.frame(window) else { return }
+                let seen = AXWindow.frame(window)
+                now.late = seen == nil
+                guard let frame = seen else { return }
                 if abs(frame.width - now.origin.width) > 2 || abs(frame.height - now.origin.height) > 2 {
                     now.window = nil
                     return
                 }
                 guard abs(frame.minX - now.origin.minX) > 2 || abs(frame.minY - now.origin.minY) > 2 else { return }
                 now.moving = true
-                if now.placed { restoreSize(window, frame: frame, mouse: mouse) }
+                if now.placed { restoreSize(window, frame: frame, mouse: NSEvent.mouseLocation) }
             }
             guard now.snaps else { return }
             let screen = WindowMover.screen(at: mouse)
@@ -853,7 +863,13 @@ final class WindowDragSnap {
             // At an edge the window gets the size that belongs there, from Perch or from macOS. With ⌥ held
             // macOS places it further in as well.
             let edge = NSEvent.modifierFlags.contains(.option) || WindowMover.screen(at: mouse).flatMap { Self.zone(mouse, in: $0.frame) } != nil
-            if edge, ended?.snaps == true || SystemTiling.edgeDragOn { turn += 1 }
+            dropped = mouse
+            if edge, ended?.snaps == true || SystemTiling.edgeDragOn {
+                turn += 1
+            } else if let ended, !ended.moving, ended.late || ended.placed {
+                // A drag can also be over before the window was seen to move.
+                askAgain(from: ended.start, after: ended.late ? 12 : 2)
+            }
             guard let ended, ended.moving, let zone = ended.zone, let window = ended.window else {
                 if ended?.zone != nil { WindowPreview.shared.hide() }
                 return
@@ -870,14 +886,53 @@ final class WindowDragSnap {
         }
     }
 
-    /// The window the drag began on. Asked once per drag. A quick hand has pulled it from under that place
-    /// by now: then it is under the pointer, and its number says that it is the one that was pressed.
-    private static func grabbed(_ drag: Drag, at mouse: CGPoint) -> AXUIElement? {
-        func window(_ place: CGPoint) -> AXUIElement? { AXWindow.at(CGPoint(x: place.x, y: AXWindow.mainHeight - place.y)) }
-        let first = window(drag.start)
-        guard let pressed = drag.under?.number, first.flatMap(AX.number(of:)) != pressed else { return first }
-        if let other = window(mouse), AX.number(of: other) == pressed { return other }
-        return first
+    /// Notes the window this drag moves, and whether it comes from where Perch had put it.
+    private func hold(_ window: AXUIElement, at frame: CGRect, mouse: CGPoint, in now: inout Drag) {
+        now.window = window
+        now.origin = frame
+        now.placed = WindowMover.shared.wasPlaced(window, at: frame, dragged: CGSize(width: abs(mouse.x - now.start.x), height: abs(mouse.y - now.start.y)))
+        // By now the window has moved a little. Where it was is what the press found.
+        var first = frame
+        if let under = now.under, under.number == AX.number(of: window), under.frame.size == frame.size { first = under.frame }
+        now.before = WindowMover.shared.before(window, at: first, placed: now.placed)
+    }
+
+    /// The app under the pointer is busy and did not answer in time. It is asked again off the main thread
+    /// until a moment after the drag, at the pointer, which holds the window by its title bar. A window
+    /// that has left its place by then gets its size back; with any other the drag goes on as usual.
+    private func askAgain(from start: CGPoint, after looks: Int = 12) {
+        guard asking != turn else { return }
+        asking = turn
+        let mine = turn
+        Task {
+            var done = 0
+            while done < looks {
+                var mouse = drag == nil ? dropped : NSEvent.mouseLocation
+                let point = CGPoint(x: mouse.x, y: AXWindow.mainHeight - mouse.y)
+                let seen = await Task.detached { () -> (window: AXUIElement, frame: CGRect)? in
+                    guard let window = AXWindow.at(point), !AXWindow.isFullScreen(window), let frame = AXWindow.frame(window) else { return nil }
+                    return (window, frame)
+                }.value
+                guard mine == turn else { return }
+                // The answer can be late too, and the window has gone on with the pointer.
+                mouse = drag == nil ? dropped : NSEvent.mouseLocation
+                if let seen {
+                    var now = drag ?? Drag(start: start)
+                    hold(seen.window, at: seen.frame, mouse: mouse, in: &now)
+                    let left = now.placed && WindowMover.shared.hasLeft(seen.window, at: seen.frame)
+                    if drag != nil {
+                        now.moving = left
+                        now.late = !left
+                        drag = now
+                        asking = 0
+                    }
+                    if left { restoreSize(seen.window, frame: seen.frame, mouse: mouse) }
+                    if left || !now.placed || drag != nil { return }
+                }
+                if drag == nil { done += 1 }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
     }
 
     /// A window Perch placed goes back to the size it had before, under the pointer at the same
@@ -890,37 +945,36 @@ final class WindowDragSnap {
         let pointer = mouse.x
         let along = frame.width > 0 ? (pointer - frame.minX) / frame.width : 0.5
         let next = CGRect(x: (pointer - along * before.width).rounded(), y: frame.minY, width: before.width, height: before.height)
-        AXWindow.setFrame(window, next)
-        lookAfter(window, SizeBack(size: next.size, from: frame.size))
+        lookAfter(window, giving: next, SizeBack(size: next.size, from: frame.size))
     }
 
-    /// Looks at the window until a moment after the drag, and asks for its size again when it was lost.
-    /// The app is asked off the main thread: a slow one takes its time.
-    private func lookAfter(_ window: AXUIElement, _ back: SizeBack) {
+    /// Gives the window its frame and looks at it until a moment after the drag. When the size was lost it
+    /// is asked for again. All of it off the main thread: a busy app takes its time.
+    private func lookAfter(_ window: AXUIElement, giving frame: CGRect, _ back: SizeBack) {
         let mine = turn
         Task {
+            await Task.detached { AXWindow.setFrame(window, frame) }.value
             var back = back
-            var looks = 0
-            var missed = 0
-            // Looks in a row, after the drag, that left the window as it was.
+            var first = true
+            // Looks after the drag: those in a row that left the window as it was, and those with no answer.
             var calm = 0
+            var missed = 0
             var pause = 0.1
-            while calm < 3, missed < 3 {
+            while calm < 3, missed < 12 {
                 try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
                 pause = 0.12
                 let seen = await Task.detached { AXWindow.frame(window) }.value
                 // The button went down again, or the window has a new place: it is in other hands.
                 guard mine == turn, WindowMover.shared.initialFrame(window) == nil else { return }
+                let held = drag != nil
                 guard let seen else {
-                    missed += 1
+                    if !held { missed += 1 }
                     continue
                 }
-                let held = drag != nil
                 let whole = AXWindow.flip(CGRect(origin: seen.origin, size: back.size))
                 let room = NSScreen.screens.contains { $0.frame.contains(whole) }
-                looks += 1
                 // The first look shows what the window made of the size, also when the drag is over by then.
-                switch back.look(seen.size, room: room, held: held || looks == 1) {
+                switch back.look(seen.size, room: room, held: held || first) {
                 case .ask:
                     let size = back.size
                     await Task.detached { _ = AXWindow.setSize(window, size) }.value
@@ -931,6 +985,7 @@ final class WindowDragSnap {
                 case .leave:
                     return
                 }
+                first = false
             }
         }
     }
