@@ -1,29 +1,36 @@
-# Temporary: builds Perch and runs the 17 fixes on a throwaway Mac, then the same cases on the code before them.
+# Temporary: builds Perch and runs the 17 fixes on throwaway Macs, and the same cases on the code before them.
 name: Fix check
 on:
   push:
     branches: [claude/trusting-babbage-2zibzm]
 permissions:
   contents: read
+concurrency: { group: fix-check, cancel-in-progress: true }
 jobs:
-  check:
+  build:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0, persist-credentials: false }
+        with: { persist-credentials: false }
       - name: Build Perch as people get it
         run: |
           swiftc --version
           ./build.sh > /tmp/build.txt 2>&1 || { grep -A8 "error:" /tmp/build.txt | head -100; tail -5 /tmp/build.txt; exit 1; }
           grep -E "\.swift:[0-9]+:[0-9]+: warning" /tmp/build.txt | sort -u | sed "s|$PWD/||" | tee /tmp/warn.txt | wc -l
           head -40 /tmp/warn.txt
-      - name: The cases, on the new code
-        if: always()
-        run: bash .github/fix-check/run.sh . new
-      - name: The same cases, on the code before
-        if: always()
-        continue-on-error: true
-        run: |
-          git worktree add /tmp/before 2a04d75
-          bash .github/fix-check/run.sh /tmp/before old
+  cases:
+    name: ${{ matrix.kind }} ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix: { kind: [new, old], part: [a, b] }
+    runs-on: macos-26
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.kind == 'old' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: |
+          src=.
+          if [ "${{ matrix.kind }}" = old ]; then src=/tmp/before; git worktree add "$src" 2a04d75; fi
+          bash .github/fix-check/run.sh "$src" ${{ matrix.kind }} ${{ matrix.part }}
