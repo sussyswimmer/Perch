@@ -354,13 +354,17 @@ enum LauncherMath {
             let now = Date()
             return Calculator.Answer(text: clock(now, in: zone), detail: dayLine(now, in: zone), copy: clock(now, in: zone))
         }
-        // "5pm london in sf", "17:30 tokyo to nyc"
-        guard let parts = match(query, #"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+(?:in\s+)?(.+?)\s+(?:in|to)\s+(.+)$"#),
-              var hour = Int(parts[0]), let from = zone(parts[3]), let to = zone(parts[4])
-        else { return nil }
-        let minute = Int(parts[1]) ?? 0
-        if parts[2] == "pm", hour < 12 { hour += 12 }
-        if parts[2] == "am", hour == 12 { hour = 0 }
+        // "5pm in tokyo" is five here, read there; "5pm london in sf", "17:30 tokyo to nyc" five there
+        var asked: (hour: String, minute: String, half: String, from: TimeZone, to: TimeZone)?
+        if let parts = match(query, #"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+(?:in|to)\s+(.+)$"#), !(parts[1] + parts[2]).isEmpty, let to = zone(parts[3]) {
+            asked = (parts[0], parts[1], parts[2], .current, to)
+        } else if let parts = match(query, #"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+(?:in\s+)?(.+?)\s+(?:in|to)\s+(.+)$"#), let from = zone(parts[3]), let to = zone(parts[4]) {
+            asked = (parts[0], parts[1], parts[2], from, to)
+        }
+        guard let asked, var hour = Int(asked.hour) else { return nil }
+        let (from, to, minute) = (asked.from, asked.to, Int(asked.minute) ?? 0)
+        if asked.half == "pm", hour < 12 { hour += 12 }
+        if asked.half == "am", hour == 12 { hour = 0 }
         guard hour < 24, minute < 60 else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = from
@@ -368,12 +372,24 @@ enum LauncherMath {
         pieces.hour = hour
         pieces.minute = minute
         guard let moment = calendar.date(from: pieces) else { return nil }
-        return Calculator.Answer(text: clock(moment, in: to), detail: clock(moment, in: from) + " in " + place(from) + " is this in " + dayLine(moment, in: to), copy: clock(moment, in: to))
+        let there = from == .current ? "here" : "in " + place(from)
+        return Calculator.Answer(text: clock(moment, in: to), detail: clock(moment, in: from) + " " + there + " is this in " + dayLine(moment, in: to), copy: clock(moment, in: to))
     }
 
     // MARK: Dates
 
+    /// The next February 29, for that day typed without a year. In a year that has none the Mac reads it as March 1.
+    private static func leapDay(_ text: String) -> Date? {
+        guard match(text, #"^(?:the )?(?:feb(?:ruary)?\.? 29(?:th)?|29(?:th|\.)? (?:of )?feb(?:ruary)?|2[/.-]29|29[/.-]2)\.?$"#) != nil else { return nil }
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.startOfDay(for: Date())
+        let year = calendar.component(.year, from: today)
+        let days = (year...year + 8).compactMap { calendar.date(from: DateComponents(year: $0, month: 2, day: 29)) }
+        return days.first { $0 >= today && calendar.component(.day, from: $0) == 29 }
+    }
+
     private static func parse(_ text: String) -> Date? {
+        if let day = leapDay(text) { return day }
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }
         let whole = NSRange(text.startIndex..., in: text)
         guard let found = detector.firstMatch(in: text, range: whole), found.range.length >= whole.length - 1 else { return nil }
