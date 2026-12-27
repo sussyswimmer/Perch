@@ -44,7 +44,9 @@ one dot for every quarter hour (every five minutes when wide), lit up to now, wi
   or the minutes. Between ranges it rests empty, or steps out until the next one starts.
 - Notch: a small ring with the time left beside the pill. It steps aside for a timer, a recording or a focus session.
 - When a range ends: a notice if you want one, a shortcut of your choice, and always the distributed notification
-  `dev.perch.Perch.daylightEnded` with the name and id of the range.
+  `dev.perch.Perch.daylightEnded` with the name and id of the range and the time it ended. That goes for every range,
+  also one that another hides, and while the screen is locked. What ended while the Mac slept follows on waking, in
+  order; an end more than 15 minutes ago gets the notification alone.
 - Links for Shortcuts and scripts: `perch://daylight/on?range=Workday`, `perch://daylight/off?range=Workday`,
   `perch://daylight/set?range=Workday&days=mon,tue,wed&start=09:00&end=17:30` (or `days=all`), and
   `perch://daylight/add?name=Study&start=19:00&end=21:00` (today only, or tomorrow once that time has passed).

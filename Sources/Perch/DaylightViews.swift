@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 // What Daylight draws: the dock tile, the chip beside the notch, and the readout in the menu bar.
-// Each one reads Daylight.shared, which changes once a minute while a range is going and not at
-// all while none is, so nothing here runs a timer of its own.
+// Each one reads Daylight.shared, which changes once a minute while a range is going and only at
+// midnight while none is, so nothing here runs a timer of its own.
 
 /// The color of Daylight's ring and its current dot: the ink, never the amber of a low sun.
 private func daylightColor(_ t: TileStyle) -> Color {

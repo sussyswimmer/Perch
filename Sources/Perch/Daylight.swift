@@ -186,6 +186,8 @@ final class Daylight: ObservableObject {
         didSet {
             guard settings != oldValue, !demo else { return }
             StoredJSON.save(settings, key: "daylight.settings")
+            // What ended until now ended by the hours that held until now.
+            report(at: Date(), oldValue, oneOffs)
             apply()
         }
     }
@@ -193,10 +195,13 @@ final class Daylight: ObservableObject {
     /// When the next range starts, and its name.
     @Published private(set) var next: Date?
     @Published private(set) var nextName: String?
+    /// Midnight before now. It changes with the date, so the words that say "today" are drawn again.
+    @Published private(set) var today: Date?
     @Published var oneOffs: [OneOffRange] {
         didSet {
             guard oneOffs != oldValue, !demo else { return }
             StoredJSON.save(oneOffs, key: "daylight.oneOffs")
+            report(at: Date(), settings, oldValue)
             apply()
         }
     }
@@ -210,13 +215,18 @@ final class Daylight: ObservableObject {
     private var timer: Timer?
     /// A timer for the exact end, set once less than a minute is left.
     private var endTimer: Timer?
-    /// The last end that was announced, so a wake from sleep does not announce it again.
-    private var lastEnded = UserDefaults.standard.string(forKey: "daylight.lastEnded") ?? ""
+    /// The last moment looked at for ranges that ended.
+    private var looked = Date()
+    /// The last ends that were announced, so a clock that is set back does not announce them again.
+    /// An older Perch kept only one, as a text.
+    private var ended = UserDefaults.standard.stringArray(forKey: "daylight.lastEnded") ?? UserDefaults.standard.string(forKey: "daylight.lastEnded").map { [$0] } ?? []
     private var lastFile: Data?
 
     /// Where a shortcut can read the progress: Get File, then Get Dictionary.
     static var fileURL: URL { LayoutStore.directory.appendingPathComponent("daylight.json") }
     static let endedName = "dev.perch.Perch.daylightEnded"
+    /// An end longer ago than this gets no notice and runs no shortcut.
+    private static let fresh: TimeInterval = 15 * 60
 
     private init() {
         settings = StoredJSON.load("daylight.settings") ?? DaylightSettings()
@@ -230,6 +240,9 @@ final class Daylight: ObservableObject {
     func start() {
         guard !running, !demo else { return }
         running = true
+        // A range that ended while Perch was opened again, or updated, still counts.
+        let date = Date()
+        looked = min(date, max(UserDefaults.standard.object(forKey: "daylight.looked") as? Date ?? date, date.addingTimeInterval(-Self.fresh)))
         let center = NotificationCenter.default
         for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange, .NSCalendarDayChanged] {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
@@ -257,6 +270,7 @@ final class Daylight: ObservableObject {
         endTimer = nil
         guard !demo else { return }
         let date = Date()
+        report(at: date, settings, oneOffs)
         // One-off ranges that are over are dropped; setting the list calls this again.
         let live = oneOffs.filter { $0.end > date }
         if live != oneOffs {
@@ -278,12 +292,9 @@ final class Daylight: ObservableObject {
     }
 
     private func refresh(at date: Date) {
+        let midnight = calendar.startOfDay(for: date)
+        if today != midnight { today = midnight }
         let found = Self.current(at: date, ranges: settings.ranges, oneOffs: oneOffs, calendar: calendar)
-        // The range shown before has reached its end. One the user switched off never gets here:
-        // its end is still ahead.
-        if let old = now, date >= old.end, found?.rangeID != old.rangeID || found?.end != old.end {
-            finished(old, at: date)
-        }
         if found != now { now = found }
         let coming = Self.upcoming(after: date, ranges: settings.ranges, oneOffs: oneOffs, calendar: calendar)
         if next != coming?.start { next = coming?.start }
@@ -292,9 +303,10 @@ final class Daylight: ObservableObject {
 
     private func schedule(from date: Date) {
         if let now {
-            // On the next whole minute, then once a minute.
+            // On the next whole minute, then once a minute, also while the screen is locked or dark:
+            // other ranges can begin and end behind this one, and a shortcut can read the file.
             let minute = calendar.nextDate(after: date, matching: DateComponents(second: 0), matchingPolicy: .nextTime) ?? date.addingTimeInterval(60)
-            timer = Self.timer(at: minute, every: 60) { Daylight.shared.tick() }
+            timer = Self.timer(at: minute, every: 60) { Daylight.shared.apply() }
             if now.end.timeIntervalSince(date) < 61 { armEnd(now) }
         } else if let next {
             // Nothing is going: no tick, one timer for the next start.
@@ -302,21 +314,8 @@ final class Daylight: ObservableObject {
         }
     }
 
-    private func tick() {
-        if Power.shared.awake {
-            apply()
-        } else if let now, now.end.timeIntervalSinceNow < 61 {
-            // Nobody sees the numbers, but the end still has to be on time.
-            armEnd(now)
-        }
-    }
-
     private func armEnd(_ now: DaylightNow) {
-        guard endTimer == nil else { return }
-        endTimer = Self.timer(at: now.end, every: 0, tolerance: 0) {
-            Daylight.shared.endTimer = nil
-            Daylight.shared.apply()
-        }
+        endTimer = Self.timer(at: now.end, every: 0, tolerance: 0) { Daylight.shared.apply() }
     }
 
     private static func timer(at date: Date, every interval: TimeInterval, tolerance: TimeInterval = 1, action: @escaping @MainActor () -> Void) -> Timer {
@@ -331,23 +330,47 @@ final class Daylight: ObservableObject {
 
     // MARK: When a range ends
 
-    private func finished(_ old: DaylightNow, at date: Date) {
-        let key = old.rangeID + "@" + String(Int(old.end.timeIntervalSince1970))
-        guard key != lastEnded else { return }
-        lastEnded = key
-        UserDefaults.standard.set(key, forKey: "daylight.lastEnded")
-        // An end the Mac slept through long ago is noted, not announced.
-        guard date.timeIntervalSince(old.end) < 15 * 60 else { return }
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name(Self.endedName), object: nil,
-            userInfo: ["name": old.name, "id": old.rangeID], deliverImmediately: true
-        )
+    /// Announces every range that ended since the last look, whether it was the one shown or not, once
+    /// and in the order they ended. The hours are given, because the end of a range that was changed
+    /// since belongs to the hours it had.
+    private func report(at date: Date, _ settings: DaylightSettings, _ oneOffs: [OneOffRange]) {
+        guard running else { return }
+        let since = looked
+        looked = date
+        UserDefaults.standard.set(date, forKey: "daylight.looked")
+        guard settings.enabled else { return }
+        func key(_ one: Occurrence) -> String { one.rangeID + "@" + String(Int(one.end.timeIntervalSince1970)) }
+        let over = Self.ended(after: since, through: date, ranges: settings.ranges, oneOffs: oneOffs, calendar: calendar)
+            .filter { !ended.contains(key($0)) }
+        guard !over.isEmpty else { return }
+        ended = (ended + over.map(key)).suffix(60)
+        UserDefaults.standard.set(ended, forKey: "daylight.lastEnded")
+        let iso = ISO8601DateFormatter()
+        for one in over {
+            DistributedNotificationCenter.default().postNotificationName(
+                Notification.Name(Self.endedName), object: nil,
+                userInfo: ["name": one.name, "id": one.rangeID, "end": iso.string(from: one.end)], deliverImmediately: true
+            )
+        }
+        // An end the Mac slept through long ago is told to those who listen, with its time, but it gets
+        // no notice and runs no shortcut.
+        let recent = over.filter { date.timeIntervalSince($0.end) < Self.fresh }
+        guard !recent.isEmpty else { return }
         if settings.noticeAtEnd {
-            NoticeCenter.shared.post(.info(symbol: "sun.horizon.fill", title: old.name + " is over", detail: afterLine(at: date)), hold: 4)
+            NoticeCenter.shared.post(.info(symbol: "sun.horizon.fill", title: Self.overLine(recent.map(\.name)), detail: afterLine(at: date)), hold: 4)
         }
-        if let range = settings.ranges.first(where: { $0.id == old.rangeID }), !range.shortcutAtEnd.isEmpty {
-            ShortcutsRunner.run(range.shortcutAtEnd)
+        for one in recent {
+            if let range = settings.ranges.first(where: { $0.id == one.rangeID }), !range.shortcutAtEnd.isEmpty {
+                ShortcutsRunner.run(range.shortcutAtEnd)
+            }
         }
+    }
+
+    /// "Workday is over", or "Workday and Gym are over" when they end together.
+    nonisolated static func overLine(_ names: [String]) -> String {
+        let names = names.map { $0.isEmpty ? "Untitled" : $0 }
+        guard let last = names.last, names.count > 1 else { return (names.first ?? "") + " is over" }
+        return names.dropLast().joined(separator: ", ") + " and " + last + " are over"
     }
 
     /// What follows an end, for the notice: the range that has begun, or the next one today.
@@ -528,6 +551,17 @@ final class Daylight: ObservableObject {
         let length = pick.end.timeIntervalSince(pick.start)
         let fraction = length > 0 ? min(max(date.timeIntervalSince(pick.start) / length, 0), 1) : 1
         return DaylightNow(rangeID: pick.rangeID, name: pick.name, start: pick.start, end: pick.end, fraction: fraction)
+    }
+
+    /// The ranges that ended after one moment and up to another, in the order they ended. A range
+    /// that others hide counts too. More than a week is not looked back.
+    nonisolated static func ended(after from: Date, through to: Date, ranges: [DayRange], oneOffs: [OneOffRange], calendar: Calendar) -> [Occurrence] {
+        guard from < to else { return [] }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: from), to: calendar.startOfDay(for: to)).day ?? 0
+        // One day more, for a range that runs past midnight or a full day long.
+        var all = occurrences(of: ranges, around: to, days: -(min(max(days, 0), 7) + 1)...0, calendar: calendar)
+        all += oneOffs.map { Occurrence(rangeID: $0.id, name: $0.name, start: $0.start, end: $0.end) }
+        return all.filter { from < $0.end && $0.end <= to }.sorted { ($0.end, $0.start) < ($1.end, $1.start) }
     }
 
     /// When the next range starts after date.
@@ -744,6 +778,18 @@ enum DaylightCheck {
         let older = try? JSONDecoder().decode(DaylightSettings.self, from: Data("{\"menuBar\":true}".utf8))
         report(saved == settings && older?.menuBar == true && older?.ranges == DaylightSettings().ranges,
                "11 settings come back the same after a save, and an older file keeps its defaults")
+
+        // 12
+        func ends(_ from: Date, _ to: Date, _ ranges: [DayRange], _ oneOffs: [OneOffRange] = []) -> [String] {
+            Daylight.ended(after: from, through: to, ranges: ranges, oneOffs: oneOffs, calendar: calendar).map(\.rangeID)
+        }
+        let minute = ends(at(2026, 6, 1, 14, 59), at(2026, 6, 1, 15), [workday, meeting])
+        let again = ends(at(2026, 6, 1, 15), at(2026, 6, 1, 15, 1), [workday, meeting])
+        let afternoonAsleep = ends(at(2026, 6, 1, 12, 30), at(2026, 6, 1, 18), [workday, meeting], [study])
+        let nightAsleep = ends(at(2026, 6, 1, 20), at(2026, 6, 2, 12), [late, workday, morning])
+        report(minute == ["meeting"] && again.isEmpty, "12 a range that ends is found once, also inside another", minute.joined(separator: ", "))
+        report(afternoonAsleep == ["study", "meeting", "work"], "12 all that ended during a sleep, in order", afternoonAsleep.joined(separator: ", "))
+        report(nightAsleep == ["late", "morning"], "12 an end past midnight is found the next day", nightAsleep.joined(separator: ", "))
 
         print(failures == 0 ? "All cases passed" : String(failures) + " failed")
         exit(failures == 0 ? 0 : 1)

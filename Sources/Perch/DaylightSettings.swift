@@ -373,7 +373,7 @@ struct DaylightPane: View {
             ("perch://daylight/off?range=" + name, "Turns a range off"),
             ("perch://daylight/set?range=" + name + "&days=mon,tue,wed&start=09:00&end=17:30", "Sets its hours on those days, or days=all"),
             ("perch://daylight/add?name=Study&start=19:00&end=21:00", "Adds a range for today only"),
-            (Daylight.endedName, "Distributed notification when a range ends, with its name and id"),
+            (Daylight.endedName, "Distributed notification when a range ends, with its name, id and end"),
             ("~/Library/Application Support/Perch/daylight.json", "Progress now, for Get File in Shortcuts"),
         ]
         return ForEach(rows.indices, id: \.self) { index in
