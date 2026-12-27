@@ -198,7 +198,7 @@ h1{margin-bottom:var(--s2);font:600 var(--t-title)/1 var(--sans);letter-spacing:
       case 'ready': return ['Ready to carry', 'Choose pictures and they fly to ' + mac + '.', 'Ready', 'Choose pictures'];
       case 'sending': return [total > 1 ? 'Carrying ' + Math.min(at + 1, total) + ' of ' + total : 'Carrying it over', 'Keep this page open until it lands.', 'Sending', 'Sending'];
       case 'delivered': return refused.length ? [sent + ' of ' + total + ' landed', left(), 'Ready', 'Send more pictures'] : ['Delivered', pictures(total) + ' landed on ' + mac + '.', 'Ready', 'Send more pictures'];
-      case 'offline': return ['Can’t reach your Mac', 'Put this phone on the same wifi as ' + mac + ', and keep Perch open there.', 'Offline', 'Choose pictures'];
+      case 'offline': return ['Can’t reach your Mac', 'Put this phone on the same wifi as ' + mac + ', and keep Perch open there, with Carrier on.', 'Offline', 'Choose pictures'];
       case 'oldcode': return ['This code is old', 'On the Mac, open Perch Settings, then Carrier. Scan the code again.', 'Refused', 'Choose pictures'];
       case 'failed': return ['That did not go through', problem, 'Stopped', 'Choose other pictures'];
       default: return ['Finding your Mac', 'One moment.', 'Looking', 'Choose pictures'];

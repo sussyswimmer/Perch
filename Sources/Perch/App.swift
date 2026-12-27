@@ -272,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Phase13.stop()
         Tools.stop()
         Wheel.shared.stop()
+        Carrier.shared.quit()
         // A restart keeps the system Dock hidden; putting it back would only make it flash.
         if !relaunching { NativeDock.restore() }
     }
