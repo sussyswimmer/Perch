@@ -392,7 +392,7 @@ with the next one you open.
 | Dictation | Speaking in place of typing: its keys, the speech model and its download, the microphone |
 | Swoop | Doing what you say or type on the screen: its keys, the model, what it asks about first, permissions, what leaves the Mac |
 | Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |
-| Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder |
+| Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T for the window closed last, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder |
 | Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
 | Shortcuts | Your own keys for apps, files, commands, scripts and Perch's features |
 | Mouse & Keyboard | The wheel, the extra buttons, held keys, ⌘Q and ⌘W pressed twice or with ⇧, Caps Lock without its wait, keys for the keyboard light, the pointer after waking and at rest, trackpad taps |
