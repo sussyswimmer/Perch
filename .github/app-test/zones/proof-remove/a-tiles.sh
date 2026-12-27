@@ -21,11 +21,12 @@ done
 
 section "T2 a window dragged to the edge, without Perch"
 mkapp "$HOME/Tools/ProbeEdge.app" com.probe.edge; open "$HOME/Tools/ProbeEdge.app"; sleep 2
-edge() { "$T/probe" --put com.probe.edge 303 207 701 503; sleep 0.6; puppet drag 660 220 1 500 0.8 0.8; sleep 1.5; "$T/probe" --frame com.probe.edge; }
 size4() { echo "$1" | awk '{print $3 "x" $4}'; }
-try "the tiling of macOS works again after a sudden end"; quit; tset false false; F0=$(edge); echo "  switched off: $F0"; had "with it off the window keeps its size" eq "$(size4 "$F0")" 701x503
-fresh unset unset; F1=$(edge); echo "  never touched: $F1"; had "with it on macOS tiles the window" not eq "$(size4 "$F1")" 701x503
-start; turnoff; had "Perch switched it off" eq "$(two)" 0/0; force; did "Perch is gone" not alive; upto 10 unset/unset two; sleep 1; F2=$(edge); echo "  after the sudden end: $F2"; shot tiled
+# edge TIMES: drags the window to the left edge, again while it keeps its size, and says where it is then
+edge() { local i f; for i in $(seq 1 "$1"); do "$T/probe" --put com.probe.edge 303 207 701 503; sleep 0.8; puppet drag 660 220 0 500 0.8 1; sleep 1.5; f=$("$T/probe" --frame com.probe.edge); [ "$(size4 "$f")" = 701x503 ] || break; done; echo "$f"; }
+try "the tiling of macOS works again after a sudden end"; quit; tset false false; sleep 1; F0=$(edge 2); echo "  switched off: $F0"; had "with it off the window keeps its size" eq "$(size4 "$F0")" 701x503
+fresh unset unset; sleep 1; F1=$(edge 4); echo "  never touched: $F1"; had "with it on macOS tiles the window" not eq "$(size4 "$F1")" 701x503
+start; turnoff; had "Perch switched it off" eq "$(two)" 0/0; force; did "Perch is gone" not alive; upto 10 unset/unset two; sleep 1; F2=$(edge 4); echo "  after the sudden end: $F2"; shot tiled
 saw "macOS tiles the window as before" eq "$F2" "$F1"
 pkill -f ProbeEdge.app
 

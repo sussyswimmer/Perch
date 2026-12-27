@@ -6,7 +6,8 @@ full() { # full ID NAME: what an app leaves
 }
 of() { local f; for f in "$AS/$1" "$C/$1" "$L/Preferences/$1.plist" "$L/HTTPStorages/$1" "$L/Logs/$1" "$L/Saved Application State/$1.savedState"; do is "$f" && echo "$f"; done; }
 places() { of "$1" | grep -c .; }
-state() { local IFS=$'\n'; sums $(of "$1"); }
+# The window positions are left out: macOS itself clears them away when an app opens.
+state() { local IFS=$'\n'; sums $(of "$1" | grep -v savedState); }
 runs() { pgrep -f "$1/Contents/MacOS/" >/dev/null; }
 opened() { open -g "$1"; local i; for i in 1 2 3 4 5 6; do runs "$1" && break; sleep 0.5; done; sleep 1.5; }
 only() { local i; for i in 1 2 3; do dump | grep -q 'desc="Search settings"' || return 0; osascript -e "tell application \"System Events\" to tell (first process whose bundle identifier is \"$D\") to click (first button of (first window whose name is \"Perch Settings\") whose subrole is \"AXCloseButton\")" >/dev/null 2>&1; sleep 0.8; done; echo "Settings is still open"; }
@@ -22,7 +23,7 @@ go() { # presses Move to Trash and waits for what Perch says after it. In a try 
   for i in $(seq 1 25); do page; if grep -q AXSheet "$T/page.txt"; then [ $i = 3 ] && tap 'AXButton desc="Move to Trash"' 1 1; else NOTE=$(python3 $ZD/ui.py note "$SAID" < "$T/page.txt"); fi; [ -n "$NOTE" ] && break; sleep 1; done
   echo "    says: $NOTE"; shot "$1-after"; }
 says() { has "$NOTE" "$1"; }
-closed() { not grep -q AXSheet "$T/page.txt"; }
+closed() { grep -q "^end of tree" "$T/page.txt" && not grep -q AXSheet "$T/page.txt"; }
 ticked() { grep -qE "^1\|.*$2" "$OUT/$1-rows.txt"; }
 trash() { ls -A ~/.Trash | wc -l | tr -d ' '; }
 
@@ -45,8 +46,8 @@ ask Uninstall late2; did "the question" asks late2; go late2; did "the app went"
 
 section "A2 reset, the app is opened while the question stands"
 B=$(state com.probe.again); try "opened during the question of a reset"; pick ProbeAgain; had "its page" onpage com.probe.again; had "its data" eq "$(places com.probe.again)" 6; ask Reset again; had "the question" asks again; had "it did not run" not runs $A/ProbeAgain.app
-opened $A/ProbeAgain.app; had "it runs now" runs $A/ProbeAgain.app; go again; did "the question is answered" closed; did "Perch says something" says .
-saw "Perch says to quit it first" says '^Quit ProbeAgain first\.$'; saw "its data is as it was" intact "$B" "$(state com.probe.again)"
+opened $A/ProbeAgain.app; had "it runs now" runs $A/ProbeAgain.app; N0=$(trash); go again; did "the question is answered" closed; did "Perch says something" says .
+saw "Perch says to quit it first" says '^Quit ProbeAgain first\.$'; saw "nothing came into the Trash" eq "$(trash)" "$N0"; saw "its data is as it was" intact "$B" "$(state com.probe.again)"
 pkill -f ProbeAgain.app; sleep 2; try "once it is closed the reset works"; page; had "it is closed" not runs $A/ProbeAgain.app; ask Reset again2; had "the question" asks again2; go again2; did "its data went" eq "$(places com.probe.again)" 0; saw "the app stays" is $A/ProbeAgain.app; saw "Perch says it is reset" says '^ProbeAgain is reset\. .* MB of its data is in the Trash\.$'
 
 section "A3 an app without a window"
@@ -57,8 +58,8 @@ pkill -f ProbeAgent.app; sleep 3; page; try "the page follows it"; had "it is cl
 
 section "A4 a second copy of the program"
 B=$(state com.probe.two); try "the copy in another folder is opened during the question"; pick ProbeTwo; had "its page" onpage com.probe.two; rows two; ask Uninstall two; had "the question" asks two; had "none runs" not pgrep -f ProbeTwo.app
-opened "$HOME/Elsewhere/ProbeTwo.app"; had "the other copy runs" runs "$HOME/Elsewhere/ProbeTwo.app"; had "this one does not" not runs $A/ProbeTwo.app; go two; did "the question is answered" closed; did "Perch says something" says .
-saw "Perch says to quit it first" says '^Quit ProbeTwo first\.$'; saw "the app stays" is $A/ProbeTwo.app; saw "its data is as it was" intact "$B" "$(state com.probe.two)"; pkill -f ProbeTwo.app; sleep 2
+opened "$HOME/Elsewhere/ProbeTwo.app"; had "the other copy runs" runs "$HOME/Elsewhere/ProbeTwo.app"; had "this one does not" not runs $A/ProbeTwo.app; N0=$(trash); go two; did "the question is answered" closed; did "Perch says something" says .
+saw "Perch says to quit it first" says '^Quit ProbeTwo first\.$'; saw "nothing came into the Trash" eq "$(trash)" "$N0"; saw "the app stays" is $A/ProbeTwo.app; saw "its data is as it was" intact "$B" "$(state com.probe.two)"; pkill -f ProbeTwo.app; sleep 2
 try "once it is closed the copy goes"; had "none runs" not pgrep -f ProbeTwo.app; ask Uninstall two2; had "the question" asks two2; go two2; did "the copy went" gone $A/ProbeTwo.app; saw "the other copy stays" is "$HOME/Elsewhere/ProbeTwo.app"; saw "the data stays for it" intact "$B" "$(state com.probe.two)"
 
 section "A5 an app that is a link"

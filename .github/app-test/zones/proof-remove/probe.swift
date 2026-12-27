@@ -23,6 +23,42 @@ if args.count > 2, args[1] == "--frame" {
     if AXUIElementCopyAttributeValue(w, "AXSize" as CFString, &v) == .success { AXValueGetValue(v as! AXValue, .cgSize, &s) }
     print(Int(p.x), Int(p.y), Int(s.width), Int(s.height)); exit(0)
 }
+// --tree : the windows of Perch line by line, as puppet's "ax" prints them. An empty list has a frame without end, where puppet stops halfway.
+func attr(_ e: AXUIElement, _ n: String) -> AnyObject? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success ? v : nil }
+func text(_ e: AXUIElement, _ n: String) -> String {
+    guard let v = attr(e, n) else { return "" }
+    if let s = v as? String { return s }
+    if let n = v as? NSNumber { return n.stringValue }
+    return ""
+}
+func whole(_ v: CGFloat) -> Int { v.isFinite && abs(v) < 100_000 ? Int(v) : 0 }
+func line(_ e: AXUIElement) -> String {
+    var p = CGPoint.zero, z = CGSize.zero
+    if let v = attr(e, "AXPosition") { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
+    if let v = attr(e, "AXSize") { AXValueGetValue(v as! AXValue, .cgSize, &z) }
+    var s = text(e, "AXRole")
+    let sub = text(e, "AXSubrole"); if !sub.isEmpty { s += "/" + sub }
+    for (label, name) in [("", "AXTitle"), ("desc", "AXDescription"), ("value", "AXValue"), ("help", "AXHelp"), ("id", "AXIdentifier")] {
+        let t = text(e, name).replacingOccurrences(of: "\n", with: "⏎")
+        if !t.isEmpty { s += (label.isEmpty ? " " : " \(label)=") + "\"" + t.prefix(200) + "\"" }
+    }
+    if let on = attr(e, "AXEnabled") as? Bool, !on { s += " DISABLED" }
+    return s + " [\(whole(p.x)),\(whole(p.y)) \(whole(z.width))x\(whole(z.height))]"
+}
+var seen = 0
+func tree(_ e: AXUIElement, _ depth: Int) {
+    seen += 1; if seen > 4000 || depth > 40 { return }
+    print(String(repeating: "  ", count: depth) + line(e))
+    for k in attr(e, "AXChildren") as? [AXUIElement] ?? [] { tree(k, depth + 1) }
+}
+if args.count > 1, args[1] == "--tree" {
+    guard let perch = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.perch.Perch").first else { print("no Perch"); exit(1) }
+    let app = AXUIElementCreateApplication(perch.processIdentifier)
+    let windows = attr(app, "AXWindows") as? [AXUIElement] ?? []
+    for w in windows { tree(w, 0) }
+    for k in attr(app, "AXChildren") as? [AXUIElement] ?? [] where !windows.contains(where: { CFEqual($0, k) }) { tree(k, 0) }
+    print("end of tree"); exit(0)
+}
 final class Delegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     func applicationDidFinishLaunching(_ note: Notification) {

@@ -1,4 +1,4 @@
-# app: 75b5baae09b33c7d8c8d855435aec347981bcadd
+# app: 3084018d46610da9092c27cfa19a90034a595d15
 # os: macos-15
 # minutes: 25
 # Uninstall, Reset and Cleanup while an app is opened, an app that is a link, a reset of which something stays, and the edge

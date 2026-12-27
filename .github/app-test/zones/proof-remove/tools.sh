@@ -17,7 +17,7 @@ mkapp() {
     codesign --force --sign - --entitlements "$T/ent.plist" "$a" 2>&1 | grep -v replacing
   else codesign --force --sign - "$a" 2>&1 | grep -v replacing; fi
 }
-dump() { guard 60 puppet ax "${1:-$D}" 40; }
+dump() { guard 60 "$T/probe" --tree; }
 # axxy REGEX [n]: center of the n-th line of the tree that matches
 axxy() { dump | grep -E "$1" | sed -n "${2:-1}p" | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' | awk '{print int($1+$3/2), int($2+$4/2)}'; }
 tap() { local p; p=$(axxy "$1" "${2:-1}"); if [ -z "$p" ]; then echo "nothing to click: $1"; return 1; fi; puppet click $p; echo "clicked $1 at $p"; sleep "${3:-0.8}"; }
