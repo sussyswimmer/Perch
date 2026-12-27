@@ -242,21 +242,29 @@ struct CleanupContext: Sendable {
     }
 
     /// The open app that a folder of that name belongs to, if one is open. Matches the bundle
-    /// identifier, the maker's part of it ("Google" for com.google.Chrome), or the app's name.
+    /// identifier, the maker's part of it ("Google" for com.google.Chrome), or the app's name. A
+    /// folder no installed app is known for also matches when its name only starts with one of those
+    /// two ("BraveSoftware" for com.brave.Browser): better one cache too many that waits. Not for
+    /// Apple's own, which are always open and name their caches after their identifier.
     func user(of name: String, ownerID: String? = nil) -> RunningApp? {
         let wanted = name.lowercased()
         let owner = ownerID?.lowercased()
+        let word = owner == nil && !wanted.contains(".") ? Self.letters(wanted) : ""
         for app in running {
-            if let id = app.id?.lowercased() {
-                if id == wanted || wanted.hasPrefix(id + ".") || id == owner { return app }
-                let parts = id.split(separator: ".")
-                if parts.count > 2, parts[1] == wanted { return app }
-            }
             let title = app.name.lowercased()
+            let id = app.id?.lowercased() ?? ""
+            let parts = id.split(separator: ".")
+            let maker = parts.count > 2 ? String(parts[1]) : ""
+            if !id.isEmpty, id == wanted || wanted.hasPrefix(id + ".") || id == owner || maker == wanted { return app }
             if !title.isEmpty, title == wanted || title.hasPrefix(wanted + " ") { return app }
+            guard !word.isEmpty, !id.hasPrefix("com.apple.") else { continue }
+            if [maker, title].map(Self.letters).contains(where: { $0.count > 3 && word.hasPrefix($0) }) { return app }
         }
         return nil
     }
+
+    /// Only the letters and digits: "Plex Media Server" and "PlexMediaServer" are one name.
+    private static func letters(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber } }
 }
 
 /// Full Disk Access, which macOS gives only in System Settings and never asks for by itself.
