@@ -238,9 +238,12 @@ enum WindowExtras {
 
     /// Brings back the minimized windows of an app that has no other window showing.
     private static func restore(_ app: NSRunningApplication) {
-        let windows = AppWindows.standard(app.processIdentifier)
-        let minimized = windows.filter(AppWindows.minimized)
-        guard !minimized.isEmpty, minimized.count == windows.count else { return }
+        // An open dialog counts here: for a moment the windows of an app that was hidden say they are one.
+        let dialog = AppWindows.list(app.processIdentifier).contains {
+            AppWindows.text($0, kAXSubroleAttribute) == kAXDialogSubrole && !AppWindows.minimized($0)
+        }
+        let minimized = AppWindows.allInDock(app)
+        guard !dialog, !minimized.isEmpty else { return }
         if ToolPrefs.shared.unminimizeAll {
             minimized.forEach { AppWindows.setMinimized($0, false) }
         } else if let first = minimized.first {
@@ -264,20 +267,20 @@ enum WindowExtras {
             guard !needsAccess(), let front = NSWorkspace.shared.frontmostApplication else { return }
             for app in Tweaks.openApps() where app.processIdentifier != front.processIdentifier { app.hide() }
             let focused = AXWindow.focused()
-            for window in AppWindows.standard(front.processIdentifier) where focused.map({ !CFEqual($0, window) }) ?? true {
+            for window in AppWindows.open(front.processIdentifier) where focused.map({ !CFEqual($0, window) }) ?? true {
                 AppWindows.setMinimized(window, true)
             }
         },
         QuickCommand(id: "minimizeall", title: "Minimize All Windows", symbol: "dock.arrow.down.rectangle", keywords: ["minimize", "all", "windows"]) {
             guard !needsAccess() else { return }
-            for app in Tweaks.openApps() { AppWindows.standard(app.processIdentifier).forEach { AppWindows.setMinimized($0, true) } }
+            for app in Tweaks.openApps() { AppWindows.open(app.processIdentifier).forEach { AppWindows.setMinimized($0, true) } }
         },
         QuickCommand(id: "minimizeothers", title: "Minimize All Except Front", symbol: "rectangle.on.rectangle", keywords: ["minimize", "others", "except", "front"]) {
             guard !needsAccess() else { return }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let focused = AXWindow.focused()
             for app in Tweaks.openApps() {
-                for window in AppWindows.standard(app.processIdentifier) {
+                for window in AppWindows.open(app.processIdentifier) {
                     if app.processIdentifier == front, let focused, CFEqual(focused, window) { continue }
                     AppWindows.setMinimized(window, true)
                 }
@@ -285,11 +288,12 @@ enum WindowExtras {
         },
         QuickCommand(id: "minimizeappothers", title: "Minimize Other Windows of This App", symbol: "macwindow.on.rectangle", keywords: ["minimize", "other", "windows", "app"]) {
             guard !needsAccess(), let front = NSWorkspace.shared.frontmostApplication, let focused = AXWindow.focused() else { return }
-            for window in AppWindows.standard(front.processIdentifier) where !CFEqual(focused, window) { AppWindows.setMinimized(window, true) }
+            for window in AppWindows.open(front.processIdentifier) where !CFEqual(focused, window) { AppWindows.setMinimized(window, true) }
         },
         QuickCommand(id: "unminimizeall", title: "Unminimize All Windows", symbol: "macwindow.badge.plus", keywords: ["unminimize", "restore", "all", "windows"]) {
             guard !needsAccess() else { return }
-            for app in Tweaks.openApps() { AppWindows.standard(app.processIdentifier).filter(AppWindows.minimized).forEach { AppWindows.setMinimized($0, false) } }
+            // What somebody hid stays hidden.
+            for app in Tweaks.openApps() where !app.isHidden { AppWindows.inDock(app.processIdentifier).forEach { AppWindows.setMinimized($0, false) } }
         },
     ]
 }
@@ -322,15 +326,18 @@ enum DockExtras {
         case "quit":
             app.terminate()
         case "cycle":
-            let open = AppWindows.standard(app.processIdentifier).filter { !AppWindows.minimized($0) }
+            let open = AppWindows.open(app.processIdentifier)
             if let last = open.last {
                 AX.raise(last)
                 AX.bringToFront(pid: app.processIdentifier)
             }
         default:
-            let windows = AppWindows.standard(app.processIdentifier)
-            let open = windows.filter { !AppWindows.minimized($0) }
-            if open.isEmpty { windows.forEach { AppWindows.setMinimized($0, false) } } else { open.forEach { AppWindows.setMinimized($0, true) } }
+            let open = AppWindows.open(app.processIdentifier)
+            if !open.isEmpty {
+                open.forEach { AppWindows.setMinimized($0, true) }
+            } else if !app.isHidden {
+                AppWindows.inDock(app.processIdentifier).forEach { AppWindows.setMinimized($0, false) }
+            }
         }
         return true
     }
