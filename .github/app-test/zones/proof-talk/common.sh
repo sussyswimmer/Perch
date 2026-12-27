@@ -34,7 +34,7 @@ hookplist() {
   /usr/libexec/PlistBuddy -c "Delete :LSEnvironment" $p 2>/dev/null; /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" -c "Add :LSEnvironment:DYLD_INSERT_LIBRARIES string $PWD/libhook.dylib" $p; codesign --force --sign - /Applications/Perch.app 2>&1 | tail -1
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Perch.app; allback; sleep 1; hstart
 }
-need() { [ $HOOK = 1 ] || { v VOID "$1: Perch does not reach the made-up service"; return 1; }; }
+need() { [ $HOOK = 1 ] && [ $SERVED = 1 ] || { v VOID "$1: Perch does not reach the made-up service"; return 1; }; }
 hrestart() { quit || force; hstart; }
 # the made-up service
 EV="$OUT/events.jsonl.txt"; BOX="$OUT/box.jsonl.txt"; : > "$EV"; : > "$BOX"; rm -f /tmp/answer /tmp/hand
@@ -70,7 +70,16 @@ codesign -s - --force "$a" 2>/dev/null; }
 wopen() { local n="$1"; shift; [ -d "$APPS/$n.app" ] || mk "$n"; open -n -a "$APPS/$n.app" --args --log "$OUT/$n-keys.log" "$@"; sleep 1.5; }
 wfront() { open -a "$APPS/$1.app"; sleep 0.7; }
 downs() { local n; n=$(grep -c DOWN "$OUT/WinA-keys.log" 2>/dev/null); echo "${n:-0}"; }
-key() { security delete-generic-password -s dev.perch.Perch.ai -a "$1" >/dev/null 2>&1; security add-generic-password -s dev.perch.Perch.ai -a "$1" -w "made-up-$1" -A && echo "a made-up key for $1 is stored"; }
+# a keychain of this test's own, so that its password is known
+mykeychain() { local k="$HOME/Library/Keychains/talk.keychain-db"; security create-keychain -p pw talk.keychain; security set-keychain-settings talk.keychain; security unlock-keychain -p pw talk.keychain; security list-keychains -d user -s "$k" "$HOME/Library/Keychains/login.keychain-db"; security default-keychain -d user -s "$k"; security default-keychain; }
+# typekey KEY : typed in Settings, Swoop, as a person does. Only then macOS lets Perch read it without a question
+typekey() {
+  local f x y w h; pane_ Swoop; f=$(puppet ax dev.perch.Perch 30 | grep "AXTextField/AXSecureTextField" | head -1); read -r x y w h <<< "$(echo "$f" | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"
+  [ -n "$h" ] && { puppet click $((x+w/2)) $((y+h/2)); sleep 0.4; puppet type "$1"; sleep 0.3; puppet key return; sleep 1; } || echo "no field for a key: $f"
+  puppet find "is in the Keychain"; nt closeall >/dev/null; sleep 0.5
+}
+SERVED=0
+served() { local a; a=$(nasks); plan '[{"text":"Over."}]'; say "hello"; finish 5; sleep 0.6; SERVED=$(( $(nasks) > a )); echo "the service is reached: $SERVED, the box: $(hand box)"; [ $SERVED = 1 ] || shot not-served; }
 esc() { touch /tmp/hand; puppet key esc; sleep 0.3; rm -f /tmp/hand; }
 pane_() { local i; open -a /Applications/Perch.app; for i in 1 2 3 4 5 6 7 8; do sleep 0.6; puppet axpress "$1" --exact --role AXButton >/dev/null 2>&1 && break; done; sleep 0.9; }
 lopen() { eye shown || { puppet key alt+space; sleep 0.5; }; eye shown; }

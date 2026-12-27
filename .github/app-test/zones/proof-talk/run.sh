@@ -5,10 +5,10 @@ source .github/app-test/zones/proof-talk/common.sh
 for t in bin/hand bin/eye libhook.dylib; do [ -f $t ] || { echo "without $t nothing can be judged"; return 1; }; done
 for f in swoop key ai editor rest; do source "$Z/part-$f.sh"; done
 # TALK_ONLY names parts to run alone; without it the order is what would hurt a person most
-key claude; key openai; swoopset; defaults write $D clips.enabled -bool true; for k in launcher.enabled launcher.guideShown shortcuts.enabled; do defaults write $D $k -bool true; done; defaults write -g NSAutomaticSpellingCorrectionEnabled -bool false; defaults write -g NSAutomaticCapitalizationEnabled -bool false; defaults write -g NSAutomaticPeriodSubstitutionEnabled -bool false; allback; sleep 1
-hstart; [ $HOOK = 1 ] || hookplist; closewin; echo "macOS $(sw_vers -productVersion), the hook: $(grep -c loaded /tmp/hook.txt 2>/dev/null)"
+mykeychain; swoopset; defaults write $D clips.enabled -bool true; for k in launcher.enabled launcher.guideShown shortcuts.enabled; do defaults write $D $k -bool true; done; defaults write -g NSAutomaticSpellingCorrectionEnabled -bool false; defaults write -g NSAutomaticCapitalizationEnabled -bool false; defaults write -g NSAutomaticPeriodSubstitutionEnabled -bool false; allback; sleep 1
+hstart; [ $HOOK = 1 ] || hookplist; closewin; typekey made-up-claude; served; echo "macOS $(sw_vers -productVersion), the hook: $(grep -c loaded /tmp/hook.txt 2>/dev/null)"
 if [ "$OS" -ge 26 ]; then ORDER="editorset_ part_words part_pixels part_undo part_esc part_hidden part_shelf part_looks part_reopen part_ai asks_safari part_front part_stop part_key part_clips part_snaps"
-else ORDER="asks_safari part_front part_stop part_late asks_chrome part_limit part_key part_ai part_hidden part_reopen part_shelf part_looks part_clips editorset_ part_words part_undo part_esc part_pixels part_snaps"; fi
+else ORDER="asks_safari part_front part_stop part_late asks_chrome part_limit part_ai part_key part_hidden part_reopen part_shelf part_looks part_clips editorset_ part_words part_undo part_esc part_pixels part_snaps"; fi
 asks_safari() { part_asks Safari; pkill -x Safari; }
 asks_chrome() { part_asks Chrome "acts numbers card total"; pkill -x "Google Chrome"; }
 editorset_() { quit || force; editorset; hstart; closewin; }

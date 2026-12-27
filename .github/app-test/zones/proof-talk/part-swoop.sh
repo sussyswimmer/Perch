@@ -26,7 +26,7 @@ part_asks() {
 # one X Y : Swoop clicks there once. GOT: clicks that reached the test window. SAID: what came back
 one() {
   local n; n=$(downs); plan "[{\"calls\":[{\"name\":\"left_click\",\"input\":{\"coordinate\":[$1,$2]}}],\"tag\":\"one\"},{\"text\":\"Over.\"}]"
-  OPENED=0; say "click it" && OPENED=1; finish 10; sleep 0.5; GOT=$(( $(downs)-n )); SAID=$(last)
+  local a; a=$(nasks); say "click it"; finish 10; sleep 0.5; GOT=$(( $(downs)-n )); SAID=""; [ $(( $(nasks)-a )) -ge 2 ] && SAID=$(last); OPENED=$([ -n "$SAID" ] && echo 1 || echo 0)
 }
 part_front() {
   need part_front || return
@@ -82,7 +82,7 @@ P
 part_limit() {
   need part_limit || return
   section "Swoop: too many requests and no money left"
-  quit || force; defaults write $D swoop.model gpt-6.2-sol; hstart || return; local t a s
+  quit || force; defaults write $D swoop.model gpt-6.2-sol; hstart || return; typekey made-up-openai; local t a s
   limit() { t=$(python3 -c 'import time;print(time.time())'); a=$(nasks); plan "$1"; say "hello" || return 1; finish "${2:-20}"; sleep 1; a=$(( $(nasks)-a )); s=$(saidlog $t); }
   limit '[{"status":429,"body":{"error":{"message":"Rate limit reached for requests","type":"requests","param":null,"code":"rate_limit_exceeded"}}},{"text":"Over."}]'
   judge "too many requests: it waits and goes on" 1 $(( a >= 1 )) $(( a == 2 && $(has "$s" "Waiting for ChatGPT") && $(has "$s" "Over.") && $(no $(has "$s" credit)) )) "asked $a times, the box: $s"

@@ -23,11 +23,8 @@ P
 part_key() {
   need part_key || return
   section "the key after an update"
-  quit || force; security delete-generic-password -s dev.perch.Perch.ai -a claude >/dev/null 2>&1
-  local K="$HOME/Library/Keychains/talk.keychain-db"; security create-keychain -p pw talk.keychain; security set-keychain-settings talk.keychain; security unlock-keychain -p pw talk.keychain; security list-keychains -d user -s "$K" "$HOME/Library/Keychains/login.keychain-db"; security default-keychain -d user -s "$K"; security default-keychain
-  hstart || return; pane_ Swoop; local f x y w h; f=$(puppet ax dev.perch.Perch 30 | grep "AXTextField/AXSecureTextField" | head -1); echo "$f"
-  read -r x y w h <<< "$(echo "$f" | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"; [ -n "$h" ] && { puppet click $((x+w/2)) $((y+h/2)); sleep 0.4; puppet type "sk-made-up-one"; sleep 0.3; puppet key return; sleep 1; }
-  puppet find "is in the Keychain"; local saved; saved=$(security find-generic-password -s dev.perch.Perch.ai -a claude 2>/dev/null | grep -c '"acct"'); security find-generic-password -s dev.perch.Perch.ai -a claude 2>&1 | head -2; shot key-saved; closewin
+  local x y w h saved
+  saved=$(security find-generic-password -s dev.perch.Perch.ai -a claude 2>/dev/null | grep -c '"acct"'); security find-generic-password -s dev.perch.Perch.ai -a claude 2>&1 | head -2
   plan '[{"text":"Over."}]'; local a; a=$(nasks); say "before the update"; finish 6; sleep 0.5; echo "before the update: asked the service $(( $(nasks)-a )) times, windows of macOS $(agent), key $(tail -4 "$EV" | grep -o '"key": "[^"]*"' | tail -1)"
   quit || force; local c0 c1; c0=$(codesign -dvvv /Applications/Perch.app 2>&1 | grep -m1 CDHash=); /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 9999" /Applications/Perch.app/Contents/Info.plist; codesign --force --sign - /Applications/Perch.app 2>&1 | tail -1; c1=$(codesign -dvvv /Applications/Perch.app 2>&1 | grep -m1 CDHash=); echo "$c0 then $c1"
   allback; sleep 1; hstart || return; local new=$(( saved == 1 && $(no $(is "$c0" "$c1")) )) up said t
@@ -53,5 +50,5 @@ import json; print(' + '.join(w for e in map(json.loads,open('$EV')) if e['kind'
   puppet key esc esc esc; sleep 0.5
   # 5: Save and Remove while it stands
   plan '[{"text":"Over."}]'; say "the fifth"; agentwait; up=$(( $(agent) > 0 )); pane_ Swoop; ( sleep 0.6; puppet axpress Remove --exact --role AXButton | cut -c1-80 ) & sleep 1; t=$(quick); judge "Remove in Settings while macOS asks: Perch goes on" $new $up $(( t <= 15 )) "the slowest answer of three took $t tenths of a second"; shot key-remove; pkill -x SecurityAgent; sleep 1.5; quit || force
-  security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db"; security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db"; security delete-keychain talk.keychain; key claude; crashes
+  crashes
 }
