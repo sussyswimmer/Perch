@@ -2,81 +2,78 @@
 # os: macos-15
 # minutes: 40
 source .github/app-test/zones/cleaner/tools.sh
-C="$HOME/Library/Caches"; L="$HOME/Library"
-
-section "4 things for the real cleanup"
-blob "$C/ProbeSwap/a.bin" 3000000
-put "$HOME/Documents/Precious/thesis.txt"; blob "$HOME/Documents/Precious/photo.bin" 2000000
-blob "$C/ProbeLinks/a.bin" 3000000; put "$HOME/Documents/Precious2/letter.txt"; ln -s "$HOME/Documents/Precious2" "$C/ProbeLinks/link"
-blob "$C/ProbeSkip/keep/k.bin" 3000000; blob "$C/ProbeSkip/other/o.bin" 3000000
-blob "$HOME/Documents/hard.bin" 30000000; mkdir -p "$C/ProbeHard"; ln "$HOME/Documents/hard.bin" "$C/ProbeHard/h.bin"
-blob "$C/ProbeLocked/big.bin" 40000000; blob "$C/ProbeLocked/small.bin" 2000000; chflags uchg "$C/ProbeLocked/big.bin"
-blob "$C/BraveSoftware/Brave-Browser/c.bin" 5000000
-blob "$C/com.probe.open/c.bin" 5000000
-blob "$C/a \"quote\" and
-line/x.bin" 3000000
-put "$C/pypoetry/virtualenvs/my-project-py3.12/bin/python"; blob "$C/pypoetry/virtualenvs/my-project-py3.12/lib/site.bin" 4000000
-deep="$C/ProbeDeep"; mkdir -p "$deep"; (cd "$deep"; for i in $(seq 1 60); do mkdir "level-with-a-long-name-$i" && cd "level-with-a-long-name-$i"; done; head -c 3000000 /dev/urandom > d.bin)
-blob "$L/Logs/ProbeLog/p.log" 3000000
-mkapp "$HOME/Applications/Brave Browser.app" com.brave.Browser; mkapp "$HOME/Applications/ProbeOpen.app" com.probe.open
-open "$HOME/Applications/Brave Browser.app"; open "$HOME/Applications/ProbeOpen.app"; sleep 2
-defaults write $D cleanup.ignore "~/Library/Caches/ProbeSkip/keep"
-guard 300 "$P" --cleanup-dry-run > "$OUT/dry-real.json" 2>"$OUT/err.txt"; tail -1 "$OUT/err.txt"; rowsof < "$OUT/dry-real.json"
-
-section "5 the real cleanup, by clicking"
-start; cleaner; shot cleaner-first
-tap 'AXButton desc="Scan"' 1 1; waitfor 'AXButton desc="Review"' 300; shot cleaner-summary; detail | head -60
-tap 'AXButton desc="Review"' 1 1.5; shot cleaner-list; detail | head -90
-rm -rf "$C/ProbeSwap"; ln -s "$HOME/Documents/Precious" "$C/ProbeSwap"; echo "swapped one folder for a link"
-tap 'AXButton desc="Move to Trash…"' 1 1.5; shot cleaner-sheet; dump | grep -A60 AXSheet | grep AXStaticText | head -50
-tap 'AXButton desc="Move to Trash"' 1 2; waitfor 'Moved ' 240; detail | grep -i "moved"; shot cleaner-after
-echo "-- on the disk now"
-there "$HOME/Documents/Precious/thesis.txt" "$HOME/Documents/Precious/photo.bin" "$HOME/Documents/Precious2/letter.txt" "$C/ProbeLinks/a.bin" "$C/ProbeSkip/keep/k.bin" "$C/ProbeSkip/other/o.bin" "$HOME/Documents/hard.bin" "$C/ProbeLocked/big.bin" "$C/ProbeLocked/small.bin" "$C/BraveSoftware/Brave-Browser/c.bin" "$C/com.probe.open/c.bin" "$C/pypoetry/virtualenvs" "$C/ProbeDeep" "$L/Logs/ProbeLog/p.log" "$C/ProbeSwap"
-echo "-- in the Trash"; ls -la ~/.Trash | head -80
-pgrep -fl "Brave Browser" | head -2
-
-section "6 apps for the uninstaller"
-osascript -e 'tell application id "com.brave.Browser" to quit' 2>/dev/null; pkill -f "Brave Browser.app"; pkill -f ProbeOpen.app
-A=/Applications
+L="$HOME/Library"; C="$L/Caches"; A=/Applications
 full() { # full ID NAME: what an app leaves
   put "$L/Application Support/$1/data.json"; blob "$C/$1/c.bin" 2000000; plistfile "$L/Preferences/$1.plist"
   put "$L/HTTPStorages/$1/x"; put "$L/WebKit/$1/x"; blob "$L/Logs/$1/l.log" 100000; put "$L/Saved Application State/$1.savedState/w"
   put "$L/Application Support/$2/by-name"
 }
 seen() { there "$1" "$L/Application Support/$2/data.json" "$C/$2" "$L/Preferences/$2.plist" "$L/HTTPStorages/$2" "$L/WebKit/$2" "$L/Logs/$2" "$L/Saved Application State/$2.savedState" "$L/Application Support/$3/by-name"; }
-mkapp $A/ProbeOne.app com.probe.one; full com.probe.one ProbeOne
-agent "$L/LaunchAgents/com.probe.one.helper.plist" com.probe.one.helper "$A/ProbeOne.app/Contents/MacOS/ProbeOne"
-mkapp $A/ProbeRoot.app com.probe.root; full com.probe.root ProbeRoot; sudo chown -R root:wheel $A/ProbeRoot.app
-mkapp $A/ProbeTwin.app com.probe.twin 2.0; full com.probe.twin ProbeTwin; mkapp "$HOME/Applications/ProbeTwin-old.app" com.probe.twin 1.0
-mkapp $A/ProbeSuite.app com.probe.suite; full com.probe.suite ProbeSuite; mkapp $A/ProbeSuiteBeta.app com.probe.suite.beta
-plistfile "$L/Preferences/ByHost/com.probe.suite.beta.0F1E2D3C-1111-2222-3333-444455556666.plist"; put "$L/Group Containers/group.com.probe.suite.beta/x"
-agent "$L/LaunchAgents/com.probe.suite.beta.agent.plist" com.probe.suite.beta.agent "/usr/bin/true"
+move() { shot "$1-sheet"; dump | grep -A60 AXSheet | grep AXStaticText | sed 's/ \[.*//' | head -40; tap 'AXButton desc="Move to Trash"' 1 3; shot "$1-after"; detail | grep -E "Trash|reset|could|password|Quit" ; }
+only() { local i; for i in 1 2 3; do dump | grep -q 'desc="Search settings"' || return 0; osascript -e "tell application \"System Events\" to tell (first process whose bundle identifier is \"$D\") to click (first button of (first window whose name is \"Perch Settings\") whose subrole is \"AXCloseButton\")" >/dev/null 2>&1; sleep 0.8; done; echo "Settings is still open"; }
+section "11 the app is opened while the question is on screen"
 mkapp $A/ProbeLate.app com.probe.late; full com.probe.late ProbeLate
 mkapp $A/ProbeReset.app com.probe.reset; full com.probe.reset ProbeReset; chflags uchg "$L/Application Support/com.probe.reset/data.json" "$L/Application Support/com.probe.reset"
 mkapp "$HOME/Tools/ProbeLink.app" com.probe.link; full com.probe.link ProbeLink; ln -sfn "$HOME/Tools/ProbeLink.app" $A/ProbeLink.app
-mkdir -p "$L/Containers/com.probe.one/Data" && put "$L/Containers/com.probe.one/Data/state"; ls -d "$L/Containers/com.probe.one"
-sleep 1; apps_open; shot apps-list; dump | grep 'AXButton desc="Probe'
-move() { shot "$1-sheet"; dump | grep -A60 AXSheet | grep AXStaticText | sed 's/ \[.*//' | head -40; tap 'AXButton desc="Move to Trash"' 1 3; shot "$1-after"; detail | grep -E "Trash|reset|could|password|Quit" ; }
-
-section "7 a plain uninstall"
-choose ProbeOne; shot one; detail | sed -n '/ProbeOne/,$p' | head -60; tap 'AXButton desc="Uninstall…"' 1 1.5; move one; seen $A/ProbeOne.app com.probe.one ProbeOne; there "$L/LaunchAgents/com.probe.one.helper.plist" "$L/Containers/com.probe.one"
-section "8 an app a .pkg installed: it belongs to root"
-choose ProbeRoot; tap 'AXButton desc="Uninstall…"' 1 1.5; move root; seen $A/ProbeRoot.app com.probe.root ProbeRoot
-section "9 two copies of one app: the old one is uninstalled"
-choose ProbeTwin-old; shot twin; tap 'AXButton desc="Uninstall…"' 1 1.5; move twin; there "$HOME/Applications/ProbeTwin-old.app"; seen $A/ProbeTwin.app com.probe.twin ProbeTwin
-section "10 com.probe.suite goes, com.probe.suite.beta stays"
-choose ProbeSuite; shot suite; tap 'AXButton desc="Uninstall…"' 1 1.5; move suite; there $A/ProbeSuiteBeta.app "$L/Preferences/ByHost/com.probe.suite.beta.0F1E2D3C-1111-2222-3333-444455556666.plist" "$L/Group Containers/group.com.probe.suite.beta/x" "$L/LaunchAgents/com.probe.suite.beta.agent.plist"
-section "11 the app is opened while the question is on screen"
-choose ProbeLate; tap 'AXButton desc="Uninstall…"' 1 1.5; open $A/ProbeLate.app; sleep 2; open -a /Applications/Perch.app; sleep 1; puppet front; move late; pgrep -fl ProbeLate; seen $A/ProbeLate.app com.probe.late ProbeLate; pkill -f ProbeLate
+mkapp $A/ProbeSolo.app com.probe.solo 1.0 "" SUITE12345; mkdir -p $A/Suite/Tools; mkapp $A/Suite/Tools/ProbeDeep.app com.probe.deep 1.0 "" SUITE12345; put "$L/Group Containers/SUITE12345.shared/both"
+start; cleaner; only; apps_open; shot apps
+choose ProbeLate; tap 'AXButton desc="Uninstall…"' 1 1.5; open -g $A/ProbeLate.app; sleep 2; puppet front; pgrep -fl ProbeLate; move late; echo "still running:"; pgrep -fl ProbeLate; seen $A/ProbeLate.app com.probe.late ProbeLate; pkill -f ProbeLate.app
 section "12 reset, with one folder that cannot go"
 choose ProbeReset; tap 'AXButton desc="Reset…"' 1 1.5; move reset; seen $A/ProbeReset.app com.probe.reset ProbeReset
 section "13 an app that is a link in Applications"
-choose ProbeLink; shot link; detail | sed -n '/com.probe.link/,$p' | head -20; tap 'AXButton desc="Uninstall…"' 1 1.5; move link; seen "$HOME/Tools/ProbeLink.app" com.probe.link ProbeLink; there $A/ProbeLink.app
-echo "-- in the Trash"; ls -la ~/.Trash | tail -60
+choose ProbeLink; shot link; tap 'AXButton desc="Uninstall…"' 1 1.5; move link; seen "$HOME/Tools/ProbeLink.app" com.probe.link ProbeLink; there $A/ProbeLink.app
+section "14 one team, two apps"
+choose ProbeSolo; shot team; detail | grep -A4 -i "shared"; tap 'AXButton desc="Uninstall…"' 1 1.5; move team; there $A/ProbeSolo.app $A/Suite/Tools/ProbeDeep.app "$L/Group Containers/SUITE12345.shared/both"
+echo "-- in the Trash"; ls -A ~/.Trash | tr '\n' ' '; echo
 
+section "15 the Updates tab, with the server and without"
+W="$T/web"; mkdir -p "$W"; cat > "$T/ssl.cnf" <<'X'
+[req]
+distinguished_name=dn
+x509_extensions=v3
+prompt=no
+[dn]
+CN=localhost
+[v3]
+subjectAltName=DNS:localhost
+basicConstraints=critical,CA:true
+extendedKeyUsage=serverAuth
+keyUsage=digitalSignature,keyCertSign
+X
+openssl req -x509 -newkey rsa:2048 -nodes -days 90 -keyout "$T/key.pem" -out "$T/cert.pem" -config "$T/ssl.cnf" 2>/dev/null
+sudo security authorizationdb write com.apple.trust-settings.admin allow >/dev/null 2>&1; guard 30 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$T/cert.pem"
+cat > "$T/serve.py" <<'X'
+import http.server, ssl, sys, os
+os.chdir(sys.argv[1])
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), http.server.SimpleHTTPRequestHandler)
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(sys.argv[2], sys.argv[3]); s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()
+X
+python3 "$T/serve.py" "$W" "$T/cert.pem" "$T/key.pem" > "$T/web.log" 2>&1 & WEB=$!; sleep 2
+feed() { echo "<rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel>$2</channel></rss>" > "$W/$1.xml"; }
+item() { echo "<item><enclosure url=\"https://localhost:8443/../../x.zip\" sparkle:version=\"$1\" sparkle:shortVersionString=\"$2\" sparkle:edSignature=\"d3Jvbmc=\" $3/></item>"; }
+app() { mkapp "/Applications/$1.app" "com.probe.$(echo "$1" | tr A-Z a-z)" "$2" "<key>SUFeedURL</key><string>${3:-https://localhost:8443/$1.xml}</string>"; }
+app FeedNew 1.0; feed FeedNew "$(item 2.0 2.0)"; app FeedOlder 3.0; feed FeedOlder "$(item 2.0 2.0)"; app FeedSame 1.0; feed FeedSame "$(item 1.0 1.0)"
+app FeedBeta 1.0; feed FeedBeta "$(item 1.0b2 1.0b2)"; app FeedRc 2.0; feed FeedRc "$(item 2.0-rc1 2.0-rc1)"; app FeedFinal 2.0b3; feed FeedFinal "$(item 2.0 2.0)"
+app FeedWindows 1.0; feed FeedWindows "$(item 1.0 1.0)$(item 9.0 9.0 'sparkle:os="windows"')"; app FeedBroken 1.0; echo '<rss><channel><item>' > "$W/FeedBroken.xml"; app FeedGone 1.0; app FeedHttp 1.0 http://localhost:8080/FeedHttp.xml
+curl -s -o /dev/null -w "curl says %{http_code}\n" --cacert "$T/cert.pem" https://localhost:8443/FeedNew.xml
+upd() { sleep 4; shot "$1"; detail | grep -iE 'update|FeedNew|FeedBeta|FeedRc|FeedWindows|checked' | grep -v 'Applications'; }
+apps_rescan; tap 'AXButton desc="Updates' 1 3; waitfor 'up to date|[0-9]+ updates?"' 90; upd updates-on
+kill $WEB; sleep 1; for t in 1 2; do tap 'AXButton desc="Check Again"' 1 3; waitfor 'up to date|[0-9]+ updates?"' 90; upd updates-off; done
+quit; rm -rf $A/Feed*.app
 
-section "20 Finder again: F2 as a keyboard sends it"
-quit; rm -rf ~/.Trash/* 2>/dev/null
+section "16 edge tiling, twice"
+tiles() { one com.apple.WindowManager EnableTilingByEdgeDrag; one com.apple.WindowManager EnableTopTilingByEdgeDrag; }
+for t in 1 2; do defaults delete com.apple.WindowManager EnableTilingByEdgeDrag 2>/dev/null; defaults delete com.apple.WindowManager EnableTopTilingByEdgeDrag 2>/dev/null
+echo before; tiles; start; pane Windows; press "Turn It Off for Me"; echo off; tiles; force; sleep 8; echo "after kill -9"; tiles; start; closewin; quit; echo "opened and quit"; tiles; defaults delete $D tiling.turnedOffSystem 2>/dev/null; done
+
+section "17 Caps Lock, once more"
+hid() { hidutil property --get UserKeyMapping | tr -d '\n '; echo; }; on keys.super
+hidutil property --set '{"UserKeyMapping":[]}' >/dev/null
+for t in 1 2; do start; closewin; sleep 2; echo "on:"; hid; force; sleep 5; echo "after kill -9:"; hid; hidutil property --set '{"UserKeyMapping":[]}' >/dev/null; start; closewin; sleep 3; echo "opened again, the option is on ($(defaults read $D keys.super)):"; hid; quit; echo "quit:"; hid
+start; closewin; sleep 2; echo "opened after a quit:"; hid; hidutil property --set '{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":0x700000039,"HIDKeyboardModifierMappingDst":0x70000006D},{"HIDKeyboardModifierMappingSrc":0x700000064,"HIDKeyboardModifierMappingDst":0x700000035}]}' >/dev/null; echo "another tool adds a key:"; hid; quit; echo "Perch quit:"; hid; done
+off keys.super; hidutil property --set '{"UserKeyMapping":[]}' >/dev/null
+
+section "22 move and copy, once more"
 [ -x "$T/bits" ] || swiftc -O "$ZD/bits.swift" -o "$T/bits" 2>&1 | grep error:
 F="$HOME/FinderTest"; mkdir -p "$F"
 fdo() { guard 20 osascript -e "tell application \"Finder\" to $1" 2>&1; }
@@ -87,45 +84,34 @@ fwhere() { fdo "return POSIX path of (target of front window as alias)"; }
 fset() { rm -rf "$F"; mkdir -p "$F/box" "$F/inner/deep"; local n; for n in alpha beta gamma; do echo "$n" > "$F/$n.txt"; done; echo old > "$F/box/alpha.txt"; }
 ls1() { (cd "$1" && find . -mindepth 1 | sort | tr '\n' ' '); echo; }
 trash() { ls -A ~/.Trash | tr '\n' ' '; echo; }
-goto() { sleep 1.5; shot "$2"; puppet key cmd+shift+g; sleep 1; puppet type "$1"; sleep 0.8; puppet key return; sleep 1.2; puppet key return; sleep 1.8; }
-fpos() { AXAPP=Finder puppet find "$1" | grep -E 'AXTextField|AXStaticText|AXImage' | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' | awk '$1>200 && $2>100 {print int($1+$3/2), int($2+$4/2); exit}'; }
-OPTS="finder.cut finder.returnOpens finder.deleteTrash finder.escUp finder.pasteAsFile finder.reopenTab finder.quitCloses files.renameKey finder.moveCopy"
-fset; on $OPTS; start; closewin
-for v in "list view" "icon view" "column view"; do echo "-- F2, a name, two times Delete, in $v"; fset; sleep 0.5; fopen "$F" "$v"; fsel "$F/alpha.txt"; puppet key fn+f2; sleep 0.8; puppet type "omega12"; puppet key delete delete; puppet key return; sleep 0.8; ls1 "$F"; trash; done
-echo "-- how soon after F2 a Delete goes to the name"
-for gap in 0 0.03 0.06 0.1 0.15 0.25; do fset; sleep 0.6; fopen "$F"; fsel "$F/alpha.txt"; "$T/bits" quickfn 120 51 $gap; sleep 1; [ -e "$F/alpha.txt" ] && echo "gap $gap: the file is there" || echo "gap $gap: THE FILE IS GONE"; puppet key esc; sleep 0.3; done; trash
-echo "-- the same with ⇧Return"
-for gap in 0 0.03 0.06; do fset; sleep 0.6; fopen "$F"; fsel "$F/alpha.txt"; "$T/bits" quickshift 36 51 $gap; sleep 1; [ -e "$F/alpha.txt" ] && echo "gap $gap: the file is there" || echo "gap $gap: THE FILE IS GONE"; puppet key esc; sleep 0.3; done; trash
-echo "-- Esc in a rename, ⌘V in a rename"
-fset; fopen "$F"; fsel "$F/gamma.txt"; puppet key shift+return; sleep 0.7; puppet type "zzz"; puppet key esc; sleep 0.6; ls1 "$F"; fwhere
-fopen "$F"; fsel "$F/beta.txt"; printf 'pasted' | pbcopy; puppet key shift+return; sleep 0.7; puppet key cmd+a; puppet key cmd+v; sleep 0.4; puppet key return; sleep 0.8; ls1 "$F"
-echo "-- on the desktop"
-echo d > "$HOME/Desktop/desk.txt"; fclose; sleep 1; fdo "select (POSIX file \"$HOME/Desktop/desk.txt\" as alias)" >/dev/null; puppet key shift+return; sleep 0.8; puppet type "desk12"; puppet key delete delete; puppet key return; sleep 0.8; echo "desktop: $(ls ~/Desktop | tr '\n' ' ')"
-
-section "21 questions and menus of Finder, with the options on and off"
-menus() {
-  echo "-- $1: a question about the same name, then Esc"; fset; fclose; fopen "$F"; fsel "$F/alpha.txt"; puppet key cmd+c; sleep 0.8; fopen "$F/box"; puppet key cmd+v; sleep 1.5; AXAPP=Finder puppet find Stop --role AXButton | head -1; puppet key esc; sleep 1; shot "$1-question-esc"; AXAPP=Finder puppet count Stop --role AXButton
-  echo "-- $1: then Return"; [ "$(AXAPP=Finder puppet count Stop --role AXButton)" = 0 ] && { puppet key cmd+v; sleep 1.5; }; puppet key return; sleep 1.2; shot "$1-question-return"; AXAPP=Finder puppet count Stop --role AXButton; ls1 "$F"; AXAPP=Finder puppet axpress Stop --role AXButton >/dev/null 2>&1; sleep 0.8
-  echo "-- $1: a menu, then Esc"; fset; fclose; fopen "$F"; fsel "$F/alpha.txt"; c=$(fpos alpha.txt); echo "alpha at $c"; puppet rclick $c; sleep 1; shot "$1-menu"; puppet key esc; sleep 0.8; shot "$1-menu-esc"; fwhere
-  echo "-- $1: a menu, an item, Return"; puppet key esc; sleep 0.4; fopen "$F"; fsel "$F/alpha.txt"; puppet rclick $c; sleep 1; puppet type "dup"; sleep 0.5; shot "$1-menu-item"; puppet key return; sleep 1.5; ls1 "$F"; puppet key esc; sleep 0.4
-}
-menus on
-echo "-- cut, the question answered with Stop, then ⌘V again"
-fset; fclose; fopen "$F"; fsel "$F/alpha.txt"; puppet key cmd+x; sleep 0.8; fopen "$F/box"; puppet key cmd+v; sleep 1.5; AXAPP=Finder puppet axpress Stop --role AXButton; sleep 1; puppet key cmd+v; sleep 1.5; shot cut-again; AXAPP=Finder puppet axpress "Keep Both" --role AXButton; sleep 1; ls1 "$F"
-
-section "22 move and copy, once more"
-fset; fclose; fopen "$F"; fsel "$F/gamma.txt"; puppet key ctrl+opt+shift+m; goto "$F" same; shot same-after; ls1 "$F"
-fset; blob "$F/inner/deep/big.bin" 5000000; blob "$F/inner/a.bin" 5000000; fopen "$F"; fsel "$F/inner"; puppet key ctrl+opt+shift+c; goto "$F/inner/deep" inside; shot inside-after; sleep 3; find "$F/inner" | wc -l; find "$F/inner" -name '*.bin' | wc -l; du -sh "$F/inner"; du -shA "$F/inner"
+goto() { sleep 1.8; shot "$2"; printf '%s' "$1" | pbcopy; puppet key cmd+shift+g; sleep 1.5; puppet key cmd+a; puppet key cmd+v; sleep 1.2; shot "$2-path"; puppet key return; sleep 1.5; shot "$2-there"; puppet key return; sleep 2.5; shot "$2-after"; if dump | grep -qE 'AXButton desc="?(Move|Copy) Here'; then echo "the panel is still open"; puppet key esc esc; sleep 1; fi; }
+on finder.moveCopy finder.reopenTab finder.quitCloses finder.cut; start; closewin
+for t in 1 2; do fset; fclose; fopen "$F"; fsel "$F/gamma.txt"; puppet key ctrl+opt+shift+m; goto "$F" same$t; ls1 "$F"; done
+for t in 1 2; do fset; blob "$F/inner/deep/big.bin" 5000000; blob "$F/inner/a.bin" 5000000; fopen "$F"; fsel "$F/inner"; puppet key ctrl+opt+shift+c; goto "$F/inner" inside$t; sleep 3; find "$F/inner" | wc -l; find "$F/inner" -name '*.bin' | wc -l; du -sh "$F/inner"; done
+fset; fopen "$F"; fsel "$F/gamma.txt"; puppet key ctrl+opt+shift+m; goto "$F/box" other; ls1 "$F"
 echo "-- a name with a line break"
 fset; printf 'one' > "$F/gam"; printf 'two' > "$F/gam
-ma"; fopen "$F"; fdo "select (every item of folder \"FinderTest\" of home whose name contains (ASCII character 10))"; fdo "return count of (selection as list)"; puppet key ctrl+opt+shift+m; goto "$F/box" break; ls "$F" "$F/box" | cat -v; cat "$F/box/gam"
+ma"; fopen "$F"; fdo "select (every item of folder \"FinderTest\" of home whose name contains (ASCII character 10))" | tr '\n' ' '; echo; puppet key ctrl+opt+shift+m; goto "$F/box" break; ls "$F" "$F/box" | cat -v; cat "$F/box/gam" 2>/dev/null; echo
+echo "-- cut, Stop, then ⌘V again"
+for t in 1 2; do fset; fclose; fopen "$F"; fsel "$F/alpha.txt"; puppet key cmd+x; sleep 0.8; fopen "$F/box"; puppet key cmd+v; sleep 1.5; shot stop$t; AXAPP=Finder puppet ax Finder 12 | grep -iE "you’re|you're" | head -2; AXAPP=Finder puppet axpress Stop --role AXButton; sleep 1; puppet key cmd+v; sleep 1.5; shot stop$t-again; AXAPP=Finder puppet axpress "Keep Both" --role AXButton; sleep 1; ls1 "$F"; done
 
-section "23 closed windows and New File"
-fset; fclose; fopen "$F"; sleep 2; fopen "$F/box"; sleep 2; fdo "return count of Finder windows"; puppet key cmd+w; sleep 2; puppet key cmd+shift+t; sleep 1.5; shot reopen-one; fdo "return count of Finder windows"; fwhere
-fclose; sleep 1; fopen "$F/box"; sleep 2; puppet key cmd+w; sleep 2; puppet key cmd+shift+t; sleep 1; shot reopen-last; sleep 1; fdo "return count of Finder windows"
-quit; off $OPTS; start; pane Finder 1; flip "Add New File to Finder's menu"; shot new-file-on; sleep 2; pluginkit -m -i dev.perch.Perch.FinderSync; closewin; fset; fclose; fopen "$F" "icon view"; sleep 2; puppet rclick 1200 640; sleep 2; shot new-file-menu; p=$(AXAPP=Finder puppet find "New File" --exact | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' | awk '{print int($1+$3/2), int($2+$4/2); exit}'); echo "New File at $p"
-if [ -n "$p" ]; then puppet move $p; sleep 1; shot new-file-kinds; AXAPP=Finder puppet clickon "Markdown" --exact; sleep 2; ls1 "$F"; puppet type "notes"; puppet key return; sleep 0.8; ls1 "$F"; shot new-file-made; else puppet key esc; fi
-menus off
+section "23 closed windows, ⌘Q and New File"
+nwin() { echo "$1: $(fdo "return count of Finder windows") windows"; }
+for t in 1 2; do fset; fclose; fopen "$F"; sleep 2; fopen "$F/box"; sleep 2; nwin two; puppet key cmd+w; sleep 2; nwin "after ⌘W"; puppet key cmd+shift+t; sleep 2; shot reopen$t; nwin "after ⇧⌘T"; fwhere; done
+fclose; sleep 1; fopen "$F/box"; sleep 2; puppet key cmd+w; sleep 2; nwin "the last one closed"; puppet key cmd+shift+t; sleep 2; nwin "after ⇧⌘T"; fwhere
+fopen "$F"; sleep 1; echo "Finder $(pgrep -x Finder)"; nwin before; puppet key cmd+q; sleep 2; nwin "after ⌘Q"; echo "Finder $(pgrep -x Finder)"
+quit; off finder.moveCopy finder.reopenTab finder.quitCloses finder.cut finder.newFile; start; pane Finder 1; p=$(reach "value=\"Add New File to Finder's menu\""); echo "the row is at $p"; [ -n "$p" ] && puppet click 1302 ${p#* }; sleep 3; shot new-file-on; defaults read $D finder.newFile; pluginkit -m -i dev.perch.Perch.FinderSync; detail | grep -i extension
+closewin; killall Finder; sleep 4; fset; fclose; fopen "$F" "icon view"; sleep 2; puppet rclick 900 500; sleep 2; shot new-file-menu
+p=$(AXAPP=Finder puppet find "New File" --exact | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' | awk '{print int($1+$3/2), int($2+$4/2); exit}'); echo "New File at $p"
+if [ -n "$p" ]; then puppet move $p; sleep 1.5; shot new-file-kinds; AXAPP=Finder puppet find "Text" | head -4; AXAPP=Finder puppet clickon "Markdown" || AXAPP=Finder puppet clickon "Text File"; sleep 2; shot new-file-made; ls1 "$F"; else puppet key esc; fi
 quit
+
+section "24 what the Trash does with a standard folder"
+ls -led ~/Documents ~/Music ~/Tools
+cat > "$T/tr.swift" <<'X'
+import Foundation
+for n in ["Music", "Tools"] { do { try FileManager.default.trashItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(n), resultingItemURL: nil); print(n, "went") } catch { print(n, "stayed:", error.localizedDescription) } }
+X
+swiftc "$T/tr.swift" -o "$T/tr" 2>&1 | grep error:; "$T/tr"
 section "end"
-cpu; crashes; head -30 "$OUT/perch-err.log"
+crashes; head -20 "$OUT/perch-err.log"
