@@ -389,6 +389,10 @@ enum CleanupTrash {
             var any = false
             var stayed: Int64 = 0
             for target in targets(of: row) {
+                // Gone since the list was made: macOS clears the window positions of an app when it opens.
+                // Nothing of it stayed, so nothing is said about it.
+                var info = stat()
+                if lstat(target.path, &info) != 0, errno == ENOENT { continue }
                 if context.keeps(target) {
                     result.kept += 1
                     stayed += DiskSize.of(target)
