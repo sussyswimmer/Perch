@@ -216,7 +216,7 @@ struct TimerTab: View {
                     .buttonStyle(PressableStyle())
                     .accessibilityLabel("Pomodoro settings")
                     .tilePopover("notch.pomodoro." + place) { PomodoroSettings() }
-                    Text("Today " + String(pomodoro.today.sessions) + " · " + String(Int(pomodoro.today.focusSeconds / 60)) + " min")
+                    Text("Today " + String(pomodoro.today.sessions) + " · " + String(pomodoro.today.focusMinutes) + " min")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Film.secondary)
                     HStack(spacing: 5) {

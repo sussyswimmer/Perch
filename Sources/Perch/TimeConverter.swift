@@ -98,9 +98,10 @@ struct TimeConverterTile: View {
                 .font(t.mono(7, .semibold))
                 .foregroundStyle(here && offset != 0 ? t.accent : here ? t.fg : t.dim)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Spacer(minLength: 2)
             if let day = Self.otherDay(moment, zone, now: now) {
-                Text(day).font(t.mono(6.5, .semibold)).foregroundStyle(t.dim)
+                Text(day).font(t.mono(6.5, .semibold)).foregroundStyle(t.dim).fixedSize()
             }
             HStack(alignment: .firstTextBaseline, spacing: 1.5 * t.u) {
                 Text(p.hour + ":" + p.minute)
@@ -112,6 +113,8 @@ struct TimeConverterTile: View {
                 }
             }
             .foregroundStyle(here ? t.fg : t.fg.opacity(0.88))
+            // Beside a weekday there is too little room for a long name. The name gives way, not the time.
+            .fixedSize()
         }
         .lineLimit(1)
     }

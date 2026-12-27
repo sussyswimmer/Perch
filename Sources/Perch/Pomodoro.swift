@@ -35,6 +35,8 @@ final class Pomodoro: ObservableObject {
         var day = ""
         var sessions = 0
         var focusSeconds = 0.0
+        /// In whole minutes. A second that is short by a hair still counts, or 25 minutes would read 24.
+        var focusMinutes: Int { Int(focusSeconds.rounded() / 60) }
         /// Only in what is saved. The timer lies in one piece with the counts, so that however Perch
         /// ends, a phase is never both counted and still to be counted. An older Perch skips it.
         var timer: Kept?
@@ -257,7 +259,9 @@ final class Pomodoro: ObservableObject {
         rollDay(at: date)
         if phase == .focus {
             let from = max(counted, Calendar.current.startOfDay(for: date))
-            today.focusSeconds += max(0, min(date.timeIntervalSince(from), ProcessInfo.processInfo.systemUptime - awake))
+            let passed = date.timeIntervalSince(from), up = ProcessInfo.processInfo.systemUptime - awake
+            // The two clocks always differ by a hair. Only a sleep sets them apart.
+            today.focusSeconds += max(0, passed - up > 1 ? up : passed)
         }
         mark(now)
         remaining = max(0, end.timeIntervalSince(now))
@@ -444,7 +448,7 @@ struct PomodoroTile: View {
     }
 
     private var focusTime: String {
-        let minutes = Int(timer.today.focusSeconds / 60)
+        let minutes = timer.today.focusMinutes
         return String(format: "%d:%02d", minutes / 60, minutes % 60)
     }
 
@@ -497,7 +501,7 @@ struct PomodoroSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     FilmLabel("Today")
-                    Text("Sessions: \(timer.today.sessions)   Focus: \(Int(timer.today.focusSeconds / 60)) min")
+                    Text("Sessions: \(timer.today.sessions)   Focus: \(timer.today.focusMinutes) min")
                         .font(.system(size: 11))
                         .monospacedDigit()
                         .foregroundStyle(Film.secondary)
