@@ -779,7 +779,8 @@ private struct SearchField: View {
     var body: some View {
         HStack(spacing: 0) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
+                .font(.system(size: 13.5))
+                .padding(.leading, 4)
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
                 .onTapGesture { handle.focus() }
