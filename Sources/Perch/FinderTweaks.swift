@@ -494,7 +494,7 @@ struct FinderPlace {
 
     /// Nil for a window without a place to go back to: a search, a server that is gone.
     init?(named name: String) {
-        guard let app = Self.owned[name] else { return nil }
+        guard let app = Self.owned[Self.spaced(name)] else { return nil }
         path = app
         own = true
         spot = nil
@@ -504,12 +504,18 @@ struct FinderPlace {
     private static let owned: [String: String] = {
         let folder = "/System/Library/CoreServices/Finder.app/Contents/Applications/"
         let apps = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
-        let named = apps.map { app -> (String, String) in
+        var named: [String: String] = [:]
+        for app in apps {
             let name = FileManager.default.displayName(atPath: folder + app)
-            return (name.hasSuffix(".app") ? String(name.dropLast(4)) : name, folder + app)
+            named[spaced(name.hasSuffix(".app") ? String(name.dropLast(4)) : name)] = folder + app
         }
-        return Dictionary(named, uniquingKeysWith: { first, _ in first })
+        // The window of the computer has the name of this Mac.
+        if apps.contains("Computer.app"), let mac = Host.current().localizedName { named[spaced(mac)] = folder + "Computer.app" }
+        return named
     }()
+
+    /// Finder writes iCloud Drive with a space that does not break.
+    private static func spaced(_ name: String) -> String { name.replacingOccurrences(of: "\u{a0}", with: " ") }
 
     /// Where it is now. A folder with another name or in another place is found by its number on the
     /// disk. Nil when it is gone or in the Trash.
@@ -601,6 +607,8 @@ final class FinderWindows {
     private var observer: AXObserver?
     private var pid: pid_t = 0
     private var list = FinderWindowList()
+    /// The windows whose end is waited for.
+    private var windows: [AXUIElement] = []
     /// True while the windows are read for ⇧⌘T, not only their columns fitted.
     private var reading = false
     private var pending = false
@@ -634,13 +642,13 @@ final class FinderWindows {
         var made: AXObserver?
         guard AXObserverCreate(finder.processIdentifier, finderWindowEvent, &made) == .success, let made else { return }
         let element = AXUIElementCreateApplication(finder.processIdentifier)
-        for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXTitleChangedNotification] {
+        for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXTitleChangedNotification, kAXUIElementDestroyedNotification] {
             AXObserverAddNotification(made, element, name as CFString, nil)
         }
-        for window in AppWindows.list(finder.processIdentifier) { AXObserverAddNotification(made, window, kAXUIElementDestroyedNotification as CFString, nil) }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .defaultMode)
         observer = made
         pid = finder.processIdentifier
+        for window in AppWindows.list(pid) { waitForEnd(of: window) }
         changed()
     }
 
@@ -648,13 +656,24 @@ final class FinderWindows {
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
         observer = nil
         pid = 0
+        windows = []
         list.startAgain()
     }
 
     fileprivate func noticed(_ name: String, _ element: AXUIElement) {
-        // A window that closes behind another one says so only itself.
-        if name == kAXWindowCreatedNotification, let observer { AXObserverAddNotification(observer, element, kAXUIElementDestroyedNotification as CFString, nil) }
-        changed(fit: name != kAXUIElementDestroyedNotification)
+        if name == kAXWindowCreatedNotification { waitForEnd(of: element) }
+        guard name == kAXUIElementDestroyedNotification else { return changed() }
+        // All that is in a window ends with the same notice. Only the window itself counts, and for one
+        // that closes behind another there is no other notice.
+        guard let index = windows.firstIndex(where: { CFEqual($0, element) }) else { return }
+        windows.remove(at: index)
+        changed(fit: false)
+    }
+
+    private func waitForEnd(of window: AXUIElement) {
+        guard let observer else { return }
+        AXObserverAddNotification(observer, window, kAXUIElementDestroyedNotification as CFString, nil)
+        windows.append(window)
     }
 
     private func changed(fit: Bool = true) {
