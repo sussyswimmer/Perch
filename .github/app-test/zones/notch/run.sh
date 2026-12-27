@@ -1,71 +1,61 @@
 # app: 0.19.0
 # os: macos-26
-# minutes: 42
+# minutes: 40
 source .github/app-test/zones/notch/common.sh
 sudo systemsetup -settimezone America/New_York 2>/dev/null; date
 start; closewin; textedit
-day() { date -v"$1"d +%Y-%m-%d; }
 
-section "I calendar"
-nt events add "Afternoon only|$(day +1) 14:00|$(day +1) 15:00" "Early one|$(day -1) 06:00|$(day -1) 07:00" "Late one|$(day -1) 20:00|$(day -1) 21:00" \
-  "Before ten|2027-03-13 10:00|2027-03-13 11:00" "Spring ten|2027-03-14 10:00|2027-03-14 11:00" "Spring after|2027-03-15 10:00|2027-03-15 11:00" "Autumn ten|2027-11-07 10:00|2027-11-07 11:00"
-C() { puppet clickon "$1" --role AXButton --exact >/dev/null || echo "no button $1"; sleep 0.9; }
-hoverpill; tab Calendar; sleep 1; panel cal-today; C "The day after"; panel cal-tomorrow; C "The day before"; C "The day before"; panel cal-yesterday; C "The day before"; panel cal-two-before; C Today; panel cal-back-today
-puppet scroll 900 110 0 -400; sleep 0.6; panel cal-scrolled
-C "The month after"; C "The month after"; C "The month after"; panel cal-march; C "March 13, 2027"; panel cal-mar13; C "March 14, 2027"; panel cal-mar14; puppet find "Spring ten"; C "March 15, 2027"; panel cal-mar15; puppet find "Spring after"
-for i in 1 2 3 4 5 6 7 8; do C "The month after"; done; C "November 7, 2027"; panel cal-nov7; puppet find "Autumn ten"
-for i in $(seq 1 9); do C "The month before"; done; panel cal-feb; C "The month after"; C "The month after"; C "The month after"; panel cal-may; for i in 1 2 3; do C "The month after"; done; panel cal-aug
-C Today; away; hoverpill; tab Calendar; nt events add "Put in just now|$(day +0) $(date -v+1H +%H):00|$(day +0) $(date -v+1H +%H):30" | tail -1; sleep 2; panel cal-new-event; away
+section "P convert and archive, all kinds of names"
+T=~/Test; rm -rf $T; mkdir -p $T/one $T/two "$T/A folder/inside"; echo deep > "$T/A folder/inside/deep.txt"; echo first > $T/one/same.txt; echo second > $T/two/same.txt; echo text > $T/notes.txt
+nt image "$T/turned.jpg" 600 400 6 gps -; nt image "$T/clear.png" 300 300 1 - clear; nt image "$T/it's a \"bird\" 🐦 é.png" 300 200 1 gps -; nt image "$T/turned.heic" 600 400 8 gps -; nt image "$T/turned.tiff" 600 400 3 gps -
+L=$(python3 -c "print('n'*220)"); cp $T/clear.png "$T/$L.png"; M=$(python3 -c "print('m'*250)"); cp $T/clear.png "$T/$M.png"; ls $T | cut -c1-40
+O="$SUP/Shelf Output"
+put() { quit; python3 - "$@" <<'PY'
+import plistlib, subprocess, sys
+d = plistlib.loads(subprocess.run(["defaults", "export", "dev.perch.Perch", "-"], capture_output=True).stdout); d["shelf"] = sys.argv[1:]
+subprocess.run(["defaults", "import", "dev.perch.Perch", "-"], input=plistlib.dumps(d))
+PY
+start >/dev/null; closewin; textedit >/dev/null; hoverpill; tab Shelf; }
+press() { puppet clickon "$1" --role AXButton --exact >/dev/null || echo "no button $1"; }
+for f in PNG JPEG HEIC TIFF; do rm -rf "$O"; put "$T/turned.jpg" "$T/clear.png" "$T/it's a \"bird\" 🐦 é.png" "$T/turned.heic" "$T/turned.tiff" "$T/$L.png" "$T/$M.png"; press Convert; sleep 0.7; nt menu "Convert to $f"; puppet move 1200 60; sleep 1.8; panel "all-$f"; echo "--- $f"; ls "$O" | cut -c1-50; nt info "$O"/*; mkdir -p "$OUT/made"; cp "$O"/turned* "$O"/clear* "$OUT/made/"; done
+rm -rf "$O"; put "$T/turned.jpg"; for i in 1 2; do hoverpill; tab Shelf; press Convert; sleep 0.7; nt menu "Convert to PNG" >/dev/null; sleep 1.5; done; ls "$O"
+rm -rf "$O"; put "$T/A folder" "$T/it's a \"bird\" 🐦 é.png" "$T/notes.txt" "$T/$L.png"; press Archive; sleep 2; panel zip-many; ls "$O"; rm -rf /tmp/un; mkdir /tmp/un; ditto -xk "$O"/*.zip /tmp/un; (cd /tmp/un; find . | cut -c1-60)
+rm -rf "$O"; put "$T/one/same.txt" "$T/two/same.txt"; press Archive; sleep 1.5; panel zip-same-again; ls "$O" | wc -l; away
 
-section "J widgets"
-hoverpill; tab Widgets; C "Add a widget"; nt menu "Presets" hover; sleep 0.5; nt submenu "Everyday"; sleep 1
-kinds() { python3 -c "import json,sys; print([(t['kind'], t['size']) for t in json.load(open(sys.argv[1]))])" "$SUP/notch.json" 2>&1 || head -c 300 "$SUP/notch.json"; }
-kinds; hoverpill; tab Widgets; C "Rearrange, resize, swap or remove widgets"; panel edit; puppet find "Size:"; 
-read -r X Y < <(puppet center "Size:" --role AXButton); puppet click $X $Y; sleep 0.8; panel edit-size; kinds
-puppet drag 700 120 1010 120 1.0; sleep 0.9; panel edit-moved; kinds; puppet drag 1010 120 640 120 1.0; sleep 0.9; panel edit-moved-back; kinds
-puppet clickon "Swap for another widget" --role AXButton >/dev/null; sleep 0.6; nt menu "Clock" hover; sleep 0.5; nt submenu "Digital"; sleep 0.8; hoverpill; panel edit-swapped; kinds
-puppet clickon "Remove " --role AXButton >/dev/null; sleep 0.8; panel edit-removed; kinds; C "Done rearranging"; panel edit-done; away
-restart; closewin; back; kinds; hoverpill; tab Widgets; panel widgets-restarted
-puppet rclick 640 120; sleep 0.7; shot tile-menu; puppet key esc; sleep 0.4; away
-for i in 1 2 3 4; do hoverpill; tab Widgets; read -r X Y < <(puppet center "Add a widget" --role AXButton); [ -n "$X" ] && [ "$X" -gt 1330 ] && puppet scroll 900 110 0 -900; C "Add a widget"; nt menu "System" hover; sleep 0.4; nt submenu "System Monitor"; sleep 0.8; done; kinds; hoverpill; tab Widgets; panel widgets-many; puppet scroll 900 110 0 -1500; sleep 0.6; panel widgets-many-end; away
+section "Q to and fro over the pill"
+for i in 1 2 3 4 5; do puppet move 500 60 4; puppet move 500 14 4; nt brush 500 1300 14 0.25; nt brush 1300 500 14 0.25; nt brush 500 1300 14 0.25; puppet move 1500 14 3; sleep 0.6; isopen && { echo "OPENED"; panel fro-$i; } || echo "stayed shut"; puppet move 1500 600 4; sleep 0.8; done
+for i in 1 2 3 4; do puppet move 600 14; puppet move 1320 14 14; sleep 0.5; isopen && echo "as in run 1: opened" || echo "as in run 1: shut"; done; away
 
-section "J2 the timer's buttons on the pill"
-quit; defaults write $D countdown.minutes -float 5; start; closewin; back; hoverpill; tab Timer; C "Start timer"; away; panel pill-timer
-puppet move 976 120; puppet click 974 16; sleep 0.25; panel pill-paused; away; sleep 1; panel pill-paused-2; sleep 2; panel pill-paused-3
-puppet move 994 120; puppet click 994 16; sleep 0.3; panel pill-stopped; away; panel pill-stopped-2; hoverpill; tab Timer; panel pill-stopped-tab; away
+section "R again: link, long text, damage"
+B=$(pid); os -e 'open location "perch://spotify?a=1"' ; sleep 2; echo "one link: $B now $(pid)"; open 'perch://spotify?a=1&a=2'; sleep 3; echo "two of one name: $B now $(pid)"; crashes
+start; closewin; python3 -c "print('\n'.join('line %06d of a long document' % i for i in range(3000)))" > /tmp/long-doc.txt; wc -m /tmp/long-doc.txt
+os -e 'tell application "TextEdit" to close every window saving no'; open -e /tmp/long-doc.txt; sleep 2.5; back
+hoverpill; tab Clipboard; puppet clickon "Keep Clipboard History" --role AXButton; sleep 1; away; back; puppet key cmd+a cmd+c; sleep 2; nt length; clips 2; nt text "something else"; sleep 1.5
+hoverpill; tab Clipboard; puppet clickon "line 000000" --role AXButton > /dev/null; sleep 0.6; panel long-copied; away; nt length; pbpaste | tail -1; echo; puppet windows Perch | head -4
+for i in 1 2 3; do nt text "keep me $i"; sleep 1.1; done; quit
+python3 - "$IDX" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["clips"][1]["pinned"] = True; d["clips"][2]["kind"] = "video"; json.dump(d, open(sys.argv[1], "w")); print("before:", len(d["clips"]), "clips, one starred, one of a kind this version does not know")
+PY
+start; closewin; back; nt text "a copy after that"; sleep 1.5; clips 5; ls "$SUP/Clips"
 
-section "K music"
-say -o /tmp/song.aiff "This is a made up song about a bird on a branch. It goes on for a little while, so that there is time to press the buttons. The bird sat on the branch and sang. It sang in the morning. It sang in the evening. Then it flew to another branch, and it sang there too. This is still the same song about a bird on a branch. It goes on for a little while longer."
-afconvert -f m4af -d aac /tmp/song.aiff /tmp/song.m4a
-nt image /tmp/cover.png 600 600 1 - -
-guard 60 osascript -e 'tell application "Music" to activate'; sleep 7; AXAPP=Music puppet clickon "Start Listening" --role AXButton; sleep 3; shot music-welcome; AXAPP=Music puppet find "Not Now"; AXAPP=Music puppet find "Continue"
-os -e 'tell application "Music"' -e 'set t to add POSIX file "/tmp/song.m4a"' -e 'delay 1' -e 'set name of t to "Branch Song"' -e 'set artist of t to "The Test Birds"' -e 'set album of t to "Perches"' -e 'end tell'
-os -e 'tell application "Music" to set data of artwork 1 of track 1 of library playlist 1 to (read (POSIX file "/tmp/cover.png") as picture)'
-os -e 'tell application "Music" to set song repeat to one'; os -e 'tell application "Music" to play track 1 of library playlist 1'; sleep 3
-os -e 'tell application "Music" to get {name of current track, player state, player position, sound volume, count of artworks of current track}'
-M() { os -e 'tell application "Music" to get {player state as string, player position, sound volume}'; }
-back; away; panel music-pill; hoverpill; tab Widgets; panel music-widgets; puppet ax Perch 6 | grep -i "branch\|position\|track\|pause\|full-screen\|volume" | head -20
-C Pause; M; panel music-paused; C Play; M
-puppet find "Position in the track"; read -r X Y < <(puppet center "Position in the track"); echo "bar at $X $Y"; [ -n "$X" ] && { M; puppet click $X $Y; sleep 1.2; M; }
-C "Next Track"; M; C "Previous Track"; M; away; sleep 2.5
-for s in fullArt artSide light vinyl sleeve glow; do defaults write $D music.cardStyle $s; defaults write $D notch.floatStyle $s; defaults write $D music.floatStyle $s; quit; start >/dev/null; closewin; back; sleep 1.5; hoverpill; tab Widgets; panel card-$s; away; done
-grep -h "AppStorage" /dev/null; defaults read $D | grep -i "style\|music"
+section "S hooks again"
+mkdir -p ~/.claude ~/dotfiles; echo '{ "model": "opus", "env": { "NAME": "value" } }' > ~/dotfiles/claude.json; chmod 600 ~/dotfiles/claude.json; rm -f ~/.claude/settings.json; ln -s ~/dotfiles/claude.json ~/.claude/settings.json; ls -la ~/.claude
+settings Panel; puppet axpress "Add the Hooks" --role AXButton; sleep 1; ls -la ~/.claude; cat ~/dotfiles/claude.json
+H="$SUP/claude-hook.sh"; printf '{"session_id":"s-1","cwd":"/tmp/project"}' | "$H" working; sleep 1.2; panel mark-working
+puppet axpress "Remove the Hooks" --role AXButton; sleep 1; closewin; away; sleep 8; panel mark-after-removing; hoverpill; tab Now; panel now-after-removing; away; ls -la ~/.claude; ls "$SUP/Claude"
+quit; start; closewin; back; panel mark-after-restart; rm -f "$SUP/Claude"/*
 
-section "L players"
-hoverpill; tab Widgets; puppet rclick 640 120; sleep 0.7; nt menu "Float on"; sleep 1.5; away; shot floating; puppet windows Perch; puppet drag 1790 200 1500 500 0.8; sleep 0.8; shot floating-moved
-hoverpill; tab Widgets; puppet rclick 640 120; sleep 0.7; nt menu "Full-Screen"; sleep 2; shot full; puppet front; puppet windows Perch | head -5
-M; puppet key space; sleep 1.2; M; shot full-paused; puppet key space; sleep 1.2; M; puppet key right; sleep 1; M
-C "Show Lyrics"; sleep 3; shot full-lyrics; C "This week's listening"; shot full-stats; C "Style"; sleep 0.5; shot full-style-menu; puppet key esc; sleep 0.6; puppet windows Perch | head -4
-C "Sleep timer"; shot full-sleep; puppet key esc; sleep 0.5; C "Sound output"; shot full-output; puppet key esc; sleep 0.6
-puppet click 960 400; puppet key esc; sleep 1; shot full-closed; echo "front $(puppet front)"
-for s in fullArt particles glow; do defaults write $D music.playerStyle $s; quit; start >/dev/null; closewin; back; sleep 1.5; hoverpill; tab Widgets; puppet rclick 640 120; sleep 0.7; nt menu "Full-Screen" >/dev/null; sleep 2; shot full-$s; puppet key esc; sleep 0.8; done
-quit; start; closewin; back; os -e 'tell application "Music" to pause'; sleep 3.5; panel music-paused-pill; os -e 'tell application "Music" to play'; sleep 2; os -e 'tell application "Music" to quit'; sleep 4; panel music-gone-pill; hoverpill; tab Widgets; panel music-gone; away
-
-section "M lock screen card"
-quit; mkdir -p "$OUT/lock"; for s in wide tall; do guard 25 $P --lockscreen-test "$OUT/lock" --shape $s 2>&1 | head -12; done; guard 25 $P --lockscreen-test "$OUT/lock" 2>&1 | head; ls "$OUT/lock"
-
-section "N midnight"
-sudo systemsetup -setusingnetworktime off; start; closewin; back; hoverpill; tab Calendar; C "Open as a window"; away; sleep 0.8; shot day-window
-sudo date "$(date +%m%d)2359$(date +%Y).45"; date; sleep 30; date; shot after-midnight; hoverpill; sleep 0.5; panel panel-after-midnight; away
-puppet clickon "Close this window" --role AXButton; sleep 0.6; hoverpill; tab Calendar; panel panel-calendar-after
-sudo systemsetup -setusingnetworktime on; crashes; tail -5 "$OUT/perch-err.log"; echo "FAILS $FAILS"
+section "T colours of the song"
+say -o /tmp/song.aiff "This is a made up song about a bird on a branch. It goes on for a little while, so that there is time to press the buttons. The bird sat on the branch and sang."; afconvert -f m4af -d aac /tmp/song.aiff /tmp/song.m4a; python3 - <<'PY'
+import struct, zlib
+w = h = 400; row = b"\0" + bytes((250, 200, 40)) * w; raw = row * h
+def c(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+open("/tmp/cover.png", "wb").write(b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress(raw)) + c(b"IEND", b""))
+PY
+quit; defaults write $D music.songTheme -bool true; start; closewin; back; shot theme-before
+guard 60 osascript -e 'tell application "Music" to activate'; sleep 7; AXAPP=Music puppet clickon "Start Listening" --role AXButton; sleep 3
+os -e 'tell application "Music"' -e 'set t to add POSIX file "/tmp/song.m4a"' -e 'delay 1' -e 'set name of t to "Branch Song"' -e 'set artist of t to "The Test Birds"' -e 'end tell'
+os -e 'tell application "Music" to set data of artwork 1 of track 1 of library playlist 1 to (read (POSIX file "/tmp/cover.png") as picture)'; os -e 'tell application "Music" to play track 1 of library playlist 1'
+sleep 5; back; shot theme-playing; os -e 'tell application "Music" to quit'; sleep 8; shot theme-after-quit; hoverpill; tab Widgets; panel theme-panel; away; sleep 5; shot theme-after-quit-2
+crashes; tail -5 "$OUT/perch-err.log"; echo "FAILS $FAILS"
