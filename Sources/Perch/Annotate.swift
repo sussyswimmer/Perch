@@ -136,6 +136,14 @@ final class AnnotateModel: ObservableObject {
     @Published var editing: UUID?
     @Published private(set) var pixelated: CGImage?
     private var ignoreDrag = false
+    /// What was done, in order, so Undo takes back the last thing, be it a mark or a crop.
+    private var steps: [Step] = []
+
+    private enum Step {
+        case mark(UUID)
+        /// With the crop there was before.
+        case crop(CGRect?)
+    }
 
     init(_ shot: Shot) {
         self.shot = shot
@@ -185,6 +193,17 @@ final class AnnotateModel: ObservableObject {
         }
     }
 
+    private func add(_ mark: Mark) {
+        marks.append(mark)
+        steps.append(.mark(mark.id))
+    }
+
+    private func setCrop(_ rect: CGRect?) {
+        guard rect != crop else { return }
+        steps.append(.crop(crop))
+        crop = rect
+    }
+
     func dragEnded(at last: CGPoint) {
         defer {
             draft = nil
@@ -195,47 +214,44 @@ final class AnnotateModel: ObservableObject {
         switch tool {
         case .text:
             let mark = Mark(tool: .text, start: point, end: point, color: color)
-            marks.append(mark)
+            add(mark)
             editing = mark.id
         case .step:
             let next = marks.filter { $0.tool == .step }.count + 1
-            marks.append(Mark(tool: .step, start: point, end: point, number: next, color: color))
+            add(Mark(tool: .step, start: point, end: point, number: next, color: color))
         case .crop:
             guard let rect = draft?.rect.integral, rect.width >= 16, rect.height >= 16 else {
-                crop = nil
+                setCrop(nil)
                 return
             }
-            crop = rect
+            setCrop(rect)
         case .highlight:
-            if let draft, draft.points.count > 2 { marks.append(draft) }
+            if let draft, draft.points.count > 2 { add(draft) }
         case .arrow:
-            if let draft, abs(draft.end.x - draft.start.x) + abs(draft.end.y - draft.start.y) > unit * 3 { marks.append(draft) }
+            if let draft, abs(draft.end.x - draft.start.x) + abs(draft.end.y - draft.start.y) > unit * 3 { add(draft) }
         case .box, .blur:
-            if let draft, draft.rect.width > unit * 2, draft.rect.height > unit * 2 { marks.append(draft) }
+            if let draft, draft.rect.width > unit * 2, draft.rect.height > unit * 2 { add(draft) }
         }
     }
 
     func commitText() {
         guard let id = editing else { return }
         editing = nil
-        if let index = marks.firstIndex(where: { $0.id == id }), marks[index].text.trimmingCharacters(in: .whitespaces).isEmpty {
-            marks.remove(at: index)
-        }
+        // Nothing can be done while words are open, so words that stayed empty are the last step.
+        if let words = marks.first(where: { $0.id == id }), words.text.trimmingCharacters(in: .whitespaces).isEmpty { undo() }
     }
 
+    /// Takes back the last thing done. While words are typed that is those words.
     func undo() {
-        if editing != nil {
-            let id = editing
-            editing = nil
-            marks.removeAll { $0.id == id }
-        } else if !marks.isEmpty {
-            marks.removeLast()
-        } else {
-            crop = nil
+        editing = nil
+        switch steps.popLast() {
+        case .mark(let id): marks.removeAll { $0.id == id }
+        case .crop(let before): crop = before
+        case nil: break
         }
     }
 
-    var canUndo: Bool { !marks.isEmpty || crop != nil }
+    var canUndo: Bool { !steps.isEmpty }
 
     /// The finished picture: the marks drawn in, cut to the crop.
     func export() -> CGImage? {
@@ -271,6 +287,7 @@ final class AnnotateModel: ObservableObject {
             Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.45), end: .zero, number: 1, color: Self.palette[3]),
             Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.58), end: .zero, number: 2, color: Self.palette[3]),
         ]
+        steps = marks.map { .mark($0.id) }
     }
 }
 
