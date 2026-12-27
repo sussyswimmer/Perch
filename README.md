@@ -249,7 +249,10 @@ is on one display at a time: showing it somewhere else trades the two.
 
 The panel is on by default (Settings > Panel, or the menu bar icon, turns it off). At rest it is black and
 the size of the notch, so it reads as part of the display. Rest the pointer on it, or click it, and it opens.
-Move the pointer away or press Escape and it closes. Dragging files onto it opens the shelf.
+Move the pointer away or press Escape and it closes. After Escape it opens at a click, or when the pointer has left the
+notch and comes back. Escape needs the Accessibility permission, except in a panel that its key opened, and the app in
+front gets it too.
+Dragging files onto it opens the shelf.
 
 - The panel springs open once the pointer has rested on it for 0.12 seconds (Settings > Panel, from 0 to 0.5), and
   closes 0.25 seconds after the pointer leaves. Both start over when the pointer crosses the edge, so brushing past
@@ -260,6 +263,7 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
 - Notices drop in for a few seconds: the charger was connected, the battery is at 20%, Bluetooth headphones became
   the sound output (with their battery level when macOS reports it), a download finished (off until you turn it on).
   A click on the battery notice turns on Low Power Mode; macOS asks for an administrator's password, because the setting is the system's.
+  A click on a download shows it in the Finder. The panel does not open under a pointer that came to one of these.
 - Widgets tab: the same tiles as the dock, larger. The + at the end adds one. The sliders button in the toolbar
   starts rearranging: drag a tile to a new place, or use its buttons to remove it, change its size or swap it for
   another widget. Right-click a tile for the same, and for its style.

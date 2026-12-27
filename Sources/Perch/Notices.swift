@@ -37,6 +37,19 @@ struct Notice: Equatable, Identifiable {
 
     /// A notice that is only a meter, drawn narrower.
     var isSlim: Bool { meter != 0 }
+
+    /// The disk alert and the updates of other apps open Perch Cleaner.
+    static let disk = "internaldrive.fill"
+    static let updates = "arrow.down.app.fill"
+
+    /// True when a click on it does something, and does not only put it away.
+    var answersClick: Bool {
+        switch kind {
+        case .lowBattery, .download: return true
+        case .info(let symbol, _, _): return symbol == Self.disk || symbol == Self.updates
+        default: return false
+        }
+    }
 }
 
 /// The new files in a folder that downloads go to, and which of them are there in full. A browser
@@ -384,11 +397,10 @@ struct NoticeView: View {
         case .download(let url, _):
             NSWorkspace.shared.activateFileViewerSelecting([url])
             NoticeCenter.shared.dismiss()
-        case .info(let symbol, _, _) where symbol == "internaldrive.fill":
-            // The disk alert opens Perch Cleaner on Cleanup.
+        case .info(let symbol, _, _) where symbol == Notice.disk:
             NoticeCenter.shared.dismiss()
             CleanupWindow.shared.show(.cleanup)
-        case .info(let symbol, _, _) where symbol == "arrow.down.app.fill":
+        case .info(let symbol, _, _) where symbol == Notice.updates:
             NoticeCenter.shared.dismiss()
             CleanupWindow.shared.showUpdates()
         default:
