@@ -561,9 +561,12 @@ final class SwoopHands: SwoopWorld {
         let landing = landing(at: point), window = landing.window
         guard !landing.perch else { throw Self.perch }
         var spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: asking) }.value
-        // A page that was just opened may not have named its parts yet.
+        // A page that was just opened may not have named its parts yet. And a browser made from Chromium
+        // answers with what it knew of the place, and looks there properly only then.
         let end = Date().addingTimeInterval(0.5)
-        while asking, !spot.closed, SwoopRules.isNameless(spot.thing), Date() < end {
+        var looks = 1
+        while asking, !spot.closed, looks < 2 || SwoopRules.isNameless(spot.thing), Date() < end {
+            looks += 1
             await Self.pause(0.12)
             try Task.checkCancellation()
             spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: true) }.value
