@@ -107,8 +107,23 @@ enum NativeDock {
 
     // MARK: Hiding and putting back
 
+    /// What the Dock holds as a run of Perch first looks at it. After a crash the helper of the copy
+    /// before can still be at work, and halfway the Dock is neither hidden nor the person's: the one
+    /// of 0.19 and before takes auto-hide back last. So the values count once they stay the same for
+    /// half a second. A Dock put back by a normal quit has no kept values and is not waited for.
+    private static func settled() -> State {
+        var state = current()
+        while !holding, store.bool(forKey: "nativeDock.saved"), !state.hidden {
+            Thread.sleep(forTimeInterval: 0.5)
+            let now = current()
+            if now == state { break }
+            state = now
+        }
+        return state
+    }
+
     static func hide() {
-        let state = current()
+        let state = settled()
         if let own = cleared(state) {
             let foreign = store.bool(forKey: "nativeDock.foreign")
             // Values kept by an earlier run are brought up to date: after a crash the helper put the
@@ -148,8 +163,9 @@ enum NativeDock {
     /// found; when the user turns the option off, the Dock is shown again either way.
     static func restore(userInitiated: Bool = false) {
         dropFile()
-        // Another copy of Perch has hidden the Dock since. It is that copy's to put back.
-        guard !holding || store.string(forKey: "nativeDock.owner") == String(getpid()) else { return }
+        // Another copy of Perch has hidden the Dock since. It is that copy's to put back, unless the
+        // person asks for the Dock here: the switch is the same for both.
+        guard userInitiated || !holding || store.string(forKey: "nativeDock.owner") == String(getpid()) else { return }
         let state = current()
         guard let own = cleared(state, showing: userInitiated) else { return }
         failures = 0
@@ -192,11 +208,12 @@ enum NativeDock {
       sleep 1
       left=$((left - 1))
     done
-    mine || exit 0
     orientation=$(kept orientation)
     autohide=$(kept autohide)
     delay=$(kept delay)
     foreign=$(kept foreign)
+    # Asked after the values were read: a new copy can take them away in between.
+    mine || exit 0
     changed=0
     if [ "$(dock orientation)" = "right" ] && [ "$orientation" != "right" ]; then
       if [ -z "$orientation" ]; then
