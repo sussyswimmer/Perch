@@ -1,0 +1,15 @@
+# The list of macOS that says which app was asked about the screen, and when.
+# show WHO | forget WHO... (never asked) | old WHO DAYS (asked that long ago)
+import sys, os, plistlib, datetime as dt
+P = os.path.expanduser("~/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist")
+try: d = plistlib.load(open(P, "rb"))
+except Exception as e: print("cannot read the list:", e); d = {}
+what, who = sys.argv[1], sys.argv[2:]
+now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+if what == "show":
+    v = d.get(who[0]); print("  list, " + who[0] + ": " + ("nothing" if v is None else str(v) if not isinstance(v, dict) else ", ".join("%s %s" % (k.replace("kScreenCapture", ""), x) for k, x in sorted(v.items())))); sys.exit()
+if what == "forget":
+    for w in who: d.pop(w, None)
+elif what == "old":
+    t = now - dt.timedelta(days=float(who[1])); d[who[0]] = {"kScreenCaptureApprovalLastAlerted": t, "kScreenCaptureApprovalLastUsed": t, "kScreenCapturePrivacyHintDate": t, "kScreenCaptureAlertableUsageCount": 1}
+os.makedirs(os.path.dirname(P), exist_ok=True); plistlib.dump(d, open(P, "wb"))
