@@ -9,17 +9,18 @@ sudo security authorizationdb write com.apple.trust-settings.admin allow 2>/dev/
 ( cd "$W" && exec sudo venv/bin/pymap --port 143 --cert c.pem --key k.pem dict --demo-data --demo-user anna@mail.test --demo-password demopass > "$OUT/imap.txt" 2>&1 ) & ( cd "$W" && exec sudo venv/bin/python -u "$PWD0/$Z0/post.py" c.pem k.pem > "$OUT/smtp.txt" 2>&1 ) &
 sleep 4; cat "$OUT/imap.txt" "$OUT/smtp.txt" | tail -4; nc -z 127.0.0.1 143 && nc -z 127.0.0.1 993 && nc -z 127.0.0.1 587 && echo "the mail server answers"
 mpress() { AXAPP=$M guard 12 puppet axpress "$@" 2>&1 | tail -1 | cut -c1-150; }
-mlook() { guard 25 puppet ax $M 14 | grep -vE "AXMenu" | grep -E "AX(Window|Sheet|Button|RadioButton|TextField|SecureTextField|PopUpButton|CheckBox|StaticText|Table|Outline|Dialog)" | cut -c1-170 | head -"${1:-40}"; }
+mlook() { guard 25 puppet ax $M 14 > "$W/look.txt"; grep -q AXSheet "$W/look.txt" && { sed -n '/AXSheet/,$p' "$W/look.txt" > "$W/look2.txt"; mv "$W/look2.txt" "$W/look.txt"; }; grep -vE "AXMenu" "$W/look.txt" | grep -E "AX(Window|Sheet|Button|RadioButton|TextField|SecureTextField|PopUpButton|CheckBox|StaticText|Table|Outline|Dialog)" | cut -c1-170 | head -"${1:-40}"; }
 # fill N TEXT : the Nth field of the sheet
 fill() { local c; c=$(see fields $M | sed -n "$1p"); echo "  field $1: ${c:0:120}"; [ -n "$c" ] || return 1; puppet click $(echo "$c" | awk '{print $4, $5}') 2; sleep 0.2; puppet key cmd+a; puppet type "$2"; sleep 0.2; }
 defaults write com.apple.mail SuppressDeliveryFailure -bool true 2>/dev/null
 open -a Mail; for i in 1 2 3 4 5 6; do sleep 2; [ -n "$(mlook 3)" ] && break; done; sleep 2; shot mail-first; mlook 30
-mpress "Other Mail Account"; sleep 0.5; mpress Continue --exact; sleep 2; shot mail-other; mlook 24
+AXAPP=$M puppet clickon "Other Mail Account" | tail -1 | cut -c1-140; sleep 0.8; mpress Continue --exact; sleep 2.5; shot mail-other; mlook 24; see fields $M | cut -c1-160
 fill 1 "Anna Test"; fill 2 "anna@mail.test"; fill 3 "demopass"; shot mail-filled; mpress "Sign In" --exact; sleep 9; shot mail-signed; mlook 40; see fields $M | cut -c1-150
 for round in 1 2 3; do
-  if see fields $M | grep -qiE "incoming|imap|server"; then
+  if see fields $M | grep -qiE "incoming|imap|server" || [ "$(see fields $M | grep -c .)" -ge 5 ]; then
     echo "-- the servers, round $round"; n=0; see fields $M > "$W/fields.txt"
     while read -r l; do n=$((n+1)); case "$(low "$l")" in *incoming*|*imap*) fill $n imap.mail.test ;; *outgoing*|*smtp*) fill $n smtp.mail.test ;; *"user name"*) fill $n anna@mail.test ;; esac; done < "$W/fields.txt"
+    grep -qiE "incoming|imap" "$W/fields.txt" || { fill $((n-1)) imap.mail.test; fill $n smtp.mail.test; fill 2 anna@mail.test; }
     shot "mail-servers-$round"; mpress "Sign In" --exact; mpress "Next" --exact; sleep 9; shot "mail-after-$round"; mlook 30
   fi
   for b in Continue Connect Done "Don’t protect Mail activity" "Skip"; do AXAPP=$M puppet count "$b" --exact --role AXButton 2>/dev/null | grep -qv '^0$' && { echo "-- $b"; mpress "$b" --exact; sleep 3; }; done

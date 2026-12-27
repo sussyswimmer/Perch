@@ -30,7 +30,7 @@ since() { awk -v t="$1" '$1+0>=t+0' "$EV"; }
 waitev() { local n=$(( ${2%.*} * 9 )); while :; do since "$1" | grep -qE "$3" && return 0; n=$((n-1)); [ $n -gt 0 ] || return 1; sleep 0.08; done; }
 # notice NAME T TITLE DETAIL [SECONDS] : waits for it, takes its picture, reads it with the eyes of macOS
 notice() {
-  local seen=0 f got up whole=0; waitev "$2" "${5:-6}" "notch .*$3" && seen=1; sleep 0.45; f="$OUT/notice-$1.png"; guard 8 screencapture -x -R660,0,600,170 "$f"
+  local seen=0 f got up whole=0; waitev "$2" "${5:-6}" "notch .*$3" && seen=1; sleep 0.45; f="$OUT/notice-$1.png"; if [ -n "${GRAB:-}" ]; then guard 6 see grab "$f"; else guard 8 screencapture -x -R660,0,600,170 "$f"; fi
   up=$(since "$2" | grep " notch " | tail -1 | cut -c1-200); got=$(hand read "$f"); whole=$(both "$(has "$(letters "$got")" "$(letters "$3")")" "$(has "$(letters "$got")" "$(letters "$4")")" "$(no "$(has "$got" "…")")")
   NOTE_SEEN=$seen; judge "notice “$3 / $4” is whole on screen" 1 $seen "$whole" "macOS reads: $got"; [ $seen = 1 ] || echo "  the notch said: $up"
 }

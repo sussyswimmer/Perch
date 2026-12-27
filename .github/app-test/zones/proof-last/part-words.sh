@@ -3,7 +3,7 @@ section "ready"
 defaults write $D clips.enabled -bool true; defaults write $D launcher.enabled -bool true; defaults write $D launcher.guideShown -bool true
 defaults write $D swoop.enabled -bool true; defaults write $D swoop.talk -bool false; defaults write $D dictation.enabled -bool true
 [ -d "$RUNNER_TEMP/bh" ] || loopback
-SAY="elephant piano garden coffee mountain bicycle camera dolphin umbrella kitchen guitar winter orange rocket pencil window sugar tiger helmet candle ticket blanket carpet engine island parrot hammer ladder basket button rabbit lantern pumpkin saddle trumpet violin"
+SAY="elephant piano garden coffee mountain bicycle camera dolphin umbrella kitchen guitar winter orange rocket pencil window sugar tiger helmet candle ticket blanket carpet engine island parrot hammer ladder basket button rabbit lantern pumpkin saddle trumpet violin jacket basil marble"
 for w in $SAY; do say -o "$W/$w.aiff" "Please bring the $w tomorrow."; done; echo "sentences: $(ls "$W"/*.aiff | wc -l)"
 MODEL="$HOME/speech/parakeet-ultra-1"
 finder() { osascript -e "tell application \"Finder\"
@@ -43,12 +43,12 @@ ended() { case "$1" in Done*|Copied*) echo 1 ;; *) echo 0 ;; esac; }
 typed() {
   local foc val in mark="mark $RANDOM$RANDOM"; foc=$(see focus); kit pbset "$mark"; take "$2"; val=$(eval "$4"); in=$(has "$(letters "$val")" "$2")
   judge "$1: the words are typed" "$(fits "$foc" "$3")" "$(either "$in" "$(ended "$END")")" "$(both "$in" "$(no "$(has "$END" Copied)")" "$(is "$CLIP" "$mark")" "$(no "$(told)")")" "keyboard [$foc] bubble [$END] listened $LISTEN there: “$(printf '%s' "$val" | tr '\n' '/' | tail -c 130)” clipboard “$(printf %s "$CLIP" | head -c 60)”"
-  LANDED=$in
+  LANDED=$in; [ "$in" = 1 ] || shot "lost-$2"
 }
 # copied NAME WORD WHAT-HAS-THE-KEYBOARD : the words are on the clipboard, with a notice, and nothing else moved
 copied() {
   local foc a b on mark="mark $RANDOM$RANDOM"; foc=$(see focus); a=$(chosen); kit pbset "$mark"; SHOT="copied-$2" take "$2"; b=$(chosen); on=$(has "$(letters "$CLIP")" "$2")
-  judge "$1: the words are on the clipboard" "$(fits "$foc" "$3")" "$(either "$on" "$(ended "$END")")" "$(both "$on" "$(is "$END" Copied)" "$(told)" "$(is "$a" "$b")")" "keyboard [$foc] bubble [$END] listened $LISTEN notice $(told) clipboard “$(printf %s "$CLIP" | head -c 80)” chosen “$a” then “$b”"
+  judge "$1: the words are on the clipboard" "$(fits "$foc" "$3")" "$(either "$on" "$(ended "$END")")" "$(both "$on" "$(is "$END" Copied)" "$(told)" "$(is "$a" "$b")")" "keyboard [$foc] bubble [$END] listened $LISTEN notice $(told) clipboard “$(printf %s "$CLIP" | head -c 80)” chosen “${a}” then “${b}”"
 }
 doc() { pkill -9 TextEdit; sleep 0.4; rm -rf ~/Library/Saved\ Application\ State/com.apple.TextEdit.savedState; printf '%s' "${1:-}" > "$W/doc$RANDOM.txt"; open -a TextEdit "$(ls -t "$W"/doc*.txt | head -1)"; sleep 1.6; }
 
@@ -61,6 +61,7 @@ doc; typed "TextEdit" piano "front=TextEdit .*role=AXTextArea" "eye doc"; doc "D
 pkill -9 TextEdit
 
 section "Finder, nothing takes text"
+WM=com.apple.WindowManager; defaults read $WM 2>&1 | tr '\n' ' '; echo; defaults write $WM HasDisplayedShowDesktopEducation -bool true; killall WindowManager; sleep 2; echo "the hint about the desktop counts as seen: $(defaults read $WM HasDisplayedShowDesktopEducation)"
 PICK="beta two.txt"
 view() { finder "activate
 close every window
@@ -78,7 +79,8 @@ view 4; copied "Finder as a gallery" camera "front=Finder owner=Finder .*takes=0
 view 2; AXAPP=com.apple.finder puppet clickon Desktop --exact --role AXStaticText | tail -1 | cut -c1-120; sleep 0.8; copied "Finder with the sidebar clicked" dolphin "front=Finder owner=Finder .*takes=0"
 finder 'activate
 close every window'; sleep 0.8; copied "the bare desktop" umbrella "front=Finder"
-puppet click 1500 560; sleep 0.8; copied "the desktop after a click on it" kitchen "front=Finder"
+puppet click 1500 560; sleep 1.2; copied "the desktop after a click on it" kitchen "front=Finder"
+view 2; puppet click 1500 560; sleep 1.5; copied "the desktop after a click beside a window" jacket "front=Finder"; puppet click 1500 560; sleep 1.2; echo "  clicked again: $(see focus)"
 finder 'activate
 select file "desk one.txt" of desktop'; sleep 0.6; copied "a file chosen on the desktop" violin "front=Finder"
 ls "$HOME/Take" "$HOME/Desktop" | tr '\n' ',' ; echo
@@ -116,14 +118,22 @@ open -a Preview "$W/letter.pdf"; sleep 4; hand frame Preview 200 60 1100 900; pu
 puppet key cmd+f; sleep 1; typed "Preview's search field" parrot "front=Preview .*role=AXTextField" "see focus"; puppet key esc; sleep 0.5
 see fields com.apple.Preview | cut -c1-200; F=$(see fields com.apple.Preview | grep -v AXSearchField | awk '{split($7,s,"x"); if (s[1]>200) print $4, $5}' | head -1); echo "  the field on the page: ${F:-not named}"
 [ -n "$F" ] && puppet click $F; sleep 0.8; typed "a field to fill in, in a PDF" hammer "front=Preview .*role=AXText" "see focus"; shot preview-form
-puppet key esc; puppet click 800 800; sleep 0.6; echo "  Preview, the page clicked: $(see focus)"; kit pbset "mark page"; SHOT=preview-page take ladder; echo "  NOTE the page of a PDF clicked: bubble [$END], clipboard “$CLIP”"; pkill -x Preview
+puppet key esc; puppet click 800 800; sleep 0.6; copied "Preview with its page clicked" ladder "front=Preview owner=Preview .*takes=0"; pkill -x Preview; sleep 0.6
+python3 - "$W/flower.png" <<'Y'
+import zlib,struct,sys
+w,h=600,400; raw=b"".join(b"\0"+b"\x40\x90\x60"*w for _ in range(h)); c=lambda k,d: struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d))
+open(sys.argv[1],"wb").write(b"\x89PNG\r\n\x1a\n"+c(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+c(b"IDAT",zlib.compress(raw))+c(b"IEND",b""))
+Y
+open -a Preview "$W/flower.png"; sleep 3; copied "Preview with a picture open" basil "front=Preview owner=Preview"; pkill -x Preview
 
+section "the hint of macOS about the desktop"
+defaults write $WM HasDisplayedShowDesktopEducation -bool false; killall WindowManager; sleep 2; view 2; puppet click 1500 560; sleep 1.5; shot hint; copied "the desktop while macOS explains the click" marble "front=Finder"; puppet windows | head -8 | cut -c1-110; defaults write $WM HasDisplayedShowDesktopEducation -bool true; killall WindowManager; sleep 2; pkill -x Finder; sleep 2
 section "the history, and the notch panel switched off"
 finder 'activate
 close every window'; sleep 0.6; copied "the desktop, for the history" lantern "front=Finder"; sleep 1.6
 H=$(python3 -c 'import json,sys; print(" | ".join((c.get("text") or "?")[:60] for c in json.load(open(sys.argv[1]))["clips"][:4]))' "$SUP/Clips/index.json" 2>&1); judge "the copied words are the newest in the history, what was copied before comes next" "$([ -f "$SUP/Clips/index.json" ] && echo 1 || echo 0)" "$(has "$CLIP" lantern)" "$(printf '%s' "$H" | grep -ciE '^please bring the lantern[^|]*\| mark ')" "$H"
 quit; defaults write $D notch.enabled -bool false; start; closewin; finder 'activate
 close every window'; sleep 0.6; FOC=$(see focus); kit pbset "mark off"; SHOT=copied-no-notch take basket 40; L=$(since "$T" | awk '/ pill Copied/ {a=$1; next} a && / pill / {printf "%.1f", $1-a; exit}')
-judge "without the notch panel the bubble says it" 1 "$(ended "$END")" "$(both "$(has "$CLIP" basket)" "$(is "$END" Copied)" "$(no "$(told)")")" "keyboard [$FOC] bubble [$END] for ${L:-?} s, notice $(told), clipboard “$CLIP”"
+judge "without the notch panel the bubble says it" 1 "$(ended "$END")" "$(both "$(has "$CLIP" basket)" "$(is "$END" Copied)" "$(no "$(told)")")" "keyboard [$FOC] bubble [$END] for ${L:-?} s, notice $(told), clipboard “${CLIP}”"
 doc; typed "TextEdit after it" button "front=TextEdit .*role=AXTextArea" "eye doc"; judge "and the bubble names the app again" 1 "$LISTEN" "$(since "$T" | grep -c "pill Listening, into TextEdit" | sed 's/[1-9][0-9]*/1/')" "$(since "$T" | grep pill | cut -c16- | tr '\n' ';')"
 quit; defaults write $D notch.enabled -bool true; pkill -9 TextEdit; start; closewin
