@@ -38,7 +38,7 @@ puppet move $((B[0]-60)) $((B[1]+200)); sleep 0.8; col light-none; puppet move $
 puppet move $AX $AY 6; puppet move $AX $((AY+58)) 3; puppet move $AX $((AY+87)) 3; sleep 0.5; col light-row4; echo "   on row 4 after passing the others: $(nt same "$OUT/light-none.png" "$OUT/light-row4.png")"
 for i in 1 2 3; do puppet move $AX $((AY+29)) 3; puppet move $((B[0]-60)) $((B[1]+200)) 2; done; sleep 0.8; col light-out; echo "   out again: $(nt same "$OUT/light-none.png" "$OUT/light-out.png")"; nt same "$OUT/light-none.png" "$OUT/light-out.png" >/dev/null && pass "nothing stays lit" || fail "a row stays lit"
 section "4 sheets that cannot be saved"
-compact() { puppet click $(puppet windows Perch | grep 'layer 25' | head -1 | sed -E 's/.*\[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \3/' | awk '{print int($1 + $2 / 2), 12}'); sleep 1; C Tools AXButton 0.6; C Scratchpad "" 1.2; }
+compact() { opencalc; puppet axpress "Open as Scratchpad" --exact --role AXButton >/dev/null || echo "no button Open as Scratchpad"; sleep 1.2; puppet windows Perch | grep -F '"Calculator'; }
 says_() { puppet find "Perch cannot write your sheets"; }
 sheet $'Kept?\n1 + 1'; sleep 1.5; chmod 500 "$SUP/tally"; puppet type $'\nimportant 300 + 3'; until_ 12 says_ && pass "the full window says it is not saved" || fail "nothing says that it is not saved"; wshot unsaved-full
 closewin; compact; sleep 0.5; wshot unsaved-compact; yes_ "and the compact one" says_; puppet key cmd+down; puppet type $'\nin the small one 7 + 7'; sleep 0.6
