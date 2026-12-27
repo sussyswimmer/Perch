@@ -436,6 +436,7 @@ The options that change a setting of macOS or of another app (Universal Clipboar
 keep the earlier value in `defaults-restore.json` in Application Support/Perch and put it back when
 the option goes off or Perch quits. A small helper started with Perch puts them back if Perch ends any other way.
 Caps Lock's wait is the exception: the keyboard driver keeps no earlier value, so it comes back with the next restart.
+The helper also gives Caps Lock back when that is your one key for ⌃⌥⇧⌘. Key mappings of other tools stay as they are.
 
 Perch keeps everything on the Mac, with these exceptions:
 

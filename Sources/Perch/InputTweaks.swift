@@ -477,31 +477,66 @@ private final class SmoothScroller: @unchecked Sendable {
 
 /// Caps Lock sends no ordinary key press, so while it is the super key the keyboard driver is
 /// told to send F18 for it. The change is the system's (hidutil), lasts until it is taken back or
-/// the Mac restarts, and is taken back when the switch goes off and when Perch quits.
+/// the Mac restarts, and is taken back when the switch goes off and when Perch quits. When Perch
+/// ends suddenly, the helper of DefaultsKeeper takes it back.
 enum CapsLockRemap {
     private static let key = "keys.capsRemapped"
+    private static let id = "capsLock"
+    /// True once this run of Perch has seen how the keys are mapped.
+    @MainActor private static var looked = false
     /// Said in Settings when another tool already remapped keys, which Perch does not overwrite.
     @MainActor static var problem: String?
 
     @MainActor
     static func apply(_ on: Bool) {
         let done = UserDefaults.standard.bool(forKey: key)
-        guard on != done else { return }
-        if on {
-            let existing = runProcess("/usr/bin/hidutil", ["property", "--get", "UserKeyMapping"]).output
-            let empty = existing.contains("(null)") || !existing.contains("HIDKeyboardModifierMappingSrc")
-            guard empty else {
-                problem = "Another tool has already remapped keys on this Mac, and Perch does not overwrite that. Choose a right modifier key instead of Caps Lock."
-                return
-            }
-            problem = nil
-            let map = #"{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":0x700000039,"HIDKeyboardModifierMappingDst":0x70000006D}]}"#
-            if runProcess("/usr/bin/hidutil", ["property", "--set", map]).status == 0 { UserDefaults.standard.set(true, forKey: key) }
-        } else {
-            runProcess("/usr/bin/hidutil", ["property", "--set", #"{"UserKeyMapping":[]}"#])
-            UserDefaults.standard.set(false, forKey: key)
+        // The mapping does not outlive a restart of the Mac, and the note that it was made does.
+        // So the first time in every run it is looked at.
+        guard on != done || (on && !looked) else { return }
+        guard on else {
+            runProcess("/bin/sh", ["-c", undo])
+            note(false)
+            return
         }
+        let now = found(runProcess("/usr/bin/hidutil", ["property", "--get", "UserKeyMapping"]).output, made: done)
+        looked = true
+        problem = now == .foreign ? "Another tool has already remapped keys on this Mac, and Perch does not overwrite that. Choose a right modifier key instead of Caps Lock." : nil
+        guard now == .nothing else {
+            note(now == .ours)
+            return
+        }
+        let map = #"{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":0x700000039,"HIDKeyboardModifierMappingDst":0x70000006D}]}"#
+        note(runProcess("/usr/bin/hidutil", ["property", "--set", map]).status == 0)
     }
+
+    /// Remembers whether the mapping is Perch's to take back.
+    @MainActor
+    private static func note(_ made: Bool) {
+        UserDefaults.standard.set(made, forKey: key)
+        DefaultsKeeper.noteUndo(id, made ? undo : nil)
+    }
+
+    enum Found { case nothing, ours, foreign }
+
+    /// Reads what hidutil says about the keys. The same mapping made by someone else is theirs.
+    static func found(_ answer: String, made: Bool) -> Found {
+        guard answer.contains("HIDKeyboardModifierMappingSrc") else { return .nothing }
+        return made && answer.filter({ !$0.isWhitespace }).contains(entry) ? .ours : .foreign
+    }
+
+    /// Caps Lock to F18, the way hidutil shows it, without the spaces.
+    private static let entry = "{HIDKeyboardModifierMappingDst=30064771181;HIDKeyboardModifierMappingSrc=30064771129;}"
+
+    /// Takes this one mapping back and leaves those another tool has made since. hidutil can only
+    /// set all of them, so the others are set again as they are.
+    static let undo = """
+    mine='\(entry)'
+    now=$(/usr/bin/hidutil property --get UserKeyMapping | tr -d ' \\t\\n')
+    case "$now" in *"$mine"*)
+      rest=$(printf '%s' "$now" | sed -e "s/,$mine//" -e "s/$mine,//" -e "s/$mine//" -e 's/^(/[/' -e 's/)$/]/' -e 's/;}/}/g' -e 's/;/,/g' -e 's/\\([A-Za-z]*\\)=/"\\1":/g')
+      /usr/bin/hidutil property --set "{\\"UserKeyMapping\\":$rest}" >/dev/null
+    esac
+    """
 }
 
 // MARK: The hold prompt
