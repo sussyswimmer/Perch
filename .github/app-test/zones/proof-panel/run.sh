@@ -2,7 +2,7 @@
 # os: macos-15
 # minutes: 25
 source .github/app-test/zones/proof-panel/common.sh
-date; start; closewin; textedit; W
-source $Z/calc.sh; source $Z/seat-build.sh
-for part in settings pops first updates license; do source $Z/$part.sh; alive || [ $part = updates ] || [ $part = license ] || { fail "Perch is not running after $part"; start; closewin; back; }; done
-cat /tmp/seat-built; crashes; tail -5 "$OUT/perch-err.log"
+sudo systemsetup -settimezone America/New_York 2>/dev/null; date
+start; for i in 1 2 3; do shot started-$i; sleep 2; done; closewin; textedit; W
+for part in clips shelf again browsers calendar; do echo "--- part $part $(date +%T)"; source $Z/$part.sh; alive || { fail "Perch is not running after $part"; start; closewin; back; }; done
+crashes; tail -5 "$OUT/perch-err.log"
