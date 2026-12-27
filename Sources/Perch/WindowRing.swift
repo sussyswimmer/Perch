@@ -749,7 +749,7 @@ final class WindowDragSnap {
         var snaps = false
         /// Whether the window was where Perch had put it when the drag began.
         var placed = false
-        /// The window under the pointer when the button went down, and its frame.
+        /// The window under the pointer when the button went down, and the frame it had then.
         var under: (number: CGWindowID, frame: CGRect)?
         /// What the window goes back to when the drag gives it a place.
         var before: WindowMover.Before?
@@ -784,7 +784,8 @@ final class WindowDragSnap {
         if wanted, monitors.isEmpty {
             if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp], handler: { event in
                 let type = event.type
-                MainActor.assumeIsolated { WindowDragSnap.shared.pointer(type) }
+                let place = event.locationInWindow
+                MainActor.assumeIsolated { WindowDragSnap.shared.pointer(type, at: place) }
             }) { monitors.append(monitor) }
         } else if !wanted, !monitors.isEmpty {
             stop()
@@ -804,11 +805,16 @@ final class WindowDragSnap {
         return drag.before
     }
 
-    private func pointer(_ type: NSEvent.EventType) {
+    /// `place` is where the pointer was at that event. It can be further on by the time this runs.
+    private func pointer(_ type: NSEvent.EventType, at place: CGPoint) {
         let mouse = NSEvent.mouseLocation
         switch type {
         case .leftMouseDown:
-            drag = Drag(start: mouse, under: AXWindow.under(mouse))
+            // On a busy Mac the press comes late, and the window has already gone along with the pointer.
+            let under = AXWindow.under(mouse).map {
+                (number: $0.number, frame: $0.frame.offsetBy(dx: (place.x - mouse.x).rounded(), dy: (mouse.y - place.y).rounded()))
+            }
+            drag = Drag(start: place, under: under)
             turn += 1
         case .leftMouseDragged:
             guard var now = drag else { return }
