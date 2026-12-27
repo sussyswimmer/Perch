@@ -2,6 +2,8 @@
 Z="$PWD/.github/app-test/zones/capture"
 swiftc -O -swift-version 5 "$Z/kit.swift" -o bin/kit 2>&1 | grep -A6 error: | head -60
 [ -x bin/kit ] || fail "kit did not build"
+swiftc -swift-version 5 "$Z/words.swift" -o bin/words 2>&1 | grep -A6 error: | head -20
+osascript() { guard 15 /usr/bin/osascript "$@"; }  # never waits for a question of macOS
 SH="$HOME/shots"; mkdir -p "$SH"
 overlays() { puppet windows Perch | grep -c "layer 999"; }
 newest() { ls -t "$SH"/*.png 2>/dev/null | head -1; }

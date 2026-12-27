@@ -4,7 +4,7 @@ apple_keys_off
 defaults write $D shots.enabled -bool true; defaults write $D shots.folder "$SH"; defaults write $D clips.grabKey -bool true; defaults write $D screen.qrKey -bool true; defaults write $D screen.translateKey -bool true
 defaults write $D wheel.enabled -bool false 2>/dev/null
 start; closewin; sleep 1; closewin; card
-doc() { puppet ax TextEdit 12 2>/dev/null | grep -m1 AXTextArea | sed -E 's/.*value="([^"]*)".*/\1/'; }
+doc() { bin/words com.apple.TextEdit; }
 section "keys after the grab"
 open -a TextEdit; sleep 2.5; puppet key cmd+n; sleep 1; puppet windows TextEdit | grep "layer 0" | head -2
 Q=$(puppet windows TextEdit | grep "layer 0" | head -1); read -r fx fy fw fh <<< "$(echo "$Q" | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\]/\1 \2 \3 \4/')"
@@ -15,7 +15,7 @@ for k in t b; do
   sleep 4; echo "   4 s later, in front: $(puppet front)"
 done
 puppet click $tx $ty; sleep 0.4; puppet key cmd+shift+4; sleep 0.9; puppet key esc; sleep 0.6; echo "for comparison the area key and Esc, in front: $(puppet front)"; puppet type "shot "; sleep 0.6; echo "   the document: \"$(doc)\""
-puppet key cmd+a; puppet key delete; puppet key cmd+w; sleep 0.8; puppet key cmd+q; sleep 1
+pkill -x TextEdit; sleep 1
 section "Perch's own menu"
 card; screencapture -x "$OUT/bar.png"
 I=$(puppet ax $D 2 | grep AXMenuBarItem | tail -3); echo "$I"; bx=$(echo "$I" | grep -E '\[1[0-9]{3},' | tail -1 | sed -E 's/.*\[([0-9]+),([0-9-]+) ([0-9]+)x.*/\1+\3\/2/' | bc); bx=${bx:-1665}; echo "the icon at $bx"
