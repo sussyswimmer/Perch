@@ -557,7 +557,9 @@ struct TallyTroubleRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            // It wraps by itself. With fixedSize the smallest size of the window has room for one
+            // letter to a line, and the window grows down to the edge of the screen.
+            Text(text)
             Spacer(minLength: 0)
         }
         .font(.system(size: 12))
