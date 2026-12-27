@@ -386,6 +386,8 @@ struct TogglesTile: View {
     @State private var dark = false
     @State private var icons = true
     @State private var dnd = UserDefaults.standard.bool(forKey: "toggles.dnd")
+    /// The shortcut for Focus runs.
+    @State private var switching = false
     @State private var wifi = false
     @ObservedObject private var system = SystemToggles.shared
 
@@ -526,11 +528,15 @@ struct TogglesTile: View {
             system.flip(other)
         default:
             // Focus has no switch an app may press. A shortcut named "Perch Focus", made once in
-            // Shortcuts with the action Set Focus (Toggle), does it.
+            // Shortcuts with the action Set Focus (Toggle), does it. A second click while it runs is
+            // left out: two at once end in any order, and the button would then show the wrong one.
+            guard !switching else { return }
+            switching = true
             dnd.toggle()
             let wanted = dnd
             Task {
                 let ran = await Task.detached(priority: .userInitiated) { runProcess("/usr/bin/shortcuts", ["run", "Perch Focus"]).status == 0 }.value
+                switching = false
                 if ran {
                     UserDefaults.standard.set(wanted, forKey: "toggles.dnd")
                 } else {
