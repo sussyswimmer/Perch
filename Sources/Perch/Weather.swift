@@ -101,7 +101,9 @@ final class WeatherService: ObservableObject {
     /// that has none, such as GMT.
     private var zoneCity: Place? {
         guard let city = Globe.mainCity(ofZone: TimeZone.current.identifier) else { return nil }
-        return Place(query: "", name: city.name, latitude: city.latitude, longitude: city.longitude, area: city.country)
+        // Singapore needs no country behind it.
+        let area = city.country.hasPrefix(city.name) ? nil : city.country
+        return Place(query: "", name: city.name, latitude: city.latitude, longitude: city.longitude, area: area)
     }
 
     /// What Settings shows in the empty field.
