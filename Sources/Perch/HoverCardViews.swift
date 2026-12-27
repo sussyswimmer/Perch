@@ -214,6 +214,7 @@ struct WorldClockCard: View {
                 .font(.system(size: 12))
                 .foregroundStyle(t.fg)
                 .focused($typing)
+                .accessibilityLabel("Add city")
                 .onSubmit { if let first = Globe.search(query, limit: 1).first { choose(first.place) } }
                 .onExitCommand {
                     query = ""
