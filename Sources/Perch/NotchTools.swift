@@ -315,6 +315,23 @@ enum ShelfActions {
         return CGImageDestinationFinalize(destination) ? target : nil
     }
 
+    /// True for a file that is still on the disk. A link counts, wherever it leads.
+    static func isThere(_ url: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
+    }
+
+    /// Where a file goes in a folder that may hold one of that name: the second is "same 2.txt".
+    static func place(for url: URL, in folder: URL) -> URL {
+        let name = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+        var place = folder.appendingPathComponent(url.lastPathComponent)
+        var count = 2
+        while isThere(place) {
+            place = folder.appendingPathComponent(name + " " + String(count) + (ext.isEmpty ? "" : "." + ext))
+            count += 1
+        }
+        return place
+    }
+
     /// One zip of the files, made with ditto.
     static func archive(_ urls: [URL]) -> URL? {
         guard let first = urls.first else { return nil }
@@ -327,7 +344,7 @@ enum ShelfActions {
         defer { try? FileManager.default.removeItem(at: staging) }
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-            for url in urls { try FileManager.default.copyItem(at: url, to: staging.appendingPathComponent(url.lastPathComponent)) }
+            for url in urls { try FileManager.default.copyItem(at: url, to: place(for: url, in: staging)) }
         } catch {
             return nil
         }
@@ -396,7 +413,7 @@ struct ShelfTab: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHGrid(rows: [GridItem(.fixed(58), spacing: 6), GridItem(.fixed(58), spacing: 6)], spacing: 6) {
+                    LazyHGrid(rows: [GridItem(.fixed(ShelfThumb.side), spacing: 6), GridItem(.fixed(ShelfThumb.side), spacing: 6)], spacing: 6) {
                         ForEach(shelf.paths, id: \.self) { path in
                             ShelfThumb(path: path, selected: selected.contains(path)) {
                                 if selected.contains(path) { selected.remove(path) } else { selected.insert(path) }
@@ -442,8 +459,8 @@ struct ShelfTab: View {
         }
     }
 
-    /// Runs one action off the main thread and puts what it made on the shelf.
-    private func work(_ title: String, on urls: [URL], empty: String, _ job: @escaping @Sendable ([URL]) -> [URL]) {
+    /// Runs one action off the main thread and puts what it made on the shelf. `rest` is said after it.
+    private func work(_ title: String, on urls: [URL], empty: String, rest: String = "", _ job: @escaping @Sendable ([URL]) -> [URL]) {
         guard !urls.isEmpty else {
             say(empty)
             return
@@ -455,7 +472,7 @@ struct ShelfTab: View {
             await MainActor.run {
                 busy = nil
                 for url in made { Shelf.shared.add(url) }
-                say(made.isEmpty ? title + " did not work for these files" : title + ": " + String(made.count) + " on the shelf")
+                say(made.isEmpty ? title + " did not work for these files" : title + ": " + String(made.count) + " on the shelf" + rest)
             }
         }
     }
@@ -482,7 +499,13 @@ struct ShelfTab: View {
     }
 
     private func archive(_ urls: [URL]) {
-        work("Archive", on: urls, empty: "Drop files on Archive") { files in ShelfActions.archive(files).map { [$0] } ?? [] }
+        // A file that is gone from the disk does not stop the others, but the zip lacks it.
+        let there = urls.filter(ShelfActions.isThere)
+        let gone = urls.count - there.count
+        let rest = gone == 0 ? "" : ", " + String(gone) + (gone == 1 ? " file is gone" : " files are gone")
+        work("Archive", on: there, empty: gone == 0 ? "Drop files on Archive" : "Nothing left to archive", rest: rest) { files in
+            ShelfActions.archive(files).map { [$0] } ?? []
+        }
     }
 
     private func airdrop(_ urls: [URL]) {
@@ -565,6 +588,9 @@ private final class URLBox: @unchecked Sendable {
 }
 
 private struct ShelfThumb: View {
+    /// Two rows, the gap between them and the padding are as high as the tab.
+    static let side = (NotchStore.tileHeight - 6 - 2 * 8) / 2
+
     let path: String
     let selected: Bool
     let toggle: () -> Void
@@ -578,7 +604,7 @@ private struct ShelfThumb: View {
         Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: path))
             .resizable()
             .aspectRatio(contentMode: thumbnail == nil ? .fit : .fill)
-            .frame(width: 58, height: 58)
+            .frame(width: Self.side, height: Self.side)
             .clipShape(Film.shape(Film.Radius.m))
             .overlay(Film.shape(Film.Radius.m).strokeBorder(selected ? Film.ink : hovering ? Film.strong : Film.hairline, lineWidth: selected ? 2 : 1))
             .contentShape(Film.shape(Film.Radius.m))
@@ -597,7 +623,7 @@ private struct ShelfThumb: View {
             .accessibilityLabel(url.lastPathComponent)
             .task(id: path) {
                 let request = QLThumbnailGenerator.Request(
-                    fileAt: url, size: CGSize(width: 58, height: 58),
+                    fileAt: url, size: CGSize(width: Self.side, height: Self.side),
                     scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail
                 )
                 if let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {

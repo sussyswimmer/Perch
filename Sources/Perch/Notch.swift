@@ -147,6 +147,9 @@ final class NotchSurface: ObservableObject {
     fileprivate var hitRect = CGRect.zero
     /// Whether the pointer was on the panel at the last look.
     fileprivate var pointerInside = false
+    /// True until the pointer has left once: after Escape, and for a pointer that came to a notice.
+    /// Resting there does not open the panel then. A click does.
+    fileprivate var waitsForLeave = false
 
     fileprivate init(screenID: CGDirectDisplayID, geometry: NotchGeometry, screenFrame: CGRect) {
         self.screenID = screenID
@@ -234,6 +237,9 @@ final class NotchController: ObservableObject {
     private var running = false
     private var timer: Timer?
     private var monitors: [Any] = []
+    /// Hears Escape while a panel is open. A panel the pointer opened is not the key window: the app
+    /// in front keeps the keys, and gets this one too. Works with Accessibility only.
+    private var escapeMonitor: Any?
     private let dragBoard = NSPasteboard(name: .drag)
     private var dragCountAtRest = NSPasteboard(name: .drag).changeCount
     private var lastTick = Date.distantPast
@@ -277,6 +283,7 @@ final class NotchController: ObservableObject {
     func toggleFromKey() {
         if let open = surfaces.first(where: { $0.expanded }) {
             collapse(open)
+            open.waitsForLeave = true
             return
         }
         let mouse = NSEvent.mouseLocation
@@ -299,6 +306,7 @@ final class NotchController: ObservableObject {
         monitors = []
         surfaces.forEach { $0.panel.orderOut(nil) }
         surfaces = []
+        watchEscape()
         NotchStore.shared.visible = false
         MediaController.shared.hold("notch", false)
     }
@@ -347,6 +355,7 @@ final class NotchController: ObservableObject {
             old.panel.contentView = nil
         }
         surfaces = kept
+        watchEscape()
         if !surfaces.contains(where: { $0.expanded }), detached?.isVisible != true { NotchStore.shared.visible = false }
         refreshShapes()
         MediaController.shared.hold("notch", prefs.showMusic)
@@ -378,18 +387,37 @@ final class NotchController: ObservableObject {
 
     private func local(_ event: NSEvent) -> NSEvent? {
         if event.type == .keyDown {
-            // Escape closes whatever is open, the topmost thing first.
             guard event.keyCode == 53 else { return event }
-            if PlayerWindow.shared.isOpen { PlayerWindow.shared.close(); return nil }
-            if FolderOverlay.shared.isOpen { FolderOverlay.shared.close(); return nil }
-            if let open = surfaces.first(where: { $0.expanded && $0.panel.isKeyWindow }) {
-                collapse(open)
-                return nil
-            }
-            return event
+            return escape(where: { $0.panel.isKeyWindow }) ? nil : event
         }
         pointerMoved()
         return event
+    }
+
+    /// Escape closes whatever is open, the topmost thing first. False when there was nothing.
+    private func escape(where fits: (NotchSurface) -> Bool) -> Bool {
+        if PlayerWindow.shared.isOpen { PlayerWindow.shared.close(); return true }
+        if FolderOverlay.shared.isOpen { FolderOverlay.shared.close(); return true }
+        guard let open = surfaces.first(where: { $0.expanded && fits($0) }) else { return false }
+        collapse(open)
+        // The pointer mostly rests where the panel was, and would open it again.
+        open.waitsForLeave = true
+        return true
+    }
+
+    /// Listens for Escape in other apps while a panel is open, and at no other time. Without
+    /// Accessibility no key arrives, and macOS may ask for a permission nobody needs here.
+    private func watchEscape() {
+        let open = surfaces.contains { $0.expanded }
+        if open, escapeMonitor == nil, AX.trusted {
+            escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return }
+                MainActor.assumeIsolated { _ = self?.escape(where: { _ in true }) }
+            }
+        } else if !open, let escapeMonitor {
+            NSEvent.removeMonitor(escapeMonitor)
+            self.escapeMonitor = nil
+        }
     }
 
     private func pointerMoved() {
@@ -426,6 +454,7 @@ final class NotchController: ObservableObject {
         let mouse = NSEvent.mouseLocation
         let now = Date()
         let files = draggingFiles
+        let toClick = NoticeCenter.shared.current?.answersClick == true
         for surface in surfaces {
             let inside = surface.hoverZone.contains(mouse)
             surface.pointerInside = inside
@@ -443,15 +472,20 @@ final class NotchController: ObservableObject {
             } else {
                 guard inside else {
                     surface.hoverSince = nil
+                    surface.waitsForLeave = false
                     if surface.hovering { surface.hovering = false }
                     continue
                 }
                 if !surface.hovering { surface.hovering = true }
+                // The pointer that comes to a notice is there to click it.
+                if toClick { surface.waitsForLeave = true }
                 // With a timer's buttons on the pill, the pointer gets time to reach them.
                 let wait = NotchActivity.current.timer ? 0.55 : NotchPrefs.shared.openDelay
                 // Files open the Shelf, unless that tab was switched off in Settings.
                 if files, NotchPrefs.shared.shows(.shelf) {
                     expand(surface, tab: .shelf)
+                } else if surface.waitsForLeave {
+                    surface.hoverSince = nil
                 } else if NotchPrefs.shared.openOnHover, NSEvent.pressedMouseButtons == 0 {
                     let since = surface.hoverSince ?? now
                     if now.timeIntervalSince(since) >= wait {
@@ -480,9 +514,11 @@ final class NotchController: ObservableObject {
         surface.hoverSince = nil
         surface.outsideSince = nil
         surface.hovering = false
+        surface.waitsForLeave = false
         NotchStore.shared.visible = true
         Wallpaper.shared.load()
         surface.expanded = true
+        watchEscape()
         refreshShapes()
         aim()
     }
@@ -491,6 +527,7 @@ final class NotchController: ObservableObject {
         guard surface.expanded else { return }
         if heldByKey === surface { heldByKey = nil }
         surface.expanded = false
+        watchEscape()
         surface.hoverSince = nil
         NotchStore.shared.editing = false
         surface.panel.makeFirstResponder(nil)

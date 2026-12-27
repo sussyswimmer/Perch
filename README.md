@@ -251,7 +251,10 @@ is on one display at a time: showing it somewhere else trades the two.
 
 The panel is on by default (Settings > Panel, or the menu bar icon, turns it off). At rest it is black and
 the size of the notch, so it reads as part of the display. Rest the pointer on it, or click it, and it opens.
-Move the pointer away or press Escape and it closes. Dragging files onto it opens the shelf.
+Move the pointer away or press Escape and it closes. After Escape it opens at a click, or when the pointer has left the
+notch and comes back. Escape needs the Accessibility permission, except in a panel that its key opened, and the app in
+front gets it too.
+Dragging files onto it opens the shelf.
 
 - The panel springs open once the pointer has rested on it for 0.12 seconds (Settings > Panel, from 0 to 0.5), and
   closes 0.25 seconds after the pointer leaves. Both start over when the pointer crosses the edge, so brushing past
@@ -262,19 +265,21 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
 - Notices drop in for a few seconds: the charger was connected, the battery is at 20%, Bluetooth headphones became
   the sound output (with their battery level when macOS reports it), a download finished (off until you turn it on).
   A click on the battery notice turns on Low Power Mode; macOS asks for an administrator's password, because the setting is the system's.
+  A click on a download shows it in the Finder. The panel does not open under a pointer that came to one of these.
 - Widgets tab: the same tiles as the dock, larger. The + at the end adds one. The sliders button in the toolbar
   starts rearranging: drag a tile to a new place, or use its buttons to remove it, change its size or swap it for
   another widget. Right-click a tile for the same, and for its style.
 - Calendar tab: one day along a line of hours, with the all-day events above it, a line for now, the date with
   buttons for the day before and after, and a month to pick a day from. App groups and folders open with the folder animation.
 - Shelf tab: drop files to park them, drag them out later. Four actions take the selected files, or files dropped
-  on them: Remove BG (cuts the subject out of a picture), Convert (PNG, JPEG, HEIC, TIFF), Archive (a zip), AirDrop.
+  on them: Remove BG (cuts the subject out of a picture), Convert (PNG, JPEG, HEIC, TIFF), Archive (a zip; the
+  second of two files with one name gets a number), AirDrop.
   Results go to `~/Library/Application Support/Perch/Shelf Output` and onto the shelf, and stay there until you
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
   or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card and the search
-  use its first 20,000 characters. A text or picture over 12 MB is not kept.
+  use its first 20,000 characters. A text over 12 MB is not kept, nor a picture over 30 MB (as a PNG); a notice says so.
 - Timer tab: a countdown set on a ruler from 1 to 120 minutes, and the Pomodoro.
 - The magnifying glass in the toolbar opens the launcher, for apps, files, sums and commands, even with the
   launcher's key off.
@@ -282,11 +287,14 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
 
 What the clipboard history never keeps: a copy marked as secret or temporary by the app it came from (the marks
 password managers use, see nspasteboard.org), any copy made while an app on the exclude list is in front or was
-in front a moment before, and text that is plainly a key or a token (a private key block, the common API key
-shapes). The list starts with the common password managers and is edited in Settings. This is a filter, not a
-guarantee: a password copied in an app that is not on the list, and that does not mark it, is kept like any text.
+in front a moment before, and text with a key or a token in it (a private key block, the common API key shapes),
+also when it stands in the middle of a settings file or a sentence. The list starts with the common password managers and
+is edited in Settings. This is a filter, not a guarantee: a password copied in an app that is not on the list, and that
+does not mark it, is kept like any text.
 The history is a JSON file, with pictures and long texts beside it, in `~/Library/Application Support/Perch/Clips`, readable only by your
-user, left out of backups, not encrypted. A clip that is not starred or in a folder goes after 30 days.
+user, left out of backups, not encrypted. A clip that is not starred or in a folder goes after 30 days. If the file is
+damaged, the clips that still read go on and the file stays beside the new one as `index-unreadable-<time>.json`. The pictures
+and long texts of the clips that were lost stay there too, until you delete that file.
 Titles and pictures for copied links are off by default, because loading a page opens the link once. With the
 setting on, Perch still skips any address with a query or a fragment, where a one-time token would be.
 
@@ -413,7 +421,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Permission | Used for | Without it |
 | --- | --- | --- |
 | Screen Recording | Window preview thumbnails | Preview shows a prompt instead |
-| Accessibility | Focus or close one exact window from a preview | Click brings the whole app forward |
+| Accessibility | Focus or close one exact window from a preview; Escape closes the notch panel while another app has the keys | Click brings the whole app forward; the panel closes when the pointer leaves it |
 | Automation (Music, Spotify, Finder) | Current track and playback buttons, Empty Trash | The music tile reads Not playing |
 | Calendar | The Next Events tile | The tile asks for access when clicked |
 | Files and Folders | The contents of a folder tile, the finished-downloads notice, shelf actions | macOS asks when the folder is first read |
@@ -637,9 +645,13 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
   brings the terminal forward), a screen recording Perch started (red dot, time, stop), a focus session, a sleep
   timer. The Now tab also says whether the camera and the microphone are in use, with the app using the microphone
   and a mute switch.
-- Claude Code: Settings > Panel > Claude Code adds or removes three hooks in `~/.claude/settings.json`.
-  Other hooks stay; the file is written again in sorted form and a copy of it as it was is kept as
-  `settings.json.before-perch`. The hooks write one small file per session in `Application Support/Perch/Claude`.
+- Claude Code: Settings > Panel > Claude Code adds Perch's hooks to `~/.claude/settings.json` or takes them out.
+  The rest of the file stays as you wrote it, also when it is a link to a file elsewhere. A copy of it as it was
+  before Perch is kept as `settings.json.before-perch` and never written over. The hooks write one small file per
+  session in `Application Support/Perch/Claude`; it goes when the session ends or the hooks are taken out. A turn that
+  an error ended is told by Claude Code 2.1.78 and later, an interrupted one by 2.1.335 and later. Perch asks the
+  `claude` command for its version when you add the hooks, and leaves out what that version does not know: after an
+  update from an older one, take the hooks out and add them again. A given permission shows once the tool it was for has run.
 - Focus session: 25, 50, 90 minutes or your own; a blocked app that comes to the front is hidden, and so is Safari
   or Chrome on a blocked site. `x.com` on the list is x.com and mobile.x.com, not netflix.com; `youtube` alone is
   youtube.com and youtube.co.uk, and `youtube.com/shorts` only the pages below that. An app or site that is already in front when the session starts is treated the same.

@@ -135,6 +135,8 @@ final class NotchStore: ObservableObject {
         } else {
             // A first launch starts with no widgets in the panel; it shows "Add a widget".
             tiles = []
+            // A file this version cannot read is kept beside the new one, never overwritten.
+            try? FileManager.default.moveItem(at: Self.fileURL, to: LayoutStore.directory.appendingPathComponent("notch-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
         }
     }
 

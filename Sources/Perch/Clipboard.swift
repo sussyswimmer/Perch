@@ -16,6 +16,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var text: String?
     /// File name of the whole text in the clips folder, when it is longer than textLimit.
     var full: String?
+    /// A color as it was copied, when that is not its hex value: "rgb(255, 128, 0)", "#f80".
+    var original: String?
     var paths: [String]?
     /// File name of a copied picture in the clips folder.
     var image: String?
@@ -82,9 +84,13 @@ final class ClipboardService: ObservableObject {
         "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType", "com.typeit4me.clipping", "Pasteboard generator type",
     ]
     /// The text kept in the index for one clip; a longer one has a file of its own beside it. A text
-    /// or a picture of more bytes than byteLimit is not kept at all: part of it would be a trap.
+    /// of more bytes than byteLimit is not kept at all: part of it would be a trap.
     static let textLimit = 20_000
     static let byteLimit = 12_000_000
+    /// The most a picture may take as the file Perch writes. As it is copied it can be many times that:
+    /// a picture of a 5K display is 59 MB there and a few as a file.
+    nonisolated static let pictureLimit = 30_000_000
+    nonisolated private static let rawPictureLimit = 400_000_000
     /// The age after which a clip that is not starred or in a folder goes.
     static let maxAge = 30.0 * 86_400
 
@@ -132,9 +138,13 @@ final class ClipboardService: ObservableObject {
     private var deactivation: NSObjectProtocol?
     /// Encoding and writing happen here, in order, off the main thread.
     private let disk = DispatchQueue(label: "perch.clips.disk", qos: .utility)
+    /// A large picture can take seconds, and a quit waits for the disk queue.
+    private let pictures = DispatchQueue(label: "perch.clips.pictures", qos: .utility)
 
     static var directory: URL { LayoutStore.directory.appendingPathComponent("Clips", isDirectory: true) }
     private static var indexURL: URL { directory.appendingPathComponent("index.json") }
+    /// How the name of a history begins that did not read.
+    nonisolated private static let unreadable = "index-unreadable-"
 
     private init() {
         excluded = UserDefaults.standard.stringArray(forKey: "clips.excluded") ?? Self.defaultExcluded
@@ -183,21 +193,76 @@ final class ClipboardService: ObservableObject {
     private func load() {
         guard !loaded else { return }
         loaded = true
-        guard let data = try? Data(contentsOf: Self.indexURL), let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
-        clips = index.clips
-        folders = index.folders
+        guard FileManager.default.fileExists(atPath: Self.indexURL.path) else { return }
+        let data = try? Data(contentsOf: Self.indexURL)
+        var index = data.flatMap { try? JSONDecoder().decode(Index.self, from: $0) }
+        if index == nil {
+            // A history this version cannot read is kept beside the new one, never overwritten. The
+            // clips in it that do read go on.
+            let aside = Self.directory.appendingPathComponent(Self.unreadable + "\(Int(Date().timeIntervalSince1970)).json")
+            guard (try? FileManager.default.moveItem(at: Self.indexURL, to: aside)) != nil else {
+                // It cannot be put aside either: saveNow() then leaves it alone.
+                loaded = false
+                return
+            }
+            index = Self.readable(in: data ?? Data())
+            save()
+        }
+        clips = index?.clips ?? []
+        folders = index?.folders ?? []
         let before = clips.count
         trim()
         if clips.count != before { save() }
-        // A long text is written before its clip. If Perch ended in between, no clip names the file,
-        // and nothing else would ever remove it.
-        let named = Set(clips.compactMap(\.full))
-        let folder = Self.directory
-        disk.async {
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            where name.hasSuffix(".txt") && UUID(uuidString: String(name.dropLast(4))) != nil && !named.contains(name) {
-                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        removeStrays()
+    }
+
+    /// What still reads of a history that does not as a whole: the file was cut short, or holds a
+    /// clip of a kind only a later Perch knows.
+    private static func readable(in data: Data) -> Index {
+        let bytes = Array(data)
+        var out = Index(clips: [], folders: [])
+        JSONText.members(of: bytes) { key, start in
+            guard key == "clips" || key == "folders" else { return }
+            for entry in JSONText.entries(of: bytes, at: start) {
+                if key == "folders", let name = JSONText.string(bytes[entry]) { out.folders.append(name) }
+                if key == "clips", let clip = try? JSONDecoder().decode(Clip.self, from: Data(bytes[entry])) { out.clips.append(clip) }
             }
+        }
+        // The list of folders may be in the part that is gone. The clips name theirs.
+        for name in out.clips.compactMap(\.folder) where !out.folders.contains(name) { out.folders.append(name) }
+        return out
+    }
+
+    /// A long text or a picture is written before its clip. If Perch ended in between, no clip names
+    /// the file, and nothing else would ever remove it. One that a history put aside names stays.
+    private func removeStrays() {
+        let named = Set(clips.flatMap { [$0.image, $0.preview, $0.full].compactMap { $0 } })
+        let folder = Self.directory
+        let started = Date()
+        disk.async {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            let strays = files.filter { !named.contains($0) && Self.isOwnFile($0) }
+            guard !strays.isEmpty else { return }
+            let aside = files.filter { $0.hasPrefix(Self.unreadable) }.map { (try? Data(contentsOf: folder.appendingPathComponent($0))) ?? Data() }
+            // Nobody can say what the lost end of a cut history named, so while it is kept all of them stay.
+            guard aside.allSatisfy({ (try? JSONSerialization.jsonObject(with: $0)) != nil }) else { return }
+            for name in strays where !aside.contains(where: { $0.range(of: Data(name.utf8)) != nil }) {
+                let file = folder.appendingPathComponent(name)
+                // One written since the list was made has its clip on the way.
+                guard let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
+                      written < started.addingTimeInterval(-60) else { continue }
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+
+    /// The names Perch gives to the files beside the history.
+    nonisolated private static func isOwnFile(_ name: String) -> Bool {
+        let base = (name as NSString).deletingPathExtension
+        switch (name as NSString).pathExtension {
+        case "txt", "preview": return UUID(uuidString: base) != nil
+        case "png": return UUID(uuidString: base.hasPrefix("shot-") ? String(base.dropFirst(5)) : base) != nil
+        default: return false
         }
     }
 
@@ -253,17 +318,19 @@ final class ClipboardService: ObservableObject {
             return
         }
         if let string = board.string(forType: .string) {
-            guard string.utf8.count < Self.byteLimit else { return }
+            guard string.utf8.count < Self.byteLimit else { return sayTooLarge("Text", Self.byteLimit) }
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                guard !Self.looksSecret(trimmed) else { return }
+                // Obvious keys and tokens stay out whatever app they were copied in.
+                guard !SecretShapes.found(in: trimmed) else { return }
                 // The beginning and the end of a long text say whether it is code. An address of that
                 // length is a text like any other.
                 let long = trimmed.utf8.count > Self.textLimit
                 var kind = Self.classify(long ? String(trimmed.prefix(Self.textLimit)) + String(trimmed.suffix(200)) : trimmed)
                 if long, kind != .code { kind = .text }
                 guard kind == .text || kind == .code else {
-                    add(Clip(kind: kind, text: kind == .color ? (Self.hex(of: trimmed) ?? trimmed) : trimmed, app: app))
+                    let text = kind == .color ? Self.hex(of: trimmed) ?? trimmed : trimmed
+                    add(Clip(kind: kind, text: text, original: text == trimmed ? nil : trimmed, app: app))
                     return
                 }
                 let start = String(string.prefix(Self.textLimit))
@@ -275,19 +342,28 @@ final class ClipboardService: ObservableObject {
                 return
             }
         }
-        if let data = board.data(forType: .png) ?? board.data(forType: .tiff), data.count < Self.byteLimit {
+        if let data = board.data(forType: .png) ?? board.data(forType: .tiff) {
+            guard data.count < Self.rawPictureLimit else { return sayTooLarge("Picture", Self.pictureLimit) }
             // Turning the picture into a PNG can take a moment, so it happens off the main thread.
             let name = UUID().uuidString + ".png"
             let target = Self.directory.appendingPathComponent(name)
-            disk.async {
-                guard let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]),
-                      (try? png.write(to: target, options: .atomic)) != nil
-                else { return }
+            pictures.async {
+                guard let png = autoreleasepool(invoking: { NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) }) else { return }
+                let fits = png.count < Self.pictureLimit
+                guard !fits || (try? png.write(to: target, options: .atomic)) != nil else { return }
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { ClipboardService.shared.add(Clip(kind: .image, image: name, app: app)) }
+                    MainActor.assumeIsolated {
+                        let service = ClipboardService.shared
+                        if fits { service.add(Clip(kind: .image, image: name, app: app)) } else { service.sayTooLarge("Picture", Self.pictureLimit) }
+                    }
                 }
             }
         }
+    }
+
+    /// A copy that is left out for its size alone would be missed only later.
+    private func sayTooLarge(_ what: String, _ limit: Int) {
+        NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: what + " not in the history", detail: "Larger than " + String(limit / 1_000_000) + " MB"), hold: 3.5)
     }
 
     /// Writes a text too long for the index into a file for this user only, then adds its clip.
@@ -310,18 +386,6 @@ final class ClipboardService: ObservableObject {
         guard let first = kept.full else { return kept.text?.count == Self.textLimit }
         let folder = Self.directory
         return FileManager.default.contentsEqual(atPath: folder.appendingPathComponent(first).path, andPath: folder.appendingPathComponent(second).path)
-    }
-
-    /// Obvious keys and tokens. They are kept out whatever app they were copied in.
-    static func looksSecret(_ text: String) -> Bool {
-        if text.contains("PRIVATE KEY-----") { return true }
-        guard text.utf8.count <= 16_384, text.count >= 20, text.count <= 4096, !text.contains(where: \.isWhitespace) else { return false }
-        let patterns = [
-            #"^sk-[A-Za-z0-9_\-]{20,}$"#, #"^gh[pousr]_[A-Za-z0-9]{30,}$"#, #"^github_pat_[A-Za-z0-9_]{30,}$"#,
-            #"^xox[baprs]-[A-Za-z0-9\-]{10,}$"#, #"^AKIA[0-9A-Z]{16}$"#, #"^AIza[0-9A-Za-z_\-]{35}$"#,
-            #"^eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+$"#,
-        ]
-        return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
     }
 
     /// "#1A2B3C", "#abc" and "rgb(1, 2, 3)" as six hex digits; nil for anything else.
@@ -724,7 +788,7 @@ final class ClipboardService: ObservableObject {
 
     /// All of a clip's text, also when the index has only its beginning. Nil when its file is gone.
     func wholeText(of clip: Clip) -> String? {
-        guard let name = clip.full else { return clip.text ?? "" }
+        guard let name = clip.full else { return clip.original ?? clip.text ?? "" }
         return try? String(contentsOf: Self.directory.appendingPathComponent(name), encoding: .utf8)
     }
 
@@ -862,6 +926,240 @@ enum CodeColors {
     }
 }
 
+/// Finds keys and tokens in a text by their shape: how the keys of a service begin, and what has to
+/// follow. Only shapes that no word, link or id has by itself are listed. A long text is one pass
+/// over its bytes.
+enum SecretShapes {
+    private enum Kind { case word, plain, hex, capitals }
+
+    private struct Shape {
+        let start: [UInt8]
+        let kind: Kind
+        let least: Int
+        /// The key has this length and no other.
+        let exact: Bool
+
+        init(_ start: String, _ kind: Kind, _ least: Int, exact: Bool = false) {
+            self.start = Array(start.utf8)
+            self.kind = kind
+            self.least = least
+            self.exact = exact
+        }
+    }
+
+    private static let shapes: [Shape] = [
+        // GitHub, GitLab
+        Shape("ghp_", .word, 30), Shape("gho_", .word, 30), Shape("ghu_", .word, 30), Shape("ghs_", .word, 30), Shape("ghr_", .word, 30),
+        Shape("github_pat_", .word, 30), Shape("glpat-", .word, 20), Shape("gldt-", .word, 20), Shape("glrt-", .word, 20),
+        Shape("glptt-", .word, 20), Shape("glcbt-", .word, 20), Shape("glft-", .word, 20), Shape("glsoat-", .word, 20), Shape("gloas-", .word, 40),
+        // Slack
+        Shape("xoxb-", .word, 10), Shape("xoxp-", .word, 10), Shape("xoxa-", .word, 10), Shape("xoxr-", .word, 10), Shape("xoxs-", .word, 10),
+        Shape("xoxc-", .word, 10), Shape("xoxd-", .word, 10), Shape("xoxe-", .word, 10), Shape("xapp-", .word, 20),
+        // Amazon, Google
+        Shape("AKIA", .capitals, 16, exact: true), Shape("ASIA", .capitals, 16, exact: true),
+        Shape("AIza", .word, 35, exact: true), Shape("GOCSPX-", .word, 20), Shape("ya29.", .word, 20),
+        // Payments and shops
+        Shape("sk_live_", .plain, 16), Shape("sk_test_", .plain, 16), Shape("rk_live_", .plain, 16), Shape("rk_test_", .plain, 16),
+        Shape("whsec_", .plain, 20), Shape("shpat_", .hex, 32), Shape("shpca_", .hex, 32), Shape("shppa_", .hex, 32), Shape("shpss_", .hex, 32),
+        Shape("sq0atp-", .word, 20), Shape("sq0csp-", .word, 20),
+        // Models
+        Shape("hf_", .plain, 30), Shape("gsk_", .plain, 40), Shape("xai-", .plain, 60), Shape("pplx-", .plain, 40), Shape("r8_", .plain, 37),
+        Shape("sk_", .hex, 40), Shape("nvapi-", .word, 40), Shape("csk-", .plain, 40), Shape("tvly-", .word, 20), Shape("lsv2_pt_", .word, 40), Shape("lsv2_sk_", .word, 40),
+        // Packages, servers, tools
+        Shape("npm_", .plain, 30), Shape("pypi-", .word, 40), Shape("dckr_pat_", .word, 20), Shape("dckr_oat_", .word, 20),
+        Shape("dop_v1_", .hex, 64), Shape("doo_v1_", .hex, 64), Shape("dor_v1_", .hex, 64), Shape("hvs.", .word, 20), Shape("hvb.", .word, 20),
+        Shape("tskey-", .word, 20), Shape("dapi", .hex, 32, exact: true), Shape("SK", .hex, 32, exact: true), Shape("sbp_", .hex, 40),
+        Shape("sb_secret_", .word, 20), Shape("glsa_", .word, 32), Shape("sntrys_", .word, 40), Shape("sntryu_", .hex, 40),
+        Shape("PMAK-", .word, 50), Shape("NRAK-", .capitals, 27), Shape("figd_", .word, 30),
+        Shape("ntn_", .plain, 40), Shape("secret_", .plain, 43, exact: true), Shape("lin_api_", .plain, 32), Shape("lin_oauth_", .plain, 32),
+        Shape("ATATT3", .word, 60), Shape("AGE-SECRET-KEY-1", .capitals, 50), Shape("ops_eyJ", .word, 60), Shape("rubygems_", .hex, 48),
+        Shape("HRKU-", .word, 36), Shape("nfp_", .plain, 36), Shape("napi_", .plain, 60), Shape("sl.", .word, 100), Shape("sl.u.", .word, 100),
+        Shape("pscale_tkn_", .word, 32), Shape("pscale_pw_", .word, 32), Shape("dp.pt.", .plain, 40), Shape("pul-", .hex, 40), Shape("phx_", .plain, 40),
+        // A private key block in base 64, as Kubernetes keeps it: "-----BEGIN PRIVATE", with RSA, EC or OPENSSH
+        Shape("LS0tLS1CRUdJTiBQUklWQVRF", .plain, 20), Shape("LS0tLS1CRUdJTiBSU0EgUFJJVkFURS", .plain, 20),
+        Shape("LS0tLS1CRUdJTiBFQyBQUklWQVRF", .plain, 20), Shape("LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUg", .plain, 20),
+    ]
+    /// The shapes by their first byte.
+    private static let byStart: [[Shape]] = {
+        var out = [[Shape]](repeating: [], count: 256)
+        for shape in shapes { out[Int(shape.start[0])].append(shape) }
+        return out
+    }()
+    /// Keys that look like any other text and are known by the name in front of them, and their length.
+    private static let named: [(name: [UInt8], length: Int)] = [
+        (Array("secretaccesskey".utf8), 40), (Array("secretkey".utf8), 40), (Array("privatekey".utf8), 44), (Array("accountkey".utf8), 88),
+    ]
+
+    private typealias Bytes = UnsafeBufferPointer<UInt8>
+
+    static func found(in text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { search($0) }
+    }
+
+    /// Goes from word to word. A word is letters, digits, "_" and "-", as keys are.
+    private static func search(_ all: Bytes) -> Bool {
+        if isBareSecret(all) { return true }
+        let byStart = byStart
+        var at = 0
+        while at < all.count {
+            guard isWord(all[at]) else {
+                at += 1
+                continue
+            }
+            var start = at
+            while at < all.count, isWord(all[at]) { at += 1 }
+            // A dash or underscore in front belongs to the writing around the key.
+            while start < at, all[start] == 45 || all[start] == 95 { start += 1 }
+            // So does the letter of a line break that is written out, as in "\n".
+            if start > 0, all[start - 1] == 92, start < at, all[start] == 110 || all[start] == 114 || all[start] == 116 { start += 1 }
+            // And a sign that a link writes out, as in "token%3D".
+            if start > 0, all[start - 1] == 37, at - start > 2, isHex(all[start]), isHex(all[start + 1]) { start += 2 }
+            guard at - start > 1 else { continue }
+            for shape in byStart[Int(all[start])] where fits(shape, all, start) { return true }
+            if isOther(all, start ..< at) { return true }
+        }
+        return false
+    }
+
+    private static func fits(_ shape: Shape, _ all: Bytes, _ start: Int) -> Bool {
+        guard has(shape.start, all, start) else { return false }
+        let from = start + shape.start.count
+        let end = run(all, from) { isOf(shape.kind, $0) }
+        guard shape.exact ? end - from == shape.least && (end == all.count || !isWord(all[end])) : end - from >= shape.least else { return false }
+        // A signed link names the key it was signed with. That name is no secret.
+        if shape.kind == .capitals, start >= 11, has(Array("Credential=".utf8), all, start - 11) { return false }
+        return isDrawn(all[from ..< end], digits: !shape.exact)
+    }
+
+    /// The shapes that take more than a beginning and a length.
+    private static func isOther(_ all: Bytes, _ word: Range<Int>) -> Bool {
+        let start = word.lowerBound, end = word.upperBound
+        switch all[start] {
+        case UInt8(ascii: "s"):
+            // OpenAI, Anthropic, OpenRouter and others: one long piece that was drawn, not words with dashes.
+            if has(Array("sk-".utf8), all, start), end - start >= 23 {
+                if word == 0 ..< all.count { return isDrawn(all[(start + 3) ..< end], digits: true) }
+                return all[(start + 3) ..< end].split(whereSeparator: { $0 == 45 || $0 == 95 }).contains { $0.count >= 16 && isDrawn($0, digits: true) }
+            }
+            // A Slack address that posts for whoever knows it.
+            if has(Array("services/".utf8), all, start), start >= 16, has(Array("hooks.slack.com/".utf8), all, start - 16) {
+                return run(all, end) { isWord($0) || $0 == 47 } - end >= 40
+            }
+        case UInt8(ascii: "w"):
+            // The same at Discord.
+            if has(Array("webhooks/".utf8), all, start), start >= 5, has(Array("/api/".utf8), all, start - 5) {
+                return run(all, end) { isWord($0) || $0 == 47 } - end >= 70
+            }
+        case UInt8(ascii: "e"):
+            // A signed token in three parts, or a sealed one in five.
+            if has(Array("eyJ".utf8), all, start), end < all.count, all[end] == 46 {
+                let last = run(all, end) { isWord($0) || $0 == 46 }
+                return last - start >= 20 && all[(end + 1) ..< last].dropLast().contains(46)
+            }
+        case UInt8(ascii: "S"):
+            // SendGrid: "SG", a name and the key, with points between them.
+            if has(Array("SG.".utf8), all, start) {
+                let middle = run(all, start + 3, isWord)
+                return middle - start >= 19 && middle < all.count && all[middle] == 46 && run(all, middle + 1, isWord) - middle > 16
+            }
+        case UInt8(ascii: "M"), UInt8(ascii: "N"), UInt8(ascii: "O"):
+            // A Discord bot: its number in base 64, the time and the key.
+            if (23 ... 28).contains(end - start), end + 7 < all.count, all[end] == 46, run(all, end + 1, isWord) == end + 7, all[end + 7] == 46 {
+                let last = run(all, end + 8, isWord)
+                let number = Data(base64Encoded: Data(all[start ..< end]) + Data(repeating: 61, count: (4 - (end - start) % 4) % 4))
+                return last - end >= 35 && number?.allSatisfy(isDigit) == true
+            }
+        case UInt8(ascii: "p"):
+            // Airtable: "pat", a name, a point and the key.
+            if end - start == 17, has(Array("pat".utf8), all, start), end < all.count, all[end] == 46 {
+                return run(all, end + 1) { isOf(.hex, $0) } - end == 65
+            }
+        case UInt8(ascii: "P"):
+            if has(Array("PRIVATE KEY-----".utf8), all, start) || has(Array("PRIVATE KEY BLOCK-----".utf8), all, start) { return true }
+            if has(Array("PuTTY-User-Key-File-".utf8), all, start) { return true }
+        case 48 ... 57:
+            // A Telegram bot: its number and the key.
+            if (8 ... 10).contains(end - start), all[word].allSatisfy(isDigit), has(Array(":AA".utf8), all, end) {
+                return run(all, end + 1, isWord) - end == 36
+            }
+            // A Google sign-in that renews itself: "1//0" and the key.
+            if end - start >= 40, start >= 3, has(Array("1//0".utf8), all, start - 3) {
+                return isDrawn(all[word], digits: true)
+            }
+        default: break
+        }
+        // Microsoft Entra: three characters, a digit, "Q~" and the key.
+        if end - start == 5, all[end - 1] == 81, isDigit(all[end - 2]), end < all.count, all[end] == 126 {
+            return run(all, end) { isWord($0) || $0 == 46 || $0 == 126 } - end >= 32
+        }
+        return isNamed(all, word)
+    }
+
+    /// The word is one of the names, and a key of the right length follows.
+    private static func isNamed(_ all: Bytes, _ word: Range<Int>) -> Bool {
+        guard word.count >= 10, all[word.upperBound - 1] | 32 == UInt8(ascii: "y") else { return false }
+        let letters = all[word].suffix(24).filter { $0 != 45 && $0 != 95 }.map { $0 | 32 }
+        guard let length = named.first(where: { letters.reversed().starts(with: $0.name.reversed()) })?.length else { return false }
+        var from = word.upperBound
+        while from < all.count, from - word.upperBound < 8, " \t\"'\\:=>`".utf8.contains(all[from]) { from += 1 }
+        let end = run(all, from, isBase64)
+        return end - from == length && isDrawn(all[from ..< end], digits: true)
+    }
+
+    /// An Amazon secret key copied by itself, as its console offers it: 40 characters without a beginning
+    /// of their own. One without "/" or "+" looks like any id and stays.
+    private static func isBareSecret(_ all: Bytes) -> Bool {
+        guard all.count == 40, all.allSatisfy(isBase64), all.contains(43) || all.contains(47), !all.contains(61), isMixed(all[...]) else { return false }
+        // In a path the letters of a name stand together. Here they change all the time.
+        func kind(_ byte: UInt8) -> Int { isDigit(byte) ? 0 : byte == 43 || byte == 47 ? 1 : byte < 97 ? 2 : 3 }
+        return zip(all, all.dropFirst()).filter { kind($0) != kind($1) }.count >= 18
+    }
+
+    // MARK: Bytes
+
+    private static func isDigit(_ byte: UInt8) -> Bool { byte >= 48 && byte <= 57 }
+    private static func isPlain(_ byte: UInt8) -> Bool { isDigit(byte) || (byte | 32 >= 97 && byte | 32 <= 122) }
+    private static func isWord(_ byte: UInt8) -> Bool { isPlain(byte) || byte == 95 || byte == 45 }
+    private static func isBase64(_ byte: UInt8) -> Bool { isPlain(byte) || byte == 43 || byte == 47 || byte == 61 }
+
+    private static func isHex(_ byte: UInt8) -> Bool { isDigit(byte) || (byte | 32 >= 97 && byte | 32 <= 102) }
+
+    private static func isOf(_ kind: Kind, _ byte: UInt8) -> Bool {
+        switch kind {
+        case .word: return isWord(byte)
+        case .plain: return isPlain(byte)
+        case .hex: return isDigit(byte) || (byte >= 97 && byte <= 102)
+        case .capitals: return isDigit(byte) || (byte >= 65 && byte <= 90)
+        }
+    }
+
+    private static func has(_ piece: [UInt8], _ all: Bytes, _ at: Int) -> Bool {
+        at + piece.count <= all.count && !piece.indices.contains { all[at + $0] != piece[$0] }
+    }
+
+    private static func run(_ all: Bytes, _ from: Int, _ fits: (UInt8) -> Bool) -> Int {
+        var at = from
+        while at < all.count, fits(all[at]) { at += 1 }
+        return at
+    }
+
+    /// Drawn at random, not written: many different characters, digits or both cases among them. A
+    /// stand-in like "xxxxxxxx" and a key that calls itself an example are not.
+    private static func isDrawn(_ key: Bytes.SubSequence, digits: Bool) -> Bool {
+        guard Set(key.prefix(200)).count >= 8, !isExample(key) else { return false }
+        return !digits || key.contains(where: isDigit) || (key.contains { $0 >= 65 && $0 <= 90 } && key.contains { $0 >= 97 && $0 <= 122 })
+    }
+
+    private static func isMixed(_ key: Bytes.SubSequence) -> Bool {
+        key.contains(where: isDigit) && key.contains { $0 >= 65 && $0 <= 90 } && key.contains { $0 >= 97 && $0 <= 122 } && !isExample(key)
+    }
+
+    private static func isExample(_ key: Bytes.SubSequence) -> Bool {
+        String(decoding: key.prefix(400), as: UTF8.self).uppercased().contains("EXAMPLE")
+    }
+}
+
 // MARK: The tab
 
 struct ClipsTab: View {
@@ -900,11 +1198,17 @@ struct ClipsTab: View {
         .filmPane(radius: t.radius)
     }
 
+    /// Folders of your own come right after Recent: the end of the row is out of sight.
+    private var row: [ClipFilter] {
+        let folders = service.folders.map { ClipFilter.folder($0) }
+        return [.recent] + folders + ClipFilter.fixed.filter { $0 != .recent }
+    }
+
     private var filters: some View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(ClipFilter.fixed + service.folders.map { ClipFilter.folder($0) }, id: \.self) { item in
+                    ForEach(row, id: \.self) { item in
                         chip(item.title, active: filter == item) { filter = item }
                             .contextMenu {
                                 if case .folder(let name) = item {
@@ -1049,20 +1353,21 @@ private struct ClipCard: View {
         }
     }
 
+    /// The badge with the age lies over the lowest 23 of the 78 points, so words end above it.
     @ViewBuilder
     private var content: some View {
         switch clip.kind {
         case .text:
-            Text(clip.text ?? "").font(.system(size: 11)).foregroundStyle(Film.ink).lineLimit(4).padding(9)
+            Text(clip.text ?? "").font(.system(size: 11)).foregroundStyle(Film.ink).lineLimit(3).padding(9)
         case .code:
-            Text(service.highlighted(clip)).font(.system(size: 9, design: .monospaced)).lineLimit(5).padding(8)
+            Text(service.highlighted(clip)).font(.system(size: 9, design: .monospaced)).lineLimit(4).padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Film.well)
         case .color:
             let color = Color(hex: clip.text ?? "")
             color.overlay(alignment: .topLeading) {
-                Text(clip.text ?? "")
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                Text(clip.original ?? clip.text ?? "")
+                    .font(.system(size: 11, weight: .bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(color.luminance > 0.6 ? Color.black : Color.white)
                     .padding(9)
             }
@@ -1078,17 +1383,17 @@ private struct ClipCard: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Film.secondary)
                         .lineLimit(1)
-                    Text(clip.title ?? clip.text ?? "").font(.system(size: 11, weight: .medium)).lineLimit(3)
+                    Text(clip.title ?? clip.text ?? "").font(.system(size: 11, weight: .medium)).lineLimit(2)
                         .foregroundStyle(Film.ink)
                 }
                 .padding(9)
             }
         case .file:
             let paths = clip.paths ?? []
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 7) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: paths.first ?? "")).resizable().frame(width: 34, height: 34)
                 Text(paths.count > 1 ? String(paths.count) + " files" : ((paths.first ?? "") as NSString).lastPathComponent)
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Film.ink).lineLimit(2).truncationMode(.middle)
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Film.ink).lineLimit(3).truncationMode(.middle)
             }
             .padding(9)
         case .image:
