@@ -630,8 +630,10 @@ final class SwoopStage {
         let screens = NSScreen.screens
         guard let screen = screens.first(where: { display != nil && $0.displayID == display }) ?? screens.first(where: { $0.frame.contains(mouse) }) ?? screens.first else { return }
         let area = screen.visibleFrame
-        let dock = screen == screens.first ? DockController.shared.reservedHeight : 0
-        panel.setFrame(NSRect(x: (area.midX - size.width / 2).rounded(), y: (area.minY + dock + 18).rounded(), width: size.width.rounded(.up), height: size.height.rounded(.up)), display: true)
+        // Over the dock of that display, also while it hides by itself.
+        let dock = screen == screens.first ? DockController.shared.barHeight : SecondaryDocks.shared.barHeight(on: screen)
+        let foot = DictationHUD.foot(of: screen.frame, visible: area, dock: dock)
+        panel.setFrame(NSRect(x: (area.midX - size.width / 2).rounded(), y: (foot + 18).rounded(), width: size.width.rounded(.up), height: size.height.rounded(.up)), display: true)
         var writes = face == .typing
         if case .asking(_, .answer) = face { writes = true }
         // A panel that was key and may not be any more gives the keyboard back when it goes.
