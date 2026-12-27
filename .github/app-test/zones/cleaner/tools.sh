@@ -31,3 +31,5 @@ apps_rescan() { tap 'AXButton desc="Scan Again"' 1 1; local i; for i in $(seq 1 
 # choose NAME: types it in the search field and clicks its row
 choose() { tap 'AXTextField' 1 0.3; puppet key cmd+a; puppet type "$1"; sleep 1; tap "AXButton desc=\"$1," "${2:-1}" 2.5; }
 detail() { dump | grep -E 'AXStaticText|AXCheckBox|AXButton' | grep -vE 'Finder"|AXButton desc="(Apps|Safari|Messages|Mail|Maps|Photos|FaceTime|Phone|Calendar|Contacts|Reminders|Notes|TV|Music|Games|App Store|iPhone Mirroring|System Settings|Downloads|Perch panel)"' | sed -E 's/ \{.*//' ; }
+# pane TITLE [n]: like settings, for a title that is also a tile in the dock
+pane() { open -a /Applications/Perch.app; sleep 1.2; puppet axpress "$1" --exact --role AXButton --n "${2:-0}"; sleep 0.8; }
