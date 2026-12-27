@@ -21,7 +21,7 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Also yours to set: the border of the bar and the strength of the tiles; a picture of your own for any app or folder in the
   dock, still or animated, and folders in a color with a symbol or an emoji
 - Assistants: ChatGPT, Codex and Claude Code can draw an icon, animated if you like, and put it in the dock
-- Window previews: hover an open app to see its windows; click one to bring it forward
+- Window previews: hover an open app to see its windows, in rows when they are many; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
   history, a timer and a button that opens the launcher

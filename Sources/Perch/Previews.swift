@@ -107,6 +107,48 @@ enum AX {
     }
 }
 
+/// How the pictures of an app's windows stand in the pane over the dock. They are large and in one
+/// row where the display has room for that; many windows get smaller pictures, then more rows, and
+/// more than even those hold can be scrolled.
+struct PreviewGrid: Equatable {
+    var columns: Int
+    /// The width of a picture.
+    var picture: CGFloat = 200
+    /// The height of the rows when they are scrolled. Nil when all of them are in view.
+    var scroll: CGFloat?
+    /// The width of a full row.
+    var width: CGFloat { CGFloat(columns) * (picture + Self.gap) - Self.gap }
+
+    static let gap: CGFloat = 10
+    static let padding: CGFloat = 12
+    /// The row with the app's name.
+    static let header: CGFloat = 18
+    static let title: CGFloat = 14
+    /// Room for the scroller, where the Mac always shows one.
+    static let scroller: CGFloat = 16
+
+    static func pictureHeight(_ width: CGFloat) -> CGFloat { (width * 0.625).rounded() }
+    /// A picture with the title under it.
+    static func cell(_ width: CGFloat) -> CGFloat { pictureHeight(width) + 6 + title }
+
+    /// The layout for so many windows in a pane that may be as large as `room`.
+    static func fit(_ count: Int, in room: CGSize) -> PreviewGrid {
+        let wide = room.width - padding * 2
+        let row = ((wide - gap * CGFloat(count - 1)) / CGFloat(max(count, 1))).rounded(.down)
+        if row >= 160 { return PreviewGrid(columns: max(count, 1), picture: min(row, 200)) }
+        let tall = room.height - padding * 2 - header - gap
+        func most(_ width: CGFloat, _ picture: CGFloat) -> Int { max(Int((width + gap) / (picture + gap)), 1) }
+        for picture in stride(from: CGFloat(200), through: 120, by: -10) {
+            let rows = (count - 1) / most(wide, picture) + 1
+            if CGFloat(rows) * (cell(picture) + gap) - gap <= tall {
+                // Rows of about the same length, not one long row and a short one.
+                return PreviewGrid(columns: (count - 1) / rows + 1, picture: picture)
+            }
+        }
+        return PreviewGrid(columns: most(wide - scroller, 120), picture: 120, scroll: max(tall, cell(120)))
+    }
+}
+
 /// Shows live thumbnails of an app's windows above its dock icon.
 @MainActor
 final class PreviewController: ObservableObject {
@@ -129,6 +171,8 @@ final class PreviewController: ObservableObject {
     private var anchor = CGPoint.zero
     private var size = CGSize.zero
     private var generation = 0
+    /// Pictures taken at the same time.
+    private static let lanes = 8
 
     private init() {}
 
@@ -217,16 +261,18 @@ final class PreviewController: ObservableObject {
         guard gen == generation else { return }
         loading = false
         windows = found.map { WindowThumb(id: $0.windowID, title: $0.title ?? "", frame: $0.frame) }
-        for window in found {
+        // A few at a time: an app can have dozens of windows.
+        for lane in 0..<min(Self.lanes, found.count) {
             Task { [weak self] in
-                let image = await Self.capture(window)
-                guard let self, gen == self.generation,
-                      let index = self.windows.firstIndex(where: { $0.id == window.windowID })
-                else { return }
-                if let image {
-                    self.windows[index].image = image
-                } else {
-                    self.windows[index].failed = true
+                for at in stride(from: lane, to: found.count, by: Self.lanes) {
+                    let image = await Self.capture(found[at])
+                    guard let self, gen == self.generation else { return }
+                    guard let index = self.windows.firstIndex(where: { $0.id == found[at].windowID }) else { continue }
+                    if let image {
+                        self.windows[index].image = image
+                    } else {
+                        self.windows[index].failed = true
+                    }
                 }
             }
         }
@@ -242,14 +288,13 @@ final class PreviewController: ObservableObject {
     nonisolated private static func fetchWindows(pid: pid_t) async -> [SCWindow] {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         else { return [] }
-        let matching = content.windows.filter { window in
+        return content.windows.filter { window in
             window.owningApplication?.processID == pid
                 && window.windowLayer == 0
                 && window.frame.width >= 120
                 && window.frame.height >= 80
                 && (window.isOnScreen || !(window.title ?? "").isEmpty)
         }
-        return Array(matching.prefix(8))
     }
 
     nonisolated private static func capture(_ window: SCWindow) async -> CGImage? {
@@ -343,6 +388,15 @@ final class PreviewController: ObservableObject {
         position()
     }
 
+    /// The layout of the pictures: the pane may be as wide as the display and reach from the dock
+    /// up to the menu bar.
+    var grid: PreviewGrid {
+        let screen = NSScreen.screens.first
+        let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let top = screen?.visibleFrame.maxY ?? frame.maxY
+        return .fit(windows.count, in: CGSize(width: frame.width - 16, height: top - 8 - anchor.y))
+    }
+
     /// The main display has another size or place: the pane stays over its icon.
     func follow(from old: DisplaySpot, to new: DisplaySpot) {
         guard isVisible, old.frame != new.frame else { return }
@@ -401,20 +455,37 @@ struct PreviewView: View {
                         .frame(width: 200, alignment: .leading)
                 }
             } else {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(controller.windows) { ThumbView(thumb: $0) }
-                }
+                pictures
             }
         }
-        .padding(12)
+        .padding(PreviewGrid.padding)
         .filmPane(Film.ground, radius: Film.Radius.xl)
         .onHoverAlways { controller.panelHover($0) }
         .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder
+    private var pictures: some View {
+        let grid = controller.grid
+        let rows = VStack(alignment: .leading, spacing: PreviewGrid.gap) {
+            ForEach(Array(stride(from: 0, to: controller.windows.count, by: grid.columns)), id: \.self) { start in
+                HStack(alignment: .top, spacing: PreviewGrid.gap) {
+                    ForEach(controller.windows.dropFirst(start).prefix(grid.columns)) { ThumbView(thumb: $0, width: grid.picture) }
+                }
+            }
+        }
+        if let height = grid.scroll {
+            ScrollView(.vertical) { rows.frame(maxWidth: .infinity, alignment: .leading) }
+                .frame(width: grid.width + PreviewGrid.scroller, height: height)
+        } else {
+            rows
+        }
     }
 }
 
 struct ThumbView: View {
     let thumb: WindowThumb
+    let width: CGFloat
     @EnvironmentObject var controller: PreviewController
     @State private var hover = false
 
@@ -435,7 +506,7 @@ struct ThumbView: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            .frame(width: 200, height: 125)
+            .frame(width: width, height: PreviewGrid.pictureHeight(width))
             .overlay(Film.shape(Film.Radius.m).strokeBorder(hover ? Film.ink : Film.hairline, lineWidth: 1))
             .animation(Film.ease, value: hover)
             .overlay(alignment: .topLeading) {
@@ -460,7 +531,7 @@ struct ThumbView: View {
                 .foregroundStyle(hover ? Film.ink : Film.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 190)
+                .frame(width: width - 10, height: PreviewGrid.title)
         }
         .contentShape(Rectangle())
         .onHoverAlways { hover = $0 }
