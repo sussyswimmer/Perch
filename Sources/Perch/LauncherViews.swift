@@ -109,6 +109,8 @@ struct LauncherIconView: View {
 struct LauncherView: View {
     @ObservedObject private var launcher = Launcher.shared
     @ObservedObject private var store = LauncherStore.shared
+    /// The bar at the bottom offers Stop while an answer comes and other buttons once it is whole.
+    @ObservedObject private var chat = Launcher.shared.chat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var mark: Color { Film.ink }
