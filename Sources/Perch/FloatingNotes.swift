@@ -273,7 +273,7 @@ struct FloatingNotesView: View {
         VStack(spacing: 0) {
             header
             FilmRule()
-            TextEditor(text: $draft)
+            TextEditor(text: typed)
                 .font(.system(size: 14))
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
@@ -294,9 +294,15 @@ struct FloatingNotesView: View {
             typing = true
         }
         .onChange(of: store.current) { load() }
-        .onChange(of: draft) { _, text in
+    }
+
+    /// What is typed goes into the note letter by letter. SwiftUI's onChange leaves out the last
+    /// letters when several come at once, and then the note is kept without them.
+    private var typed: Binding<String> {
+        Binding(get: { draft }, set: { text in
+            draft = text
             if let shown { store.setText(text, of: shown) }
-        }
+        })
     }
 
     private func load() {
