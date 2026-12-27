@@ -903,7 +903,7 @@ final class SwoopHands: SwoopWorld {
         if let stake, !(agreed && stake == .run) {
             var place = hand.focus ?? SwoopThing(app: bundle)
             place.appName = app?.localizedName ?? ""
-            if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed)) { try await still(app, writes: writes) }
+            if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed, form: hand.form)) { try await still(app, writes: writes) }
         }
         guard let code else {
             // No key of this layout types it by itself.

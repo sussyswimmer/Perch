@@ -729,7 +729,14 @@ enum SwoopRules {
 
     // MARK: Questions
 
-    static func question(_ stake: SwoopStake, _ thing: SwoopThing?, press: String? = nil, typed: String = "") -> String {
+    /// Whether all that pays there is a "Subscribe", with no card and no sum near it. That may be a letter by mail.
+    private static func subscribes(_ field: SwoopThing?, _ form: SwoopForm) -> Bool {
+        let paying = form.buttons.filter { click($0) == .pay }
+        return !paying.isEmpty && paying.allSatisfy { SwoopWords.subscribes($0.label) } && !form.pays && !costs(form) && !(form.fields + [field].compactMap { $0 }).contains(where: isCard)
+    }
+
+    /// - Parameter form: what stands around the field a key is for, when it is in a page.
+    static func question(_ stake: SwoopStake, _ thing: SwoopThing?, press: String? = nil, typed: String = "", form: SwoopForm? = nil) -> String {
         let place = thing.map { $0.appName.isEmpty ? "" : " in " + $0.appName } ?? ""
         switch stake {
         case .run:
@@ -743,7 +750,8 @@ enum SwoopRules {
         default: break
         }
         if let press {
-            let why = [.send, .post, .submit].contains(stake) ? " It may send what is written there." : stake == .pay ? " It may pay." : ""
+            let letters = stake == .pay && form.map { subscribes(thing, $0) } == true
+            let why = letters ? " It may send what is written there and subscribe you." : [.send, .post, .submit].contains(stake) ? " It may send what is written there." : stake == .pay ? " It may pay." : ""
             return "Press " + press + place + "?" + why
         }
         let label = String((thing?.label ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").prefix(60))
