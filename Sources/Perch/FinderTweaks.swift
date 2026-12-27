@@ -485,11 +485,13 @@ struct FinderPlace {
     /// Finder's own places are small apps inside of Finder. Opening one brings up its window.
     let own: Bool
     private let spot: FolderMove.Spot?
+    private let born: Int?
 
     init(folder: String) {
         path = folder
         own = false
         spot = FolderMove.Spot(folder)
+        born = Self.birth(folder)
     }
 
     /// Nil for a window without a place to go back to: a search, a server that is gone.
@@ -498,6 +500,7 @@ struct FinderPlace {
         path = app
         own = true
         spot = nil
+        born = nil
     }
 
     /// The apps of Finder's own places, by the name their window has.
@@ -517,14 +520,22 @@ struct FinderPlace {
     /// Finder writes iCloud Drive with a space that does not break.
     private static func spaced(_ name: String) -> String { name.replacingOccurrences(of: "\u{a0}", with: " ") }
 
+    /// When a folder was made, in billionths of a second.
+    private static func birth(_ path: String) -> Int? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return info.st_birthtimespec.tv_sec &* 1_000_000_000 &+ info.st_birthtimespec.tv_nsec
+    }
+
     /// Where it is now. A folder with another name or in another place is found by its number on the
-    /// disk. Nil when it is gone or in the Trash.
+    /// disk. Nil when it is gone or in the Trash. Asks the disk, and a server can take long to answer.
     var now: String? {
         if own || FolderMove.Spot(path)?.folder == true { return path }
         guard let spot else { return nil }
         let numbered = URL(fileURLWithPath: "/.vol/" + String(spot.disk) + "/" + String(spot.number))
         guard let moved = (try? numbered.resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath, !moved.contains("/.Trash") else { return nil }
-        return moved
+        // The next disk can get the number of one that was ejected, and its folders the same numbers.
+        return Self.birth(moved) == born ? moved : nil
     }
 }
 
