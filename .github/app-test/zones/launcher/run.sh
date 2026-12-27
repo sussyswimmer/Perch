@@ -131,3 +131,4 @@ section "opening after a rest"
 fresh "x"; for i in 1 2 3; do q ":pizza" 0.4 1; puppet key return; sleep 3; puppet key alt+space; sleep 0.6; eye shown && pass "opens after a paste $i" || fail "opens after a paste $i"; lclose; done
 sleep 125; puppet key alt+space; sleep 0.05; puppet type "calcu"; sleep 0.8; eye rows 2; echo "  document: $(tt)"; lclose
 q ":pizza" 0.4 1; puppet key return; sleep 125; puppet key alt+space; sleep 0.45; eye shown && pass "opens two minutes after a paste" || fail "opens two minutes after a paste"; puppet type "calcu"; sleep 0.8; eye rows 2; echo "  document: $(tt)"; shot after-rest
+# run 1798366030
