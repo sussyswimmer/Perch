@@ -37,7 +37,7 @@ struct FixCheck {
 
     static let cases: [String: @MainActor () async -> Void] = [
         "link": link, "asks": asks, "sites": sites, "held": held, "skip": skip, "copies": copies, "stuck": stuck,
-        "uninstall": uninstall, "skipped": skipped, "dataonly": dataonly, "quit": quit, "others": others, "clip": clip,
+        "uninstall": uninstall, "skipped": skipped, "gone": gone, "dataonly": dataonly, "quit": quit, "others": others, "clip": clip,
     ]
 
     static func link() async {
@@ -160,6 +160,18 @@ struct FixCheck {
         ok("once Finder has taken the app, Uninstall takes the data", !there(data))
         ok("and nothing is said to have failed", !(AppCenter.shared.note ?? "").contains("could not"), AppCenter.shared.note ?? "")
         sh("rm -rf '\(data)' '\(NSHomeDirectory())/Library/Caches/com.fix.stuck'")
+    }
+
+    /// Finder took the app, and nothing but the app was ticked.
+    static func gone() async {
+        let app = "/Applications/FixAway.app"
+        sh(bundle(app, "com.fix.away"))
+        _ = await open(app)
+        sh("rm -rf '\(app)'")
+        CleanupRouter.shared.review = nil
+        AppCenter.shared.review(reset: false)
+        ok("nothing is asked about an app that is gone", CleanupRouter.shared.review == nil)
+        ok("its page closes and says why", AppCenter.shared.selected == nil && (AppCenter.shared.note ?? "").contains("already gone"), AppCenter.shared.note ?? "")
     }
 
     static func skipped() async {
