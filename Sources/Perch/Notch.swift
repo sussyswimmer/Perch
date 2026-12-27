@@ -398,6 +398,7 @@ final class NotchController: ObservableObject {
     private func escape(where fits: (NotchSurface) -> Bool) -> Bool {
         if PlayerWindow.shared.isOpen { PlayerWindow.shared.close(); return true }
         if FolderOverlay.shared.isOpen { FolderOverlay.shared.close(); return true }
+        if DockUI.shared.popover != nil { DockUI.shared.popover = nil; return true }
         guard let open = surfaces.first(where: { $0.expanded && fits($0) }) else { return false }
         collapse(open)
         // The pointer mostly rests where the panel was, and would open it again.

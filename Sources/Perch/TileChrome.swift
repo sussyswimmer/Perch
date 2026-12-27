@@ -262,8 +262,13 @@ final class DockUI: ObservableObject {
     /// The tile whose popover is open, if any. The dock stays up while it is.
     @Published var popover: String? {
         // A tile's popover opens where a card would stand.
-        didSet { if let popover, popover != HoverCards.volume { HoverCards.shared.close() } }
+        didSet {
+            if let popover, popover != HoverCards.volume { HoverCards.shared.close() }
+            watchClicks()
+        }
     }
+    /// Hears clicks in other apps while a popover is open. macOS closes it only for clicks in Perch.
+    private var clickMonitor: Any?
     @Published var draggingTile: String?
     /// True while auto-hide has the dock off the screen. Animations rest then.
     @Published var hidden = false
@@ -278,6 +283,17 @@ final class DockUI: ObservableObject {
             popover = nil
         } else if !(lastDismiss.id == id && Date().timeIntervalSince(lastDismiss.at) < 0.25) {
             popover = id
+        }
+    }
+
+    private func watchClicks() {
+        if popover != nil, clickMonitor == nil {
+            clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.popover = nil }
+            }
+        } else if popover == nil, let clickMonitor {
+            NSEvent.removeMonitor(clickMonitor)
+            self.clickMonitor = nil
         }
     }
 
