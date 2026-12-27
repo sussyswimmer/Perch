@@ -209,7 +209,22 @@ enum SystemTiling {
     static var edgeDragOn: Bool {
         guard exists else { return false }
         CFPreferencesAppSynchronize(domain)
-        return keys.contains { (CFPreferencesCopyAppValue($0 as CFString, domain) as? Bool) ?? true }
+        return keys.contains { value($0) ?? true }
+    }
+
+    private static func value(_ key: String) -> Bool? { CFPreferencesCopyAppValue(key as CFString, domain) as? Bool }
+
+    /// How both are set, to put them back later. One that is not set is left out. Nil when both
+    /// are off already: then Perch has them off, and what was noted before stands.
+    static func noted(_ value: (String) -> Bool?) -> [String: Bool]? {
+        guard keys.contains(where: { value($0) ?? true }) else { return nil }
+        return keys.reduce(into: [:]) { $0[$1] = value($1) }
+    }
+
+    /// What a key gets when edge tiling goes on again. Nil takes the setting away, as it was.
+    static func original(_ key: String, _ before: [String: Bool]?) -> Bool? {
+        guard let before else { return true }
+        return before[key]
     }
 
     /// Off switches both kinds of edge tiling off and remembers how each was set. On puts each
@@ -218,13 +233,11 @@ enum SystemTiling {
         let defaults = UserDefaults.standard
         CFPreferencesAppSynchronize(domain)
         if on {
-            let before = defaults.dictionary(forKey: "tiling.systemBefore") as? [String: Bool] ?? [:]
-            for key in keys { CFPreferencesSetAppValue(key as CFString, (before[key] ?? true) ? kCFBooleanTrue : kCFBooleanFalse, domain) }
+            let before = defaults.dictionary(forKey: "tiling.systemBefore") as? [String: Bool]
+            for key in keys { CFPreferencesSetAppValue(key as CFString, original(key, before).map { NSNumber(value: $0) }, domain) }
             defaults.removeObject(forKey: "tiling.systemBefore")
         } else {
-            var before: [String: Bool] = [:]
-            for key in keys { before[key] = (CFPreferencesCopyAppValue(key as CFString, domain) as? Bool) ?? true }
-            if before.values.contains(true) { defaults.set(before, forKey: "tiling.systemBefore") }
+            if let before = noted(value) { defaults.set(before, forKey: "tiling.systemBefore") }
             for key in keys { CFPreferencesSetAppValue(key as CFString, kCFBooleanFalse, domain) }
         }
         CFPreferencesAppSynchronize(domain)
