@@ -62,7 +62,7 @@ enum SwoopRules {
     /// The words that give a step away, in the languages Perch meets most.
     private static let words: [(SwoopStake, [String])] = [
         (.pay, ["buy", "pay", "purchase", "place order", "place your order", "place my order", "order now", "confirm order", "complete order", "complete your order", "complete my order", "finish order",
-                "place the order", "confirm your order", "confirm my order", "confirm the order", "submit order", "finalize order", "place sell order", "place buy order", "pre-order", "preorder",
+                "place the order", "confirm your order", "confirm my order", "confirm the order", "submit order", "submit your order", "submit my order", "submit the order", "finalize order", "place sell order", "place buy order", "pre-order", "preorder",
                 "confirm payment", "make payment", "make a payment", "complete payment", "send payment", "submit payment", "approve payment", "authorize payment", "authorise payment", "checkout",
                 "donate", "subscribe", "start subscription", "confirm subscription", "resume subscription", "free trial", "day trial", "try free for", "start trial", "start my trial", "start your trial",
                 "renew", "upgrade now", "upgrade plan", "upgrade to pro", "upgrade to plus", "upgrade to premium", "upgrade to business", "upgrade to team", "upgrade to max", "upgrade to ultra",
@@ -98,6 +98,7 @@ enum SwoopRules {
 
     private static let answers = ["reply", "reply all", "trả lời", "回复", "回覆"]
     private static let asking: Set<String> = ["how", "what", "why", "when", "where", "who", "which", "can", "could", "do", "does", "is", "are", "will", "should"]
+    private static let agreeing: Set<String> = ["yes", "i", "ok", "click", "save", "continue", "agree", "accept", "confirm", "xác"]
     private static let mailers: Set<String> = ["com.apple.mail", "com.microsoft.outlook", "com.readdle.smartemail-mac", "com.readdle.sparkdesktop", "com.mimestream.mimestream"]
 
     private static let signs = "[$€£¥￥₫₹₩฿₱₺₽]"
@@ -114,17 +115,18 @@ enum SwoopRules {
     private static func costs(_ label: String, _ list: [Substring]) -> Bool {
         guard matches(label, sum) else { return false }
         if ["add to cart", "add to basket", "add to bag"].contains(where: { holds(label, $0) }) { return false }
-        if [#"^(?:shopping )?(?:cart|basket|bag)\b(?! of)"#, #"^(?:under|over|up to|less than|more than|below|above) \#(sum)$"#, #"\#(sum)\s?(?:to|-|–)\s?\#(sum)"#,
+        if [#"^(?:shopping )?(?:cart|basket|bag)\b(?! of)"#, #"^(?:under|over|up to|less than|more than|below|above) [a-z]{0,3}\#(sum)(?: \([0-9.,]+\)| off\b.*)?$"#, #"\#(sum)\s?(?:to|-|–)\s?\#(sum)"#,
             #"^\#(sum)\s?(?:-|–)\s?[0-9.,]+$"#, #"^\#(sum)\s?(?:\+|(?:&|and|or) (?:above|up|more|less|under))$"#].contains(where: { matches(label, $0) }) { return false }
         // A card of a flight or a room has many words and a price, and only opens. A button says what to do.
-        return list.count <= 8 || (list.count <= 14 && getting.contains(String(list[0])))
+        // "Yes! Add this to my order for just $27" charges the card at once.
+        return list.count <= 8 || (list.count <= 14 && (getting.contains(list[0].trimmingCharacters(in: .punctuationCharacters)) || holds(label, "to my order") || holds(label, "to your order")))
     }
-    private static let getting: Set<String> = ["get", "continue", "start", "try", "join", "unlock", "confirm", "sign", "go", "upgrade", "send", "order", "place", "proceed", "complete", "donate", "book", "reserve"]
+    private static let getting: Set<String> = ["yes", "i", "activate", "claim", "extend", "switch", "get", "continue", "start", "try", "join", "unlock", "confirm", "sign", "go", "upgrade", "send", "order", "place", "proceed", "complete", "donate", "book", "reserve"]
 
     /// What the words on it say, or nil. `whole`: they have to be all it says.
     private static func stake(_ label: String, whole: Bool = false) -> SwoopStake? {
-        // "Cancel your order" is "cancel order".
-        let bare = label.split(separator: " ").filter { !["my", "your", "the", "this"].contains($0) }.joined(separator: " ")
+        // "Cancel your order" is "cancel order". "Your order" and "My Book" only have that name.
+        let bare = label.split(separator: " ").enumerated().filter { $0.offset == 0 || !["my", "your", "the", "this"].contains($0.element) }.map(\.element).joined(separator: " ")
         let forms = bare == label ? [label] : [label, bare]
         if let found = alone.first(where: { entry in forms.contains { entry.1.contains($0) } })?.0 { return found }
         return words.first { stake, list in stake != .run && forms.contains { form in whole ? list.contains(form) : list.contains { holds(form, $0) } } }?.0
@@ -158,7 +160,20 @@ enum SwoopRules {
     /// that come first count: "Shall I reply to Anna about the $20 order?" is about a reply, and a yes
     /// to it is none to paying.
     static func about(_ question: String) -> Set<SwoopStake> {
-        let text = plain(question)
+        // What is quoted is what the mail says, and what stands before or after the question tells about
+        // it: "The mail reads: “I will buy the tickets.” Send it?" is about sending.
+        let unquoted = plain(question.replacingOccurrences(of: #"“[^”]*”|"[^"]*""#, with: "“”", options: .regularExpression))
+        var asked = unquoted
+        if let mark = unquoted.lastIndex(of: "?") {
+            asked = String(unquoted[..<mark])
+            if let start = asked.range(of: #"[.!?:;]”? (?!.*[.!?:;]”? )"#, options: .regularExpression) { asked = String(asked[start.upperBound...]) }
+        }
+        for text in [asked, unquoted, plain(question)] { if let found = named(in: text) { return [found.group] } }
+        return []
+    }
+
+    /// The step that is named first.
+    private static func named(in text: String) -> SwoopStake? {
         var first: (at: String.Index, length: Int, stake: SwoopStake)?
         func look(_ stake: SwoopStake, _ phrase: String) {
             guard let at = find(phrase, in: text) else { return }
@@ -169,7 +184,7 @@ enum SwoopRules {
         for (stake, list) in alone where stake != .pay { for phrase in list where !sure.contains(phrase) { look(stake, phrase) } }
         // "Book the 7:05 flight?", but not "Shall I add the book to the list?".
         for phrase in ["book", "reserve", "sell", "bid", "rent", "upgrade"] where text.hasPrefix(phrase + " ") { look(.pay, phrase) }
-        return first.map { [$0.stake.group] } ?? []
+        return first?.stake
     }
     /// They say that something goes ahead, not what.
     private static let sure: Set<String> = ["confirm", "xác nhận", "确认", "確認"]
@@ -191,8 +206,10 @@ enum SwoopRules {
         }
         let list = label.split(separator: " ")
         // One that asks something is a line to unfold: "How do I cancel my order?"
-        if asking.contains(String(list[0])), label.hasSuffix("?") || list.count > 8 { return nil }
-        if holds(label, "clear all"), ["filter", "filters", "selection"].contains(where: { holds(label, $0) }) { return nil }
+        if asking.contains(String(list[0])), label.hasSuffix("?") || list.count > 8 || label.hasPrefix("how to ") { return nil }
+        if label == "check this out" { return nil }
+        // Nothing is lost with these.
+        if holds(label, "clear all"), ["filter", "filters", "selection", "selected", "formatting", "notifications", "breakpoints", "tags"].contains(where: { holds(label, $0) }) { return nil }
         // The price on it says that it costs that: "Continue · $49.99", "Send $20", "Remove ads – $2.99".
         // "Delete invoice $20" deletes.
         if thing.role == "AXButton", costs(label, list), holds(label, "ads") || ![.delete, .end].contains(stake(list.prefix(3).joined(separator: " "))) { return .pay }
@@ -203,14 +220,21 @@ enum SwoopRules {
         if ["AXStaticText", "AXCell", "AXRow", "AXHeading"].contains(thing.role) {
             return ["trash", "bin", "post", "comment", "transfer", "checkout", "order", "bid", "rent", "reply", "merge", "clear all", "replace", "book", "reserve", "sell"].contains(label) ? nil : stake(label, whole: true)
         }
+        // Any plan by its name, or more room: "Upgrade to Family", "Upgrade to 2 TB". Not software: "Upgrade to Node 20".
+        if thing.isButton, label.hasPrefix("upgrade to "), list.count <= 8, !matches(label, #"\b(?:v?[0-9]+(?:\.[0-9]+)*(?!\s?[gt]b)|macos|windows|latest|version|beta|passkeys?)\b"#) { return .pay }
         if thing.isButton {
             // In a mail app Reply only opens a draft, and its Send is asked about.
             if mailers.contains(thing.app.lowercased()), answers.contains(label) { return nil }
             if list.count <= 8, label.count <= 60 { return stake(label) }
-            // A long name of a button says first what it does: "Place your order. By placing it you agree to…",
-            // "Yes, I want to delete my account…". The row of a chat is as long: "Anna can you send me the…".
-            let found = stake(list.prefix(6).joined(separator: " "))
-            return found == .pay || found == .delete ? found : stake(list.prefix(4).joined(separator: " "))
+            // An event in a calendar begins with its time and only opens: "9am to 10am, Buy groceries, …".
+            if matches(label, #"^(?:all day,|[0-9]{1,2}(?::[0-9]{2})?\s?(?:am|pm)?\s?(?:to|-|–)\s?[0-9])"#) { return nil }
+            // A long name of a button says first what it does: "Place your order. By placing it you agree to…".
+            // The row of a chat is as long: "Anna can you send me the…".
+            let found = stake(list.prefix(4).joined(separator: " "))
+            guard found == nil, agreeing.contains(list[0].trimmingCharacters(in: .punctuationCharacters)) else { return found }
+            // "Yes, I want to delete my account…" gets to it later.
+            let later = stake(list.prefix(6).joined(separator: " "))
+            return later == .pay || later == .delete ? later : nil
         }
         // Anything else that is long is there to be read: the headline "How to delete a file". A link
         // that pays can be a little longer: "Start your free trial".
