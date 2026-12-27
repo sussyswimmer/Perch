@@ -451,7 +451,7 @@ struct FolderMove {
 
     /// A file or folder as the disk knows it. One folder has many paths: in capitals, through a link,
     /// with /private in front. Its number on its disk is always the same.
-    private struct Spot: Equatable {
+    struct Spot: Equatable {
         let disk: Int64
         let number: UInt64
         let folder: Bool
