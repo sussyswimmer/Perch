@@ -43,6 +43,9 @@ case "rows": // rows [max]: the field, then each row. A star marks the chosen on
         let parts: [String] = [text(e, "AXTitle"), text(e, "AXDescription"), value]
         let label: String = parts.filter { !$0.isEmpty }.joined(separator: " | ")
         let shell: Bool = role == "AXGroup" && !kids(e).isEmpty
+        // The fixed parts of the window: printed in short or not at all, and not counted.
+        if ["Ask Claude", "⇥", "Launcher Settings", "Actions, ⌘ K"].contains(label) { return false }
+        if role == "AXButton" && label.hasSuffix(", ↩") { print("  ↩ " + label.dropLast(3)); return false }
         if !label.isEmpty && !shell {
             let on: Bool = (attr(e, "AXSelected") as? Bool) == true
             let flat: String = String(label.replacingOccurrences(of: "\n", with: "⏎").prefix(170))
@@ -54,6 +57,43 @@ case "rows": // rows [max]: the field, then each row. A star marks the chosen on
         }
         return true
     }
+case "field": // what is typed in the launcher
+    guard let w = launcher() else { print("(closed)"); exit(1) }
+    var typed = "(no field)", got = false
+    walk(w) { e, _ in
+        if got { return false }
+        if text(e, "AXRole") == "AXTextField" { typed = text(e, "AXValue"); got = true }
+        return !got
+    }
+    print(typed)
+case "doc": // the text of the document in front in TextEdit
+    guard let a = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.TextEdit" }) else { print("(TextEdit is closed)"); exit(1) }
+    let app = AXUIElementCreateApplication(a.processIdentifier)
+    var front: AXUIElement? = nil
+    if let m = attr(app, "AXMainWindow") { front = (m as! AXUIElement) } else if let all = attr(app, "AXWindows") as? [AXUIElement] { front = all.first }
+    guard let page = front else { print("(no window)"); exit(1) }
+    var words = "(no text)", hit = false
+    walk(page) { e, _ in
+        if hit { return false }
+        if text(e, "AXRole") == "AXTextArea" { words = text(e, "AXValue"); hit = true }
+        return !hit
+    }
+    FileHandle.standardOutput.write(words.data(using: .utf8)!)
+case "apps": // the open apps, the hidden ones in brackets
+    let open = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+    var names: [String] = []
+    for a in open { let n: String = a.localizedName ?? "?"; names.append(a.isHidden ? "(" + n + ")" : n) }
+    print(names.joined(separator: ", "))
+case "wins": // wins APP: its windows, a minimized one marked
+    guard let a = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == args[1] }) else { print("(closed)"); exit(1) }
+    let list = attr(AXUIElementCreateApplication(a.processIdentifier), "AXWindows") as? [AXUIElement] ?? []
+    for w in list {
+        let f: CGRect = frame(w)
+        let small: Bool = (attr(w, "AXMinimized") as? Bool) == true
+        let place: String = " \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))"
+        print("  " + text(w, "AXTitle") + place + (small ? " minimized" : ""))
+    }
+    if list.isEmpty { print("  no windows") }
 case "said": // every text in the windows of Perch above the ordinary level: the notices
     var out: [String] = []
     for w in windows() {
