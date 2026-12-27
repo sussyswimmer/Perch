@@ -127,7 +127,8 @@ enum AppInventory {
     }
 
     static func kind(of app: URL, executable: String?) -> AppKind {
-        guard let executable else { return .unknown }
+        // The name comes from the app, so it has to stay in the app's own folder.
+        guard let executable, AppLeftovers.plainName(executable) else { return .unknown }
         let url = app.appendingPathComponent("Contents/MacOS").appendingPathComponent(executable)
         guard let handle = try? FileHandle(forReadingFrom: url) else { return .unknown }
         defer { try? handle.close() }
@@ -502,7 +503,12 @@ final class AppCenter: ObservableObject {
         tab = .apps
         filter = .all
         query = ""
-        if let entry = apps.first(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path }) {
+        // First, since a scan takes away the note.
+        if scannedAt == nil { scan() }
+        if let outer = AppLeftovers.outerApp(url.deletingLastPathComponent().path) {
+            choose(nil)
+            note = url.deletingPathExtension().lastPathComponent + " is a part of " + outer.deletingPathExtension().lastPathComponent + " and stays with it."
+        } else if let entry = apps.first(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path }) {
             choose(entry)
         } else if let entry = AppInventory.entry(at: url, casks: [:]) {
             choose(entry)
@@ -510,7 +516,6 @@ final class AppCenter: ObservableObject {
             choose(nil)
             note = url.deletingPathExtension().lastPathComponent + " came with macOS and stays."
         }
-        if scannedAt == nil { scan() }
     }
 
     // MARK: Leftovers of removed apps

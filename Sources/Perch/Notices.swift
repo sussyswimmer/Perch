@@ -42,6 +42,13 @@ struct Notice: Equatable, Identifiable {
     static let disk = "internaldrive.fill"
     static let updates = "arrow.down.app.fill"
 
+    /// A text of one or two sentences as the two lines of a notice, without the stops at their ends.
+    static func lines(_ text: String) -> (title: String, detail: String) {
+        func bare(_ line: Substring) -> String { String(line.hasSuffix(".") ? line.dropLast() : line) }
+        guard let end = text.range(of: ". ", options: .backwards) else { return (bare(text[...]), "") }
+        return (String(text[..<end.lowerBound]), bare(text[end.upperBound...]))
+    }
+
     /// True when a click on it does something, and does not only put it away.
     var answersClick: Bool {
         switch kind {
@@ -74,7 +81,7 @@ struct Arrivals {
         waiting.values.contains { now.timeIntervalSince($0.since) < 600 }
     }
 
-    private static func isPartial(_ name: String) -> Bool { partial.contains((name as NSString).pathExtension.lowercased()) }
+    static func isPartial(_ name: String) -> Bool { partial.contains((name as NSString).pathExtension.lowercased()) }
 
     /// The files that are complete since the last look. `names` are those in the folder now, or nil
     /// when none came or went.

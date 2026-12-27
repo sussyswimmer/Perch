@@ -314,7 +314,7 @@ final class ListenProcess: @unchecked Sendable {
     }
 
     private func send(_ fields: [String: String], timeout: TimeInterval) async -> Answer {
-        guard available else { return .failure("Perch Listen is missing from this copy of Perch.") }
+        guard available else { return .failure("Perch Listen is missing from Perch.") }
         return await withCheckedContinuation { continuation in
             lock.lock()
             if let problem = startIfNeeded() {
@@ -470,7 +470,7 @@ final class DictationRecorder: @unchecked Sendable {
         let source = input.outputFormat(forBus: 0)
         guard source.sampleRate > 0, source.channelCount > 0 else { throw DictationProblem("No microphone is connected.") }
         guard let target = Self.format, let converter = AVAudioConverter(from: source, to: target) else {
-            throw DictationProblem("The microphone's sound could not be read.")
+            throw DictationProblem("The microphone could not be read.")
         }
         lock.withLock {
             samples = []
@@ -485,7 +485,8 @@ final class DictationRecorder: @unchecked Sendable {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            throw DictationProblem("The microphone did not start. " + error.localizedDescription)
+            NSLog("Perch: the microphone did not start: %@", error.localizedDescription)
+            throw DictationProblem("The microphone did not start.")
         }
         let observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.changed?() }
@@ -573,6 +574,12 @@ struct DictationProblem: Error, LocalizedError {
     let text: String
     init(_ text: String) { self.text = text }
     var errorDescription: String? { text }
+
+    /// The first sentence of a problem, without its stop: a notice has no room for more.
+    static func brief(_ text: String) -> String {
+        let first = text.range(of: ". ").map { String(text[..<$0.lowerBound]) } ?? text
+        return first.hasSuffix(".") ? String(first.dropLast()) : first
+    }
 }
 
 // MARK: Keys
@@ -700,6 +707,8 @@ final class Dictation: ObservableObject {
     @Published private(set) var target: DictationTarget?
     /// The words have just gone in.
     @Published private(set) var written = false
+    /// Nothing in front took text, so the words went on the clipboard instead.
+    @Published private(set) var copied = false
 
     private let recorder = DictationRecorder()
     private let keys = DictationKeys()
@@ -738,7 +747,7 @@ final class Dictation: ObservableObject {
     private func deviceChanged() {
         guard phase == .listening else { return }
         cancel()
-        NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: "The microphone changed. Hold the key again"), hold: 3)
+        NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "The microphone changed", detail: "Hold the key again"), hold: 3)
     }
 
     var trigger: RingTrigger { RingTrigger(rawValue: SystemPrefs.shared.dictationKey) ?? .rightCommand }
@@ -792,11 +801,12 @@ final class Dictation: ObservableObject {
         do {
             try recorder.start()
         } catch {
-            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: error.localizedDescription), hold: 4)
+            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Dictation", detail: DictationProblem.brief(error.localizedDescription)), hold: 4)
             return
         }
         handsFree = false
         written = false
+        copied = false
         target = DictationTarget.front()
         startedAt = Date()
         phase = .listening
@@ -870,7 +880,7 @@ final class Dictation: ObservableObject {
             }
             guard answer.ok else {
                 DictationHUD.shared.hide()
-                NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle", title: "Dictation", detail: answer.error ?? "The words could not be written."), hold: 4)
+                NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle", title: "Dictation", detail: DictationProblem.brief(answer.error ?? "The words could not be written.")), hold: 4)
                 return
             }
             let words = answer.text ?? ""
@@ -879,10 +889,16 @@ final class Dictation: ObservableObject {
                 NoticeCenter.shared.post(.info(symbol: "waveform", title: "Dictation", detail: "No words were heard"), hold: 2.5)
                 return
             }
-            insert(words)
-            // The pill says it is done, then goes.
+            if insert(words) {
+                // The words are in no app, so the pill names none.
+                target = nil
+                copied = true
+                NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: "Copied your words", detail: "No text field here. Press ⌘V in one"), hold: 5)
+            }
+            // The pill says it is done, then goes. Without the panel that shows notices it is the
+            // only one to say that the words were copied, so that stays a little longer.
             written = true
-            DictationHUD.shared.hide(after: 0.8)
+            DictationHUD.shared.hide(after: copied ? 2 : 0.8)
         }
     }
 
@@ -906,29 +922,47 @@ final class Dictation: ObservableObject {
         do {
             try data.write(to: file, options: .atomic)
         } catch {
-            return .failure("The recording could not be saved for a moment. " + error.localizedDescription)
+            NSLog("Perch: a recording could not be saved: %@", error.localizedDescription)
+            return .failure("The recording could not be saved.")
         }
         return await ListenProcess.shared.text(file, models: models)
     }
 
-    private func insert(_ words: String) {
-        let text = Self.needsSpace(before: words) ? " " + words : words
+    /// Writes the words into the app in front. True when it is certain that nothing there takes
+    /// text: written into it they would be gone, so they went on the clipboard.
+    private func insert(_ words: String) -> Bool {
+        let field = Self.focused()
+        // A panel of Perch, such as the launcher or a note, has the keyboard while another app stays
+        // in front. The words are for the panel then, whatever is said of that app.
+        let ours = NSApp.windows.contains { $0.isKeyWindow }
+        if let field, !ours, DictationFocus(of: field).takesNoText, Self.copy(words) { return true }
+        let text = field.map { Self.needsSpace(before: words, in: $0) } == true ? " " + words : words
         let key = KeyNames.code(for: "v").map { CGKeyCode($0) } ?? CGKeyCode(kVK_ANSI_V)
         DispatchQueue.global(qos: .userInteractive).async {
             SnippetExpander.insert(text, key: key, source: Synthetic.source())
         }
+        return false
+    }
+
+    /// Puts the words on the clipboard, for this Mac only. They carry no mark that they are passing
+    /// through, so the clipboard history keeps them too, and the next copy does not lose them.
+    private static func copy(_ words: String) -> Bool {
+        let board = NSPasteboard.general
+        board.prepareForNewContents(with: .currentHostOnly)
+        return board.setString(words, forType: .string)
+    }
+
+    /// What has the keyboard, asked through Accessibility. Nil when the app in front does not say.
+    private static func focused() -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.25)
+        return AppWindows.element(system, kAXFocusedUIElementAttribute)
     }
 
     /// True when the character before the cursor is a letter, a digit or a mark, so the words
-    /// need a space in front. Asked through Accessibility; an app that does not say gets none.
-    private static func needsSpace(before words: String) -> Bool {
+    /// need a space in front. An app that does not say gets none.
+    private static func needsSpace(before words: String, in field: AXUIElement) -> Bool {
         guard let first = words.unicodeScalars.first, !CharacterSet.punctuationCharacters.contains(first) else { return false }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.25)
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
-        let field = focused as! AXUIElement
         var rangeValue: CFTypeRef?
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
@@ -951,7 +985,7 @@ final class Dictation: ObservableObject {
             NoticeCenter.shared.post(.info(symbol: "arrow.down.circle", title: "Dictation", detail: "The speech model is still on its way"), hold: 3)
             return
         case .missing, .failed:
-            NoticeCenter.shared.post(.info(symbol: "arrow.down.circle", title: "Dictation needs its speech model", detail: "Download it in Settings, Dictation"), hold: 4)
+            NoticeCenter.shared.post(.info(symbol: "arrow.down.circle", title: "Speech model missing", detail: "Download it in Settings, Dictation"), hold: 4)
             MenuPanel.shared.openSettings(.dictation)
             return
         }
@@ -961,7 +995,7 @@ final class Dictation: ObservableObject {
         case .authorized:
             break
         default:
-            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Perch may not use the microphone", detail: "Allow it in System Settings, Privacy & Security, Microphone"), hold: 5)
+            NoticeCenter.shared.post(.info(symbol: "mic.slash", title: "Microphone not allowed", detail: "Allow Perch in Privacy & Security"), hold: 5)
             Self.openMicrophoneSettings()
         }
     }
@@ -1006,6 +1040,51 @@ final class Dictation: ObservableObject {
     }
 }
 
+/// What has the keyboard when the words are ready, and whether it is certain that no text goes in.
+struct DictationFocus: Equatable {
+    /// The app in front, when what has the keyboard is its own and not a panel over it.
+    var app: String?
+    var role: String?
+    var subrole: String?
+    /// Whether it has a selection of text that can be set, as every text field has. Nil when the
+    /// app did not say.
+    var editable: Bool?
+
+    /// Apps of macOS whose lists use a key only to jump to an item. Everything else is written into
+    /// as before: an app that does not say what has the keyboard, and one where a list says little,
+    /// as chat apps pass keys on to their text field and the cells of a spreadsheet are text.
+    private static let apps: Set<String> = ["com.apple.finder", "com.apple.mail", "com.apple.Preview"]
+    private static let lists: Set<String> = [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole]
+    /// Finder's icons and the desktop. In other apps these can be anything.
+    private static let icons: Set<String> = [kAXScrollAreaRole, kAXGroupRole, kAXImageRole]
+
+    /// A file that is being renamed, a search field or a message that is being written has a role of
+    /// its own, so none of them counts here.
+    var takesNoText: Bool {
+        guard let app, Self.apps.contains(app), let role, editable == false, subrole != kAXSearchFieldSubrole else { return false }
+        return Self.lists.contains(role) || (app == FinderKeys.finder && Self.icons.contains(role))
+    }
+}
+
+extension DictationFocus {
+    @MainActor
+    init(of field: AXUIElement) {
+        var owner: pid_t = 0
+        guard let front = NSWorkspace.shared.frontmostApplication, AXUIElementGetPid(field, &owner) == .success, owner == front.processIdentifier else { return }
+        app = front.bundleIdentifier
+        // Any other app is not asked further, so the words are no slower there.
+        guard let app, Self.apps.contains(app) else { return }
+        role = AppWindows.text(field, kAXRoleAttribute)
+        subrole = AppWindows.text(field, kAXSubroleAttribute)
+        var settable: DarwinBoolean = false
+        switch AXUIElementIsAttributeSettable(field, kAXSelectedTextRangeAttribute as CFString, &settable) {
+        case .success: editable = settable.boolValue
+        case .attributeUnsupported, .noValue: editable = false
+        default: editable = nil
+        }
+    }
+}
+
 // MARK: Badge
 
 /// The pill at the bottom of every display while you dictate: the app the words go into, lines
@@ -1046,17 +1125,25 @@ final class DictationHUD: ObservableObject {
         }
     }
 
-    /// One panel per display, at the bottom middle, clear of the dock.
+    /// One panel per display, at the bottom middle, clear of the dock there. A dock that hides by
+    /// itself counts too: it comes up while you speak as soon as the pointer is at the bottom.
     private func layout() {
         let screens = NSScreen.screens
         while panels.count < screens.count { panels.append(make()) }
         while panels.count > screens.count { panels.removeLast().orderOut(nil) }
         for (panel, screen) in zip(panels, screens) {
             let area = screen.visibleFrame
-            let dock = screen == screens.first ? DockController.shared.reservedHeight : 0
-            let origin = NSPoint(x: (area.midX - Self.size.width / 2).rounded(), y: (area.minY + dock + 4).rounded())
+            let dock = screen == screens.first ? DockController.shared.barHeight : SecondaryDocks.shared.barHeight(on: screen)
+            let foot = Self.foot(of: screen.frame, visible: area, dock: dock)
+            let origin = NSPoint(x: (area.midX - Self.size.width / 2).rounded(), y: (foot + 4).rounded())
             panel.setFrame(NSRect(origin: origin, size: Self.size), display: false)
         }
+    }
+
+    /// Where the free part of a display begins: over the dock of macOS or over Perch's, whichever
+    /// is higher. Perch's stands on the very bottom of the display.
+    nonisolated static func foot(of screen: CGRect, visible: CGRect, dock: CGFloat) -> CGFloat {
+        max(visible.minY, screen.minY + dock)
     }
 
     private func make() -> NSPanel {
@@ -1123,7 +1210,7 @@ struct DictationPill: View {
 
     var body: some View {
         DictationPillContent(phase: dictation.phase, level: dictation.level, handsFree: dictation.handsFree,
-                             written: dictation.written, target: dictation.target)
+                             written: dictation.written, target: dictation.target, copied: dictation.copied)
     }
 }
 
@@ -1136,9 +1223,10 @@ struct DictationPillContent: View {
     let handsFree: Bool
     let written: Bool
     let target: DictationTarget?
+    var copied = false
 
     private var state: String {
-        if written { return "Done" }
+        if written { return copied ? "Copied" : "Done" }
         return phase == .writing ? "Writing" : "Listening"
     }
 

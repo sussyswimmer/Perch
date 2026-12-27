@@ -32,6 +32,8 @@ private struct LauncherField: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
         if field.stringValue != text { field.stringValue = text }
+        // While an answer streams in this comes with every piece of it, and the words stay the same.
+        guard field.placeholderAttributedString?.string != placeholder else { return }
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .foregroundColor: NSColor.white.withAlphaComponent(0.36),
             .font: NSFont.systemFont(ofSize: 19, weight: .regular),
@@ -46,6 +48,27 @@ private struct LauncherField: NSViewRepresentable {
             guard let field = note.object as? NSTextField else { return }
             parent.text = field.stringValue
         }
+    }
+}
+
+/// The text field with the words that stand in it while it is empty. In a conversation they follow
+/// the conversation, which has news of its own: the launcher does not say when it changes.
+private struct LauncherSearch: View {
+    @ObservedObject var launcher: Launcher
+    @ObservedObject var chat: AIChat
+
+    var body: some View {
+        LauncherField(text: $launcher.query, placeholder: placeholder)
+    }
+
+    private var placeholder: String {
+        if let prompt = launcher.prompt { return prompt.placeholder }
+        if launcher.chatting {
+            if chat.turns.isEmpty { return "Ask " + AIProvider.chosen.title + " anything" }
+            return chat.continuing ? "Reply to " + AIProvider.chosen.title : "Ask something else"
+        }
+        if let page = launcher.page { return page.placeholder }
+        return "Search for apps or commands…"
     }
 }
 
@@ -115,7 +138,6 @@ struct LauncherView: View {
 
     /// The room the floating buttons take at the bottom; lists end above it.
     private var footerRoom: CGFloat { Launcher.pillHeight + 16 }
-    @State private var copied = false
 
     var body: some View {
         let shape = Film.shape(Launcher.radius)
@@ -184,7 +206,7 @@ struct LauncherView: View {
                     .fixedSize()
             }
             // The field stays in the window while a form shows, so it can take the keys back.
-            LauncherField(text: $launcher.query, placeholder: placeholder)
+            LauncherSearch(launcher: launcher, chat: launcher.chat)
                 .frame(height: 28)
                 .frame(maxWidth: launcher.form == nil ? .infinity : 0)
                 .opacity(launcher.form == nil ? 1 : 0)
@@ -221,16 +243,6 @@ struct LauncherView: View {
         } else if launcher.page == nil, SystemPrefs.shared.aiAnswers, !launcher.query.hasPrefix("?") {
             hint(["⇥"], "Ask " + AIProvider.chosen.title)
         }
-    }
-
-    private var placeholder: String {
-        if let prompt = launcher.prompt { return prompt.placeholder }
-        if launcher.chatting {
-            if launcher.chat.turns.isEmpty { return "Ask " + AIProvider.chosen.title + " anything" }
-            return launcher.chat.continuing ? "Reply to " + AIProvider.chosen.title : "Ask something else"
-        }
-        if let page = launcher.page { return page.placeholder }
-        return "Search for apps or commands…"
     }
 
     private func hint(_ keys: [String], _ verb: String) -> some View {
@@ -457,7 +469,7 @@ struct LauncherView: View {
                 HStack(spacing: 8) {
                     LauncherIconView(icon: .symbol("sparkles"), size: 18, plate: Film.lifted)
                     Text("AI Chat").font(.system(size: 13)).foregroundStyle(Film.ink.opacity(0.85))
-                    Text(chatSource).font(.system(size: 13)).foregroundStyle(Film.label).lineLimit(1)
+                    ChatSource(chat: launcher.chat).font(.system(size: 13)).foregroundStyle(Film.label).lineLimit(1)
                 }
                 .padding(.leading, 9)
                 .padding(.trailing, 13)
@@ -499,28 +511,7 @@ struct LauncherView: View {
     @ViewBuilder
     private var doing: some View {
         if launcher.chatting {
-            pill {
-                HStack(spacing: 0) {
-                    if launcher.chat.busy {
-                        pillButton("Stop", keys: [], strong: true, first: true) { launcher.chat.cancel() }
-                    } else {
-                        let typed = !launcher.query.trimmingCharacters(in: .whitespaces).isEmpty
-                        if typed || launcher.chat.lastAnswer.isEmpty {
-                            pillButton("Ask", keys: ["↩"], strong: typed, first: true) { launcher.send() }
-                        } else {
-                            pillButton("Paste Answer", keys: ["⌘", "↩"], strong: true, first: true) { launcher.pasteAnswer() }
-                        }
-                    }
-                    if !launcher.chat.busy, !launcher.chat.lastAnswer.isEmpty {
-                        pillButton(copied ? "Copied" : "Copy", keys: [], strong: false, first: false) { copyAnswer() }
-                        pillButton(launcher.chat.continuing ? "In Chat" : "Continue in Chat", keys: [], strong: false, first: false) {
-                            launcher.chat.continuing = true
-                            launcher.focusField()
-                        }
-                    }
-                }
-                .padding(.trailing, 5)
-            }
+            pill { ChatButtons(chat: launcher.chat, typed: !launcher.query.trimmingCharacters(in: .whitespaces).isEmpty) }
         } else if let form = launcher.form {
             pill {
                 Button { launcher.submitForm() } label: {
@@ -567,22 +558,70 @@ struct LauncherView: View {
         }
     }
 
-    /// Which provider and model the chat uses.
-    private var chatSource: String {
-        guard let turn = launcher.chat.turns.last else { return AIProvider.chosen.title }
+    /// A button box in the bar at the bottom: raised and rounded, with a hairline edge. Its corner
+    /// is the window's less the space around it.
+    private func pill<Inside: View>(@ViewBuilder _ inside: () -> Inside) -> some View {
+        inside()
+            .frame(height: Launcher.pillHeight)
+            .filmPane(Film.raised, radius: Film.Radius.m)
+            .fixedSize()
+    }
+}
+
+// MARK: The bar of a conversation
+
+// An answer begins, grows and ends without the launcher hearing of it. These two parts of the bar
+// watch the conversation itself, and the rest of the window is not drawn again with every word.
+
+/// Which provider and model the chat uses.
+private struct ChatSource: View {
+    @ObservedObject var chat: AIChat
+
+    var body: some View { Text(name) }
+
+    private var name: String {
+        guard let turn = chat.turns.last else { return AIProvider.chosen.title }
         // A long model name would push into the buttons on the right.
         return turn.model.isEmpty || turn.model.count > 24 ? turn.provider.title : turn.provider.title + " · " + turn.model
+    }
+}
+
+/// Stop while an answer is on its way. After it, Ask, or what can be done with the answer.
+private struct ChatButtons: View {
+    @ObservedObject var chat: AIChat
+    /// Something is typed in the field.
+    let typed: Bool
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if chat.busy {
+                button("Stop", strong: true, first: true) { chat.cancel() }
+            } else if typed || chat.lastAnswer.isEmpty {
+                button("Ask", keys: ["↩"], strong: typed, first: true) { Launcher.shared.send() }
+            } else {
+                button("Paste Answer", keys: ["⌘", "↩"], strong: true, first: true) { Launcher.shared.pasteAnswer() }
+            }
+            if !chat.busy, !chat.lastAnswer.isEmpty {
+                button(copied ? "Copied" : "Copy") { copyAnswer() }
+                button(chat.continuing ? "In Chat" : "Continue in Chat") {
+                    chat.continuing = true
+                    Launcher.shared.focusField()
+                }
+            }
+        }
+        .padding(.trailing, 5)
     }
 
     private func copyAnswer() {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(launcher.chat.lastAnswer, forType: .string)
+        NSPasteboard.general.setString(chat.lastAnswer, forType: .string)
         copied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
     }
 
-    /// One command inside a footer pill: its name, then its keys when it has some.
-    private func pillButton(_ title: String, keys: [String], strong: Bool, first: Bool, action: @escaping () -> Void) -> some View {
+    /// One command inside the pill: its name, then its keys when it has some.
+    private func button(_ title: String, keys: [String] = [], strong: Bool = false, first: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Text(title)
@@ -597,15 +636,6 @@ struct LauncherView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    /// A button box in the bar at the bottom: raised and rounded, with a hairline edge. Its corner
-    /// is the window's less the space around it.
-    private func pill<Inside: View>(@ViewBuilder _ inside: () -> Inside) -> some View {
-        inside()
-            .frame(height: Launcher.pillHeight)
-            .filmPane(Film.raised, radius: Film.Radius.m)
-            .fixedSize()
     }
 }
 

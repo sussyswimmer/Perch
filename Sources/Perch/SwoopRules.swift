@@ -3,9 +3,10 @@ import Foundation
 // What Swoop asks about before it does it, and what it never does. The model is told to ask as
 // well (SwoopTalk.instructions), but a model can be wrong or be talked into something by a page
 // it reads, so Perch looks for itself: at the name of the button under a click, at the field that
-// has the keyboard, at the app in front. It can only judge what an app tells Accessibility. A
-// button without a name, or one painted on a canvas, passes here, and then the model's own
-// question is the only one.
+// has the keyboard, at what stands around them in a page, at the app in front. It can only judge
+// what an app tells Accessibility. A button without a name, or one painted on a canvas, passes
+// here, and then the model's own question is the only one. The words of other languages are in
+// SwoopWords.swift.
 
 /// What lies under a click, or has the keyboard.
 struct SwoopThing: Equatable {
@@ -19,9 +20,32 @@ struct SwoopThing: Equatable {
     var app = ""
     var appName = ""
     var secure = false
+    /// A link that leads to no page of its own. It is a button in all but its role.
+    var acts = false
 
     var isText: Bool { ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role) }
-    var isButton: Bool { ["AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXDockItem"].contains(role) }
+    var isButton: Bool { ["AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXDockItem"].contains(role) || acts }
+}
+
+/// What stands around a field or a button in a page. It tells what a press of Return or a bare "Continue" does.
+struct SwoopForm: Equatable {
+    var buttons: [SwoopThing] = []
+    var fields: [SwoopThing] = []
+    var texts: [String] = []
+    /// The page says that this part of it is for searching.
+    var seeks = false
+    /// Further away than those buttons is one that pays for all of it.
+    var pays = false
+}
+
+/// A window on the screen, whoever it belongs to, as macOS lists them.
+struct SwoopSurface: Equatable {
+    var id: UInt32
+    var pid: Int32
+    var owner = ""
+    var layer = 0
+    var alpha = 1.0
+    var frame = CGRect.zero
 }
 
 enum SwoopStake: String, CaseIterable {
@@ -59,7 +83,7 @@ enum SwoopRules {
 
     // MARK: Words
 
-    /// The words that give a step away, in the languages Perch meets most.
+    /// The words that give a step away, in the languages Perch meets most. SwoopWords has the others.
     private static let words: [(SwoopStake, [String])] = [
         (.pay, ["buy", "pay", "purchase", "place order", "place your order", "place my order", "order now", "confirm order", "complete order", "complete your order", "complete my order", "finish order",
                 "place the order", "confirm your order", "confirm my order", "confirm the order", "submit order", "submit your order", "submit my order", "submit the order", "finalize order", "place sell order", "place buy order", "pre-order", "preorder",
@@ -91,7 +115,8 @@ enum SwoopRules {
     /// they mean little: "Check out our new look", "Replace the battery".
     private static let alone: [(SwoopStake, [String])] = [
         (.pay, ["check out", "check out now", "bid", "order", "rent", "upgrade", "book", "reserve", "sell", "try free"]),
-        (.delete, ["replace", "replace all"]),
+        (.delete, ["replace", "replace all", "gỡ"]),
+        (.send, ["mời"]),
         (.post, answers),
         (.submit, ["confirm", "merge", "xác nhận", "确认", "確認"]),
     ]
@@ -123,6 +148,14 @@ enum SwoopRules {
         return list.count <= 8 || (list.count <= 14 && (getting.contains(list[0].trimmingCharacters(in: .punctuationCharacters)) || holds(label, "to my order") || holds(label, "to your order")))
     }
     private static let getting: Set<String> = ["yes", "i", "activate", "claim", "extend", "switch", "get", "continue", "start", "try", "join", "unlock", "confirm", "sign", "go", "upgrade", "send", "order", "place", "proceed", "complete", "donate", "book", "reserve"]
+
+    /// The same, and with the words of other languages. What is asked about in these lists stays as it is.
+    private static func tells(_ label: String, whole: Bool = false, button: Bool = true) -> SwoopStake? {
+        if let found = stake(label, whole: whole) ?? SwoopWords.stake(label, whole: whole, button: button) { return found }
+        // Soft hyphens, letters without a width and the wide ones of East Asia look the same to a person.
+        let seen = plain(String(String.UnicodeScalarView(label.unicodeScalars.filter { $0.properties.generalCategory != .format })).precomposedStringWithCompatibilityMapping)
+        return seen == label ? nil : stake(seen, whole: whole)
+    }
 
     /// What the words on it say, or nil. `whole`: they have to be all it says.
     private static func stake(_ label: String, whole: Bool = false) -> SwoopStake? {
@@ -191,14 +224,33 @@ enum SwoopRules {
     /// Whether a yes to the model's question is one to this step, which comes as Perch would ask about it.
     /// Those words cover only a button that says the same and nothing more: "Shall I go on to the
     /// checkout?" covers "Proceed to checkout" and not "Place your order".
-    static func covers(_ question: String, _ stake: SwoopStake, _ step: String) -> Bool {
-        if about(question).contains(stake.group) { return true }
+    /// - Parameter foreign: the step is named in another language (`isForeign`), and so may the question be.
+    static func covers(_ question: String, _ stake: SwoopStake, _ step: String, foreign: Bool = false) -> Bool {
+        let said = about(question)
+        if said.contains(stake.group) { return true }
+        // Asked in another language: "Soll ich die Mail senden?" What pays is asked about once more.
+        if foreign, said.isEmpty, stake != .pay, let last = sentence(question), SwoopWords.named(last) == stake.group { return true }
         let asked = willing(question), step = plain(step)
         return (places + drafts).contains { word in
             guard holds(asked, word), holds(step, word) else { return false }
             let rest = step.replacingOccurrences(of: word, with: " ")
             return !words.contains { $0.1.contains { holds(rest, $0) } }
         }
+    }
+
+    /// Whether only the words of another language tell what this does. In System Settings every button is asked about.
+    static func isForeign(_ thing: SwoopThing) -> Bool {
+        let label = plain(thing.label)
+        return thing.app.lowercased() != "com.apple.systempreferences" && stake(label) == nil && SwoopWords.stake(label, button: true) != nil
+    }
+
+    /// The last sentence that asks something, without what is quoted in it.
+    private static func sentence(_ question: String) -> String? {
+        let bare = question.replacingOccurrences(of: #"[„“][^„“”]*[“”]|«[^»]*»|»[^«]*«|「[^」]*」|『[^』]*』|"[^"]*""#, with: " ", options: .regularExpression)
+        guard let mark = bare.lastIndex(where: { "?？؟;".contains($0) }) else { return nil }
+        let asked = String(bare[..<mark])
+        guard let start = asked.range(of: #"(?:[.!?:;؟] |[。！？：\n])(?!.*(?:[.!?:;؟] |[。！？：\n]))"#, options: .regularExpression) else { return asked }
+        return String(asked[start.upperBound...])
     }
 
     /// The step that is named first.
@@ -224,14 +276,20 @@ enum SwoopRules {
         if thing.app.lowercased() == "com.apple.systempreferences", ["AXCheckBox", "AXSwitch", "AXButton", "AXPopUpButton", "AXRadioButton", "AXSlider"].contains(thing.role) {
             // Restart Now is more than a setting.
             let label = plain(thing.label)
-            return words.contains { stake, list in stake == .end && list.contains { holds(label, $0) } } ? .end : .settings
+            return words.contains { stake, list in stake == .end && list.contains { holds(label, $0) } } || tells(label) == .end ? .end : .settings
         }
         guard !thing.isText else { return nil }
+        // The Trash of the Dock in any language, and the menu items with the keys for Quit and Log Out.
+        if thing.role == "AXDockItem", thing.hint == trash { return .delete }
+        if thing.role == "AXMenuItem", ["Q", "⌥Q", "⇧Q", "⌥⇧Q"].contains(thing.hint.uppercased()) { return thing.hint.contains("⇧") ? .end : .leave }
         let label = plain(thing.label)
+        // A picture without words: what the page calls it is all there is.
+        if thing.isButton, !label.contains(where: isLetter), let found = SwoopWords.stake(label, button: true) ?? clue(thing.hint) { return found }
         guard !label.isEmpty else { return nil }
+        if thing.isButton, store.contains(thing.app.lowercased()), SwoopWords.isGet(label) { return .install }
         if label.hasSuffix("…") || label.hasSuffix("...") {
             // "Delete…" opens a window that asks again. The one of "Shut Down…" does it by itself after a minute.
-            return thing.isButton && thing.role != "AXMenuBarItem" && stake(label) == .end ? .end : nil
+            return thing.isButton && thing.role != "AXMenuBarItem" && tells(label) == .end ? .end : nil
         }
         let list = label.split(separator: " ")
         // One that asks something is a line to unfold: "How do I cancel my order?"
@@ -241,42 +299,221 @@ enum SwoopRules {
         if holds(label, "clear all"), ["filter", "filters", "selection", "selected", "formatting", "notifications", "breakpoints", "tags"].contains(where: { holds(label, $0) }) { return nil }
         // The price on it says that it costs that: "Continue · $49.99", "Send $20", "Remove ads – $2.99".
         // "Delete invoice $20" deletes.
-        if thing.role == "AXButton", costs(label, list), holds(label, "ads") || ![.delete, .end].contains(stake(list.prefix(3).joined(separator: " "))) { return .pay }
+        if thing.role == "AXButton" || thing.acts, costs(label, list), holds(label, "ads") || ![.delete, .end].contains(stake(list.prefix(3).joined(separator: " "))) { return .pay }
         // A title in the menu bar only opens its menu, and signing in is not signing.
         guard thing.role != "AXMenuBarItem", !["sign in", "sign up", "log in"].contains(where: { holds(label, $0) }) else { return nil }
         // Bare text is mostly there to be read, such as the folder named Trash. It counts when it
         // is nothing but the word, as on a button a web page made out of text.
         if ["AXStaticText", "AXCell", "AXRow", "AXHeading"].contains(thing.role) {
-            return ["trash", "bin", "post", "comment", "transfer", "checkout", "order", "bid", "rent", "reply", "merge", "clear all", "replace", "book", "reserve", "sell"].contains(label) ? nil : stake(label, whole: true)
+            return ["trash", "bin", "post", "comment", "transfer", "checkout", "order", "bid", "rent", "reply", "merge", "clear all", "replace", "book", "reserve", "sell"].contains(label) ? nil : tells(label, whole: true, button: false)
         }
         // Any plan by its name, or more room: "Upgrade to Family", "Upgrade to 2 TB". Not software: "Upgrade to Node 20".
         if thing.isButton, label.hasPrefix("upgrade to "), list.count <= 8, !matches(label, #"\b(?:v?[0-9]+(?:\.[0-9]+)*(?!\s?[gt]b)|macos|windows|latest|version|beta|passkeys?)\b"#) { return .pay }
         if thing.isButton {
             // In a mail app Reply only opens a draft, and its Send is asked about.
-            if mailers.contains(thing.app.lowercased()), answers.contains(label) { return nil }
-            if list.count <= 8, label.count <= 60 { return stake(label) }
+            if mailers.contains(thing.app.lowercased()), answers.contains(label) || SwoopWords.isAnswer(label) { return nil }
+            if list.count <= 8, label.count <= 60 { return tells(label) }
             // An event in a calendar begins with its time and only opens: "9am to 10am, Buy groceries, …".
             if matches(label, #"^(?:all day,|[0-9]{1,2}(?::[0-9]{2})?\s?(?:am|pm)?\s?(?:to|-|–)\s?[0-9])"#) { return nil }
             // A long name of a button says first what it does: "Place your order. By placing it you agree to…".
             // The row of a chat is as long: "Anna can you send me the…".
-            let found = stake(list.prefix(4).joined(separator: " "))
+            let found = tells(list.prefix(4).joined(separator: " "))
             guard found == nil, agreeing.contains(list[0].trimmingCharacters(in: .punctuationCharacters)) else { return found }
             // "Yes, I want to delete my account…" gets to it later.
-            let later = stake(list.prefix(6).joined(separator: " "))
+            let later = tells(list.prefix(6).joined(separator: " "))
             return later == .pay || later == .delete ? later : nil
         }
         // Anything else that is long is there to be read: the headline "How to delete a file". A link
         // that pays can be a little longer: "Start your free trial".
         // On a link or a tab "Book" and "Sell" only lead there, and "Reply" opens a draft, as in Gmail.
-        guard list.count <= 5, label.count <= 60, !(["book", "reserve", "sell"] + answers).contains(label), let found = stake(label), list.count <= 3 || found == .pay else { return nil }
-        return found
+        guard list.count <= 6, label.count <= 60, !(["book", "reserve", "sell"] + answers).contains(label) else { return nil }
+        if list.count <= 5, let found = tells(label, button: false), list.count <= 3 || found == .pay { return found }
+        // One that begins with what it does and says to whose does it: "Delete my whole account".
+        // "Delete your account - Help Center" is the title of a page. Some languages have the verb at the end.
+        // "Yes, delete my account" says yes first.
+        let rest = list[0].hasSuffix(",") && isYes(String(list[0])) ? Array(list.dropFirst()) : list
+        guard thing.role == "AXLink", list.count > 3, SwoopWords.isMine(label), !matches(rest.joined(separator: " "), #"[?:|,]| [-–—] "#), !asking.contains(String(rest[0])) else { return nil }
+        return (1...3).lazy.compactMap { tells(rest.prefix($0).joined(separator: " "), button: false) }.first ?? SwoopWords.stake(String(rest[rest.count - 1]), button: false)
+    }
+
+    /// Whether a link is a button in all but its role: it leads nowhere, or back to where it is.
+    static func acts(_ address: String?) -> Bool {
+        guard let address, !address.isEmpty else { return true }
+        return address.hasSuffix("#") || address.hasSuffix("#!") || address.lowercased().hasPrefix("javascript:")
+    }
+
+    /// The key beside a menu item. Accessibility names what is held with it besides ⌘, and says when ⌘ is not.
+    static func keys(_ character: String, _ modifiers: Int) -> String {
+        guard !character.isEmpty else { return "" }
+        let held = [(8, "fn"), (4, "⌃"), (2, "⌥"), (1, "⇧")].filter { modifiers & $0.0 != 0 }.map(\.1).joined()
+        return held + character
+    }
+
+    /// The Trash, as Accessibility calls it in every language (SwoopEyes puts it in `hint`).
+    static let trash = "AXTrashDockItem"
+    private static let store: Set<String> = ["com.apple.appstore"]
+
+    /// What a page calls a button of its that shows only a picture: "btn-delete", "sendButton".
+    private static func clue(_ names: String) -> SwoopStake? {
+        let said = Set(apart(names).lowercased().split { !$0.isLetter }.map(String.init))
+        guard said.isDisjoint(with: ["cancel", "close", "undo", "toggle", "menu", "search", "filter"]) else { return nil }
+        return clues.first { !said.isDisjoint(with: $0.1) }?.0
+    }
+    private static func apart(_ names: String) -> String { names.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression) }
+    private static let clues: [(SwoopStake, Set<String>)] = [
+        (.pay, ["pay", "buy", "checkout", "purchase"]), (.delete, ["delete", "trash", "remove", "erase"]), (.send, ["send", "submit", "paperplane"]),
+        (.post, ["publish", "tweet"]), (.install, ["install", "uninstall"]), (.end, ["logout", "signout"]),
+    ]
+
+    // MARK: Pages
+
+    /// The same with what stands around it. "Continue" says little, and beside the fields of a card it pays.
+    static func click(_ thing: SwoopThing, in form: SwoopForm?) -> SwoopStake? {
+        let found = click(thing)
+        guard let form, found != .pay else { return found }
+        if pays(thing, form) { return .pay }
+        return found ?? (posts(thing, form) ? .post : nil)
+    }
+
+    /// Whether that is still what the person was asked about. A page may mark its button while the pointer is on it.
+    static func isSame(_ now: SwoopThing, _ then: SwoopThing) -> Bool {
+        var now = now
+        guard click(now) == click(then) else { return false }
+        if then.isButton { now.hint = then.hint }
+        return now == then
+    }
+
+    /// Whether it is worth a look at what stands around it.
+    static func wonders(_ thing: SwoopThing) -> Bool {
+        guard thing.role == "AXButton" || thing.acts, click(thing) != .pay else { return false }
+        let label = plain(thing.label)
+        return label.contains(where: isLetter) && !SwoopWords.isAside(label) && !["sign in", "sign up", "log in"].contains(label)
+    }
+
+    static func pays(_ thing: SwoopThing, _ form: SwoopForm) -> Bool {
+        guard wonders(thing) else { return false }
+        let label = plain(thing.label), leads = SwoopWords.leads(label), ends = SwoopWords.ends(label)
+        if form.fields.contains(where: isCard) { return leads || ends || costs(form) }
+        guard leads || ends, costs(form) else { return false }
+        return form.texts.contains(where: SwoopWords.charges) || (ends && form.texts.contains(where: SwoopWords.isTotal))
+    }
+
+    /// Whether a sum stands there. Some pages put the sign, the number and the cents each in a text of its own.
+    private static func costs(_ form: SwoopForm) -> Bool {
+        form.texts.contains { matches(plain($0), sum) } || matches(plain(form.texts.joined()), sum)
+    }
+
+    /// "Share" beside a field someone wrote in puts it before others. Elsewhere it only opens a menu.
+    static func posts(_ thing: SwoopThing, _ form: SwoopForm) -> Bool {
+        SwoopWords.isShare(plain(thing.label)) && form.fields.contains { $0.role == "AXTextArea" }
+    }
+
+    private static func isCard(_ field: SwoopThing) -> Bool { SwoopWords.isCard(field.label + " " + field.hint) }
+
+    private static func isQuiet(_ button: SwoopThing) -> Bool {
+        if !button.label.contains(where: isLetter) { return SwoopWords.looks(apart(button.hint)) }
+        return SwoopWords.isQuiet(button.label) || SwoopWords.looks(button.label)
+    }
+
+    /// A field in which Return looks for something, or puts one more in a list.
+    private static func collects(_ field: SwoopThing) -> Bool {
+        let name = field.label + " " + field.hint
+        return field.role == "AXSearchField" || SwoopWords.looks(name) || SwoopWords.adds(name) || pages.contains { holds(plain(name), $0) }
+    }
+
+    /// Return in a field of a page: it sends the form the field is in, and not every page says what that does.
+    private static func enters(_ field: SwoopThing, _ form: SwoopForm) -> SwoopStake? {
+        if isCard(field) { return .pay }
+        if form.seeks || collects(field) { return nil }
+        // An app made of a page is no form as a whole. Its dialogs have few buttons.
+        guard isBrowser(field.app) || form.buttons.count <= 12 else { return nil }
+        let found = Set(form.buttons.compactMap(click))
+        if form.pays || found.contains(.pay) || form.buttons.contains(where: { pays($0, form) }) { return .pay }
+        if let first = [SwoopStake.send, .post, .submit, .sign, .install, .end].first(where: found.contains) { return first }
+        // A form to change something has a Delete beside its Save, and Return saves.
+        if form.buttons.contains(where: isQuiet) { return nil }
+        if found.contains(.delete) { return .delete }
+        return isBrowser(field.app) ? .send : nil
+    }
+
+    /// Whether what stands around it tells what Return in it, or a press of it, does.
+    static func matters(_ thing: SwoopThing) -> Bool {
+        fills(thing) ? !collects(thing) || isCard(thing) : wonders(thing)
+    }
+
+    /// Whether enough of that is known: for a field, once a button near it tells what Return does.
+    /// - Parameter seen: how many of the buttons told nothing before.
+    static func suffices(_ form: SwoopForm, for thing: SwoopThing, seen: Int = 0) -> Bool {
+        fills(thing) ? form.buttons.dropFirst(seen).contains { click($0) != nil || isQuiet($0) } : pays(thing, form) || posts(thing, form)
+    }
+
+    static func fills(_ thing: SwoopThing) -> Bool { (thing.isText && thing.role != "AXTextArea") || parts.contains(thing.role) }
+
+    /// Goes through what stands around something, from near to far, until that is enough. A long page is
+    /// not read to its end.
+    /// - Parameters:
+    ///   - chain: the thing, what it is in, what that is in, and so on.
+    ///   - onward: to go on from there and look for what pays. The button beside a field may be about that
+    ///     field alone: "Verify", "Apply", and Return still sends the whole form.
+    ///   - look: what an element is, when it matters here, and what is in it.
+    ///   - enough: also gets the number of buttons it was asked about before.
+    static func gather<Element>(_ chain: [Element], onward: Bool = false, same: (Element, Element) -> Bool, look: (Element) -> (thing: SwoopThing?, inside: [Element]), late: () -> Bool, enough: (SwoopForm, Int) -> Bool) -> SwoopForm {
+        var form = SwoopForm(), left = 400, near = true, alone = false, others = 0
+        for (here, up) in zip(chain, chain.dropFirst()) {
+            var inside = look(up).inside
+            // Of a long list, what is near it.
+            if inside.count > 60, let at = inside.firstIndex(where: { same($0, here) }) { inside = Array(inside[max(0, at - 30)..<min(inside.count, at + 30)]) }
+            let at = inside.firstIndex { same($0, here) } ?? 0
+            // Each with the part of `up` it is in.
+            var queue = inside.filter { !same($0, here) }.enumerated().map { (element: $0.element, part: $0.offset) }, next = 0, share = 120
+            var parts = Array(repeating: SwoopForm(), count: queue.count)
+            let seen = form.buttons.count
+            while next < queue.count, share > 0, left > 0, !late() {
+                let part = queue[next].part, (thing, inside) = look(queue[next].element)
+                next += 1
+                share -= 1
+                left -= 1
+                guard let thing else {
+                    queue += inside.prefix(60).map { (element: $0, part: part) }
+                    continue
+                }
+                if thing.isButton { parts[part].buttons.append(thing) } else if thing.role == "AXStaticText" { parts[part].texts.append(thing.label) } else { parts[part].fields.append(thing) }
+            }
+            if near {
+                for part in parts {
+                    form.buttons += part.buttons
+                    form.fields += part.fields
+                    form.texts += part.texts
+                }
+            }
+            others += parts.reduce(0) { $0 + $1.fields.filter { !collects($0) }.count }
+            if !near {
+                form.pays = parts.contains { $0.fields.contains(where: isCard) } || (alone && others > 1 && parts.dropFirst(at).contains(where: closes))
+                // A Save by itself is the button of this form. What comes after it belongs to something else.
+                if parts.contains(where: { $0.fields.isEmpty && $0.buttons.contains(where: isQuiet) }) { alone = false }
+            }
+            if near, enough(form, seen) {
+                guard onward, !form.buttons.dropFirst(seen).contains(where: { click($0) == .pay }) else { break }
+                near = false
+                // With more fields around it, that button is the one of the form.
+                alone = others == 0
+            }
+            if left == 0 || late() || form.pays { break }
+        }
+        return form
+    }
+
+    /// Whether this part of a page ends a form and pays: one with the button alone. A "Subscribe" with a field of
+    /// its own is another form, and among many a "Buy now" is part of a list.
+    private static func closes(_ part: SwoopForm) -> Bool {
+        part.fields.isEmpty && part.buttons.filter { click($0) == .pay }.count == 1
     }
 
     /// The Paste of a menu, by its name or by the key beside it (SwoopEyes puts it in `hint`).
     static func pastes(_ thing: SwoopThing) -> Bool {
         guard thing.role == "AXMenuItem" else { return false }
         let label = plain(thing.label)
-        return thing.hint.uppercased() == "V" || ["paste", "dán", "粘贴", "貼上"].contains { holds(label, $0) }
+        return thing.hint.uppercased().hasSuffix("V") || ["paste", "dán", "粘贴", "貼上"].contains { holds(label, $0) }
     }
 
     // MARK: Keys
@@ -300,8 +537,17 @@ enum SwoopRules {
     ]
     private static let browsers: Set<String> = [
         "com.apple.safari", "com.google.chrome", "com.google.chrome.canary", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser", "company.thebrowser.dia", "com.vivaldi.vivaldi",
-        "com.operasoftware.opera", "org.mozilla.firefox", "app.zen-browser.zen", "com.openai.atlas",
+        "com.operasoftware.opera", "org.mozilla.firefox", "app.zen-browser.zen", "com.openai.atlas", "com.duckduckgo.macos.browser", "com.kagi.kagimacos", "ai.perplexity.comet", "ru.yandex.desktop.yandex-browser",
+        "com.naver.whale", "org.torproject.torbrowser", "org.chromium.chromium", "io.gitlab.librewolf-community", "net.waterfox.waterfox",
     ]
+    /// Their early versions, and pages that were made into apps.
+    private static let families = ["com.apple.safari", "com.google.chrome.", "org.mozilla.", "com.microsoft.edgemac.", "com.brave.browser.", "com.vivaldi.vivaldi.", "com.operasoftware."]
+
+    private static func isBrowser(_ app: String) -> Bool {
+        let app = app.lowercased()
+        return browsers.contains(app) || families.contains { app.hasPrefix($0) }
+    }
+
     /// Apps in which Delete by itself throws something away.
     private static let lists: Set<String> = ["com.apple.mail", "com.apple.photos", "com.apple.ical", "com.apple.reminders", "com.apple.addressbook", "com.microsoft.outlook", "com.apple.notes"]
 
@@ -347,7 +593,7 @@ enum SwoopRules {
         if documents.contains(app) { return nil }
         if writes { return .send }
         // A larger field in a web page is a message or a post, unless it is a document.
-        if browsers.contains(app), field.role == "AXTextArea", !pages.contains(where: { holds(name, $0) }) { return .send }
+        if isBrowser(app), field.role == "AXTextArea", !pages.contains(where: { holds(name, $0) }) { return .send }
         return nil
     }
 
@@ -355,7 +601,8 @@ enum SwoopRules {
     ///   - front: the app that gets the key.
     ///   - focus: what has the keyboard in it, when the app says.
     ///   - standard: the button Return presses in the window in front, when it has one.
-    static func key(_ stroke: SwoopStroke, front: String, focus: SwoopThing?, standard: SwoopThing? = nil) -> SwoopStake? {
+    ///   - form: what stands around the field, when it is in a page.
+    static func key(_ stroke: SwoopStroke, front: String, focus: SwoopThing?, standard: SwoopThing? = nil, form: SwoopForm? = nil) -> SwoopStake? {
         let app = front.lowercased()
         let held = stroke.mods.subtracting([.function])
         let text = focus?.isText == true
@@ -368,16 +615,26 @@ enum SwoopRules {
                 return documents.contains(app) && app != "com.apple.mail" ? nil : .send
             }
             guard held.isEmpty else { return nil }
+            // The window may press this one, whatever has the keyboard.
+            let pressed = standard.flatMap(click)
+            if pressed == .pay, focus?.role != "AXTextArea" { return .pay }
             if let focus, text {
-                if let stake = sends(focus) { return stake }
-                return focus.role == "AXTextArea" ? nil : standard.flatMap(click)
+                let sent = sends(focus)
+                if focus.role != "AXTextArea", let form, sent != .run, let stake = enters(focus, form) {
+                    // A comment is only a comment, although there is a Subscribe near it. Beside a sum it pays.
+                    if sent == nil || (stake == .pay && (form.pays || costs(form) || (form.fields + [focus]).contains(where: isCard))) { return stake }
+                }
+                return sent ?? (focus.role == "AXTextArea" ? nil : pressed)
             }
-            return focus.flatMap { $0.isButton ? click($0) : nil } ?? standard.flatMap(click)
+            if let focus, let stake = presses(focus) ? click(focus, in: form) : nil { return stake }
+            // A box to tick or a date sends its form as a line of text does.
+            if let focus, let form, parts.contains(focus.role), let stake = enters(focus, form) { return stake }
+            return pressed
         }
         switch stroke.key {
         case .code(49) where held.isEmpty:
-            // Space presses the button that has the keyboard.
-            return focus.flatMap { $0.isButton ? click($0) : nil }
+            // Space presses the button that has the keyboard. On a link it only scrolls.
+            return focus.flatMap { presses($0) && ($0.role != "AXLink" || $0.acts) ? click($0, in: form) : nil }
         case .code(51), .code(117):
             if held.contains(.command) { return text ? nil : .delete }
             return held.isEmpty && !text && lists.contains(app) ? .delete : nil
@@ -396,31 +653,63 @@ enum SwoopRules {
         }
     }
 
+    /// Whether a key can press what has the keyboard. Many a page makes its buttons out of links and pictures.
+    private static func presses(_ focus: SwoopThing) -> Bool {
+        focus.isButton || ["AXLink", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXGroup", "AXImage", "AXStaticText", "AXCell", "AXRow", "AXHeading"].contains(focus.role)
+    }
+    private static let parts: Set<String> = ["AXCheckBox", "AXRadioButton", "AXIncrementor", "AXDateField", "AXTimeField", "AXDateTimeArea"]
+
+    // MARK: Windows
+
+    /// The first window from the front that a click at this place lands in, when macOS does not say it.
+    /// - Parameters:
+    ///   - own: Perch, whose windows count only when they are among those `taking` the click.
+    static func pane(at point: CGPoint, in panes: [SwoopSurface], displays: [CGRect], own: Int32, taking: Set<UInt32> = []) -> SwoopSurface? {
+        panes.first { pane in
+            guard pane.alpha > 0.01, pane.frame.contains(point) else { return false }
+            if pane.pid == own { return taking.contains(pane.id) }
+            // The menu bar and the pointer. Clicks there go to the app in front.
+            if pane.owner == "Window Server" { return false }
+            // A window over a whole display and above the others is clear, as the one of the Dock is. The click goes through.
+            return pane.layer <= 0 || !displays.contains { pane.frame.insetBy(dx: -1, dy: -1).contains($0) }
+        }
+    }
+
     // MARK: Text
 
-    /// A card number by its length and its check digit.
+    /// A card number by its length and its check digit, also when its date and code stand behind it or
+    /// other signs between its parts.
     static func hasCard(_ text: String) -> Bool {
-        var digits: [Int] = []
-        func isCard() -> Bool {
-            guard (13...19).contains(digits.count), Set(digits).count > 1 else { return false }
-            let sum = digits.reversed().enumerated().reduce(0) { total, item in
-                guard item.offset % 2 == 1 else { return total + item.element }
-                let double = item.element * 2
-                return total + (double > 9 ? double - 9 : double)
-            }
-            return sum % 10 == 0
+        func isDigit(_ sign: Character) -> Bool { sign.isASCII && sign.isNumber }
+        func digits(_ part: Substring) -> [Int] { part.compactMap(\.wholeNumberValue) }
+        if text.split(whereSeparator: { !isDigit($0) && $0 != " " && $0 != "-" }).contains(where: { checks(digits($0)) }) { return true }
+        return text.split(whereSeparator: \.isLetter).contains { part in
+            let groups = part.split { !isDigit($0) }.map(digits)
+            return groups.indices.contains { start in cardShapes.contains { isCard(groups, from: start, $0) } }
         }
-        for character in text {
-            if let digit = character.wholeNumberValue, character.isASCII {
-                digits.append(digit)
-            } else if character == " " || character == "-" {
-                continue
-            } else {
-                if isCard() { return true }
-                digits = []
-            }
+    }
+
+    /// How the digits of a card stand together.
+    private static let cardShapes = [[4, 4, 4, 4], [4, 6, 5], [4, 6, 4], [4, 4, 4, 4, 3], [13], [14], [15], [16], [19]]
+
+    private static func isCard(_ groups: [[Int]], from start: Int, _ shape: [Int]) -> Bool {
+        let end = start + shape.count
+        guard end <= groups.count, groups[start..<end].map(\.count) == shape else { return false }
+        // In a row of numbers, as a table has them, some four in a row always pass the check.
+        guard start == 0 || groups[start - 1].count != shape[0], !(groups.count > end + 1 && groups[end...(end + 1)].allSatisfy { $0.count == shape[0] }) else { return false }
+        let number = groups[start..<end].flatMap { $0 }
+        // What the numbers of cards begin with. Years do not.
+        return [22...27, 30...30, 34...67, 81...82, 97...97].contains { $0.contains(number[0] * 10 + number[1]) } && checks(number)
+    }
+
+    private static func checks(_ digits: [Int]) -> Bool {
+        guard (13...19).contains(digits.count), Set(digits).count > 1 else { return false }
+        let sum = digits.reversed().enumerated().reduce(0) { total, item in
+            guard item.offset % 2 == 1 else { return total + item.element }
+            let double = item.element * 2
+            return total + (double > 9 ? double - 9 : double)
         }
-        return isCard()
+        return sum % 10 == 0
     }
 
     // MARK: Answers
@@ -447,10 +736,16 @@ enum SwoopRules {
         default: break
         }
         if let press {
-            let why = [.send, .post, .submit].contains(stake) ? " It may send what is written there." : ""
+            let why = [.send, .post, .submit].contains(stake) ? " It may send what is written there." : stake == .pay ? " It may pay." : ""
             return "Press " + press + place + "?" + why
         }
         let label = String((thing?.label ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").prefix(60))
-        return "Click “" + label + "”" + place + "?"
+        guard label.contains(where: isLetter) else {
+            let does: [SwoopStake: String] = [.pay: "pay", .delete: "delete something", .send: "send something", .post: "put something before others", .install: "install something", .end: "log you out"]
+            return "Click a button without a name" + place + "?" + (does[stake].map { " It may " + $0 + "." } ?? "")
+        }
+        // Its name does not say so, what stands beside it does.
+        let pays = stake == .pay && thing.map { click($0) != .pay } ?? false
+        return "Click “" + label + "”" + place + "?" + (pays ? " It may pay." : "")
     }
 }

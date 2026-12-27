@@ -106,6 +106,8 @@ final class HoverCards: ObservableObject {
 
     private var panel: DockPanel?
     private var hovered: String?
+    /// The dock the pointer came to last.
+    private var hoveredHost: CardHost?
     /// The dock and the tile the card stands over, to follow them when the bar changes.
     private var host: CardHost?
     private var tile = CGRect.zero
@@ -131,6 +133,7 @@ final class HoverCards: ObservableObject {
 
     func entered(_ spec: TileSpec, tile: CGRect, look: Look, host: CardHost) {
         hovered = spec.id
+        hoveredHost = host
         waiting = nil
         hideTask?.cancel()
         showTask?.cancel()
@@ -329,6 +332,18 @@ final class HoverCards: ObservableObject {
             if self.panel?.frame != frame { self.panel?.setFrame(frame, display: true) }
             if place != card.place { withAnimation(Self.motion) { self.card?.place = place } }
         }
+    }
+
+    /// The displays have changed. The card goes along with its dock, or closes when that dock is gone.
+    func followDock() {
+        guard card != nil, let host else { return }
+        if host.window() == nil { close() } else { moved(host) }
+    }
+
+    /// A dock has hidden. A card that is about to come over the dock of another display still comes.
+    func dockLeft(_ window: NSWindow) {
+        if let hoveredHost, hoveredHost.window() !== window { return }
+        close()
     }
 
     func close() {

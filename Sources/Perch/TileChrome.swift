@@ -22,6 +22,9 @@ struct TileStyle {
     var refined = false
     /// The strength of the second ink.
     var dimness = 0.64
+    /// Where the Space numbers over the bar end, from the left edge of the dock's window. Zero in a
+    /// bar without them.
+    var numbersEnd: CGFloat = 0
 
     init(h: CGFloat = 56, look: Look = Palette.all[0].look, preview: Bool = false, refined: Bool = false) {
         self.h = h
@@ -262,8 +265,13 @@ final class DockUI: ObservableObject {
     /// The tile whose popover is open, if any. The dock stays up while it is.
     @Published var popover: String? {
         // A tile's popover opens where a card would stand.
-        didSet { if let popover, popover != HoverCards.volume { HoverCards.shared.close() } }
+        didSet {
+            if let popover, popover != HoverCards.volume { HoverCards.shared.close() }
+            watchClicks()
+        }
     }
+    /// Hears clicks in other apps while a popover is open. macOS closes it only for clicks in Perch.
+    private var clickMonitor: Any?
     @Published var draggingTile: String?
     /// True while auto-hide has the dock off the screen. Animations rest then.
     @Published var hidden = false
@@ -278,6 +286,17 @@ final class DockUI: ObservableObject {
             popover = nil
         } else if !(lastDismiss.id == id && Date().timeIntervalSince(lastDismiss.at) < 0.25) {
             popover = id
+        }
+    }
+
+    private func watchClicks() {
+        if popover != nil, clickMonitor == nil {
+            clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.popover = nil }
+            }
+        } else if popover == nil, let clickMonitor {
+            NSEvent.removeMonitor(clickMonitor)
+            self.clickMonitor = nil
         }
     }
 
@@ -299,7 +318,27 @@ final class DockUI: ObservableObject {
 extension View {
     /// A popover above a tile, tracked by DockUI so the dock does not hide under it.
     func tilePopover<Panel: View>(_ id: String, @ViewBuilder panel: @escaping () -> Panel) -> some View {
-        popover(isPresented: DockUI.shared.binding(for: id), arrowEdge: .top, content: panel)
+        modifier(TilePopover(id: id, panel: panel))
+    }
+}
+
+/// Watches DockUI by itself: a view that only sets the popover is not drawn again, so its popover
+/// would never come, and the dock and the panel would stay open for it.
+private struct TilePopover<Panel: View>: ViewModifier {
+    let id: String
+    let panel: () -> Panel
+    @ObservedObject private var ui = DockUI.shared
+
+    init(id: String, panel: @escaping () -> Panel) {
+        self.id = id
+        self.panel = panel
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .popover(isPresented: ui.binding(for: id), arrowEdge: .top, content: panel)
+            // With its button gone, nothing else could say that it is closed.
+            .onDisappear { if ui.popover == id { ui.popover = nil } }
     }
 }
 

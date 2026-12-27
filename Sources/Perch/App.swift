@@ -188,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Once, after the trim: puts back what removed features changed in Finder and the Keychain,
         // moves their settings, and moves the drawer's apps into the dock (Migrations.swift).
         Migrations.healOnce()
+        MusicCardStyle.renameSaved()
         installSignalHandlers()
         License.shared.startChecks()
         Updater.shared.start()
@@ -271,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Phase13.stop()
         Tools.stop()
         Wheel.shared.stop()
+        Carrier.shared.quit()
         // A restart keeps the system Dock hidden; putting it back would only make it flash.
         if !relaunching { NativeDock.restore() }
     }
@@ -670,7 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let now = MediaController.shared.now {
             shots.append(("music-cards-wide", CGSize(width: 1160, height: 470), {
                 AnyView(VStack(spacing: 14) {
-                    ForEach([[MusicCardStyle.fullArt, .artSide], [.light, .vinyl], [.sleeve, .glow]], id: \.self) { row in
+                    ForEach([[MusicCardStyle.fullArt, .artSide], [.light, .vinyl], [.sleeve]], id: \.self) { row in
                         HStack(spacing: 14) {
                             ForEach(row) { MusicCard(style: $0, now: now).frame(width: 554, height: 132) }
                         }

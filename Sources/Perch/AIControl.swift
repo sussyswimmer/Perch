@@ -84,7 +84,7 @@ enum AIControl {
         changes = []
         madeFolders = []
         if failed == 0 { return "Put back " + String(back) + (back == 1 ? " item" : " items") }
-        return "Put back " + String(back) + ", " + String(failed) + " could not be moved back"
+        return "Put back " + String(back) + (back == 1 ? " item. " : " items. ") + String(failed) + " could not be moved back."
     }
 
     // MARK: Tools

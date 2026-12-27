@@ -40,15 +40,41 @@ enum KeyVault {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: owner.rawValue]
     }
 
+    /// The keys being read right now. macOS may ask the person first, and that can take long.
+    @MainActor private static var reading: [AIService: Task<String?, Never>] = [:]
+
     /// True when a key is stored. Asks only for the item's existence, never for the key.
     static func has(_ owner: AIService) -> Bool {
+        // While macOS asks about this key, a look at it may have to wait as well.
+        if Thread.isMainThread, MainActor.assumeIsolated({ reading[owner] != nil }) { return true }
         var ask = query(owner)
         ask[kSecReturnAttributes as String] = true
         ask[kSecMatchLimit as String] = kSecMatchLimitOne
         return SecItemCopyMatching(ask as CFDictionary, nil) == errSecSuccess
     }
 
-    static func read(_ owner: AIService) -> String? {
+    /// The key, read away from the main thread: after an update macOS asks for the keychain
+    /// password, and Perch goes on meanwhile. Who asks for it again waits for the same answer.
+    /// - Parameter late: called when it is not there at once, so that a person can be told why.
+    @MainActor
+    static func key(_ owner: AIService, late: @escaping @MainActor () -> Void) async -> String? {
+        let task = reading[owner] ?? Task {
+            let key = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+                DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: read(owner)) }
+            }
+            reading[owner] = nil
+            return key
+        }
+        reading[owner] = task
+        let clock = Task {
+            try? await Task.sleep(for: .seconds(0.5))
+            if !Task.isCancelled { late() }
+        }
+        defer { clock.cancel() }
+        return await task.value
+    }
+
+    private static func read(_ owner: AIService) -> String? {
         var ask = query(owner)
         ask[kSecReturnData as String] = true
         ask[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -113,6 +139,10 @@ final class AIChat: ObservableObject {
     /// True from the first thing the model does for a question until its answer is whole. The
     /// launcher may go away meanwhile, when an app opens in front of it; the rest is still done.
     private(set) var acting = false
+    /// The question whose key is being read. The launcher stays while macOS asks about it.
+    private(set) var opening: UUID?
+    /// macOS takes its time with the key, so it asks the person something.
+    @Published private(set) var keyAsked = false
     /// A conversation that holds text from another app. Its model never gets the tools.
     private var foreign = false
     /// The next words belong to a new reply, after the model acted.
@@ -155,6 +185,8 @@ final class AIChat: ObservableObject {
         acting = false
         foreign = false
         breakNext = false
+        opening = nil
+        keyAsked = false
     }
 
     /// Stops the answer being written and what the model still had to do. What has arrived stays,
@@ -163,6 +195,8 @@ final class AIChat: ObservableObject {
         task?.cancel()
         task = nil
         acting = false
+        opening = nil
+        keyAsked = false
         if let last = turns.indices.last, turns[last].state == .waiting || turns[last].state == .streaming {
             turns[last].state = turns[last].answer.isEmpty ? .failed("Stopped.") : .done
             // The question that got no whole answer is not part of the conversation.
@@ -183,12 +217,7 @@ final class AIChat: ObservableObject {
         }
         if holdsForeign { foreign = true }
         let model = provider.model
-        var turn = Turn(question: question, provider: provider, model: model)
-        guard let key = KeyVault.read(provider.service) else {
-            turn.state = .failed("No API key for " + provider.title + " yet. Add one in Settings, Launcher.")
-            turns.append(turn)
-            return
-        }
+        let turn = Turn(question: question, provider: provider, model: model)
         turns.append(turn)
         history.append(["role": "user", "content": question])
         let id = turn.id
@@ -196,8 +225,14 @@ final class AIChat: ObservableObject {
         let control = AIControl.enabled && !foreign
         acting = false
         breakNext = false
+        opening = id
+        keyAsked = false
         task = Task { [weak self] in
             do {
+                let key = await KeyVault.key(provider.service) { if self?.opening == id { self?.keyAsked = true } }
+                self?.opened(id)
+                try Task.checkCancellation()
+                guard let key else { throw AIFailure(text: "No API key for " + provider.title + " yet. Add one in Settings, Launcher.") }
                 var messages = start
                 var rounds = 0
                 while true {
@@ -254,6 +289,14 @@ final class AIChat: ObservableObject {
         }
     }
 
+    /// The key is there, or there is none. macOS had the keyboard if it asked about it.
+    private func opened(_ id: UUID) {
+        guard opening == id else { return }
+        opening = nil
+        Launcher.shared.resume(asked: keyAsked)
+        keyAsked = false
+    }
+
     /// The results of what was done, as each provider wants them sent back.
     private static func results(_ done: [(call: Call, outcome: AIControl.Outcome)], for provider: AIProvider) -> [[String: Any]] {
         switch provider {
@@ -280,6 +323,8 @@ final class AIChat: ObservableObject {
         update(id) { turn in
             switch piece {
             case .text(let more):
+                // Words that were on their way when Stop was pressed do not start the answer again.
+                guard !Task.isCancelled else { return }
                 if breakNext {
                     breakNext = false
                     if !turn.answer.isEmpty { turn.answer += "\n\n" }
@@ -567,7 +612,7 @@ struct AIChatView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
                     .padding(.horizontal, -20)
-                Text(turn.steps.isEmpty ? "Asking " + turn.provider.title + "…" : "Finishing…").font(.system(size: 13)).foregroundStyle(Film.secondary)
+                Text(chat.keyAsked ? "macOS asks if Perch may use the key" : turn.steps.isEmpty ? "Asking " + turn.provider.title + "…" : "Finishing…").font(.system(size: 13)).foregroundStyle(Film.secondary)
             }
         case .failed(let why):
             VStack(alignment: .leading, spacing: 8) {

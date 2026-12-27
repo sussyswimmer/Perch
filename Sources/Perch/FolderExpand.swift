@@ -120,15 +120,44 @@ final class FolderOverlay: ObservableObject {
     /// Called when a Finder folder has been read, so its tile can start to watch it.
     var onLoaded: (() -> Void)?
     private(set) var screenFrame = CGRect.zero
+    /// The display the folder is open on.
+    private var spot: DisplaySpot?
     private var panel: OverlayPanel?
     private var token = 0
     /// The last click on a tile that opened or closed its folder.
     private var lastToggle: (id: String, at: Date) = ("", .distantPast)
     private var backdropURL: URL?
 
-    private init() {}
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displaysChanged() }
+        }
+    }
 
     var isOpen: Bool { shown }
+
+    /// An open folder goes along when its display changes size or place, and closes with its display.
+    private func displaysChanged() {
+        guard let request, let spot else { return }
+        guard let now = spot.now(among: DisplaySpot.all, dock: request.aboveDock) else {
+            close(atOnce: true)
+            return
+        }
+        self.spot = now
+        guard now.frame != spot.frame else { return }
+        screenFrame = now.frame
+        self.request?.origin = spot.carry(request.origin, to: now, foot: request.aboveDock)
+        panel?.setFrame(now.frame, display: true)
+    }
+
+    /// The dock on a display is gone, or with nil the one on the main display. A folder that was
+    /// opened from it goes too.
+    func dockGone(_ key: String?) {
+        guard let request, request.aboveDock, let spot, key == nil ? spot.main : !spot.main && spot.key == key else { return }
+        close(atOnce: true)
+    }
 
     func toggle(_ request: Request, onLoaded: (() -> Void)? = nil) {
         // The second half of a double click would undo the first: the folder would only flash.
@@ -149,6 +178,7 @@ final class FolderOverlay: ObservableObject {
         token += 1
         self.onLoaded = onLoaded
         screenFrame = screen.frame
+        spot = DisplaySpot.all.first { $0.frame == screen.frame }
         page = 0
         pageCount = 1
         shown = false
@@ -179,26 +209,34 @@ final class FolderOverlay: ObservableObject {
         let mine = token
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if self.token == mine, self.request == request { self.shown = true }
+                if self.token == mine { self.shown = true }
             }
         }
     }
 
-    func close() {
+    /// Closes the folder. At once is without the way back into the tile, for when that is gone.
+    func close(atOnce: Bool = false) {
         guard request != nil else { return }
         // Closed by a click elsewhere or a key: the next click on the tile opens it at once.
         lastToggle = ("", .distantPast)
         shown = false
         token += 1
+        if atOnce {
+            putAway()
+            return
+        }
         let mine = token
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
             MainActor.assumeIsolated {
-                guard self.token == mine else { return }
-                self.panel?.orderOut(nil)
-                self.request = nil
-                self.onLoaded = nil
+                if self.token == mine { self.putAway() }
             }
         }
+    }
+
+    private func putAway() {
+        panel?.orderOut(nil)
+        request = nil
+        onLoaded = nil
     }
 
     func step(_ offset: Int) {
@@ -282,6 +320,8 @@ private struct FolderSheet: View {
     /// A group name being typed. Nil while the text is untouched, so the field follows the group.
     @State private var name: String?
     @State private var files: [URL] = []
+    /// How many files the folder has beyond the ones shown.
+    @State private var more = 0
     @State private var loading = true
     @State private var unreadable = false
     @State private var targeted = false
@@ -321,7 +361,7 @@ private struct FolderSheet: View {
     var body: some View {
         let apps = paths
         let isFolder = folderURL != nil
-        let count = isFolder ? files.count : apps.count
+        let count = isFolder ? files.count + (more > 0 ? 1 : 0) : apps.count
         let columns = isFolder ? 6 : min(max(count, 3), 6)
         let pages = max(1, Int(ceil(Double(count) / Double(Self.perPage))))
         let page = min(overlay.page, pages - 1)
@@ -400,6 +440,9 @@ private struct FolderSheet: View {
             if let folderURL { load(folderURL) }
         }
         .onChange(of: pages) { _, new in overlay.pageCount = new }
+        .onReceive(FolderWatch.changed) { path in
+            if let folderURL, folderURL.path == path { load(folderURL) }
+        }
         .onChange(of: open) { _, now in if !now { commitName() } }
         // Another folder opened in its place: keep a name that was being typed.
         .onDisappear { commitName() }
@@ -468,13 +511,10 @@ private struct FolderSheet: View {
         } else {
             HStack {
                 Text(title).filmHeading(20).foregroundStyle(Film.ink).lineLimit(1)
-                if let folderURL {
+                if folderURL != nil {
                     Spacer(minLength: 8)
-                    Button("Open in Finder") {
-                        overlay.close()
-                        NSWorkspace.shared.open(folderURL)
-                    }
-                    .buttonStyle(FilmButtonStyle(kind: .secondary))
+                    Button("Open in Finder", action: openInFinder)
+                        .buttonStyle(FilmButtonStyle(kind: .secondary))
                 }
             }
             .frame(maxWidth: .infinity, alignment: folderURL == nil ? .center : .leading)
@@ -509,9 +549,7 @@ private struct FolderSheet: View {
         if loading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if unreadable {
-            Text("No access to this folder")
-                .font(.system(size: 13)).foregroundStyle(Film.secondary).multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            FolderTrouble(folder: folderURL, tile: request.id)
         } else if files.isEmpty {
             // The empty state: the film's rise line with light drifting along it, run out to both
             // edges of the pane, and the one line of status below it in the clear.
@@ -529,8 +567,19 @@ private struct FolderSheet: View {
                     FileCell(url: file, reload: { if let folderURL { load(folderURL) } })
                         .frame(width: Self.cell, height: Self.cell)
                 }
+                // The place after the last file.
+                if more > 0, page == files.count / Self.perPage {
+                    MoreCell(count: more) { openInFinder() }
+                        .frame(width: Self.cell, height: Self.cell)
+                }
             }
         }
+    }
+
+    private func openInFinder() {
+        guard let folderURL else { return }
+        overlay.close()
+        NSWorkspace.shared.open(folderURL)
     }
 
     private func load(_ folder: URL) {
@@ -539,7 +588,8 @@ private struct FolderSheet: View {
         Task.detached(priority: .userInitiated) {
             let found = FolderFiles.list(folder, newestFirst: newest, limit: 180)
             await MainActor.run {
-                files = found ?? []
+                files = found?.files ?? []
+                more = found?.more ?? 0
                 unreadable = found == nil
                 loading = false
                 if found != nil { overlay.onLoaded?() }
@@ -548,9 +598,9 @@ private struct FolderSheet: View {
     }
 }
 
-/// Reads the visible contents of a folder.
+/// Reads the visible contents of a folder: the first files, and how many there are besides.
 enum FolderFiles {
-    static func list(_ folder: URL, newestFirst: Bool, limit: Int) -> [URL]? {
+    static func list(_ folder: URL, newestFirst: Bool, limit: Int) -> (files: [URL], more: Int)? {
         let keys: [URLResourceKey] = [.addedToDirectoryDateKey, .contentModificationDateKey]
         guard var sorted = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
             return nil
@@ -564,7 +614,47 @@ enum FolderFiles {
         } else {
             sorted.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         }
-        return Array(sorted.prefix(limit))
+        let places = shown(of: sorted.count, limit: limit)
+        return (Array(sorted.prefix(places)), sorted.count - places)
+    }
+
+    /// How many of so many files have a place. With more than there are places, the last place is
+    /// for the number of the others (MoreCell).
+    static func shown(of count: Int, limit: Int) -> Int {
+        count > limit ? limit - 1 : count
+    }
+}
+
+/// The last place in the pane of a large folder: how many files are not shown, and the way to them.
+private struct MoreCell: View {
+    let count: Int
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(nsImage: PerchIcon.image(for: "/System/Library/CoreServices/Finder.app"))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 60, height: 60)
+            Text(count.formatted() + " more\nOpen in Finder")
+                .font(.system(size: 10.5))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(height: 27, alignment: .top)
+        }
+        .frame(width: 92)
+        .padding(.vertical, 4)
+        .background(hovering ? Film.hover : Color.clear, in: Film.shape(Film.Radius.m))
+        .foregroundStyle(hovering ? Film.ink : Film.secondary)
+        .animation(Film.ease, value: hovering)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count.formatted() + " more, open in Finder")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, open)
     }
 }
 
@@ -599,7 +689,7 @@ private struct OverlayAppCell: View {
             FolderOverlay.shared.close()
             model.open(path: path)
         }
-        .onDrag { NSItemProvider(object: URL(fileURLWithPath: path) as NSURL) }
+        .onDrag { DraggedApp.begin(path, from: request.source) }
         .contextMenu { menu }
         .accessibilityLabel(model.name(for: path))
         .accessibilityAddTraits(.isButton)

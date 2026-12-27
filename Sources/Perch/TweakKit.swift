@@ -332,7 +332,7 @@ enum TweakScript {
             let answer = MediaController.runScript(source)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if answer == nil, let failure { Tweaks.say("exclamationmark.triangle.fill", failure, "Allow Perch under Privacy & Security, Automation") }
+                    if answer == nil, let failure { Tweaks.say("exclamationmark.triangle.fill", failure, "Allow Automation in System Settings") }
                     done(answer)
                 }
             }

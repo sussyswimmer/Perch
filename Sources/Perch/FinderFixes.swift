@@ -20,9 +20,13 @@ final class FinderCut: @unchecked Sendable {
     private var isActive = false
     private var observer: NSObjectProtocol?
     private var finderFront = false
-    /// True after ⌘X on files, until they are pasted or something else is copied.
+    /// True after ⌘X on files, until they have left their old place or something else is copied.
     private var pending = false
     private var pendingCount = 0
+    /// True once ⌘V was pressed for them.
+    private var pasted = false
+    /// Where the cut files lay. Another file that takes the name of one later is not that file.
+    private var places: [(path: String, spot: FolderMove.Spot)] = []
     /// The release of X goes on as the release of C, like its press did.
     private var releaseAsCopy = false
     private var keyC = Int64(kVK_ANSI_C)
@@ -119,9 +123,18 @@ final class FinderCut: @unchecked Sendable {
                 let board = NSPasteboard.general
                 let files = board.pasteboardItems?.filter { $0.types.contains(.fileURL) }.count ?? 0
                 guard board.changeCount != before, files > 0 else { return }
+                let count = board.changeCount
+                let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
                 lock.withLock {
                     pending = true
-                    pendingCount = board.changeCount
+                    pendingCount = count
+                    pasted = false
+                    places = []
+                }
+                // Not on the main thread: a network drive can take its time.
+                DispatchQueue.global(qos: .userInitiated).async { [self] in
+                    let found = urls.compactMap { url in FolderMove.Spot(url.path, link: true).map { (path: url.path, spot: $0) } }
+                    lock.withLock { if pendingCount == count { places = found } }
                 }
                 MainActor.assumeIsolated {
                     NoticeCenter.shared.post(.info(symbol: "scissors", title: "Cut " + String(files) + (files == 1 ? " item" : " items"), detail: "⌘V in another folder moves them"), hold: 3)
@@ -134,11 +147,28 @@ final class FinderCut: @unchecked Sendable {
                 return
             }
             guard !Self.typingText() else { return }
+            // Finder may have asked about a file of the same name and got Stop: then it is still a cut.
+            if lock.withLock({ pasted }), !stillCut(count) { return }
             // With ⌥, Finder moves what was copied instead of copying it.
             event.flags.insert(.maskAlternate)
-            lock.withLock { pending = false }
+            lock.withLock { pasted = true }
         }
     }
+
+    /// True while one of the cut files is where it was. When the drive does not say so in time, the
+    /// cut is over and ⌘V copies.
+    private func stillCut(_ count: Int) -> Bool {
+        let files = lock.withLock { places }
+        let answer = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            if !files.contains(where: { FolderMove.Spot($0.path, link: true) == $0.spot }) { forget(count) }
+            answer.signal()
+        }
+        if answer.wait(timeout: .now() + 0.15) == .timedOut { forget(count) }
+        return lock.withLock { pending }
+    }
+
+    private func forget(_ count: Int) { lock.withLock { if pendingCount == count { pending = false } } }
 }
 
 /// Makes the file the Finder extension asked for.

@@ -437,28 +437,6 @@ final class Sampler: @unchecked Sendable {
 
     // MARK: Apps
 
-    private typealias Responsible = @convention(c) (pid_t) -> pid_t
-
-    /// Answers which process another one works for. Not in the public headers, so it is looked up
-    /// and may be missing.
-    private static let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
-        .map { unsafeBitCast($0, to: Responsible.self) }
-
-    private static func path(of pid: pid_t) -> String? {
-        var buffer = [CChar](repeating: 0, count: 4096)
-        return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
-    }
-
-    /// Which app a process belongs to: the one whose bundle it is in, or for a service of macOS the
-    /// app it works for. The pages of Safari, and of every app that shows web pages, are such
-    /// services. What a person starts in Terminal is not, and stays out.
-    private static func owner(of pid: pid_t, _ prefixes: [String]) -> Int? {
-        guard let path = Self.path(of: pid) else { return nil }
-        if let index = prefixes.firstIndex(where: { path.hasPrefix($0) }) { return index }
-        guard path.contains(".xpc/"), let boss = responsible?(pid), boss > 0, boss != pid, let home = Self.path(of: boss) else { return nil }
-        return prefixes.firstIndex { home.hasPrefix($0) }
-    }
-
     /// Adds up memory and processor time of every process that belongs to each app, so an app's
     /// helper processes count toward the app.
     private func readApps(_ apps: [(name: String, path: String)], into snapshot: inout StatsSnapshot) {
@@ -473,7 +451,7 @@ final class Sampler: @unchecked Sendable {
         var spent: [String: UInt64] = [:]
         let prefixes = apps.map { $0.path + "/" }
         for pid in pids.prefix(found) where pid > 0 {
-            guard let index = Self.owner(of: pid, prefixes) else { continue }
+            guard let index = ProcessOwner.find(pid, { path in prefixes.firstIndex { path.hasPrefix($0) } }) else { continue }
             var usage = rusage_info_v4()
             let result = withUnsafeMutablePointer(to: &usage) { pointer in
                 pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
@@ -501,6 +479,31 @@ final class Sampler: @unchecked Sendable {
         }
         lastAppTime = time
         lastAppSample = clock
+    }
+}
+
+/// Which app a process belongs to. Asked for the memory and processor time of an app and for its sound.
+enum ProcessOwner {
+    private typealias Responsible = @convention(c) (pid_t) -> pid_t
+
+    /// Answers which process another one works for. Not in the public headers, so it is looked up
+    /// and may be missing.
+    private static let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
+        .map { unsafeBitCast($0, to: Responsible.self) }
+
+    private static func path(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+    }
+
+    /// The app whose bundle the process is in, or for a service of macOS the app it works for; `app` names
+    /// the app a path lies in. The pages of Safari and their sound, and those of every app that shows web
+    /// pages, are such services. What a person starts in Terminal is not, and stays out.
+    static func find<App>(_ pid: pid_t, _ app: (String) -> App?) -> App? {
+        guard let path = Self.path(of: pid) else { return nil }
+        if let own = app(path) { return own }
+        guard path.contains(".xpc/"), let boss = responsible?(pid), boss > 0, boss != pid, let home = Self.path(of: boss) else { return nil }
+        return app(home)
     }
 }
 

@@ -21,15 +21,15 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Also yours to set: the border of the bar and the strength of the tiles; a picture of your own for any app or folder in the
   dock, still or animated, and folders in a color with a symbol or an emoji
 - Assistants: ChatGPT, Codex and Claude Code can draw an icon, animated if you like, and put it in the dock
-- Window previews: hover an open app to see its windows; click one to bring it forward
+- Window previews: hover an open app to see its windows, in rows when they are many; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
   history, a timer and a button that opens the launcher
-- Music: six card styles, a floating player, lyrics, and a full-screen player in four styles
+- Music: five card styles, a floating player, lyrics, and a full-screen player in four styles
 - Calculator: a notepad that works out each line as you write it, with names, units, currencies, dates, subtotals and a
   total at the foot of each sheet
 - Folders open in place: the tile grows into a large rounded pane over a graphite veil and its icons fly into a grid
-- Apps, links and spacers as tiles of their own, placed anywhere among the widgets; a row of pinned apps is optional
+- Apps, links and spacers as tiles of their own, placed anywhere among the widgets
 - A dock on every display, each showing a Space of its own
 
 ## Daylight
@@ -158,14 +158,18 @@ key for, and it needs Screen Recording and Accessibility.
   Perch, and only a click or the Stop button ends it; the box says so. While it asks you something, Esc means no, and
   your clicks and keys stop nothing.
 - Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
-  Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
-  thinks. A button with a price on it counts as paying, and the terminal of a code editor or a web page as a terminal,
-  as far as its field says so. A button without a name, one painted on a canvas, or one in a language Perch has no
-  words for can get by. One yes to quitting an app, or to a change in
+  Perch looks at the name of the button or link under the click and at the field that has the keyboard, whatever the
+  model thinks. In a web page it also looks at what stands around them: Return in a form asks when the form's button
+  would, or when the page does not say what the form does. It counts as paying when the form ends with a card number or
+  a Pay button, even if a Verify or an Apply is nearer. A plain Continue beside a card number or a total counts as paying,
+  and so does a button with a price on it. The terminal of a code editor or a web page counts as a terminal, as far as
+  its field says so. Perch knows the usual words for these steps in 33 languages. A button without a name, one painted on a
+  canvas, or one that says it in words Perch does not know can still get by. One yes to quitting an app, or to a change in
   System Settings, holds for the rest of the request; logging out, restarting and shutting down are asked about each
   time. The switch for these questions leaves the one before it pays in place.
 - It does not type, paste or press Return in a password field, as far as the app says that it is one. Password managers and the questions macOS asks about
-  permissions are left out of the pictures and never clicked. It does not click Perch's own windows.
+  permissions are left out of the pictures and never clicked. It does not click Perch's own windows; one that lies
+  behind the app in front is not in the way.
 - Swoop is not among the commands the AI answers in the launcher can run. Those answers can open and quit apps, tidy
   folders and run your shortcuts or an AppleScript. Moving to the Trash, a shortcut, an AppleScript and commands such as
   Restart ask first, unless you turn on Do everything without asking in Settings > Features.
@@ -182,7 +186,8 @@ The sound of your voice stays on the Mac.
   starts it is shown a square and asked to click it, and gets no pointer when it misses. DeepSeek keeps what it is sent
   in China.
 
-The keys are in the Keychain. Claude's and DeepSeek's are the ones the launcher's AI answers use.
+The keys are in the Keychain. Claude's and DeepSeek's are the ones the launcher's AI answers use. After an update macOS
+may ask for the keychain password before it gives a key to Perch. Swoop and the launcher say so and wait for your answer.
 
 The idea is [Freefall](https://github.com/walidboulanouar/freefall)'s (MIT license). The code is Perch's own, and
 Freefall does not have to be installed. `Perch --swoop-check` prints what is allowed and what is missing, and takes
@@ -190,10 +195,10 @@ one picture that is neither kept nor sent.
 
 ## Editing the dock
 
-Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
+Right-click the bar and choose Edit Dock. Each tile gets an outline and a remove button and can be dragged to a new
 place. Add Widgets opens the library: every tile with a live preview, and twelve presets (a preset replaces the tiles
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
-onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Customize Icon.
+onto the bar to add it as a folder tile. Right-click an app for Move to Group and Customize Icon.
 
 Rest the pointer on a clock or the time converter to open its card. Drag the globe to turn it, scroll to come nearer,
 and click a place to add it; on open land or at sea the time zone of that spot is used. A card holds four cities, and a
@@ -205,7 +210,10 @@ or the state after a comma if there are several, as in Paris, Texas, or pick one
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder. If Perch
 cannot read a part of the layout, or does not know a tile in it, the rest stays, and the file as it was is kept beside it as
-`layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number.
+`layout-with-retired-tiles.json`. A file it cannot read at all is kept as `layout-unreadable-` with a number, and Perch
+says so. `layout.json` can be a link to a file elsewhere, such as in a folder you sync: Perch saves to that file and the link
+stays. Perch reads it when it opens; when two Macs use one file, the last change made on either is the one that stays. If
+the layout cannot be saved, a notice tells you once.
 
 The notch panel's + menu has Presets for the panel.
 
@@ -243,18 +251,20 @@ icon it replaces is not kept: a picture you chose yourself is gone from Perch on
 
 ## Apps, links and spacers
 
-A dock does not need the row of pinned apps. Right-click the bar for Add App, Add Link and Add Spacer, or drag an
+Right-click the bar for Add App, Add Link and Add Spacer, or drag an
 app from Finder, or an address from a browser, onto the bar. Each becomes a tile of its own that moves like any
 widget: choose Edit Dock and drag it. A link shows the picture of its site (fetched once from the site itself) and
-opens with one click; any address works, including ones that open an app. A spacer comes in three widths, with or
-without a line. Separate the Pinned Apps into Tiles, in the same menu, turns an existing row into such tiles.
+opens with one click. Any web address works, with or without https://, and so do addresses that open an app; one that
+a link does not open, such as that of a file, is refused with the reason when you type it. A spacer comes in three widths,
+with or without a line. The row of pinned apps of a layout from before 0.6 becomes such tiles by itself.
 
 ## Displays
 
 With Settings > Behavior > A dock on every display, each display other than the main one gets a dock that shows a Space of
 its own, so its tiles, apps and colors can differ. A display seen for the first time takes a Space no display
 shows, or a copy of the current one. Right-click that dock to add widgets, or to show another Space there. A Space
-is on one display at a time: showing it somewhere else trades the two.
+is on one display at a time: showing it somewhere else trades the two. When a Space is too wide for its display, the
+tiles get smaller there, down to 24 points. Unplug a display, and what was open over its dock closes.
 
 ## The notch panel
 
@@ -282,7 +292,8 @@ Dragging files onto it opens the shelf.
   buttons for the day before and after, and a month to pick a day from. App groups and folders open with the folder animation.
 - Shelf tab: drop files to park them, drag them out later. Four actions take the selected files, or files dropped
   on them: Remove BG (cuts the subject out of a picture), Convert (PNG, JPEG, HEIC, TIFF), Archive (a zip; the
-  second of two files with one name gets a number), AirDrop.
+  second of two files with one name gets a number), AirDrop. With nothing selected they take the whole shelf,
+  but Remove BG not its own cutouts, and Convert not its own pictures. A picture that did not work is named.
   Results go to `~/Library/Application Support/Perch/Shelf Output` and onto the shelf, and stay there until you
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
@@ -316,15 +327,15 @@ One player state serves every music view (Spotify and Music, through their Apple
 
 - Dock tile: plain, tinted with the artwork's color, or dark. A long title scrolls while the pointer is on the tile.
   Click the artwork for the full-screen player.
-- Cards in the notch panel and the floating player: Full Art, Art Beside, Light Card, Record, Record and Sleeve,
-  Glow. Each has the title, the time gone and the time left on a bar you can drag, volume, shuffle, previous,
+- Cards in the notch panel and the floating player: Full Art, Art Beside, Light Card, Record, Record and
+  Sleeve. Each has the title, the time gone and the time left on a bar you can drag, volume, shuffle, previous,
   play, next, full screen and lyrics. Right-click a card for its style.
 - Floating player: a small window that stays on top; drag it by its background. Drag the music tile up out of the
   dock, or a music card down out of the panel, and the player appears where you let go. It also opens from the
   menu bar icon and from a music card's menu.
 - A heart marks the track as a favorite in Music (Spotify has no way to do this from outside).
-- Full-screen player: Record, Full Screen Art, Particles and Glowing Beats, with a bar for the controls, the style,
-  lyrics, and setting the blurred artwork as the wallpaper, with an arrow that puts the earlier
+- Full-screen player: Record, Full Screen Art, Particles and Record in Its Sleeve, with a bar for the controls, the
+  style, lyrics, and setting the blurred artwork as the wallpaper, with an arrow that puts the earlier
   one back. Escape closes it; Space plays and pauses.
 - Lyrics come from LRCLIB, timed where it has them: the line being sung is bright, the lines around it dim.
 
@@ -338,9 +349,18 @@ no processor time in Perch.
 Click an app group, the Active Apps tile, Downloads or a folder tile, in the dock or in the notch panel. The tile
 grows into a panel over a graphite veil and its small icons fly to their places in a grid, with
 their names. A click outside, Escape, or a second click on the tile plays it in reverse. More than eighteen items
-get pages (the dots, or the left and right arrow keys). An app group can be renamed by clicking its name; drag
-apps from Finder into the panel to add them, drag one out of the panel to remove it. Right-click an app or a file
-for its menu. With Reduce Motion on, the panel fades in instead of growing.
+get pages (the dots, or the left and right arrow keys). Of a folder with more than 180 files the first are shown,
+and the last place says how many more there are and opens the folder in Finder. An app group can be renamed by
+clicking its name; drag apps from Finder into the panel to add them, drag one out of the panel to remove it. Let go on
+the bar it becomes a tile there, and on another group it moves to that group. On the Trash it only leaves its group; the
+app itself stays on the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash.
+Right-click an app or a file for its menu. With Reduce Motion on, the panel fades in instead of growing.
+
+A folder you have opened since Perch started gets a dot when files come to it, until you open it again, and an open folder
+follows what changes in it. If the folder was moved or deleted, its panel says so and has a button that removes the tile;
+a folder on a drive that is not connected keeps its tile. The Trash tile shows whether the Trash holds something, also
+when Finder filled or emptied it. macOS tells Perch that only with Full Disk Access; without it the tile shows an empty
+Trash.
 
 ## Settings
 
@@ -354,7 +374,7 @@ with the next one you open.
 | --- | --- |
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
-| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. An app goes before its data, and if macOS will not let the app go, its data stays. With a second copy of the app on the Mac, the data both use starts unticked. Also the places it skips, which stay even inside a folder that is emptied, and Full Disk Access. The buttons that run a command of Homebrew, Xcode or macOS go by the rules of that command. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
+| Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. An app goes before its data, and if macOS will not let the app go, its data stays. With a second copy of the app on the Mac, the data both use starts unticked, and so does data the apps of one maker can share. What belongs to another installed app is not listed, also when its name starts the same. A cache that holds more than a cache, such as the Python environments Poetry keeps there, starts unticked. Updates offers a beta only for an app that is one already, and says when apps could not be checked. Also the places it skips, which stay even inside a folder that is emptied, and Full Disk Access. The buttons that run a command of Homebrew, Xcode or macOS go by the rules of that command. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
 | Behavior | Size, magnification, auto-hide, widgets that open into cards, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
 | Icons | New icons for apps and folders, whether animated ones play, the assistants that may change them |
@@ -443,6 +463,7 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Files and Folders | The contents of a folder tile, the finished-downloads notice, shelf actions | macOS asks when the folder is first read |
 | Location | Weather for where the Mac is (only with that setting on) | The weather uses the city |
 | Full Disk Access | Perch Cleaner: iPhone backups, Mail downloads, other apps' containers | Those rows show a lock and an Allow button |
+| Full Disk Access (also) | Whether the Trash is full, for the Trash tile | The tile shows an empty Trash |
 | Screen Recording (also) | Particles that follow the real sound | A steady beat |
 | System Audio Recording | A volume for each app (Settings, Sound) | That app's level is left alone |
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
@@ -577,7 +598,8 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
   back (with the helper that outlives a crash), and their commands and features
 - `Sources/Perch/Swoop*.swift`: Swoop. `Swoop.swift` is what a person sees of it (the keys, the box, the pane),
   `SwoopBrain.swift` the talk with the model and the loop, `SwoopHands.swift` the pictures, clicks and keys,
-  `SwoopRules.swift` what it asks about first and what it stays out of
+  `SwoopRules.swift` what it asks about first and what it stays out of, `SwoopWords.swift` the words for that in other
+  languages
 - `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths
 - `Sources/Perch/WindowRing.swift`, `KeySigns.swift`: the window ring; which keys type something only with ⌥, so the ring
   leaves them to the app
@@ -637,14 +659,16 @@ file on disk is read or written.
 `python3 Scripts/check-settings-search.py` reads the panes in the source and prints each row that the search field of
 the settings window would not find by its name. Run it after adding a row. It needs no build.
 
-Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
-Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
-`--leftovers-test com.example.App` prints what the uninstaller would offer for that app. Both take `--home /path`
-to look at a made-up home folder instead, with `/path/root` standing for the top of the disk (`--root` names
-another). `Scripts/make-cleanup-fixture.sh` builds such a home in `$TMPDIR/perch-fixture`: two apps from one team,
-their leftovers in every place the uninstaller looks, an app that is gone, broken files, Apple and iCloud folders
+Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this Mac
+(category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
+`--leftovers-test com.example.App` prints what the uninstaller would offer for that app. Both take `--home /path` to
+look at a made-up home folder instead, with `/path/root` standing for the top of the disk (`--root` names another).
+`Scripts/make-cleanup-fixture.sh` builds such a home in `$TMPDIR/perch-fixture`: three apps from one team, one of them
+with an identifier that starts like another's, their leftovers in every place the uninstaller looks, an app without a
+plain identifier, an app that is gone, broken files, a cache with Python environments in it, Apple and iCloud folders
 that must never be offered, and a hard-linked pair of 50 MB files. With `--check` it runs both checks on it and
-compares the rows with the lists written in the script, then adds a second copy of one app and looks again. Run the checks outside the sandbox.
+compares the rows with the lists written in the script, then adds a second copy of one app and looks again. Run the
+checks outside the sandbox.
 
 `--apps-check` lists the apps the Applications module reads on this Mac (name, version, source, what it runs on,
 last opened, size) and checks the Mach-O reader. `--updates-check` checks the version and appcast readers on
@@ -652,9 +676,10 @@ made-up input, then runs the real check.
 
 Updates in Perch Cleaner is the one part of it that uses the network, and only when Updates is opened or its weekly
 notice is on: it reads each Sparkle app's own appcast (the `SUFeedURL` in its Info.plist) and asks `itunes.apple.com`
-about App Store apps, at most six requests at a time, and keeps the answer for 12 hours. Homebrew apps are asked of
-Homebrew. Nothing is downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at the app,
-and Homebrew updates casks after a question that shows the command.
+about App Store apps, at most six requests at a time, and keeps the answer for 12 hours, unless nobody answered.
+Versions for another system or another macOS are left out, and betas unless the app here is one. Homebrew apps are
+asked of Homebrew. Nothing is downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at
+the app, and Homebrew updates casks after a question that shows the command.
 
 `--calc-check` works every example of the calculator's language, with fixed rates and in US English, then checks the foot, the
 sheet file, the pads taken over from the Scratchpad, the definition sheet, copying and saving, and references. It
@@ -712,7 +737,5 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
 
 ## Not built yet
 
-- On a display that is not the main one, the apps of a row of pinned apps open and quit but cannot be reordered
-  there; bring that Space to the main display to change them. Separate app tiles have no such limit.
 - Moving artwork from the players (neither offers it), and a like button for Spotify (it has no way in from outside).
 - The café sound is made from noise like the others. It is a murmur of a room, not a recording of one.

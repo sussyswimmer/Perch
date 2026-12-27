@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreImage
 import SwiftUI
 
@@ -45,6 +46,8 @@ struct Mark: Identifiable {
     var text = ""
     var number = 0
     var color: Color
+    /// What a Pixelate box shows in place of the picture, made when the box is done.
+    var patch: CGImage?
 
     var rect: CGRect {
         CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
@@ -52,6 +55,7 @@ struct Mark: Identifiable {
 }
 
 /// Draws a picture and its marks. Everything is in the pixels of the picture; the caller scales.
+/// `pixelated` is the whole picture in blocks, for a Pixelate box that is still being drawn.
 enum MarkPainter {
     static func draw(_ context: inout GraphicsContext, image: CGImage, pixelated: CGImage?, marks: [Mark], unit: CGFloat, skip: UUID?) {
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -62,7 +66,9 @@ enum MarkPainter {
                 let rect = mark.rect
                 context.drawLayer { layer in
                     layer.clip(to: Path(rect))
-                    if let pixelated {
+                    if let patch = mark.patch {
+                        layer.draw(Image(decorative: patch, scale: 1), in: rect.integral)
+                    } else if let pixelated {
                         layer.draw(Image(decorative: pixelated, scale: 1), in: full)
                     } else {
                         layer.fill(Path(rect), with: .color(Color(white: 0.5)))
@@ -136,6 +142,14 @@ final class AnnotateModel: ObservableObject {
     @Published var editing: UUID?
     @Published private(set) var pixelated: CGImage?
     private var ignoreDrag = false
+    /// What was done, in order, so Undo takes back the last thing, be it a mark or a crop.
+    private var steps: [Step] = []
+
+    private enum Step {
+        case mark(UUID)
+        /// With the crop there was before.
+        case crop(CGRect?)
+    }
 
     init(_ shot: Shot) {
         self.shot = shot
@@ -152,10 +166,43 @@ final class AnnotateModel: ObservableObject {
         let input = CIImage(cgImage: image)
         guard let filter = CIFilter(name: "CIPixellate") else { return nil }
         filter.setValue(input, forKey: kCIInputImageKey)
-        filter.setValue(max(12, Double(max(image.width, image.height)) / 80), forKey: kCIInputScaleKey)
+        filter.setValue(leastBlock(image), forKey: kCIInputScaleKey)
         filter.setValue(CIVector(x: 0, y: 0), forKey: kCIInputCenterKey)
         guard let output = filter.outputImage else { return nil }
         return CIContext().createCGImage(output, from: input.extent)
+    }
+
+    nonisolated private static func leastBlock(_ image: CGImage) -> Double {
+        max(12, Double(max(image.width, image.height)) / 80)
+    }
+
+    /// How many blocks cover a box: three rows at most, and no block smaller than the least one. Large
+    /// letters are about as high as the box drawn over them, so a third of it hides them too.
+    nonisolated static func blocks(over size: CGSize, least: Double) -> (columns: Int, rows: Int) {
+        let rows = min(max(Int(size.height / least), 1), 3)
+        let side = max(size.height / Double(rows), least)
+        return (max(Int(size.width / side), 1), rows)
+    }
+
+    /// The picture inside a box in large blocks, each the average of what it covers.
+    nonisolated private static func patch(_ image: CGImage, over box: CGRect) -> CGImage? {
+        guard let part = image.cropping(to: box.integral) else { return nil }
+        let size = CGSize(width: part.width, height: part.height)
+        let count = blocks(over: size, least: leastBlock(image))
+        guard let few = redraw(part, CGSize(width: count.columns, height: count.rows), .high) else { return nil }
+        return redraw(few, size, .none)
+    }
+
+    nonisolated private static func redraw(_ image: CGImage, _ size: CGSize, _ quality: CGInterpolationQuality) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
+        context.interpolationQuality = quality
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        return context.makeImage()
     }
 
     private func inside(_ point: CGPoint) -> CGPoint {
@@ -163,10 +210,12 @@ final class AnnotateModel: ObservableObject {
     }
 
     /// The pointer went down or moved. Both points are in pixels of the picture.
-    func drag(from first: CGPoint, to now: CGPoint) {
-        if editing != nil {
-            // A click away from the words ends them, and makes nothing new.
-            commitText()
+    func drag(from first: CGPoint, to now: CGPoint, scale: CGFloat) {
+        if let id = editing {
+            // A click in the words is the field's. One away from them ends them, and makes nothing new.
+            let field = marks.first { $0.id == id }.map { fieldFrame($0, scale: scale) }
+            let inWords = field?.contains(CGPoint(x: first.x * scale, y: first.y * scale)) ?? false
+            if !inWords { commitText() }
             ignoreDrag = true
         }
         guard !ignoreDrag else { return }
@@ -185,6 +234,28 @@ final class AnnotateModel: ObservableObject {
         }
     }
 
+    /// The size of the letters while they are typed, in points of the window: never too small to read.
+    func fieldSize(_ scale: CGFloat) -> CGFloat { max(unit * 5.5 * scale, 9) }
+
+    /// Where the field for the words stands, in points of the window.
+    func fieldFrame(_ words: Mark, scale: CGFloat) -> CGRect {
+        CGRect(
+            x: words.start.x * scale, y: words.start.y * scale,
+            width: max((size.width - words.start.x) * scale - 4, 80), height: fieldSize(scale) * 1.3
+        )
+    }
+
+    private func add(_ mark: Mark) {
+        marks.append(mark)
+        steps.append(.mark(mark.id))
+    }
+
+    private func setCrop(_ rect: CGRect?) {
+        guard rect != crop else { return }
+        steps.append(.crop(crop))
+        crop = rect
+    }
+
     func dragEnded(at last: CGPoint) {
         defer {
             draft = nil
@@ -195,47 +266,53 @@ final class AnnotateModel: ObservableObject {
         switch tool {
         case .text:
             let mark = Mark(tool: .text, start: point, end: point, color: color)
-            marks.append(mark)
+            add(mark)
             editing = mark.id
         case .step:
             let next = marks.filter { $0.tool == .step }.count + 1
-            marks.append(Mark(tool: .step, start: point, end: point, number: next, color: color))
+            add(Mark(tool: .step, start: point, end: point, number: next, color: color))
         case .crop:
             guard let rect = draft?.rect.integral, rect.width >= 16, rect.height >= 16 else {
-                crop = nil
+                setCrop(nil)
                 return
             }
-            crop = rect
+            setCrop(rect)
         case .highlight:
-            if let draft, draft.points.count > 2 { marks.append(draft) }
+            if let draft, draft.points.count > 2 { add(draft) }
         case .arrow:
-            if let draft, abs(draft.end.x - draft.start.x) + abs(draft.end.y - draft.start.y) > unit * 3 { marks.append(draft) }
+            if let draft, abs(draft.end.x - draft.start.x) + abs(draft.end.y - draft.start.y) > unit * 3 { add(draft) }
         case .box, .blur:
-            if let draft, draft.rect.width > unit * 2, draft.rect.height > unit * 2 { marks.append(draft) }
+            guard var made = draft, made.rect.width > unit * 2, made.rect.height > unit * 2 else { return }
+            if made.tool == .blur { made.patch = Self.patch(shot.image, over: made.rect) }
+            add(made)
         }
     }
 
     func commitText() {
         guard let id = editing else { return }
         editing = nil
-        if let index = marks.firstIndex(where: { $0.id == id }), marks[index].text.trimmingCharacters(in: .whitespaces).isEmpty {
-            marks.remove(at: index)
-        }
+        // Nothing can be done while words are open, so words that stayed empty are the last step.
+        if let words = marks.first(where: { $0.id == id }), words.text.trimmingCharacters(in: .whitespaces).isEmpty { undo() }
     }
 
+    func setText(_ text: String, of id: UUID) {
+        guard let index = marks.firstIndex(where: { $0.id == id }) else { return }
+        marks[index].text = text
+    }
+
+    /// Takes back the last thing done. While words are typed that is those words.
     func undo() {
-        if editing != nil {
-            let id = editing
-            editing = nil
-            marks.removeAll { $0.id == id }
-        } else if !marks.isEmpty {
-            marks.removeLast()
-        } else {
-            crop = nil
+        editing = nil
+        switch steps.popLast() {
+        case .mark(let id): marks.removeAll { $0.id == id }
+        case .crop(let before): crop = before
+        case nil: break
         }
     }
 
-    var canUndo: Bool { !marks.isEmpty || crop != nil }
+    var canUndo: Bool { !steps.isEmpty }
+    /// True when closing the editor would lose something.
+    var changed: Bool { !marks.isEmpty || crop != nil }
 
     /// The finished picture: the marks drawn in, cut to the crop.
     func export() -> CGImage? {
@@ -244,12 +321,12 @@ final class AnnotateModel: ObservableObject {
         let area = (crop ?? full).intersection(full).integral
         guard area.width >= 1, area.height >= 1 else { return nil }
         let image = shot.image
-        let patches = pixelated
         let all = marks
         let line = unit
         let content = Canvas { context, _ in
             context.translateBy(x: -area.minX, y: -area.minY)
-            MarkPainter.draw(&context, image: image, pixelated: patches, marks: all, unit: line, skip: nil)
+            // Every box has its own blocks by now; one without them comes out gray, never as the picture.
+            MarkPainter.draw(&context, image: image, pixelated: nil, marks: all, unit: line, skip: nil)
         }
         .frame(width: area.width, height: area.height)
         let renderer = ImageRenderer(content: content)
@@ -271,6 +348,10 @@ final class AnnotateModel: ObservableObject {
             Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.45), end: .zero, number: 1, color: Self.palette[3]),
             Mark(tool: .step, start: CGPoint(x: w * 0.82, y: h * 0.58), end: .zero, number: 2, color: Self.palette[3]),
         ]
+        for index in marks.indices where marks[index].tool == .blur {
+            marks[index].patch = Self.patch(shot.image, over: marks[index].rect)
+        }
+        steps = marks.map { .mark($0.id) }
     }
 }
 
@@ -278,7 +359,6 @@ struct AnnotateView: View {
     @ObservedObject var model: AnnotateModel
     let close: () -> Void
     @State private var note: String?
-    @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -291,9 +371,6 @@ struct AnnotateView: View {
         }
         .background(Film.ground)
         .environment(\.colorScheme, .dark)
-        .onExitCommand {
-            if model.editing != nil { model.commitText() } else { close() }
-        }
     }
 
     // MARK: Toolbar
@@ -424,16 +501,17 @@ struct AnnotateView: View {
                         context.stroke(Path(crop), with: .color(.white), lineWidth: 1 / scale)
                     }
                 }
-                if let id = model.editing, let index = model.marks.firstIndex(where: { $0.id == id }) {
-                    TextField("Type, then Return", text: $model.marks[index].text)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: max(unit * 5.5 * scale, 9), weight: .bold))
-                        .foregroundStyle(model.marks[index].color)
-                        .focused($typing)
-                        .onSubmit { model.commitText() }
-                        .frame(width: max(shown.width - model.marks[index].start.x * scale - 4, 80), alignment: .leading)
-                        .offset(x: model.marks[index].start.x * scale, y: model.marks[index].start.y * scale)
-                        .onAppear { typing = true }
+                if let words = model.marks.first(where: { $0.id == editing }) {
+                    let place = model.fieldFrame(words, scale: scale)
+                    WordsField(text: words.text, size: model.fieldSize(scale), color: words.color) {
+                        model.setText($0, of: words.id)
+                    } done: {
+                        model.commitText()
+                    }
+                    .frame(width: place.width, height: place.height, alignment: .topLeading)
+                    // A text field keeps 2 points free before its first letter.
+                    .offset(x: place.minX - 2, y: place.minY)
+                    .id(words.id)
                 }
             }
             .frame(width: shown.width, height: shown.height)
@@ -445,7 +523,8 @@ struct AnnotateView: View {
                     .onChanged { value in
                         model.drag(
                             from: CGPoint(x: value.startLocation.x / scale, y: value.startLocation.y / scale),
-                            to: CGPoint(x: value.location.x / scale, y: value.location.y / scale)
+                            to: CGPoint(x: value.location.x / scale, y: value.location.y / scale),
+                            scale: scale
                         )
                     }
                     .onEnded { value in
@@ -456,6 +535,84 @@ struct AnnotateView: View {
             .accessibilityLabel("Screenshot with " + String(model.marks.count) + " marks")
         }
     }
+}
+
+/// The field for the words, where they will stand in the picture. AppKit's own, because SwiftUI's did
+/// not get the keyboard here on macOS 26, and then nothing can be typed.
+private struct WordsField: NSViewRepresentable {
+    let text: String
+    let size: CGFloat
+    let color: Color
+    let typed: (String) -> Void
+    let done: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = Field()
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.textColor = NSColor(color)
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel("Words")
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        let font = NSFont.systemFont(ofSize: size, weight: .bold)
+        if field.font != font {
+            field.font = font
+            field.placeholderAttributedString = NSAttributedString(string: "Type, then Return", attributes: [
+                .foregroundColor: NSColor(color).withAlphaComponent(0.6), .font: font,
+            ])
+        }
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    private final class Field: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // One turn later, when the click that made the field is over.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.window?.makeFirstResponder(self)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: WordsField
+
+        init(_ parent: WordsField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.typed(field.stringValue)
+        }
+
+        // Return and Esc end the words.
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) || selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            parent.done()
+            return true
+        }
+    }
+}
+
+/// The editor's window. Esc reaches it when nothing in it has the keyboard, which is nearly always.
+private final class AnnotateWindow: NSWindow {
+    var onEsc: () -> Void = {}
+
+    override func keyDown(with event: NSEvent) {
+        if Int(event.keyCode) == kVK_Escape { onEsc() } else { super.keyDown(with: event) }
+    }
+
+    override func cancelOperation(_ sender: Any?) { onEsc() }
 }
 
 @MainActor
@@ -471,7 +628,7 @@ final class Annotator: NSObject, NSWindowDelegate {
 
     func open(_ shot: Shot) {
         let model = AnnotateModel(shot)
-        let window = NSWindow(
+        let window = AnnotateWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 520),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false
         )
@@ -497,9 +654,31 @@ final class Annotator: NSObject, NSWindowDelegate {
         window.setContentSize(size)
         window.center()
         window.delegate = self
+        window.onEsc = { [weak window] in
+            if let window { Self.leave(window, model) }
+        }
         windows.append(window)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Esc: ends the words being typed, else closes the editor. It asks first when something was drawn.
+    private static func leave(_ window: NSWindow, _ model: AnnotateModel) {
+        guard window.attachedSheet == nil else { return }
+        guard model.editing == nil else { return model.commitText() }
+        guard model.changed else { return window.close() }
+        let alert = NSAlert()
+        alert.messageText = "Close without saving?"
+        alert.informativeText = "What you drew and cropped here is lost. Save or Done keeps it."
+        let close = alert.addButton(withTitle: "Close")
+        close.hasDestructiveAction = true
+        // Return alone does not throw it away. Esc is Cancel.
+        close.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { answer in
+            guard answer == .alertFirstButtonReturn else { return }
+            MainActor.assumeIsolated { window.close() }
+        }
     }
 
     func windowWillClose(_ notification: Notification) {

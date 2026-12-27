@@ -39,7 +39,7 @@ enum QuickCommands {
         QuickCommand(id: "bluetooth", title: "Toggle Bluetooth", symbol: "dot.radiowaves.right", keywords: ["bluetooth", "bt"]) { toggleBluetooth() },
         QuickCommand(id: "eject", title: "Eject All Drives", symbol: "eject.fill", keywords: ["eject", "unmount", "drives", "disks"]) { ejectAll() },
         QuickCommand(id: "dark", title: "Toggle Dark Mode", symbol: "circle.lefthalf.filled", keywords: ["dark", "light", "appearance", "mode"]) {
-            script("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode", failure: "Could not change the appearance")
+            script("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode", failure: "Could not switch Dark Mode")
         },
         QuickCommand(id: "hidden", title: "Show or Hide Hidden Files", symbol: "eye.fill", keywords: ["hidden", "files", "dotfiles", "show", "hide"]) { toggleHiddenFiles() },
         QuickCommand(id: "awake", title: "Keep Awake", symbol: "cup.and.saucer.fill", keywords: ["awake", "caffeinate", "coffee", "sleep"]) {
@@ -157,6 +157,11 @@ enum QuickCommands {
             NSApp.activate(ignoringOtherApps: true)
             guard alert.runModal() == .alertFirstButtonReturn else { return false }
         }
+        // Perch notes the windows Finder closes only while this is on, so there is none to bring back.
+        if id == "finderReopen", !ToolPrefs.shared.finderReopenTab {
+            say("switch.2", "Reopening windows is off", "Turn on ⇧⌘T in Settings, Finder")
+            return true
+        }
         command.run()
         return true
     }
@@ -181,7 +186,7 @@ enum QuickCommands {
             let worked = MediaController.runScript(source) != nil
             guard !worked else { return }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { say("exclamationmark.triangle.fill", failure, "Allow Perch under Privacy & Security, Automation") }
+                MainActor.assumeIsolated { say("exclamationmark.triangle.fill", failure, "Allow Automation in System Settings") }
             }
         }
     }
@@ -229,7 +234,7 @@ enum QuickCommands {
               let get = dlsym(handle, "IOBluetoothPreferenceGetControllerPowerState"),
               let set = dlsym(handle, "IOBluetoothPreferenceSetControllerPowerState")
         else {
-            say("exclamationmark.triangle.fill", "Bluetooth cannot be switched here", "This macOS does not let apps do it")
+            say("exclamationmark.triangle.fill", "Could not switch Bluetooth", "This macOS does not let apps do it")
             return
         }
         let turnOn = unsafeBitCast(get, to: Get.self)() == 0
@@ -268,7 +273,9 @@ enum QuickCommands {
     private static func toggleHiddenFiles() {
         let domain = "com.apple.finder" as CFString
         CFPreferencesAppSynchronize(domain)
-        let showing = (CFPreferencesCopyAppValue("AppleShowAllFiles" as CFString, domain) as? Bool) ?? false
+        // Many guides set this in Terminal as the word YES. Finder takes that for on, and so does this.
+        let value = CFPreferencesCopyAppValue("AppleShowAllFiles" as CFString, domain)
+        let showing = (value as? Bool) ?? (value as? NSString)?.boolValue ?? false
         background {
             runProcess("/usr/bin/defaults", ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", showing ? "false" : "true"])
             runProcess("/usr/bin/killall", ["Finder"])

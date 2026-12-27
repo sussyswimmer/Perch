@@ -14,6 +14,8 @@ final class DockController {
     let panel: DockPanel
     private var contentSize = CGSize(width: 400, height: 110)
     private var hidden = false
+    /// The display the dock is on: the main one.
+    private var spot = DisplaySpot.all.first
     private var lastInside = Date()
     private var lastNearPreview = Date()
     private var timer: Timer?
@@ -49,7 +51,7 @@ final class DockController {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.layout() }
+            MainActor.assumeIsolated { self?.displaysChanged() }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -68,16 +70,45 @@ final class DockController {
 
     /// Takes the dock off the screen, for the switch that turns Perch's dock off.
     func hide() {
+        letGo()
+        panel.orderOut(nil)
+    }
+
+    /// Ends what is open over the dock, for a dock that goes or comes up on another display. Each
+    /// of these keeps the docks from hiding, and where it was nobody can close it any more.
+    private func letGo() {
         PreviewController.shared.close()
         HoverCards.shared.close()
+        FolderOverlay.shared.dockGone(nil)
+        DockUI.shared.closePopovers()
         DockUI.shared.editing = false
-        panel.orderOut(nil)
+    }
+
+    private func displaysChanged() {
+        let displays = DisplaySpot.all
+        if let spot {
+            if let now = spot.now(among: displays, dock: true) {
+                PreviewController.shared.follow(from: spot, to: now)
+            } else {
+                letGo()
+            }
+        }
+        spot = displays.first
+        // The tiles are as large as the display lets them be (DockModel.iconSize).
+        DockModel.shared.objectWillChange.send()
+        layout()
+        HoverCards.shared.followDock()
     }
 
     /// How much of the bottom of the main display the bar itself takes, for window tiling. Zero
     /// while the dock is off, away, or hides by itself.
-    var reservedHeight: CGFloat {
-        guard Prefs.shared.dockEnabled, !Prefs.shared.autohide, !hidden, panel.isVisible else { return 0 }
+    var reservedHeight: CGFloat { Prefs.shared.autohide || hidden ? 0 : barHeight }
+
+    /// How far the bar reaches above the foot of the main display when it is up, also while it
+    /// hides by itself: what floats over the dock keeps clear of the place it comes back to. Zero
+    /// without a dock.
+    var barHeight: CGFloat {
+        guard Prefs.shared.dockEnabled, panel.isVisible else { return 0 }
         let iconSize = DockModel.shared.iconSize(preferred: Prefs.shared.iconSize, spacing: Prefs.shared.spacing)
         return max(panel.frame.height - DockMetrics.headroom(iconSize: iconSize), 0)
     }
@@ -88,12 +119,15 @@ final class DockController {
         layout()
     }
 
-    private func targetFrame() -> NSRect {
+    /// Where the dock stands when it is up. Its window may still be on the way there.
+    var place: NSRect {
         let screen = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let width = min(contentSize.width, screen.width)
-        let x = screen.midX - width / 2
-        let y = hidden ? screen.minY - contentSize.height : screen.minY
-        return NSRect(x: x, y: y, width: width, height: contentSize.height)
+        return NSRect(x: screen.midX - width / 2, y: screen.minY, width: width, height: contentSize.height)
+    }
+
+    private func targetFrame() -> NSRect {
+        hidden ? place.offsetBy(dx: 0, dy: -contentSize.height) : place
     }
 
     private func layout() {
@@ -106,7 +140,7 @@ final class DockController {
         DockUI.shared.hidden = value
         if value {
             PreviewController.shared.close()
-            HoverCards.shared.close()
+            HoverCards.shared.dockLeft(panel)
         }
         NSAnimationContext.runAnimationGroup { context in
             // Leaving is quicker than arriving, and each eases toward its resting place.
@@ -154,7 +188,9 @@ final class DockController {
         }
         let iconSize = model.iconSize(preferred: Prefs.shared.iconSize, spacing: Prefs.shared.spacing)
         let headroom = DockMetrics.headroom(iconSize: iconSize)
-        let bar = NSRect(x: frame.minX, y: screen.minY, width: frame.width, height: max(frame.height - headroom, 20))
+        // The Space numbers belong to it: the dock must not leave from under a click on one.
+        let strip = Prefs.shared.showSpaces ? DockMetrics.stripGap + DockMetrics.stripHeight : 0
+        let bar = NSRect(x: frame.minX, y: screen.minY, width: frame.width, height: max(frame.height - headroom, 20) + strip)
         // A preview holds the dock open only while the pointer is on it or on its way to it.
         let onPreview = PreviewController.shared.visibleFrame?.insetBy(dx: -16, dy: -16).contains(mouse) ?? false
         let ui = DockUI.shared

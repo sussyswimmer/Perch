@@ -116,7 +116,7 @@ final class Monitor: ObservableObject {
         // A busy moment is not news: the processor has to stay high for ten seconds.
         hot = now.cpu * 100 >= prefs.alertCPU ? hot + 1 : 0
         if hot >= 5 {
-            let top = now.topCPU.first.map { $0.name + " uses the most" } ?? "Open the panel to see what uses it"
+            let top = now.topCPU.first.map { "Busiest: " + $0.name } ?? "Open the panel to see what uses it"
             alert("cpu", symbol: "cpu.fill", title: "Processor at " + Fmt.percent(now.cpu), detail: top)
         }
         if let temp = now.temp, temp >= prefs.alertTemp {

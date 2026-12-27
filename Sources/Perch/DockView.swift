@@ -22,12 +22,14 @@ struct DockView: View {
     var body: some View {
         let size = model.iconSize(preferred: prefs.iconSize, spacing: prefs.spacing)
         let tiles = store.visibleTiles(editing: ui.editing, playing: media.now != nil)
-        bar(tiles: tiles, size: size)
+        var style = TileStyle(h: size, look: store.look)
+        if prefs.showSpaces { style.numbersEnd = DockMetrics.numbersEnd(spaces: store.spaces.count) }
+        return bar(tiles: tiles, size: size)
             // The strip sits in the room above the bar and takes the bar's width.
             .padding(.top, DockMetrics.stripHeight + DockMetrics.stripGap)
             .overlay(alignment: .top) { strip }
             .onHoverAlways { pointerInside = $0 }
-            .environment(\.tile, TileStyle(h: size, look: store.look))
+            .environment(\.tile, style)
             .foregroundStyle(prefs.foreground)
             .animation(Motion.smooth, value: model.items)
             .animation(reduceMotion ? nil : Motion.smooth, value: tiles)
@@ -120,14 +122,17 @@ struct DockView: View {
             Button("Quit Perch") { NSApp.terminate(nil) }
         }
         .onDrop(of: [.fileURL, .url], isTargeted: nil) { providers in
+            if DraggedApp.land() { return true }
             loadURLs(providers) { url in
                 if !url.isFileURL {
-                    // An address dragged from a browser becomes a link tile.
-                    if !store.tiles.contains(where: { $0.kind == .link && $0.path == url.absoluteString }) {
+                    // An address dragged from a browser becomes a link tile, unless no link tile opens it.
+                    if LinkIcons.refusal(url.absoluteString) != nil {
+                        NoticeCenter.shared.post(.info(symbol: "link", title: "Not added to the dock", detail: "A link does not open this address"), hold: 4)
+                    } else if !store.tiles.contains(where: { $0.kind == .link && $0.path == url.absoluteString }) {
                         store.add(.link, path: url.absoluteString)
                     }
                 } else if url.pathExtension == "app" {
-                    store.keepApp(url.path)
+                    store.placeApp(url.path)
                 } else if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                     // A folder from Finder becomes a folder tile.
                     if !store.tiles.contains(where: { $0.kind == .folder && $0.path == url.path }) {
@@ -416,7 +421,7 @@ struct AppTile: View {
             .onHoverAlways { hoverChanged($0) }
             .overlay(alignment: .top) {
                 if hovering && !(prefs.previews && running) {
-                    NameBubble(text: model.name(for: item.path)).offset(y: -(size * (scale - 1)) - 30)
+                    TileName(text: model.name(for: item.path), lift: size * (scale - 1))
                 }
             }
             .overlay(alignment: .bottom) {
@@ -495,11 +500,11 @@ struct AppTile: View {
             previews.iconExited(id: item.id)
             return
         }
-        let panelFrame = DockController.shared.panel.frame
+        let panelFrame = DockController.shared.place
         let lift = prefs.magnify ? size * (prefs.magnifyScale - 1) : 0
         let anchor = CGPoint(
             x: panelFrame.minX + frame.midX,
-            y: panelFrame.maxY - frame.minY + lift + 10
+            y: panelFrame.maxY - frame.minY + DockMetrics.previewFoot(lift: lift)
         )
         previews.iconEntered(
             id: item.id,
@@ -524,6 +529,7 @@ struct TileDrop: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         guard item.kind == .app else { return false }
+        if MainActor.assumeIsolated({ DraggedApp.land() }) { return true }
         let target = item
         let model = model
         loadURLs(info.itemProviders(for: [.fileURL])) { url in

@@ -83,9 +83,9 @@ enum Migrations {
         return tiles.indices.filter { !joined.contains($0) }.map { tiles[$0] }
     }
 
-    /// True when saving a layout as it was read would drop something its file holds: a tile that
-    /// became another kind or was left out, a value that could not be read, a setting of a later Perch.
-    static func changes(layout data: Data, read: LayoutFile) -> Bool {
+    /// True when saving a layout or a list of tiles as it was read would drop something its file holds: a
+    /// tile that became another kind or was left out, a value that could not be read, a setting of a later Perch.
+    static func changes<Read: Encodable>(_ data: Data, read: Read) -> Bool {
         guard let saved = try? JSONSerialization.jsonObject(with: data),
               let again = try? JSONEncoder().encode(read),
               let now = try? JSONSerialization.jsonObject(with: again) else { return true }
@@ -161,30 +161,118 @@ enum Migrations {
     }
 }
 
-// MARK: - Reading saved tiles
+/// layout.json and notch.json on the disk: how one is put aside when it cannot be read, and how it is
+/// saved over.
+@MainActor
+enum LayoutDisk {
+    /// Files that can be neither read nor put aside now. This run saves nothing over them.
+    private static var blocked = Set<URL>()
+    /// Files that could not be saved. That is said once and not at every change, until a save works again.
+    private static var unsaved = Set<URL>()
+    /// What each file holds as far as this run knows: as it was read, or as it was last saved.
+    private static var held: [URL: Data] = [:]
+    /// When the next word is due. Two at once would cover each other.
+    private static var turn = Date.distantPast
 
-/// Reads the fields of one saved thing. A field that holds something else than it should reads as
-/// missing, and is noted.
-struct SavedFields<Key: CodingKey> {
-    let saved: KeyedDecodingContainer<Key>
-    private(set) var damaged = false
+    /// The file itself. The layout may be a link to a file elsewhere, such as in a folder that is synced.
+    static func target(of url: URL) -> URL {
+        var file = url
+        for _ in 0..<32 {
+            guard let next = try? FileManager.default.destinationOfSymbolicLink(atPath: file.path) else { break }
+            file = next.hasPrefix("/") ? URL(fileURLWithPath: next) : file.deletingLastPathComponent().appendingPathComponent(next)
+        }
+        return file
+    }
 
-    init(_ decoder: Decoder, _ keys: Key.Type) throws { saved = try decoder.container(keyedBy: keys) }
+    /// A file Perch may not open or cannot read is kept beside the new one, never overwritten. A link
+    /// stays where it is: the file it leads to is moved, and a new one is written in its place.
+    static func setAside(_ url: URL) {
+        let file = target(of: url), folder = url.deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            // Nothing there: a first launch, or a link to a place that is not there now, such as a drive
+            // that is not connected. The layout behind it is not written over when it comes back.
+            let linked = file != url || target(of: folder) != folder
+            if linked, !FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) {
+                block(url, url.lastPathComponent + " links to a missing folder")
+            }
+            return
+        }
+        let name = url.deletingPathExtension().lastPathComponent + "-unreadable-\(Int(Date().timeIntervalSince1970)).json"
+        guard let place = Migrations.freePlace(for: nil, named: name, in: folder),
+              (try? FileManager.default.moveItem(at: file, to: place)) != nil else {
+            block(url, "Perch cannot open or move " + url.lastPathComponent)
+            return
+        }
+        // Without the ending, which a notice has no room for.
+        say(url, "was not read", "Kept: " + place.deletingPathExtension().lastPathComponent)
+    }
 
-    mutating func read<Value: Decodable>(_ key: Key) -> Value? {
+    private static func block(_ url: URL, _ why: String) {
+        blocked.insert(url)
+        say(url, "is not saved", why)
+    }
+
+    /// A file was read, and would be saved like this without a change.
+    static func knows(_ data: Data?, of url: URL) { held[url] = data }
+
+    /// Saves a file, after the copy of what it held (Migrations.keepCopy). Without a change nothing is
+    /// written: a file that is synced can hold a newer layout by now, from Perch on another Mac.
+    static func save(_ data: Data, to url: URL, copy: String) {
+        guard !blocked.contains(url) else { return }
+        if held[url] == data, FileManager.default.fileExists(atPath: url.path) { return }
         do {
-            return try saved.decodeIfPresent(Value.self, forKey: key)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard Migrations.writeCopy(copy) else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: target(of: url), options: .atomic)
+            unsaved.remove(url)
+            held[url] = data
         } catch {
-            damaged = true
-            return nil
+            NSLog("Perch: %@ could not be saved: %@", url.lastPathComponent, error.localizedDescription)
+            if unsaved.insert(url).inserted { say(url, "is not saved", "Perch cannot write " + url.lastPathComponent) }
         }
     }
 
+    /// Says what is wrong with the dock or the panel. In a notice, or in a box without the panel that shows
+    /// notices. A moment later: at launch the panel is not there yet, and a check says only then that it saves nothing.
+    private static func say(_ url: URL, _ what: String, _ why: String) {
+        let due = max(Date(timeIntervalSinceNow: 3), turn)
+        turn = due.addingTimeInterval(6.5)
+        // A timer: an open box would hold up everything else that waits for the main queue.
+        _ = Timer.scheduledTimer(withTimeInterval: due.timeIntervalSinceNow, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                guard LayoutStore.shared.persists, NotchStore.shared.persists else { return }
+                let title = (url.lastPathComponent == "notch.json" ? "The notch panel " : "The dock ") + what
+                guard !NotchPrefs.shared.enabled else {
+                    NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: title, detail: why), hold: 6)
+                    return
+                }
+                let alert = NSAlert()
+                alert.messageText = title
+                alert.informativeText = why + "."
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
+    }
+}
+
+// MARK: - Reading saved tiles
+
+/// Reads the fields of one saved thing. A field that holds something else than it should reads as
+/// missing.
+struct SavedFields<Key: CodingKey> {
+    let saved: KeyedDecodingContainer<Key>
+
+    init(_ decoder: Decoder, _ keys: Key.Type) throws { saved = try decoder.container(keyedBy: keys) }
+
+    func read<Value: Decodable>(_ key: Key) -> Value? {
+        (try? saved.decodeIfPresent(Value.self, forKey: key)) ?? nil
+    }
+
     /// A list of texts, without the entries that are none.
-    mutating func texts(_ key: Key) -> [String]? {
-        guard let list: SavedList<String> = read(key) else { return nil }
-        if list.entries.contains(where: { $0 == nil }) { damaged = true }
-        return list.entries.compactMap { $0 }
+    func texts(_ key: Key) -> [String]? {
+        let list: SavedList<String>? = read(key)
+        return list?.entries.compactMap { $0 }
     }
 }
 
@@ -222,20 +310,17 @@ struct SavedTile: Decodable {
     let path: String?
     let paths: [String]?
     let label: String?
-    /// True when a field held something else than it should and reads as missing.
-    let damaged: Bool
 
     private enum Key: CodingKey { case id, kind, size, path, paths, label }
 
     init(from decoder: Decoder) throws {
-        var fields = try SavedFields(decoder, Key.self)
+        let fields = try SavedFields(decoder, Key.self)
         id = fields.read(.id)
         kind = fields.read(.kind)
         size = fields.read(.size)
         path = fields.read(.path)
         paths = fields.texts(.paths)
         label = fields.read(.label)
-        damaged = fields.damaged
     }
 }
 
@@ -243,22 +328,11 @@ struct SavedTile: Decodable {
 struct TileList: Decodable {
     /// The tiles as they were saved.
     let saved: [SavedTile]
-    /// True when an entry of the list was no tile and was left out.
-    private let skipped: Bool
     /// The tiles as Perch reads them now.
     var tiles: [TileSpec] { Migrations.tiles(saved) }
-    /// True when a tile became another kind, was left out or lost a value as it was read.
-    var changed: Bool {
-        skipped || saved.contains { tile in
-            tile.damaged || (tile.kind.flatMap { Migrations.kind(named: $0) }?.legacy ?? true)
-                || tile.size.map { TileSize(rawValue: $0) == nil } == true
-        }
-    }
 
     init(from decoder: Decoder) throws {
-        let entries = try SavedList<SavedTile>(from: decoder).entries
-        saved = entries.compactMap { $0 }
-        skipped = saved.count < entries.count
+        saved = try SavedList<SavedTile>(from: decoder).entries.compactMap { $0 }
     }
 }
 
@@ -276,7 +350,7 @@ extension LayoutFile {
     /// Reads what can be read. A Space that is none is left out, and the current one stays the same
     /// Space.
     init(from decoder: Decoder) throws {
-        var fields = try SavedFields(decoder, Key.self)
+        let fields = try SavedFields(decoder, Key.self)
         let read = try fields.saved.decode(SavedList<DockSpace>.self, forKey: .spaces).entries
         let place: Int = fields.read(.current) ?? 0
         let leftOut = read.prefix(max(place, 0)).filter { $0 == nil }.count
@@ -289,7 +363,7 @@ extension DockSpace {
 
     /// A Space without a look gets the usual one. Without tiles and a look it is no Space.
     init(from decoder: Decoder) throws {
-        var fields = try SavedFields(decoder, Key.self)
+        let fields = try SavedFields(decoder, Key.self)
         let list: TileList? = fields.read(.tiles)
         let look: Look? = fields.read(.look)
         guard list != nil || look != nil else {
@@ -307,7 +381,7 @@ extension Look {
     /// A value that is missing or cannot be read comes from the palette the look names. The last
     /// three stay out when they are not there: a look saved before they came has none.
     init(from decoder: Decoder) throws {
-        var fields = try SavedFields(decoder, Key.self)
+        let fields = try SavedFields(decoder, Key.self)
         let palette: String = fields.read(.palette) ?? Palette.all[0].name
         let usual = Palette.named(palette).look
         self.init(
@@ -396,8 +470,8 @@ enum LayoutCheck {
         let saved = layout.flatMap { try? JSONEncoder().encode($0) }
         let again = saved.flatMap { try? decoder.decode(LayoutFile.self, from: $0) }
         report(again != nil && again?.spaces.map(\.tiles) == layout?.spaces.map(\.tiles), "Saving the layout and reading it again gives the same tiles")
-        report(layout.map { Migrations.changes(layout: Data(layoutFixture.utf8), read: $0) } == true
-                && again.map { Migrations.changes(layout: saved ?? Data(), read: $0) } == false,
+        report(layout.map { Migrations.changes(Data(layoutFixture.utf8), read: $0) } == true
+                && again.map { Migrations.changes(saved ?? Data(), read: $0) } == false,
                "A layout with tiles Perch leaves out is kept as it was, and one Perch saved itself is not")
         let torn = try? decoder.decode(LayoutFile.self, from: Data(tornFixture.utf8))
         let plain = Palette.named("Sky").look

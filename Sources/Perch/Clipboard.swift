@@ -285,7 +285,7 @@ final class ClipboardService: ObservableObject {
         let index = Index(clips: clips, folders: folders)
         let folder = Self.directory
         let url = Self.indexURL
-        let job = {
+        let job: @Sendable () -> Void = {
             guard let data = try? JSONEncoder().encode(index) else { return }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try? data.write(to: url, options: .atomic)

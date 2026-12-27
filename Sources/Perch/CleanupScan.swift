@@ -356,9 +356,26 @@ enum CleanupTrash {
     /// deletes. A folder that empties keeps existing. A launch agent is stopped first. A cache
     /// whose app opened since the scan stays where it is, and so does what the user skips: a row can
     /// be a folder with a skipped folder in it, and then the part of it that holds that one stays.
+    /// Every file is looked at once more, without trusting the list: it has to lie where its kind of
+    /// row comes from, and what an app left must not belong to another app that is installed now.
     static func move(_ rows: [CleanupItem], context: CleanupContext) -> CleanupMoved {
         var result = CleanupMoved()
         let agents = context.library("LaunchAgents").standardizedFileURL.path
+        var tops: [CleanupCategory: Set<String>] = [:]
+        lazy var installed = AppLeftovers.installed(context)
+        lazy var signatures = AppLeftovers.signatures(context)
+        func mayGo(_ target: URL, _ row: CleanupItem) -> Bool {
+            let places = tops[row.category] ?? CleanupGuard.tops(row.category, in: context)
+            tops[row.category] = places
+            guard CleanupGuard.movable(target, in: context), CleanupGuard.fits(target, row.category, app: row.ownerURL, tops: places) else { return false }
+            guard row.category == .uninstall || row.category == .leftovers, target.standardizedFileURL.path != row.ownerURL?.standardizedFileURL.path else { return true }
+            let own = row.category == .uninstall ? row.ownerID : nil
+            guard !AppLeftovers.belongsToAnother(target, owner: own, installed: installed, real: context.real) else { return false }
+            // Only signatures say who shares a container. A row that named the others was ticked by hand, so it goes.
+            guard target.deletingLastPathComponent().lastPathComponent == "Group Containers", own == nil || row.confidence == .certain else { return true }
+            let name = target.lastPathComponent, team = String(name.prefix { $0 != "." })
+            return !signatures.contains { $0.id != own?.lowercased() && ($0.groups.contains(name) || (own == nil && $0.team == team)) }
+        }
         for row in rows where row.selectable {
             if row.category == .appCaches, context.user(of: row.url.lastPathComponent, ownerID: row.ownerID) != nil {
                 result.skipped += 1
@@ -372,7 +389,7 @@ enum CleanupTrash {
                     stayed += DiskSize.of(target)
                     continue
                 }
-                guard CleanupGuard.movable(target, in: context) else {
+                guard mayGo(target, row) else {
                     result.failed += 1
                     stayed += DiskSize.of(target)
                     continue
@@ -553,23 +570,35 @@ enum CleanupCheck {
             // The version reader and the appcast reader on made-up input, then the real check
             // (network: each app's appcast and itunes.apple.com).
             var wrong: [String] = []
-            let pairs: [(String, String, ComparisonResult)] = [("1.9", "1.10", .orderedAscending), ("2.0", "2", .orderedSame), ("3.5.10", "3.5.9", .orderedDescending), ("1.0b2", "1.0b10", .orderedAscending)]
+            let pairs: [(String, String, ComparisonResult)] = [
+                ("1.9", "1.10", .orderedAscending), ("2.0", "2", .orderedSame), ("3.5.10", "3.5.9", .orderedDescending), ("v1.0", "1.0", .orderedSame),
+                ("1.0b2", "1.0b10", .orderedAscending), ("1.0b2", "1.0", .orderedAscending), ("1.0", "1.0.0-beta", .orderedDescending),
+                ("2.0-rc1", "2.0", .orderedAscending), ("2.0-beta.3", "2.0-rc.1", .orderedAscending), ("1.1b1", "1.0", .orderedDescending),
+                ("1.0-mac", "1.0", .orderedSame), ("3.8 (5)", "3.8.1 (6)", .orderedAscending), ("3.8 (5)", "3.8", .orderedSame),
+            ]
             for (a, b, expected) in pairs where AppUpdates.compare(a, b) != expected { wrong.append(a + " vs " + b) }
             let feed = """
             <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
             <item><enclosure url="https://example.com/a.zip" sparkle:version="120" sparkle:shortVersionString="1.2"/></item>
             <item><sparkle:version>140</sparkle:version><sparkle:shortVersionString>1.4</sparkle:shortVersionString><enclosure url="https://example.com/b.zip"/></item>
+            <item><enclosure url="https://example.com/r.zip" sparkle:version="145" sparkle:shortVersionString="1.5rc1"/></item>
             <item><sparkle:channel>beta</sparkle:channel><enclosure url="https://example.com/c.zip" sparkle:version="150" sparkle:shortVersionString="1.5b1"/></item>
             <item><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion><enclosure url="https://example.com/d.zip" sparkle:version="160" sparkle:shortVersionString="1.6"/></item>
+            <item><enclosure url="https://example.com/e.zip" sparkle:os="windows" sparkle:version="170" sparkle:shortVersionString="1.7"/></item>
             </channel></rss>
             """
-            let newest = AppUpdates.newest(appcast: Data(feed.utf8))
-            if newest?.version != "140" || newest?.short != "1.4" { wrong.append("appcast gave " + (newest?.short ?? "nothing")) }
+            if AppUpdates.unfinished("5a4fa5eb3 (2026-12-15)") || !AppUpdates.unfinished("20241105b1") { wrong.append("a commit was read as a beta, or a beta as a commit") }
+            let items = AppUpdates.items(appcast: Data(feed.utf8)) ?? []
+            for (trying, version) in [(false, "140"), (true, "145")] {
+                let newest = AppUpdates.newest(items, unfinished: trying)
+                if newest?.version != version { wrong.append("appcast gave " + (newest?.short ?? "nothing") + (trying ? " to somebody with a beta" : "")) }
+            }
+            if AppUpdates.items(appcast: Data("<html><body>Sign in</body></html>".utf8)) != nil { wrong.append("a web page was read as an appcast") }
             note(wrong.isEmpty ? "PASS: versions and appcasts" : "FAIL: " + wrong.joined(separator: "; "))
             let started = Date()
             let probes = AppInventory.list(.live(), casks: AppInventory.casks()).map(AppUpdates.probe)
             let lock = NSLock()
-            var found: [AppUpdate] = []
+            var found = AppUpdates.Found()
             let done = DispatchSemaphore(value: 0)
             Task.detached {
                 let list = await AppUpdates.check(probes)
@@ -577,9 +606,8 @@ enum CleanupCheck {
                 done.signal()
             }
             done.wait()
-            for update in found { print([update.name, update.installed, update.latest, update.sourceTitle].joined(separator: "\t")) }
-            let asked = probes.filter { $0.cask == nil && ($0.source == .appStore || $0.feed != nil) }.count
-            note(String(probes.count) + " apps, " + String(asked) + " asked over the network, " + String(found.count) + " updates, " + String(format: "%.1f s", Date().timeIntervalSince(started)))
+            for update in found.updates { print([update.name, update.installed, update.latest, update.sourceTitle].joined(separator: "\t")) }
+            note(String(probes.count) + " apps, " + String(found.asked) + " asked about, " + String(found.unanswered) + " without an answer, " + String(found.updates.count) + " updates, " + String(format: "%.1f s", Date().timeIntervalSince(started)))
             exit(wrong.isEmpty ? 0 : 1)
         }
         if let id = CommandLine.value(after: "--leftovers-test") {

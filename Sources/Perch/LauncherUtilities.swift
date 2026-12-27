@@ -34,7 +34,7 @@ enum LauncherUtilities {
         Tool(id: "count", title: "Count Copied Text", symbol: "number.square", keywords: ["count", "words", "characters", "letters", "lines", "clipboard", "text"]),
     ]
 
-    /// Runs a tool and says what happened, in a few words.
+    /// Runs a tool and says what happened, in a few words: a sentence for each line of the notice.
     static func run(_ id: String) -> (note: String, failed: Bool) {
         switch id {
         case "password":
@@ -44,7 +44,7 @@ enum LauncherUtilities {
             put(UUID().uuidString, concealed: false)
             return ("UUID copied", false)
         case "ip":
-            guard let address = localAddress() else { return ("This Mac has no network address now", true) }
+            guard let address = localAddress() else { return ("No network address. This Mac is on no network now.", true) }
             put(address, concealed: false)
             return (address + " copied", false)
         default:
@@ -69,7 +69,7 @@ enum LauncherUtilities {
         case "base64":
             result = Data(text.utf8).base64EncodedString()
         case "unbase64":
-            guard let decoded = TextChange.decodeBase64(text) else { return ("The copied text is not Base64 of text", true) }
+            guard let decoded = TextChange.decodeBase64(text) else { return ("Nothing was decoded. The copied text is not Base64 of text.", true) }
             result = decoded
         case "urlencode":
             var allowed = CharacterSet.alphanumerics
@@ -80,12 +80,12 @@ enum LauncherUtilities {
         case "count":
             let words = text.split { $0.isWhitespace || $0.isNewline }.count
             let lines = TextChange.lineCount(text)
-            return (String(words) + " words, " + String(text.count) + " characters, " + String(lines) + " lines", false)
+            return (String(words) + " words. " + String(text.count) + " characters, " + String(lines) + " lines", false)
         default:
             return ("Unknown tool", true)
         }
-        guard let result, !result.isEmpty else { return ("That did not work on the copied text", true) }
-        if result == text { return ("The copied text is already like that", false) }
+        guard let result, !result.isEmpty else { return ("That did not work. The copied text is as it was.", true) }
+        if result == text { return ("Nothing to change. The copied text is like that already.", false) }
         put(result, concealed: false)
         return ("Copied text changed", false)
     }

@@ -162,9 +162,9 @@ enum AppTweaks {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     if done {
-                        Tweaks.say("square.and.arrow.up.fill", "Exported the settings of " + app.name, isElectron(app.url) ? "This app keeps more settings in its own files" : target.lastPathComponent)
+                        Tweaks.say("square.and.arrow.up.fill", "Settings exported", isElectron(app.url) ? "This app keeps more in its own files" : target.lastPathComponent)
                     } else {
-                        Tweaks.say("exclamationmark.triangle.fill", "Could not export the settings of " + app.name)
+                        Tweaks.say("exclamationmark.triangle.fill", "Could not export the settings", app.name)
                     }
                 }
             }
@@ -192,7 +192,7 @@ enum AppTweaks {
             let done = runProcess("/usr/bin/defaults", ["import", app.id, file.path]).status == 0
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    Tweaks.say(done ? "square.and.arrow.down.fill" : "exclamationmark.triangle.fill", done ? "Imported the settings of " + app.name : "Could not import the settings")
+                    Tweaks.say(done ? "square.and.arrow.down.fill" : "exclamationmark.triangle.fill", done ? "Settings imported" : "Could not import the settings", app.name)
                 }
             }
         }
@@ -211,7 +211,7 @@ enum AppTweaks {
             let done = runProcess("/usr/bin/tccutil", ["reset", "All", app.id]).status == 0
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    Tweaks.say(done ? "hand.raised.slash.fill" : "exclamationmark.triangle.fill", done ? "Permissions of " + app.name + " reset" : "Could not reset the permissions")
+                    Tweaks.say(done ? "hand.raised.slash.fill" : "exclamationmark.triangle.fill", done ? "Permissions reset" : "Could not reset permissions", app.name)
                 }
             }
         }

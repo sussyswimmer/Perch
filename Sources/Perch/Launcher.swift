@@ -110,6 +110,8 @@ final class Launcher: ObservableObject {
     private var frontApp: NSRunningApplication?
     private var savedQuery = ""
     private var toastToken = 0
+    /// It lost the keyboard while the key of the AI answers was read.
+    private var left = false
     private var demo = false
 
     private init() {}
@@ -204,6 +206,7 @@ final class Launcher: ObservableObject {
         toast = nil
         clipFilter = .recent
         loading = false
+        left = false
         fileHits = []
         query = ""
         selection = 0
@@ -241,6 +244,19 @@ final class Launcher: ObservableObject {
         panel?.orderOut(nil)
     }
 
+    /// The key of the AI answers is read. If macOS asked about it, the keys come back to the launcher.
+    /// If it did not, a click elsewhere in the meantime puts the launcher away after all.
+    func resume(asked: Bool) {
+        defer { left = false }
+        guard shown, let panel, !panel.isKeyWindow else { return }
+        guard asked else {
+            if left { hide() }
+            return
+        }
+        panel.makeKeyAndOrderFront(nil)
+        focusField()
+    }
+
     func focusField() {
         guard let panel else { return }
         // The first time the window opens, SwiftUI has not made the field yet. Laying the view
@@ -269,10 +285,12 @@ final class Launcher: ObservableObject {
         made.isMovable = false
         made.appearance = NSAppearance(named: .darkAqua)
         made.onResign = {
-            // A click anywhere else puts the launcher away. An alert of its own does not.
+            // A click anywhere else puts the launcher away. An alert of its own does not, and
+            // neither does macOS asking about the key of the AI answers.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if Launcher.shared.shown, NSApp.modalWindow == nil { Launcher.shared.hide() }
+                    guard Launcher.shared.shown, NSApp.modalWindow == nil else { return }
+                    if Launcher.shared.chat.opening == nil { Launcher.shared.hide() } else { Launcher.shared.left = true }
                 }
             }
         }
@@ -1491,8 +1509,9 @@ final class Launcher: ObservableObject {
     private func builtin(_ id: String) {
         if id.hasPrefix("util.") {
             let result = LauncherUtilities.run(String(id.dropFirst(5)))
+            let said = Notice.lines(result.note)
             hide()
-            NoticeCenter.shared.post(.info(symbol: result.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", title: result.note, detail: ""), hold: 2.5)
+            NoticeCenter.shared.post(.info(symbol: result.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", title: said.title, detail: said.detail), hold: 2.5)
             return
         }
         if id.hasPrefix("timer."), let seconds = Double(id.dropFirst(6)) {
@@ -1528,9 +1547,9 @@ final class Launcher: ObservableObject {
             if !shown { show() }
             showQuicklinkForm()
         case "ai.undo":
-            let note = AIControl.undoFileChanges()
+            let said = Notice.lines(AIControl.undoFileChanges())
             hide()
-            NoticeCenter.shared.post(.info(symbol: "arrow.uturn.backward.circle.fill", title: note, detail: ""), hold: 3)
+            NoticeCenter.shared.post(.info(symbol: "arrow.uturn.backward.circle.fill", title: said.title, detail: said.detail), hold: 3)
         case "settings":
             openSettings()
         case "chat":
@@ -1565,13 +1584,14 @@ final class Launcher: ObservableObject {
     private func startTimer(_ seconds: Double) {
         hide()
         let note: String
-        if FocusSession.shared.active {
+        let running = FocusSession.shared.active
+        if running {
             note = "A focus session is running"
         } else {
             Countdown.shared.start(for: seconds)
-            note = LauncherUtilities.spoken(seconds) + " timer started"
+            note = "Timer started"
         }
-        NoticeCenter.shared.post(.info(symbol: "timer", title: note, detail: ""), hold: 2)
+        NoticeCenter.shared.post(.info(symbol: "timer", title: note, detail: running ? "" : LauncherUtilities.spoken(seconds) + " timer"), hold: 2)
     }
 
     private var portsRead = Date.distantPast
@@ -1605,8 +1625,8 @@ final class Launcher: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         ProcessTools.shared.free(entry)
-        let note = ProcessTools.shared.note ?? ("Asked " + entry.command + " to quit")
-        NoticeCenter.shared.post(.info(symbol: "bolt.horizontal.circle.fill", title: note, detail: ""), hold: 3)
+        let said = Notice.lines(ProcessTools.shared.note ?? ("Asked " + entry.command + " to quit"))
+        NoticeCenter.shared.post(.info(symbol: "bolt.horizontal.circle.fill", title: said.title, detail: said.detail), hold: 3)
     }
 
     private func copyOut(_ text: String, _ note: String) {
