@@ -299,11 +299,13 @@ enum CodexConfig {
             while end > first + 1, lines[end - 1].allSatisfy(\.isWhitespace) || lines[end - 1].drop(while: \.isWhitespace).hasPrefix("#") { end -= 1 }
             found.append(first..<end)
         }
-        let own = ownLines(of: lines).own
+        let read = ownLines(of: lines)
         for (index, line) in lines.enumerated() {
-            guard own[index], let name = header(line) else { continue }
+            // Where a text or list never ends, Perch's table still stops at the next line that looks
+            // like a table: that one is the person's.
+            guard read.own[index] || (start != nil && !read.whole), let name = header(line) else { continue }
             if let open = start { close(open, index) }
-            start = name == "mcp_servers.perch" || name.hasPrefix("mcp_servers.perch.") ? index : nil
+            start = read.own[index] && (name == "mcp_servers.perch" || name.hasPrefix("mcp_servers.perch.")) ? index : nil
         }
         if let open = start { close(open, lines.count) }
         return found

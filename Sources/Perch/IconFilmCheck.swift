@@ -268,5 +268,7 @@ enum IconFilmCheck {
         let told = "notes = \"\"\"\nWrite this:\n[mcp_servers.perch]\ncommand = \"/old\"\n\"\"\"\n"
         check(CodexConfig.removing(from: told) == told && CodexConfig.command(in: told) == nil && CodexConfig.adding(path, to: told)?.hasPrefix(told) == true,
               "a text that holds such a table stays whole")
+        let open = "[mcp_servers.perch]\ncommand = \"/old\"\nargs = [\n  \"--mcp\",\n[tools]\nweb = true\n"
+        check(CodexConfig.removing(from: open) == "[tools]\nweb = true\n", "a list of Perch's that never ends does not take the next table along")
     }
 }
