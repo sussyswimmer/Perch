@@ -315,6 +315,23 @@ enum ShelfActions {
         return CGImageDestinationFinalize(destination) ? target : nil
     }
 
+    /// True for a file that is still on the disk. A link counts, wherever it leads.
+    static func isThere(_ url: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
+    }
+
+    /// Where a file goes in a folder that may hold one of that name: the second is "same 2.txt".
+    static func place(for url: URL, in folder: URL) -> URL {
+        let name = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+        var place = folder.appendingPathComponent(url.lastPathComponent)
+        var count = 2
+        while isThere(place) {
+            place = folder.appendingPathComponent(name + " " + String(count) + (ext.isEmpty ? "" : "." + ext))
+            count += 1
+        }
+        return place
+    }
+
     /// One zip of the files, made with ditto.
     static func archive(_ urls: [URL]) -> URL? {
         guard let first = urls.first else { return nil }
@@ -327,7 +344,7 @@ enum ShelfActions {
         defer { try? FileManager.default.removeItem(at: staging) }
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-            for url in urls { try FileManager.default.copyItem(at: url, to: staging.appendingPathComponent(url.lastPathComponent)) }
+            for url in urls { try FileManager.default.copyItem(at: url, to: place(for: url, in: staging)) }
         } catch {
             return nil
         }
@@ -442,8 +459,8 @@ struct ShelfTab: View {
         }
     }
 
-    /// Runs one action off the main thread and puts what it made on the shelf.
-    private func work(_ title: String, on urls: [URL], empty: String, _ job: @escaping @Sendable ([URL]) -> [URL]) {
+    /// Runs one action off the main thread and puts what it made on the shelf. `rest` is said after it.
+    private func work(_ title: String, on urls: [URL], empty: String, rest: String = "", _ job: @escaping @Sendable ([URL]) -> [URL]) {
         guard !urls.isEmpty else {
             say(empty)
             return
@@ -455,7 +472,7 @@ struct ShelfTab: View {
             await MainActor.run {
                 busy = nil
                 for url in made { Shelf.shared.add(url) }
-                say(made.isEmpty ? title + " did not work for these files" : title + ": " + String(made.count) + " on the shelf")
+                say(made.isEmpty ? title + " did not work for these files" : title + ": " + String(made.count) + " on the shelf" + rest)
             }
         }
     }
@@ -482,7 +499,13 @@ struct ShelfTab: View {
     }
 
     private func archive(_ urls: [URL]) {
-        work("Archive", on: urls, empty: "Drop files on Archive") { files in ShelfActions.archive(files).map { [$0] } ?? [] }
+        // A file that is gone from the disk does not stop the others, but the zip lacks it.
+        let there = urls.filter(ShelfActions.isThere)
+        let gone = urls.count - there.count
+        let rest = gone == 0 ? "" : ", " + String(gone) + (gone == 1 ? " file is gone" : " files are gone")
+        work("Archive", on: there, empty: gone == 0 ? "Drop files on Archive" : "Nothing left to archive", rest: rest) { files in
+            ShelfActions.archive(files).map { [$0] } ?? []
+        }
     }
 
     private func airdrop(_ urls: [URL]) {
