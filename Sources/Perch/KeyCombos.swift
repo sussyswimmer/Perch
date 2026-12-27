@@ -830,7 +830,6 @@ final class TapGuard: @unchecked Sendable {
 
     // These are used on the queue only.
     private var timer: DispatchSourceTimer?
-    private var trusted = true
     private var beat = 0
     /// Looks to come that have to be close ones.
     private var alert = 0
@@ -901,16 +900,16 @@ final class TapGuard: @unchecked Sendable {
 
     /// Whether macOS lets Perch have a tap right now. AXIsProcessTrusted answers from memory, and
     /// after Perch was taken off the list it goes on saying yes. So a tap is asked for and closed
-    /// again at once: without the permission macOS gives none.
+    /// again at once: without the permission macOS gives none. The tap comes first, see `look`.
     private func permitted() -> Bool {
-        guard !settled || AXIsProcessTrusted(), let test = CGEvent.tapCreate(
+        guard let test = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(1) << CGEventType.keyDown.rawValue,
             callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil
         ) else { return false }
         CGEvent.tapEnable(tap: test, enable: false)
         CFMachPortInvalidate(test)
-        return true
+        return !settled || AXIsProcessTrusted()
     }
 
     /// The watch runs while there is a tap, or while one may have to come back.
@@ -922,7 +921,6 @@ final class TapGuard: @unchecked Sendable {
             timer = nil
             return
         }
-        trusted = allowed
         // What was heard before is about taps that are gone, unless it was just now.
         alert = settled ? 0 : 6
         stale = false
@@ -935,21 +933,23 @@ final class TapGuard: @unchecked Sendable {
 
     /// The quick look costs next to nothing. A close one asks macOS for a tap, so it comes only
     /// when there is a reason, and now and then in case nobody gave one.
+    ///
+    /// While the permission is gone there are only close ones, and AXIsProcessTrusted is not asked
+    /// before macOS gives a tap again: a no would stay, however long the change takes to count.
     private func look() {
         guard settled else {
             if !revoked, !permitted() { revoke() }
             return
         }
-        let now = AXIsProcessTrusted()
         beat += 1
-        let close = now != trusted || alert > 0 || beat % (revoked ? 5 : 15) == 0
-        trusted = now
+        let close = alert > 0 || beat % (revoked ? 5 : 15) == 0
         alert = max(alert - 1, 0)
-        if !now {
+        if revoked {
+            if close, permitted() { restore() }
+        } else if !AXIsProcessTrusted() || close && !permitted() {
             revoke()
-        } else if close {
-            if permitted() { restore() } else { revoke() }
-            if stale, alert == 0 { renew() }
+        } else if stale, alert == 0 {
+            renew()
         }
         wakeRested()
     }
