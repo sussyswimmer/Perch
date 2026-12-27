@@ -380,13 +380,14 @@ struct SoloAppTile: View {
         // Window previews open over the main dock, where the icon's place on screen is known.
         let panel = DockController.shared.panel
         guard inDock, panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) else { return }
+        let place = DockController.shared.place
         let lift = prefs.magnify ? t.h * (prefs.magnifyScale - 1) : 0
         previews.iconEntered(
             id: item.id,
             app: model.runningApp(for: item),
             name: model.name(for: item.path),
             icon: model.icon(for: item.path),
-            anchor: CGPoint(x: panel.frame.minX + frame.midX, y: panel.frame.maxY - frame.minY + DockMetrics.previewFoot(lift: lift))
+            anchor: CGPoint(x: place.minX + frame.midX, y: place.maxY - frame.minY + DockMetrics.previewFoot(lift: lift))
         )
         previewing = prefs.previews && model.isRunning(item)
     }

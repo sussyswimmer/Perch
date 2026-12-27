@@ -497,7 +497,7 @@ struct AppTile: View {
             previews.iconExited(id: item.id)
             return
         }
-        let panelFrame = DockController.shared.panel.frame
+        let panelFrame = DockController.shared.place
         let lift = prefs.magnify ? size * (prefs.magnifyScale - 1) : 0
         let anchor = CGPoint(
             x: panelFrame.minX + frame.midX,

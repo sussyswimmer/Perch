@@ -114,12 +114,15 @@ final class DockController {
         layout()
     }
 
-    private func targetFrame() -> NSRect {
+    /// Where the dock stands when it is up. Its window may still be on the way there.
+    var place: NSRect {
         let screen = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let width = min(contentSize.width, screen.width)
-        let x = screen.midX - width / 2
-        let y = hidden ? screen.minY - contentSize.height : screen.minY
-        return NSRect(x: x, y: y, width: width, height: contentSize.height)
+        return NSRect(x: screen.midX - width / 2, y: screen.minY, width: width, height: contentSize.height)
+    }
+
+    private func targetFrame() -> NSRect {
+        hidden ? place.offsetBy(dx: 0, dy: -contentSize.height) : place
     }
 
     private func layout() {
