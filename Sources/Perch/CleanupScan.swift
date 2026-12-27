@@ -262,6 +262,8 @@ final class Cleaner: ObservableObject {
 
     /// Moves rows the user has already confirmed, then scans again.
     func move(_ rows: [CleanupItem], context: CleanupContext) {
+        // A second click while the question goes away must not start it once more.
+        guard !moving else { return }
         moving = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = CleanupTrash.move(rows, context: context)

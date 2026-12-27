@@ -460,6 +460,8 @@ final class AppCenter: ObservableObject {
     }
 
     private func move(_ app: AppEntry, _ rows: [CleanupItem], context: CleanupContext, reset: Bool) {
+        // A second click while the question goes away must not start it once more.
+        guard !busy else { return }
         busy = true
         let own = app.url.standardizedFileURL.path
         let unticked = parts.filter { part in part.url.path != own && !rows.contains { $0.id == part.id } }.count
@@ -601,6 +603,7 @@ final class AppCenter: ObservableObject {
     }
 
     private func moveOrphans(_ rows: [CleanupItem], context: CleanupContext) {
+        guard !busy else { return }
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = CleanupTrash.move(rows, context: context)
