@@ -502,8 +502,11 @@ enum ProcessOwner {
     static func find<App>(_ pid: pid_t, _ app: (String) -> App?) -> App? {
         guard let path = Self.path(of: pid) else { return nil }
         if let own = app(path) { return own }
-        guard path.contains(".xpc/"), let boss = responsible?(pid), boss > 0, boss != pid, let home = Self.path(of: boss) else { return nil }
-        return app(home)
+        guard path.contains(".xpc/") else { return nil }
+        if let boss = responsible?(pid), boss > 0, boss != pid, let home = Self.path(of: boss), let found = app(home) { return found }
+        // Safari brings its own copy of what shows and plays its pages, beside itself and used by nothing else.
+        guard let beside = path.range(of: "/System/Library/StagedFrameworks/Safari/") else { return nil }
+        return app(path[..<beside.lowerBound] + "/System/Applications/Safari.app/Contents/MacOS/Safari")
     }
 }
 
