@@ -185,6 +185,7 @@ final class PreviewController: ObservableObject {
 
     func iconEntered(id: String, app: NSRunningApplication?, name: String, icon: NSImage, anchor: CGPoint) {
         hoverID = id
+        ProofTrace.say("ENTERED \(id.suffix(20)) app \(app != nil) current \(currentID?.suffix(20) ?? "-") visible \(isVisible)")
         hideTask?.cancel()
         showTask?.cancel()
         guard Prefs.shared.previews, let app else {
@@ -201,6 +202,7 @@ final class PreviewController: ObservableObject {
     }
 
     func iconExited(id: String) {
+        ProofTrace.say("EXITED \(id.suffix(20)) hover \(hoverID?.suffix(20) ?? "-")")
         guard hoverID == id else { return }
         hoverID = nil
         showTask?.cancel()
@@ -227,6 +229,7 @@ final class PreviewController: ObservableObject {
     }
 
     func close() {
+        if isVisible || hoverID != nil { ProofTrace.say("CLOSE visible \(isVisible)") }
         showTask?.cancel()
         hideTask?.cancel()
         generation += 1
@@ -238,6 +241,7 @@ final class PreviewController: ObservableObject {
     // MARK: Loading
 
     private func present(id: String, app: NSRunningApplication, name: String, icon: NSImage, anchor: CGPoint) async {
+        ProofTrace.say("PRESENT \(id.suffix(20))")
         generation += 1
         let gen = generation
         currentID = id
