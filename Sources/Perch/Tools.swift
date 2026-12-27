@@ -11,6 +11,11 @@ enum Tools {
 
     static func start() {
         running = true
+        // Before anything is read or set: the helper of a copy that just ended may still be about to
+        // put things back, and these lines keep it from doing that under this one.
+        DefaultsKeeper.arm()
+        // Read now and not at the first look below: it may come in between.
+        hadAccess = AX.trusted
         applyAll()
         // Accessibility can be granted while Perch runs. The taps that waited for it start then.
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
