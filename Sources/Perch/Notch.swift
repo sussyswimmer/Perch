@@ -405,10 +405,11 @@ final class NotchController: ObservableObject {
         return true
     }
 
-    /// Listens for Escape in other apps while a panel is open, and at no other time.
+    /// Listens for Escape in other apps while a panel is open, and at no other time. Without
+    /// Accessibility no key arrives, and macOS may ask for a permission nobody needs here.
     private func watchEscape() {
         let open = surfaces.contains { $0.expanded }
-        if open, escapeMonitor == nil {
+        if open, escapeMonitor == nil, AX.trusted {
             escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return }
                 MainActor.assumeIsolated { _ = self?.escape(where: { _ in true }) }
