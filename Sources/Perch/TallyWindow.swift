@@ -27,6 +27,13 @@ final class TallyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// To the front, with the keys. Perch is mostly not the active app here, and then
+    /// makeKeyAndOrderFront leaves a window behind those of the app in front.
+    func comeForward() {
+        orderFrontRegardless()
+        makeKey()
+    }
+
     // The window's own keys, and ⌘V and the other editing keys while Perch is not the active app.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -109,7 +116,7 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
         ensurePanel()
         guard let panel else { return }
         if let wanted { setCompact(wanted, panel) }
-        panel.makeKeyAndOrderFront(nil)
+        panel.comeForward()
         isOpen = true
         TallyEditorView.active?.windowShown()
     }
