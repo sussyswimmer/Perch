@@ -858,7 +858,8 @@ struct LiveTab: View {
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .filmPane(radius: t.radius)
     }
@@ -905,7 +906,12 @@ struct LiveTab: View {
 
     private var captureCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            heading("Camera and microphone")
+            // The card has no room for both.
+            if let note = recorder.note {
+                Text(note).font(.system(size: 10)).foregroundStyle(Film.secondary).lineLimit(1).minimumScaleFactor(0.7).help(note)
+            } else {
+                heading("Camera and microphone")
+            }
             HStack(spacing: 6) {
                 Circle().fill(capture.camera ? Film.ink : Film.strong).frame(width: 8, height: 8)
                 Text(capture.camera ? "Camera in use" : "Camera off").font(.system(size: 12, weight: .medium))
@@ -927,7 +933,6 @@ struct LiveTab: View {
                     }
                 }
             }
-            if let note = recorder.note { Text(note).font(.system(size: 10)).foregroundStyle(Film.secondary).lineLimit(2) }
         }
     }
 

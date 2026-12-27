@@ -96,7 +96,7 @@ struct CalendarTab: View {
                 .font(Film.labelFont).tracking(Film.labelTracking)
                 .foregroundStyle(isToday ? now : Film.label).lineLimit(1).minimumScaleFactor(0.7)
             Text(day.formatted(.dateTime.day()))
-                .filmHeading(46).monospacedDigit()
+                .filmHeading(36).monospacedDigit()
             Text(day.formatted(.dateTime.month(.wide).year()))
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(Film.secondary).lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 2)
@@ -113,14 +113,15 @@ struct CalendarTab: View {
                 step("chevron.right", "The day after") { move(1) }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .filmPane(radius: t.radius)
     }
 
-    private func step(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+    private func step(_ symbol: String, _ label: String, height: CGFloat = 22, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).frame(width: 22, height: 22)
+            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).frame(width: 22, height: height)
                 .background(Film.control, in: Film.shape(Film.Radius.s))
                 .overlay(Film.shape(Film.Radius.s).strokeBorder(Film.hairline, lineWidth: 1))
                 .contentShape(Film.shape(Film.Radius.s))
@@ -271,22 +272,24 @@ struct CalendarTab: View {
         let lead = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
         let symbols = calendar.veryShortWeekdaySymbols
         let names = (0..<7).map { symbols[($0 + calendar.firstWeekday - 1) % 7] }
-        return VStack(spacing: 3) {
+        // A month that touches six weeks has lower rows: the card is as high as the tab.
+        let row: CGFloat = lead + count > 35 ? 11 : 13
+        return VStack(spacing: 2) {
             HStack {
                 Text(start.formatted(.dateTime.month(.abbreviated).year())).font(.system(size: 11, weight: .bold))
                 Spacer()
-                step("chevron.left", "The month before") { shiftMonth(-1) }
-                step("chevron.right", "The month after") { shiftMonth(1) }
+                step("chevron.left", "The month before", height: 18) { shiftMonth(-1) }
+                step("chevron.right", "The month after", height: 18) { shiftMonth(1) }
             }
             HStack(spacing: 0) {
                 ForEach(Array(names.enumerated()), id: \.offset) { _, name in
-                    Text(name).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(Film.label).frame(maxWidth: .infinity)
+                    Text(name).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(Film.label).frame(maxWidth: .infinity).frame(height: 10)
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 1) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 0) {
                 ForEach(0..<(lead + count), id: \.self) { cell in
                     if cell < lead {
-                        Color.clear.frame(height: 13)
+                        Color.clear.frame(height: row)
                     } else {
                         let date = calendar.date(byAdding: .day, value: cell - lead, to: start) ?? start
                         let today = calendar.isDateInToday(date)
@@ -295,7 +298,7 @@ struct CalendarTab: View {
                             Text(String(cell - lead + 1))
                                 .font(.system(size: 11, weight: today || chosen ? .bold : .medium)).monospacedDigit()
                                 .foregroundStyle(today ? Film.onInk : Film.ink)
-                                .frame(maxWidth: .infinity).frame(height: 13)
+                                .frame(maxWidth: .infinity).frame(height: row)
                                 .background {
                                     if today { Film.shape(Film.Radius.xs).fill(now) } else if chosen { Film.shape(Film.Radius.xs).fill(Film.selected) }
                                 }
@@ -309,7 +312,7 @@ struct CalendarTab: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .filmPane(radius: t.radius)
     }

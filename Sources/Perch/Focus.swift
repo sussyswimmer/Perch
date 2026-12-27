@@ -175,10 +175,10 @@ struct FocusCard: View {
 
     var body: some View {
         let green = Film.ink
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             FilmLabel("Focus session")
             Text(focus.active ? Fmt.clock(focus.remaining.rounded(.up)) : String(focus.minutes) + ":00")
-                .filmHeading(34).monospacedDigit().foregroundStyle(focus.active ? green : Film.secondary)
+                .filmHeading(26).monospacedDigit().foregroundStyle(focus.active ? green : Film.secondary)
             Text(focus.note ?? String(focus.blockedApps.count) + " apps and " + String(focus.blockedSites.count) + " sites kept away")
                 .font(.system(size: 10.5)).foregroundStyle(Film.secondary).lineLimit(1)
             Spacer(minLength: 0)
@@ -205,7 +205,8 @@ struct FocusCard: View {
             }
         }
         .foregroundStyle(Film.ink)
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .filmPane(radius: t.radius)
     }
