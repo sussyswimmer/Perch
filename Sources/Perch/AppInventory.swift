@@ -397,7 +397,17 @@ final class AppCenter: ObservableObject {
         // Finder may have taken the app since. What is left is its data.
         let own = app.url.standardizedFileURL.path
         let rows = chosenParts(reset: reset).filter { $0.url.standardizedFileURL.path != own || FileManager.default.fileExists(atPath: own) }
-        guard !rows.isEmpty else { return }
+        guard !rows.isEmpty else {
+            // Nothing is left to ask about when only the app was ticked.
+            if !reset, !FileManager.default.fileExists(atPath: own) {
+                apps.removeAll { $0.id == app.id }
+                selected = nil
+                parts = []
+                stuck = nil
+                note = app.name + " is already gone."
+            }
+            return
+        }
         CleanupRouter.shared.review = CleanupReview(rows: rows, context: context) { review in
             AppCenter.shared.move(app, review.rows, context: review.context, reset: reset)
         }

@@ -379,7 +379,8 @@ enum AppLeftovers {
             let plist = CleanupFiles.plist(url)
             let names = [url.deletingPathExtension().lastPathComponent.lowercased(), (plist?["Label"] as? String)?.lowercased() ?? ""]
             let named = names.contains { $0 == low || $0.hasPrefix(low + ".") || $0.hasSuffix("." + low) }
-            let inside = program(plist).map { CleanupContext.path($0, isIn: app.url.path) } ?? false
+            // One of the two can say /var and the other /private/var, or go through a link.
+            let inside = program(plist).map { CleanupContext.path(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path, isIn: app.url.resolvingSymlinksInPath().path) } ?? false
             if named || inside { add(url, "Starts at login", .certain, own: inside) }
         }
 
