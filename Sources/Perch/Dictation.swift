@@ -707,6 +707,8 @@ final class Dictation: ObservableObject {
     @Published private(set) var target: DictationTarget?
     /// The words have just gone in.
     @Published private(set) var written = false
+    /// Nothing in front took text, so the words went on the clipboard instead.
+    @Published private(set) var copied = false
 
     private let recorder = DictationRecorder()
     private let keys = DictationKeys()
@@ -804,6 +806,7 @@ final class Dictation: ObservableObject {
         }
         handsFree = false
         written = false
+        copied = false
         target = DictationTarget.front()
         startedAt = Date()
         phase = .listening
@@ -886,10 +889,16 @@ final class Dictation: ObservableObject {
                 NoticeCenter.shared.post(.info(symbol: "waveform", title: "Dictation", detail: "No words were heard"), hold: 2.5)
                 return
             }
-            insert(words)
-            // The pill says it is done, then goes.
+            if insert(words) {
+                // The words are in no app, so the pill names none.
+                target = nil
+                copied = true
+                NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: "Copied your words", detail: "No text field here. Press ⌘V in one"), hold: 5)
+            }
+            // The pill says it is done, then goes. Without the panel that shows notices it is the
+            // only one to say that the words were copied, so that stays a little longer.
             written = true
-            DictationHUD.shared.hide(after: 0.8)
+            DictationHUD.shared.hide(after: copied ? 2 : 0.8)
         }
     }
 
@@ -919,24 +928,38 @@ final class Dictation: ObservableObject {
         return await ListenProcess.shared.text(file, models: models)
     }
 
-    private func insert(_ words: String) {
-        let text = Self.needsSpace(before: words) ? " " + words : words
+    /// Writes the words into the app in front. True when it is certain that nothing there takes
+    /// text: written into it they would be gone, so they went on the clipboard.
+    private func insert(_ words: String) -> Bool {
+        let field = Self.focused()
+        if let field, DictationFocus(of: field).takesNoText, Self.copy(words) { return true }
+        let text = field.map { Self.needsSpace(before: words, in: $0) } == true ? " " + words : words
         let key = KeyNames.code(for: "v").map { CGKeyCode($0) } ?? CGKeyCode(kVK_ANSI_V)
         DispatchQueue.global(qos: .userInteractive).async {
             SnippetExpander.insert(text, key: key, source: Synthetic.source())
         }
+        return false
+    }
+
+    /// Puts the words on the clipboard, for this Mac only. They carry no mark that they are passing
+    /// through, so the clipboard history keeps them too, and the next copy does not lose them.
+    private static func copy(_ words: String) -> Bool {
+        let board = NSPasteboard.general
+        board.prepareForNewContents(with: .currentHostOnly)
+        return board.setString(words, forType: .string)
+    }
+
+    /// What has the keyboard, asked through Accessibility. Nil when the app in front does not say.
+    private static func focused() -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.25)
+        return AppWindows.element(system, kAXFocusedUIElementAttribute)
     }
 
     /// True when the character before the cursor is a letter, a digit or a mark, so the words
-    /// need a space in front. Asked through Accessibility; an app that does not say gets none.
-    private static func needsSpace(before words: String) -> Bool {
+    /// need a space in front. An app that does not say gets none.
+    private static func needsSpace(before words: String, in field: AXUIElement) -> Bool {
         guard let first = words.unicodeScalars.first, !CharacterSet.punctuationCharacters.contains(first) else { return false }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.25)
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
-        let field = focused as! AXUIElement
         var rangeValue: CFTypeRef?
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
@@ -1011,6 +1034,51 @@ final class Dictation: ObservableObject {
         meter?.invalidate()
         meter = nil
         level = 0
+    }
+}
+
+/// What has the keyboard when the words are ready, and whether it is certain that no text goes in.
+struct DictationFocus: Equatable {
+    /// The app in front, when what has the keyboard is its own and not a panel over it.
+    var app: String?
+    var role: String?
+    var subrole: String?
+    /// Whether it has a selection of text that can be set, as every text field has. Nil when the
+    /// app did not say.
+    var editable: Bool?
+
+    /// Apps of macOS whose lists use a key only to jump to an item. Everything else is written into
+    /// as before: an app that does not say what has the keyboard, and one where a list says little,
+    /// as chat apps pass keys on to their text field and the cells of a spreadsheet are text.
+    private static let apps: Set<String> = ["com.apple.finder", "com.apple.mail", "com.apple.Preview"]
+    private static let lists: Set<String> = [kAXOutlineRole, kAXTableRole, kAXListRole, kAXBrowserRole]
+    /// Finder's icons and the desktop. In other apps these can be anything.
+    private static let icons: Set<String> = [kAXScrollAreaRole, kAXGroupRole, kAXImageRole]
+
+    /// A file that is being renamed, a search field or a message that is being written has a role of
+    /// its own, so none of them counts here.
+    var takesNoText: Bool {
+        guard let app, Self.apps.contains(app), let role, editable == false, subrole != kAXSearchFieldSubrole else { return false }
+        return Self.lists.contains(role) || (app == FinderKeys.finder && Self.icons.contains(role))
+    }
+}
+
+extension DictationFocus {
+    @MainActor
+    init(of field: AXUIElement) {
+        var owner: pid_t = 0
+        guard let front = NSWorkspace.shared.frontmostApplication, AXUIElementGetPid(field, &owner) == .success, owner == front.processIdentifier else { return }
+        app = front.bundleIdentifier
+        // Any other app is not asked further, so the words are no slower there.
+        guard let app, Self.apps.contains(app) else { return }
+        role = AppWindows.text(field, kAXRoleAttribute)
+        subrole = AppWindows.text(field, kAXSubroleAttribute)
+        var settable: DarwinBoolean = false
+        switch AXUIElementIsAttributeSettable(field, kAXSelectedTextRangeAttribute as CFString, &settable) {
+        case .success: editable = settable.boolValue
+        case .attributeUnsupported, .noValue: editable = false
+        default: editable = nil
+        }
     }
 }
 
@@ -1139,7 +1207,7 @@ struct DictationPill: View {
 
     var body: some View {
         DictationPillContent(phase: dictation.phase, level: dictation.level, handsFree: dictation.handsFree,
-                             written: dictation.written, target: dictation.target)
+                             written: dictation.written, target: dictation.target, copied: dictation.copied)
     }
 }
 
@@ -1152,9 +1220,10 @@ struct DictationPillContent: View {
     let handsFree: Bool
     let written: Bool
     let target: DictationTarget?
+    var copied = false
 
     private var state: String {
-        if written { return "Done" }
+        if written { return copied ? "Copied" : "Done" }
         return phase == .writing ? "Writing" : "Listening"
     }
 
