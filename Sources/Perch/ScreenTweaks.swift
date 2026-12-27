@@ -111,16 +111,18 @@ final class TranslateWindow {
 
     func show(_ text: String) {
         panel?.close()
-        let made = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 280), styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
+        let made = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 280), styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
         made.title = "Translate"
         made.appearance = NSAppearance(named: .darkAqua)
         made.backgroundColor = Film.groundNS
         made.isFloatingPanel = true
+        made.hidesOnDeactivate = false
+        made.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         made.isReleasedWhenClosed = false
         made.contentView = NSHostingView(rootView: TranslateView(text: text))
         made.center()
         panel = made
-        NSApp.activate(ignoringOtherApps: true)
+        // The app the text came from stays in front and has the keys again once this is closed.
         made.makeKeyAndOrderFront(nil)
     }
 }
