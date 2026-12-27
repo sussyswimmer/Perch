@@ -443,6 +443,12 @@ final class WindowRing: ObservableObject {
 
     fileprivate func pressed(_ hold: Int) {
         cancel()
+        // While a password field has the keyboard, macOS shows Perch this key and hides the ones typed with
+        // it. The hold is typing for all Perch can tell.
+        guard !FocusCheck.secureInput else {
+            gate.abandon(hold)
+            return
+        }
         // Another keyboard may have been used since the last hold. Read before the ring can show.
         updateGate()
         let prefs = SystemPrefs.shared
@@ -541,7 +547,8 @@ final class WindowRing: ObservableObject {
         let target = window
         let display = SystemPrefs.shared.ringPointerDisplay ? WindowMover.screen(at: NSEvent.mouseLocation) : nil
         cancel()
-        guard commit, acted, let action, let target else { return }
+        // The keyboard went to a password field in the meantime: keys may have been typed unseen.
+        guard commit, acted, !FocusCheck.secureInput, let action, let target else { return }
         WindowMover.shared.perform(action, on: target, screen: display)
         if SystemPrefs.shared.ringUnderPointer, action != .minimize, action != .hide {
             AX.raise(target)

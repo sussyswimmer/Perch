@@ -673,7 +673,8 @@ assistants' server its questions. It prints PASS or FAIL for each and exits 1 if
 - Window ring: with right ⌥ held, a key goes to the app and not to the ring if it types an everyday sign (one a US
   keyboard has printed on a key, or €) or a letter of your language that your keyboard has only with ⌥: @ on a Spanish
   keyboard, } on a French one, ż on a Polish one. Marks like ™ and ∞ do not count, so on a US keyboard the ring keeps all
-  its keys. Settings > Windows names the keys the app gets; one you record there yourself is the ring's.
+  its keys. Settings > Windows names the keys the app gets; one you record there yourself is the ring's. While a
+  password field has the keyboard, the ring does nothing.
 - Tiles: Quick Toggles (Focus through a shortcut you name "Perch Focus", dark mode, keep awake, desktop icons,
   microphone; from its right-click menu also brightness, volume, mute, lock screen and Wi-Fi), Screen Time (apps in front today, counted by Perch
   itself, paused while idle or locked), Listening (this week's artists and tracks, from Perch's own log).
