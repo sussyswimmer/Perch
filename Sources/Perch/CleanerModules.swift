@@ -530,7 +530,7 @@ struct AppsModule: View {
         let updates = updater.updates.count
         lines.append(CleanerSummaryLine(
             id: "updates", title: "Updates", count: updater.checkedAt == nil || updater.checking ? nil : String(updates),
-            value: updater.checking ? "…" : updater.checkedAt == nil ? "Not checked" : updates == 0 ? "Up to date" : ""
+            value: updater.checking ? "…" : updater.checkedAt == nil ? "Not checked" : updater.unanswered > 0 ? "Not all checked" : updates == 0 ? "Up to date" : ""
         ) {
             center.tab = .updates
             center.reviewing = true

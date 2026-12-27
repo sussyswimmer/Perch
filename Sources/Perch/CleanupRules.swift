@@ -65,6 +65,28 @@ enum CleanupRules {
     /// Folders in Caches that another rule counts.
     private static let countedElsewhere: Set<String> = ["homebrew", "yarn", "pip", "cocoapods", "go-build"]
 
+    /// Folders that some tools keep among their caches though nothing makes them again by itself.
+    private static let precious = [
+        ("virtualenvs", "Holds the Python environments of your projects"),
+        ("LocalHistory", "Holds the local history of your projects"),
+        ("renv", "Holds the R packages your projects link to"),
+        ("location_data", "Holds what your Deno programs saved"),
+    ]
+    /// Caches of whole programs that come back only when somebody has the tool install them again.
+    private static let installed: Set<String> = ["ms-playwright", "cypress"]
+
+    /// Why a folder in Caches is more than a cache, or nil when it is only that. pypoetry has its
+    /// environments right inside it and Deno what programs saved, JetBrains its history in a folder for
+    /// each version, and R its packages in a folder named R.
+    static func beyondCache(_ url: URL) -> String? {
+        if installed.contains(url.lastPathComponent.lowercased()) { return "Its tool has to be told to download these again" }
+        guard CleanupFiles.isFolder(url) else { return nil }
+        for folder in [url] + CleanupFiles.children(url).filter(CleanupFiles.isFolder) {
+            for (name, reason) in precious where CleanupFiles.exists(folder.appendingPathComponent(name)) { return reason }
+        }
+        return nil
+    }
+
     static func appCaches(_ pass: CleanupPass) -> [CleanupItem] {
         let context = pass.context
         // iCloud's own process keeps the CloudKit cache open the whole time it runs.
@@ -84,6 +106,11 @@ enum CleanupRules {
             item.ownerApp = owner?.name
             item.ownerID = owner?.bundleID ?? (AppLeftovers.bundleLike(name) ? name : nil)
             item.ownerURL = owner?.url
+            if let more = beyondCache(url) {
+                item.confidence = .unsure
+                item.reason = more
+                item.chosen = false
+            }
             if name == "CloudKit", iCloudBusy {
                 item.locked = "Skipped while iCloud is using it"
             } else if let user = context.user(of: name, ownerID: owner?.bundleID) {
@@ -170,14 +197,16 @@ enum CleanupRules {
 
     // MARK: Developer tools
 
+    /// What Xcode keeps, seen from the user's Library.
+    static let xcodePlaces: [(path: String, title: String, confidence: Confidence, reason: String?)] = [
+        ("Developer/Xcode/DerivedData", "Xcode build files", .certain, nil),
+        ("Developer/CoreSimulator/Caches", "Simulator caches", .certain, nil),
+        ("Developer/Xcode/iOS DeviceSupport", "Device support files", .likely, "Xcode copies these again from a device"),
+        ("Developer/Xcode/Archives", "Xcode archives", .unsure, "Builds you archived"),
+    ]
+
     static func xcode(_ pass: CleanupPass) -> [CleanupItem] {
-        let places: [(String, String, Confidence, String?)] = [
-            ("Developer/Xcode/DerivedData", "Xcode build files", .certain, nil),
-            ("Developer/CoreSimulator/Caches", "Simulator caches", .certain, nil),
-            ("Developer/Xcode/iOS DeviceSupport", "Device support files", .likely, "Xcode copies these again from a device"),
-            ("Developer/Xcode/Archives", "Xcode archives", .unsure, "Builds you archived"),
-        ]
-        var out = places.compactMap { path, title, confidence, reason in
+        var out = xcodePlaces.compactMap { path, title, confidence, reason in
             folder(pass, pass.context.library(path), title, .xcode, confidence: confidence, reason: reason)
         }
         if pass.context.real, let simulators = simulators(pass) { out.append(simulators) }
@@ -203,13 +232,15 @@ enum CleanupRules {
         return item
     }
 
+    /// What package managers downloaded, seen from the home folder.
+    static let developerPlaces: [(title: String, path: String)] = [
+        ("npm cache", ".npm/_cacache"), ("Yarn cache", "Library/Caches/Yarn"), ("pnpm store", "Library/pnpm/store"),
+        ("pip cache", "Library/Caches/pip"), ("Cargo downloads", ".cargo/registry/cache"), ("Gradle caches", ".gradle/caches"),
+        ("CocoaPods cache", "Library/Caches/CocoaPods"), ("Go build cache", "Library/Caches/go-build"),
+    ]
+
     static func developer(_ pass: CleanupPass) -> [CleanupItem] {
-        let places = [
-            ("npm cache", ".npm/_cacache"), ("Yarn cache", "Library/Caches/Yarn"), ("pnpm store", "Library/pnpm/store"),
-            ("pip cache", "Library/Caches/pip"), ("Cargo downloads", ".cargo/registry/cache"), ("Gradle caches", ".gradle/caches"),
-            ("CocoaPods cache", "Library/Caches/CocoaPods"), ("Go build cache", "Library/Caches/go-build"),
-        ]
-        return places.compactMap { title, path in
+        developerPlaces.compactMap { title, path in
             folder(pass, pass.context.home.appendingPathComponent(path), title, .developer, confidence: .likely, reason: "Downloaded again when a project needs it")
         }
     }

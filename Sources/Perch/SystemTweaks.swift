@@ -338,8 +338,10 @@ final class DownloadTweaks {
             if prefs.airdropNoFinder, let at = finderAt, Date().timeIntervalSince(at) < 4 { sendBack() }
             let path = (prefs.airdropFolder as NSString).expandingTildeInPath
             if prefs.airdropMove, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
-                let target = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(url.lastPathComponent)
-                try? FileManager.default.moveItem(at: url, to: FinderExtras.free(target))
+                let target = URL(fileURLWithPath: path, isDirectory: true)
+                // In Downloads already, it would only get another name, and then count as new again.
+                guard FolderMove.way(of: url, to: target, copy: false) == .goes else { return }
+                try? FileManager.default.moveItem(at: url, to: FinderExtras.free(target.appendingPathComponent(url.lastPathComponent)))
             }
             return
         }
