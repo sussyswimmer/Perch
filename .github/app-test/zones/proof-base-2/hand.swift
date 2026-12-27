@@ -209,6 +209,23 @@ case "mods": // mods ctrl+opt x1 y1 x2 y2 [shift] : the pointer moves with keys 
 case "taps":
     var n: UInt32 = 0; CGGetEventTapList(0, nil, &n); var l = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(n)); CGGetEventTapList(n, &l, &n)
     for t in l.prefix(Int(n)) { let who = NSRunningApplication(processIdentifier: t.tappingProcess)?.localizedName ?? "pid \(t.tappingProcess)"; if args.count > 1, who != args[1] { continue }; print("tap \(t.eventTapID) \(who) \(t.options == .defaultTap ? "ACTIVE" : "listens") \(t.enabled ? "on" : "off") events \(String(t.eventsOfInterest, radix: 16)) latency \(Int(t.minUsecLatency))/\(Int(t.avgUsecLatency))/\(Int(t.maxUsecLatency)) us") }
+case "focus": // focus APP : what has the keyboard in an app, its text and what is selected in it
+    guard let a = running(args[1]) else { print("none"); exit(1) }
+    let e = AXUIElementCreateApplication(a.processIdentifier); AXUIElementSetMessagingTimeout(e, 3); let t0 = CFAbsoluteTimeGetCurrent()
+    guard let f = attr(e, "AXFocusedUIElement") else { print("focus: nothing, answered in \(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)) ms"); exit(0) }
+    let u = f as! AXUIElement
+    print("focus: \(text(u, "AXRole")) \(text(u, "AXSubrole")) \"\(text(u, "AXDescription"))\" value \"\(text(u, "AXValue").prefix(40))\" selected \"\(text(u, "AXSelectedText").prefix(40))\", answered in \(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)) ms")
+case "edit": // edit LETTER... [sleep:S] : command and each letter; after c and x it says when the clipboard changed
+    let board = NSPasteboard.general
+    for l in args.dropFirst() {
+        if l.hasPrefix("sleep:") { nap(Double(l.dropFirst(6))!); continue }
+        let was = board.changeCount, t0 = CFAbsoluteTimeGetCurrent()
+        post(55, true, cmd); nap(0.02); tap(codes[l]!, cmd); post(55, false, 0)
+        guard l == "c" || l == "x" else { nap(0.3); continue }
+        while board.changeCount == was, CFAbsoluteTimeGetCurrent() - t0 < 4 { nap(0.005) }
+        let ms = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000), changed = board.changeCount != was; nap(0.05)
+        print("command \(l): " + (changed ? "the clipboard changed after \(ms) ms" : "the clipboard did not change in 4 s") + ", it holds \"\((board.string(forType: .string) ?? "nothing").prefix(40))\"")
+    }
 case "state":
     var down: [String] = []; for s in [CGEventSourceStateID.combinedSessionState, .hidSystemState] { for k in 0..<128 where CGEventSource.keyState(s, key: CGKeyCode(k)) { down.append("\(s == .hidSystemState ? "hid" : "session"):\(k)") } }
     let buttons = CGEventSource.buttonState(.combinedSessionState, button: .left)
