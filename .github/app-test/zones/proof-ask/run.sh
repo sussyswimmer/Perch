@@ -1,4 +1,4 @@
-# app: 0.19.0 7bf2f9351ed106194832dad2104501974ae48ff2 3e2fe9f85cd931ef5cc9fa715415956e7fd2b314
+# app: 0.19.0 3e2fe9f85cd931ef5cc9fa715415956e7fd2b314 4a8932042d6c80b66e85bb39599c0d8b94c1e1ba
 # os: macos-15
 # minutes: 25
 # Questions of macOS about the screen: how many stand at once. And the size of a window dragged away from its half.
@@ -11,15 +11,16 @@ defaults write com.apple.universalaccess reduceMotion -bool false
 defaults write com.apple.WindowManager EnableTilingByEdgeDrag -bool false; defaults write com.apple.WindowManager EnableTopTilingByEdgeDrag -bool false
 REF=$(git -C src rev-parse --short=7 HEAD); echo "this is $REF"; sw_vers -productVersion
 SPOTS=$(for h in /Applications/Perch.app/Contents/MacOS/Perch /Applications/Perch.app/Contents/Helpers/*.app/Contents/MacOS/* /Applications/Perch.app/Contents/Helpers/*; do [ -f "$h" ] && echo "$(basename "$h"): $(nm -u "$h" 2>/dev/null | grep -cE 'SCShareableContent|SCScreenshotManager|SCStream|CGWindowListCreateImage|CGDisplayCreateImage')"; done); echo "names of screen pictures in each program: $SPOTS" | tr '\n' ' '; echo
-( sudo log stream --level debug --style compact --predicate 'process == "replayd"' 2>/dev/null | cut -c1-330 | head -60000 > "$OUT/replayd.log" ) &
+( sudo log stream --level debug --style compact --predicate 'process == "replayd" AND (eventMessage CONTAINS "SCAlert" OR eventMessage CONTAINS "acknowledge" OR eventMessage CONTAINS "captureScreenshot:")' 2>/dev/null | awk '{ print substr($0, 1, 260); fflush() }' > "$OUT/replayd.log" ) &
 tilekeys; python3 - "$SUP/shortcuts.json" <<'P'
 import sys, json
 l = json.load(open(sys.argv[1])); l += [{"id": "x" + v, "combo": {"code": k, "mods": 6912}, "action": {"kind": "feature", "value": v}} for k, v in ((41, "shot.full"), (40, "launcher"))]; json.dump(l, open(sys.argv[1], "w"))
 P
 defaults write $D shots.enabled -bool true; defaults write $D textGrab.key -bool true; defaults write $D music.realSound -bool true; defaults write $D music.playerStyle particles; defaults write $D launcher.enabled -bool true
+sleep 1
 case $REF in
-  1b47cfb) source $Z/a-many.sh;;
-  7bf2f93) source $Z/a-many.sh; set -- half; source $Z/b-drag.sh; tally 18;;
-  *) set -- full; source $Z/b-drag.sh; tally 40; source $Z/p-probe.sh;;
+  1b47cfb) source $Z/a-many.sh; source $Z/p-probe.sh;;
+  3e2fe9f) source $Z/a-many.sh;;
+  *) set -- full; source $Z/b-drag.sh; tally 40; source $Z/a-many.sh;;
 esac
 section "end"; sudo pkill -f "log stream"; sleep 1; quit; crashes; head -20 "$OUT/perch-err.log"; wc -l "$OUT/replayd.log"

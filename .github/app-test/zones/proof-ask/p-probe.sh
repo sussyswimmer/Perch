@@ -10,9 +10,7 @@ asker() { local l="$OUT/asker-$PN.txt"; open -n -a "$APPS/Asker.app" --args --lo
 # probe WORDS STATE steps... : one start of the app, the questions while it runs, and what it wrote down
 probe() {
   local w="$1" s="$2"; shift 2; PN=$((PN+1)); echo; echo "-- probe $PN: $w, macOS has $s ($*)"
-  pkill -x Asker; killall replayd 2>/dev/null; clearq
-  case $s in forgotten) python3 $Z/approval.py forget "$AW" test.Asker;; old) python3 $Z/approval.py old "$AW" 40; python3 $Z/approval.py old test.Asker 40;; esac
-  killall replayd 2>/dev/null; sleep 0.5; asker "$@"; watchq "${SECS:-6}"; shot "probe-$PN"; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; python3 $Z/approval.py show "$AW"; python3 $Z/approval.py show test.Asker
+  pkill -x Asker; clearq; state "$AW" test.Asker "$s"; asker "$@"; watchq "${SECS:-6}"; shot "probe-$PN"; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; list_
   echo "COUNT probe $PN, $w, $s: $Q"
 }
 section "what macOS does by itself"
@@ -21,9 +19,14 @@ probe "the list of windows alone" forgotten content
 probe "one picture" old picture:1
 probe "one picture" forgotten picture:1
 SECS=8 probe "one picture, then one, then one" old picture:1 wait:2.5 picture:1 wait:2 picture:1
+SECS=8 probe "one picture, then one, then one" rig picture:1 wait:2.5 picture:1 wait:2 picture:1
+probe "eight pictures at once" rig picture:8
+probe "eight pictures at once" old picture:8
+probe "eight pictures at once" forgotten picture:8
+SECS=7 probe "one picture, a moment later seven at once" old picture:1 wait:0.3 picture:7
 probe "four pictures at once" old picture:4
-A=$Q; answer Allow; watchq 2; echo "COUNT four at once, after one Allow: $Q of $A"; sed 's/^/    /' "$OUT/asker-$PN.txt" | tail -4 | cut -c1-200; python3 $Z/approval.py show "$AW"
+A=$Q; answer Allow; watchq 2; echo "COUNT four at once, after one Allow: $Q of $A"; sed 's/^/    /' "$OUT/asker-$PN.txt" | tail -4 | cut -c1-200; list_
 for i in $(seq 1 12); do [ "$(qs)" = 0 ] && break; answer Allow || break; done
 PN=$((PN+1)); echo "-- probe $PN: four pictures at once after it was allowed"; pkill -x Asker; sleep 0.5; asker picture:4; watchq 5; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; echo "COUNT probe $PN, four pictures after it was allowed: $Q"
-SECS=8 probe "one picture, refused, then one more" old picture:1 wait:12 picture:1; answer Settings; sleep 1; shot probe-refused; killall "System Settings" 2>/dev/null; watchq 8; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; python3 $Z/approval.py show "$AW"; echo "COUNT after a refusal and one more picture: $Q"
+SECS=8 probe "one picture, refused, then one more" old picture:1 wait:12 picture:1; answer Settings; sleep 1; shot probe-refused; killall "System Settings" 2>/dev/null; watchq 8; sed 's/^/    /' "$OUT/asker-$PN.txt" | cut -c1-200; list_; echo "COUNT after a refusal and one more picture: $Q"
 pkill -x Asker; clearq
