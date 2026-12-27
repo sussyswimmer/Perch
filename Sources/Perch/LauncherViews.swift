@@ -921,7 +921,10 @@ private struct ClipDetail: View {
         var out = [("Kind", clip.kind.rawValue.capitalized)]
         if let app = clip.app { out.append(("Copied From", FileManager.default.displayName(atPath: app).replacingOccurrences(of: ".app", with: ""))) }
         out.append(("Copied", clip.date.formatted(date: .abbreviated, time: .shortened)))
-        if let text = clip.text, clip.kind == .text || clip.kind == .code {
+        if clip.full != nil {
+            // Counting would need all of it, and only its beginning is shown here.
+            out.append(("Characters", "Over " + ClipboardService.textLimit.formatted() + ", all of them kept"))
+        } else if let text = clip.text, clip.kind == .text || clip.kind == .code {
             out.append(("Characters", String(text.count)))
             out.append(("Words", String(text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count)))
         }

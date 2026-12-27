@@ -1187,8 +1187,9 @@ final class Launcher: ObservableObject {
             var out = [
                 act("paste", "Paste to " + (frontApp?.localizedName ?? "the App in Front"), "arrow.down.doc", enter) { self.perform(item) },
                 act("copy", "Copy to Clipboard", "doc.on.doc", second) {
-                    service.copy(clip)
+                    let copied = service.copy(clip)
                     self.hide()
+                    guard copied else { return }
                     NoticeCenter.shared.post(.info(symbol: "doc.on.clipboard", title: "Copied", detail: ""))
                 },
             ]
@@ -1413,7 +1414,7 @@ final class Launcher: ObservableObject {
             hide()
             NSWorkspace.shared.open(url)
         case .clip(let clip):
-            ClipboardService.shared.copy(clip)
+            guard ClipboardService.shared.copy(clip) else { return hide() }
             pasteBoard()
         case .emoji(let char, _):
             store.usedEmoji(char)
