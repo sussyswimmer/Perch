@@ -159,7 +159,9 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     private func place(_ panel: TallyPanel) {
-        panel.minSize = smallest
+        // No limits while the kept frame is read: macOS would make a smaller one larger where it lies, even out of view.
+        panel.delegate = nil
+        panel.minSize = .zero
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         if demo || !(panel.setFrameUsingName(frameName) || (compact && panel.setFrameUsingName("PerchScratchpad"))) {
             let size = compact ? TallyMetrics.compactSize : TallyMetrics.fullSize
@@ -167,6 +169,17 @@ final class TallyWindow: NSObject, ObservableObject, NSWindowDelegate {
                 ? NSPoint(x: area.maxX - size.width - 28, y: area.maxY - size.height - 40)
                 : NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
             panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        }
+        // Earlier versions let the window be drawn smaller and kept it so. It grows to the right and down, but stays in view.
+        let kept = panel.frame
+        panel.minSize = smallest
+        panel.delegate = self
+        let size = windowWillResize(panel, to: kept.size)
+        if size != kept.size {
+            let seen = NSScreen.screens.first { $0.frame.intersects(kept) }?.visibleFrame ?? area
+            panel.setFrame(NSRect(x: min(kept.minX, seen.maxX - size.width), y: max(kept.maxY - size.height, seen.minY), width: size.width, height: size.height), display: true)
+            // Kept at once, so nothing reads the old frame again.
+            if !demo { panel.saveFrame(usingName: frameName) }
         }
         if !demo { panel.setFrameAutosaveName(frameName) }
     }
