@@ -594,6 +594,9 @@ check once after each build before you trust its number: the first launch of a n
 had and entries that are not tiles, first as Perch reads them now and then as if every retired kind were already
 gone. It prints PASS or FAIL for each case and exits 1 if any failed. No file on disk is read or written.
 
+`python3 Scripts/check-settings-search.py` reads the panes in the source and prints each row that the search field of
+the settings window would not find by its name. Run it after adding a row. It needs no build.
+
 Clean up checks, which move nothing: `--cleanup-dry-run` prints, as JSON, every row the cleanup rules find on this
 Mac (category, path, bytes, whether it starts ticked, confidence, and the reason when it does not).
 `--leftovers-test com.example.App` prints what the uninstaller would offer for that app. Both take `--home /path`
