@@ -18,7 +18,8 @@ P
 finder() { osascript -e "tell application \"Finder\"
 $1
 end tell"; }
-web() { grep "/v?$1=" "$OUT/web.txt" | tail -1; }
+# Two letters of the page may be written down in either order, so the one with the word counts, else the last.
+web() { grep "/v?$1=" "$OUT/web.txt" | grep "$WORD" | tail -1 | grep . || grep "/v?$1=" "$OUT/web.txt" | tail -1; }
 field() { see fields "$1" 2>/dev/null | grep -i "$WORD" | head -1 | cut -c1-160; }
 WORDS="elephant piano garden coffee mountain bicycle camera dolphin umbrella kitchen guitar winter orange rocket pencil window sugar tiger helmet candle ticket blanket carpet engine island parrot lemon tunnel violin bridge castle pepper hammer salmon button mirror ladder pillow basket saddle"
 # words NAME copied|written|kept|look FRONT READ : kept is "in the field or on the clipboard, wherever they belong"; look only tells.
@@ -29,15 +30,16 @@ words() {
   f=$(puppet front); [ -n "$GAP" ] && { ask " start in " 3 start; sleep "$GAP"; }; ask " say " 6 "say please bring the $WORD"; how=$(echo "$A" | awk '{print $2}'); waitm "$ASKED" " after " 3; f="before front=$f ; ${A#after }"; sleep 1.4; clip=$(eye get); val=$(eval "$4"); in=$(has "$val" "$WORD"); on=$(has "$clip" "$WORD")
   local ok say="$how; clipboard “$(printf %s "$clip" | head -c 50)”, there “$(printf %s "$val" | tail -c 120)” | $f"
   case "$2" in look) echo "  LOOK $1: $say"; HOW=$how; IN=$in; ON=$on; return ;; copied) ok=$(both "$(is "$how" copied)" "$on" "$(no "$in")") ;; written) ok=$(both "$(is "$how" written)" "$in" "$(is "$clip" "$mark")") ;; *) ok=$([ "$how" = copied ] && echo "$on" || echo "$in") ;; esac
-  judge "$1: $2" "$(has "$f" "before front=$3 ;")" "$(either "$(is "$how" copied)" "$(is "$how" written)")" "$ok" "$say"
+  judge "$1: $2" "$([ "$3" = any ] && echo 1 || has "$f" "before front=$3 ;")" "$(either "$(is "$how" copied)" "$(is "$how" written)")" "$ok" "$say"
 }
 page() { : > "$OUT/web.txt"; open -a Safari "http://127.0.0.1:8124/$1"; local i; for i in $(seq 1 15); do sleep 1; grep -q "GET /$1" "$OUT/web.txt" && break; done; sleep "${2:-2.5}"; hand frame Safari 100 60 1200 850 | cut -c1-120; }
 cold() { osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; sleep 1.5; pkill -x Safari; sleep 0.8; page "$1" 5; puppet click 700 600; sleep 0.8; }
 start; closewin
 section "words: Safari, each time just opened"
-page n.html 8; LOST=0
-for i in 1 2; do cold n.html; GAP=; words "a page to read, not asked before, try $i" look Safari 'web key'; [ "$IN" = 1 ] && [ "$ON" = 0 ] && LOST=$((LOST+1)); GAP=1.2; done
-echo "  without the question the words were lost $LOST of 2 times"
-for i in 0.5 1.2; do GAP=$i; cold n.html; words "a page to read, key down $i s before the words" copied Safari 'web key'; done; GAP=1.2; shot page-read
-cold f.html; puppet click 400 190; sleep 0.6; words "a line in a form" written Safari 'web a'; cold i.html; words "a page in a page one writes in" written Safari 'web i'
+page n.html 8
+cold f.html; puppet click 400 190; sleep 0.6; words "a line in a form" written Safari 'web a'; echo "  every letter of the page:"; grep -o "/v?a=[^ ]*" "$OUT/web.txt"; echo "  the line: $(see fields com.apple.Safari | grep fieldone | head -1)"
+section "words: a panel over a page to read"
+cold n.html; lopen && words "the launcher over a page to read" written any 'eye rows 1'; shot launcher-page; puppet key esc; lclose
+cold n.html; puppet key cmd+space; sleep 1.5; words "Spotlight over a page to read" written Safari 'field com.apple.Spotlight; web key'; shot spotlight-page; puppet key esc esc; sleep 0.5
+words "the page after it" copied Safari 'web key'
 osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; sleep 1; pkill -x Safari; kill $WEB 2>/dev/null
