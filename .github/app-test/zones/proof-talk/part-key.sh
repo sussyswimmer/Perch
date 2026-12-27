@@ -2,11 +2,15 @@
 agent() { puppet windows | grep -c "^SecurityAgent"; }
 agentwait() { local i; for i in $(seq 1 ${1:-30}); do [ "$(agent)" -gt 0 ] && return 0; sleep 0.2; done; return 1; }
 agentgone() { local i; for i in $(seq 1 25); do [ "$(agent)" = 0 ] && return 0; sleep 0.2; done; return 1; }
-# answers the question of macOS: allow (password and Return) or deny (Esc)
+# answers the question of macOS: allow (password and Return) or deny (Esc). It may ask twice: to use the key, and to read it
 answer() {
-  local f x y w h; f=$(puppet windows | grep "^SecurityAgent" | head -1); read -r x y w h <<< "$(echo "$f" | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"; [ -n "$h" ] || return 1
-  if [ "$1" = allow ]; then puppet click $((x+w*2/3)) $((y+h-76)); sleep 0.4; puppet key cmd+a; puppet type "pw"; sleep 0.3; [ -z "${2:-}" ] || shot "$2"; puppet key return; else puppet click $((x+w/2)) $((y+20)); sleep 0.2; puppet key esc; fi
-  agentgone && echo "  macOS was answered: $1" || { echo "  the question of macOS is still there"; shot "agent-stays-$1"; return 1; }
+  local f x y w h id k i n=0
+  for k in 1 2 3 4; do
+    f=$(puppet windows | grep "^SecurityAgent" | head -1); [ -n "$f" ] || break; id=$(echo "$f" | grep -o '#[0-9]*' | head -1); read -r x y w h <<< "$(echo "$f" | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"; [ -n "$h" ] || break; n=$((n+1))
+    if [ "$1" = allow ]; then puppet click $((x+w*2/3)) $((y+h-76)); sleep 0.4; puppet key cmd+a; puppet type "pw"; sleep 0.3; [ -z "${2:-}" ] || shot "$2"; puppet key return; else puppet click $((x+w/2)) $((y+20)); sleep 0.2; puppet key esc; fi
+    for i in 1 2 3 4 5 6 7 8 9 10; do puppet windows | grep -q "^SecurityAgent $id " || break; sleep 0.2; done; sleep 1.3
+  done
+  [ $n -gt 0 ] && agentgone && echo "  macOS was answered: $1, questions $n" || { echo "  the question of macOS is still there, or was never there (answered $n)"; shot "agent-stays-$1"; return 1; }
 }
 quick() { # how long Perch takes to answer, three times, the longest in tenths of a second
   python3 - <<'P'
@@ -20,6 +24,9 @@ for _ in range(3):
 print(int(w*10))
 P
 }
+stored() { security find-generic-password -s dev.perch.Perch.ai -a claude 2>/dev/null | grep -c '"acct"'; }
+keyline() { puppet find "is in the Keychain" 2>/dev/null | grep -c "is in the Keychain"; }
+update() { quit || force; /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $1" /Applications/Perch.app/Contents/Info.plist; codesign --force --sign - /Applications/Perch.app 2>&1 | tail -1; allback; sleep 1; }
 part_key() {
   need part_key || return
   section "the key after an update"
@@ -48,7 +55,14 @@ import json; print(' + '.join(w for e in map(json.loads,open('$EV')) if e['kind'
   judge "the launcher stays and says that macOS asks" $new $up $(has "$said" "macOS asks if Perch may use the key") "$said"
   if answer allow; then sleep 5.5; said=$(hand bar 400); puppet type "abc"; sleep 0.5; judge "after Allow the answer comes in the launcher" $new $up $(has "$said" "Two and two are four.") "$said"; said=$(hand bar); judge "and it has the keyboard" $new $up $(has "$said" "field “abc”") "$said"; shot key-launcher-after; else v VOID "the launcher after Allow"; pkill -x SecurityAgent; fi
   puppet key esc esc esc; sleep 0.5
-  # 5: Save and Remove while it stands
-  plan '[{"text":"Over."}]'; say "the fifth"; agentwait; up=$(( $(agent) > 0 )); pane_ Swoop; ( sleep 0.6; puppet axpress Remove --exact --role AXButton | cut -c1-80 ) & sleep 1; t=$(quick); judge "Remove in Settings while macOS asks: Perch goes on" $new $up $(( t <= 15 )) "the slowest answer of three took $t tenths of a second"; shot key-remove; pkill -x SecurityAgent; sleep 1.5; quit || force
+  # 5: Remove in Settings while it stands
+  local rc gone; plan '[{"text":"Over."}]'; say "the fifth"; agentwait; up=$(( $(agent) > 0 )); pane_ Swoop; said=$(keyline); rc=$(puppet axpress Remove --exact --role AXButton | tail -1); echo "  $rc"; t=$(quick); shot key-remove
+  judge "Remove in Settings while macOS asks: Perch goes on" $(( new == 1 && $said > 0 )) $(( up == 1 && $(agent) > 0 && $(has "$rc" "> 0") )) $(( t <= 15 )) "the slowest answer of three took $t tenths of a second"
+  if answer deny; then sleep 1.5; gone=$(stored); judge "and then the key is gone, in Settings and in the keychain" $(( new == 1 && $said > 0 )) $(has "$rc" "> 0") $(( gone == 0 && $(keyline) == 0 )) "keys stored $gone, lines that say so $(keyline)"; shot key-removed; else v VOID "the key after Remove"; pkill -x SecurityAgent; sleep 1; fi
+  up=$(is "$(alive && echo yes)" yes); i=1; quit || { i=0; force; }; judge "Perch quits after it" $(( up == 1 && $said > 0 )) $(has "$rc" "> 0") $i ""
+  # 6: Remove in the other pane after one more update, with nothing asked
+  hstart; typekey made-up-claude; served; update 9998; hstart; pane_ Launcher; said=$(keyline); up=$(agent); rc=$(puppet axpress Remove --exact --role AXButton | tail -1); echo "  $rc"; t=$(quick); sleep 1; gone=$(stored); i=$(agent); shot key-removed-launcher
+  judge "Remove after an update, Settings, Launcher" $(( $said > 0 && up == 0 )) $(has "$rc" "> 0") $(( t <= 15 && gone == 0 && $(keyline) == 0 )) "keys stored $gone, lines that say so $(keyline), windows of macOS $i, the slowest answer $t tenths of a second"
+  [ "$i" = 0 ] || answer deny; nt closeall >/dev/null; typekey made-up-claude; served
   crashes
 }

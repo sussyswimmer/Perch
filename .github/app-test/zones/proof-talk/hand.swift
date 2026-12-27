@@ -49,11 +49,15 @@ func launcher() -> (bar: [String], name: [String], field: String, hint: String, 
         var bar: [(CGFloat, String)] = [], name: [String] = [], words: [String] = [], field = "", hint = "", got = false, queue = [w], n = 0
         while !queue.isEmpty, n < 700 {
             let e = queue.removeFirst(); n += 1
-            let role = text(e, "AXRole"), at = rect(e), low = at.midY > f.maxY - 118
+            let role = text(e, "AXRole"), at = rect(e)
             let label = [text(e, "AXTitle"), text(e, "AXDescription")].filter { !$0.isEmpty }.joined(separator: " ")
             if role == "AXTextField", !got { got = true; field = text(e, "AXValue"); hint = text(e, "AXPlaceholderValue") }
-            if role == "AXButton", low { bar.append((at.minX, label.isEmpty ? kids(e).map { text($0, "AXValue") }.joined(separator: " ") : label)); continue }
-            if role == "AXStaticText" { let s = text(e, "AXValue"); if !s.isEmpty { if low { name.append(s) } else { words.append(s) } } }
+            if role == "AXButton" {
+                let s = label.isEmpty ? kids(e).map { text($0, "AXValue") }.joined(separator: " ") : label
+                if ["Stop", "Ask", "Paste Answer", "Copy", "Copied", "Continue in Chat", "In Chat"].contains(where: { s == $0 || s.hasPrefix($0 + " ") }) { bar.append((at.minX, s)) }
+                continue
+            }
+            if role == "AXStaticText" { let s = text(e, "AXValue"); if !s.isEmpty { if s.contains(" · ") { name.append(s) } else { words.append(s) } } }
             queue += kids(e)
         }
         return (bar.sorted { $0.0 < $1.0 }.map { $0.1 }, name, field, hint, words)
@@ -117,6 +121,15 @@ case "barwatch": // barwatch SECONDS : the bar each time it changes
         let key = s + (l?.name.joined(separator: " ") ?? "")
         if key != last { last = key; out(["t": now(), "kind": "bar", "text": s, "name": l?.name.joined(separator: " ") ?? "", "hint": l?.hint ?? ""]) }
         usleep(50_000)
+    }
+case "awake": // awake X Y SECONDS : what macOS says lies there, from the first question on
+    let whole = AXUIElementCreateSystemWide(), begin = now(); AXUIElementSetMessagingTimeout(whole, 0.6); var before = ""
+    while now() - begin < Double(a[3])! {
+        var hit: AXUIElement?; let rc = AXUIElementCopyElementAtPosition(whole, Float(a[1])!, Float(a[2])!, &hit), took = now() - begin
+        var s = "nothing (\(rc.rawValue))"
+        if let hit { s = text(hit, "AXRole") + " “" + ([text(hit, "AXTitle"), text(hit, "AXDescription")] + kids(hit).prefix(2).map { text($0, "AXValue") }).filter { !$0.isEmpty }.joined(separator: " / ") + "”" }
+        if s != before { before = s; print("  after \(Int(took * 1000)) ms: \(s)") }
+        usleep(15_000)
     }
 case "read": // read FILE : the words Vision finds in a picture, and where
     guard let image = NSImage(contentsOfFile: a[1])?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { print("no picture \(a[1])"); exit(1) }

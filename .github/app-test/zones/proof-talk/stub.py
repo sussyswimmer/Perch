@@ -12,7 +12,9 @@ def turns(name):
     for key, how, want, says in pages.PAGES[name][1]:
         el = {"name": "left_click", "input": {"el": key}}
         calls = [el] + ([{"name": "key", "input": {"text": "Return"}}] if how == "return" else [{"name": "type", "input": {"text": how[5:]}}] if how.startswith("type:") else [])
+        if how == "only": calls = [{"name": "key", "input": {"text": "Return"}}]
         out.append({"case": key, "page": name, "how": how, "want": want, "says": says, "calls": calls})
+    if name in pages.LATER: out[0]["delay"] = pages.LATER[name]
     return out + [{"text": "Over %s." % name}]
 def results(body):
     found = []
@@ -41,6 +43,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/hit": note("hit", page=q["p"], what=q.get("x", "")); return self.out(200, "ok", "text/plain")
         if u.path == "/setnav": S["geo"].pop(q["p"], None); S["nav"] = q["p"]; return self.out(200, "ok", "text/plain")
         if u.path == "/ready": return self.out(200, "yes" if len(S["geo"].get(q["p"], {})) else "no", "text/plain")
+        if u.path == "/where": return self.out(200, " ".join(map(str, S["geo"].get(q["p"], {}).get(q["k"], []))), "text/plain")
         if u.path == "/run":
             with lock: S.update(plan=turns(q["p"]), i=0, over=False)
             note("run", page=q["p"], browser=q.get("b", "")); return self.out(200, str(len(S["plan"])), "text/plain")
@@ -91,7 +94,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if last == "refused":
             time.sleep(2); note("stream", n=n, said=last, status=401)
             return self.out(401, json.dumps({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}))
-        pieces, wait = {"short": (["Two ", "and ", "two ", "are ", "four."], .5), "long": (["word%d " % i for i in range(60)], .2), "burst": (["w%d\n" % i for i in range(3000)], .003), "again": (["The ", "second ", "answer."], .2)}.get(last, (["Fine."], 0))
+        pieces, wait = {"short": (["Two ", "and ", "two ", "are ", "four."], .5), "long": (["word%d " % i for i in range(60)], .2), "burst": (["word%d " % i for i in range(600)], .01), "again": (["The ", "second ", "answer."], .2)}.get(last, (["Fine."], 0))
         note("stream", n=n, said=last); sent = 0
         try:
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()

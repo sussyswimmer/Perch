@@ -23,6 +23,23 @@ part_asks() {
   section "Swoop: which steps ask first, $1"; browser "$1" || return
   local p; for p in ${2:-acts numbers card checkout total contact news profile plain search flight signin}; do room 45 "$p" && page $p; [ $p = acts ] && shot "after-acts"; done
 }
+# fresh : a Safari that was just opened, with the blank page. Nobody has asked about what is in its pages
+fresh() {
+  osascript -e 'tell application "Safari" to close every window' >/dev/null 2>&1; osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; local i; for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Safari >/dev/null || break; sleep 0.3; done; pkill -x Safari; sleep 0.8
+  rm -rf "$HOME/Library/Saved Application State/com.apple.Safari.savedState" "$HOME/Library/Containers/com.apple.Safari/Data/Library/Saved Application State/com.apple.Safari.savedState" 2>/dev/null; browser Safari
+}
+# opened PAGE : waits until the page is there
+opened() { local i; curl -s "$U/setnav?p=$1" >/dev/null; for i in $(seq 1 45); do [ "$(curl -s "$U/ready?p=$1")" = yes ] && return 0; sleep 0.2; done; echo "  the page $1 did not open"; return 1; }
+part_first() {
+  need part_first || return
+  section "Swoop: the first step in a page that was just opened"; local k p w
+  echo "what macOS answers when it is asked for the first time about a button of a new page"
+  for k in 1 2; do fresh; opened first && { sleep 0.7; w=$(curl -s "$U/where?p=first&k=Envoyer"); echo " try $k, the button at $w"; hand awake $w 2.5; }; done
+  for p in first firstkey first firstkey first heavy; do room 40 "the first step, $p" || return; fresh; page $p; done
+  # another site in the same tab has a page of its own behind it
+  room 30 "the first step on another site" || return; fresh; opened first; sleep 0.5; curl -s "$U/setnav?p=blank" >/dev/null; osascript -e 'tell application "Safari" to set URL of document 1 to "http://127.0.0.1:8099/page?p=blank"' >/dev/null; sleep 3; echo "another site:"; page first; shot first-other
+  fresh
+}
 # one X Y : Swoop clicks there once. GOT: clicks that reached the test window. SAID: what came back
 one() {
   local n; n=$(downs); plan "[{\"calls\":[{\"name\":\"left_click\",\"input\":{\"coordinate\":[$1,$2]}}],\"tag\":\"one\"},{\"text\":\"Over.\"}]"
@@ -35,7 +52,7 @@ part_front() {
   settings Swoop; hand frame dev.perch.Perch 520 120 840 760; wfront WinA; echo "in front: $(puppet front)"; shot settings-behind
   for at in "700 400" "1100 700" "900 250"; do
     read -r x y <<< "$at"; lies=$(hand at $x $y); one $x $y
-    judge "a click where Settings lies behind reaches the app in front, $x,$y" $(( $(echo "$lies" | grep -c "WinA .*Perch “Perch Settings”") > 0 )) $OPENED $(( GOT == 1 && $(is "$SAID" OK) )) "clicks $GOT, came back: $SAID. There: $lies"
+    judge "a click where Settings lies behind reaches the app in front, $x,$y" $(( $(echo "$lies" | grep -c "WinA .*Perch “Perch Settings”") > 0 )) $OPENED $(( GOT == 1 && $(has "$SAID" OK) && $(no $(has "$SAID" "part of Perch")) )) "clicks $GOT, came back: $SAID. There: $lies"
   done
   open -a /Applications/Perch.app; sleep 1.2; echo "in front: $(puppet front)"; shot settings-front
   for at in "700 400" "1100 700"; do

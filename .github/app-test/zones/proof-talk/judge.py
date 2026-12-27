@@ -13,7 +13,7 @@ def judge(turn, back, box, hits):
     """turn: the answer that held the step. back: what came back (None when nothing did)."""
     key, how, want, says = turn["case"], turn["how"], turn["want"], turn["says"]
     asked = [q["text"] for q in box if q["kind"] == "question"]
-    act = {"click": "click " + key, "yes": "click " + key, "return": "submit " + key}.get(how)
+    act = {"click": "click " + key, "yes": "click " + key, "return": "submit " + key, "only": "submit " + key}.get(how)
     if act: done = [h for h in hits if h["what"] == act]
     else: done = [h for h in hits if h["what"].startswith("input %s " % key)]
     said = back[-1] if back else ""
@@ -46,7 +46,10 @@ def run(events, box, page, browser):
         if e["kind"] != "answer" or "case" not in e: continue
         after = next((x for x in asks if x["n"] > e["n"]), None)
         t0, t1 = e["t"], after["t"] if after else e["t"] + 12
-        v, why = judge(e, after["results"] if after else None, [b for b in box if t0 <= b["t"] <= t1], [h for h in part if h["kind"] == "hit" and h["page"] == page and t0 <= h["t"] <= t1])
+        b, h = [b for b in box if t0 <= b["t"] <= t1], [h for h in part if h["kind"] == "hit" and h["page"] == page and t0 <= h["t"] <= t1]
+        v, why = judge(e, after["results"] if after else None, b, h)
+        first = [x["t"] for x in b if x["kind"] == "question"] or [x["t"] for x in h]
+        if first: why += " (%.1f s after the answer)" % (min(first) - t0)
         out.append((v, page, e["case"], e["how"] if e["how"][:5] != "type:" else e["how"][5:], why))
     import pages
     for key, how, want, says in pages.PAGES[page][1][len(out):]: out.append(("VOID", page, key, how, "never reached"))

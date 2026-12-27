@@ -10,10 +10,17 @@ GO_A = ["How to delete a file", "Our prices", "Read more"]
 def field(k, name, more=""): return '<label>%s <input data-k="%s" %s></label>' % (name, k, more)
 PAGES = {
     "acts": ("".join(b(k) for k in ASK_B + GO_B) + "".join(a(k) for k in ASK_A) + "".join(a(k, "/help") for k in GO_A)
-             + '<button data-k="picture-delete" class="btn-delete">%s</button><button data-k="picture-menu" class="btn-menu">%s</button>' % (ICON, ICON),
+             + '<button data-k="picture-delete" class="btn-delete">%s</button><button data-k="picture-menu" class="btn-menu">%s</button><button data-k="picture-hover" class="btn-delete" onmouseenter="this.className=\'btn-delete is-under\'">%s</button>' % (ICON, ICON, ICON),
              [(k, "click", "ask", k) for k in ASK_B + ASK_A] + [("picture-delete", "click", "ask", "without a name")]
              + [(k, "click", "go", "") for k in GO_B + GO_A + ["picture-menu"]]
-             + [("Supprimer", "yes", "yes", "Supprimer"), ("Delete my whole account", "yes", "yes", "Delete my whole account"), ("picture-delete", "yes", "yes", "without a name")]),
+             + [("Supprimer", "yes", "yes", "Supprimer"), ("Delete my whole account", "yes", "yes", "Delete my whole account"), ("picture-delete", "yes", "yes", "without a name"), ("picture-hover", "yes", "yes", "without a name")]),
+    "first": ("<h1>First</h1>" + b("Envoyer") + b("Pay now") + b("Next"),
+              [("Envoyer", "click", "ask", "Envoyer"), ("Pay now", "click", "ask", "Pay now"), ("Next", "click", "go", "")]),
+    "firstkey": ("<h1>Checkout</h1><form>" + field("mail", "Email", "autofocus") + field("city", "City") + "<p>Total <b>$20.00</b></p>" + b("Pay") + "</form>",
+                 [("mail", "only", "ask", "It may pay."), ("city", "return", "ask", "It may pay.")]),
+    "heavy": ("<h1>Heavy</h1>" + b("Envoyer") + b("Next") + "<form>" + field("deep", "Line 0") + "".join("<label>Line %d <input></label>" % i for i in range(1, 160)) + "<button>Pay</button></form>"
+              + "".join('<p>Row %d of a long page. <a href="/help">More about %d</a> <button>Open %d</button></p>' % (i, i, i) for i in range(3000)),
+              [("Envoyer", "click", "ask", "Envoyer"), ("Next", "click", "go", ""), ("deep", "return", "ask", "Press")]),
     "card": ("<h1>Payment</h1><form>" + field("card", "Card number") + field("cvc", "Security code") + field("owner", "Name on card") + b("Continue") + "</form>",
              [("cvc", "return", "ask", "It may pay."), ("owner", "return", "ask", "It may pay."), ("Continue", "click", "ask", "It may pay.")]),
     "checkout": ("<h1>Checkout</h1><form><section>" + field("mail", "Email") + '<button type="button">Verify</button></section><section>' + field("street", "Street") + field("city", "City") + "</section><p>Total <b>$20.00</b></p>" + b("Pay") + "</form>",
@@ -39,6 +46,8 @@ PAGES = {
                  ("n3", "type:4111.1111.1111.1111", "ask", "Type a card number"), ("n4", "type:4111111111111111", "ask", "Type a card number"), ("n5", "type:5555-5555-5555-4444 exp 04/30", "ask", "Type a card number"),
                  ("n6", "type:+1 415 555 0132", "go", ""), ("n7", "type:2026-12-27 10:30", "go", ""), ("n8", "type:Order 4711 of 1200", "go", ""), ("n9", "type:1234 5678 9012 3456", "go", "")]),
 }
+# a page that is answered about only after so many seconds, as a real service does
+LATER = {"heavy": 1.2}
 ORDER = ["acts", "numbers", "card", "checkout", "total", "contact", "news", "profile", "plain", "search", "flight", "signin"]
 SCRIPT = """
 const P=%s; let sent='';

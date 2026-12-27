@@ -1,4 +1,4 @@
-# app: 3291400a91b825eac84c3efb4b51089f52bb20c5
+# app: 778577c247e9349862662302984937bb4e37249f
 # os: macos-15 macos-26
 # minutes: 25
 source .github/app-test/zones/proof-talk/common.sh
@@ -7,8 +7,9 @@ for f in swoop key ai editor rest; do source "$Z/part-$f.sh"; done
 # TALK_ONLY names parts to run alone; without it the order is what would hurt a person most
 mykeychain; swoopset; defaults write $D clips.enabled -bool true; for k in launcher.enabled launcher.guideShown shortcuts.enabled; do defaults write $D $k -bool true; done; defaults write -g NSAutomaticSpellingCorrectionEnabled -bool false; defaults write -g NSAutomaticCapitalizationEnabled -bool false; defaults write -g NSAutomaticPeriodSubstitutionEnabled -bool false; allback; sleep 1
 hstart; [ $HOOK = 1 ] || hookplist; closewin; typekey made-up-claude; served; echo "macOS $(sw_vers -productVersion), the hook: $(grep -c loaded /tmp/hook.txt 2>/dev/null)"
-if [ "$OS" -ge 26 ]; then ORDER="editorset_ part_words part_pixels part_undo part_esc part_hidden part_shelf part_looks part_reopen part_ai asks_safari part_front part_stop part_key part_clips part_snaps"
-else ORDER="asks_safari part_front part_stop part_late asks_chrome part_limit part_ai part_key part_hidden part_reopen part_shelf part_looks part_clips editorset_ part_words part_undo part_esc part_pixels part_snaps"; fi
+# macos-26 has seen most of this in run 52129286511, so what was open there or was repaired since comes first
+if [ "$OS" -ge 26 ]; then ORDER="part_first asks_safari part_key part_ai part_late asks_chrome part_limit part_clips part_snaps part_front part_stop editorset_ part_words part_undo part_esc part_pixels part_shelf part_looks part_hidden"
+else ORDER="part_first asks_safari part_front part_stop part_key part_ai part_late asks_chrome part_limit part_hidden part_shelf part_looks part_reopen part_clips editorset_ part_words part_undo part_esc part_pixels part_snaps"; fi
 asks_safari() { part_asks Safari; pkill -x Safari; }
 asks_chrome() { part_asks Chrome "acts numbers card total"; pkill -x "Google Chrome"; }
 editorset_() { quit || force; editorset; hstart; closewin; }

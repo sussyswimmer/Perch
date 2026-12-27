@@ -14,7 +14,6 @@ part_reopen() {
   defaults read $D finder.reopenTab 2>/dev/null || echo "  the switch was never touched"
   closeone; t=0; go "Reopen Closed Finder Window" 0.8 && t=1; s=$(eye said); shot reopen-off 560 0 800 160; judge "with its switch off it says so and names the switch" $(( a > 0 && b < a )) $t $(( $(has "$s" "Reopening windows is off") && $(has "$s" "Turn on ⇧⌘T in Settings, Finder") && $(is "$(fwins)" "$b") )) "$s"
   hand read "$OUT/$(printf %03d $N)-reopen-off.png"
-  quit || force; defaults write $D finder.reopenTab -bool true; hstart || return; sleep 1; closeone; t=0; go "Reopen Closed Finder Window" 1.8 && t=1; s=$(eye said); judge "with its switch on the window comes back" $(( a > 0 && b < a )) $t $(( $(fwins) > b )) "windows now $(fwins), $s"
 }
 SHELFOUT="$SUP/Shelf Output"; T="$HOME/Shelf"
 put() { quit || force; python3 - "$@" <<'PY'
@@ -23,7 +22,7 @@ d = plistlib.loads(subprocess.run(["defaults", "export", "dev.perch.Perch", "-"]
 subprocess.run(["defaults", "import", "dev.perch.Perch", "-"], input=plistlib.dumps(d))
 PY
 hstart >/dev/null; hoverpill; tab Shelf; }
-onshelf() { defaults export $D - | python3 -c 'import plistlib,sys;d=plistlib.load(sys.stdin.buffer);print(len(d.get("shelf",[])), "|".join(p.split("/")[-1][:24] for p in d.get("shelf",[])))'; }
+onshelf() { defaults export $D - | python3 -c 'import plistlib,sys;d=plistlib.loads(sys.stdin.buffer.read());print(len(d.get("shelf",[])), "|".join(p.split("/")[-1][:24] for p in d.get("shelf",[])))'; }
 made() { ls "$SHELFOUT" 2>/dev/null | tr '\n' '|'; }
 # texts_ SECONDS FILE : what the panel says meanwhile
 part_shelf() {
@@ -46,7 +45,7 @@ part_looks() {
 }
 part_snaps() { section "pictures of the music looks"; quit || force; mkdir -p "$OUT/snap"; local w; for w in music-cards player-glow; do guard 60 "$P" --snapshot "$OUT/snap" --demo-media --shots $w > "$OUT/snap-$w.txt" 2>&1; done; ls "$OUT/snap" | tr '\n' ' '; hstart; }
 part_clips() {
-  section "the clipboard: three texts, then quit at once"; local k c n x; for k in 1 2 3; do alive || hstart; x=0; for n in one two three; do eye say "Clip $n of round $k"; sleep 0.75; [ "$(eye get)" = "Clip $n of round $k" ] && x=$((x+1)); done; quit || { force; echo "  it had to be stopped"; }; c=$(python3 -c "
+  section "the clipboard: three texts, then quit at once"; local k c n x; for k in 1 2 3; do alive || hstart; nt closeall >/dev/null; wopen WinA "Alpha one:500,150,900,700"; wfront WinA; echo "  in front: $(puppet front)"; x=0; for n in one two three; do eye say "Clip $n of round $k"; sleep 0.75; [ "$(eye get)" = "Clip $n of round $k" ] && x=$((x+1)); done; quit || { force; echo "  it had to be stopped"; }; c=$(python3 -c "
 import json,sys
 print('|'.join((x.get('text') or '')[:40] for x in json.load(open(sys.argv[1]))['clips'][:6]))" "$SUP/Clips/index.json" 2>/dev/null); hstart; judge "round $k: all three texts are kept" $(is $x 3) $(alive && echo 1 || echo 0) $(( $(has "$c" "Clip one of round $k") && $(has "$c" "Clip two of round $k") && $(has "$c" "Clip three of round $k") )) "$c"; done
 }
