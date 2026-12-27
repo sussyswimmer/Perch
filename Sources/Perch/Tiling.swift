@@ -89,6 +89,32 @@ enum AXWindow {
         return frame(window)
     }
 
+    /// The window under a point and its frame, for an app that may be busy. The window server says which
+    /// window it is without asking the app, and the app gets longer to answer: one that is busy again and
+    /// again can be asked in vain at every short look. Not for the main thread.
+    static func patientAt(_ point: CGPoint) -> (window: AXUIElement, frame: CGRect)? {
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        guard let row = rows.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && bounds($0)?.contains(point) == true }),
+              let id = row[kCGWindowNumber as String] as? CGWindowID, let pid = row[kCGWindowOwnerPID as String] as? pid_t,
+              pid != ProcessInfo.processInfo.processIdentifier
+        else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.5)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref) == .success,
+              let window = (ref as? [AXUIElement])?.first(where: { AXUIElementSetMessagingTimeout($0, 1.5); return AX.number(of: $0) == id })
+        else { return nil }
+        defer { AXUIElementSetMessagingTimeout(window, 0) }
+        guard !isFullScreen(window) else { return nil }
+        // Where it is by now: it may have gone on while the app took its time.
+        guard let now = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first else { return nil }
+        return bounds(now).map { (window, $0) }
+    }
+
+    private static func bounds(_ row: [String: Any]) -> CGRect? {
+        (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+    }
+
     static func size(_ window: AXUIElement) -> CGSize? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &ref) == .success,

@@ -902,13 +902,10 @@ final class WindowDragSnap {
             // Looks after the drag: those that found the window in its place, and those with no answer.
             var calm = 0
             var missed = 0
-            while calm < looks, missed < 12 {
+            while calm < looks, missed < 4 {
                 var mouse = drag == nil ? dropped : NSEvent.mouseLocation
                 let point = CGPoint(x: mouse.x, y: AXWindow.mainHeight - mouse.y)
-                let seen = await Task.detached { () -> (window: AXUIElement, frame: CGRect)? in
-                    guard let window = AXWindow.at(point), !AXWindow.isFullScreen(window), let frame = AXWindow.frame(window) else { return nil }
-                    return (window, frame)
-                }.value
+                let seen = await Task.detached { AXWindow.patientAt(point) }.value
                 guard mine == turn else { return }
                 // The answer can be late too, and the window has gone on with the pointer.
                 mouse = drag == nil ? dropped : NSEvent.mouseLocation
@@ -958,10 +955,10 @@ final class WindowDragSnap {
             var calm = 0
             var missed = 0
             var pause = 0.1
-            while calm < 3, missed < 12 {
+            while calm < 3, missed < 4 {
                 try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
                 pause = 0.12
-                let seen = await Task.detached { AXWindow.frame(window) }.value
+                let seen = await Task.detached { AXWindow.patientFrame(window) }.value
                 // The button went down again, or the window has a new place: it is in other hands.
                 guard mine == turn, WindowMover.shared.initialFrame(window) == nil else { return }
                 let held = drag != nil

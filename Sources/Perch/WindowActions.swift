@@ -277,11 +277,13 @@ final class WindowMover {
 
     /// True when a window that is `dragged` this far was where Perch had put it. The app may say where the
     /// window is now or where it still was. One that Perch is still looking after counts too: it can be
-    /// larger than its place, or a little smaller.
+    /// larger than its place, or a little smaller. macOS holds a window back at the edge of the screen and
+    /// then lets it jump, so it can also be a little ahead of the pointer.
     func wasPlaced(_ window: AXUIElement, at frame: CGRect, dragged: CGSize) -> Bool {
         guard let spot = placed[window]?.frame else { return false }
-        let dx = -abs(dragged.width) - 3
-        let dy = -abs(dragged.height) - 3
+        let ahead: CGFloat = 40
+        let dx = -abs(dragged.width) - ahead
+        let dy = -abs(dragged.height) - ahead
         if let flight, CFEqual(flight.window, window) {
             return frame.insetBy(dx: dx, dy: dy).contains(spot) || spot.insetBy(dx: dx, dy: dy).contains(frame)
         }
