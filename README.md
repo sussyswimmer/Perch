@@ -348,10 +348,11 @@ tile there, and on another group it moves to that group. On the Trash it only le
 the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash. Right-click an app or a
 file for its menu. With Reduce Motion on, the panel fades in instead of growing.
 
-A folder you have opened once gets a dot when files come to it, until you open it again, and an open folder follows what
-changes in it. If the folder was moved or deleted, its panel says so and has a button that removes the tile; a folder on
-a drive that is not connected keeps its tile. The Trash tile shows whether the Trash holds something, also when Finder
-filled or emptied it. macOS tells Perch that only with Full Disk Access; without it the tile shows an empty Trash.
+A folder you have opened since Perch started gets a dot when files come to it, until you open it again, and an open folder
+follows what changes in it. If the folder was moved or deleted, its panel says so and has a button that removes the tile;
+a folder on a drive that is not connected keeps its tile. The Trash tile shows whether the Trash holds something, also
+when Finder filled or emptied it. macOS tells Perch that only with Full Disk Access; without it the tile shows an empty
+Trash.
 
 ## Settings
 
