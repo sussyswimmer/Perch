@@ -272,7 +272,7 @@ final class Screenshotter: ObservableObject {
     }
 
     /// The windows of the tool itself, which must not be in the picture.
-    private var ownWindows: Set<CGWindowID> {
+    fileprivate var ownWindows: Set<CGWindowID> {
         var all: [NSWindow?] = overlays
         all.append(picker)
         all.append(ShotHUD.shared.window)
@@ -1138,7 +1138,8 @@ final class ScrollCapture: ObservableObject {
     private func tick() {
         guard !working, !ended else { return }
         working = true
-        let hide = Set(windows.filter { $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
+        // The frame and the bar are among them, and so is the notice of the screenshot before.
+        let hide = Screenshotter.shared.ownWindows
         Task {
             defer { self.working = false }
             guard let image = await Screenshotter.grab(display: display, rect: rect, scale: scale, hiding: hide), !self.ended else { return }
