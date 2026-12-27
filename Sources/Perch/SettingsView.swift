@@ -767,6 +767,8 @@ final class SearchHandle {
 }
 
 /// The search field of the sidebar: the system's own field, without its frame, in a rounded well.
+/// The symbol is drawn here. The field keeps no room for its own one while there is no frame, and
+/// what was typed stood on top of it.
 /// Return opens the first result, Esc empties the field.
 private struct SearchField: View {
     @Binding var text: String
@@ -775,12 +777,20 @@ private struct SearchField: View {
     @State private var editing = false
 
     var body: some View {
-        SearchBox(text: $text, editing: $editing, handle: handle, onSubmit: onSubmit)
-            .padding(.horizontal, 6)
-            .frame(height: 32)
-            .background(SettingsTheme.field, in: Film.shape(Film.Radius.m))
-            .overlay { Film.shape(Film.Radius.m).strokeBorder(editing ? Film.secondary : Film.hairline, lineWidth: 1) }
-            .animation(Film.ease, value: editing)
+        HStack(spacing: 0) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+                .onTapGesture { handle.focus() }
+                .accessibilityHidden(true)
+            SearchBox(text: $text, editing: $editing, handle: handle, onSubmit: onSubmit)
+                .padding(.trailing, 6)
+        }
+        .frame(height: 32)
+        .background(SettingsTheme.field, in: Film.shape(Film.Radius.m))
+        .overlay { Film.shape(Film.Radius.m).strokeBorder(editing ? Film.secondary : Film.hairline, lineWidth: 1) }
+        .animation(Film.ease, value: editing)
     }
 }
 
@@ -793,6 +803,7 @@ private struct SearchBox: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = "Search"
+        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         field.isBezeled = false
         field.isBordered = false
         field.drawsBackground = false
