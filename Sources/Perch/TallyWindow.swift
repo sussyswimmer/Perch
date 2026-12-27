@@ -34,6 +34,13 @@ final class TallyPanel: NSPanel {
         makeKey()
     }
 
+    /// The same after a drag, when the keys go to another app although this window can still count
+    /// itself as the one that has them. It gives them up first, so makeKey asks for them anew.
+    func takeKeysBack() {
+        if isKeyWindow { resignKey() }
+        comeForward()
+    }
+
     // The window's own keys, and ⌘V and the other editing keys while Perch is not the active app.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])

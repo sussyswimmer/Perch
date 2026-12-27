@@ -172,6 +172,21 @@ final class TallyTextView: NSTextView {
 
     /// An answer dragged from the answer column goes in where it is dropped.
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let done = takeDrop(sender)
+        // The drag leaves the keys with the app in front. When it began in this sheet they come
+        // back once it is over, so what is typed next goes on in the sheet.
+        if done, sender.draggingSource is TallyAnswerView || sender.draggingSource as? TallyTextView === self {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let panel = self?.window as? TallyPanel, panel.isVisible else { return }
+                    panel.takeKeysBack()
+                }
+            }
+        }
+        return done
+    }
+
+    private func takeDrop(_ sender: NSDraggingInfo) -> Bool {
         if sender.draggingSource is TallyAnswerView, let text = sender.draggingPasteboard.string(forType: TallyRefs.pasteboardType), let pasteStored {
             let at = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
             return pasteStored(text, nil, NSRange(location: at, length: 0))
