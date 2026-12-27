@@ -1051,6 +1051,9 @@ final class SwitcherTap: @unchecked Sendable {
                 return false
             }
             lock.withLock { _ = swallowed.insert(code) }
+            // A key held down comes again and again. The selection may run along with it, but one press
+            // of Q or W ends one app or window, not every one that slides into its place.
+            if [12, 13, 36, 53, 76].contains(code), event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
             switch code {
             case 48: send(.step(flags.contains(.maskShift) ? -1 : 1))
             case 50, 123: send(.step(-1))

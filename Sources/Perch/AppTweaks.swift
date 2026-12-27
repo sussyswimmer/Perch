@@ -123,9 +123,13 @@ enum AppTweaks {
             id: "quitothers", title: "Quit All Except Front", symbol: "xmark.rectangle.portrait.fill", keywords: ["quit", "others", "except", "front", "apps"],
             confirm: ("Quit every other app?", "Each app is asked to quit, and may ask about unsaved changes.", "Quit Others")
         ) {
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let front = QuickCommands.inFront
+            guard !front.isEmpty else {
+                Tweaks.say("xmark.rectangle.portrait.fill", "No app is in front", "So nothing was quit")
+                return
+            }
             let keep = quitExcluded
-            for app in Tweaks.openApps() where app.processIdentifier != front && app.bundleIdentifier != "com.apple.finder" && !keep.contains(app.bundleIdentifier ?? "") { app.terminate() }
+            for app in Tweaks.openApps() where !front.contains(app.processIdentifier) && app.bundleIdentifier != "com.apple.finder" && !keep.contains(app.bundleIdentifier ?? "") { app.terminate() }
         },
         QuickCommand(id: "exportsettings", title: "Export App Settings…", symbol: "square.and.arrow.up.fill", keywords: ["export", "settings", "backup", "preferences", "app"]) { exportSettings() },
         QuickCommand(id: "importsettings", title: "Import App Settings…", symbol: "square.and.arrow.down.fill", keywords: ["import", "settings", "restore", "preferences", "app"]) { importSettings() },

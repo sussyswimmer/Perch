@@ -129,11 +129,19 @@ enum QuickCommands {
         }
     }
 
+    /// The apps in front when a command was asked for: the active one and the one whose menus show,
+    /// mostly the same. Read before the question, which brings Perch itself to the front.
+    private(set) static var inFront: Set<pid_t> = []
+
     /// Runs a command, after its question if it has one and asking is on. False when there is no
     /// such command or the user said no.
     @discardableResult
     static func run(_ id: String, asking: Bool = true) -> Bool {
         guard let command = command(id) else { return false }
+        let workspace = NSWorkspace.shared
+        inFront = Set([workspace.frontmostApplication, workspace.menuBarOwningApplication].compactMap { $0?.processIdentifier })
+        inFront.remove(ProcessInfo.processInfo.processIdentifier)
+        defer { inFront = [] }
         if asking, let confirm = command.confirm {
             let alert = NSAlert()
             alert.messageText = confirm.question
