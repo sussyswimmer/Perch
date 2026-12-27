@@ -159,7 +159,7 @@ enum QuickCommands {
         }
         // Perch notes the windows Finder closes only while this is on, so there is none to bring back.
         if id == "finderReopen", !ToolPrefs.shared.finderReopenTab {
-            say("switch.2", "Reopening closed windows is switched off", "Turn on “⇧⌘T reopens a closed window” in Settings, Finder")
+            say("switch.2", "Reopening windows is off", "Turn on ⇧⌘T in Settings, Finder")
             return true
         }
         command.run()
