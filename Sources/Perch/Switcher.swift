@@ -530,11 +530,28 @@ final class WindowSwitcher: ObservableObject {
             // stays, so the panel never shows a window as gone that is still open.
             guard let window = AX.window(pid: pid, id: id, title: title, frame: frame) else { return }
             AX.close(window)
+            // A window with unsaved changes asks about them first, and its card stays as long as it does.
+            var looks = 1
+            while Self.isOpen(window, id: id, pid: pid) {
+                guard looks < 20 else { return }
+                looks += 1
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
             await MainActor.run {
                 let switcher = WindowSwitcher.shared
                 if switcher.open { switcher.remove { $0.id == card } }
             }
         }
+    }
+
+    /// True while the app lists the window. An app that is closing down or does not answer lists none, and
+    /// then it counts whether the window is on screen.
+    nonisolated private static func isOpen(_ window: AXUIElement, id: CGWindowID?, pid: pid_t) -> Bool {
+        let listed = AX.windows(pid: pid)
+        if !listed.isEmpty { return listed.contains { CFEqual($0, window) } }
+        guard let id else { return false }
+        let row = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
+        return (row?[kCGWindowIsOnscreen as String] as? Bool) == true
     }
 
     private func quitSelected() {
