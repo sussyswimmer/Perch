@@ -260,6 +260,10 @@ enum DefaultsKeeper {
         return entries.contains { $0.id == id }
     }
 
+    /// True while the file says that it is to be put back. Another copy of Perch that put it back when it
+    /// quit took it out of there, which this copy does not know by itself.
+    static func isNoted(_ id: String) -> Bool { load()?.contains { $0.id == id } ?? false }
+
     /// Sets a setting for a tweak and remembers what it was. Calling it again changes nothing.
     static func hold(_ id: String, domain: String, key: String, _ value: Value, currentHost: Bool = false, restart: String? = nil) {
         reload()

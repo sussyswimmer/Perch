@@ -335,6 +335,10 @@ enum SystemTiling {
         }
     }
 
+    /// True while both kinds are written down as switched off by Perch.
+    @MainActor
+    static var noted: Bool { keys.allSatisfy { DefaultsKeeper.isNoted("tiling." + $0) } }
+
     /// When Perch starts after a run that had switched it off: off again if `wanted`, and as it was if
     /// not. False when it is off without Perch, since the user switched it off in System Settings.
     @MainActor
