@@ -12,4 +12,4 @@ while time.time() < end:
         time.sleep(0.05); continue
     if now != last:
         print("%.4f %s" % (time.time(), " ".join("%s=%s reason %s sign %s flags %s;" % (r[0][11:], *r[1:]) for r in now) or "no row"), flush=True); last = now
-    time.sleep(0.006)
+    time.sleep(0.03)

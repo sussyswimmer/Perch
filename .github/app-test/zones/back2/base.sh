@@ -37,6 +37,8 @@ W0="303 207 701 503"
 rings() { local f; hand set WinA "Alpha one" $W0 >/dev/null; hand raise WinA "Alpha one"; sleep 0.2; hand ring left; sleep 0.4; f=$(fr WinA "Alpha one"); hand ring z; echo "    after right Option and left: $f"; case "$f" in "0 "*) return 0 ;; esac; return 1; }
 look() { S=$((${S:-0}+1)); sample $(pid) 2 -file "$OUT/still-$S.txt" >/dev/null 2>&1; echo "    sample still-$S.txt"; hand taps | cut -c1-110; }
 keysok() { TK=$((${TK:-0}+LOOKS)); LOST=$((${LOST:-0}+DEAD)); [ "$DEAD" = 0 ] && pass "$1: keys arrive in every look" || { fail "$1: no key in $DEAD of $LOOKS looks"; look; }; }
+# row_ VALUE : what is stored about Perch, written without the switch
+row_() { if [ "$(DB)" ]; then sudo sqlite3 "$SYS" "UPDATE access SET auth_value=$1 WHERE client='dev.perch.Perch' AND service='kTCCServiceAccessibility';"; else sudo sqlite3 "$SYS" "INSERT INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified) VALUES('kTCCServiceAccessibility','dev.perch.Perch',0,$1,3,1,NULL,NULL,NULL,'UNUSED',NULL,0,$(date +%s));"; fi; sudo killall tccd; }
 K=0
 # Perch started again, what it wrote before is kept
 up() { quit || force; [ -s "$OUT/perch-err.log" ] && mv "$OUT/perch-err.log" "$OUT/err-$K.log"; K=$((K+1)); start >/dev/null; sleep 3; echo "    Perch started, number $K, at $(now)"; }
@@ -46,11 +48,13 @@ on_() { [ "$(sw)" = 1 ] && [ "$(DB)" = "2 " ] && return 0; press "on"; stored "2
 # ready : a fresh Perch with the switch on, its watchers there and the ring at work
 ready() { local i; for i in 1 2 3; do on_; up; B=$(n); [ "$B" -gt 0 ] && rings && return 0; echo "    start $i: $B watchers, switch $(sw), stored $(DB)"; done; return 1; }
 # The switch answers without a person at the Mac.
+KEEP=$(mktemp -d)
+keep() { [ -s "$KEEP/$1" ] || security authorizationdb read "$1" > "$KEEP/$1" 2>/dev/null; }
 open_switch() { local R r
-  for r in com.apple.tcc.util.admin system.preferences system.preferences.security; do sudo security authorizationdb write $r allow >/dev/null 2>&1; done
+  for r in com.apple.tcc.util.admin system.preferences system.preferences.security; do keep $r; sudo security authorizationdb write $r allow >/dev/null 2>&1; done
   pane; echo "switch $(sw), stored $(DB)"; press "first"; sleep 2; echo "switch $(sw), stored $(DB)"
   R=$(log show --last 14s --info --debug --style compact --predicate 'process == "authd" OR subsystem == "com.apple.Authorization"' 2>/dev/null | grep -oE "(system|com\.apple)\.[A-Za-z0-9._-]+" | grep -vE "Authorization$|SecurityAgent|systempreferences$|authd|xpc" | sort -u | head -12); echo "rights: $(echo $R)"
-  for r in $R; do security authorizationdb read "$r" >/dev/null 2>&1 && sudo security authorizationdb write "$r" allow >/dev/null 2>&1; done
+  for r in $R; do security authorizationdb read "$r" >/dev/null 2>&1 && keep "$r" && sudo security authorizationdb write "$r" allow >/dev/null 2>&1; done
   puppet key esc; sleep 1; pane; echo "switch $(sw), stored $(DB)"
   # Off and on once by the switch, so what is stored is what macOS wrote.
   [ "$(DB)" = "2 " ] && { press "off"; stored "0 " || { echo "the switch does not take"; shot switch; flip tree > "$OUT/tree.txt"; }; sleep 1; }
