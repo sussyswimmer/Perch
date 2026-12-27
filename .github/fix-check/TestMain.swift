@@ -254,6 +254,12 @@ struct FixCheck {
         await wait(3) { !helper.isRunning }
         ok("a helper of an app ends", !helper.isRunning)
         if helper.isRunning { helper.terminate() }
+        // Finder has no Quit, and macOS opens it again only after a signal.
+        func finder() -> pid_t? { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first { !$0.isTerminated }?.processIdentifier }
+        guard let old = finder() else { return print("  no Finder here") }
+        ProcessTools.shared.quit(RunningProcess(id: old, parent: 1, name: "Finder", path: "", user: NSUserName(), cpu: 0, memory: 0))
+        await wait(30) { finder().map { $0 != old } ?? false }
+        ok("Finder comes back", finder().map { $0 != old } ?? false)
     }
 
     static func others() async {
