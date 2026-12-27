@@ -356,9 +356,20 @@ enum CleanupTrash {
     /// deletes. A folder that empties keeps existing. A launch agent is stopped first. A cache
     /// whose app opened since the scan stays where it is, and so does what the user skips: a row can
     /// be a folder with a skipped folder in it, and then the part of it that holds that one stays.
+    /// Every file is looked at once more, without trusting the list: it has to lie where its kind of
+    /// row comes from, and what an app left must not belong to another app that is installed now.
     static func move(_ rows: [CleanupItem], context: CleanupContext) -> CleanupMoved {
         var result = CleanupMoved()
         let agents = context.library("LaunchAgents").standardizedFileURL.path
+        var tops: [CleanupCategory: Set<String>] = [:]
+        lazy var installed = AppLeftovers.installed(context)
+        func mayGo(_ target: URL, _ row: CleanupItem) -> Bool {
+            let places = tops[row.category] ?? CleanupGuard.tops(row.category, in: context)
+            tops[row.category] = places
+            guard CleanupGuard.movable(target, in: context), CleanupGuard.fits(target, row.category, app: row.ownerURL, tops: places) else { return false }
+            guard row.category == .uninstall || row.category == .leftovers, target.standardizedFileURL.path != row.ownerURL?.standardizedFileURL.path else { return true }
+            return !AppLeftovers.belongsToAnother(target, owner: row.category == .uninstall ? row.ownerID : nil, installed: installed, real: context.real)
+        }
         for row in rows where row.selectable {
             if row.category == .appCaches, context.user(of: row.url.lastPathComponent, ownerID: row.ownerID) != nil {
                 result.skipped += 1
@@ -372,7 +383,7 @@ enum CleanupTrash {
                     stayed += DiskSize.of(target)
                     continue
                 }
-                guard CleanupGuard.movable(target, in: context) else {
+                guard mayGo(target, row) else {
                     result.failed += 1
                     stayed += DiskSize.of(target)
                     continue

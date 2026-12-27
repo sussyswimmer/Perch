@@ -279,41 +279,94 @@ enum FullDiskAccess {
 /// The places this version never offers to move, whatever found them. Every row and every file
 /// that is about to go passes through here.
 enum CleanupGuard {
-    /// Folders of the system that are never touched.
-    private static let system = ["System", "usr", "bin", "sbin", "private/var/db", "Library/Apple"]
+    /// Folders of the system that are never touched. A Mac's disk mostly does not tell a from A, so
+    /// everything here is compared in small letters.
+    private static let system = ["system", "usr", "bin", "sbin", "private/var/db", "library/apple"]
     /// Folders in the user's Library that hold iCloud Drive, keys, mail, messages and photos.
-    private static let personal: Set<String> = ["Mobile Documents", "CloudStorage", "Keychains", "Mail", "Messages", "Photos"]
+    private static let personal: Set<String> = ["mobile documents", "cloudstorage", "keychains", "mail", "messages", "photos"]
+    /// Folders in Application Support that macOS keeps a person's own things in: contacts, calls,
+    /// iCloud, and the backups of devices, of which a rule offers one at a time.
+    private static let data: Set<String> = ["addressbook", "callhistorydb", "callhistorytransactions", "clouddocs", "fileprovider", "icloud", "knowledge", "mobilesync", "syncservices"]
     /// The only Apple folders in the user's Library that a rule names on purpose.
-    private static let named = ["Caches/com.apple.Safari", "Containers/com.apple.mail/Data/Library/Mail Downloads"]
+    private static let named = ["caches/com.apple.safari", "containers/com.apple.mail/data/library/mail downloads"]
 
     static func forbidden(_ url: URL, in context: CleanupContext) -> Bool {
-        let path = url.standardizedFileURL.path
-        for top in Set([context.root.path, "/"]) {
+        let path = url.standardizedFileURL.path.lowercased()
+        for top in Set([context.root.path.lowercased(), "/"]) {
             for place in system where CleanupContext.path(path, isIn: join(top, place)) { return true }
         }
         if url.pathComponents.contains(where: { $0.lowercased().hasSuffix(".photoslibrary") }) { return true }
         for home in Set([context.home.path, FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path]) {
-            let library = home + "/Library"
+            let library = home.lowercased() + "/library"
             guard CleanupContext.path(path, isIn: library), path != library else { continue }
             let rest = String(path.dropFirst(library.count + 1))
             if let first = rest.split(separator: "/").first, personal.contains(String(first)) { return true }
-            if rest.lowercased().contains("com.apple"), !named.contains(where: { rest == $0 || rest.hasPrefix($0 + "/") }) { return true }
+            if rest.contains("com.apple"), !named.contains(where: { rest == $0 || rest.hasPrefix($0 + "/") }) { return true }
         }
         return false
     }
 
-    /// False for what must never go, and for the folders that hold everything else: the home
-    /// folder, the Library and the folders right inside it, Downloads, the Trash, the top of the
-    /// disk. A rule empties such a folder; it never moves it.
+    /// False for what must never go, and for the folders that hold everything else: the home folder
+    /// and every folder right inside it (Documents, Desktop, Downloads, the Trash), the Library and
+    /// the folders right inside it, the ones the rules look in, and the top of the disk. A rule
+    /// empties such a folder; it never moves it. Only an app can lie right in one of the first.
     static func movable(_ url: URL, in context: CleanupContext) -> Bool {
         guard !forbidden(url, in: context) else { return false }
-        let path = url.standardizedFileURL.path
-        let home = context.home.path
-        let root = context.root.path
-        let kept = [home, home + "/Library", home + "/Downloads", home + "/Applications", home + "/.Trash", root, join(root, "Library"), join(root, "Applications")]
-        if kept.contains(path) { return false }
-        if url.standardizedFileURL.deletingLastPathComponent().path == home + "/Library" { return false }
-        return true
+        let path = url.standardizedFileURL.path.lowercased()
+        let home = context.home.path.lowercased()
+        let root = context.root.path.lowercased()
+        // The home folder, and every folder it is in.
+        if CleanupContext.path(home, isIn: path) || path == root { return false }
+        let folder = url.standardizedFileURL.deletingLastPathComponent().path.lowercased()
+        if folder == home || folder == root { return path.hasSuffix(".app") }
+        if folder == home + "/library" || holders.contains(where: { path == home + "/" + $0 }) { return false }
+        if folder == home + "/library/application support", data.contains(url.lastPathComponent.lowercased()) { return false }
+        return !["applications/utilities", "applications/setapp"].contains { path == join(root, $0) }
+    }
+
+    /// Where the rows of each kind come from, seen from the home folder, and how far below such a
+    /// folder a file can be. A cache is emptied, so what goes is one folder further down.
+    private static func places(_ category: CleanupCategory) -> (folders: [String], deep: Int) {
+        switch category {
+        case .appCaches: return (["Library/Caches"], 2)
+        case .appLogs: return (["Library/Logs"], 2)
+        case .crashReports: return (["Library/Logs/DiagnosticReports"], 1)
+        case .brokenSettings: return (["Library/Preferences"], 1)
+        case .brokenStartup: return (["Library/LaunchAgents"], 1)
+        case .leftovers: return (AppLeftovers.orphanPlaces.map { "Library/" + $0.folder }, 1)
+        case .xcode: return (CleanupRules.xcodePlaces.map { "Library/" + $0.path }, 1)
+        case .developer: return (CleanupRules.developerPlaces.map(\.path), 1)
+        case .backups: return (["Library/Application Support/MobileSync/Backup"], 1)
+        case .iosUpdates: return (["Library/iTunes"], 2)
+        case .mailDownloads: return (["Library/Containers/com.apple.mail/Data/Library/Mail Downloads"], 1)
+        case .installers: return (["Downloads"], 1)
+        case .uninstall: return (AppLeftovers.places.map { "Library/" + $0 }, 1)
+        case .systemCaches, .systemLogs, .homebrew, .trash, .purgeable: return ([], 0)
+        }
+    }
+
+    /// All of those folders, in small letters.
+    private static let holders = Set(CleanupCategory.allCases.flatMap { places($0).folders }.map { $0.lowercased() })
+
+    /// The folders the rows of a kind come from, as they are on the disk now.
+    static func tops(_ category: CleanupCategory, in context: CleanupContext) -> Set<String> {
+        Set(places(category).folders.map { context.home.appendingPathComponent($0).resolvingSymlinksInPath().path })
+    }
+
+    /// The second look, whatever the list says: an app goes only when it is the one the row is about,
+    /// and any other file only from the folders its kind of row comes from. The file's own folder is
+    /// taken as it is now, so one that has become a link counts as the place it leads to.
+    static func fits(_ url: URL, _ category: CleanupCategory, app: URL?, tops: Set<String>) -> Bool {
+        let file = url.standardizedFileURL
+        if category == .uninstall, file.path == app?.standardizedFileURL.path {
+            return file.pathExtension.lowercased() == "app" && AppLeftovers.outerApp(file.deletingLastPathComponent().path) == nil
+        }
+        var folder = file.deletingLastPathComponent().resolvingSymlinksInPath()
+        for _ in 0..<places(category).deep {
+            if tops.contains(folder.path) { return true }
+            folder.deleteLastPathComponent()
+        }
+        return false
     }
 
     private static func join(_ top: String, _ place: String) -> String {

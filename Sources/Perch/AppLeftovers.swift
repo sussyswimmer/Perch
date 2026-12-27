@@ -3,7 +3,8 @@ import Security
 
 // What apps leave behind. For one app: everything in the Library that carries its identifier, for
 // the uninstaller. For the whole Mac: data whose app is gone. Matching is by the whole bundle
-// identifier wherever it can be; a row matched any other way starts unticked.
+// identifier wherever it can be; a row matched any other way starts unticked, and one that belongs
+// more closely to another installed app is left out.
 
 /// An installed app as the leftover finder sees it.
 struct AppRecord: Sendable, Equatable {
@@ -12,6 +13,8 @@ struct AppRecord: Sendable, Equatable {
     let bundleID: String
     let executable: String?
     let teamID: String?
+    /// The shared containers its signature names. Only the index has them.
+    var groups: [String] = []
 }
 
 /// Every app on the Mac, to tell data that belongs to an app from data whose app is gone.
@@ -20,6 +23,8 @@ struct AppIndex: Sendable {
     let apps: [AppRecord]
     /// The bundle identifiers of every app, its helpers and extensions, and the system's apps, lowercased.
     let owned: Set<String>
+    /// The apps behind each of those: the app that has the identifier, or has a part inside it that does.
+    let holders: [String: [AppRecord]]
     /// Each of those cut short at every dot, so a folder named com.example.app matches com.example.app.mac.
     let prefixes: Set<String>
     /// The team identifiers of the installed apps.
@@ -32,14 +37,15 @@ struct AppIndex: Sendable {
     static func build(_ context: CleanupContext, run: CleanupRun? = nil) -> AppIndex {
         var apps: [AppRecord] = []
         var owned = Set<String>()
+        var holders: [String: [AppRecord]] = [:]
         var seen = Set<String>()
-        for folder in AppLeftovers.appFolders(context) {
-            for url in AppLeftovers.apps(in: folder) where seen.insert(url.path).inserted {
-                if run?.cancelled == true { break }
-                guard let record = AppLeftovers.record(at: url) else { continue }
-                apps.append(record)
-                owned.insert(record.bundleID.lowercased())
-                owned.formUnion(AppLeftovers.nestedIDs(of: url))
+        for url in AppLeftovers.everyApp(context) where seen.insert(url.path).inserted {
+            if run?.cancelled == true { break }
+            guard let record = AppLeftovers.record(at: url) else { continue }
+            apps.append(record)
+            for id in Set([record.bundleID.lowercased()] + AppLeftovers.nestedIDs(of: url)) {
+                owned.insert(id)
+                holders[id, default: []].append(record)
             }
         }
         // The system's own apps own their data too, though none of it is ever offered.
@@ -59,21 +65,36 @@ struct AppIndex: Sendable {
         var vendors: [String: Int] = [:]
         for app in apps { vendors[AppLeftovers.vendor(app.bundleID), default: 0] += 1 }
         return AppIndex(
-            apps: apps, owned: owned, prefixes: prefixes, teams: Set(apps.compactMap(\.teamID)),
+            apps: apps, owned: owned, holders: holders, prefixes: prefixes, teams: Set(apps.compactMap(\.teamID)),
             vendors: vendors, lookUp: context.real
         )
     }
 
     /// True when an installed app has this identifier, or it is a part of one (com.example.app.helper).
     func owns(_ id: String) -> Bool {
-        let low = id.lowercased()
-        if owned.contains(low) || prefixes.contains(low) { return true }
-        var parts = low.split(separator: ".")
-        while parts.count > 2 {
-            parts.removeLast()
-            if owned.contains(parts.joined(separator: ".")) { return true }
+        if prefixes.contains(id.lowercased()) { return true }
+        return AppLeftovers.starts(of: id).contains { start in
+            owned.contains(start.lowercased()) || (lookUp && NSWorkspace.shared.urlForApplication(withBundleIdentifier: start) != nil)
         }
-        return lookUp && NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
+    }
+
+    /// The other installed app that a name in the Library belongs to more closely than to this one,
+    /// because its identifier, or that of a part inside it, covers more of the name. With both
+    /// com.example.app and com.example.app.beta installed, com.example.app.beta.helper is the beta's.
+    func closer(to name: String, than app: AppRecord) -> String? {
+        let own = app.bundleID.lowercased()
+        for id in AppLeftovers.starts(of: name) {
+            if id.lowercased() == own { return nil }
+            if let other = holders[id.lowercased()]?.first(where: { $0.bundleID.lowercased() != own }) { return other.name }
+            if lookUp, let url = AppLeftovers.elsewhere(id, besides: own) { return url.deletingPathExtension().lastPathComponent }
+        }
+        return nil
+    }
+
+    /// Another app that has this one inside it, and so uses the same data.
+    func host(of app: AppRecord) -> String? {
+        let own = app.bundleID.lowercased()
+        return holders[own]?.first { $0.bundleID.lowercased() != own }?.name
     }
 
     func app(id: String) -> AppRecord? {
@@ -85,7 +106,8 @@ struct AppIndex: Sendable {
     func owner(ofFolder name: String) -> AppRecord? {
         let low = name.lowercased()
         if let exact = app(id: name) { return exact }
-        if let part = apps.first(where: { low.hasPrefix($0.bundleID.lowercased() + ".") }) { return part }
+        let starts = apps.filter { low.hasPrefix($0.bundleID.lowercased() + ".") }
+        if let closest = starts.max(by: { $0.bundleID.count < $1.bundleID.count }) { return closest }
         return apps.first { $0.name.lowercased() == low }
     }
 }
@@ -97,24 +119,45 @@ enum AppLeftovers {
         ("Preferences", ".plist"), ("Saved Application State", ".savedState"), ("HTTPStorages", nil), ("WebKit", nil),
     ]
 
-    /// The folders apps are installed in, and one level of folders inside each.
-    static func appFolders(_ context: CleanupContext) -> [URL] {
+    /// The folders of the user's Library that the uninstaller takes things from. What goes lies right
+    /// inside one of them.
+    static let places = [
+        "Application Support", "Caches", "Containers", "HTTPStorages", "WebKit", "Logs", "Application Scripts", "Saved Application State",
+        "Preferences", "Preferences/ByHost", "Cookies", "Group Containers", "LaunchAgents", "Logs/DiagnosticReports",
+        "Internet Plug-Ins", "QuickLook", "Spotlight", "PreferencePanes",
+    ]
+
+    /// The folders apps are installed in, and as many levels of folders inside each.
+    static func appFolders(_ context: CleanupContext, levels: Int = 1) -> [URL] {
         let tops = [
             context.system("Applications"), context.system("Applications/Utilities"),
             context.home.appendingPathComponent("Applications"), context.system("Applications/Setapp"),
         ]
+        var seen = Set<String>()
         var out: [URL] = []
-        for top in tops where !out.contains(top) {
-            out.append(top)
-            for url in CleanupFiles.children(top) where url.pathExtension != "app" && CleanupFiles.isFolder(url) && !out.contains(url) {
-                out.append(url)
+        for top in tops where seen.insert(top.path).inserted {
+            var level = [top]
+            for _ in 0..<levels {
+                out += level
+                level = level.flatMap { CleanupFiles.children($0) }.filter {
+                    $0.pathExtension != "app" && CleanupFiles.isFolder($0) && seen.insert($0.path).inserted
+                }
             }
+            out += level
         }
         return out
     }
 
     static func apps(in folder: URL) -> [URL] {
         CleanupFiles.children(folder).filter { $0.pathExtension == "app" }
+    }
+
+    /// Every app in the app folders, to know what is in use: also hidden ones, and those deeper than
+    /// the list of apps looks, since a suite can keep its apps in folders of folders.
+    static func everyApp(_ context: CleanupContext) -> [URL] {
+        appFolders(context, levels: 3).flatMap { folder in
+            ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "app" }
+        }
     }
 
     static func info(_ bundle: URL) -> [String: Any]? {
@@ -127,10 +170,42 @@ enum AppLeftovers {
 
     static func record(at url: URL) -> AppRecord? {
         guard let info = info(url), let id = info["CFBundleIdentifier"] as? String, !id.isEmpty else { return nil }
+        let signed = signature(of: url)
         return AppRecord(
             url: url, name: url.deletingPathExtension().lastPathComponent, bundleID: id,
-            executable: info["CFBundleExecutable"] as? String, teamID: teamID(of: url)
+            executable: info["CFBundleExecutable"] as? String, teamID: signed.team, groups: signed.groups
         )
+    }
+
+    /// True for an identifier that can only name a file of its own: letters, digits, - and _ between
+    /// single dots. That is what Apple asks for, but an app can say anything there.
+    static func plainID(_ id: String) -> Bool {
+        id.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        }
+    }
+
+    /// True for a name that stays in the folder it is looked for in.
+    static func plainName(_ name: String) -> Bool { !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") }
+
+    /// The outermost app a path goes through, or nil when it goes through none. A folder can be
+    /// named com.example.app without being one.
+    static func outerApp(_ path: String) -> URL? {
+        var url = URL(fileURLWithPath: "/")
+        for part in path.split(separator: "/") {
+            url.appendPathComponent(String(part))
+            if part.lowercased().hasSuffix(".app"), bundleID(of: url) != nil { return url }
+        }
+        return nil
+    }
+
+    /// An app that Launch Services knows by this identifier, without the ones that are gone or in the
+    /// Trash, and without the app that has the identifier `own` and what is inside it.
+    static func elsewhere(_ id: String, besides own: String?) -> URL? {
+        NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id).first { url in
+            guard !url.path.contains("/.Trash"), CleanupFiles.exists(url) else { return false }
+            return own == nil || outerApp(url.path).flatMap(bundleID)?.lowercased() != own
+        }
     }
 
     /// The places inside an app that hold helpers and extensions with identifiers of their own.
@@ -143,21 +218,21 @@ enum AppLeftovers {
         nested.flatMap { CleanupFiles.children(app.appendingPathComponent($0)) }.compactMap { bundleID(of: $0)?.lowercased() }
     }
 
-    /// The team that signed the app. An app signed without one (ad hoc) can still name its team in
-    /// its app groups, which macOS requires to start with the team identifier.
-    static func teamID(of url: URL) -> String? {
+    static func teamID(of url: URL) -> String? { signature(of: url).team }
+
+    /// The team that signed the app, and the containers it shares with other apps. An app signed
+    /// without a team (ad hoc) can still name it in those, which macOS requires to start with the
+    /// team identifier.
+    static func signature(of url: URL) -> (team: String?, groups: [String]) {
         var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return (nil, []) }
         var info: CFDictionary?
         let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSRequirementInformation)
-        guard SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess, let found = info as? [String: Any] else { return nil }
-        if let team = found[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty { return team }
+        guard SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess, let found = info as? [String: Any] else { return (nil, []) }
         let entitlements = found[kSecCodeInfoEntitlementsDict as String] as? [String: Any]
-        for group in entitlements?["com.apple.security.application-groups"] as? [String] ?? [] {
-            let first = String(group.split(separator: ".").first ?? "")
-            if teamShaped(first) { return first }
-        }
-        return nil
+        let groups = entitlements?["com.apple.security.application-groups"] as? [String] ?? []
+        if let team = found[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty { return (team, groups) }
+        return (groups.compactMap { $0.split(separator: ".").first.map(String.init) }.first(where: teamShaped), groups)
     }
 
     /// Ten capital letters and digits, the shape of a team identifier.
@@ -177,6 +252,14 @@ enum AppLeftovers {
     /// The maker's part of an identifier, lowercased: com.example for com.example.App.
     static func vendor(_ id: String) -> String {
         String(plain(id).lowercased().split(separator: ".").prefix(2).joined(separator: "."))
+    }
+
+    /// A name, then what is left of it when it is cut at its last dot, again and again:
+    /// com.example.app.helper, com.example.app, com.example, com.
+    static func starts(of name: String) -> [String] {
+        var out = [name]
+        while let dot = out[out.count - 1].lastIndex(of: ".") { out.append(String(out[out.count - 1][..<dot])) }
+        return out
     }
 
     /// The identifier without the team or group. in front of it that shared containers carry.
@@ -250,11 +333,13 @@ enum AppLeftovers {
                 guard settled(changed) else { continue }
                 let name = guessName(id)
                 let sibling = pass.apps.vendors[vendor(id)] != nil
+                // Whose team it is can only be read from the apps themselves, and those are looked at only in Applications.
+                let team = teamShaped(String(id.prefix { $0 != "." }))
                 var item = CleanupItem(
                     url, title: name, detail: context.shows(url),
                     bytes: shut ? 0 : DiskSize.of(url, stop: { pass.run.cancelled }), chosen: false,
-                    confidence: sibling ? .unsure : .likely, category: .leftovers,
-                    reason: sibling ? "Another app by the same maker is installed" : "No installed app uses this"
+                    confidence: sibling || team ? .unsure : .likely, category: .leftovers,
+                    reason: sibling ? "Another app by the same maker is installed" : team ? "No app in Applications uses this" : "No installed app uses this"
                 )
                 item.ownerApp = name
                 item.ownerID = id
@@ -304,30 +389,107 @@ enum AppLeftovers {
         // Launch Services knows those outside the app folders too. It also remembers some that are gone.
         if pass.context.real { found += NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID) }
         var seen: Set<String> = [own]
+        // Of an app that is a link only the link goes. The app it leads to stays, and uses the data.
+        if CleanupFiles.isLink(app.url) {
+            seen = []
+            found.append(URL(fileURLWithPath: own))
+        }
         return found.filter { url in
             let path = url.resolvingSymlinksInPath().path
-            return !path.contains("/.Trash") && CleanupFiles.exists(url) && seen.insert(path).inserted
+            // One inside the app goes with it.
+            return !path.contains("/.Trash") && !path.hasPrefix(own + "/") && CleanupFiles.exists(url) && seen.insert(path).inserted
+        }
+    }
+
+    /// How a name in the Library says it is the app's: by its whole identifier or that of a part
+    /// inside it, or only by starting with it. Nil when it does not, or is another app's more closely.
+    enum Claim { case whole, start }
+
+    static func claim(_ name: String, _ app: AppRecord, parts: Set<String>, _ apps: AppIndex) -> Claim? {
+        let own = app.bundleID.lowercased()
+        let name = plain(name)
+        let low = name.lowercased()
+        // A word without a dot starts too many names to say anything.
+        guard low == own || (own.contains(".") && low.hasPrefix(own + ".")), apps.closer(to: name, than: app) == nil else { return nil }
+        return low == own || parts.contains { low == $0 || low.hasPrefix($0 + ".") } ? .whole : .start
+    }
+
+    /// The identifier in the name of a settings file kept for one Mac: com.example.app.<the Mac's
+    /// UUID>.plist, or twelve digits of its network card on old ones. Nil for any other name.
+    static func hostSettings(_ name: String) -> String? {
+        guard name.hasSuffix(".plist") else { return nil }
+        let bare = name.dropLast(6)
+        guard let dot = bare.lastIndex(of: ".") else { return nil }
+        let host = String(bare[bare.index(after: dot)...])
+        guard UUID(uuidString: host) != nil || (host.count == 12 && host.allSatisfy(\.isHexDigit)) else { return nil }
+        return String(bare[..<dot])
+    }
+
+    /// The apps in the app folders now, by the identifiers they and the parts inside them have. Only
+    /// their Info.plist files are read, so this is quick enough to ask again right before a move.
+    static func installed(_ context: CleanupContext) -> [String: Set<String>] {
+        var out: [String: Set<String>] = [:]
+        for url in everyApp(context) {
+            guard let id = bundleID(of: url)?.lowercased() else { continue }
+            for part in [id] + nestedIDs(of: url) { out[part, default: []].insert(id) }
+        }
+        return out
+    }
+
+    /// True when a file found for one app belongs to another that is installed, whatever the list
+    /// said: asked again at the move itself, of the apps as they are then. `owner` is the app the row
+    /// is about, or nil for data whose app was gone, which any installed app can own.
+    static func belongsToAnother(_ url: URL, owner: String?, installed: [String: Set<String>], real: Bool) -> Bool {
+        var name = url.lastPathComponent
+        for suffix in [".plist", ".savedState", ".binarycookies"] where name.hasSuffix(suffix) { name = String(name.dropLast(suffix.count)) }
+        // A plug-in says whose it is in its Info.plist, a launch agent by its label and its program.
+        var names = [name, bundleID(of: url) ?? ""]
+        let own = owner?.lowercased()
+        if url.deletingLastPathComponent().lastPathComponent == "LaunchAgents", let plist = CleanupFiles.plist(url) {
+            names.append(plist["Label"] as? String ?? "")
+            let started = program(plist).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+            if let app = started.flatMap(outerApp), bundleID(of: app)?.lowercased() != own { return true }
+        }
+        if own == nil, installed.keys.contains(where: { $0.hasPrefix(plain(name).lowercased() + ".") }) { return true }
+        return names.contains { name in
+            for id in starts(of: plain(name)) {
+                let low = id.lowercased()
+                if low == own { return false }
+                if installed[low]?.contains(where: { $0 != own }) == true { return true }
+                if real, elsewhere(id, besides: own) != nil { return true }
+            }
+            return false
         }
     }
 
     /// The app, then everything it left: certain rows ticked, the rest unticked with the reason,
     /// and the parts only an administrator can move listed and locked. With another copy of the
-    /// app on the Mac nothing but the app itself is certain, because that copy uses the rest.
+    /// app on the Mac nothing but the app itself is certain, because that copy uses the rest. What
+    /// another installed app owns more closely is not listed at all.
     static func leftovers(_ app: AppRecord, _ pass: CleanupPass) -> [CleanupItem] {
         let context = pass.context
         let id = app.bundleID
         let low = id.lowercased()
+        // An identifier that is no plain one says nothing about what is the app's, so none is asked for.
+        let plainly = plainID(id)
+        // One without a dot is a word, which another app can have as its name.
+        let full = plainly && id.contains(".")
+        let parts = Set(nestedIDs(of: app.url))
+        let tops = CleanupGuard.tops(.uninstall, in: context)
         var out: [CleanupItem] = []
-        let other = copies(of: app, pass).first
+        let shared = copies(of: app, pass).first.map { "Used by the other copy too: " + context.shows($0) }
+            ?? pass.apps.host(of: app).map { "Used by " + $0 + " too" }
 
         // `own`: no other copy of the app can need it.
         func add(_ url: URL, _ what: String, _ sure: Confidence, reason why: String? = nil, locked: String? = nil, members: [URL] = [], own: Bool = false) {
             guard !out.contains(where: { $0.url.path == url.path }), !CleanupGuard.forbidden(url, in: context), !context.skips(url) else { return }
+            // What the move would refuse is not offered. One with members only names the folder they are in.
+            guard locked != nil || !members.isEmpty || (CleanupGuard.movable(url, in: context) && CleanupGuard.fits(url, .uninstall, app: app.url, tops: tops)) else { return }
             var confidence = sure
             var reason = why
-            if !own, sure == .certain, let other {
+            if !own, sure == .certain, let shared {
                 confidence = .unsure
-                reason = "Used by the other copy too: " + context.shows(other)
+                reason = shared
             }
             let bytes = members.isEmpty ? DiskSize.of(url) : members.reduce(Int64(0)) { $0 + DiskSize.of($1) }
             var item = CleanupItem(
@@ -342,6 +504,17 @@ enum AppLeftovers {
             out.append(item)
         }
 
+        func says(_ name: String) -> Claim? { plainly ? claim(name, app, parts: parts, pass.apps) : nil }
+
+        // Adds a file whose name says it is the app's: ticked when it says so in full.
+        func add(_ url: URL, _ what: String, named name: String) {
+            switch says(name) {
+            case .whole: add(url, what, full ? .certain : .unsure, reason: full ? nil : "Matched by name only")
+            case .start: add(url, what, .likely, reason: "Its name starts like the app's")
+            case nil: break
+            }
+        }
+
         // The app itself is ticked though it is outside the home folder: it is what the user picked.
         add(app.url, app.name + ".app", .certain, own: true)
 
@@ -352,45 +525,64 @@ enum AppLeftovers {
             ("Saved Application State/" + id + ".savedState", "Window positions"),
             ("Preferences/" + id + ".plist", "Settings"), ("Cookies/" + id + ".binarycookies", "Cookies"),
         ]
-        for (path, what) in exact where CleanupFiles.exists(context.library(path)) { add(context.library(path), what, .certain) }
-        for url in CleanupFiles.children(context.library("Preferences/ByHost")) where url.pathExtension == "plist" && url.lastPathComponent.hasPrefix(id + ".") {
-            add(url, "Settings for this Mac", .certain)
+        for (path, what) in exact where plainly && CleanupFiles.exists(context.library(path)) { add(context.library(path), what, named: id) }
+        for url in CleanupFiles.children(context.library("Preferences/ByHost")) {
+            if let name = hostSettings(url.lastPathComponent) { add(url, "Settings for this Mac", named: name) }
         }
 
-        // Shared data. A container named after the app is certain. One named after its team is
-        // certain only when no other installed app comes from that team.
+        // Shared data. A container named after the app is certain, and one that only starts like it is
+        // when the app's signature names it, both unless another app is known to use it. One named
+        // after the team never is: nothing on the Mac can say that no other app of the team is there.
+        let groups = plainly ? signature(of: app.url).groups : []
+        let others = pass.apps.apps.filter { $0.bundleID.lowercased() != low }
         for url in CleanupFiles.children(context.library("Group Containers")) {
             let name = url.lastPathComponent
-            let lower = name.lowercased()
-            if lower == low || lower.hasPrefix(low + ".") || lower.hasSuffix("." + low) || lower == "group." + low || lower.hasPrefix("group." + low + ".") {
-                add(url, "Shared data", .certain)
-            } else if let team = app.teamID, name.hasPrefix(team + ".") {
-                let others = pass.apps.apps.filter { $0.teamID == team && $0.bundleID != id }.map(\.name)
-                if others.isEmpty {
+            let team = String(name.split(separator: ".").first ?? "")
+            if let claim = says(name) {
+                let users = others.filter { $0.groups.contains(name) }.map(\.name)
+                if !users.isEmpty {
+                    add(url, "Shared data", .unsure, reason: "Shared with " + users.joined(separator: ", "))
+                } else if teamShaped(team), team != app.teamID {
+                    add(url, "Shared data", .unsure, reason: "Matched by name only")
+                } else if claim == .start, groups.contains(name) {
                     add(url, "Shared data", .certain)
                 } else {
-                    add(url, "Shared data", .unsure, reason: "Shared with " + others.joined(separator: ", "))
+                    add(url, "Shared data", named: name)
                 }
+            } else if let own = app.teamID, team == own, pass.apps.closer(to: plain(name), than: app) == nil {
+                let mates = others.filter { $0.teamID == own || $0.groups.contains(name) }.map(\.name)
+                add(url, "Shared data", .unsure, reason: mates.isEmpty ? "Other apps by this maker may use it" : "Shared with " + mates.joined(separator: ", "))
             }
         }
 
-        // Launch agents named after the app, or that start a program inside it.
+        // Launch agents that start a program inside the app, or are named after it. One that starts a
+        // program of another app that is there is that app's, and so is one with that app's name.
+        let home = app.url.resolvingSymlinksInPath().path.lowercased()
+        let linked = CleanupFiles.isLink(app.url)
         for url in CleanupFiles.children(context.library("LaunchAgents")) where url.pathExtension == "plist" {
             let plist = CleanupFiles.plist(url)
-            let names = [url.deletingPathExtension().lastPathComponent.lowercased(), (plist?["Label"] as? String)?.lowercased() ?? ""]
-            let named = names.contains { $0 == low || $0.hasPrefix(low + ".") || $0.hasSuffix("." + low) }
             // One of the two can say /var and the other /private/var, or go through a link.
-            let inside = program(plist).map { CleanupContext.path(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path, isIn: app.url.resolvingSymlinksInPath().path) } ?? false
-            if named || inside { add(url, "Starts at login", .certain, own: inside) }
+            let started = program(plist).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+            let names = [url.deletingPathExtension().lastPathComponent, plist?["Label"] as? String ?? ""]
+            guard !names.contains(where: { pass.apps.closer(to: plain($0), than: app) != nil }) else { continue }
+            if let started, !linked, CleanupContext.path(started.lowercased(), isIn: home) {
+                add(url, "Starts at login", .certain, own: true)
+            } else if started.flatMap(outerApp) == nil, let name = names.first(where: { says($0) == .whole }) ?? names.first(where: { says($0) != nil }) {
+                add(url, "Starts at login", named: name)
+            }
         }
 
         if let executable = app.executable {
-            let reports = CleanupFiles.children(context.library("Logs/DiagnosticReports")).filter { crashReport($0, of: executable) }
-            if !reports.isEmpty { add(context.library("Logs/DiagnosticReports"), "Crash reports", .certain, members: reports) }
+            let reports = CleanupFiles.children(context.library("Logs/DiagnosticReports")).filter { crashReport($0, of: executable) && !context.skips($0) }
+            let namesakes = others.filter { $0.executable == executable }.map(\.name)
+            if !reports.isEmpty {
+                add(context.library("Logs/DiagnosticReports"), "Crash reports", namesakes.isEmpty ? .certain : .unsure,
+                    reason: namesakes.isEmpty ? nil : "Can be reports of " + namesakes.joined(separator: ", ") + " too", members: reports)
+            }
         }
 
         // Folders named only after the app may belong to something else.
-        if app.name.lowercased() != low {
+        if app.name.lowercased() != low, plainName(app.name), pass.apps.closer(to: plain(app.name), than: app) == nil {
             for (folder, what) in [("Application Support", "Its data"), ("Caches", "Cache"), ("Logs", "Logs")] {
                 let url = context.library(folder + "/" + app.name)
                 if CleanupFiles.exists(url) { add(url, what, .unsure, reason: "Matched by name only") }
@@ -400,10 +592,16 @@ enum AppLeftovers {
         // The maker's part of the identifier counts only when no other installed app has the same maker.
         let maker = vendor(id)
         let alone = (pass.apps.vendors[maker] ?? 0) <= 1
+        // True for a name that starts like the app's identifier or its maker's, and is not another app's.
+        func related(_ name: String) -> Bool {
+            let name = name.hasSuffix(".plist") ? String(name.dropLast(6)) : name
+            let lower = name.lowercased()
+            guard full, lower.hasPrefix(low + ".") || (alone && lower.hasPrefix(maker + ".")) else { return false }
+            return pass.apps.closer(to: name, than: app) == nil
+        }
         for (folder, what) in [("LaunchAgents", "Starts at login"), ("LaunchDaemons", "Runs in the background"), ("PrivilegedHelperTools", "Helper"), ("Application Support", "Its data")] {
             for url in CleanupFiles.children(context.system("Library/" + folder)) {
-                let name = url.lastPathComponent.lowercased()
-                if name == low || name.hasPrefix(low + ".") || (alone && name.hasPrefix(maker + ".")) {
+                if url.lastPathComponent.lowercased() == low || related(url.lastPathComponent) {
                     add(url, what, .admin, locked: CleanupItem.needsAdministrator)
                 }
             }
@@ -411,10 +609,8 @@ enum AppLeftovers {
 
         for folder in ["Internet Plug-Ins", "QuickLook", "Spotlight", "PreferencePanes"] {
             for url in CleanupFiles.children(context.library(folder)) {
-                guard let plugin = bundleID(of: url)?.lowercased() else { continue }
-                if plugin.hasPrefix(low + ".") || (alone && plugin.hasPrefix(maker + ".")) {
-                    add(url, "Plug-in", .likely, reason: "Its identifier starts like the app's")
-                }
+                guard let plugin = bundleID(of: url), related(plugin) else { continue }
+                add(url, "Plug-in", .likely, reason: "Its identifier starts like the app's")
             }
         }
 
