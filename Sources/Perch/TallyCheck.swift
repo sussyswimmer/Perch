@@ -447,6 +447,14 @@ enum TallyCheck {
         8x10 rug $200 | $200.00
         3/$10 deal | $10.00
         w/ tax $50 | $50.00
+        $100 USD in EUR | €92.00
+        $450 USD + $35 | $485.00
+        rent $1,500 CAD | CA$1,500.00
+        $240 / party size 8 | $30.00
+        $240 / party members (6) | $40.00
+        Trade-in - $8,000 | -$8,000.00
+        3-day discount - $50 | -$50.00
+        2 45-lb plates in kg | 40.82 kg
         AC/DC adapter $15 | $15.00
         Tesla Model X - $80,000 | $80,000.00
         9am-5pm x $20 | $20.00
