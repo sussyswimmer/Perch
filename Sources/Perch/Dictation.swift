@@ -932,7 +932,10 @@ final class Dictation: ObservableObject {
     /// text: written into it they would be gone, so they went on the clipboard.
     private func insert(_ words: String) -> Bool {
         let field = Self.focused()
-        if let field, DictationFocus(of: field).takesNoText, Self.copy(words) { return true }
+        // A panel of Perch, such as the launcher or a note, has the keyboard while another app stays
+        // in front. The words are for the panel then, whatever is said of that app.
+        let ours = NSApp.windows.contains { $0.isKeyWindow }
+        if let field, !ours, DictationFocus(of: field).takesNoText, Self.copy(words) { return true }
         let text = field.map { Self.needsSpace(before: words, in: $0) } == true ? " " + words : words
         let key = KeyNames.code(for: "v").map { CGKeyCode($0) } ?? CGKeyCode(kVK_ANSI_V)
         DispatchQueue.global(qos: .userInteractive).async {
