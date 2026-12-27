@@ -116,8 +116,9 @@ final class TrashWatch: ObservableObject {
     private func find() {
         queue.async {
             var places = [Self.home.path]
-            // Without Full Disk Access macOS could ask for iCloud Drive or a drive.
-            if FullDiskAccess.granted(home: FileManager.default.homeDirectoryForCurrentUser) { places += Self.others() }
+            // The Mac's own Trash opens only with Full Disk Access. Without that, macOS could ask about
+            // iCloud Drive or a drive, so they are left alone.
+            if (try? FileManager.default.contentsOfDirectory(atPath: Self.home.path)) != nil { places += Self.others() }
             let found = Set(places.filter { FileManager.default.fileExists(atPath: $0) })
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { TrashWatch.shared.follow(found) }
