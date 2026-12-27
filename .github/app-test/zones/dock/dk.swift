@@ -80,6 +80,7 @@ case "place": // place below|right|left|above: where the second display is
     print("placed", a[1], CGCompleteDisplayConfiguration(config, .forSession).rawValue, CGDisplayBounds(other))
 case "hits": // hits y [x0 x1]: whose window a click would reach, along a line
     let y = n(1), main = CGDisplayBounds(CGMainDisplayID()), from = a.count > 3 ? n(2) : main.minX, to = a.count > 3 ? n(3) : main.maxX
+    _ = NSApplication.shared
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     var owner: [Int: String] = [:]
     for w in list { owner[w["kCGWindowNumber"] as? Int ?? 0] = (w["kCGWindowOwnerName"] as? String ?? "?") + " " + String(w["kCGWindowLayer"] as? Int ?? 0) }
@@ -89,6 +90,12 @@ case "hits": // hits y [x0 x1]: whose window a click would reach, along a line
         if runs.last?.0 == who { runs[runs.count - 1].2 = x } else { runs.append((who, x, x)) }
     }
     print("y \(Int(y)):", runs.map { "\($0.0) \(Int($0.1))-\(Int($0.2))" }.joined(separator: ", "))
+case "arrow": // arrow left|right mod mod…: as from a keyboard, with the flags an arrow key carries of its own
+    let codes: [String: CGKeyCode] = ["cmd": 55, "shift": 56, "opt": 58, "ctrl": 59], bits: [String: CGEventFlags] = ["cmd": .maskCommand, "shift": .maskShift, "opt": .maskAlternate, "ctrl": .maskControl]
+    var held = CGEventFlags(); let mods = a.dropFirst(2)
+    for m in mods { held.insert(bits[m]!); let e = CGEvent(keyboardEventSource: source, virtualKey: codes[m]!, keyDown: true); e?.flags = held; e?.post(tap: .cghidEventTap); nap(0.03) }
+    for down in [true, false] { let e = CGEvent(keyboardEventSource: source, virtualKey: a[1] == "left" ? 123 : 124, keyDown: down); e?.flags = held.union([.maskSecondaryFn, .maskNumericPad]); e?.post(tap: .cghidEventTap); nap(0.04) }
+    for m in mods.reversed() { held.remove(bits[m]!); let e = CGEvent(keyboardEventSource: source, virtualKey: codes[m]!, keyDown: false); e?.flags = held; e?.post(tap: .cghidEventTap); nap(0.03) }
 case "same": // same A B: how many pixels of two pictures differ, in percent
     guard let p = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: a[1]))) ?? Data()), let q = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: a[2]))) ?? Data()) else { print("no picture"); exit(1) }
     var diff = 0, all = 0

@@ -23,7 +23,7 @@ if kind == "newer2":
 if kind == "nolook": del out["spaces"][2]["look"]
 if kind == "badlook": out["spaces"][2]["look"]["radius"] = "round"
 if kind == "newlook": out["spaces"][2]["look"]["palette"] = "aurora"
-if kind == "many":
+if kind in ("many", "many1"):
     names = "Calculator,Notes,Maps,Chess,Mail,Calendar,Contacts,Reminders,Photos,Music,TV,Books,Podcasts,Freeform,Clock,Weather,Stocks,Home,FaceTime,Messages,Dictionary,Stickies,TextEdit,Preview,Shortcuts,Siri,News,Photo Booth,Image Capture,Font Book,System Settings,App Store,Voice Memos,Find My,Tips,Passwords".split(",")
     out = file(space(*apps("Calculator")), space(*apps(*names)))
 if kind == "wide":
@@ -39,4 +39,5 @@ if kind == "two":
     out = file(space(*apps("Calculator", "Notes"), tile("folder", path=HOME + "/Stuff/F19"), tile("trash")), space(*apps("Maps", "Chess"), tile("folder", path=HOME + "/Stuff/F19"), tile("digitalClock", "medium")), space(tile("date"), *apps("Mail")))
 if kind == "text":
     out = file(space(*apps("Calculator", "TextEdit"), tile("folder", path=HOME + "/Stuff/F19"), tile("link", path="http://localhost:8123/page"), tile("trash")))
+if kind == "many1": out["current"] = 1
 json.dump(out, open(path, "w"))
