@@ -82,6 +82,7 @@ func taps() -> Int {
     return l.prefix(Int(n)).filter { $0.tappingProcess == pid && $0.enabled }.count
 }
 let source = CGEventSource(stateID: .hidSystemState)
+let codes: [Character: CGKeyCode] = ["a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, " ": 49]
 /// What the looks at the line saw. Two threads use it.
 final class Seen: @unchecked Sendable {
     private let lock = NSLock()
@@ -112,16 +113,22 @@ case "found": exit(found(args[1]) ? 0 : 1)
 case "rows": // the hits in view in the list of results: x y name
     guard let w = windows().first(where: { name($0).0.contains("Settings") || frame($0).width >= 800 }) else { print("no window"); exit(1) }
     let box = frame(w)
-    walk([w]) { e, _ in
-        let f = frame(e)
-        if text(e, "AXRole") == "AXButton", f.width > 150, f.width < 240, f.maxX < box.minX + 245, f.minY > box.minY + 80, f.maxY < box.maxY { print(Int(f.midX), Int(f.midY), name(e).0) }
-        return true
+    // The first look at a window that nobody has looked at yet may find it empty.
+    for _ in 0..<20 {
+        var lines: [String] = []
+        walk([w]) { e, _ in
+            let f = frame(e)
+            if text(e, "AXRole") == "AXButton", f.width > 150, f.width < 240, f.maxX < box.minX + 245, f.minY > box.minY + 80, f.maxY < box.maxY { lines.append("\(Int(f.midX)) \(Int(f.midY)) \(name(e).0)") }
+            return true
+        }
+        if !lines.isEmpty { print(lines.joined(separator: "\n")); exit(0) }
+        nap(0.4)
     }
 case "type": // type WORD GAP : one key each GAP seconds, and when it was sent, in seconds since the Mac started
     for letter in args[1] {
         let sent = ProcessInfo.processInfo.systemUptime
         for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down), u = Array(String(letter).utf16)
+            let e = CGEvent(keyboardEventSource: source, virtualKey: codes[letter] ?? 0, keyDown: down), u = Array(String(letter).utf16)
             e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u); e?.flags = []; e?.post(tap: .cghidEventTap)
         }
         print(String(format: "sent %.4f %@", sent, String(letter)))
