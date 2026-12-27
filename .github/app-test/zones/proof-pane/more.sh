@@ -33,7 +33,7 @@ calc() { local s; up; defaults write $D tools.tallyKey -bool true; up; fresh_ui;
     [ $s = compact ] && { puppet axpress "Open as Scratchpad" --exact --role AXButton | cut -c1-90; sleep 1.2; }
     for size in own small; do
       [ $size = small ] && least
-      WAS=$(bounds); echo "- $s, $size, before: [$WAS]"; case "$size $s $WAS" in own*|"small full "*" 460 280"|"small compact "*" 280 200") ;; *) void "$s: the window is not in its smallest size"; continue ;; esac; line_ && { void "$s $size: the line is there before anything is wrong"; continue; }
+      WAS=$(bounds); echo "- $s, $size, before: [$WAS]"; case "$size $s $WAS" in own*|"small full "*" 460 280"|"small compact "*" 280 200") ;; *) fail "$s: its corner can be drawn in to [$WAS]"; continue ;; esac; [ $size = own ] || pass "$s: it stops at its smallest size"; line_ && { void "$s $size: the line is there before anything is wrong"; continue; }
       chmod 500 "$SUP/tally"; puppet key cmd+down; puppet type $'\n2 + 2'; until_ 14 line_ && sleep 1 && held "$s-$size" || { void "$s $size: nothing says that it is not saved"; shot "calc-nothing-$s-$size"; chmod 700 "$SUP/tally"; sleep 11; continue; }
       chmod 700 "$SUP/tally"; until_ 16 noline_ && pass "$s-$size: the line goes" || fail "$s-$size: the line stays"; sleep 0.6; [ "$(bounds)" = "$WAS" ] && pass "$s-$size: the same size afterwards" || fail "$s-$size: was $WAS, afterwards $(bounds)"
     done
@@ -45,6 +45,10 @@ calc() { local s; up; defaults write $D tools.tallyKey -bool true; up; fresh_ui;
     until_ 12 line_ && { SAID=1; held "$s-unread"; } || { void "$s: nothing says that the sheets cannot be read"; shot "calc-unread-$s"; }
   done
   chmod 700 "$SUP/tally"; chmod 600 "$SUP/tally/sheets.json"; [ "$SAID" ] || return; until_ 20 noline_ && pass "the second line goes" || fail "the second line stays"; }
+
+# smallest : how far the calculator's corner can be drawn in, in both forms
+smallest() { local s; defaults write $D tools.tallyKey -bool true; up; fresh_ui; puppet key cmd+w; opencalc || { void "the calculator does not open by its key"; return; }
+  for s in full compact; do [ $s = compact ] && { puppet axpress "Open as Scratchpad" --exact --role AXButton | cut -c1-90; sleep 1.2; }; least; echo "DO $WHO, $s: drawn in to [$(bounds)]"; done; }
 
 # every notice in the app's own view: too wide only where a name is cut
 notices() { quit || force; "$P" --pane-notices "$Z/notices.tsv" "$OUT" 2>/dev/null | tail -2; [ -s "$OUT/notices.txt" ] || { void "no notice was measured"; return; }; python3 $Z/words.py "$OUT/notices.txt"; ls "$OUT" | grep "^notices-"; }

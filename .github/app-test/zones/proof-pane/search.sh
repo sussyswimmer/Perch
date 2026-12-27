@@ -8,9 +8,11 @@ empty() { puppet key cmd+a delete; quiet; }
 field() { shows || fresh_ui; puppet move 1700 900; puppet key cmd+f; sleep 0.8; empty; }
 # measure NAME args... : a fresh Perch, single letters and words typed fast
 measure() { local w="$1" F q; shift; up --pane-keys "$@"; grep "^PP names\|^PP find\|^PP watching" "$LOG"; sleep 3; field; [ "$AXON" ] && { eyes switches >/dev/null; echo "    read once by an accessibility client"; }; F=$(lines_); sleep 3; q=$(pp $F "PP busy" | wc -l | tr -d ' '); REST=$((q/2+1)); echo "    at rest $q pieces of work in 3 s, $(pp $F "PP busy" | awk '$4-$3>0.015' | wc -l | tr -d ' ') of more than 15 ms"; F=$(lines_)
-  for q in t r c t r c t r c; do eyes type $q 0.1 >/dev/null; quiet; empty; done
-  for q in color window screenshot tab wheel; do eyes type $q 0.07 >/dev/null; quiet; empty; done
+  for q in t r c t r c t r c; do eyes type $q 0.1 >/dev/null; quiet; again; done
+  for q in color window screenshot tab wheel; do eyes type $q 0.07 >/dev/null; quiet; again; done
   python3 $Z/keys.py "$LOG" $F "$w" || { VOIDS=$((VOIDS+1)); shot "void-$w"; tail -5 "$LOG"; }; }
+# again : the field empty and in use. 0.19.0 lets go of the field when it is emptied
+again() { empty; puppet key cmd+f; sleep 0.4; }
 # sampled NAME args... : where the time goes while one letter is typed and taken away again and again
 sampled() { local w="$1"; shift; up --pane-keys "$@"; sleep 2; field; sample $(pid) 6 -file "$OUT/sample-$w.txt" >/dev/null 2>&1 & local job=$!; sleep 1; for q in t r c; do eyes type $q 0.1 >/dev/null; sleep 0.7; puppet key cmd+a delete; sleep 0.5; done; wait $job; ls -la "$OUT/sample-$w.txt" | cut -c20-120; }
 lastpane() { pp $1 "PP pane" | tail -1 | sed -E 's/.*\[(.*)\]/\1/'; }
@@ -34,5 +36,5 @@ old_build() { mkdir -p oldbuild; git -C src worktree add -f "$PWD/oldbuild/src" 
 old_ready() { local i; for i in $(seq 1 $1); do [ -f oldbuild/done ] && break; sleep 5; done; [ "$(cat oldbuild/done 2>/dev/null)" = 0 ] && [ -d oldbuild/src/build/Perch.app ] && return 0; grep -A6 "error:" oldbuild/build.txt | head -20; tail -3 oldbuild/build.txt; return 1; }
 # version PATH : that copy of Perch in Applications, with nothing kept from the other
 version() { wipe; rm -rf /Applications/Perch.app; ditto "$1" /Applications/Perch.app; sleep 1; echo "    now $(shasum "$P" | cut -c1-10), $(du -sk /Applications/Perch.app | cut -f1) KB"; }
-compared() { old_ready 90 || { void "the version of before was not built"; AXON= measure now; AXON=1 measure now-ax; return; }
-  version app/Perch.app; measure now; version oldbuild/src/build/Perch.app; measure old; works; AXON=1 measure old-ax; version app/Perch.app; AXON=1 measure now-ax; measure now-again; sampled now; }
+compared() { old_ready 130 || { void "the version of before was not built"; AXON= measure now; AXON=1 measure now-ax; return; }
+  version app/Perch.app; measure now; version oldbuild/src/build/Perch.app; measure old; echo "- the same steps in 0.19.0"; works; WHO=old; smallest; AXON=1 measure old-ax; version app/Perch.app; AXON=1 measure now-ax; measure now-again; }

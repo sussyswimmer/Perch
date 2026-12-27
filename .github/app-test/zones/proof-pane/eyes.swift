@@ -111,7 +111,7 @@ case "flip": // flip NAME : presses the switch of that name, its value before an
     exit(was != now && now != "gone" ? 0 : 1)
 case "found": exit(found(args[1]) ? 0 : 1)
 case "rows": // the hits in view in the list of results: x y name
-    guard let w = windows().first(where: { name($0).0.contains("Settings") || frame($0).width >= 800 }) else { print("no window"); exit(1) }
+    guard let w = windows().first(where: { name($0).0 == "Perch Settings" }) else { print("no window"); exit(1) }
     let box = frame(w)
     // The first look at a window that nobody has looked at yet may find it empty.
     for _ in 0..<20 {
