@@ -531,6 +531,8 @@ enum TallyCheck {
             ("a clock set back does not hold the asking off", CurrencyRates.due(now: now, asked: now.addingTimeInterval(86_400), fetched: .distantPast, empty: true)),
             ("rates in hand are kept twelve hours", !CurrencyRates.due(now: now, asked: .distantPast, fetched: now.addingTimeInterval(-3_600), empty: false)
                 && CurrencyRates.due(now: now, asked: .distantPast, fetched: now.addingTimeInterval(-46_800), empty: false)),
+            ("a share of two currencies waits for their rates", TallyEngine(rates: [:], locale: Locale(identifier: "en_US"))
+                .evaluate([LineInput(id: UUID(), text: "€5 as % of $20", references: [])], definitions: .none)[0].waitsForRates),
             ("with no rates Perch asks", CurrencyRates.due(now: now, asked: .distantPast, fetched: now, empty: true)),
         ]
     }
@@ -564,6 +566,18 @@ enum TallyCheck {
         out.append(("a change to the referenced line shows at once", answers(lines).last == "$2,140.00"))
         lines = TallySheet.lines(for: five + "Flights: $1,240\n" + five + using, keeping: lines)
         out.append(("a reference to a line that is gone has no answer", answers(lines).last == .some(nil)))
+
+        // Words put in front of a line, and then a return after them.
+        let hotel = TallySheet(text: "$20").lines
+        let used = "\n" + TallyRefs.stored(hotel[0].id) + " x 2"
+        var memory = TallyMemory()
+        var sheet = TallySheet.lines(for: "$20" + used, keeping: hotel)
+        for text in ["$5$20" + used, "$5\n$20" + used] {
+            let next = TallySheet.lines(for: text, keeping: sheet, memory: memory)
+            memory.note(from: sheet, to: next, text: text)
+            sheet = next
+        }
+        out.append(("a line put in front of a referenced line leaves the reference alone", answers(sheet) == ["$5.00", "$20.00", "$40.00"]))
 
         let below = TallySheet(text: "2 x 3\n10").lines
         let up = TallySheet.lines(for: TallyRefs.stored(below[1].id) + " + 1\n10", keeping: below)
