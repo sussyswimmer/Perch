@@ -546,6 +546,8 @@ private struct FolderSheet: View {
                     Spacer(minLength: 8)
                     Button("Open in Finder", action: openInFinder)
                         .buttonStyle(FilmButtonStyle(kind: .secondary))
+                        // Gone at once when the folder is, not faded out while it opens.
+                        .transition(.identity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: folderURL == nil ? .center : .leading)
