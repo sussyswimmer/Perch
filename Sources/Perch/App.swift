@@ -256,7 +256,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             FirstRun.shared.show()
         } else if !LaunchContext.atLogin {
             // Opening Perch opens Settings at once. At login Perch starts without a window.
-            showSettings()
+            // Shortcuts pressed while Perch was starting have waited until now. They are meant for the
+            // window that is in front, so they go first: the first wait lets a long start come to its
+            // end, the second one lets the keys through.
+            after(0.05) { after(0.1) { self.showSettings() } }
         }
     }
 
