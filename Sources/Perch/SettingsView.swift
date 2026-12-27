@@ -508,7 +508,8 @@ struct SettingsView: View {
 
     private var resultList: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
+            // Only the rows in view are made: one letter alone finds hundreds.
+            LazyVStack(alignment: .leading, spacing: 2) {
                 if hits.isEmpty {
                     Text("No results")
                         .font(.system(size: 13))
