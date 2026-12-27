@@ -1892,8 +1892,8 @@ final class Launcher: ObservableObject {
         controlEntries().map(\.title)
     }
 
-    /// Runs the command a model named. One that cannot be undone asks first only when the
-    /// "Do everything without asking" switch is off.
+    /// Runs the command a model named. One that cannot be undone asks first, unless the
+    /// "Do everything without asking" switch is on.
     func controlRun(_ name: String) -> AIControl.Outcome {
         let wanted = name.lowercased().trimmingCharacters(in: .whitespaces)
         let pool = controlEntries()
