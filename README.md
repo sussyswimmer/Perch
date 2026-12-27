@@ -280,9 +280,10 @@ Move the pointer away or press Escape and it closes. Dragging files onto it open
 
 What the clipboard history never keeps: a copy marked as secret or temporary by the app it came from (the marks
 password managers use, see nspasteboard.org), any copy made while an app on the exclude list is in front or was
-in front a moment before, and text that is plainly a key or a token (a private key block, the common API key
-shapes). The list starts with the common password managers and is edited in Settings. This is a filter, not a
-guarantee: a password copied in an app that is not on the list, and that does not mark it, is kept like any text.
+in front a moment before, and text with a key or a token in it (a private key block, the common API key shapes),
+also when it stands in the middle of a settings file or a sentence. The list starts with the common password managers and
+is edited in Settings. This is a filter, not a guarantee: a password copied in an app that is not on the list, and that
+does not mark it, is kept like any text.
 The history is a JSON file, with pictures and long texts beside it, in `~/Library/Application Support/Perch/Clips`, readable only by your
 user, left out of backups, not encrypted. A clip that is not starred or in a folder goes after 30 days. If the file is
 damaged, the clips that still read go on and the file stays beside the new one as `index-unreadable-<time>.json`.

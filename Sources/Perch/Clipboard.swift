@@ -311,7 +311,8 @@ final class ClipboardService: ObservableObject {
             guard string.utf8.count < Self.byteLimit else { return }
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                guard !Self.looksSecret(trimmed) else { return }
+                // Obvious keys and tokens stay out whatever app they were copied in.
+                guard !SecretShapes.found(in: trimmed) else { return }
                 // The beginning and the end of a long text say whether it is code. An address of that
                 // length is a text like any other.
                 let long = trimmed.utf8.count > Self.textLimit
@@ -365,18 +366,6 @@ final class ClipboardService: ObservableObject {
         guard let first = kept.full else { return kept.text?.count == Self.textLimit }
         let folder = Self.directory
         return FileManager.default.contentsEqual(atPath: folder.appendingPathComponent(first).path, andPath: folder.appendingPathComponent(second).path)
-    }
-
-    /// Obvious keys and tokens. They are kept out whatever app they were copied in.
-    static func looksSecret(_ text: String) -> Bool {
-        if text.contains("PRIVATE KEY-----") { return true }
-        guard text.utf8.count <= 16_384, text.count >= 20, text.count <= 4096, !text.contains(where: \.isWhitespace) else { return false }
-        let patterns = [
-            #"^sk-[A-Za-z0-9_\-]{20,}$"#, #"^gh[pousr]_[A-Za-z0-9]{30,}$"#, #"^github_pat_[A-Za-z0-9_]{30,}$"#,
-            #"^xox[baprs]-[A-Za-z0-9\-]{10,}$"#, #"^AKIA[0-9A-Z]{16}$"#, #"^AIza[0-9A-Za-z_\-]{35}$"#,
-            #"^eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+$"#,
-        ]
-        return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
     }
 
     /// "#1A2B3C", "#abc" and "rgb(1, 2, 3)" as six hex digits; nil for anything else.
@@ -914,6 +903,217 @@ enum CodeColors {
             }
         }
         return AttributedString(text)
+    }
+}
+
+/// Finds keys and tokens in a text by their shape: how the keys of a service begin, and what has to
+/// follow. Only shapes that no word, link or id has by itself are listed. A long text is one pass
+/// over its bytes.
+enum SecretShapes {
+    private enum Kind { case word, plain, hex, capitals }
+
+    private struct Shape {
+        let start: [UInt8]
+        let kind: Kind
+        let least: Int
+        /// The key has this length and no other.
+        let exact: Bool
+
+        init(_ start: String, _ kind: Kind, _ least: Int, exact: Bool = false) {
+            self.start = Array(start.utf8)
+            self.kind = kind
+            self.least = least
+            self.exact = exact
+        }
+    }
+
+    private static let shapes: [Shape] = [
+        // GitHub, GitLab
+        Shape("ghp_", .word, 30), Shape("gho_", .word, 30), Shape("ghu_", .word, 30), Shape("ghs_", .word, 30), Shape("ghr_", .word, 30),
+        Shape("github_pat_", .word, 30), Shape("glpat-", .word, 20), Shape("gldt-", .word, 20), Shape("glrt-", .word, 20),
+        Shape("glptt-", .word, 20), Shape("glcbt-", .word, 20), Shape("glft-", .word, 20), Shape("glsoat-", .word, 20),
+        // Slack
+        Shape("xoxb-", .word, 10), Shape("xoxp-", .word, 10), Shape("xoxa-", .word, 10), Shape("xoxr-", .word, 10), Shape("xoxs-", .word, 10),
+        Shape("xoxc-", .word, 10), Shape("xoxd-", .word, 10), Shape("xoxe-", .word, 10), Shape("xapp-", .word, 20),
+        // Amazon, Google
+        Shape("AKIA", .capitals, 16, exact: true), Shape("ASIA", .capitals, 16, exact: true),
+        Shape("AIza", .word, 35, exact: true), Shape("GOCSPX-", .word, 20), Shape("ya29.", .word, 20),
+        // Payments and shops
+        Shape("sk_live_", .plain, 16), Shape("sk_test_", .plain, 16), Shape("rk_live_", .plain, 16), Shape("rk_test_", .plain, 16),
+        Shape("whsec_", .plain, 20), Shape("shpat_", .hex, 32), Shape("shpca_", .hex, 32), Shape("shppa_", .hex, 32), Shape("shpss_", .hex, 32),
+        Shape("sq0atp-", .word, 20), Shape("sq0csp-", .word, 20),
+        // Models
+        Shape("hf_", .plain, 30), Shape("gsk_", .plain, 40), Shape("xai-", .plain, 60), Shape("pplx-", .plain, 40), Shape("r8_", .plain, 37),
+        // Packages, servers, tools
+        Shape("npm_", .plain, 30), Shape("pypi-", .word, 40), Shape("dckr_pat_", .word, 20), Shape("dckr_oat_", .word, 20),
+        Shape("dop_v1_", .hex, 64), Shape("doo_v1_", .hex, 64), Shape("dor_v1_", .hex, 64), Shape("hvs.", .word, 20), Shape("hvb.", .word, 20),
+        Shape("tskey-", .word, 20), Shape("dapi", .hex, 32, exact: true), Shape("SK", .hex, 32, exact: true), Shape("sbp_", .hex, 40),
+        Shape("sb_secret_", .word, 20), Shape("glsa_", .word, 32), Shape("sntrys_", .word, 40), Shape("sntryu_", .hex, 40),
+        Shape("PMAK-", .word, 50), Shape("NRAK-", .capitals, 27), Shape("figd_", .word, 30),
+        Shape("ntn_", .plain, 40), Shape("secret_", .plain, 43, exact: true), Shape("lin_api_", .plain, 32), Shape("lin_oauth_", .plain, 32),
+        Shape("ATATT3", .word, 60), Shape("AGE-SECRET-KEY-1", .capitals, 50),
+    ]
+    /// The shapes by their first byte.
+    private static let byStart: [[Shape]] = {
+        var out = [[Shape]](repeating: [], count: 256)
+        for shape in shapes { out[Int(shape.start[0])].append(shape) }
+        return out
+    }()
+    /// Keys that look like any other text and are known by the name in front of them, and their length.
+    private static let named: [(name: [UInt8], length: Int)] = [
+        (Array("secretaccesskey".utf8), 40), (Array("privatekey".utf8), 44), (Array("accountkey".utf8), 88),
+    ]
+
+    private typealias Bytes = UnsafeBufferPointer<UInt8>
+
+    static func found(in text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { search($0) }
+    }
+
+    /// Goes from word to word. A word is letters, digits, "_" and "-", as keys are.
+    private static func search(_ all: Bytes) -> Bool {
+        if isBareSecret(all) { return true }
+        let byStart = byStart
+        var at = 0
+        while at < all.count {
+            guard isWord(all[at]) else {
+                at += 1
+                continue
+            }
+            var start = at
+            while at < all.count, isWord(all[at]) { at += 1 }
+            // A dash or underscore in front belongs to the writing around the key.
+            while start < at, all[start] == 45 || all[start] == 95 { start += 1 }
+            // So does the letter of a line break that is written out, as in "\n".
+            if start > 0, all[start - 1] == 92, start < at, all[start] == 110 || all[start] == 114 || all[start] == 116 { start += 1 }
+            guard at - start > 1 else { continue }
+            for shape in byStart[Int(all[start])] where fits(shape, all, start) { return true }
+            if isOther(all, start ..< at) { return true }
+        }
+        return false
+    }
+
+    private static func fits(_ shape: Shape, _ all: Bytes, _ start: Int) -> Bool {
+        guard has(shape.start, all, start) else { return false }
+        let from = start + shape.start.count
+        let end = run(all, from) { isOf(shape.kind, $0) }
+        guard shape.exact ? end - from == shape.least && (end == all.count || !isWord(all[end])) : end - from >= shape.least else { return false }
+        // A signed link names the key it was signed with. That name is no secret.
+        if shape.kind == .capitals, start >= 11, has(Array("Credential=".utf8), all, start - 11) { return false }
+        return isDrawn(all[from ..< end], digits: !shape.exact)
+    }
+
+    /// The shapes that take more than a beginning and a length.
+    private static func isOther(_ all: Bytes, _ word: Range<Int>) -> Bool {
+        let start = word.lowerBound, end = word.upperBound
+        switch all[start] {
+        case UInt8(ascii: "s"):
+            // OpenAI, Anthropic, OpenRouter and others: one long piece that was drawn, not words with dashes.
+            if has(Array("sk-".utf8), all, start), end - start >= 23 {
+                if word == 0 ..< all.count { return isDrawn(all[(start + 3) ..< end], digits: true) }
+                return all[(start + 3) ..< end].split(whereSeparator: { $0 == 45 || $0 == 95 }).contains { $0.count >= 16 && isDrawn($0, digits: true) }
+            }
+            // A Slack address that posts for whoever knows it.
+            if has(Array("services/".utf8), all, start), start >= 16, has(Array("hooks.slack.com/".utf8), all, start - 16) {
+                return run(all, end) { isWord($0) || $0 == 47 } - end >= 40
+            }
+        case UInt8(ascii: "w"):
+            // The same at Discord.
+            if has(Array("webhooks/".utf8), all, start), start >= 5, has(Array("/api/".utf8), all, start - 5) {
+                return run(all, end) { isWord($0) || $0 == 47 } - end >= 70
+            }
+        case UInt8(ascii: "e"):
+            // A signed token in three parts, or a sealed one in five.
+            if has(Array("eyJ".utf8), all, start), end < all.count, all[end] == 46 {
+                let last = run(all, end) { isWord($0) || $0 == 46 }
+                return last - start >= 20 && all[(end + 1) ..< last].dropLast().contains(46)
+            }
+        case UInt8(ascii: "S"):
+            // SendGrid: "SG", a name and the key, with points between them.
+            if has(Array("SG.".utf8), all, start) {
+                let middle = run(all, start + 3, isWord)
+                return middle - start >= 19 && middle < all.count && all[middle] == 46 && run(all, middle + 1, isWord) - middle > 16
+            }
+        case UInt8(ascii: "M"), UInt8(ascii: "N"), UInt8(ascii: "O"):
+            // A Discord bot: its number in base 64, the time and the key.
+            if (23 ... 28).contains(end - start), end + 7 < all.count, all[end] == 46, run(all, end + 1, isWord) == end + 7, all[end + 7] == 46 {
+                let last = run(all, end + 8, isWord)
+                let number = Data(base64Encoded: Data(all[start ..< end]) + Data(repeating: 61, count: (4 - (end - start) % 4) % 4))
+                return last - end >= 35 && number?.allSatisfy(isDigit) == true
+            }
+        case UInt8(ascii: "P"):
+            if has(Array("PRIVATE KEY-----".utf8), all, start) || has(Array("PRIVATE KEY BLOCK-----".utf8), all, start) { return true }
+            if has(Array("PuTTY-User-Key-File-".utf8), all, start) { return true }
+        case 48 ... 57:
+            // A Telegram bot: its number and the key.
+            if (8 ... 10).contains(end - start), all[word].allSatisfy(isDigit), has(Array(":AA".utf8), all, end) {
+                return run(all, end + 1, isWord) - end == 36
+            }
+        default: break
+        }
+        return isNamed(all, word)
+    }
+
+    /// The word is one of the names, and a key of the right length follows.
+    private static func isNamed(_ all: Bytes, _ word: Range<Int>) -> Bool {
+        guard word.count >= 10, all[word.upperBound - 1] | 32 == UInt8(ascii: "y") else { return false }
+        let letters = all[word].suffix(24).filter { $0 != 45 && $0 != 95 }.map { $0 | 32 }
+        guard let length = named.first(where: { letters.reversed().starts(with: $0.name.reversed()) })?.length else { return false }
+        var from = word.upperBound
+        while from < all.count, from - word.upperBound < 8, " \t\"'\\:=>`".utf8.contains(all[from]) { from += 1 }
+        let end = run(all, from, isBase64)
+        return end - from == length && isDrawn(all[from ..< end], digits: true)
+    }
+
+    /// An Amazon secret key copied by itself, as its console offers it: 40 characters without a beginning
+    /// of their own. One without "/" or "+" looks like any id and stays.
+    private static func isBareSecret(_ all: Bytes) -> Bool {
+        guard all.count == 40, all.allSatisfy(isBase64), all.contains(43) || all.contains(47), !all.contains(61), isMixed(all[...]) else { return false }
+        // In a path the letters of a name stand together. Here they change all the time.
+        func kind(_ byte: UInt8) -> Int { isDigit(byte) ? 0 : byte == 43 || byte == 47 ? 1 : byte < 97 ? 2 : 3 }
+        return zip(all, all.dropFirst()).filter { kind($0) != kind($1) }.count >= 18
+    }
+
+    // MARK: Bytes
+
+    private static func isDigit(_ byte: UInt8) -> Bool { byte >= 48 && byte <= 57 }
+    private static func isPlain(_ byte: UInt8) -> Bool { isDigit(byte) || (byte | 32 >= 97 && byte | 32 <= 122) }
+    private static func isWord(_ byte: UInt8) -> Bool { isPlain(byte) || byte == 95 || byte == 45 }
+    private static func isBase64(_ byte: UInt8) -> Bool { isPlain(byte) || byte == 43 || byte == 47 || byte == 61 }
+
+    private static func isOf(_ kind: Kind, _ byte: UInt8) -> Bool {
+        switch kind {
+        case .word: return isWord(byte)
+        case .plain: return isPlain(byte)
+        case .hex: return isDigit(byte) || (byte >= 97 && byte <= 102)
+        case .capitals: return isDigit(byte) || (byte >= 65 && byte <= 90)
+        }
+    }
+
+    private static func has(_ piece: [UInt8], _ all: Bytes, _ at: Int) -> Bool {
+        at + piece.count <= all.count && !piece.indices.contains { all[at + $0] != piece[$0] }
+    }
+
+    private static func run(_ all: Bytes, _ from: Int, _ fits: (UInt8) -> Bool) -> Int {
+        var at = from
+        while at < all.count, fits(all[at]) { at += 1 }
+        return at
+    }
+
+    /// Drawn at random, not written: many different characters, digits or both cases among them. A
+    /// stand-in like "xxxxxxxx" and a key that calls itself an example are not.
+    private static func isDrawn(_ key: Bytes.SubSequence, digits: Bool) -> Bool {
+        guard Set(key.prefix(200)).count >= 8, !isExample(key) else { return false }
+        return !digits || key.contains(where: isDigit) || (key.contains { $0 >= 65 && $0 <= 90 } && key.contains { $0 >= 97 && $0 <= 122 })
+    }
+
+    private static func isMixed(_ key: Bytes.SubSequence) -> Bool {
+        key.contains(where: isDigit) && key.contains { $0 >= 65 && $0 <= 90 } && key.contains { $0 >= 97 && $0 <= 122 } && !isExample(key)
+    }
+
+    private static func isExample(_ key: Bytes.SubSequence) -> Bool {
+        String(decoding: key.prefix(400), as: UTF8.self).uppercased().contains("EXAMPLE")
     }
 }
 
