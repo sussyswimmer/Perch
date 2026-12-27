@@ -235,6 +235,13 @@ case "same": // same A.png B.png : how many pixels differ, and in which rows
     func off(_ i: Int) -> Int { let p = Int(x.2[i]), q = Int(y.2[i]); return p > q ? p - q : q - p }
     for i in stride(from: 0, to: x.2.count, by: 4) { let d = off(i) + off(i + 1) + off(i + 2); if d > 6 { count += 1; rows.insert(i / 4 / x.0) } }
     print(count, "pixels differ", rows.isEmpty ? "" : "in rows \(rows.min()!) to \(rows.max()!)"); exit(count == 0 ? 0 : 1)
+case "ink": // ink FILE : where red letters stand in a picture: left, right, top, bottom
+    guard let s = CGImageSourceCreateWithURL(URL(fileURLWithPath: a[1]) as CFURL, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, nil) else { print("none"); exit(1) }
+    var px = [UInt8](repeating: 0, count: i.width * i.height * 4), xs: [Int] = [], ys: [Int] = []
+    let c = CGContext(data: &px, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height))
+    for y in 0..<i.height { for x in 0..<i.width where Int(px[(y * i.width + x) * 4]) - Int(px[(y * i.width + x) * 4 + 1]) > 60 { xs.append(x); ys.append(y) } }
+    print(xs.isEmpty ? "none" : "\(xs.min()!) \(xs.max()!) \(ys.min()!) \(ys.max()!)")
 case "boardimage": // the picture on the pasteboard, in pixels
     let i = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first?.representations.first; print(i.map { "\($0.pixelsWide)x\($0.pixelsHigh)" } ?? "none", board.types?.map(\.rawValue) ?? [])
 default: print("unknown", a); exit(1)

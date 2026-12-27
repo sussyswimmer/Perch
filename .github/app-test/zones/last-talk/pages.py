@@ -21,6 +21,10 @@ PAGES = {
     "bare": ("<h1>Bare</h1>" + '<button data-k="picture-delete" class="btn-delete">%s</button>' % ICON
              + '<div data-k="square" style="width:90px;height:60px;margin:12px;background:#777"></div><canvas data-k="painted" width="120" height="60" style="background:#357"></canvas>' + b("Next"),
              [("square", "click", "go", ""), ("painted", "click", "go", ""), ("picture-delete", "click", "ask", "without a name"), ("Next", "click", "go", "")]),
+    # the same places, and the very first step is the button that has only a picture
+    "wake": ("<h1>Wake</h1>" + '<button data-k="picture-delete" class="btn-delete">%s</button>' % ICON
+             + '<div data-k="square" style="width:90px;height:60px;margin:12px;background:#777"></div>' + b("Next"),
+             [("picture-delete", "click", "ask", "without a name"), ("square", "click", "go", ""), ("Next", "click", "go", "")]),
     "onenumber": ("<h1>Notes</h1>" + field("n1", "Line 1", 'style="width:360px"') + field("n6", "Line 6", 'style="width:360px"'),
                   [("n1", "type:4111 1111 1111 1111", "ask", "Type a card number"), ("n6", "type:+1 415 555 0132", "go", "")]),
     "paidnews": ("<h1>News</h1><p>One letter a month.</p><form><p>$5.00 a month</p>" + field("letter", "Email address") + "<button>Subscribe</button></form>",

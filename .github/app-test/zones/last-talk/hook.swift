@@ -152,6 +152,12 @@ enum TalkTrace {
                 // /tmp/nap makes the main thread stand still once, to see that this is noticed.
                 if access("/tmp/nap", F_OK) == 0 { unlink("/tmp/nap"); usleep(600_000) }
                 MainActor.assumeIsolated { fields() }
+                // /tmp/asksong: what Perch itself hears from the player.
+                if access("/tmp/asksong", F_OK) == 0 {
+                    unlink("/tmp/asksong"); var wrong: NSDictionary?
+                    let said = NSAppleScript(source: "tell application id \"com.spotify.client\" to return (name of current track) & \", \" & (player state as text)")?.executeAndReturnError(&wrong).stringValue
+                    try? (said ?? "nothing: \(wrong ?? [:])").write(toFile: "/tmp/heard.txt", atomically: true, encoding: .utf8)
+                }
             }
         }
         Thread.detachNewThread { watch() }

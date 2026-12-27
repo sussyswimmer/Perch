@@ -7,11 +7,16 @@ browser() { # Safari or Chrome, with the blank page
   guard 25 bin/hand frame "$BAPP" 200 60 1300 860; sleep 0.8; echo "in front: $(puppet front)"
 }
 # the first start of Chrome, looked at while it takes place: what stands in its way is in the log and in the pictures
+# first_ : the question of macOS at the first start of an app from the web. It is answered as a person would, with Open
+first_() {
+  local x y w h; read -r x y w h <<< "$(puppet windows CoreServicesUIAgent 2>/dev/null | sed -n 's/.*\[\(-*[0-9]*\),\(-*[0-9]*\) \([0-9]*\)x\([0-9]*\)\].*/\1 \2 \3 \4/p' | head -1)"; [ -n "$h" ] && [ "$h" -gt 180 ] || return 1
+  shot chrome-asked; AXAPP=com.apple.coreservices.uiagent guard 8 bin/puppet clickon Open --exact --role AXButton | cut -c1-80 | grep Open || puppet click $((x + w*72/100)) $((y + h*89/100)); sleep 1.5
+}
 chrome() {
-  local t0=$SECONDS i op; echo "Chrome: $(defaults read "/Applications/Google Chrome.app/Contents/Info.plist" CFBundleShortVersionString), marks on it: $(xattr "/Applications/Google Chrome.app" | tr '\n' ' ')"
-  guard 90 open -na "Google Chrome" --args --use-mock-keychain --no-first-run --no-default-browser-check --disable-features=Translate --user-data-dir=/tmp/chrome-test "$U/page?p=blank" > /tmp/chrome-open.txt 2>&1 & op=$!
-  for i in $(seq 1 60); do sleep 1; [ $i = 12 ] && shot chrome-12s; puppet windows "Google Chrome" 2>/dev/null | grep -q "layer 0 " && break; done
-  kill -0 $op 2>/dev/null && echo "  open itself has not come back"; cat /tmp/chrome-open.txt; echo "  a window of Chrome after $((SECONDS-t0)) s, processes $(pgrep -f "Google Chrome" | wc -l | tr -d ' ')"; sleep 3; shot chrome-open; puppet windows "Google Chrome" | grep -q "layer 0 "
+  local t0=$SECONDS i op; CHROMES=$((CHROMES+1)); echo "Chrome: $(defaults read "/Applications/Google Chrome.app/Contents/Info.plist" CFBundleShortVersionString), marks on it: $(xattr "/Applications/Google Chrome.app" | tr '\n' ' ')"
+  guard 90 open -na "Google Chrome" --args --use-mock-keychain --no-first-run --no-default-browser-check --disable-features=Translate --user-data-dir=/tmp/chrome-test$CHROMES "$U/page?p=blank" > /tmp/chrome-open.txt 2>&1 & op=$!
+  for i in $(seq 1 60); do sleep 1; [ $i = 12 ] && shot chrome-12s; [ $CHROMES = 1 ] && first_ && echo "  macOS asks after $((SECONDS-t0)) s if Chrome may be opened, and is told yes"; puppet windows "Google Chrome" 2>/dev/null | grep -q "layer 0 " && break; done
+  kill -0 $op 2>/dev/null && echo "  open itself has not come back"; cat /tmp/chrome-open.txt; echo "  a window of Chrome after $((SECONDS-t0)) s, processes $(pgrep -f "Google Chrome" | wc -l | tr -d ' ')"; sleep 3; [ $CHROMES = 1 ] && shot chrome-open; puppet windows "Google Chrome" | grep -q "layer 0 "
 }
 page() { # page NAME : one page, all its steps in one request
   local p=$1 i r="" line
@@ -27,7 +32,7 @@ page() { # page NAME : one page, all its steps in one request
 }
 part_asks() {
   need part_asks || return
-  section "Swoop: which steps ask first, $1"; [ "$1" = Safari ] && nosafari; browser "$1" || return
+  section "Swoop: which steps ask first, $1"; [ "$1" = Safari ] && nosafari; browser "$1" || { v VOID "$1 did not open"; return; }
   local p; for p in ${2:-acts numbers card checkout total contact news profile plain search flight signin}; do room 45 "$p" && page $p; [ $p = acts ] && shot "after-acts"; done
 }
 # fresh : a Safari that was just opened, with the blank page. Nobody has asked about what is in its pages

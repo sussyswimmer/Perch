@@ -46,7 +46,7 @@ part_long() {
   need part_long || return
   section "long answers in the launcher, $VERSION"; local b x y f
   # nothing reads the windows of Perch meanwhile: that would be work for it which no person makes
-  kill -STOP $ASKER; quit || force; sleep 0.5; hstart || { kill -CONT $ASKER; return; }; puppet key cmd+w; sleep 0.5; pkill -x WinA; wopen WinB "Beta:100,700,300,300"; touch /tmp/stall; sleep 0.5; touch /tmp/nap; sleep 2; SEES=$(awk '$2>=0.5 && $2<1.5{n++} END{print n==1}' /tmp/stalls.txt); echo "a standstill of 0.6 s made on purpose is seen: $SEES ($(tail -3 /tmp/stalls.txt | tr '\n' ' '))"
+  kill -STOP $ASKER; quit || force; sleep 0.5; hstart || { kill -CONT $ASKER; return; }; puppet key cmd+w; sleep 0.5; pkill -x WinA; wopen WinB "Beta:100,700,300,300"; touch /tmp/stall; sleep 0.5; touch /tmp/nap; sleep 2; SEES=$(awk '$2>=0.5 && $2<1.5{n++} END{print (n==1)}' /tmp/stalls.txt); echo "a standstill of 0.6 s made on purpose is seen: $SEES ($(tail -3 /tmp/stalls.txt | tr '\n' ' '))"
   long1 lines100 3 40 50 alone; long1 lines300 9 40 50 alone; long1 lines600 18 40 50 alone
   room 120 "3000 lines" && long1 plain3000 38 45 100 alone
   # from here on the windows are read as well, so Perch keeps what VoiceOver would need up to date

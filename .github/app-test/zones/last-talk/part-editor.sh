@@ -65,8 +65,13 @@ part_pixels() {
   cover 60 260 "Card 4929 1234 5678 9012|Password hunter2 ok" "4929 1234 5678 9012 hunter2 Password"
   cover 110 340 "4929 1234 5678|hunter2" "4929 1234 5678 hunter2"
 }
+# near2 A B : 1 when both begin at the same place, one point off at most
+near2() { python3 -c "
+import sys
+a,b=[[int(x) for x in s.split() if x.isdigit()] for s in sys.argv[1:3]]; print(int(len(a)==4 and len(b)==4 and abs(a[0]-b[0])<=1 and abs(a[2]-b[2])<=1))" "$1" "$2"; }
 part_shift() {
-  section "the editor: do words move when typing ends"; kit text " " 40 1000 600 "$OUT/ed-white.png"; local x y w; touch /tmp/fields; tmark "words in the editor"
-  for w in 1000x600 2000x1200; do kit text " " 40 ${w%x*} ${w#*x} "$PWD/ed-$w.png"; latest "$PWD/ed-$w.png" ${w%x*} ${w#*x}; tool Text; read -r x y <<< "$(at 200 200)"; puppet click $x $y; sleep 0.8; puppet type "HIH there"; sleep 0.9; tmark "$w, typed at $x,$y"; shot "shift-$w-typing" $((x-40)) $((y-40)) 400 120; puppet key return; sleep 0.8; shot "shift-$w-drawn" $((x-40)) $((y-40)) 400 120; done
+  section "the editor: do words move when typing ends"; kit text " " 40 1000 600 "$OUT/ed-white.png"; local x y w a b; touch /tmp/fields; tmark "words in the editor"
+  for w in 1000x600 2000x1200; do kit text " " 40 ${w%x*} ${w#*x} "$PWD/ed-$w.png"; latest "$PWD/ed-$w.png" ${w%x*} ${w#*x}; tool Text; read -r x y <<< "$(at 200 200)"; puppet click $x $y; sleep 0.8; puppet type "HIH there"; sleep 0.9; tmark "$w, typed at $x,$y"; shot "shift-$w-typing" $((x-40)) $((y-40)) 400 120; puppet key return; sleep 0.8; shot "shift-$w-drawn" $((x-40)) $((y-40)) 400 120
+    a=$(nt ink "$OUT/$(printf %03d $((N-1)))-shift-$w-typing.png"); b=$(nt ink "$OUT/$(printf %03d $N)-shift-$w-drawn.png"); judge "$w: words stay where they are when typing ends" $(( $(echo "$a" | wc -w) == 4 )) $(( $(echo "$b" | wc -w) == 4 )) $(near2 "$a" "$b") "left right top bottom while typing: $a; when it is over: $b"; done
   rm -f /tmp/fields; since "words in the editor" | grep -E "FIELD|TEST" | awk '!s[$0]++' | cut -c1-600 | head -12; shutall
 }

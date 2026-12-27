@@ -1,4 +1,4 @@
-# app: ad3ef73166bcd086d104c09c836d65cef793c723 3291400a91b825eac84c3efb4b51089f52bb20c5
+# app: 96846dc48fad1e6fee294ae13192f5ea7e543baa
 # os: macos-15 macos-26
 # minutes: 25
 source .github/app-test/zones/last-talk/common.sh
@@ -10,14 +10,16 @@ VERSION=$(git -C src rev-parse --short=7 HEAD 2>/dev/null || echo unknown); [ "$
 mykeychain; swoopset; defaults write $D clips.enabled -bool true; for k in launcher.enabled launcher.guideShown shortcuts.enabled; do defaults write $D $k -bool true; done; defaults write -g NSAutomaticSpellingCorrectionEnabled -bool false; defaults write -g NSAutomaticCapitalizationEnabled -bool false; defaults write -g NSAutomaticPeriodSubstitutionEnabled -bool false; allback; sleep 1
 hstart; [ $HOOK = 1 ] || hookplist; closewin; typekey made-up-claude; served; echo "macOS $(sw_vers -productVersion), Perch $VERSION, the hook: $(grep -c loaded /tmp/hook.txt 2>/dev/null)"
 if [ $SHORT = 1 ]; then ORDER="part_open part_long"; [ "$OS" = 26 ] && { ORDER="part_open part_long part_first"; }
-elif [ "$OS" = 26 ]; then ORDER="part_open part_long part_first part_key part_late part_kinds editorset_ part_shift part_ai part_stop asks_chrome"
-else ORDER="part_open part_long part_limit part_hidden part_shelf part_music part_looks part_reopen editorset_ part_words part_undo part_esc part_pixels part_shift part_kinds asks_chrome"; fi
+elif [ "$OS" = 26 ]; then ORDER="part_long editorset_ part_shift part_words part_music part_open asks_chrome"
+else ORDER="part_long part_music editorset_ part_shift part_words part_open asks_chrome"; fi
 FIRSTPAGES="first firstkey first firstkey"; [ "$OS" = 26 ] || KINDPAGES="news paidnews"
 [ -z "${TALK_ONLY:-}" ] || ORDER="$TALK_ONLY"
-asks_chrome() { part_asks Chrome "first firstkey bare card onenumber total"; pkill -f "Google Chrome"; }
+# three fresh starts of Chrome: the first step in each is made while Chrome names nothing yet
+CHROMES=0
+asks_chrome() { local p; for p in wake first "firstkey card total onenumber news contact profile"; do room 40 "Chrome, $p" || return; pkill -f "Google Chrome"; sleep 1.5; part_asks Chrome "$p"; done; pkill -f "Google Chrome"; }
 editorset_() { quit || force; editorset; hstart; closewin; }
 # each part has a shell of its own, so that a slip in one does not take the others with it, and a time after which it is stopped
-most() { case "$1" in part_long) echo 470 ;; part_key|part_first) echo 260 ;; part_open|asks_chrome|part_kinds) echo 230 ;; *) echo 170 ;; esac; }
+most() { case "$1" in part_long) echo 470 ;; part_key|part_first) echo 260 ;; asks_chrome) echo 480 ;; part_open|part_kinds) echo 230 ;; *) echo 170 ;; esac; }
 KIDS() { local k; for k in $(pgrep -P "$1"); do KIDS "$k"; echo "$k"; done; }
 for PART in $ORDER; do
   room 25 "$PART" || continue

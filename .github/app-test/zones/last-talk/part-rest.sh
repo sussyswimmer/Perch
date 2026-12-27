@@ -59,9 +59,9 @@ player() {
   cat > "$a/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleName</key><string>Spotify</string><key>CFBundleIdentifier</key><string>com.spotify.client</string><key>CFBundleExecutable</key><string>Spotify</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>NSAppleScriptEnabled</key><true/><key>OSAScriptingDefinition</key><string>song.sdef</string><key>NSPrincipalClass</key><string>NSApplication</string></dict></plist>
 P
-  codesign -s - --force "$a" 2>/dev/null; /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$a"; open -a "$a"; sleep 2
+  codesign -s - --force "$a" 2>/dev/null; /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$a"; rm -f /tmp/song.txt /tmp/heard.txt; guard 20 open -a "$a"; sleep 3
   local u="$HOME/Library/Application Support/com.apple.TCC/TCC.db"; sudo sqlite3 "$u" "DELETE FROM access WHERE service='kTCCServiceAppleEvents' AND client='dev.perch.Perch' AND indirect_object_identifier='com.spotify.client'; INSERT INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified) VALUES('kTCCServiceAppleEvents','dev.perch.Perch',0,2,3,1,NULL,NULL,0,'com.spotify.client',NULL,0,$(date +%s));" 2>&1 | head -2; killall tccd 2>/dev/null; sleep 1
-  echo "  the made-up player says: $(osascript -e 'tell application id "com.spotify.client" to return (name of current track) & ", " & (player state as text) & ", " & (artwork url of current track)' 2>&1)"
+  echo "  the made-up player says: $(cat /tmp/song.txt 2>&1)"
 }
 # card NAME STYLE PLAYERSTYLE : both looks as they were saved, on the screen
 card() {
@@ -71,7 +71,7 @@ card() {
 }
 part_music() {
   section "music looks: a real card with what 0.19.0 saved"; local a b c fa fb r; player
-  card saved-glow glow glow; a=$CARD; fa=$FULL; r=$READ; judge "the card shows the song" $(is "$(pgrep -x Spotify | wc -l | tr -d ' ')" 1) $([ -f "$a" ] && echo 1 || echo 0) $(has "$r" "WeightlessTest") "macOS reads: $(echo "$r" | cut -c1-160)"; grep -c '"kind": "art"' "$EV"
+  card saved-glow glow glow; a=$CARD; fa=$FULL; r=$READ; judge "the card shows the song" $(is "$(pgrep -x Spotify | wc -l | tr -d ' ')" 1) $([ -f "$a" ] && echo 1 || echo 0) $(has "$r" "WeightlessTest") "macOS reads: $(echo "$r" | cut -c1-160)"; touch /tmp/asksong; sleep 1.5; echo "  Perch hears: $(cat /tmp/heard.txt 2>&1)"
   room 40 "Art Beside" || return; card artside artSide glow; b=$CARD
   room 40 "Record" || return; card record vinyl vinyl; c=$CARD; fb=$FULL
   local same other; same=$(nt same "$a" "$b" | head -1); other=$(nt same "$a" "$c" | head -1); judge "a card saved as Glow looks like Art Beside, and not like Record" $(has "$r" "WeightlessTest") $([ -f "$b" ] && [ -f "$c" ] && echo 1 || echo 0) $(( $(num "$(echo "$same" | grep -oE '[0-9]+' | head -1)" 999999) * 4 < $(num "$(echo "$other" | grep -oE '[0-9]+' | head -1)" 0) )) "with Art Beside: $same; with Record: $other"
