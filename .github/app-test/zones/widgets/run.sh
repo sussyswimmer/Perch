@@ -1,65 +1,66 @@
 # app: 0.19.0
 # os: macos-26
-# minutes: 30
+# minutes: 38
 . .github/app-test/zones/widgets/common.sh
-low() { shot "$1" 0 $((H-460)) $W 460; }
-nosettings() { if puppet windows Perch | grep -q '"Perch Settings"'; then puppet front; osascript -e 'tell application "System Events" to tell process "Perch" to click (first button of window "Perch Settings" whose subrole is "AXCloseButton")' 2>&1 | head -1; sleep 0.6; fi; puppet windows Perch | grep Settings; }
-begin() { lay "$1"; nosettings; }
-hint() { puppet ax $D 14 2>/dev/null | grep -E 'AXStaticText' | grep -E ',(9[56][0-9]) 228x' ; }
-month() { puppet ax $D 14 2>/dev/null | grep -A0 -E 'AXStaticText value="(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)"'; }
-add() { puppet click 500 974; sleep 0.6; puppet type "$1"; sleep 0.8; }
+section "clock tiles against date"
+sudo systemsetup -gettimezone; date
 defaults write $D weatherCity -string "Zürich"
-T="dotClock:m,date:m,weather:m,timeConverter:m,cpu:m,ram:c,network:c,disk:c,events:m,digitalClock:c,monthGrid:c,daysLeft:c,topCPU:m"
-section "globe: naming and zoom, nothing behind the card"
-begin "$T"; puppet front; hover dotClock:m g0; hint
-for p in "798 843 25" "760 800 25" "830 790 25" "840 850 25"; do puppet move $p; sleep 0.7; hint; done; low globe-named; puppet at 798 843
-for i in 1 2 3 4 5 6; do puppet scroll 798 843 60; sleep 0.2; done; sleep 0.5; low globe-zoom-in; for i in 1 2 3 4; do puppet scroll 798 843 -60; sleep 0.2; done; low globe-zoom-out
-python3 - <<'P'
-import subprocess,time
-P
-section "typing a city"
-hover dotClock:m t0; add tokyo; low search-tokyo; puppet key return; sleep 0.8; defaults read $D world.cities
-for q in "são paulo" "kathmandu" "zürich" "chatham"; do hover dotClock:m tt >/dev/null; add "$q"; puppet key return; sleep 0.8; defaults read $D world.cities | tail -1; done
-hover dotClock:m four; texts | head -11
-add "qqqq"; low search-nothing; puppet key return; sleep 0.4; puppet key escape; sleep 0.5; low search-escaped
-add "lon"; puppet move 200 300 10; sleep 1.5; low left-while-typing; puppet windows Perch | grep 'layer 21'; puppet click 200 300; sleep 1; low clicked-away; puppet windows Perch | grep 'layer 21'
-hover dotClock:m r0; puppet hoveron "Zürich"; sleep 0.8; low hover-cell; puppet find Remove; puppet clickon "Remove Zürich"; sleep 0.8; low removed; defaults read $D world.cities | tail -1
-puppet clickon "Kathmandu"; sleep 1.2; low chosen; hint; puppet click 798 843; sleep 1; low replaced; defaults read $D world.cities | tail -1
-section "the calendar card, nothing behind"
-hover date:m c0; month; puppet clickon "The month after"; sleep 0.6; month; puppet clickon "The month after"; sleep 0.6; month; low cal-two-later; for i in 1 2 3 4; do puppet clickon "The month before"; sleep 0.5; done; month; low cal-two-earlier; puppet clickon "October 14"; sleep 0.6; low cal-day; texts | head -4
-section "the same with a window of another app behind"
-printf 'line\n%.0s' $(seq 1 400) > /tmp/long.txt; open -a TextEdit /tmp/long.txt; sleep 3; osascript -e 'tell application "TextEdit" to set bounds of front window to {100, 60, 1800, 940}'; sleep 1; puppet windows TextEdit
-hover date:m w0; puppet front; month; puppet clickon "The month after"; sleep 0.6; month; puppet front; low w-later; puppet clickon "The month after"; sleep 0.6; month
-hover dotClock:m w1; for p in "798 843 25" "830 790 25"; do puppet move $p; sleep 0.7; hint; done; low w-named; puppet scroll 798 843 200; sleep 0.7; low w-zoomed; puppet click 798 843; sleep 1; low w-clicked; defaults read $D world.cities | tail -1
-add "oslo"; low w-typing; puppet key return; sleep 1; defaults read $D world.cities | tail -1; osascript -e 'tell application "TextEdit" to get text of front document' | grep -v '^line$' | head -3
-hover cpu:m w2; puppet clickon "Memory," ; sleep 0.6; low w-memory
-section "the same with Perch Settings behind"
-settings General; sleep 1; hover date:m s0; month; puppet clickon "The month after"; sleep 0.8; month; shot s-later; puppet clickon "The month after"; sleep 0.8; month; shot s-later2
-hover dotClock:m s1; puppet move 798 843 25; sleep 0.7; hint; puppet scroll 798 843 200; sleep 0.7; low s-zoomed; puppet click 798 843; sleep 1; low s-clicked; defaults read $D world.cities | tail -1
-puppet front; nosettings; osascript -e 'tell application "TextEdit" to quit saving no'
-section "the converter tile and its card"
-hover timeConverter:m v0; puppet find "Add"; puppet click 650 974; sleep 0.6; puppet type "eucla"; sleep 0.8; puppet key return; sleep 0.8; low converter-eucla; away; bar converter-tile; texts | grep -i 'eucla'
-puppet scroll $(pos timeConverter:m) 80; sleep 0.5; bar converter-scrolled; texts | grep -i 'eucla'
-section "removing a tile and switching cards off"
-hover dotClock:m m0; puppet rclick $(pos dotClock:m); sleep 0.8; read X Y < <(pos dotClock:m); puppet clickon "Remove Dot Clock" || { puppet windows Perch; puppet click $((X+72)) $((Y-52)); }; sleep 1.2; low tile-removed; puppet windows Perch
-settings Behavior; puppet clickon "Widgets open into" >/dev/null; puppet find "Widgets open" ; Y=$(puppet center "Widgets open into" | cut -d' ' -f2); echo "row at $Y"; shot behavior; puppet click 1292 $Y; sleep 0.8; defaults read $D hoverCards; shot behavior-off; nosettings; hover date:m after-off
-defaults write $D hoverCards -bool true
-section "display sizes while a card is open"
-puppet mode | sort -u | head -30
-begin "$T"; hover dotClock:m d0; for s in "1680 1050" "1600 900" "1280 800" "1280 720" "1024 768"; do if puppet mode $s; then sleep 0.7; shot "mode-$(echo $s | tr ' ' x)"; sleep 2; shot "mode-$(echo $s | tr ' ' x)-later"; puppet windows Perch; break; fi; done; puppet mode 1920 1080; sleep 2; shot mode-back; puppet windows Perch
-section "a second display"
-away; bin/vdisplay 1440 900 & V=$!; sleep 5; puppet screens; read X Y < <(pos date:m); puppet move -720 500 5; sleep 0.5; puppet move $((X-960-720)) 855 8; sleep 1.5; shot second-card -1440 0 1440 900; puppet windows Perch | grep -v 'layer 27'
-puppet clickon "The month after"; sleep 0.6; month; shot second-card-later -1440 0 1440 900
-kill $V; sleep 3; puppet windows Perch | grep -v 'layer 27'; shot second-gone
-section "music"
-python3 - <<'P'
-import wave,struct,math
-w=wave.open('/tmp/Test Tone.wav','w'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
-w.writeframes(b''.join(struct.pack('<h',int(3000*math.sin(i*0.06))) for i in range(22050*120))); w.close()
-P
-begin "music:m,music:c,music:w,dotClock:m,date:m,cpu:m,weather:m"
-open -a Music; sleep 7; AXAPP=Music puppet clickon "Start Listening"; sleep 3; shot music-app; open -a Music "/tmp/Test Tone.wav"; sleep 5; guard 15 osascript -e 'tell application "Music" to play' 2>&1; sleep 3; guard 10 osascript -e 'tell application "Music" to get {player state as string, player position, name of current track}' 2>&1; shot music-app2
-hover music:m music-card; texts; puppet windows Perch | grep 'layer 21'
-puppet clickon "Pause"; sleep 1; guard 10 osascript -e 'tell application "Music" to get {player state as string, player position}' 2>&1; puppet clickon "Play" ; sleep 1; read X Y < <(puppet center "Position in the track"); [ -n "${Y:-}" ] && puppet click $((X+40)) $Y; sleep 1.5; guard 10 osascript -e 'tell application "Music" to get {player state as string, player position}' 2>&1; low music-seek; away; bar music-tiles
+C="dotClock:m,dotClock:w,digitalClock:c,digitalClock:m,numeralClock:c,numeralClock:c:round,timeConverter:m,timeConverter:w,date:c,date:m,monthGrid:c,monthGrid:m,daysLeft:c,daysLeft:m,daysLeft:w"
+lay "$C"; away; date; bar clocks-12h; texts; cal; python3 -c "
+import datetime as d; n=d.date.today(); e=d.date(n.year,12,31); print('days left in the year', (e-n).days, 'day of year', n.timetuple().tm_yday, 'iso week', n.isocalendar()[1])"
+section "24 hours, week from Monday"
+defaults write $D clockFormat -string twentyFour; defaults write -g AppleFirstWeekday -dict gregorian 2
+lay "$C"; away; date; bar clocks-24h-monday; texts
+section "time zones while it runs"
+for z in Asia/Kathmandu America/St_Johns Pacific/Chatham America/Los_Angeles Pacific/Auckland; do
+  sudo systemsetup -settimezone $z >/dev/null 2>&1; sleep 4; echo "--- $z"; date; bar zone-$(basename $z); texts | head -60
+done
+sleep 62; date; bar zone-auckland-a-minute-later
+restart; sleep 2; away; date; bar zone-auckland-new-start; texts | head -40
+quit; sudo systemsetup -settimezone GMT >/dev/null 2>&1; date
+section "weather, daylight, focus tiles"
+defaults write $D weatherUnits -string metric
+lay "daylight:c,daylight:m,daylight:w,weather:c,weather:m,weather:w,weather:w:sentence,events:m,events:w,sounds:m,screenTime:m"; sleep 5; away; date; bar weather-metric; texts
+curl -s "https://api.open-meteo.com/v1/forecast?latitude=47.36667&longitude=8.55&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"; echo
+defaults write $D weatherUnits -string imperial; restart; sleep 5; away; bar weather-imperial; texts | grep -i '°\|mph\|km'
+defaults write $D weatherUnits -string auto; defaults write -g AppleTemperatureUnit -string Celsius; restart; sleep 5; away; bar weather-auto-celsius; texts | grep -i '°\|mph\|km'
+defaults delete -g AppleTemperatureUnit
+lay "pomodoro:m,pomodoro:w,focus:m,focus:w,toggles:m,toggles:w,screenTime:w,listening:m,listening:w,music:c,music:m,music:w"; sleep 2; away; bar others; texts
+section "system tiles"
+yes > /dev/null & Y=$!
+open -a Safari https://example.com; sleep 6
+lay "monitor:w,cpu:c,cpu:m,cpu:w,ram:c,ram:m,network:c,network:m,disk:c,disk:m,battery:c,battery:m,topMemory:m,topCPU:m"; away
+( curl -s -o /dev/null --max-time 20 https://speed.cloudflare.com/__down?bytes=400000000 ) & 
+A=$(netstat -ibn -I en0 | awk 'NR==2{print $7,$10}'); sleep 5; bar system-busy; texts > "$OUT/system-texts.txt"; B=$(netstat -ibn -I en0 | awk 'NR==2{print $7,$10}'); echo "en0 bytes before $A after $B in about 5 s"
+cat "$OUT/system-texts.txt"
+top -l 2 -n 8 -o cpu -stats pid,command,cpu,mem | tail -22
+vm_stat; memory_pressure | tail -3; sysctl hw.memsize hw.ncpu; df -k /; df -H /; df -H /System/Volumes/Data; diskutil info / | grep -E 'Free|Total|Used'
+osascript -e 'tell application "System Events" to get (free space of startup disk) as string' -e 'tell application "Finder" to get {capacity, free space} of startup disk' 2>&1
+ps -axo rss=,comm= | sort -rn | head -12; ps -axo rss=,comm= | grep -i 'safari\|webcontent' 
+pgrep -x Safari | while read p; do ps -o comm= -p $p; lsof -p $p 2>/dev/null | grep txt | head -2; done
+sleep 4; bar system-later
+kill $Y
+sleep 8; bar system-quiet
+section "idle cost with every kind of tile"
+osascript -e 'quit app "Safari"'
+idle() { local p=$(pid) a b; a=$(ps -o time= -p $p); sleep 60; b=$(ps -o time= -p $p); echo "CPU time $1: $a -> $b in 60 s"; }
+idle "system tiles"
+lay "dotClock:m,numeralClock:c,timeConverter:m,date:c,monthGrid:c,daysLeft:c,daylight:m,events:m,monitor:w,ram:c,network:c,disk:c,topMemory:m,topCPU:m,weather:m,pomodoro:m"; away; sleep 10; idle "sixteen kinds"
+lay "date:c"; away; sleep 10; idle "one date tile"
+J() { defaults write $D "$1" -data "$(printf %s "$2" | xxd -p | tr -d '\n')"; }
+R() { defaults read $D "$1" 2>/dev/null | sed -n 's/.*bytes = 0x\([0-9a-f ]*\).*/\1/p' | xxd -r -p; defaults export $D - | python3 -c "
+import plistlib,sys; v=plistlib.load(sys.stdin.buffer).get('$1'); print('$1 =', v.decode() if isinstance(v,bytes) else v)"; }
+m() { date -v+$1M +%H:%M; }
+vis() { osascript -e "tell application \"System Events\" to get visible of process \"$1\"" 2>&1; }
+span() { printf '{"on":true,"start":{"hour":%d,"minute":%d},"end":{"hour":%d,"minute":%d}}' $((10#${1%:*})) $((10#${1#*:})) $((10#${2%:*})) $((10#${2#*:})); }
+rng() { printf '{"id":"%s","name":"%s","enabled":true,"sameEveryDay":true,"everyDay":%s,"perDay":{},"shortcutAtEnd":""}' "$1" "$2" "$(span "$3" "$4")"; }
+
+section "midnights"
+MONO() { python3 -c 'import time; print(int(time.monotonic()))'; }
+sudo systemsetup -setusingnetworktime off >/dev/null 2>&1; E0=$(date +%s); M0=$(MONO)
+J daylight.settings "{\"enabled\":true,\"ranges\":[$(rng late Late 22:00 23:00)]}"; quit; J pomodoro.today '{"day":"2028-02-28","sessions":3,"focusSeconds":4500}'
+night() { quit; sudo date "$1" >/dev/null; J pomodoro.today "{\"day\":\"$3\",\"sessions\":3,\"focusSeconds\":4500}"; lay "date:m,date:c,monthGrid:m,monthGrid:c,daysLeft:w,daysLeft:m,daysLeft:c,daylight:m,daylight:w,pomodoro:m,pomodoro:w,dotClock:m"; away; date; bar "night-$2-before"; texts | cut -c1-120; while [ "$(date +%H)" = 23 ]; do sleep 1; done; sleep 4; date; bar "night-$2-after"; texts | cut -c1-120; }
+night 022823592028.15 feb28 2028-02-28; night 022923592028.15 feb29 2028-02-29; night 123123592026.15 newyear 2026-12-31
+sudo date -r $((E0 + $(MONO) - M0)) >/dev/null 2>&1; sudo date $(date -r $((E0 + $(MONO) - M0)) +%m%d%H%M%Y.%S); sudo systemsetup -setusingnetworktime on >/dev/null 2>&1; date
 section end
-alive && pass "still runs" || fail "gone"; quit; crashes; head -30 "$OUT/perch-err.log"
+quit; crashes; head -30 "$OUT/perch-err.log"
