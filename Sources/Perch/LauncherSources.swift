@@ -312,12 +312,12 @@ enum LauncherMath {
             map[city.lowercased().replacingOccurrences(of: "_", with: " ")] = id
         }
         let more = [
-            "sf": "America/Los_Angeles", "san francisco": "America/Los_Angeles", "la": "America/Los_Angeles", "seattle": "America/Los_Angeles", "pst": "America/Los_Angeles", "pdt": "America/Los_Angeles",
+            "sf": "America/Los_Angeles", "san francisco": "America/Los_Angeles", "la": "America/Los_Angeles", "seattle": "America/Los_Angeles", "california": "America/Los_Angeles", "pst": "America/Los_Angeles", "pdt": "America/Los_Angeles",
             "nyc": "America/New_York", "ny": "America/New_York", "boston": "America/New_York", "washington": "America/New_York", "est": "America/New_York", "edt": "America/New_York",
             "cst": "America/Chicago", "mst": "America/Denver", "ldn": "Europe/London", "uk": "Europe/London", "cet": "Europe/Paris", "utc": "UTC", "gmt": "UTC",
             "hcmc": "Asia/Ho_Chi_Minh", "saigon": "Asia/Ho_Chi_Minh", "ho chi minh city": "Asia/Ho_Chi_Minh", "hanoi": "Asia/Ho_Chi_Minh", "vietnam": "Asia/Ho_Chi_Minh",
-            "beijing": "Asia/Shanghai", "china": "Asia/Shanghai", "delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata", "india": "Asia/Kolkata", "ist": "Asia/Kolkata",
-            "japan": "Asia/Tokyo", "jst": "Asia/Tokyo", "korea": "Asia/Seoul", "sgt": "Asia/Singapore", "germany": "Europe/Berlin", "france": "Europe/Paris",
+            "beijing": "Asia/Shanghai", "china": "Asia/Shanghai", "delhi": "Asia/Kolkata", "new delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata", "india": "Asia/Kolkata", "ist": "Asia/Kolkata",
+            "japan": "Asia/Tokyo", "jst": "Asia/Tokyo", "korea": "Asia/Seoul", "sgt": "Asia/Singapore", "germany": "Europe/Berlin", "france": "Europe/Paris", "brazil": "America/Sao_Paulo",
         ]
         for (name, id) in more { map[name] = id }
         return map

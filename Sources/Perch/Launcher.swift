@@ -811,7 +811,7 @@ final class Launcher: ObservableObject {
             hits.append((item(app: app.path, name: app.name), score + 6 + store.weight(id)))
         }
         hits.sort { $0.score != $1.score ? $0.score > $1.score : $0.item.title.lowercased() < $1.item.title.lowercased() }
-        out += hits.prefix(9).map(\.item)
+        out += once(hits.map(\.item)).prefix(9)
         out += fileHits.prefix(4)
         // No name holds what was typed. What comes close goes after all that was found.
         if best < 50 { out += mistyped(lower, except: Set(hits.map(\.item.id))) }
@@ -862,7 +862,18 @@ final class Launcher: ObservableObject {
         }
         // Of the closest only.
         let least = close.map(\.slips).min()
-        return close.filter { $0.slips == least }.sorted { $0.weight > $1.weight }.prefix(3).map { $0.make() }
+        let best = close.filter { $0.slips == least }.sorted { $0.weight > $1.weight }.prefix(9)
+        return Array(once(best.map { $0.make() }).prefix(3))
+    }
+
+    /// The same command can come from more than one part of Perch, as Clipboard History does from
+    /// three. The first in the list, which is the one used most, stands for all.
+    private func once(_ found: [Item]) -> [Item] {
+        var titles: Set<String> = []
+        return found.filter { item in
+            guard ["page.", "act.", "cmd.", "feature."].contains(where: { item.id.hasPrefix($0) }) else { return true }
+            return titles.insert(item.title).inserted
+        }
     }
 
     /// What shows before anything is typed: the favorites, a call about to start, the things

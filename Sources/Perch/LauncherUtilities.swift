@@ -20,7 +20,7 @@ enum LauncherUtilities {
     static let tools: [Tool] = [
         Tool(id: "password", title: "Generate Password", symbol: "key.fill", keywords: ["password", "generate", "random", "secret", "passphrase"]),
         Tool(id: "uuid", title: "Generate UUID", symbol: "number", keywords: ["uuid", "guid", "generate", "random", "id"]),
-        Tool(id: "ip", title: "Copy IP Address", symbol: "network", keywords: ["ip", "address", "network", "local", "wifi"]),
+        Tool(id: "ip", title: "Copy IP Address", symbol: "network", keywords: ["ip", "address", "network", "local"]),
         Tool(id: "upper", title: "Make Copied Text Uppercase", symbol: "textformat.size.larger", keywords: ["uppercase", "upper", "caps", "capitals", "clipboard", "text", "case"]),
         Tool(id: "lower", title: "Make Copied Text Lowercase", symbol: "textformat.size.smaller", keywords: ["lowercase", "lower", "small", "clipboard", "text", "case"]),
         Tool(id: "titlecase", title: "Make Copied Text Title Case", symbol: "textformat", keywords: ["title", "case", "capitalize", "clipboard", "text"]),
