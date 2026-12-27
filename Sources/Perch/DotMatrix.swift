@@ -84,8 +84,8 @@ struct DotDisplay: View {
     @Environment(\.tile) private var t
 
     var body: some View {
-        let lit = self.lit.unhued(t.fg)
-        let unlit = self.unlit.unhued(t.fg)
+        let lit = t.paint(self.lit)
+        let unlit = t.paint(self.unlit)
         Canvas { context, size in
             let cells = DotFont.cells(text)
             let columns = cells.first?.count ?? 0
@@ -142,9 +142,9 @@ struct DotField: View {
     @Environment(\.tile) private var t
 
     var body: some View {
-        let lit = self.lit.unhued(t.fg)
-        let unlit = self.unlit.unhued(t.fg)
-        let mark = self.mark.unhued(t.fg)
+        let lit = t.paint(self.lit)
+        let unlit = t.paint(self.unlit)
+        let mark = t.paint(self.mark)
         Canvas { context, size in
             guard columns > 0, rows > 0 else { return }
             let pitch = min(size.width / CGFloat(columns), size.height / CGFloat(rows))
@@ -184,7 +184,7 @@ struct DotGlyph: View {
     @Environment(\.tile) private var t
 
     var body: some View {
-        let color = self.color.unhued(t.fg)
+        let color = t.paint(self.color)
         Canvas { context, size in
             let columns = rows.map(\.count).max() ?? 0
             guard columns > 0, !rows.isEmpty else { return }

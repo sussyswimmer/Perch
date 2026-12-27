@@ -80,7 +80,7 @@ enum TileKind: String, Codable, CaseIterable, Identifiable {
         case .dotClock: return ("Dot Clock", "The time on an LED dot matrix.", .clock, [.medium, .wide])
         case .digitalClock: return ("Digital Clock", "Plain numerals, 12 or 24 hour.", .clock, [.compact, .medium])
         case .numeralClock: return ("Numerals", "Four big numerals and broad hands, round or square.", .clock, [.compact])
-        case .timeConverter: return ("Time Converter", "Your time in other cities. Drag across it to try another time.", .clock, [.medium, .wide])
+        case .timeConverter: return ("Time Converter", "Your time in other cities, picked on a globe. Drag across it to try another time.", .clock, [.medium, .wide])
         case .date: return ("Date", "Weekday and day number.", .calendar, [.compact, .medium])
         case .monthGrid: return ("Month", "This month as a grid, today lit.", .calendar, [.compact, .medium])
         case .daysLeft: return ("Days Left", "One dot per day of the month or year.", .calendar, [.compact, .medium, .wide])
@@ -172,6 +172,11 @@ struct Look: Codable, Equatable {
     /// The picture a layout once put in the bar, by file name. The bar shows no picture now; the
     /// name stays so a re-save drops nothing the user set, and the picture stays in Perch's folder.
     var barImage: String?
+    /// True for a look that wears its colors. Without it the bar, the tiles and the accent are
+    /// drawn as greys, as in every look saved before the colors came.
+    var vivid: Bool?
+    /// The color at the foot of the bar, when it runs from one color to another.
+    var barHex2: String?
 }
 
 struct Palette: Identifiable {
@@ -185,13 +190,29 @@ struct Palette: Identifiable {
                     accentHex: accent, mono: mono, radius: radius, border: border)
     }
 
-    /// The film's two looks and the wallpaper's greys (Palette.matching) are all there is: a dock
-    /// should sit quietly on the desktop, not wear a theme. Dark is the film, softened: a solid
+    /// A look in color: the bar from one color to a deeper one, and an accent for every gauge.
+    private init(_ name: String, _ top: String, _ foot: String, tile: String, _ tileOpacity: Double, accent: String, border: Double) {
+        look = Look(palette: name, barHex: top, barOpacity: 1, blur: false, tileHex: tile, tileOpacity: tileOpacity,
+                    accentHex: accent, mono: true, radius: 24, border: border, vivid: true, barHex2: foot)
+    }
+
+    /// The film's two looks come first and stay the defaults. Dark is the film, softened: a solid
     /// graphite bar, rounded panes of white at 6% with hairline edges, white ink. Light is its
-    /// light theme: the warm light ground with black ink. Neither has blur, glass or a hue.
+    /// light theme: the warm light ground with black ink. After them the looks in color: six
+    /// bright ones with black ink, then four deep ones with white ink. All are solid, without blur.
     static let all: [Palette] = [
         Palette("Dark", bar: "#1C1C1C", 1, tile: "#FFFFFF", 0.06, accent: "#FFFFFF", mono: true, radius: 24, border: 0.12),
         Palette("Light", bar: "#F4F3EF", 1, tile: "#000000", 0.05, accent: "#000000", mono: true, radius: 24, border: 0.12),
+        Palette("Sky", "#D3E9FC", "#B4D6F7", tile: "#FFFFFF", 0.55, accent: "#0A5CC9", border: 0.1),
+        Palette("Blossom", "#FCD9E5", "#F7BDD2", tile: "#FFFFFF", 0.55, accent: "#B5124F", border: 0.1),
+        Palette("Mint", "#D3F3E3", "#B0E5CB", tile: "#FFFFFF", 0.55, accent: "#08693F", border: 0.1),
+        Palette("Butter", "#FDEFBE", "#F9DF8C", tile: "#FFFFFF", 0.55, accent: "#8A4B00", border: 0.1),
+        Palette("Lilac", "#E7DDFC", "#CFBFF6", tile: "#FFFFFF", 0.55, accent: "#5630BD", border: 0.1),
+        Palette("Tangerine", "#FFDCC2", "#FFBE92", tile: "#FFFFFF", 0.55, accent: "#A33606", border: 0.1),
+        Palette("Plum", "#6B2450", "#4B173A", tile: "#16040F", 0.36, accent: "#FF9BCF", border: 0.16),
+        Palette("Ocean", "#15598C", "#0D3E66", tile: "#031626", 0.36, accent: "#7FD6FF", border: 0.16),
+        Palette("Forest", "#22664B", "#164733", tile: "#04160E", 0.36, accent: "#93EFB8", border: 0.16),
+        Palette("Ember", "#96371F", "#6E2414", tile: "#210803", 0.36, accent: "#FFC683", border: 0.16),
     ]
 
     /// A palette by name. Names of the palettes of earlier versions find the nearest of the two.
@@ -251,6 +272,61 @@ struct Palette: Identifiable {
     }
 }
 
+extension Palette {
+    /// A look in the hue of a picture: a deep one with white ink, or a bright one with black ink.
+    /// A picture without color of its own gives a bar that is nearly grey.
+    static func tinted(_ image: NSImage, bright: Bool) -> Look? {
+        let side = 24
+        guard
+            let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        // The hue most of the picture's color is in. An average of all of them could be one that is
+        // not in the picture at all, such as green for a blue sky over orange sand.
+        let bins = 24
+        var weights = [Double](repeating: 0, count: bins), xs = weights, ys = weights
+        var strength = 0.0
+        for index in 0..<(side * side) {
+            let color = NSColor(
+                srgbRed: CGFloat(pixels[index * 4]) / 255, green: CGFloat(pixels[index * 4 + 1]) / 255,
+                blue: CGFloat(pixels[index * 4 + 2]) / 255, alpha: 1
+            )
+            let weight = Double(color.saturationComponent * color.brightnessComponent)
+            let angle = Double(color.hueComponent) * 2 * .pi
+            let bin = min(Int(color.hueComponent * CGFloat(bins)), bins - 1)
+            weights[bin] += weight
+            xs[bin] += cos(angle) * weight
+            ys[bin] += sin(angle) * weight
+            strength += weight
+        }
+        func around(_ values: [Double], _ bin: Int) -> Double { values[(bin + bins - 1) % bins] + values[bin] + values[(bin + 1) % bins] }
+        let main = (0..<bins).max { around(weights, $0) < around(weights, $1) } ?? 0
+        let turn = atan2(around(ys, main), around(xs, main)) / (2 * .pi)
+        let hue = CGFloat(turn < 0 ? turn + 1 : turn)
+        let share = CGFloat(min(strength / Double(side * side) * 2.2, 1))
+        // Without color to darken it, a deep bar would be a middle grey, so it goes darker instead.
+        let pale = 1 - share
+        func hex(_ saturation: CGFloat, _ brightness: CGFloat) -> String {
+            let color = NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation * share, brightness: brightness, alpha: 1)
+            return Color(nsColor: color).hexString
+        }
+        return Look(
+            palette: bright ? "Wallpaper Bright" : "Wallpaper Deep",
+            barHex: bright ? hex(0.18, 0.99) : hex(0.66, 0.36 - 0.1 * pale), barOpacity: 1, blur: false,
+            tileHex: bright ? "#FFFFFF" : hex(0.8, 0.08), tileOpacity: bright ? 0.55 : 0.36,
+            accentHex: bright ? hex(0.9, 0.42) : hex(0.38, 1), mono: true, radius: 24, border: bright ? 0.1 : 0.16,
+            vivid: true, barHex2: bright ? hex(0.3, 0.96) : hex(0.7, 0.26 - 0.08 * pale)
+        )
+    }
+}
+
 struct DockSpace: Codable, Identifiable {
     var id: String = UUID().uuidString
     var tiles: [TileSpec]
@@ -292,6 +368,12 @@ struct Preset: Identifiable {
                tiles: [TileSpec(.dotClock), TileSpec(.monitor), TileSpec(.topCPU), TileSpec(.disk)] + tail),
         Preset(name: "Countdown", categories: [.calendar, .focus], palette: "Dark",
                tiles: [TileSpec(.daysLeft, .wide), TileSpec(.daylight), TileSpec(.date), TileSpec(.pomodoro)] + tail),
+        Preset(name: "World Desk", categories: [.clock, .weather, .calendar], palette: "Sky",
+               tiles: [TileSpec(.timeConverter, .wide), TileSpec(.weather), TileSpec(.date, .compact)] + tail),
+        Preset(name: "Garden Party", categories: [.music, .weather, .calendar], palette: "Blossom",
+               tiles: [TileSpec(.date, .compact), TileSpec(.weather), TileSpec(.music, .wide)] + tail),
+        Preset(name: "Night Swim", categories: [.system, .music], palette: "Ocean",
+               tiles: [TileSpec(.digitalClock), TileSpec(.cpu), TileSpec(.ram), TileSpec(.music)] + tail),
         Preset(name: "Bare Minimum", categories: [.clock], palette: "Dark",
                tiles: [TileSpec(.dotClock), TileSpec(.activeApps), TileSpec(.trash)]),
     ]
@@ -325,7 +407,7 @@ final class LayoutStore: ObservableObject {
     var persists = true
     private var saveWork: DispatchWorkItem?
 
-    static var directory: URL {
+    nonisolated static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
         return base.appendingPathComponent("Perch", isDirectory: true)
@@ -513,7 +595,30 @@ final class LayoutStore: ObservableObject {
         return spaces.firstIndex { $0.tiles.contains { $0.id == id } }
     }
 
+    /// A tile of any Space. The dock of another display shows a Space that is not the current one.
+    func tile(_ id: String) -> TileSpec? {
+        home(of: id).flatMap { at in spaces[at].tiles.first { $0.id == id } }
+    }
+
+    /// Takes an app out of a group and gives it a tile of its own, in the dock the group is in.
+    func ungroup(_ path: String, from id: String) {
+        guard let at = home(of: id), at != current else {
+            edit(id) { $0.paths?.removeAll { $0 == path } }
+            keepApp(path)
+            return
+        }
+        update(at: at) { space in
+            guard let index = space.tiles.firstIndex(where: { $0.id == id }) else { return }
+            space.tiles[index].paths?.removeAll { $0 == path }
+            guard !space.tiles.contains(where: { $0.kind == .app && $0.path == path }) else { return }
+            space.tiles.insert(TileSpec(.app, path: path), at: index + 1)
+        }
+    }
+
     // MARK: Other displays
+
+    /// The Spaces that are on a display now, the one on the main display first.
+    var shown: [DockSpace] { [space] + liveDisplays.sorted().compactMap { space(onDisplay: $0) } }
 
     /// The Space a display other than the main one shows, if it has one.
     func space(onDisplay key: String) -> DockSpace? {
@@ -711,6 +816,7 @@ final class LayoutStore: ObservableObject {
 
     func select(_ index: Int) {
         guard spaces.indices.contains(index), index != current else { return }
+        HoverCards.shared.close()
         // A Space is on one display at a time: the display that showed it takes the one the main display leaves.
         if let other = displays.first(where: { $0.value == spaces[index].id })?.key { displays[other] = space.id }
         current = index

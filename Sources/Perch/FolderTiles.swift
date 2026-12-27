@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 struct IconCluster: View {
     let paths: [String]
     @Environment(\.tile) private var t
+    // Seen here, so a new icon shows at once and not only when the apps of the tile change.
+    @ObservedObject private var model = DockModel.shared
 
     var body: some View {
         let shown = Array(paths.prefix(9))
@@ -21,7 +23,7 @@ struct IconCluster: View {
             ForEach(0..<Int(ceil(Double(shown.count) / Double(perRow))), id: \.self) { row in
                 HStack(spacing: gap) {
                     ForEach(shown.dropFirst(row * perRow).prefix(perRow), id: \.self) { path in
-                        Image(nsImage: DockModel.shared.icon(for: path))
+                        Image(nsImage: model.icon(for: path))
                             .resizable()
                             .interpolation(.high)
                             .frame(width: side, height: side)
@@ -37,20 +39,30 @@ extension View {
     @MainActor
     func opensFolder(_ spec: TileSpec, _ source: FolderOverlay.Source, anchor: ScreenAnchor, radius: CGFloat,
                      before: @escaping () -> Void = {}, onLoaded: (() -> Void)? = nil) -> some View {
-        background(AnchorView(anchor: anchor))
-            .onTapGesture {
-                if case .folder(let url, _) = source, DockExtras.revealFolder(url) { return }
-                before()
-                guard let origin = anchor.rect else { return }
-                FolderOverlay.shared.toggle(
-                    FolderOverlay.Request(
-                        id: spec.id, source: source, origin: origin,
-                        aboveDock: !NotchStore.shared.has(spec.id), radius: radius
-                    ),
-                    onLoaded: onLoaded
-                )
-            }
+        // A button and not a tap: on macOS 26 a tap is lost as soon as the pointer slips 5 points.
+        Button {
+            if case .folder(let url, _) = source, DockExtras.revealFolder(url) { return }
+            before()
+            guard let origin = anchor.rect else { return }
+            FolderOverlay.shared.toggle(
+                FolderOverlay.Request(
+                    id: spec.id, source: source, origin: origin,
+                    aboveDock: !NotchStore.shared.has(spec.id), radius: radius
+                ),
+                onLoaded: onLoaded
+            )
+        } label: {
+            background(AnchorView(anchor: anchor)).contentShape(Rectangle())
+        }
+        .buttonStyle(StillButtonStyle())
+        // The pictures of bars and the edit modes take the mouse from their tiles, not the Tab key.
+        .focusable(false)
     }
+}
+
+/// A button that looks the same while it is pressed.
+private struct StillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 struct ActiveAppsTile: View {
@@ -170,9 +182,7 @@ struct FolderTile: View {
         // Downloads is drawn like the Trash beside it: the system's own icon, with no box.
         TileShell(spec.size, bare: spec.kind == .downloads) {
             if spec.kind == .downloads {
-                Image(nsImage: PerchIcon.image(for: url.path))
-                    .resizable()
-                    .interpolation(.high)
+                MovingIcon(path: url.path, image: PerchIcon.image(for: url.path), hovering: hovering)
                     .frame(width: t.h, height: t.h)
                     // The icon dips when a file lands.
                     .phaseAnimator([false, true], trigger: watch.fresh) { icon, down in
@@ -181,9 +191,7 @@ struct FolderTile: View {
                         down ? Motion.press : Motion.release
                     }
             } else {
-                Image(nsImage: PerchIcon.image(for: url.path))
-                    .resizable()
-                    .interpolation(.high)
+                MovingIcon(path: url.path, image: PerchIcon.image(for: url.path), hovering: hovering)
                     .padding(6 * t.u)
             }
         }
@@ -193,7 +201,6 @@ struct FolderTile: View {
                     .fill(t.fg)
                     .frame(width: 7 * t.u, height: 7 * t.u)
                     .padding(5 * t.u)
-                    .accessibilityLabel("New files")
             }
         }
         .onHoverAlways { hovering = $0 }
@@ -213,6 +220,7 @@ struct FolderTile: View {
             TileMenu(spec: spec)
         }
         .accessibilityLabel(name)
+        .accessibilityValue(watch.fresh > 0 ? "New files" : "")
         .accessibilityAddTraits(.isButton)
         .help(name)
     }

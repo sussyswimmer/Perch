@@ -274,7 +274,7 @@ final class Wheel: ObservableObject {
     /// The helper reads it when it starts, so a new palette shows the next time the wheel starts.
     static var accent: String {
         let hex = LayoutStore.shared.look.accentHex
-        let bright = Color(hex: hex).luminance > 0.32
+        let bright = Color(hex: hex).luminance > 0.5
         return bright ? (hex.hasPrefix("#") ? hex : "#" + hex) : "#FF9F2E"
     }
 

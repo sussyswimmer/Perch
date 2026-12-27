@@ -546,27 +546,43 @@ final class LineFieldRenderer {
     /// Snapshots copy views without their Metal layers, so every field is a picture then.
     static let stillsOnly = CommandLine.arguments.contains("--snapshot")
 
-    let device: MTLDevice?
-    let queue: MTLCommandQueue?
-    let pipeline: MTLRenderPipelineState?
+    /// The parts from Metal. Compiling the shader can take longer than the notch panel takes to open.
+    private struct Parts: @unchecked Sendable {
+        let device: MTLDevice?
+        let queue: MTLCommandQueue?
+        let pipeline: MTLRenderPipelineState?
+
+        nonisolated static let made = Parts()
+
+        private init() {
+            let device = MTLCreateSystemDefaultDevice()
+            self.device = device
+            queue = device?.makeCommandQueue()
+            var pipeline: MTLRenderPipelineState?
+            if let device, let library = try? device.makeLibrary(source: LineFieldRenderer.shader, options: nil) {
+                let descriptor = MTLRenderPipelineDescriptor()
+                descriptor.vertexFunction = library.makeFunction(name: "lf_vertex")
+                descriptor.fragmentFunction = library.makeFunction(name: "lf_fragment")
+                descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+                pipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
+            }
+            self.pipeline = pipeline
+        }
+    }
+
+    /// Makes the parts in the background, so the first field on screen does not wait for them.
+    static func warm() {
+        Task.detached(priority: .userInitiated) { _ = Parts.made }
+    }
+
+    let device = Parts.made.device
+    let queue = Parts.made.queue
+    let pipeline = Parts.made.pipeline
     private var stills: [String: CGImage] = [:]
     private var order: [String] = []
     private var stillBytes = 0
 
-    private init() {
-        let device = MTLCreateSystemDefaultDevice()
-        self.device = device
-        queue = device?.makeCommandQueue()
-        var pipeline: MTLRenderPipelineState?
-        if let device, let library = try? device.makeLibrary(source: Self.shader, options: nil) {
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: "lf_vertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "lf_fragment")
-            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            pipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
-        }
-        self.pipeline = pipeline
-    }
+    private init() {}
 
     fileprivate func texture(for grid: LineFieldGrid) -> MTLTexture? {
         guard let device else { return nil }
@@ -654,7 +670,7 @@ final class LineFieldRenderer {
         return image
     }
 
-    private static let shader = """
+    private nonisolated static let shader = """
     #include <metal_stdlib>
     using namespace metal;
 

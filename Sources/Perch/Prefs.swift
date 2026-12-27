@@ -40,6 +40,8 @@ final class Prefs: ObservableObject {
     // Off: the dock holds only what was put in it. Open apps are a switch away (Behavior, Open apps).
     @AppStorage("showRunning") var showRunning: Bool = false
     @AppStorage("previews") var previews: Bool = true
+    /// A widget of the dock grows into a card with more to read while the pointer rests on it.
+    @AppStorage("hoverCards") var hoverCards: Bool = true
     /// Perch answers ⌘ Tab with pictures of the open windows, in place of the system's row of icons.
     @AppStorage("switcher") var switcher: Bool = true
     /// The icon in the menu bar. With it off, opening Perch again brings up Settings.

@@ -667,7 +667,8 @@ final class DictationKeys: @unchecked Sendable {
         send("interrupted") { $0.interrupted() }
     }
 
-    /// Check runs only: each call to Dictation is named here instead of made.
+    /// Each call to Dictation is named here instead of made: for check runs, and for Swoop, which
+    /// listens for a key of its own.
     var sink: ((String) -> Void)?
 
     private func send(_ name: String, _ work: @escaping @MainActor (Dictation) -> Void) {
@@ -758,7 +759,7 @@ final class Dictation: ObservableObject {
         slot.apply(wanted: wanted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.dictation",
                    handle: { type, event in keys.handle(type, event) }, reset: { keys.reset() })
         if !wanted, phase == .listening { cancel() }
-        if !SystemPrefs.shared.dictation { ListenProcess.shared.stop() }
+        if !SystemPrefs.shared.dictation, !Swoop.shared.speaks { ListenProcess.shared.stop() }
     }
 
     /// The switch moved.

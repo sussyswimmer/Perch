@@ -114,6 +114,7 @@ final class SystemStats: ObservableObject {
     @Published private(set) var now = StatsSnapshot()
     @Published private(set) var cpuHistory: [Double] = []
     @Published private(set) var gpuHistory: [Double] = []
+    @Published private(set) var memoryHistory: [Double] = []
     @Published private(set) var tempHistory: [Double] = []
     @Published private(set) var downHistory: [Double] = []
     @Published private(set) var upHistory: [Double] = []
@@ -161,6 +162,7 @@ final class SystemStats: ObservableObject {
         now = snapshot
         Self.push(snapshot.cpu, onto: &cpuHistory)
         Self.push(snapshot.gpu ?? 0, onto: &gpuHistory)
+        Self.push(snapshot.memory, onto: &memoryHistory)
         Self.push(snapshot.temp ?? 0, onto: &tempHistory)
         Self.push(snapshot.down, onto: &downHistory)
         Self.push(snapshot.up, onto: &upHistory)
@@ -222,6 +224,7 @@ final class SystemStats: ObservableObject {
         }
         cpuHistory = wave(0.27, 0.12, 0.5)
         gpuHistory = wave(0.14, 0.08, 0.35)
+        memoryHistory = wave(0.71, 0.03, 0.3)
         tempHistory = wave(58, 3, 0.2)
         downHistory = wave(700_000, 300_000, 0.45)
         upHistory = wave(60_000, 40_000, 0.6)

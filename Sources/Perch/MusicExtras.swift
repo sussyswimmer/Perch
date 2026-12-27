@@ -21,13 +21,13 @@ final class SongTheme {
         watching = MediaController.shared.$art.receive(on: DispatchQueue.main).sink { _ in SongTheme.shared.update() }
     }
 
-    private static func light(_ color: Color) -> Double {
+    private nonisolated static func light(_ color: Color) -> Double {
         func channel(_ value: CGFloat) -> Double { value <= 0.03928 ? Double(value) / 12.92 : pow((Double(value) + 0.055) / 1.055, 2.4) }
         let c = NSColor(color).usingColorSpace(.sRGB) ?? .black
         return 0.2126 * channel(c.redComponent) + 0.7152 * channel(c.greenComponent) + 0.0722 * channel(c.blueComponent)
     }
 
-    static func contrast(_ a: Color, _ b: Color) -> Double {
+    nonisolated static func contrast(_ a: Color, _ b: Color) -> Double {
         let (x, y) = (light(a), light(b))
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }

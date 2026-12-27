@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 struct PerchMain {
     static func main() {
+        // Started by an assistant and not by a person: no app, only answers on standard output.
+        if CommandLine.arguments.contains("--mcp") { AssistantDesk.run() }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -100,6 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if LockScreenCheck.run() { return }
         // Icons: the folder maker and the picker.
         if IconCheck.run() { return }
+        // Icons that move, made and read back, and the assistant's server asked every question.
+        if IconFilmCheck.run() { return }
         // Updates: ask GitHub, check a Perch.app as a download is checked, or install from a local release.
         if UpdateCheck.run() { return }
         // Pictures of the What's New pages.
@@ -115,6 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Starts the wheel's helper for three seconds, stops it, and prints what happened.
         if args.contains("--wheel-check") {
             Wheel.shared.check()
+            return
+        }
+        // Prints what Swoop has and lacks, and takes one picture it neither keeps nor sends.
+        if args.contains("--swoop-check") {
+            Swoop.shared.check()
             return
         }
         // Runs the Daylight engine on fixed dates and prints PASS or FAIL for each case.
@@ -191,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ClipboardService.shared.apply()
         AppUpdater.shared.applyWeekly()
         FolderOverlay.shared.warm()
+        LineFieldRenderer.warm()
         Phase12.start()
         Daylight.shared.start()
         WindowSwitcher.shared.apply()
@@ -200,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Carrier.shared.apply()
         Wheel.shared.apply()
         LockScreenMusic.shared.apply()
+        AssistantDoor.shared.apply()
         if prefs.dockEnabled {
             DockController.shared.show()
             SecondaryDocks.shared.apply()
@@ -400,6 +411,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if SystemPrefs.shared.launcher {
             menu.addItem(ActionItem("Launcher") { Launcher.shared.show() })
+        }
+        if Swoop.shared.working {
+            menu.addItem(ActionItem("Stop Swoop") { Swoop.shared.stop() })
+        } else if Swoop.shared.enabled {
+            menu.addItem(ActionItem("Ask Swoop") { Swoop.shared.open() })
         }
         menu.addItem(ActionItem("Full-Screen Player") { PlayerWindow.shared.open() })
         menu.addItem(ActionItem("Floating Player", checked: FloatingPlayer.shared.isOpen) {
@@ -657,6 +673,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     ForEach(MusicCardStyle.allCases) { MusicCard(style: $0, now: now, radius: 24).frame(width: 240, height: 368) }
                     MusicCard(style: .vinyl, now: now).frame(width: 132, height: 132)
                 }.padding(20))
+            }))
+        }
+        // The cards that widgets open into: in the middle of the bar, at its ends, and over a short bar.
+        let cards: [(String, TileKind, String, Int, Bool)] = [
+            ("weather", .weather, "Plum", 2, false), ("calendar", .date, "Plum", 4, false), ("clock", .timeConverter, "Plum", 0, false),
+            ("system", .cpu, "Plum", 3, false), ("music", .music, "Plum", 5, false),
+            ("clock-sky", .timeConverter, "Sky", 2, false), ("weather-dark", .weather, "Dark", 2, false), ("clock-dark", .timeConverter, "Dark", 5, false),
+            ("calendar-light", .date, "Light", 0, false), ("system-mint", .cpu, "Mint", 2, false), ("music-ember", .music, "Ember", 2, false),
+            ("calendar-blossom", .date, "Blossom", 0, true),
+        ]
+        for (name, kind, palette, slot, short) in cards {
+            shots.append(("card-" + name, CGSize(width: 1100, height: 420), {
+                LayoutStore.shared.apply(Palette.named(palette))
+                return AnyView(HoverCardDemo(kind: kind, look: LayoutStore.shared.look, slot: slot, short: short))
+            }))
+        }
+        for palette in Palette.all {
+            shots.append(("look-" + palette.name.lowercased(), CGSize(width: 1100, height: 100), {
+                LayoutStore.shared.apply(palette)
+                return AnyView(HoverCardDemo(kind: nil, look: LayoutStore.shared.look, slot: 0, short: false))
             }))
         }
         for style in PlayerStyle.allCases {

@@ -64,7 +64,7 @@ enum FeatureEffects {
 
 @MainActor
 enum FeatureCatalog {
-    static let groups: [FeatureGroup] = [dock, notch, daylight, notices, clipboard, music, windows, launcher, dictation, tally, system, phone, perch] + ToolCatalog.groups
+    static let groups: [FeatureGroup] = [dock, notch, daylight, notices, clipboard, music, windows, launcher, dictation, swoop, tally, system, phone, perch] + ToolCatalog.groups
 
     private static let index: [String: FeatureSwitch] = {
         var out: [String: FeatureSwitch] = [:]
@@ -123,9 +123,27 @@ enum FeatureCatalog {
             set: { Prefs.shared.previews = $0 }
         ),
         FeatureSwitch(
+            id: "dock.cards", title: "Widgets that open into cards", needs: "dock",
+            isOn: { Prefs.shared.hoverCards },
+            set: {
+                Prefs.shared.hoverCards = $0
+                if !$0 { HoverCards.shared.close() }
+            }
+        ),
+        FeatureSwitch(
             id: "icons", title: "Custom icons",
             isOn: { IconStudio.shared.enabled },
             set: { IconStudio.shared.enabled = $0 }
+        ),
+        FeatureSwitch(
+            id: "icons.motion", title: "Play animated icons under the pointer", needs: "icons",
+            isOn: { IconStudio.shared.motion },
+            set: { IconStudio.shared.motion = $0 }
+        ),
+        FeatureSwitch(
+            id: "icons.assistants", title: "Let assistants change icons", needs: "icons",
+            isOn: { AssistantDoor.shared.isOpen },
+            set: { AssistantDoor.shared.isOpen = $0 }
         ),
         FeatureSwitch(
             id: "dock.perDisplay", title: "A dock on every display", needs: "dock",
@@ -547,10 +565,12 @@ struct FeatureToggle: View {
     @ObservedObject private var system = SystemPrefs.shared
     @ObservedObject private var carrier = Carrier.shared
     @ObservedObject private var wheel = Wheel.shared
+    @ObservedObject private var swoop = Swoop.shared
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var icons = IconStudio.shared
+    @ObservedObject private var assistants = AssistantDoor.shared
     @ObservedObject private var daylight = Daylight.shared
     @AppStorage("music.songTheme") private var songTheme = false
 
@@ -576,10 +596,12 @@ struct FeaturesPane: View {
     @ObservedObject private var system = SystemPrefs.shared
     @ObservedObject private var carrier = Carrier.shared
     @ObservedObject private var wheel = Wheel.shared
+    @ObservedObject private var swoop = Swoop.shared
     @ObservedObject private var lockMusic = LockScreenMusic.shared
     @ObservedObject private var tools = ToolPrefs.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var icons = IconStudio.shared
+    @ObservedObject private var assistants = AssistantDoor.shared
     @ObservedObject private var daylight = Daylight.shared
     @AppStorage("music.songTheme") private var songTheme = false
 

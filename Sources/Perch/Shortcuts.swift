@@ -519,18 +519,20 @@ enum Phase13 {
         FinderNewFile.apply()
         CustomShortcuts.shared.apply()
         Dictation.shared.apply()
+        Swoop.shared.apply()
     }
 
     private static func sync() {
         let prefs = SystemPrefs.shared
         guard Power.shared.awake else { return }
-        guard prefs.windowRing || prefs.launcher || prefs.snippets || prefs.shots || prefs.finderCut || prefs.shortcuts || prefs.dictation else { return }
+        guard prefs.windowRing || prefs.launcher || prefs.snippets || prefs.shots || prefs.finderCut || prefs.shortcuts || prefs.dictation || Swoop.shared.enabled else { return }
         HotkeyCenter.shared.refresh()
         Launcher.shared.apply()
         WindowRing.shared.apply()
         SnippetExpander.shared.apply()
         FinderCut.shared.apply()
         Dictation.shared.apply()
+        Swoop.shared.apply()
         CustomShortcuts.shared.syncAvailability()
     }
 
@@ -539,6 +541,7 @@ enum Phase13 {
         timer?.invalidate()
         timer = nil
         HotkeyCenter.shared.enabled = false
+        Swoop.shared.shutdown()
         HotkeyCenter.shared.refresh()
         applyAll()
         WindowRing.shared.shutdown()

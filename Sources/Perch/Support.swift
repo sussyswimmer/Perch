@@ -79,6 +79,12 @@ extension View {
     }
 }
 
+/// Hosting view for a panel of a fixed size that reacts to the first click even when its window is
+/// not key.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Hosting view for the borderless panels. Reacts to the first click even when its window is
 /// not key, and reports the ideal size of its content so the owner can resize the window.
 final class SizingHostingView<Content: View>: NSHostingView<Content> {

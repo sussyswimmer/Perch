@@ -676,6 +676,10 @@ final class Launcher: ObservableObject {
                 out.append(Entry(id: "ai." + command.id, title: command.title, kind: "AI Command", icon: .tile(command.symbol, Color(hex: "#8E4EC6")), keywords: ["ai", "selected", "text", "writing"], target: .aiCommand(command)))
             }
         }
+        if Swoop.shared.enabled {
+            out.append(Entry(id: "act.swoop.ask", title: "Ask Swoop", kind: "Command", icon: .tile("cursorarrow.motionlines", Color(hex: "#F76B15")), keywords: ["swoop", "agent", "computer", "do"], target: .action("swoop.ask")))
+            out.append(Entry(id: "act.swoop.stop", title: "Stop Swoop", kind: "Command", icon: .tile("stop.fill", Color(hex: "#F76B15")), keywords: ["swoop", "agent"], target: .action("swoop.stop")))
+        }
         for link in WebShortcuts.shared.items where WebShortcuts.problem(with: link) == nil {
             let search = link.url.contains("{query}")
             out.append(Entry(id: "link." + link.id, title: search ? "Search " + link.name : link.name, kind: "Quicklink", icon: .tile(search ? "magnifyingglass" : "link", Color(hex: "#0090FF")), keywords: [link.keyword.lowercased(), link.name.lowercased()].filter { !$0.isEmpty }, target: .quicklink(link, nil)))
@@ -726,6 +730,7 @@ final class Launcher: ObservableObject {
         if id.hasPrefix("act.util.") { return "Utilities" }
         if id.hasPrefix("ai.") || id == "act.chat" || id == "act.ai.undo" { return "AI" }
         if id.hasPrefix("act.notes") || id == "page.notes" { return "Floating Notes" }
+        if id.hasPrefix("act.swoop") { return "Swoop" }
         // The Calculator row says Perch, so it reads apart from the Mac's own Calculator app.
         if id == "act.tally.open" { return "Perch" }
         if id.hasPrefix("act.tally") || id == "page.sheets" { return "Calculator" }
@@ -827,6 +832,9 @@ final class Launcher: ObservableObject {
             }
             if SystemPrefs.shared.aiAnswers {
                 more.append(Item(id: "use.ask", section: section, title: "Ask " + AIProvider.chosen.title, kind: "AI", icon: .tile("sparkles", Color(hex: "#8E4EC6")), target: .ask(text)))
+            }
+            if Swoop.shared.enabled, store.isOn("act.swoop.ask") {
+                more.append(Item(id: "use.swoop", section: section, title: "Ask Swoop", kind: "Command", icon: .tile("cursorarrow.motionlines", Color(hex: "#F76B15")), target: .action("swoop.query")))
             }
             out += more
         }
@@ -1489,6 +1497,17 @@ final class Launcher: ObservableObject {
             chat.reset()
             chatting = true
             query = ""
+        case "swoop.ask":
+            hide()
+            // A moment for the app that was in use to be the one in front again.
+            after(0.12) { Swoop.shared.open() }
+        case "swoop.query":
+            let words = query
+            hide()
+            Swoop.shared.ask(words)
+        case "swoop.stop":
+            hide()
+            Swoop.shared.stop()
         case "files.query":
             let text = query
             open(.files)
@@ -1855,7 +1874,8 @@ final class Launcher: ObservableObject {
     // MARK: What the AI model may do
 
     /// The rows a model may run by name: the ones that are switched on, act at once and need
-    /// nothing typed.
+    /// nothing typed. Swoop is left out on purpose. It can do anything a person can on this Mac,
+    /// so only a person asks it.
     private func controlEntries() -> [Entry] {
         if entries.isEmpty { readEntries() }
         return entries.filter { entry in

@@ -985,8 +985,9 @@ enum UpdateCheck {
                     print("no release on GitHub")
                 case .success(let release?):
                     let newer = PerchVersion.isNewer(release.version, than: Updater.current)
-                    print("newest release: " + release.version + ", " + (release.download?.absoluteString ?? "no " + UpdateSource.asset)
-                        + ", " + String(release.size) + " bytes, " + (newer ? "newer: it would be offered" : "not newer: up to date"))
+                    let from = release.download?.absoluteString ?? "no \(UpdateSource.asset)"
+                    let verdict = newer ? "newer: it would be offered" : "not newer: up to date"
+                    print("newest release: \(release.version), \(from), \(release.size) bytes, \(verdict)")
                 case .failure(let problem):
                     print("check failed: " + problem.text)
                 }

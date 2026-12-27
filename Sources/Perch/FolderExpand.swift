@@ -39,6 +39,43 @@ final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// How far the pointer may slip between down and up and still click. macOS 26 gives up a tap
+    /// after less than 5 points and makes it a drag, so the click on an app would be lost.
+    private static let slip: CGFloat = 12.5
+    /// Where the button went down, for as long as the pointer has not left that place.
+    private var pressed: NSPoint?
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            pressed = event.locationInWindow
+        case .leftMouseDragged:
+            if let pressed {
+                if Self.near(pressed, event.locationInWindow) { return }
+                self.pressed = nil
+            }
+        case .leftMouseUp:
+            let down = pressed
+            pressed = nil
+            if let down, down != event.locationInWindow, Self.near(down, event.locationInWindow),
+               let still = NSEvent.mouseEvent(
+                   with: .leftMouseUp, location: down, modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+                   windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
+                   clickCount: event.clickCount, pressure: event.pressure
+               ) {
+                super.sendEvent(still)
+                return
+            }
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
+    private static func near(_ a: NSPoint, _ b: NSPoint) -> Bool {
+        hypot(a.x - b.x, a.y - b.y) <= slip
+    }
+
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 53: MainActor.assumeIsolated { FolderOverlay.shared.close() }
@@ -85,6 +122,8 @@ final class FolderOverlay: ObservableObject {
     private(set) var screenFrame = CGRect.zero
     private var panel: OverlayPanel?
     private var token = 0
+    /// The last click on a tile that opened or closed its folder.
+    private var lastToggle: (id: String, at: Date) = ("", .distantPast)
     private var backdropURL: URL?
 
     private init() {}
@@ -92,15 +131,21 @@ final class FolderOverlay: ObservableObject {
     var isOpen: Bool { shown }
 
     func toggle(_ request: Request, onLoaded: (() -> Void)? = nil) {
+        // The second half of a double click would undo the first: the folder would only flash.
+        let now = Date()
+        if lastToggle.id == request.id, now.timeIntervalSince(lastToggle.at) < NSEvent.doubleClickInterval { return }
         if shown, self.request?.id == request.id {
             close()
         } else {
             open(request, onLoaded: onLoaded)
         }
+        // After close(), which forgets the last click.
+        lastToggle = (request.id, now)
     }
 
     func open(_ request: Request, onLoaded: (() -> Void)? = nil) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(request.origin) }) ?? NSScreen.main else { return }
+        HoverCards.shared.close()
         token += 1
         self.onLoaded = onLoaded
         screenFrame = screen.frame
@@ -119,7 +164,9 @@ final class FolderOverlay: ObservableObject {
             panel.hasShadow = false
             panel.hidesOnDeactivate = false
             panel.isMovable = false
-            let host = NSHostingView(rootView: FolderOverlayView())
+            // Another app can take the keys while a folder is open, such as one still launching.
+            // The next click must count all the same.
+            let host = FirstClickHostingView(rootView: FolderOverlayView())
             host.sizingOptions = []
             panel.contentView = host
             self.panel = panel
@@ -139,6 +186,8 @@ final class FolderOverlay: ObservableObject {
 
     func close() {
         guard request != nil else { return }
+        // Closed by a click elsewhere or a key: the next click on the tile opens it at once.
+        lastToggle = ("", .distantPast)
         shown = false
         token += 1
         let mine = token
@@ -245,7 +294,7 @@ private struct FolderSheet: View {
 
     private var groupTile: TileSpec? {
         guard case .group(let id) = request.source else { return nil }
-        return store.tiles.first { $0.id == id } ?? notch.tiles.first { $0.id == id }
+        return store.tile(id) ?? notch.tiles.first { $0.id == id }
     }
 
     private var folderURL: URL? {
@@ -530,9 +579,7 @@ private struct OverlayAppCell: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(nsImage: model.icon(for: path))
-                .resizable()
-                .interpolation(.high)
+            MovingIcon(path: path, image: model.icon(for: path), hovering: hovering)
                 .frame(width: side, height: side)
             Text(model.name(for: path))
                 .font(.system(size: 11.5, weight: .medium))
@@ -570,10 +617,7 @@ private struct OverlayAppCell: View {
             Button("Hide") { NSRunningApplication.runningApplications(withBundleIdentifier: Bundle(path: path)?.bundleIdentifier ?? "").forEach { $0.hide() } }
             Button("Quit") { model.quit(path: path) }
         case .group(let id):
-            Button("Move Back to the Dock") {
-                LayoutStore.shared.edit(id) { $0.paths?.removeAll { $0 == path } }
-                LayoutStore.shared.keepApp(path)
-            }
+            Button("Move Back to the Dock") { LayoutStore.shared.ungroup(path, from: id) }
             Button("Remove from Group") { LayoutStore.shared.edit(id) { $0.paths?.removeAll { $0 == path } } }
         case .folder:
             EmptyView()

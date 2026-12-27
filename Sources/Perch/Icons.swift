@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 // Icons: a new picture for any app or folder, shown inside Perch: the dock, its tiles and folders.
 // Finder, Launchpad and Open panels keep the app's or folder's own icon. The pictures come from a
-// file, the clipboard or, for folders, the folder maker at the end of this file. Entry points:
+// file, the clipboard, an assistant (AssistantDoor.swift) or, for folders, the folder maker at the
+// end of this file. A GIF or a short film makes an icon that moves (IconFilm.swift). Entry points:
 // "Customize Icon…" on app and folder tiles, Settings > Icons, and IconPicker.shared.open(path).
 
 // MARK: What gets a new icon
@@ -31,6 +32,8 @@ final class IconStudio: ObservableObject {
     struct Note: Equatable {
         let text: String
         var warning = false
+        /// Something is still being read.
+        var busy = false
     }
 
     /// Off: the dock shows every app's own icon and the menus have no icon items.
@@ -38,9 +41,14 @@ final class IconStudio: ObservableObject {
         didSet {
             defaults.set(enabled, forKey: "icons.enabled")
             DockModel.shared.forgetIcons()
+            AssistantDoor.shared.apply()
         }
     }
-    /// Where each new icon came from, by path: "file" or "folder". Icons saved from macOSicons.com
+    /// Icons with a film play it when the pointer comes to them. Off: they stay on their first frame.
+    @Published var motion: Bool {
+        didSet { defaults.set(motion, forKey: "icons.motion") }
+    }
+    /// Where each new icon came from, by path: "file", "folder" or "assistant". Icons saved from macOSicons.com
     /// or the Fur and Clay packs, which are gone, stay in the dock and read as Custom.
     @Published private(set) var sources: [String: String] {
         didSet { defaults.set(sources, forKey: "icons.sources") }
@@ -55,20 +63,25 @@ final class IconStudio: ObservableObject {
     @Published private(set) var notes: [String: Note] = [:]
 
     private let defaults = UserDefaults.standard
+    /// The file being read for each app or folder. A later one takes the place of an earlier one.
+    private var reading: [String: UUID] = [:]
 
     private init() {
         enabled = defaults.object(forKey: "icons.enabled") as? Bool ?? true
+        motion = defaults.object(forKey: "icons.motion") as? Bool ?? true
         sources = defaults.dictionary(forKey: "icons.sources") as? [String: String] ?? [:]
         inFinder = Set(defaults.stringArray(forKey: "icons.inFinder") ?? [])
     }
 
-    func isCustom(_ path: String) -> Bool { DockModel.shared.customIcons[path] != nil || inFinder.contains(path) }
+    func isCustom(_ path: String) -> Bool { DockModel.shared.customKey(for: path) != nil || inFinder.contains(path) }
 
     func sourceTitle(_ path: String) -> String? {
         guard isCustom(path) else { return nil }
-        switch sources[path] {
+        if DockModel.shared.film(for: path) != nil { return "Animated" }
+        switch sources[DockModel.shared.customKey(for: path) ?? path] {
         case "folder": return "Folder"
         case "file": return "Picture"
+        case "assistant": return "Assistant"
         default: return "Custom"
         }
     }
@@ -80,33 +93,72 @@ final class IconStudio: ObservableObject {
     /// Gives an app or folder a new icon in Perch. False when the picture could not be used.
     @discardableResult
     func apply(_ image: CGImage, to target: IconTarget, source: String) -> Bool {
+        reading[target.path] = nil
         guard DockModel.shared.setCustomIcon(image: image, for: target.path) else {
             notes[target.path] = Note(text: "That picture cannot be used", warning: true)
             return false
         }
+        changed(target, source: source)
+        return true
+    }
+
+    private func changed(_ target: IconTarget, source: String, note: String = "Changed in Perch") {
         sources[target.path] = source
         notes[target.path] = inFinder.contains(target.path)
             ? Note(text: "Changed in Perch. Finder still shows the icon Perch gave it before.", warning: true)
-            : Note(text: "Changed in Perch")
-        return true
+            : Note(text: note)
+    }
+
+    /// Gives an app or folder an icon that is already written in the icons folder.
+    func adopt(_ made: MadeIcon, for target: IconTarget, source: String) {
+        reading[target.path] = nil
+        DockModel.shared.adoptIcon(made.name, moves: made.moves, for: target.path)
+        guard made.moves else { return changed(target, source: source) }
+        guard motion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            return changed(target, source: source, note: "Stays on its first frame: " + (motion ? "Reduce Motion is on" : "animated icons are off"))
+        }
+        changed(target, source: source, note: made.trimmed
+            ? "The first " + String(Int(IconFilm.longest)) + " seconds play when the pointer comes to it"
+            : "Plays when the pointer comes to it")
     }
 
     func warn(_ text: String, for target: IconTarget) {
         notes[target.path] = Note(text: text, warning: true)
     }
 
-    @discardableResult
-    func apply(url: URL, to target: IconTarget, source: String) -> Bool {
-        guard let image = Self.image(at: url) else {
-            notes[target.path] = Note(text: "That file is not a picture", warning: true)
-            return false
+    /// Gives an app or folder the picture or film in a file. A film takes a moment to read, so that
+    /// happens in the background, and the icon it had stays until the new one is ready.
+    func apply(url: URL, to target: IconTarget, source: String) {
+        guard IconFilm.reads(url) else {
+            notes[target.path] = Note(text: "That file is not a picture or a film", warning: true)
+            return
         }
-        return apply(image, to: target, source: source)
+        let ticket = UUID()
+        reading[target.path] = ticket
+        notes[target.path] = Note(text: "Reading " + url.lastPathComponent, busy: true)
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<MadeIcon, Error> in
+                do { return .success(try await IconFilm.make(from: url)) } catch { return .failure(error) }
+            }.value
+            guard reading[target.path] == ticket else {
+                if case .success(let made) = result { IconFilm.remove(made.name) }
+                return
+            }
+            switch result {
+            case .success(let made):
+                adopt(made, for: target, source: source)
+            case .failure(let error):
+                reading[target.path] = nil
+                notes[target.path] = Note(text: (error as? IconFilm.Problem)?.text ?? error.localizedDescription, warning: true)
+            }
+        }
     }
 
     /// Puts the app's or folder's own icon back in Perch, and takes off an icon an earlier Perch
     /// left in Finder.
     func reset(_ target: IconTarget) {
+        reading[target.path] = nil
+        if let key = DockModel.shared.customKey(for: target.path) { sources[key] = nil }
         DockModel.shared.clearCustomIcon(for: target.path)
         sources[target.path] = nil
         notes[target.path] = nil
@@ -147,7 +199,7 @@ final class IconStudio: ObservableObject {
 enum PerchIcon {
     static func image(for path: String) -> NSImage {
         let dock = DockModel.shared
-        if dock.customIcons[path] != nil { return dock.icon(for: path) }
+        if dock.customKey(for: path) != nil { return dock.icon(for: path) }
         return NSWorkspace.shared.icon(forFile: path)
     }
 }
@@ -335,6 +387,7 @@ struct IconPickerView: View {
     @State private var folder = FolderStyle()
     @State private var folderPreview: NSImage?
     @State private var dropping = false
+    @State private var hovering = false
 
     private var target: IconTarget { model.target }
 
@@ -373,17 +426,16 @@ struct IconPickerView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 18) {
-            Image(nsImage: PerchIcon.image(for: target.path))
-                .resizable()
-                .interpolation(.high)
+            MovingIcon(path: target.path, image: PerchIcon.image(for: target.path), hovering: hovering)
                 .frame(width: 88, height: 88)
+                .onHoverAlways { hovering = $0 }
                 .overlay(Film.shape(Film.corner(96)).strokeBorder(dropping ? Film.ink : Color.clear, lineWidth: 1).padding(-4))
                 .animation(Film.ease, value: dropping)
                 .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
                     loadURLs(providers) { url in studio.apply(url: url, to: target, source: "file") }
                     return true
                 }
-                .id(dock.customIcons[target.path] ?? "own")
+                .id(dock.customIcon(for: target.path) ?? "own")
                 .accessibilityLabel("Icon of " + target.name)
             VStack(alignment: .leading, spacing: 6) {
                 Text(target.name)
@@ -393,7 +445,7 @@ struct IconPickerView: View {
                 HStack(spacing: 8) {
                     Button("Choose File…", action: chooseFile)
                     Button("Paste", action: paste)
-                        .disabled(!NSPasteboard.general.canReadObject(forClasses: [NSImage.self], options: nil))
+                        .disabled(!NSPasteboard.general.canReadObject(forClasses: [NSImage.self], options: nil) && copiedFile == nil)
                     if studio.isCustom(target.path) {
                         Button("Reset") { studio.reset(target) }
                     }
@@ -408,7 +460,7 @@ struct IconPickerView: View {
     @ViewBuilder
     private var status: some View {
         if let note = studio.note(target.path) {
-            Label(note.text, systemImage: note.warning ? "exclamationmark.triangle.fill" : "checkmark")
+            Label(note.text, systemImage: note.warning ? "exclamationmark.triangle.fill" : note.busy ? "hourglass" : "checkmark")
                 .font(.system(size: 12))
                 .foregroundStyle(note.warning ? Film.ink : Film.secondary)
         } else {
@@ -482,17 +534,22 @@ struct IconPickerView: View {
 
     private func chooseFile() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image, .icns]
+        panel.allowedContentTypes = [.image, .icns, .movie]
         panel.prompt = "Use as Icon"
-        panel.message = "A picture for " + target.name
+        panel.message = "A picture, a GIF or a short film for " + target.name
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url { studio.apply(url: url, to: target, source: "file") }
     }
 
+    /// A picture or a film copied in Finder.
+    private var copiedFile: URL? {
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return urls?.first.flatMap { IconFilm.reads($0) ? $0 : nil }
+    }
+
     private func paste() {
         let board = NSPasteboard.general
-        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           let url = urls.first, IconStudio.image(at: url) != nil {
+        if let url = copiedFile {
             studio.apply(url: url, to: target, source: "file")
         } else if let picture = board.readObjects(forClasses: [NSImage.self], options: nil)?.first as? NSImage {
             var rect = CGRect(x: 0, y: 0, width: 1024, height: 1024)
@@ -562,6 +619,7 @@ struct IconsPane: View {
         SettingsForm {
             SettingsSection {
                 FeatureToggle("icons")
+                FeatureToggle("icons.motion")
             }
             SettingsSection("Apps and Folders") {
                 Group {
@@ -575,6 +633,7 @@ struct IconsPane: View {
                 }
                 .disabled(!studio.enabled)
             }
+            AssistantSettings()
         }
         .task { installed.load() }
     }

@@ -11,11 +11,16 @@ System Settings > Privacy & Security > Open Anyway, and open Perch again.
 - Widgets: dot-matrix, digital and Numerals clocks and a time converter; date, month, days left, Daylight, next events;
   a system monitor (CPU, GPU, memory, temperature and fan); CPU, memory, network, disk, battery, memory and CPU by app;
   now playing (Music and Spotify); Pomodoro, Focus and background sound; weather; the total of a Calculator sheet
+- Widgets that open: rest the pointer on a clock, date, weather, music or system widget and it grows into a card out of
+  the bar. The card of the time converter has a globe: click any place on Earth to put its time on the tile. The other
+  clocks have the globe too, and share one list of cities
+- Looks: dark and light, six bright colors, four deep ones, or the colors of the wallpaper
 - Apps and folders: pinned apps in any order with spacers, an Active Apps tile for open apps that are not pinned,
   app groups (up to nine apps behind one tile), folder tiles with thumbnails, Downloads, file shelf, Trash, Shortcuts menu
 - Spaces: several whole docks (tiles, pinned apps, colors) with a numbered switcher and global keys
-- Look: Dark or Light, or greys matched to the wallpaper, with the border of the bar and the strength of the tiles;
-  a picture of your own for any app or folder in the dock, and folders in a color with a symbol or an emoji
+- Also yours to set: the border of the bar and the strength of the tiles; a picture of your own for any app or folder in the
+  dock, still or animated, and folders in a color with a symbol or an emoji
+- Assistants: ChatGPT, Codex and Claude Code can draw an icon, animated if you like, and put it in the dock
 - Window previews: hover an open app to see its windows; click one to bring it forward
 - Notch panel: a black panel at the top of the display (it grows out of the notch of a MacBook, and is a small pill
   on any other display) with live activities, short notices, widgets, a file shelf with quick actions, clipboard
@@ -117,7 +122,8 @@ process with no menu bar icon, which quits when Perch does. `Scripts/wheel.sh` b
 `vendor/Perch Wheel.app` (not in git) from that repository on its `perch-embed` branch, by default at `../grape`.
 It works on a copy of the source, where it writes Perch for the app's name in everything a person reads and
 puts Perch's look over the windows: `Wheel/skin/tokens.css` takes the place of the colors (black glass and white
-type for the wheel, the notices, the options panel and the shelf, with the accent of the dock's palette), and
+type for the wheel, the notices, the options panel and the shelf, with the accent of the dock's palette, or Perch's
+orange where that is too dark), and
 `Wheel/skin/settings.css` lays the settings window out as System Settings, in light and dark. The script needs
 Rust and pnpm, and the wheel's own FFmpeg, ffprobe, bsdtar and PDFium, which `--sidecars-from <app>` takes from
 an app built from a release of that repository the first time. `build.sh` copies `vendor/Perch Wheel.app` into
@@ -127,16 +133,94 @@ GPL program and stays a separate executable, with its license texts in the helpe
 it when no other Perch is open. While the same wheel is open as an app of its own (Grape.app), the one in Perch
 waits, so two wheels never open on one drag.
 
+### Swoop
+
+Say or type what you want done, and Swoop does it on the screen in front of you: it looks at the display, clicks,
+types, scrolls, and opens apps and pages until it is done or has the answer. The switch is in Settings, Swoop, and
+it is off until you turn it on. It works with Claude, ChatGPT or DeepSeek, whichever you choose there and have an API
+key for, and it needs Screen Recording and Accessibility.
+
+- Hold Control and Option and speak, or press Control-Option-S and type. In the launcher there are Ask Swoop and
+  Stop Swoop, and Ask Swoop stands under words already typed there. Speaking uses the speech model of Dictation.
+- A box at the bottom of the display shows what it is at, and a ring shows where it clicks. Speak or press the key
+  again while it works to tell it more. A request within three minutes of the last one goes on from there.
+- Esc stops it. So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from
+  Perch, and only a click or the Stop button ends it; the box says so. While it asks you something, Esc means no, and
+  your clicks and keys stop nothing.
+- Before it sends, posts, submits, deletes, pays, signs, installs, quits an app or runs a line in a terminal, it asks.
+  Perch looks at the name of the button under the click and at the field that has the keyboard, whatever the model
+  thinks. A button without a name, or one painted on a canvas, can get by. One yes to quitting an app, or to a change in
+  System Settings, holds for the rest of the request; logging out, restarting and shutting down are asked about each
+  time. The switch for these questions leaves the one before it pays in place.
+- It does not type, paste or press Return in a password field, as far as the app says that it is one. Password managers and the questions macOS asks about
+  permissions are left out of the pictures and never clicked. It does not click Perch's own windows.
+- Swoop is not among the commands the AI answers in the launcher can run.
+
+Each step sends a picture of the display, your request, the time, and the name of the app and window in front to the
+service you chose, under your own key and at your own cost. A password manager in front is named, but its window is not.
+The sound of your voice stays on the Mac.
+
+- Claude (Anthropic): Opus 5.6 is the default; Sonnet and Haiku cost less. Anthropic keeps what is sent to Opus for 30
+  days.
+- ChatGPT (OpenAI): GPT-6.2 Sol, GPT-6.3 Astra, GPT-6.1 Terra or GPT-6 Luna. The key needs credit of its own at
+  OpenAI: a ChatGPT plan does not include it. OpenAI may keep what is sent for up to 30 days to look for abuse.
+- DeepSeek: DeepSeek Flash. Its guide does not say how it counts places in a picture, so the first time after Perch
+  starts it is shown a square and asked to click it, and gets no pointer when it misses. DeepSeek keeps what it is sent
+  in China.
+
+The keys are in the Keychain. Claude's and DeepSeek's are the ones the launcher's AI answers use.
+
+The idea is [Freefall](https://github.com/walidboulanouar/freefall)'s (MIT license). The code is Perch's own, and
+Freefall does not have to be installed. `Perch --swoop-check` prints what is allowed and what is missing, and takes
+one picture that is neither kept nor sent.
+
 ## Editing the dock
 
 Right-click the bar and choose Edit Dock. Tiles wiggle, each gets a remove button, and they can be dragged to a new
-place. Add Widgets opens the library: every tile with a live preview, and nine presets (a preset replaces the tiles
+place. Add Widgets opens the library: every tile with a live preview, and twelve presets (a preset replaces the tiles
 and colors of the current Space; Undo puts them back). Right-click a tile for its size. Drag a folder from Finder
 onto the bar to add it as a folder tile. Right-click a pinned app for Move to Group and Customize Icon.
+
+Rest the pointer on a clock or the time converter to open its card. Drag the globe to turn it, scroll to come nearer,
+and click a place to add it; on open land or at sea the time zone of that spot is used. A card holds four cities, and a
+new one takes the place of the last. Click a city first to replace that one, or type a name in Add City. Drag the small
+curve to try another time. The globe works without a connection. The cards can be turned off in Settings, Behavior.
 
 The layout is saved in `~/Library/Application Support/Perch/layout.json`. Custom icons are in the same folder.
 
 The notch panel's + menu has Presets for the panel.
+
+## Icons
+
+Right-click an app or a folder in the dock and choose Customize Icon, or use Settings > Icons. Choose File, Paste, or
+drop a file on the picture. Only Perch shows the new icon: Finder, Launchpad and the app itself stay as they are.
+Paste takes an animated picture as a file copied in Finder. A GIF copied from a web page comes in still, so save it first.
+
+A GIF, an animated PNG, WebP or HEIC, or a film (MP4, MOV, M4V) becomes an animated icon. It rests on its first frame,
+plays once when the pointer comes to it, and rests again. In an app group and in Active Apps it plays once the tile is
+open. Up to 6 seconds and 120 frames are kept. A square that fills its frame is cut to the rounded square of a Mac icon;
+one with a transparent background keeps its own outline. The film is made into small pictures once, when you choose it,
+so an icon at rest takes no processor time. Reduce Motion keeps every icon still, and so does switching off Settings >
+Icons > Play animated icons under the pointer.
+
+### Icons from an assistant
+
+Settings > Icons > Assistants connects ChatGPT, Codex or Claude Code. Then ask, for example, "Make an animated icon for
+Finder and put it in my Perch dock". The assistant draws the icon with code of its own and hands Perch the file; it can do
+one app or all of them, and put the originals back.
+
+- ChatGPT and Codex: Perch adds a table to `~/.codex/config.toml`, which both read, and keeps a copy of the file as it
+  was in `config.toml.before-perch`. Open them again after connecting. ChatGPT in a browser cannot reach a Mac.
+- Claude Code: Perch runs `claude mcp add` for you, at the user scope. If you set `CLAUDE_CONFIG_DIR` in `~/.zshrc`, Perch
+  does not see it. Run `claude mcp add --scope user perch -- "/Applications/Perch.app/Contents/MacOS/Perch" --mcp` in
+  Terminal then, and turn on "Let assistants change icons" yourself.
+- Anything else that starts local MCP servers: Copy Command gives the line, `"/Applications/Perch.app/Contents/MacOS/Perch" --mcp`.
+
+"Let assistants change icons" is off until you turn it on or connect one. While it is off, Perch answers nobody. While
+it is on, a program on this Mac can read from Perch the names, places and icons of your apps, of the folders in your dock
+and of any other folder whose icon you changed or that it names, and change these icons in Perch, nothing else. Perch
+sends nothing anywhere for this, but the assistant sees what it asks for, and what an assistant sees goes to its maker. An
+icon it replaces is not kept: a picture you chose yourself is gone from Perch once an assistant puts another in its place.
 
 ## Apps, links and spacers
 
@@ -148,18 +232,18 @@ without a line. Separate the Pinned Apps into Tiles, in the same menu, turns an 
 
 ## Displays
 
-With Dock > A dock on every display, each display other than the main one gets a dock that shows a Space of
+With Settings > Behavior > A dock on every display, each display other than the main one gets a dock that shows a Space of
 its own, so its tiles, apps and colors can differ. A display seen for the first time takes a Space no display
 shows, or a copy of the current one. Right-click that dock to add widgets, or to show another Space there. A Space
 is on one display at a time: showing it somewhere else trades the two.
 
 ## The notch panel
 
-The panel is on by default (Settings > Notch, or the menu bar icon, turns it off). At rest it is black and
+The panel is on by default (Settings > Panel, or the menu bar icon, turns it off). At rest it is black and
 the size of the notch, so it reads as part of the display. Rest the pointer on it, or click it, and it opens.
 Move the pointer away or press Escape and it closes. Dragging files onto it opens the shelf.
 
-- The panel springs open once the pointer has rested on it for 0.12 seconds (Settings > Notch, from 0 to 0.5), and
+- The panel springs open once the pointer has rested on it for 0.12 seconds (Settings > Panel, from 0 to 0.5), and
   closes 0.25 seconds after the pointer leaves. Both start over when the pointer crosses the edge, so brushing past
   the notch moves nothing. While a timer runs it waits 0.55 seconds, so its buttons can be reached.
 - At rest: the artwork and moving bars of the music sit beside the notch, and dim once it has been paused for two
@@ -238,12 +322,13 @@ Command-9 open the first nine panes. The window can be made taller.
 | General | The switch for Perch's dock, hide the system Dock, open at login, the menu bar icon, the screen time count |
 | Features | One switch for every part of Perch that can be turned off |
 | Cleaner | Opens Perch Cleaner, a graphite window in the style of the Perch film, with a module for each job. Cleanup: caches, logs, leftovers of deleted apps, Xcode and developer caches, Homebrew, the Trash and purgeable space. Applications: every app with its size, source, last use and what it runs on; uninstall, reset, the leftovers of apps already gone, and updates. Every path is listed before anything moves to the Trash. Also the places it skips and Full Disk Access. Clean Up tools in the menu bar panel and the launcher: Perch Cleaner, Uninstall an App, App Updates. Notices (Features › Notices): app updates once a week, off by default; a click on it opens Updates, and a click on the full-disk alert opens Cleanup |
-| Dock | Size, magnification, auto-hide, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
+| Behavior | Size, magnification, auto-hide, widgets that open into cards, open apps, a dock on every display, middle, ⇧ and ⌥ clicks on its tiles |
 | Appearance | Palettes, colors from the wallpaper, the border of the bar, tile strength, one color for every gauge |
-| Pinned Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
+| Icons | New icons for apps and folders, whether animated ones play, the assistants that may change them |
+| Apps | Pinned apps and spacers (drag to reorder), app groups, the shortcuts of the Shortcuts tile, a copy of the system Dock layout |
 | Widgets | The tiles of this Space and their sizes, clock format, weather by location or city, units |
 | Spaces | Spaces and the keys that switch them |
-| Notch | The panel, the pill, its look, live activities, the Claude Code hooks |
+| Panel | The panel, the pill, its look, live activities, the Claude Code hooks |
 | Notices | The banners that drop from the notch |
 | Clipboard | Clipboard history, screenshots, the apps left out, text from the screen |
 | Now Playing | The music tile, card and player styles, song colors, the Spotify queue |
@@ -251,6 +336,8 @@ Command-9 open the first nine panes. The window can be made taller.
 | Daylight | Ranges of hours, remaining or elapsed, the readout in the menu bar, the notice and the shortcut when a range ends |
 | Windows | The window switcher on Command-Tab, window tiling and its keys |
 | Launcher | Search, commands, snippets and AI answers, in place of Spotlight |
+| Dictation | Speaking in place of typing: its keys, the speech model and its download, the microphone |
+| Swoop | Doing what you say or type on the screen: its keys, the model, what it asks about first, permissions, what leaves the Mac |
 | Screenshots | The screenshot tool and its keys, in place of Command-Shift-3, 4 and 5; the editor after each capture, the pointer, older screenshots into a folder, Open Latest Screenshot |
 | Finder | Cut and paste for files, New File in the right-click menu, keys in Finder (Return, Delete, Esc, ⌘V as a file, ⇧⌘T, ⌘Q), middle click in the sidebar, column widths, Finder and the terminal on a key, invert, move and copy to a folder |
 | Wheel | The wheel that converts a file while you drag it, and the door to its keys, folders and shortcuts |
@@ -261,14 +348,17 @@ Command-9 open the first nine panes. The window can be made taller.
 | Tools | Window fixes, window buttons, moving windows with keys held, minimized windows, the clipboard, AirDrop and Downloads, the keys of the tools |
 | Calculator | The switch for the calculator, How to Use (a worked sheet, the clicks and keys of the window, and a button that opens the sheet in the calculator), its window kept above the others, the total at the foot, whether a divider ends the names above it, the definition sheet, the sheet of the Dock tile, the key that opens the calculator |
 | Carrier | Pictures from a phone to this Mac |
-| Permissions | Screen Recording, Accessibility, control of Spotify and Music, folders, Full Disk Access, Calendar |
+| Portal | How a picture from the phone arrives on the screen |
+| Menu Bar | The menu bar icon and the panel it opens, the readings beside it, the alerts |
+| Permissions | Screen Recording, Accessibility, the microphone, control of Spotify and Music, folders, Full Disk Access, Calendar |
 
 Every part of Perch can be switched off. The Features pane lists all the switches in one place: the dock and its
-extras, the notch panel and each of its tabs, the live activities, each notice, the clipboard
-history, the listening log, the window switcher, tiling, the launcher and its AI answers, snippets, the screenshot
-tool, the Finder additions, the calculator, Carrier, the menu bar icon and the screen time count. The other panes show the
-same switches beside the rest of each part's settings. A new user sees the Features pane first. With the menu bar
-icon off, open Perch again (from Applications or Spotlight) to bring up Settings.
+extras, the notch panel and each of its tabs, the live activities, each notice, the clipboard history, the listening
+log, the window switcher, tiling, the launcher and its AI answers, snippets, Dictation, Swoop, the wheel, Daylight,
+custom icons and the assistants that may change them, the screenshot tool, the Finder additions, the calculator,
+Carrier, the small tools, the menu bar icon and the screen time count. The other panes show the same switches beside
+the rest of each part's settings. A new user sees the Features pane first. With the menu bar icon off, open Perch
+again (from Applications or Spotlight) to bring up Settings.
 
 The keys that switch Spaces are Control-Command-Left and Right by default. They are registered only while there is
 more than one Space. Command-Left and Right can be chosen too, but they then stop moving the cursor in text in every app.
@@ -323,6 +413,9 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Accessibility (also) | The options that read or change keys and clicks (Finder keys, window buttons, moving windows, ⌘Q and ⌘W, Delete in Safari, trackpad clicks), Notification Center, menu bar items, Copy Link in Notes | Those options wait and take no key |
 | Automation (Finder, Mail) | ⌘V as a file, move and copy to a folder, invert, reopened windows, ⌘Q in Finder; the link of a Mail message | That one action says where to allow it |
 | Screen Recording (also) | Capture and Translate, scanning a code on the screen | The box asks for it first |
+| Screen Recording and Accessibility (also) | Swoop, to see the screen and to click and type | Swoop says what is missing and does nothing |
+| Microphone | Dictation, and speaking to Swoop | Neither hears you; Swoop still takes typed requests |
+| Camera | The camera mirror | The mirror stays empty |
 
 While an app holds secure input (a password field, some terminals), keys pass Perch by. The Permissions pane says so
 while it lasts.
@@ -336,13 +429,29 @@ Perch keeps everything on the Mac, with these exceptions:
 
 - The Weather tile sends the place to Open-Meteo: the city (then its coordinates), or with the location setting on,
   where the Mac is, rounded to about a kilometer. Apple's geocoder names the town for that rounded place.
-- Now Playing loads a Spotify track's artwork from Spotify.
+- Now Playing loads a Spotify track's artwork from Spotify. Up Next asks Spotify for the queue, if you sign in with a
+  Client ID of your own.
 - Lyrics, only while they are showing, send the title, artist, album and length of the track to LRCLIB.
 - Link previews in the clipboard history, off unless you turn them on, open the copied address.
 - Capture and Translate uses the translation built into macOS. A language it does not have yet is downloaded by macOS.
+- Swoop, off unless you turn it on, sends a picture of the display, your request, the time, and the name of the app and
+  window in front to Anthropic, OpenAI or DeepSeek, whichever you chose for it, for each step it takes.
+- AI answers in the launcher, with a key of your own, send your question to Anthropic or DeepSeek, with what the command
+  was given to work on and what the model looked up on the Mac to answer, such as file names.
+- A link tile fetches the picture of its site once, from the site itself.
 - A sum that turns one currency into another or adds two of them, in the launcher or the calculator, asks
   open.er-api.com for the rates and, once it has them, not again for twelve hours. The request is the same every time
   and holds nothing you wrote.
+- Perch asks GitHub once a day whether there is a newer version, and downloads that version, and the speech model of
+  Dictation, from GitHub when you say so.
+- Updates in Perch Cleaner asks the App Store and the makers of your apps for their newest versions, when it is opened or
+  when its weekly notice is on.
+- The speed test in the menu bar panel, when you press it, sends and fetches test data at Apple, with the tool built
+  into macOS.
+- The license is checked at maxwellolander.site, see License.
+
+A connected assistant is the other way out: Perch sends nothing for it, but what the assistant reads from Perch goes to
+the assistant's maker (see Icons).
 
 Temperature and fan speed are read from the SMC, graphics load from the IORegistry. A Mac that does not report one
 of them shows its thermal state, or "--", instead.
@@ -380,6 +489,10 @@ the Dock as it found it on quit.
 
 - `Sources/Perch/DockController.swift`: dock window, placement, auto-hide
 - `Sources/Perch/DockModel.swift`: pinned apps, spacers, open apps, custom icons
+- `Sources/Perch/Icons.swift`: the picker, the folder maker and the Icons pane. `IconFilm.swift`: icons that move, from
+  the file to the frames in the dock. `IconFilmCheck.swift`: their checks
+- `Sources/Perch/AssistantServer.swift`: what an assistant sees of Perch, an MCP server (`Perch --mcp`).
+  `AssistantDoor.swift`: its way to the running Perch, and the buttons that connect an assistant
 - `Sources/Perch/Layout.swift`: tiles, Spaces, palettes and presets as data, saved as JSON
 - `Sources/Perch/Migrations.swift`: the legacy tile table, so a saved layout or notch panel still reads after a tile
   kind is retired, `--layout-check`, and the heal that runs once at launch: it puts back what features that left
@@ -387,6 +500,10 @@ the Dock as it found it on quit.
 - `Sources/Perch/DockView.swift`: the bar. `TileChrome.swift`: what every tile shares (colors, shell, gauges, edit mode)
 - `Sources/Perch/DotMatrix.swift`: the dot renderer behind the clock, the day grids and the dot glyphs
 - `Sources/Perch/SystemStats.swift`, `StatsWidgets.swift`: sensors and the system tiles
+- `Sources/Perch/HoverCards.swift`, `HoverCardViews.swift`: the cards that widgets open into: their window and shape,
+  and what each holds
+- `Sources/Perch/Globe.swift`, `GlobeView.swift`, `GlobeData.swift`: places, time zones and the sun as plain
+  calculation; the globe; its data, written by `Scripts/make-globe-data.py`
 - `Sources/Perch/TimeWidgets.swift`, `Widgets.swift` (music), `Pomodoro.swift`, `Weather.swift`, `Extras.swift` (background sound)
 - `Sources/Perch/FolderTiles.swift`, `Tiles.swift`, `Shelf.swift`: apps, folders and utility tiles
 - `Sources/Perch/Spaces.swift`, `Library.swift`: Space switcher and keys, widget library
@@ -409,6 +526,9 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
 - `Sources/Perch/TweakKit.swift`: what the smaller options share: focus checks, the app in front, other apps' settings kept and put
   back (with the helper that outlives a crash), and their commands and features
+- `Sources/Perch/Swoop*.swift`: Swoop. `Swoop.swift` is what a person sees of it (the keys, the box, the pane),
+  `SwoopBrain.swift` the talk with the model and the loop, `SwoopHands.swift` the pictures, clicks and keys,
+  `SwoopRules.swift` what it asks about first and what it stays out of
 - `Sources/Perch/FinderTweaks.swift`: the keys in Finder (one key tap, with cut and paste), Finder windows, column widths
 - `Sources/Perch/WindowClicks.swift`: window buttons and moving windows (one mouse tap), minimized windows,
   the window commands, clicks on Perch's dock
@@ -444,7 +564,7 @@ each style, an open folder and a focus session (`*-focus.png` the pill, `*-focus
 | `--edit` | Edit mode |
 | `--dock-only` | Only `dock.png` |
 | `--demo-focus` | A focus session under way, for the Focus tile (`--tiles focus,focus:wide --dock-only`) |
-| `--shots focus` | Only the notch, music and folder pictures whose name has that text in it |
+| `--shots focus` | Only the notch, music, card and folder pictures whose name has that text in it (`--shots card-`, `--shots look-`) |
 
 Any plain setting can be tried without saving it: `-iconSize 44`, `-showSpaces NO`.
 
@@ -474,11 +594,11 @@ compares the rows with the lists written in the script. Run the checks outside t
 last opened, size) and checks the Mach-O reader. `--updates-check` checks the version and appcast readers on
 made-up input, then runs the real check.
 
-Updates in Perch Cleaner is the one part of it that uses the network, and only when Updates is opened: it reads each
-Sparkle app's own appcast (the `SUFeedURL` in its Info.plist) and asks `itunes.apple.com` about App Store apps, at
-most six requests at a time, and keeps the answer for 12 hours. Homebrew apps are asked of Homebrew. Nothing is
-downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at the app, and Homebrew
-updates casks after a question that shows the command.
+Updates in Perch Cleaner is the one part of it that uses the network, and only when Updates is opened or its weekly
+notice is on: it reads each Sparkle app's own appcast (the `SUFeedURL` in its Info.plist) and asks `itunes.apple.com`
+about App Store apps, at most six requests at a time, and keeps the answer for 12 hours. Homebrew apps are asked of
+Homebrew. Nothing is downloaded: a Sparkle app is opened so it offers its own update, the App Store opens at the app,
+and Homebrew updates casks after a question that shows the command.
 
 `--calc-check` works every example of the calculator's language, with fixed rates and in US English, then checks the foot, the
 sheet file, the pads taken over from the Scratchpad, the definition sheet, copying and saving, and references. It
@@ -489,13 +609,16 @@ made-up sheets with fixed rates, never your own, and writes pictures of the wind
 Dock tile. The pictures are drawn from the window itself, so nothing of the desktop is in them. With `--press` it
 takes fewer pictures of the window, the ones the website and the What's New page are made from.
 
+`--icon-film-check /some/folder` draws small films, makes icons of them in that folder and reads them back, then asks the
+assistants' server its questions. It prints PASS or FAIL for each and exits 1 if any failed. No icon of Perch changes.
+
 ## Live status, focus and more
 
 - Now tab of the panel, and marks beside the notch: Claude Code sessions (working, done, needs permission; a click
   brings the terminal forward), a screen recording Perch started (red dot, time, stop), a focus session, a sleep
   timer. The Now tab also says whether the camera and the microphone are in use, with the app using the microphone
   and a mute switch.
-- Claude Code: Settings > Notch > Claude Code adds or removes three hooks in `~/.claude/settings.json`.
+- Claude Code: Settings > Panel > Claude Code adds or removes three hooks in `~/.claude/settings.json`.
   Other hooks stay; the file is written again in sorted form and a copy of it as it was is kept as
   `settings.json.before-perch`. The hooks write one small file per session in `Application Support/Perch/Claude`.
 - Focus session: 25, 50, 90 minutes or your own; a blocked app that comes to the front is hidden, and so is Safari

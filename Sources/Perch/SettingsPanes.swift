@@ -138,6 +138,9 @@ struct DockPane: View {
                     isOn: $prefs.previews
                 )
             }
+            SettingsSection("Widgets") {
+                ToggleRow(title: "Widgets open into a card under the pointer", isOn: $prefs.hoverCards)
+            }
             SettingsSection("Displays") {
                 ToggleRow(
                     title: "A dock on every display",
@@ -163,7 +166,9 @@ struct AppearancePane: View {
                 // Each choice shows this Space's own bar in its colors, on the wallpaper.
                 let tiles = store.visibleTiles(editing: false, playing: true)
                 let matched = wallpaper.image.flatMap { Palette.matching($0) }
-                HStack(alignment: .top, spacing: 12) {
+                let deep = wallpaper.image.flatMap { Palette.tinted($0, bright: false) }
+                let bright = wallpaper.image.flatMap { Palette.tinted($0, bright: true) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), alignment: .leading, spacing: 14) {
                     ForEach(Palette.all) { palette in
                         PaletteSwatch(name: palette.name, look: palette.look, tiles: tiles, selected: store.look == palette.look) {
                             store.apply(palette)
@@ -173,13 +178,19 @@ struct AppearancePane: View {
                         if let matched { store.setLook { $0 = matched } }
                     }
                     .disabled(matched == nil)
-                    .help(matched == nil ? "Can’t read this wallpaper" : "Colors taken from the wallpaper")
+                    .help(matched == nil ? "Can’t read this wallpaper" : "Greys taken from the wallpaper")
+                    ForEach([("Wallpaper Deep", deep), ("Wallpaper Bright", bright)], id: \.0) { name, look in
+                        PaletteSwatch(name: name, look: look ?? Palette.all[0].look, tiles: tiles, selected: store.look.palette == name) {
+                            if let look { store.setLook { $0 = look } }
+                        }
+                        .disabled(look == nil)
+                        .help(look == nil ? "Can’t read this wallpaper" : "The wallpaper’s own color")
+                    }
                 }
                 .padding(.vertical, 4)
             }
-            // In the film the bar, tiles and accent are greys of the palette, and the bar is solid,
-            // with no shadow, glass or picture. So the tint, tile and accent colors are not shown;
-            // their settings stay saved. The bar's corner is the radius of the Look, which has no
+            // The bar is solid, with no shadow, glass or picture, and its colors come from the
+            // palette. So the tint, tile and accent colors are not shown; their settings stay saved. The bar's corner is the radius of the Look, which has no
             // row here.
             SettingsSection("Bar") {
                 SliderRow(title: "Border", value: $prefs.borderOpacity, range: 0...0.6, display: percent)
@@ -717,7 +728,7 @@ struct PermissionsPane: View {
                     )
                 }
                 SettingsSection("Privacy") {
-                    Text("Leaves this Mac only for: weather (Open-Meteo), Spotify artwork, lyrics (LRCLIB), link previews when on, AI answers (your provider, your key), web searches.")
+                    Text("Leaves this Mac only for: weather (Open-Meteo), Spotify artwork and queue, lyrics (LRCLIB), link previews when on, the pictures of link tiles, AI answers (your provider, your key), Swoop when on (pictures of your screen and your request, to the service you chose), web searches, currency rates, the speed test (Apple), your license, updates of Perch and your apps, and the speech model.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

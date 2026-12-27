@@ -12,9 +12,11 @@ enum AIProvider: String, CaseIterable, Identifiable {
     case claude, deepseek
     var id: String { rawValue }
 
-    var title: String { self == .claude ? "Claude" : "DeepSeek" }
-    var company: String { self == .claude ? "Anthropic" : "DeepSeek" }
-    var keyPage: String { self == .claude ? "https://platform.claude.com/settings/keys" : "https://platform.deepseek.com/api_keys" }
+    /// The same service, as Swoop knows it. The two share its key.
+    var service: AIService { self == .claude ? .claude : .deepseek }
+    var title: String { service.title }
+    var company: String { service.company }
+    var keyPage: String { service.keyPage }
     var defaultModel: String { self == .claude ? "claude-opus-5-5" : "deepseek-flash" }
 
     /// DeepSeek names that its API no longer lists. A setting that still holds one gets the default.
@@ -34,20 +36,20 @@ enum AIProvider: String, CaseIterable, Identifiable {
 enum KeyVault {
     private static let service = "dev.perch.Perch.ai"
 
-    private static func query(_ provider: AIProvider) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: provider.rawValue]
+    private static func query(_ owner: AIService) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: owner.rawValue]
     }
 
     /// True when a key is stored. Asks only for the item's existence, never for the key.
-    static func has(_ provider: AIProvider) -> Bool {
-        var ask = query(provider)
+    static func has(_ owner: AIService) -> Bool {
+        var ask = query(owner)
         ask[kSecReturnAttributes as String] = true
         ask[kSecMatchLimit as String] = kSecMatchLimitOne
         return SecItemCopyMatching(ask as CFDictionary, nil) == errSecSuccess
     }
 
-    static func read(_ provider: AIProvider) -> String? {
-        var ask = query(provider)
+    static func read(_ owner: AIService) -> String? {
+        var ask = query(owner)
         ask[kSecReturnData as String] = true
         ask[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -56,22 +58,22 @@ enum KeyVault {
     }
 
     @discardableResult
-    static func save(_ key: String, for provider: AIProvider) -> Bool {
+    static func save(_ key: String, for owner: AIService) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let data = Data(trimmed.utf8)
         // A key that is there is changed in place, so a failure never leaves no key at all.
-        let status = SecItemUpdate(query(provider) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let status = SecItemUpdate(query(owner) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecSuccess { return true }
         guard status == errSecItemNotFound else { return false }
-        var item = query(provider)
+        var item = query(owner)
         item[kSecValueData as String] = data
-        item[kSecAttrLabel as String] = "Perch AI key (" + provider.title + ")"
+        item[kSecAttrLabel as String] = "Perch AI key (" + owner.title + ")"
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
-    static func remove(_ provider: AIProvider) {
-        SecItemDelete(query(provider) as CFDictionary)
+    static func remove(_ owner: AIService) {
+        SecItemDelete(query(owner) as CFDictionary)
     }
 }
 
@@ -181,7 +183,7 @@ final class AIChat: ObservableObject {
         if holdsForeign { foreign = true }
         let model = provider.model
         var turn = Turn(question: question, provider: provider, model: model)
-        guard let key = KeyVault.read(provider) else {
+        guard let key = KeyVault.read(provider.service) else {
             turn.state = .failed("No API key for " + provider.title + " yet. Add one in Settings, Launcher.")
             turns.append(turn)
             return

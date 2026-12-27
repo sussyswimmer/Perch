@@ -69,6 +69,7 @@ final class DockController {
     /// Takes the dock off the screen, for the switch that turns Perch's dock off.
     func hide() {
         PreviewController.shared.close()
+        HoverCards.shared.close()
         DockUI.shared.editing = false
         panel.orderOut(nil)
     }
@@ -103,7 +104,10 @@ final class DockController {
         guard value != hidden else { return }
         hidden = value
         DockUI.shared.hidden = value
-        if value { PreviewController.shared.close() }
+        if value {
+            PreviewController.shared.close()
+            HoverCards.shared.close()
+        }
         NSAnimationContext.runAnimationGroup { context in
             // Leaving is quicker than arriving, and each eases toward its resting place.
             context.duration = value ? 0.16 : 0.2
@@ -134,6 +138,7 @@ final class DockController {
         } else {
             lastNearPreview = Date()
         }
+        let onCard = HoverCards.shared.tick(mouse)
         guard Prefs.shared.autohide else {
             if hidden { setHidden(false) }
             return
@@ -153,7 +158,7 @@ final class DockController {
         // A preview holds the dock open only while the pointer is on it or on its way to it.
         let onPreview = PreviewController.shared.visibleFrame?.insetBy(dx: -16, dy: -16).contains(mouse) ?? false
         let ui = DockUI.shared
-        let hold = onPreview || Shelf.shared.popoverOpen || model.draggingID != nil
+        let hold = onPreview || onCard || Shelf.shared.popoverOpen || model.draggingID != nil
             || ui.popover != nil || ui.editing || ui.draggingTile != nil || FolderOverlay.shared.isOpen
         if hold || bar.insetBy(dx: -16, dy: -16).contains(mouse) {
             lastInside = Date()
