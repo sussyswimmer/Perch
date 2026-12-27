@@ -458,11 +458,12 @@ enum SwoopRules {
     ///   - look: what an element is, when it matters here, and what is in it.
     ///   - enough: also gets the number of buttons it was asked about before.
     static func gather<Element>(_ chain: [Element], onward: Bool = false, same: (Element, Element) -> Bool, look: (Element) -> (thing: SwoopThing?, inside: [Element]), late: () -> Bool, enough: (SwoopForm, Int) -> Bool) -> SwoopForm {
-        var form = SwoopForm(), left = 400, near = true, others = 0
+        var form = SwoopForm(), left = 400, near = true, alone = false, others = 0
         for (here, up) in zip(chain, chain.dropFirst()) {
             var inside = look(up).inside
             // Of a long list, what is near it.
             if inside.count > 60, let at = inside.firstIndex(where: { same($0, here) }) { inside = Array(inside[max(0, at - 30)..<min(inside.count, at + 30)]) }
+            let at = inside.firstIndex { same($0, here) } ?? 0
             // Each with the part of `up` it is in.
             var queue = inside.filter { !same($0, here) }.enumerated().map { (element: $0.element, part: $0.offset) }, next = 0, share = 120
             var parts = Array(repeating: SwoopForm(), count: queue.count)
@@ -486,21 +487,26 @@ enum SwoopRules {
                 }
             }
             others += parts.reduce(0) { $0 + $1.fields.filter { !collects($0) }.count }
-            if !near { form.pays = parts.contains { closes($0, others) } }
+            if !near {
+                form.pays = parts.contains { $0.fields.contains(where: isCard) } || (alone && others > 1 && parts.dropFirst(at).contains(where: closes))
+                // A Save by itself is the button of this form. What comes after it belongs to something else.
+                if parts.contains(where: { $0.fields.isEmpty && $0.buttons.contains(where: isQuiet) }) { alone = false }
+            }
             if near, enough(form, seen) {
                 guard onward, !form.buttons.dropFirst(seen).contains(where: { click($0) == .pay }) else { break }
                 near = false
+                // With more fields around it, that button is the one of the form.
+                alone = others == 0
             }
             if left == 0 || late() || form.pays { break }
         }
         return form
     }
 
-    /// Whether this part of a page ends a form of many fields and pays: the one with the card, or one with the button
-    /// alone. A "Subscribe" with a field of its own is another form, and among many a "Buy now" is part of a list.
-    private static func closes(_ part: SwoopForm, _ others: Int) -> Bool {
-        if part.fields.contains(where: isCard) { return true }
-        return others > 1 && part.fields.isEmpty && part.buttons.filter { click($0) == .pay }.count == 1
+    /// Whether this part of a page ends a form and pays: one with the button alone. A "Subscribe" with a field of
+    /// its own is another form, and among many a "Buy now" is part of a list.
+    private static func closes(_ part: SwoopForm) -> Bool {
+        part.fields.isEmpty && part.buttons.filter { click($0) == .pay }.count == 1
     }
 
     /// The Paste of a menu, by its name or by the key beside it (SwoopEyes puts it in `hint`).
