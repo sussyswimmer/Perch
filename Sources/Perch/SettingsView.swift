@@ -542,6 +542,7 @@ struct SettingsView: View {
                     .padding(.bottom, 18)
             }
             .frame(height: SettingsMetrics.titleBar + 66)
+            PermissionLines(pane: router.pane)
             paneBody
                 .id(router.pane)
         }

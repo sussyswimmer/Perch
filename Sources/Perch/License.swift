@@ -402,6 +402,7 @@ final class LicenseGate: NSObject, NSWindowDelegate {
 /// Perch runs as an accessory app with no menu bar of its own. AppKit routes ⌘X, ⌘C, ⌘V, ⌘A
 /// and ⌘Z to a text field through the key equivalents of the main menu, so without an Edit
 /// menu those keys do nothing in the launcher, the settings window or the license window.
+/// The same goes for ⌘W, ⌘M, ⌘H and ⌘Q in every window (WindowKeys).
 /// The menu is never drawn; it is only there for its keys. Installed once at launch.
 @MainActor
 enum EditMenu {
@@ -417,9 +418,11 @@ enum EditMenu {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let item = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
-        item.submenu = edit
-        main.addItem(item)
+        for menu in [WindowKeys.shared.appMenu(), edit, WindowKeys.shared.windowMenu()] {
+            let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            main.addItem(item)
+        }
         NSApp.mainMenu = main
     }
 
@@ -439,6 +442,111 @@ enum EditMenu {
         default: return false
         }
         return NSApp.sendAction(action, to: nil, from: nil)
+    }
+}
+
+/// ⌘W, ⌘M, ⌘H and ⌘Q, for the windows a person opens and closes: Settings, the first steps, What's
+/// New, an update, the license. ⌘H and ⌘Q leave the launcher, the notes and the calculator alone:
+/// those take keys while another app is in front, and Perch must not go because of a key meant there.
+@MainActor
+final class WindowKeys: NSObject, NSMenuItemValidation {
+    static let shared = WindowKeys()
+    /// What ⌘H took away, the front window first, until one of these windows is opened again.
+    private var away: [NSWindow] = []
+
+    private override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(comeBack), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(closed), name: NSWindow.willCloseNotification, object: nil)
+    }
+
+    func appMenu() -> NSMenu {
+        let menu = NSMenu(title: "Perch")
+        menu.addItem(withTitle: "Hide Windows", action: #selector(hideWindows), keyEquivalent: "h").target = self
+        menu.addItem(withTitle: "Quit Perch", action: #selector(quit), keyEquivalent: "q").target = self
+        return menu
+    }
+
+    func windowMenu() -> NSMenu {
+        let menu = NSMenu(title: "Window")
+        menu.addItem(withTitle: "Close", action: #selector(closeWindow), keyEquivalent: "w").target = self
+        menu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        return menu
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // A question on the screen is answered first.
+        guard NSApp.modalWindow == nil, let window = NSApp.keyWindow else { return false }
+        switch menuItem.action {
+        case #selector(closeWindow): return window.styleMask.contains(.closable) && !updating(window)
+        case #selector(hideWindows): return hides(window)
+        case #selector(quit): return Self.ordinary(window.styleMask)
+        default: return true
+        }
+    }
+
+    /// True for a window of its own, false for the panels that float over other apps.
+    static func ordinary(_ style: NSWindow.StyleMask) -> Bool {
+        style.contains(.titled) && !style.contains(.nonactivatingPanel)
+    }
+
+    /// An update on its way in. A ⌘W pressed out of habit would throw the download away; the red
+    /// button and Cancel still do.
+    private func updating(_ window: NSWindow) -> Bool {
+        guard window === UpdateWindow.shared.window else { return false }
+        switch Updater.shared.phase {
+        case .downloading, .installing: return true
+        default: return false
+        }
+    }
+
+    /// Does what the red button does.
+    @objc private func closeWindow() {
+        NSApp.keyWindow?.performClose(nil)
+    }
+
+    /// The same way out as Quit Perch in the menu bar, so the system Dock comes back too.
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: Hiding
+
+    private func hides(_ window: NSWindow) -> Bool {
+        Self.ordinary(window.styleMask) && !window.styleMask.contains(.fullScreen) && window.attachedSheet == nil && !window.isSheet
+    }
+
+    /// Hiding the whole app would take the dock and the notch along. Only the windows go, and the
+    /// app that was in front before gets the keyboard back.
+    @objc private func hideWindows() {
+        let shown = NSApp.windows.filter { $0.isVisible && hides($0) }.sorted { $0.orderedIndex < $1.orderedIndex }
+        let gone = shown + away.filter { !shown.contains($0) }
+        // The keyboard passes on as they go, and a window that gets it then must not bring them back.
+        away = []
+        shown.forEach { $0.orderOut(nil) }
+        away = gone
+        guard let next = NSWorkspace.shared.menuBarOwningApplication, next != .current else { return }
+        NSApp.yieldActivation(to: next)
+        next.activate(options: [])
+    }
+
+    /// Puts the windows back behind the one that was opened. A question, the player and the box for
+    /// text on the screen bring Perch forward too, over the app a person works in: they call for none.
+    @objc private func comeBack(_ notification: Notification) {
+        guard let front = notification.object as? NSWindow, !(front is NSPanel), Self.ordinary(front.styleMask) else { return }
+        let back = away.filter { !$0.isVisible }
+        away = []
+        var above = front
+        for window in back {
+            window.order(.below, relativeTo: above.windowNumber)
+            above = window
+        }
+    }
+
+    /// A window that closed in the meantime stays closed.
+    @objc private func closed(_ notification: Notification) {
+        away.removeAll { $0 === notification.object as? NSWindow }
     }
 }
 

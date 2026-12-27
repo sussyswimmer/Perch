@@ -346,7 +346,9 @@ for its menu. With Reduce Motion on, the panel fades in instead of growing.
 
 The settings window is laid out as System Settings is: panes in a sidebar, each setting a row in a group. The
 search field above the sidebar finds a setting by its name, and Command-F puts the cursor there. Command-1 to
-Command-9 open the first nine panes. The window can be made taller.
+Command-9 open the first nine panes. The window can be made taller. ⌘W, ⌘M and ⌘Q do in it what they do in
+any app. ⌘H puts Perch's windows away and leaves the dock and the notch where they are. The windows come back
+with the next one you open.
 
 | Pane | What it holds |
 | --- | --- |
@@ -449,6 +451,10 @@ permissions (`tccutil reset All dev.perch.Perch`), so macOS asks again and the s
 | Screen Recording and Accessibility (also) | Swoop, to see the screen and to click and type | Swoop says what is missing and does nothing |
 | Microphone | Dictation, and speaking to Swoop | Neither hears you; Swoop still takes typed requests |
 | Camera | The camera mirror | The mirror stays empty |
+
+While a switch is on without the permission it needs, a line at the top of its pane in Settings says so, with a button
+to allow it. The line goes by itself once the permission is there. macOS does not tell an app whether System Audio
+Recording or Files and Folders is allowed, so those two have no such line.
 
 Switch Accessibility off while Perch runs and those options let go of the keys and clicks within a second or two.
 They start again by themselves when it is back on.
@@ -566,6 +572,7 @@ same ones, and a later launcher can too. The panel's own tiles are in `notch.jso
 - `Sources/Perch/Previews.swift`: window previews (ScreenCaptureKit) and window actions (Accessibility)
 - `Sources/Perch/SettingsView.swift`, `SettingsPanes.swift`, `Prefs.swift`: settings
 - `Sources/Perch/FeatureSwitches.swift`: the list of every part that can be switched off, what each switch does, and the Features pane
+- `Sources/Perch/FeaturePermissions.swift`: the permissions those switches wait for, and the line in Settings while one is missing
 - `Sources/Perch/TweakKit.swift`: what the smaller options share: focus checks, the app in front, other apps' settings kept and put
   back (with the helper that outlives a crash), and their commands and features
 - `Sources/Perch/Swoop*.swift`: Swoop. `Swoop.swift` is what a person sees of it (the keys, the box, the pane),
