@@ -107,7 +107,8 @@ final class DockModel: ObservableObject {
     /// styles by the time of day.
     private func refreshStyle() {
         let now = Self.style()
-        guard now != style else { return }
+        ProofTrace.icons(now)
+        guard now != style, !ProofTrace.still else { return }
         style = now
         forgetIcons()
         IconStudio.shared.objectWillChange.send()

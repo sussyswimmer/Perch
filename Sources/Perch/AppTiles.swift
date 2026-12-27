@@ -466,7 +466,9 @@ struct SoloAppTile: View {
         // Window previews open over the main dock, where the icon's place on screen is known. The dock
         // may still be on its way up to the pointer.
         let place = DockController.shared.place
-        guard inDock, DockController.shared.panel.isVisible, place.contains(NSEvent.mouseLocation) else { return }
+        let mouse = NSEvent.mouseLocation, now = DockController.shared.panel.frame
+        ProofTrace.say("BLOCK inDock \(inDock) frame \(now) \(now.contains(mouse)) place \(place) \(place.contains(mouse)) mouse \(mouse)")
+        guard inDock, DockController.shared.panel.isVisible, (ProofTrace.old ? now : place).contains(mouse) else { return }
         let lift = prefs.magnify ? t.h * (prefs.magnifyScale - 1) : 0
         previews.iconEntered(
             id: item.id,

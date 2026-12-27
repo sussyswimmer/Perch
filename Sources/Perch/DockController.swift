@@ -53,6 +53,7 @@ final class DockController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.displaysChanged() }
         }
+        ProofTrace.watch()
         timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -137,6 +138,7 @@ final class DockController {
     private func setHidden(_ value: Bool) {
         guard value != hidden else { return }
         hidden = value
+        ProofTrace.say("HIDDEN \(value) mouse \(NSEvent.mouseLocation)")
         DockUI.shared.hidden = value
         if value {
             PreviewController.shared.close()
@@ -160,7 +162,7 @@ final class DockController {
             DockUI.shared.draggingTile = nil
         }
         let mouse = NSEvent.mouseLocation
-        HoverTracker.TrackingView.check(panel, shown: !hidden && abs(panel.frame.minY - place.minY) < 1)
+        ProofTrace.timed { HoverTracker.TrackingView.check(panel, shown: !hidden && abs(panel.frame.minY - place.minY) < 1) }
         if let pictures = PreviewController.shared.panel, pictures.isVisible { HoverTracker.TrackingView.check(pictures) }
         // Safety net: close a preview the pointer has left, even if a mouse-exit was never delivered.
         if let previewFrame = PreviewController.shared.visibleFrame {
