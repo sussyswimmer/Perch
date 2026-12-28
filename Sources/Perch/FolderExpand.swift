@@ -120,6 +120,8 @@ final class FolderOverlay: ObservableObject {
     /// Called when a Finder folder has been read, so its tile can start to watch it.
     var onLoaded: (() -> Void)?
     private(set) var screenFrame = CGRect.zero
+    /// Where the pane of the open folder is, counted as `local` does.
+    var pane = CGRect.zero
     /// The display the folder is open on.
     private var spot: DisplaySpot?
     private var panel: OverlayPanel?
@@ -309,10 +311,11 @@ struct FolderOverlayView: View {
                     .opacity(overlay.shown ? 1 : 0)
                     .contentShape(Rectangle())
                     .onTapGesture { overlay.close() }
-                    .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                    .onDrop(of: [.fileURL], isTargeted: nil) { providers, place in
                         FolderOverlay.dropped()
-                        // An app dragged out of a group and let go outside the panel leaves the group.
-                        guard case .group(let id) = overlay.request?.source else { return false }
+                        // An app dragged out of a group and let go outside the panel leaves the group. What
+                        // is let go on the panel can arrive here too, and that app stays.
+                        guard case .group(let id) = overlay.request?.source, !overlay.pane.contains(place) else { return false }
                         loadURLs(providers) { url in
                             LayoutStore.shared.edit(id) { $0.paths?.removeAll { $0 == url.path } }
                         }
@@ -465,6 +468,7 @@ private struct FolderSheet: View {
         }
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
         .animation(reduceMotion ? nil : Motion.smooth, value: page)
+        .onChange(of: target, initial: true) { _, new in overlay.pane = new }
         .onAppear {
             overlay.pageCount = pages
             if let folderURL { load(folderURL) }
