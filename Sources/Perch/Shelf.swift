@@ -136,6 +136,6 @@ struct ShelfRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
-        .onDrag { NSItemProvider(object: url as NSURL) }
+        .onDrag { LeavingFile.provider(url) }
     }
 }

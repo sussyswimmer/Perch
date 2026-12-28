@@ -185,11 +185,80 @@ func runProcess(_ path: String, _ args: [String]) -> (status: Int32, output: Str
     return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
 }
 
+/// For the test only: writes a line with the time to a file.
+func proofTrace(_ text: String) {
+    let line = String(format: "%.3f ", Date().timeIntervalSince1970) + text + "\n"
+    let path = "/tmp/perch-trace.log"
+    if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+    guard let file = FileHandle(forWritingAtPath: path), let data = line.data(using: .utf8) else { return }
+    file.seekToEndOfFile()
+    file.write(data)
+    try? file.close()
+}
+
+/// A file or an app on its way out of Perch. For the test: the setting says how the drag is filled.
+@MainActor
+enum LeavingFile {
+    private static var waiting: (url: URL, press: UInt32)?
+    private static let hook: Bool = {
+        guard let own = class_getInstanceMethod(NSView.self, #selector(NSView.beginDraggingSession(with:event:source:))),
+              let ours = class_getInstanceMethod(NSView.self, #selector(NSView.beginLeavingFile(with:event:source:))) else { return false }
+        method_exchangeImplementations(own, ours)
+        return true
+    }()
+
+    static func provider(_ url: URL) -> NSItemProvider {
+        let way = UserDefaults.standard.integer(forKey: "proofDrag")
+        proofTrace("ASKED \(way) \(url.path)")
+        let light = way == 2 || way == 4
+        if way == 1 || way == 2 {
+            proofTrace("HOOK \(hook)")
+            waiting = (url, DraggedApp.presses)
+        }
+        if way == 3 || way == 4 { refill(url, from: NSPasteboard(name: .drag).changeCount, looks: 400) }
+        return light ? NSItemProvider(object: url.path as NSString) : NSItemProvider(object: url as NSURL)
+    }
+
+    static func filled(_ items: [NSDraggingItem]) -> [NSDraggingItem] {
+        proofTrace("BEGINS items \(items.count) waiting \(waiting?.url.path ?? "none")")
+        guard let (url, press) = waiting, let old = items.first else { return items }
+        waiting = nil
+        guard press == DraggedApp.presses else { return items }
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        item.draggingFrame = old.draggingFrame
+        let parts = old.imageComponents
+        item.imageComponentsProvider = old.imageComponentsProvider ?? { parts ?? [] }
+        return [item]
+    }
+
+    private static func refill(_ url: URL, from count: Int, looks: Int) {
+        let board = NSPasteboard(name: .drag)
+        if board.changeCount != count {
+            board.clearContents()
+            board.writeObjects([url as NSURL])
+            proofTrace("REFILLED \(board.changeCount)")
+            return
+        }
+        guard looks > 0 else { return proofTrace("NEVER FILLED") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.003) {
+            MainActor.assumeIsolated { refill(url, from: count, looks: looks - 1) }
+        }
+    }
+}
+
+extension NSView {
+    @objc dynamic fileprivate func beginLeavingFile(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
+        beginLeavingFile(with: LeavingFile.filled(items), event: event, source: source)
+    }
+}
+
 /// Reads the files and addresses that were let go on something of Perch.
 func loadURLs(_ providers: [NSItemProvider], _ each: @escaping @MainActor (URL) -> Void) {
     FolderOverlay.dropped()
+    proofTrace("DROPPED \(providers.count) \(providers.map(\.registeredTypeIdentifiers))")
     for p in providers where p.canLoadObject(ofClass: URL.self) {
         _ = p.loadObject(ofClass: URL.self) { url, _ in
+            proofTrace("GOT \(url?.path ?? "nothing")")
             guard let url else { return }
             Task { @MainActor in each(url) }
         }

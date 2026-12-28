@@ -673,7 +673,7 @@ private struct ShelfThumb: View {
             .onHover { hovering = $0 }
             .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
             .onTapGesture(perform: toggle)
-            .onDrag { NSItemProvider(object: url as NSURL) }
+            .onDrag { LeavingFile.provider(url) }
             .contextMenu {
                 Button("Open") { NSWorkspace.shared.open(url) }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
