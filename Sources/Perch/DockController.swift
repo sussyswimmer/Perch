@@ -2,7 +2,9 @@ import AppKit
 import SwiftUI
 
 final class DockPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// False for the moment in which an open folder goes away: macOS would hand its keys to the dock or the notch.
+    static var takesKeys = true
+    override var canBecomeKey: Bool { Self.takesKeys }
     override var canBecomeMain: Bool { false }
 }
 

@@ -6,7 +6,8 @@ import SwiftUI
 // It has three states: at rest (with the live activities beside it), a short notice, and open.
 
 final class NotchPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// Not in the moment in which an open folder goes away, as with the dock.
+    override var canBecomeKey: Bool { DockPanel.takesKeys }
     override var canBecomeMain: Bool { false }
 
     // ⌘V and the other editing keys, even while Perch is not the active app (EditMenu).
