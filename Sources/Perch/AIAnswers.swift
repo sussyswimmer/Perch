@@ -595,13 +595,13 @@ struct AIAnswerPart: Equatable {
     let text: String
     let code: Bool
 
-    /// A few lines more than the launcher shows at once.
+    /// A few rows more than the launcher shows at once.
     private static let size = 24
 
     /// The answer in parts. What comes later only changes the last one or stands after it, so the
     /// ones before never have to be read and laid out again.
     static func parts(of answer: String, size: Int = AIAnswerPart.size) -> [AIAnswerPart] {
-        var parts: [AIAnswerPart] = [], lines: [Substring] = []
+        var parts: [AIAnswerPart] = [], lines: [Substring] = [], rows = 0
         // How many ticks began the code this is in, and the code that is shown inside of it.
         var code: [Int] = []
         func close() {
@@ -609,6 +609,7 @@ struct AIAnswerPart: Equatable {
             let end = (lines.lastIndex { !$0.isEmpty } ?? -1) + 1
             if end > 0 { parts.append(AIAnswerPart(text: lines[..<end].joined(separator: "\n"), code: !code.isEmpty)) }
             lines.removeFirst(end)
+            rows = lines.count
         }
         for line in answer.split(separator: "\n", omittingEmptySubsequences: false) {
             let bare = line.drop { $0 == " " }, name = bare.drop { $0 == "`" }
@@ -621,12 +622,30 @@ struct AIAnswerPart: Equatable {
             }
             // An answer that shows how code is written keeps the ticks inside of it.
             let fence = code.isEmpty != next.isEmpty
-            if fence || lines.count >= size { close() }
+            if fence || rows >= size { close() }
             code = next
             lines.append(fence ? name : line)
+            // A paragraph takes more than one row. 50 Chinese, Japanese or Korean characters, 150 bytes, fill one.
+            rows += 1 + line.utf8.count / 150
         }
         close()
         return parts
+    }
+
+    /// Whether an answer is too long to be one text when it is over: Perch stands still while that text is laid
+    /// out. macOS takes Chinese, Korean, Hindi or emoji from other fonts than the letters, digits and spaces
+    /// around them, and the time grows with the lines times the changes between the two. 130 lines of a Chinese
+    /// list took about a second, of Korean three to five, and 900 of Chinese 50. Chinese paragraphs took none.
+    static func long(_ answer: String) -> Bool {
+        var lines = 0, changes = 0, other = false
+        for sign in answer.unicodeScalars {
+            if sign == "\n" { lines += 1 }
+            // Latin, Greek and Cyrillic with their marks, then punctuation and arrows, are in the font of the system.
+            let borrowed = (0x590..<0x1E00).contains(sign.value) || sign.value >= 0x2600
+            if borrowed != other { changes += 1 }
+            other = borrowed
+        }
+        return lines > 1000 || lines * changes > 15_000
     }
 }
 
@@ -764,11 +783,11 @@ struct AIChatView: View {
     }
 
     /// While an answer grows it stands in parts. When it is over it is one text, and what is selected in
-    /// it can go from any line to any other. More than 1000 lines stay in parts: laying them all out at
-    /// once would stop Perch for seconds.
+    /// it can go from any line to any other. A long one stays in parts: laying it all out at once would
+    /// stop Perch for seconds.
     @ViewBuilder
     private func text(_ answer: String, growing: Bool = false) -> some View {
-        if growing || answer.utf8.lazy.filter({ $0 == 10 }).count > 1000 {
+        if growing || AIAnswerPart.long(answer) {
             // The same room between two parts as between two lines of one.
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(AIAnswerPart.parts(of: answer).enumerated()), id: \.offset) { _, part in
