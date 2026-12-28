@@ -100,6 +100,8 @@ final class FinderKeys: @unchecked Sendable {
             return false
         }
         guard type == .keyDown else { return false }
+        // The open switcher takes every key: Q there quits the marked app, and Finder keeps its windows.
+        if SwitcherTap.shared.active { return false }
         if FrontApp.shared.is_(Self.finder), let keep = remap(code, event, now) { return keep }
         if now.cut { FinderCut.shared.handle(type, event) }
         return false
