@@ -400,6 +400,8 @@ struct SoloAppTile: View {
             .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                 // An app out of a group is not opened with this one. It gets a tile beside it.
                 if DraggedApp.land(after: spec.id) { return true }
+                // As after a click on a file in an open folder: the app that opens it is in front, with the keys.
+                FolderOverlay.shared.close()
                 loadURLs(providers) { model.open(files: [$0], with: item) }
                 return true
             }

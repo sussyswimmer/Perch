@@ -237,14 +237,17 @@ final class FolderOverlay: ObservableObject {
 
     /// A drag leaves the keys with the app in front, although the folder can still count itself as the
     /// one that has them. Once the button is up the folder asks for them anew, so Escape closes it.
+    /// Not when it was let go on another display: what is there belongs to another app, and what is
+    /// typed next is meant for that one.
     func dragBegan() {
         let mine = token
         Task { [weak self] in
             while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 30_000_000) }
+            guard let self, NSMouseInRect(NSEvent.mouseLocation, self.screenFrame, false) else { return }
             // What was dragged lands a moment after the button is let go.
             for pause: UInt64 in [0, 100] {
                 try? await Task.sleep(nanoseconds: pause * 1_000_000)
-                guard let self, self.token == mine, NSEvent.pressedMouseButtons == 0 else { return }
+                guard self.token == mine, NSEvent.pressedMouseButtons == 0 else { return }
                 self.takeKeys()
             }
         }
@@ -264,7 +267,10 @@ final class FolderOverlay: ObservableObject {
     }
 
     private func putAway() {
+        // The dock had the keys last, from the click on the tile. They go to the app in front instead.
+        DockPanel.takesKeys = false
         panel?.orderOut(nil)
+        DispatchQueue.main.async { MainActor.assumeIsolated { DockPanel.takesKeys = true } }
         request = nil
         onLoaded = nil
     }

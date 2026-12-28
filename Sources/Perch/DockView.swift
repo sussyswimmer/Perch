@@ -536,6 +536,8 @@ struct TileDrop: DropDelegate {
         if MainActor.assumeIsolated({ DraggedApp.land() }) { return true }
         let target = item
         let model = model
+        // As after a click on a file in an open folder: the app that opens it is in front, with the keys.
+        MainActor.assumeIsolated { FolderOverlay.shared.close() }
         loadURLs(info.itemProviders(for: [.fileURL])) { url in
             model.open(files: [url], with: target)
         }
