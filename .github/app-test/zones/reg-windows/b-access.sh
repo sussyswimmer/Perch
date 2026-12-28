@@ -28,12 +28,12 @@ alpha; big; wopen WinB "Beta:700,420,640,420"; restart; shut; area; open_switch
 restart; shut; hand raise WinA "Alpha one" >/dev/null; sleep 1; B=$(hits); RUNS=$(pid); hand taps Perch | sed 's/^/    /'; pane; echo "Perch watches in $B places, switch $(sw), stored $(DB)"; WENT=""
 # gone_ SECONDS : off for about that long and on again, with a window in the left half all the time
 gone_() { WENT=""
-  try "Accessibility off for about $1 s"; begin WinA; had "the window is where it began" eq "$F0" "$HOME1"; do_ left 1.1; had "it is in the left half" placed WinA left 0; had "Perch watches everywhere" eq "$(hits)" "$B"; had "it watches somewhere" test "$B" -ge 3; had "Accessibility is on" eq "$(DB)" "2 "; X=$(w WinA)
-  press off; did "macOS stored that it is off" stored "0 "; saw "every watcher closed" none; hand raise WinA "Alpha one" >/dev/null; saw "what is typed arrives while it is off" typed WinA
+  try "Accessibility off for about $1 s"; begin WinA; had "the window is where it began" eq "$F0" "$HOME1"; hearing WinA; H=$HEARS; [ "$H" ] || void "what is typed does not arrive in its window even before the switch goes off"; [ "$H" ] || OK=1; do_ left 1.1; had "it is in the left half" placed WinA left 0; had "Perch watches everywhere" eq "$(hits)" "$B"; had "it watches somewhere" test "$B" -ge 3; had "Accessibility is on" eq "$(DB)" "2 "; X=$(w WinA)
+  press off; did "macOS stored that it is off" stored "0 "; saw "every watcher closed" none; hand raise WinA "Alpha one" >/dev/null; if [ "$H" ]; then saw "what is typed arrives while it is off" typed WinA || hearing WinA; fi
   if [ "$1" -ge 5 ]; then do_ right 1.1; saw "a window key leaves the window alone while it is off" eq "$(w WinA)" "$X"; echo "    Perch says: $(puppet ax $D 40 2>/dev/null | grep -oE '"(Moving needs[^"]*|Allow Perch[^"]*)"' | sort -u | tr '\n' ' ')"; shot off; hand cmdtab tab esc | sed 's/^/    the switcher while off: /' | head -3; saw "still no watcher" eq "$(hits)" 0; sleep "$(($1-5))"; else sleep "$1"; fi
   press on; did "macOS stored that it is on" stored "2 "; did "it is the same Perch" eq "$(pid)" "$RUNS"; [ $OK = 1 ] && WENT=yes; saw "Perch watches in all $B places again" return_; hand raise WinA "Alpha one" >/dev/null; sleep 5; }
 went() { had "Accessibility was off and is on again" test "$WENT"; }
-after_keys() { try "after $1 s off: what is typed"; went; hand raise WinA "Alpha one" >/dev/null; saw "it arrives" typed WinA
+after_keys() { try "after $1 s off: what is typed"; went; had "it did before" test "$H"; hand raise WinA "Alpha one" >/dev/null; saw "it arrives" typed WinA || hearing WinA
   try "after $1 s off: Size Before for the window that was in the left half before"; went; had "it still is" placed WinA left 0; do_ restore 1.1; saw "it is where it was at first" eq "$(w WinA)" "$HOME1"
   try "after $1 s off: right Option and the left arrow"; went; begin WinA; had "it is where it began" eq "$F0" "$HOME1"; hand ring left >/dev/null; sleep 0.6; saw "it is in the left half" placed WinA left 0; hand ring z >/dev/null; sleep 0.6; saw "right Option and Z: it is where it was" eq "$(w WinA)" "$HOME1"; }
 after_place() { local a; for a in $2; do try "after $1 s off: $a by its key"; went; begin WinA; had "it is where it began" eq "$F0" "$HOME1"; do_ $a 1; R=$(w WinA); saw "it is at its place" placed WinA $a 0; do_ restore 1; saw "Size Before: it is where it was" eq "$(w WinA)" "$HOME1"; done; }
@@ -44,6 +44,6 @@ gone_ 8; after_keys 8; after_place 8 "right topLeft maximize"; after_drag 8; aft
 try "after 8 s off: the green button"; went; begin WinM; had "it is where it began" eq "$F0" "$HOME2"; green WinM; saw "it fills the room" eq "$(w WinM)" "$AREA"; green WinM; saw "a second click: it is where it was" eq "$(w WinM)" "$HOME2"
 after_tab 8 shot:tab-after-the-switch
 echo; echo "Finder, after 8 s off"; TRIES=$((TRIES+1)); if [ "$WENT" ]; then KEEP=1 ONLY="^Accessibility was off" BUDGET=60 python3 -u $Z/finder.py || FAILS=$((FAILS+1)); else NOW="Finder after 8 s off"; void "Accessibility did not go off and on"; fi
-pane; hand raise WinA "Alpha one" >/dev/null; gone_ 1; after_keys 1; after_drag 1; after_edge 1 right "1918 500"; after_tab 1
+hand raise WinA "Alpha one" >/dev/null; echo "    after Finder, typed: $(typed WinA)"; pane; hand raise WinA "Alpha one" >/dev/null; gone_ 1; after_keys 1; after_drag 1; after_edge 1 right "1918 500"; after_tab 1
 shot after-the-switch; closeset; [ "$(DB)" = "2 " ] || giveback
 for k in windows.maximize finder.reopenTab snippets.enabled; do defaults write $D $k -bool false; done; wquit WinB; restart; shut

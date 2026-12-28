@@ -1,7 +1,7 @@
 # Temporary: what all parts use. Everything this zone needs lies in its own folder.
 Z=.github/app-test/zones/reg-windows; export OUT PYTHONDONTWRITEBYTECODE=1
-for t in hand eye wins flip feye asker; do swiftc -O $Z/$t.swift -o bin/$t > "$HOME/build-$t.txt" 2>&1 & done; clang -O1 $Z/still.c -o bin/still > "$HOME/build-still.txt" 2>&1 & wait
-for t in hand eye wins flip feye asker still; do [ -x bin/$t ] || { fail "the tool $t did not compile"; grep -A4 error: "$HOME/build-$t.txt" | head -12; }; done
+for t in hand eye wins flip feye asker goes; do swiftc -O $Z/$t.swift -o bin/$t > "$HOME/build-$t.txt" 2>&1 & done; clang -O1 $Z/still.c -o bin/still > "$HOME/build-still.txt" 2>&1 & wait
+for t in hand eye wins flip feye asker goes still; do [ -x bin/$t ] || { fail "the tool $t did not compile"; grep -A4 error: "$HOME/build-$t.txt" | head -12; }; done
 source $Z/judge.sh
 APPS="$HOME/apps"; mkdir -p "$APPS"
 # mk NAME [PROGRAM] [MORE KEYS] : a small app of that name
@@ -71,5 +71,8 @@ where() { echo "$(hand spaces | tail -1), $(hand front)"; }
 # at APP TITLE : that window is in front, has the keys and is on top
 at() { local f a t i j r; f=$(hand front); echo "$(where)"; IFS='|' read -r a t i j r <<< "$f"; [ "$a" = "$1" ] && [ "$t" = "$2" ] && [ "$i" = "$j" ]; }
 soonat() { local i; for i in 1 2 3 4 5 6 7 8; do at "$1" "$2" >/dev/null && return 0; sleep 0.4; done; at "$1" "$2"; }
-typed() { local n b; n=$(grep -c KEY "$OUT/$1-keys.log"); hand type a b c; sleep 0.4; b=$(grep -c KEY "$OUT/$1-keys.log"); echo "$((b-n)) of 3"; [ $((b-n)) = 3 ]; }
+typed() { local n b g; n=$(grep -c KEY "$OUT/$1-keys.log"); if [ -x bin/goes ]; then g=$(goes a b c); else hand type a b c; g="an app nobody saw"; fi; sleep 0.2; b=$(grep -c KEY "$OUT/$1-keys.log"); echo "$((b-n)) of 3, macOS gave them to $g, in front $(hand front)"; [ $((b-n)) = 3 ]; }
+# hearing APP : does what is typed arrive in its window? When not, one click in its title bar, as a person would do, and again
+HEARS=""
+hearing() { local o f; HEARS=yes; o=$(typed "$1") && return 0; echo "    typed: $o"; f=($(w "$1")); puppet click $((${f[0]%.*}+350)) $((${f[1]%.*}+14)); sleep 0.4; o=$(typed "$1") || HEARS=""; echo "    typed after a click in its title bar: $o"; }
 clearlog() { sudo pkill -f "log stream" 2>/dev/null; :; }

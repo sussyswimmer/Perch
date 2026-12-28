@@ -7,7 +7,7 @@ void() { VOIDS=$((VOIDS+1)); OK=0; echo "VOID $NOW: $*"; }
 had() { local w="$1" o; shift; [ $OK = 1 ] || return 1; if o=$("$@" 2>&1); then echo "  before: $w"; else void "before the action, not so: $w ${o:0:300}"; return 1; fi; }
 did() { local w="$1" o; shift; [ $OK = 1 ] || return 1; if o=$("$@" 2>&1); then echo "  done: $w"; else void "the action did not take place: $w ${o:0:300}"; return 1; fi; }
 # saw WHAT command... : the outcome, judged only when both were so
-saw() { local w="$1" o; shift; [ $OK = 1 ] || { echo "  not judged: $w"; return 1; }; if o=$("$@" 2>&1); then pass "$NOW: $w$(case "$1" in none|return_) echo ", $o";; esac)"; else fail "$NOW: $w ${o:0:300}"; return 1; fi; }
+saw() { local w="$1" o e=""; shift; [ $OK = 1 ] || { echo "  not judged: $w"; return 1; }; if o=$("$@" 2>&1); then { [ "$1" = none ] || [ "$1" = return_ ]; } && e=", $o"; pass "$NOW: $w$e"; else fail "$NOW: $w ${o:0:300}"; return 1; fi; }
 # tally LEAST: fails the run when fewer tries than that counted
 tally() { local c=$((TRIES-VOIDS)); echo "$TRIES tries, $VOIDS void, $c counted"; [ "$c" -ge "$1" ] || fail "only $c tries counted, at least $1 should"; }
 not() { ! "$@"; }
