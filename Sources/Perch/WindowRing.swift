@@ -930,7 +930,8 @@ final class WindowDragSnap {
         // By now the window has moved a little. Where it was is what the press found.
         var first = frame
         if let under = now.under, under.number == AX.number(of: window), under.frame.size == frame.size { first = under.frame }
-        now.before = WindowMover.shared.before(window, at: first, placed: now.placed)
+        // A stashed one that is out at its edge was somewhere before that.
+        now.before = WindowStash.shared.before(window) ?? WindowMover.shared.before(window, at: first, placed: now.placed)
     }
 
     /// Whether this drag has taken the window out of the place Perch had put it at. One that is still where it
