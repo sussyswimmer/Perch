@@ -578,6 +578,7 @@ final class WindowSwitcher: ObservableObject {
     @discardableResult
     nonisolated private static func bring(_ id: CGWindowID, of app: NSRunningApplication, title: String, frame: CGRect, turn: Int) async -> Brought {
         let pid = app.processIdentifier
+        let start = Date()
         if let window = AX.window(pid: pid, id: id, title: title, frame: frame) {
             AX.raise(window)
             AX.bringToFront(pid: pid)
@@ -607,7 +608,7 @@ final class WindowSwitcher: ObservableObject {
         var last = 25
         while found == nil, look < last {
             try? await Task.sleep(nanoseconds: 60_000_000)
-            guard await MainActor.run(body: { asked == turn }) else { return .app }
+            guard await MainActor.run(body: { asked == turn }), !wentElsewhere(since: start, from: pid) else { return .app }
             look += 1
             found = AX.window(pid: pid, id: id, title: title, frame: frame)
             guard found == nil, row != nil, look >= next, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { continue }
@@ -630,7 +631,7 @@ final class WindowSwitcher: ObservableObject {
         var raises = 0
         for _ in 0..<10 {
             try? await Task.sleep(nanoseconds: 100_000_000)
-            guard await MainActor.run(body: { asked == turn }) else { break }
+            guard await MainActor.run(body: { asked == turn }), !wentElsewhere(since: start, from: pid) else { break }
             if inFront(id, pid: pid) {
                 held += 1
                 if held == 2 { break }
@@ -644,6 +645,13 @@ final class WindowSwitcher: ObservableObject {
             raises += 1
         }
         return .fetched
+    }
+
+    /// True when the person has clicked into another app since. They type there, and the window they
+    /// chose before no longer comes over it. The second half of a double click on the choice is no such click.
+    nonisolated private static func wentElsewhere(since start: Date, from pid: pid_t) -> Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier != pid
+            && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown) < Date().timeIntervalSince(start) - 0.3
     }
 
     /// True when the app is the one in front and this window lies over every other window.

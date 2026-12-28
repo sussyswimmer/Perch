@@ -252,7 +252,7 @@ final class Launcher: ObservableObject {
     func resume(asked: Bool) {
         defer { left = false }
         guard shown, let panel else { return }
-        guard asked else {
+        guard asked, !wentElsewhere else {
             if left, !panel.isKeyWindow { hide() }
             return
         }
@@ -261,6 +261,13 @@ final class Launcher: ObservableObject {
         guard !panel.isKeyWindow else { return }
         panel.makeKeyAndOrderFront(nil)
         focusField()
+    }
+
+    /// Whether the person has gone to another app since the launcher was opened. The question of macOS
+    /// is no such app.
+    private var wentElsewhere: Bool {
+        guard let now = NSWorkspace.shared.frontmostApplication, let frontApp else { return false }
+        return ![now, frontApp].contains(.current) && now != frontApp && now.activationPolicy == .regular
     }
 
     /// Whether macOS took the keyboard away as its question closed, and not the person with a click.

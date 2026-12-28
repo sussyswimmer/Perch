@@ -723,6 +723,7 @@ final class FinderWindows {
             Tweaks.say("macwindow", "Reopening needs Accessibility", "Allow Perch in Settings, Finder")
             return
         }
+        let front = NSWorkspace.shared.frontmostApplication
         attach()
         // Once more right now: a window can have closed a moment ago, or on another Space without a word.
         read { answered in
@@ -730,12 +731,13 @@ final class FinderWindows {
                 Tweaks.say("exclamationmark.triangle.fill", "Could not ask Finder", "Allow Automation in System Settings")
                 return
             }
-            FinderWindows.shared.openLast()
+            FinderWindows.shared.openLast(from: front)
         }
     }
 
-    /// Opens the last closed window, or the one before it when its folder is gone.
-    private func openLast() {
+    /// Opens the last closed window, or the one before it when its folder is gone. Finder can take its
+    /// time: it stays behind when the person is no longer in the app they pressed the key in.
+    private func openLast(from front: NSRunningApplication?) {
         guard let place = list.last() else {
             Tweaks.say("macwindow", "No closed window to reopen")
             return
@@ -744,9 +746,10 @@ final class FinderWindows {
             let path = place.now
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let path else { return FinderWindows.shared.openLast() }
+                    guard let path else { return FinderWindows.shared.openLast(from: front) }
+                    let come = NSWorkspace.shared.frontmostApplication == front ? "activate\n" : ""
                     let file = "(POSIX file " + TweakScript.quoted(path) + " as alias)"
-                    TweakScript.run("tell application \"Finder\"\nactivate\n" + (place.own ? "open " : "make new Finder window to ") + file + "\nend tell", failure: "Could not open the window")
+                    TweakScript.run("tell application \"Finder\"\n" + come + (place.own ? "open " : "make new Finder window to ") + file + "\nend tell", failure: "Could not open the window")
                 }
             }
         }
