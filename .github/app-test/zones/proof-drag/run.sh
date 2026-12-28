@@ -1,4 +1,4 @@
-# app: d218588abfc36489004b4315c6618b7338e55a71
+# app: bdebdb60ebeab095e72815c33ead5267c1a9e4db
 # os: macos-15 macos-26
 # minutes: 25
 Z=.github/app-test/zones/proof-drag; export PYTHONDONTWRITEBYTECODE=1 LC_ALL=en_US.UTF-8
