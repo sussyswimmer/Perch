@@ -227,11 +227,13 @@ final class WindowMover {
     /// The frame each window had before Perch first gave it a place, for Size Before.
     private var initial: [AXUIElement: CGRect] = [:]
     /// The frames a window had before each move, newest last, for Undo.
-    private var history: [AXUIElement: [CGRect]] = [:]
+    private var history: [AXUIElement: [Before]] = [:]
     /// The frame and the action each window was given last.
     private var placed: [AXUIElement: (frame: CGRect, action: WindowAction)] = [:]
     /// The window that is gliding now, and where to.
     private var flight: (window: AXUIElement, target: CGRect)?
+    /// True while Perch is being opened, until its own window has been there for a moment.
+    private var opening = false
 
     private init() {}
 
@@ -270,9 +272,87 @@ final class WindowMover {
 
     // MARK: What a window remembers
 
+    /// Where a window was before a hand or an edge had it. One that is let go at the edge of the screen is
+    /// half outside of it, and a stashed one shows a strip: neither is a place to go back to.
+    struct Before {
+        /// The frame it had then, for Undo.
+        var frame: CGRect
+        /// The frame before Perch first gave it a place, for Size Before. Nil when it had none.
+        var first: CGRect?
+    }
+
+    /// A window still on its way counts as being where it is going. Any other is where it was seen.
+    func goal(of window: AXUIElement, seen: CGRect) -> CGRect {
+        flight.flatMap { CFEqual($0.window, window) ? $0.target : nil } ?? seen
+    }
+
+    /// What to note about a window at this frame, before it is dragged or stashed. `known` says that it is
+    /// where Perch put it, also when its app tells that late.
+    func before(_ window: AXUIElement, at seen: CGRect, placed known: Bool = false) -> Before {
+        let frame = goal(of: window, seen: seen)
+        guard let spot = placed[window]?.frame, known || Self.close(spot, frame) else { return Before(frame: frame) }
+        return Before(frame: spot, first: initial[window])
+    }
+
+    /// A frame from earlier, made good for the screens there are now: a display may be gone, or smaller.
+    /// Where enough of the title bar can be taken hold of, the window goes exactly there. If not, it comes
+    /// wholly onto the screen that has the most of it, or onto `home` when none has any.
+    func reachable(_ frame: CGRect, home: NSScreen? = nil) -> CGRect {
+        let screens = NSScreen.screens
+        if screens.contains(where: { Self.holds(area(of: $0), titleOf: frame) }) { return frame }
+        let some = screens.contains { $0.frame.intersects(AXWindow.flip(frame)) }
+        guard let screen = some ? screen(of: frame) : home ?? screens.first else { return frame }
+        return Self.whole(frame, in: area(of: screen))
+    }
+
+    /// Whether an area shows enough of a window's title bar to drag it by.
+    static func holds(_ area: CGRect, titleOf frame: CGRect) -> Bool {
+        let seen = area.intersection(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: 28))
+        return !seen.isNull && seen.height >= 20 && seen.width >= min(120, frame.width)
+    }
+
+    /// A frame moved just as far as it takes to be inside an area, and made smaller when it is larger.
+    static func whole(_ frame: CGRect, in area: CGRect) -> CGRect {
+        let width = min(frame.width, area.width)
+        let height = min(frame.height, area.height)
+        return CGRect(
+            x: min(max(frame.minX, area.minX), area.maxX - width),
+            y: min(max(frame.minY, area.minY), area.maxY - height),
+            width: width, height: height
+        )
+    }
+
     /// True while a window is still where Perch put it.
     func isPlaced(_ window: AXUIElement, at frame: CGRect) -> Bool {
         placed[window].map { Self.close($0.frame, frame) } ?? false
+    }
+
+    /// True when a window that is `dragged` this far was where Perch had put it. The app may say where the
+    /// window is now or where it still was. One that Perch is still looking after counts too: it can be
+    /// larger than its place, or a little smaller. macOS holds a window back at the edge of the screen and
+    /// then lets it jump, so it can also be a little ahead of the pointer.
+    func wasPlaced(_ window: AXUIElement, at frame: CGRect, dragged: CGSize) -> Bool {
+        guard let spot = placed[window]?.frame else { return false }
+        let ahead: CGFloat = 40
+        let dx = -abs(dragged.width) - ahead
+        let dy = -abs(dragged.height) - ahead
+        if let flight, CFEqual(flight.window, window) {
+            // Edge by edge. With the pointer between two points, contains() can miss by a hair.
+            func within(_ a: CGRect, _ b: CGRect) -> Bool {
+                a.minX - b.minX > dx && a.minY - b.minY > dy && b.maxX - a.maxX > dx && b.maxY - a.maxY > dy
+            }
+            return within(spot, frame) || within(frame, spot)
+        }
+        return abs(spot.width - frame.width) < 3 && abs(spot.height - frame.height) < 3
+            && abs(spot.minX - frame.minX) < -dx && abs(spot.minY - frame.minY) < -dy
+    }
+
+    /// True when a window has left the place Perch had put it at together with the pointer. A slow app starts a
+    /// little late, so half the way will do. A window that was moved by other means before does not fit the way.
+    func wentAlong(_ window: AXUIElement, at frame: CGRect, by way: CGSize) -> Bool {
+        guard let spot = placed[window]?.frame else { return false }
+        func fits(_ gone: CGFloat, _ way: CGFloat) -> Bool { abs(gone) > 6 && gone * way > 0 && abs(gone) > abs(way) / 2 }
+        return fits(frame.minX - spot.minX, way.width) || fits(frame.minY - spot.minY, way.height)
     }
 
     func initialFrame(_ window: AXUIElement) -> CGRect? { initial[window] }
@@ -299,11 +379,21 @@ final class WindowMover {
         }
         // Perch's own windows answer Accessibility on this thread, which would wait for itself.
         let mine = ProcessInfo.processInfo.processIdentifier
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier != mine, let window = AXWindow.focused() else {
+        let app = opening ? AXWindow.appOnTop() : NSWorkspace.shared.frontmostApplication
+        guard let app, app.processIdentifier != mine, let window = AXWindow.focused(in: app) else {
             NSSound.beep()
             return
         }
         perform(action, on: window)
+    }
+
+    /// Perch has just been opened, and its own window comes to the front. That takes a second or more, and a
+    /// shortcut pressed meanwhile is heard only after it. It is meant for the window that was in front then,
+    /// which lies right under Perch's own.
+    func noteOpening() {
+        opening = true
+        // The first wait ends when the window is there. The second one is for the keys that waited.
+        after(0.05) { after(0.5) { self.opening = false } }
     }
 
     /// Where an action takes a window, in Accessibility coordinates. Nil for an action that is
@@ -317,9 +407,11 @@ final class WindowMover {
         case .fullScreen, .minimize, .hide:
             return nil
         case .undo:
-            return history[window]?.last
+            // One that is stashed was somewhere before that.
+            return (WindowStash.shared.before(window) ?? history[window]?.last).map { reachable($0.frame, home: home) }
         case .restore:
-            return initial[window]
+            let stashed = WindowStash.shared.before(window)
+            return (stashed.map { $0.first ?? $0.frame } ?? initial[window]).map { reachable($0, home: home) }
         case .stashLeft, .stashRight:
             return WindowStash.shared.hiddenFrame(for: current, side: action == .stashLeft ? .left : .right, on: home)
         case .center:
@@ -361,7 +453,8 @@ final class WindowMover {
     }
 
     /// Does an action to a window. `chosen` is the display to place it on; nil keeps the one it is on.
-    func perform(_ action: WindowAction, on window: AXUIElement, screen chosen: NSScreen? = nil) {
+    /// `before` is what was noted when a drag began that ends here.
+    func perform(_ action: WindowAction, on window: AXUIElement, screen chosen: NSScreen? = nil, before given: Before? = nil) {
         switch action {
         case .fullScreen:
             let on = AXWindow.isFullScreen(window)
@@ -385,28 +478,31 @@ final class WindowMover {
             NSSound.beep()
             return
         }
-        // A stashed window that is given a place is stashed no longer.
-        WindowStash.shared.forget(window)
-        // A window still on its way counts as being where it is going.
-        let current = flight.flatMap { CFEqual($0.window, window) ? $0.target : nil } ?? seen
+        let current = goal(of: window, seen: seen)
         let stillPlaced = isPlaced(window, at: current)
         let last = placed[window]
         guard let target = target(action, for: window, from: current, on: chosen) else {
             NSSound.beep()
             return
         }
+        // A stashed window that is given a place is stashed no longer.
+        let stashed = WindowStash.shared.forget(window)
         switch action {
         case .undo:
-            history[window]?.removeLast()
-            placed[window] = nil
+            // Back in a place Perch gave it, it still knows the frame from before the first one.
+            let first = (stashed ?? history[window]?.popLast())?.first
+            if let first { initial[window] = first }
+            placed[window] = first.map { _ in (target, .undo) }
         case .restore:
             initial[window] = nil
             history[window] = nil
             placed[window] = nil
         default:
+            let left = given ?? stashed ?? WindowDragSnap.shared.before(window) ?? before(window, at: current)
             // Size Before goes back to the frame before the first move, not one in between.
-            if !stillPlaced { initial[window] = current }
-            history[window] = Array(((history[window] ?? []) + [current]).suffix(12))
+            if !stillPlaced { initial[window] = left.first ?? left.frame }
+            // A window that ends where it was took no step that Undo could take back.
+            if !Self.close(left.frame, target) { history[window] = Array(((history[window] ?? []) + [left]).suffix(12)) }
             let moved = action == .nextDisplay || action == .previousDisplay
             placed[window] = (target, moved && stillPlaced ? (last?.action ?? action) : action)
             trim()

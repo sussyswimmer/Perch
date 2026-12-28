@@ -110,7 +110,7 @@ struct SwitchLayout {
 /// Which Spaces of macOS a window is on. A window that an app closed but kept in memory is on
 /// none, which is how the switcher tells it from one that is minimized or on another Space.
 /// The two functions are looked up by name, because no kit declares them.
-private enum MacSpaces {
+enum MacSpaces {
     private typealias Connection = @convention(c) () -> Int32
     private typealias Copy = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
 
@@ -950,9 +950,7 @@ final class WindowSwitcher: ObservableObject {
         config.height = max(Int(window.frame.height * scale), 16)
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
-        return try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config
-        )
+        return await WindowPictures.take(window, config)
     }
 
     // MARK: Panel

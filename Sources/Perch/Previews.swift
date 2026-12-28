@@ -107,6 +107,47 @@ enum AX {
     }
 }
 
+/// Takes the pictures of single windows, for the pane over the dock and for the window switcher.
+///
+/// macOS has no picture of a window that is out of sight. It keeps the request until the window is back, and if
+/// Perch has quit by then, it asks about the screen once for every request it kept: a pile of the same question.
+/// So such a window is left out, and no window is asked for while macOS still owes a picture of it.
+actor WindowPictures {
+    private static let shared = WindowPictures()
+
+    /// The windows macOS still owes a picture of.
+    private var owed: Set<CGWindowID> = []
+
+    nonisolated static func take(_ window: SCWindow, _ config: SCStreamConfiguration) async -> CGImage? {
+        let id = window.windowID
+        guard !outOfSight(window), await shared.ask(id) else { return nil }
+        let image = try? await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config
+        )
+        await shared.came(id)
+        return image
+    }
+
+    /// Waits a moment for the picture under way: a letter typed in the switcher asks for all of them again.
+    private func ask(_ id: CGWindowID) async -> Bool {
+        let last = Date().addingTimeInterval(1)
+        while owed.contains(id), Date() < last, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return !Task.isCancelled && owed.insert(id).inserted
+    }
+
+    private func came(_ id: CGWindowID) { owed.remove(id) }
+
+    /// Of a hidden app, a tab behind another, or in the Dock. A window on another desktop is not: its picture
+    /// comes at once. Without Accessibility nobody says what is in the Dock, and macOS keeps one request for each.
+    nonisolated private static func outOfSight(_ window: SCWindow) -> Bool {
+        guard !window.isOnScreen, let pid = window.owningApplication?.processID else { return false }
+        if NSRunningApplication(processIdentifier: pid)?.isHidden == true || MacSpaces.count(window.windowID) == 0 { return true }
+        return AppWindows.list(pid).contains { AX.number(of: $0) == window.windowID && AppWindows.minimized($0) }
+    }
+}
+
 /// How the pictures of an app's windows stand in the pane over the dock. They are large and in one
 /// row where the display has room for that; many windows get smaller pictures, then more rows, and
 /// more than even those hold can be scrolled.
@@ -312,14 +353,13 @@ final class PreviewController: ObservableObject {
     }
 
     nonisolated private static func capture(_ window: SCWindow) async -> CGImage? {
-        let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
         let scale = min(440 / window.frame.width, 280 / window.frame.height, 1)
         config.width = max(Int(window.frame.width * scale), 16)
         config.height = max(Int(window.frame.height * scale), 16)
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
-        return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return await WindowPictures.take(window, config)
     }
 
     // MARK: Window actions

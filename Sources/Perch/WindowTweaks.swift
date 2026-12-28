@@ -299,7 +299,7 @@ final class GreenButton: @unchecked Sendable {
                 // A tile, the ring or a drag to an edge did it, and they know the size before.
                 mover.perform(.restore, on: window)
             } else if let old {
-                AXWindow.setFrame(window, old)
+                AXWindow.setFrame(window, mover.reachable(old, home: screen))
             } else {
                 // There is no size to go back to. The button does what it does without Perch.
                 AXUIElementPerformAction(button, kAXPressAction as CFString)

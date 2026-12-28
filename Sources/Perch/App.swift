@@ -247,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// What comes up once Perch has started.
     private func welcome(firstRun: Bool, updated: Bool) {
+        WindowMover.shared.noteOpening()
         if WhatsNew.shared.launched(updated: updated && !firstRun) {
             // An update opened this copy: the page about it comes up instead of Settings.
         } else if updated && !firstRun {
