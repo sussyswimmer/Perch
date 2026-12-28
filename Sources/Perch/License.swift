@@ -526,6 +526,18 @@ final class WindowKeys: NSObject, NSMenuItemValidation {
         away = []
         shown.forEach { $0.orderOut(nil) }
         away = gone
+        handBack()
+    }
+
+    /// A question brings Perch forward over the app a person works in. Once nothing of Perch's is left
+    /// to type in, that app gets the keyboard back.
+    func answered() {
+        guard NSWorkspace.shared.frontmostApplication == .current,
+              !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+        handBack()
+    }
+
+    private func handBack() {
         guard let next = NSWorkspace.shared.menuBarOwningApplication, next != .current else { return }
         NSApp.yieldActivation(to: next)
         next.activate(options: [])

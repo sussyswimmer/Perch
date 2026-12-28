@@ -192,6 +192,7 @@ final class FloatingNotes: ObservableObject {
         save()
         panel?.orderOut(nil)
         isOpen = false
+        WindowKeys.shared.answered()
     }
 
     /// ⌘Z belongs to the note that was typed in. The window has one text field for all notes, and
@@ -247,6 +248,7 @@ final class FloatingNotes: ObservableObject {
             MainActor.assumeIsolated {
                 FloatingNotes.shared.save()
                 FloatingNotes.shared.isOpen = false
+                WindowKeys.shared.answered()
             }
         }
         panel = made
