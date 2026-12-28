@@ -1,0 +1,8 @@
+Sources/Perch/AppTweaks.swift:441:27: warning: conformance of 'NSEvent' to 'Sendable' is unavailable; this is an error in the Swift 6 language mode
+Sources/Perch/Launcher.swift:1146:52: warning: capture of 'search' with non-Sendable type 'NSMetadataQuery' in a '@Sendable' closure [#SendableClosureCaptures]
+Sources/Perch/Launcher.swift:227:27: warning: conformance of 'NSEvent' to 'Sendable' is unavailable; this is an error in the Swift 6 language mode
+Sources/Perch/MenuPanel.swift:181:23: warning: conformance of 'NSEvent' to 'Sendable' is unavailable; this is an error in the Swift 6 language mode
+Sources/Perch/Notch.swift:275:27: warning: conformance of 'NSEvent' to 'Sendable' is unavailable; this is an error in the Swift 6 language mode
+Sources/Perch/Screenshot.swift:568:27: warning: conformance of 'NSEvent' to 'Sendable' is unavailable; this is an error in the Swift 6 language mode
+Sources/Perch/SystemTweaks.swift:606:9: warning: 'IOHIDSetParameter' was deprecated in macOS 10.12 [#DeprecatedDeclaration]
+Sources/Perch/TallyEditor.swift:844:45: warning: immutable value 'storage' was never used; consider replacing with '_' or removing it [#no-usage]
