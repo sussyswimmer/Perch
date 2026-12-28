@@ -100,6 +100,8 @@ final class Screenshotter: ObservableObject {
     @Published private(set) var last: Shot?
     @Published private var keys: SavedKeys
     private var overlays: [NSPanel] = []
+    /// True while an area or a window is being chosen. The covers lie over everything of Perch.
+    var choosing: Bool { !overlays.isEmpty }
     private var picker: LauncherPanel?
     private var pickerMonitor: Any?
     private var scroll: ScrollCapture?

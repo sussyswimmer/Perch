@@ -256,6 +256,17 @@ final class RingGate: @unchecked Sendable {
         lock.withLock { if hold == id, holding { interrupted = true } }
     }
 
+    /// Another feature kept a key press, as Hold ⌘Q to quit does: this hold is a shortcut, not the ring. Once the
+    /// ring is up its own keys do not count: a worn key can send one twice, and the second press is dropped.
+    func keyKept(_ code: UInt16) {
+        let joined: Bool = lock.withLock {
+            guard holding, !interrupted, !shown || !codes.contains(code) else { return false }
+            interrupted = true
+            return true
+        }
+        if joined { send { $0.cancel() } }
+    }
+
     func reset() {
         lock.withLock {
             holding = false
@@ -412,6 +423,7 @@ final class WindowRing: ObservableObject {
                     gate.handle(type, event)
                 }
                 made.reset = { gate.reset() }
+                made.unseen = { gate.keyKept($0) }
                 if made.start() { tap = made }
                 // Made ahead, so the ring springs open the first time too.
                 makePanel()
@@ -884,11 +896,12 @@ final class WindowDragSnap {
         case .leftMouseUp:
             let ended = drag
             drag = nil
-            // At an edge the window gets the size that belongs there, from Perch or from macOS. With ⌥ held
-            // macOS places it further in as well.
-            let edge = NSEvent.modifierFlags.contains(.option) || WindowMover.screen(at: mouse).flatMap { Self.zone(mouse, in: $0.frame) } != nil
+            // Where it lands the window gets the size that belongs there: from Perch when it showed the place,
+            // from macOS at an edge and, with ⌥ held, further in as well.
+            let lands = ended?.snaps == true ? ended?.zone != nil : SystemTiling.edgeDragOn
+                && (NSEvent.modifierFlags.contains(.option) || WindowMover.screen(at: mouse).flatMap { Self.zone(mouse, in: $0.frame) } != nil)
             dropped = mouse
-            if edge, ended?.snaps == true || SystemTiling.edgeDragOn {
+            if lands {
                 turn += 1
             } else if let ended, !ended.moving, ended.late || ended.placed {
                 // A drag can also be over before the window was seen to move.
@@ -918,7 +931,8 @@ final class WindowDragSnap {
         // By now the window has moved a little. Where it was is what the press found.
         var first = frame
         if let under = now.under, under.number == AX.number(of: window), under.frame.size == frame.size { first = under.frame }
-        now.before = WindowMover.shared.before(window, at: first, placed: now.placed)
+        // A stashed one that is out at its edge was somewhere before that.
+        now.before = WindowStash.shared.before(window) ?? WindowMover.shared.before(window, at: first, placed: now.placed)
     }
 
     /// Whether this drag has taken the window out of the place Perch had put it at. One that is still where it

@@ -734,6 +734,16 @@ final class DictationKeys: @unchecked Sendable {
         return false
     }
 
+    /// Another feature kept a key press, as Hold ⌘Q to quit does. It joins the key as any other does.
+    func keyKept() {
+        let joined: Bool = lock.withLock {
+            guard holding, !interrupted else { return false }
+            interrupted = true
+            return true
+        }
+        if joined { send("interrupted") { $0.interrupted() } }
+    }
+
     /// Keys went by unseen: only a new press starts a take.
     func reset() {
         lock.withLock {
@@ -747,10 +757,12 @@ final class DictationKeys: @unchecked Sendable {
 
     /// macOS left the tap out for a moment. A take that is held goes on all the same: letGoUnseen
     /// ends it when the key came up meanwhile. Not so when the Accessibility permission is gone:
-    /// the words could go nowhere, so the microphone goes off at once.
+    /// the words could go nowhere, so the microphone goes off at once, hands-free too.
     func missed() {
-        guard TapGuard.shared.revoked || !lock.withLock({ holding && !interrupted && recording && held.known }) else { return }
+        let gone = TapGuard.shared.revoked
+        guard gone || !lock.withLock({ holding && !interrupted && recording && held.known }) else { return }
         reset()
+        if gone { send("cancel") { $0.cancel() } }
     }
 
     /// Asked all the time while the microphone is on. When the key that is held came up and the tap
@@ -868,7 +880,7 @@ final class Dictation: ObservableObject {
         keys.trigger = trigger
         let keys = self.keys
         slot.apply(wanted: wanted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.dictation",
-                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() })
+                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() }, unseen: { _ in keys.keyKept() })
         if !wanted, phase == .listening { cancel() }
         if !SystemPrefs.shared.dictation, !Swoop.shared.speaks { ListenProcess.shared.stop() }
     }

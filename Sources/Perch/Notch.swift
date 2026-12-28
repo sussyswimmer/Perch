@@ -388,7 +388,7 @@ final class NotchController: ObservableObject {
 
     private func local(_ event: NSEvent) -> NSEvent? {
         if event.type == .keyDown {
-            guard event.keyCode == 53 else { return event }
+            guard event.keyCode == 53, !Screenshotter.shared.choosing, !TextGrab.shared.choosing else { return event }
             return escape(where: { $0.panel.isKeyWindow }) ? nil : event
         }
         pointerMoved()
@@ -420,6 +420,7 @@ final class NotchController: ObservableObject {
             NSEvent.removeMonitor(escapeMonitor)
             self.escapeMonitor = nil
         }
+        FinderKeys.shared.panelOpen = escapeMonitor != nil
     }
 
     private func pointerMoved() {

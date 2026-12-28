@@ -648,18 +648,35 @@ final class KeyTap: @unchecked Sendable {
     private var suspended = false
     /// Closed by TapGuard only to be made again: the new tap tells the feature that keys went by.
     private var behind = false
+    /// True from the start until macOS has told that the tap was off for a moment then.
+    private var fresh = false
     private let name: String
+    /// Which tap has a key before the others: the one with the higher number. macOS shows it to the tap made
+    /// last first, and that would change with every switch that is moved. Esc stops Swoop, whatever else is
+    /// on. One key for ⌃⌥⇧⌘ changes keys for all the others. The keys to speak count on every key pressed
+    /// with them, and the switcher keeps them all.
+    fileprivate let rank: Int
     private let mask: CGEventMask
     private let onMain: Bool
     private let handler: Handler
     /// Called when macOS switched the tap off for a moment, and when TapGuard closed it. Keys went
     /// by unseen, so what the handler remembers about keys that are down is out of date.
     var reset: (() -> Void)?
+    /// Called with the key when another tap kept its press, for a handler that counts on every one of them.
+    /// It may have been shown that press itself, before the other one had it.
+    var unseen: ((UInt16) -> Void)?
 
     /// - Parameter onMain: serves the tap on the main run loop, for a handler that needs the main
     ///   thread. Such a tap is not told through `reset` that it was closed.
     init(name: String, mask: CGEventMask, onMain: Bool = false, handler: @escaping Handler) {
         self.name = name
+        switch name {
+        case "perch.swoop": rank = 4
+        case "perch.input": rank = 3
+        case "perch.dictation", "perch.swoop.talk": rank = 2
+        case "perch.switcher": rank = 0
+        default: rank = 1
+        }
         self.mask = mask
         self.onMain = onMain
         self.handler = handler
@@ -684,6 +701,7 @@ final class KeyTap: @unchecked Sendable {
         lock.withLock {
             port = made
             suspended = false
+            fresh = true
         }
         guard TapGuard.shared.join(self) else {
             // The permission was taken away in this very moment.
@@ -756,15 +774,27 @@ final class KeyTap: @unchecked Sendable {
 
     fileprivate func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // The same message comes when Perch switched the tap off itself, to close it or while it started. That
+            // is no fall: a tap made anew a few times in a minute would have to rest, and nothing would hold ⌘Q.
+            let (ours, first): (Bool, Bool) = lock.withLock {
+                // The thread of a tap that is closed has a last look at what came for it.
+                guard port != nil, onMain || loop === CFRunLoopGetCurrent() else { return (false, false) }
+                guard type == .tapDisabledByUserInput, fresh else { return (true, false) }
+                fresh = false
+                return (true, true)
+            }
+            guard ours else { return false }
             // macOS switched the tap off. It goes back on when the rule allows it, and while this
             // object still has it.
-            if TapGuard.shared.mayWake(self) {
+            if first || TapGuard.shared.mayWake(self) {
                 if let made = lock.withLock({ port }) { CGEvent.tapEnable(tap: made, enable: true) }
                 reset?()
             }
             return false
         }
-        return handler(type, event)
+        let kept = handler(type, event)
+        if kept, type == .keyDown { TapGuard.shared.kept(UInt16(event.getIntegerValueField(.keyboardEventKeycode)), by: self) }
+        return kept
     }
 }
 
@@ -816,12 +846,15 @@ final class TapGuard: @unchecked Sendable {
         var patience = TapPatience()
         /// When a tap closed here may start again. Nil while it is not closed.
         var back: TimeInterval?
+        /// Counts the taps made: macOS shows a key to the one with the highest number first.
+        var turn = 0
     }
 
     /// Not the main thread, which may itself be waiting for an app that does not answer.
     private let queue = DispatchQueue(label: "perch.taps", qos: .userInteractive)
     private let lock = NSLock()
     private var taps: [ObjectIdentifier: Held] = [:]
+    private var turns = 0
     private var gone = false
     /// Until then AXIsProcessTrusted is not asked: a change was announced and may not count yet.
     private var unsettled: TimeInterval = 0
@@ -864,17 +897,46 @@ final class TapGuard: @unchecked Sendable {
     func join(_ tap: KeyTap) -> Bool {
         let welcome: Bool = lock.withLock {
             guard !gone else { return false }
-            if taps[ObjectIdentifier(tap)] == nil { taps[ObjectIdentifier(tap)] = Held(tap: tap) }
+            turns += 1
+            taps[ObjectIdentifier(tap), default: Held(tap: tap)].turn = turns
             return true
         }
         queue.async { self.tend() }
+        // Once all those are there that start together.
+        DispatchQueue.main.async { self.lineUp() }
         return welcome
+    }
+
+    /// A tap that was just made stands before all others. Those that belong ahead of it are made anew. On the
+    /// main thread, each closed and made at once, so hardly a key gets past it.
+    private func lineUp() {
+        let late: [KeyTap] = lock.withLock {
+            let open = taps.values.filter { $0.back == nil }
+            let late = open.filter { one in open.contains { $0.tap.rank < one.tap.rank && $0.turn > one.turn } }
+            for held in late { taps[ObjectIdentifier(held.tap)]?.back = 0 }
+            return Self.inOrder(late)
+        }
+        for tap in late {
+            tap.suspend(anew: true)
+            wake(tap)
+        }
+    }
+
+    /// In the order they are to be made in: the last one has every key first.
+    private static func inOrder(_ held: [Held]) -> [KeyTap] {
+        held.sorted { ($0.tap.rank, $0.turn) < ($1.tap.rank, $1.turn) }.map(\.tap)
     }
 
     /// The feature behind a tap has no more use for it.
     func leave(_ tap: KeyTap) {
         let known = lock.withLock { taps.removeValue(forKey: ObjectIdentifier(tap)) != nil }
         if known { queue.async { self.tend() } }
+    }
+
+    /// A tap kept a key press, on that tap's thread. The others may never see it.
+    func kept(_ code: UInt16, by tap: KeyTap) {
+        let others = lock.withLock { taps.values.filter { $0.tap !== tap }.compactMap(\.tap.unseen) }
+        for tell in others { tell(code) }
     }
 
     /// macOS switched a tap off. True when it goes back on at once.
@@ -1034,7 +1096,7 @@ final class TapGuard: @unchecked Sendable {
         let now = Self.clock
         let due: [KeyTap] = lock.withLock {
             guard !gone else { return [] }
-            return taps.values.filter { held in held.back.map { $0 <= now } ?? false }.map(\.tap)
+            return Self.inOrder(taps.values.filter { held in held.back.map { $0 <= now } ?? false })
         }
         guard !due.isEmpty else { return }
         DispatchQueue.main.async {
@@ -1056,7 +1118,8 @@ final class TapGuard: @unchecked Sendable {
 }
 
 /// Keeps the one event tap a feature runs. The tap is made again only when the events it asks
-/// for change; `reset` runs when macOS switched it off for a moment and keys went by unseen.
+/// for change; `reset` runs when macOS switched it off for a moment and keys went by unseen, and
+/// `unseen` when another tap kept a key press.
 final class KeyTapSlot {
     private var tap: KeyTap?
     private var events: [CGEventType] = []
@@ -1064,13 +1127,14 @@ final class KeyTapSlot {
     var running: Bool { tap?.running ?? false }
 
     func apply(wanted: Bool, events wantedEvents: [CGEventType], name: String,
-               handle: @escaping KeyTap.Handler, reset: @escaping () -> Void) {
+               handle: @escaping KeyTap.Handler, reset: @escaping () -> Void, unseen: ((UInt16) -> Void)? = nil) {
         guard wanted else { stop(); return }
         if tap == nil || events != wantedEvents {
             tap?.stop()
             events = wantedEvents
             let made = KeyTap(name: name, events: wantedEvents, handler: handle)
             made.reset = reset
+            made.unseen = unseen
             tap = made
         }
         tap?.start()
