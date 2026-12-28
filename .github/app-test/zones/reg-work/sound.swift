@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import CoreAudio
 
-// Temporary. As an app: a steady tone (Info.plist: Lead = seconds of silence first). As a tool: sound list | default NAME | rms NAME SECONDS
+// Temporary. As an app: a steady tone (Info.plist: Lead = seconds of silence first). As a tool: sound list | default NAME | rms NAME SECONDS | plays
 setvbuf(stdout, nil, _IOLBF, 0)
 let args = CommandLine.arguments
 func ids() -> [AudioDeviceID] {
@@ -21,9 +21,20 @@ func standard(_ sel: AudioObjectPropertySelector) -> AudioDeviceID {
     var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), n = UInt32(4), d = AudioDeviceID(0); AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &n, &d); return d
 }
 final class Meter: @unchecked Sendable { var sum = 0.0, count = 0, peak: Float = 0 }
-if args.count > 1, ["list", "default", "rms"].contains(args[1]) {
+if args.count > 1, ["list", "default", "rms", "plays"].contains(args[1]) {
     switch args[1] {
     case "list": for d in ids() { print("\(d) \"\(name(d))\" out \(streams(d, kAudioDevicePropertyScopeOutput)) in \(streams(d, kAudioDevicePropertyScopeInput))\(d == standard(kAudioHardwarePropertyDefaultOutputDevice) ? " OUTPUT" : "")\(d == standard(kAudioHardwarePropertyDefaultInputDevice) ? " INPUT" : "")") }
+    case "plays": // each program whose sound is open now
+        func value(_ o: AudioObjectID, _ s: AudioObjectPropertySelector) -> Int32 {
+            var at = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), v = Int32(-1), n = UInt32(4); AudioObjectGetPropertyData(o, &at, 0, nil, &n, &v); return v
+        }
+        var at = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), size = UInt32(0)
+        AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &at, 0, nil, &size)
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / 4); AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &at, 0, nil, &size, &objects)
+        for o in objects where value(o, kAudioProcessPropertyIsRunningOutput) == 1 {
+            let p = value(o, kAudioProcessPropertyPID); var b = [CChar](repeating: 0, count: 4096); _ = proc_pidpath(p, &b, 4096); print(String(cString: b).split(separator: "/").last.map(String.init) ?? "?", p, terminator: "; ")
+        }
+        print("")
     case "default":
         guard var d = ids().first(where: { name($0) == args[2] }) else { print("no device \(args[2])"); exit(1) }
         for sel in args.contains("input") ? [kAudioHardwarePropertyDefaultInputDevice] : [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice] {

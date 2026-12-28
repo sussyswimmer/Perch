@@ -34,7 +34,9 @@ func noise(_ w: Int, _ h: Int, alpha: Bool = false) -> CGImage {
 }
 switch a.first ?? "" {
 case "text": let t0 = Date(); board.clearContents(); let t1 = Date(); board.setString(a[1], forType: .string); if a.count > 2 { print("clear \(Int(t1.timeIntervalSince(t0) * 1000)) ms, write \(Int(Date().timeIntervalSince(t1) * 1000)) ms") }
-case "files": board.clearContents(); board.writeObjects(a.dropFirst().map { URL(fileURLWithPath: $0) as NSURL })
+case "files": board.clearContents(); let kept = board.writeObjects(a.dropFirst().map { URL(fileURLWithPath: $0) as NSURL }); nap(0.5); print("files", kept, board.types?.map(\.rawValue) ?? [])
+case "boardfile": // the first file on the pasteboard
+    print((board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first?.path ?? "none")
 case "menu", "menuat": // menu TEXT [hover] : finds an item of an open menu near the pointer and clicks it
     let sys = AXUIElementCreateSystemWide(), m = here(); var found: (AXUIElement, String)?; var seen: [String] = []
     outer: for dx in [12, 40, -40, 140, 260, -140, 380, 500] as [CGFloat] { for i in 0..<110 { let y = m.y + CGFloat(i) * 8 - (i > 70 ? 1100 : 0)

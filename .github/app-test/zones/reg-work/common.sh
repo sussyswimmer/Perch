@@ -28,9 +28,12 @@ part() {
   ( TRIED=0; COUNTED=0; VOIDS=0; FAILS=0; source "$Z/$1"; echo "$TRIED $COUNTED $VOIDS $FAILS" > "$W/count" )
   if [ -s "$W/count" ]; then read -r a b c d < "$W/count"; else a=0; b=0; c=0; d=0; fail "the part “$3” ended before its end"; fi
   TRIED=$((TRIED+a)); COUNTED=$((COUNTED+b)); VOIDS=$((VOIDS+c)); FAILS=$((FAILS+d)); N=$((N+30))
+  asked "after $3"
   echo "##### $3: tried $a, counted $b, void $c, fails $d, $((SECONDS-t)) s"
 }
 front() { puppet front; }
+# asked WHEN : whether macOS shows a question now, and its words
+asked() { local n; n=$(puppet windows UserNotificationCenter 2>/dev/null | grep -c "#"); [ "$n" = 0 ] && return 0; echo "QUESTION of macOS ($1), $n on the screen: $(puppet ax com.apple.UserNotificationCenter 40 2>/dev/null | grep -oE '(value|desc|title)="[^"]*"' | tr '\n' ' ' | cut -c1-600)"; }
 display_() { local i; for i in 1 2 3 4 5 6 7 8; do guard 12 /usr/sbin/screencapture -x /tmp/there.png 2>/dev/null; [ -s /tmp/there.png ] && return 0; caffeinate -u -t 2; puppet move $((500+i)) 500; sleep 4; done; return 1; }
 # What is played: hear SECONDS gives the level of each half second, mid the middle one, late the loudest of the last three seconds, top the loudest
 hear() { sound rms LoopIn "$1" | sed 's/.*: //'; }

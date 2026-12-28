@@ -14,12 +14,13 @@ section "clipboard: a text, a picture, a file"
 closewin; quit || force; rm -rf "$SUP/Clips"; defaults write $D clips.enabled -bool true; start; closewin
 TX="alder leaves in the gutter"; typed "$TX" && H=1 || H=0; upto 5 first "$TX"; judge "a text copied in TextEdit is in the history" "$(yes_ alive)" $H "$(yes_ first "$TX")" "history: $(kinds)"
 nt photo png 1200 800 >/dev/null; H=$(has "$(nt boardimage)" 1200x800); upto 12 first picture; judge "a copied picture is in the history" "$(yes_ alive)" "$H" "$(both "$(yes_ first picture)" "$(is "$(ls "$SUP/Clips"/*.png 2>/dev/null | grep -c .)" 1)")" "history: $(kinds)"
-mkdir -p "$HOME/Garden"; echo x > "$HOME/Garden/Hedge list.txt"; nt files "$HOME/Garden/Hedge list.txt"; upto 5 first "Hedge list.txt"; judge "a copied file is in the history" "$(yes_ alive)" "$(has "$(osascript -e 'POSIX path of (the clipboard as «class furl»)' 2>&1)" "Hedge list")" "$(yes_ first "Hedge list.txt")" "history: $(kinds)"
+mkdir -p "$HOME/Garden"; GF="$HOME/Garden/Hedge list.txt"; echo x > "$GF"; for i in 1 2 3; do nt files "$GF" | cut -c1-160; upto 5 first "Hedge list.txt" && break; echo "  try $i: on the clipboard: $(nt boardfile)"; done
+judge "a copied file is in the history" "$(yes_ alive)" "$(is "$(nt boardfile)" "$GF")" "$(yes_ first "Hedge list.txt")" "history: $(kinds)"
 tab Clipboard; cards clips-three; X1=$(card "Hedge list.txt"); X2=$(card Picture); X3=$(card "$TX")
 judge "their cards stand in the panel, the newest first" "$(is "$(kinds)" "Hedge list.txt|picture|$TX")" "$(both "$(yes_ isopen)" "$(yes_ puppet find "Clear all" --role AXButton --exact)")" "$([ -n "$X1" ] && [ -n "$X2" ] && [ -n "$X3" ] && [ "$X1" -lt "$X2" ] && [ "$X2" -lt "$X3" ] && echo 1 || echo 0)" "from the left: file ${X1:-?}, picture ${X2:-?}, text ${X3:-?}"
 press "$TX"; judge "a click on the card of the text puts it on the clipboard" "$(some "$X3")" "$(yes_ upto 3 first "$TX")" "$(is "$(pbpaste)" "$TX")" "clipboard “$(pbpaste | head -c 60)”, history: $(kinds)"
 press Picture; judge "a click on the card of the picture" "$(some "$X2")" "$(yes_ upto 3 first picture)" "$(has "$(nt boardimage)" 1200x800)" "clipboard: $(nt boardimage | cut -c1-80)"
-press "Hedge list.txt"; G=$(osascript -e 'POSIX path of (the clipboard as «class furl»)' 2>&1); judge "a click on the card of the file" "$(some "$X1")" "$(yes_ upto 3 first "Hedge list.txt")" "$(is "$G" "$HOME/Garden/Hedge list.txt")" "clipboard: ${G/#$HOME/~}"
+press "Hedge list.txt"; G=$(nt boardfile); judge "a click on the card of the file" "$(some "$X1")" "$(yes_ upto 3 first "Hedge list.txt")" "$(is "$G" "$GF")" "clipboard: ${G/#$HOME/~}"
 away
 section "clipboard: the order of pasting"
 for w in "first birch" "second birch" "third birch"; do typed "$w" || echo "  “$w” was not copied"; upto 4 first "$w"; done; K=$(kinds)
