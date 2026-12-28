@@ -220,8 +220,10 @@ final class Launcher: ObservableObject {
         // A little above the middle, and always in the same place.
         let top = screen.frame.maxY - (screen.frame.height * 0.2).rounded()
         panel.setFrameOrigin(NSPoint(x: (screen.frame.midX - size.width / 2).rounded(), y: max(top - size.height, screen.visibleFrame.minY)))
+        hushSay("launcher shows")
         panel.makeKeyAndOrderFront(nil)
         focusField()
+        hushSay("launcher shown, key \(panel.isKeyWindow), field \(field?.currentEditor() != nil)")
         if monitor == nil {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 MainActor.assumeIsolated { Launcher.shared.key(event) }
@@ -232,6 +234,7 @@ final class Launcher: ObservableObject {
 
     func hide() {
         guard shown else { return }
+        hushSay("launcher hides, query \(query)")
         shown = false
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
@@ -301,6 +304,7 @@ final class Launcher: ObservableObject {
         made.onResign = {
             // A click anywhere else puts the launcher away. An alert of its own does not, and
             // neither does macOS asking about the key of the AI answers.
+            hushSay("launcher lost the keyboard")
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let launcher = Launcher.shared
@@ -325,6 +329,12 @@ final class Launcher: ObservableObject {
     // MARK: Keys
 
     private func key(_ event: NSEvent) -> NSEvent? {
+        let measuredEditor: NSText? = field?.currentEditor()
+        let measuredFocus: Bool = measuredEditor != nil && panel?.firstResponder === measuredEditor
+        let measuredLate: Int = Int((ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000)
+        let measuredKey: String = event.characters ?? "?"
+        let measuredOurs: Bool = event.window === panel
+        hushSay("key \(measuredKey) code \(event.keyCode) shown \(shown) ours \(measuredOurs) field \(measuredFocus) late \(measuredLate) ms, query \(query)")
         guard shown, event.window === panel else { return event }
         let flags = event.modifierFlags.intersection(LauncherKey.all)
         let code = Int(event.keyCode)

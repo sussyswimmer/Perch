@@ -14,6 +14,11 @@ extension AudioObjectPropertyAddress {
 // you prefer chosen by themselves, a key that mutes the microphone, and Music kept shut when a
 // media key would open it.
 
+/// MEASURE ONLY, never to be merged: a line with the time on stderr.
+func hushSay(_ words: @autoclosure () -> String) {
+    FileHandle.standardError.write((String(format: "HU %.3f ", Date().timeIntervalSince1970) + words() + "\n").data(using: .utf8)!)
+}
+
 enum AudioHW {
     struct Device: Identifiable, Equatable {
         let id: AudioDeviceID
@@ -119,6 +124,9 @@ final class AppRoute: @unchecked Sendable {
     private var procID: AudioDeviceIOProcID?
     private let gain: UnsafeMutablePointer<Float>
     private let heard: UnsafeMutablePointer<Int32>
+    /// MEASURE: calls of the sound thread, the loudest sample that came in and that went out since the last look.
+    private let meter = UnsafeMutablePointer<Float>.allocate(capacity: 3)
+    private let born = CFAbsoluteTimeGetCurrent()
 
     init?(objects: [AudioObjectID], output: AudioDeviceID, level: Float, mutes: Bool = true, openFor: TimeInterval = 0) {
         guard let uid = AudioHW.string(output, kAudioDevicePropertyDeviceUID) else { return nil }
@@ -130,14 +138,26 @@ final class AppRoute: @unchecked Sendable {
         gain.initialize(to: level)
         heard = .allocate(capacity: 1)
         heard.initialize(to: 0)
+        meter.initialize(repeating: 0, count: 3)
+        hushSay("route make objects \(objects) on \(uid) level \(level) mutes \(mutes)")
         guard build() else {
+            hushSay("route NOT made: tap \(tapID) device \(aggregateID)")
             close()
             return nil
         }
+        hushSay(String(format: "route made: tap %u device %u in %.0f ms", tapID, aggregateID, (CFAbsoluteTimeGetCurrent() - born) * 1000))
+    }
+
+    /// MEASURE: what the sound thread did since the last time this was asked.
+    func tell(_ id: String) {
+        let numbers = String(format: "calls %.0f, loudest in %.3f, out %.3f, level %.2f", meter[0], meter[1], meter[2], gain.pointee)
+        hushSay("route of \((id as NSString).lastPathComponent): tap \(tapID), \(numbers), heard \(heard.pointee)")
+        meter[0] = 0; meter[1] = 0; meter[2] = 0
     }
 
     deinit {
         close()
+        meter.deallocate()
         gain.deallocate()
         heard.deallocate()
     }
@@ -190,16 +210,20 @@ final class AppRoute: @unchecked Sendable {
         guard AudioHW.streams(aggregateID, kAudioObjectPropertyScopeInput) == 1 else { return false }
         let gain = gain
         let heard = heard
+        let meter = meter
         var proc: AudioDeviceIOProcID?
         let status = AudioDeviceCreateIOProcIDWithBlock(&proc, aggregateID, nil) { _, input, _, output, _ in
-            AppRoute.render(input, output, gain.pointee, heard)
+            AppRoute.render(input, output, gain.pointee, heard, meter)
         }
         guard status == noErr, let proc else { return false }
         procID = proc
-        return AudioDeviceStart(aggregateID, proc) == noErr
+        let started = AudioDeviceStart(aggregateID, proc)
+        hushSay("route start \(started), rate \(format.mSampleRate) channels \(format.mChannelsPerFrame)")
+        return started == noErr
     }
 
     func close() {
+        if tapID != kAudioObjectUnknown { hushSay("route close: tap \(tapID) device \(aggregateID)") }
         if let procID, aggregateID != kAudioObjectUnknown {
             AudioDeviceStop(aggregateID, procID)
             AudioDeviceDestroyIOProcID(aggregateID, procID)
@@ -214,7 +238,8 @@ final class AppRoute: @unchecked Sendable {
 
     /// The sound thread. Left and right of the tap go to the first two channels of the output,
     /// times the level; nothing here waits, allocates or locks.
-    private static func render(_ input: UnsafePointer<AudioBufferList>, _ output: UnsafeMutablePointer<AudioBufferList>, _ gain: Float, _ heard: UnsafeMutablePointer<Int32>) {
+    private static func render(_ input: UnsafePointer<AudioBufferList>, _ output: UnsafeMutablePointer<AudioBufferList>, _ gain: Float, _ heard: UnsafeMutablePointer<Int32>, _ meter: UnsafeMutablePointer<Float>) {
+        meter[0] += 1
         let outs = UnsafeMutableAudioBufferListPointer(output)
         for buffer in outs {
             if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
@@ -244,6 +269,8 @@ final class AppRoute: @unchecked Sendable {
                         sample = left[frame * inChannels + min(side, inChannels - 1)]
                     }
                     if sample != 0 { loud = true }
+                    if abs(sample) > meter[1] { meter[1] = abs(sample) }
+                    if abs(sample * gain) > meter[2] { meter[2] = abs(sample * gain) }
                     target[frame * outChannels + own] = max(-1, min(1, sample * gain))
                 }
             }
@@ -405,6 +432,7 @@ final class AppVolumes: ObservableObject {
             found[owner.path] = entry
         }
         let shown = found.values.filter { $0.playing || pinned.contains($0.id) || wantsRoute($0.id) }
+        for (id, route) in routes { route.tell(id) }
         let sorted = shown.sorted { a, b in
             let pa = pinned.firstIndex(of: a.id) ?? Int.max
             let pb = pinned.firstIndex(of: b.id) ?? Int.max
@@ -430,6 +458,8 @@ final class AppVolumes: ObservableObject {
             var openFor: TimeInterval = 0
             if let route = routes[app.id] {
                 route.look(open: app.playing)
+                if route.objects != app.objects { hushSay("objects of \(app.name) were \(route.objects), are \(app.objects)") }
+                if route.outputUID != uid { hushSay("output was \(route.outputUID), is \(uid)") }
                 openFor = route.openFor
                 if Self.givesUp(openFor, heard: route.hasHeard, allowed: allowed, level: gain(app.id)) {
                     route.close()
@@ -466,7 +496,10 @@ final class AppVolumes: ObservableObject {
         }
         for id in listeners.keys where !apps.contains(where: { $0.id == id }) { stopListening(id) }
         lookForSound(!listeners.isEmpty)
-        if problem != note { note = problem }
+        if problem != note {
+            hushSay("note: \(problem ?? "none")")
+            note = problem
+        }
     }
 
     func closeAll() {

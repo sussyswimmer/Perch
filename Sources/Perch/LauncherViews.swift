@@ -31,7 +31,10 @@ private struct LauncherField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        if field.stringValue != text { field.stringValue = text }
+        if field.stringValue != text {
+            hushSay("view puts \(text) over \(field.stringValue)")
+            field.stringValue = text
+        }
         // While an answer streams in this comes with every piece of it, and the words stay the same.
         guard field.placeholderAttributedString?.string != placeholder else { return }
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
@@ -46,6 +49,7 @@ private struct LauncherField: NSViewRepresentable {
 
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
+            hushSay("field \(field.stringValue)")
             parent.text = field.stringValue
         }
     }
