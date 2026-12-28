@@ -36,7 +36,7 @@ if args.count > 1, ["list", "default", "rms", "plays", "ear", "who"].contains(ar
         }
         print("")
     case "default":
-        guard var d = ids().first(where: { name($0) == args[2] }) else { print("no device \(args[2])"); exit(1) }
+        guard var d = ids().first(where: { name($0) == args[2] && streams($0, args.contains("input") ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput) > 0 }) else { print("no device \(args[2])"); exit(1) }
         for sel in args.contains("input") ? [kAudioHardwarePropertyDefaultInputDevice] : [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice] {
             var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0); print("default", args[2], AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, 4, &d))
         }

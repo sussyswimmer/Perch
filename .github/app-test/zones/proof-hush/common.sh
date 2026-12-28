@@ -25,7 +25,7 @@ nt_closed() { ! puppet windows Perch | grep -q '"Perch Settings"'; }
 closewin() { local i; for i in 1 2 3; do nt closeall >/dev/null 2>&1; sleep 0.4; nt_closed && return 0; done; }
 build() {
   python3 "$Z/makeears.py" src "$Z" "$W/ears-main.swift" || return
-  local t; for t in sound eye hand nt lt; do ( swiftc -O -swift-version 5 "$Z/$t.swift" -o "bin/$t" 2>&1 | grep -A6 error: | head -30 ) & done
+  local t; for t in sound eye hand nt lt icons; do ( swiftc -O -swift-version 5 "$Z/$t.swift" -o "bin/$t" 2>&1 | grep -A6 error: | head -30 ) & done
   ( swiftc -swift-version 5 "$W/ears-main.swift" -o "$W/ears" 2>&1 | grep -A6 error: | head -30 ) & wait
 }
 # the program with Perch's own sound code, as an app of its own that macOS allows to listen

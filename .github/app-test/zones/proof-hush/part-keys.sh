@@ -1,11 +1,11 @@
-# Letters typed fast into the launcher: 25 words for each of six ways with a hand that stays, then the hand of the older runs, which ends with its last letter, then TextEdit without Perch.
+# Letters typed fast into the launcher. First while no icon was ever drawn on this Mac, by a hand that stays; then with every processor of the Mac busy, by the hand of the older runs, which ends with its last letter, and by one that stays, in turn.
 keep() { cat "$OUT/perch-err.log" >> "$OUT/err-keys.log" 2>/dev/null; rm -f "$OUT/perch-err.log"; }
 section "letters typed fast into the launcher"
 quit || force; for k in dictation.enabled launcher.enabled launcher.guideShown clips.enabled; do defaults write $D $k -bool true; done
-start; closewin; asked "when Perch had opened"; F="$OUT/words.txt"; : > "$F"; t=$SECONDS; o=0
-for g in 5 15 30; do for w in now later; do lt words launcher alive $g $w 25 $o "$F"; o=$((o + 25)); done; done; echo "150 words by a hand that stays: $((SECONDS-t)) s"
-lt words launcher puppet 24 now 60 0 "$F"; lt words launcher puppet 24 later 10 60 "$F"; lt words launcher gone 24 now 20 70 "$F"; echo "90 words by a hand that ends: $((SECONDS-t)) s"
-G="$OUT/words-fresh.txt"; : > "$G"
-for i in 1 2 3 4 5; do room 300 "opening Perch anew" || break; quit || force; keep; start; closewin; if [ $((i % 2)) = 0 ]; then lt words launcher puppet 24 now 3 $((i * 7)) "$G"; lt words launcher alive 24 now 3 $((i * 7 + 3)) "$G"; else lt words launcher alive 24 now 3 $((i * 7)) "$G"; lt words launcher puppet 24 now 3 $((i * 7 + 3)) "$G"; fi; done
-quit || force; keep; : > "$W/page.txt"; open -a TextEdit "$W/page.txt"; sleep 2; echo "in front, without Perch: $(puppet front)"; lt words textedit puppet 24 now 40 0 "$F"; lt words textedit alive 5 now 20 40 "$F"; pkill -x TextEdit
-echo "words done after $((SECONDS-t)) s"; python3 "$Z/keys.py" "$F" "$G" --log "$OUT/err-keys.log" | tee "$OUT/keys.txt" | cut -c1-900 | head -230
+start; closewin; asked "when Perch had opened"; F="$OUT/words.txt"; : > "$F"; t=$SECONDS; sleep 10
+if ! grep -q "drawIcons" src/Sources/Perch/Launcher.swift; then ( sample "$(pid)" 30 2 -file "$OUT/sample-first-words.txt" >/dev/null 2>&1 ) & fi
+lt words launcher alive 5 now 25 0 "$F"; lt words launcher alive 5 later 25 25 "$F"; lt words launcher alive 15 now 25 50 "$F"; echo "75 words, icons new to this Mac: $((SECONDS-t)) s"; shot launcher-after
+B="$OUT/words-busy.txt"; : > "$B"; Y=""; for i in $(seq 1 $(( $(sysctl -n hw.ncpu) * 2 ))); do yes > /dev/null & Y="$Y $!"; done; sleep 1; echo "load: $(sysctl -n vm.loadavg), $(sysctl -n hw.ncpu) processors"
+for b in 0 1 2 3; do room 760 "more words with the Mac busy" || break; lt words launcher puppet 24 now 11 $((b * 22)) "$B"; lt words launcher alive 24 now 11 $((b * 22 + 11)) "$B"; done; echo "load: $(sysctl -n vm.loadavg)"; kill $Y; wait $Y 2>/dev/null
+echo "words done after $((SECONDS-t)) s"; quit || force; keep; python3 "$Z/keys.py" "$F" "$B" --log "$OUT/err-keys.log" | tee "$OUT/keys.txt" | cut -c1-900 | head -200
+grep -h "icons" "$OUT/err-keys.log" | head -4; echo "the pictures of icons:"; icons

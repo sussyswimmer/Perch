@@ -25,13 +25,21 @@ def picture(name):
 
 # ---- the page, and its own word
 os.makedirs(HOME + "/loud", exist_ok=True)
-w = wave.open(HOME + "/loud/a.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
-w.writeframes(b"".join(struct.pack("<hh", *(2 * [int(8000 * math.sin(i * 2 * math.pi * 660 / 48000))])) for i in range(48000 * 5))); w.close()
+def tone(name, sec, hz=660, rate=48000, ch=2):
+    """A steady tone. Each second of it is the same, so a long one is made quickly."""
+    one = b"".join(struct.pack("<h", int(8000 * math.sin(i * 2 * math.pi * hz / rate))) * ch for i in range(rate))
+    w = wave.open(HOME + "/loud/" + name, "wb"); w.setnchannels(ch); w.setsampwidth(2); w.setframerate(rate)
+    for _ in range(sec): w.writeframes(one)
+    w.close()
+# a.wav starts over every five seconds, as in the older runs; long.wav never does during a round; one.wav does each second
+tone("a.wav", 5); tone("one.wav", 1); tone("long.wav", 600, rate=22050, ch=1); tone("tone.wav", 2, hz=440)
+SOURCE = ["long.wav"]
 open(HOME + "/loud/i.html", "w").write("""<!doctype html><title>Loud page</title><body style="margin:0;height:640px;position:relative">
-<audio id=a src=a.wav loop></audio>
+<audio id=a loop></audio>
 <button aria-label="Play the tone" style="width:700px;height:500px;background:#fc0;font-size:40px" onclick="a.play().catch(e=>tell('refused-'+e.name))">Play the tone</button>
 <button aria-label="Stop the tone" style="width:300px;height:500px;position:absolute;left:720px;top:0;font-size:40px" onclick="a.pause()">Stop</button>
 <script>
+a.src=location.search.slice(1)||'a.wav';
 const me=Math.random().toString(36).slice(2,6), b=document.querySelector('button'); let n=0;
 const word=()=>[a.paused?'stands':'plays',a.currentTime.toFixed(2),a.muted?0:a.volume,a.readyState,document.visibilityState,a.error?a.error.code:0].join(',');
 const tell=e=>fetch('/e?'+me+','+e+','+word()).catch(()=>0);
@@ -39,12 +47,23 @@ setInterval(()=>{b.style.background=a.paused?'#fc0':'#6c6';fetch('/t?'+me+','+(n
 for(const e of ['play','playing','pause','waiting','stalled','ended','error','emptied','abort','seeked'])a.addEventListener(e,()=>tell(e));
 tell('opened');
 </script>""")
+open(HOME + "/loud/l.html", "w").write("""<!doctype html><title>Loop page</title><body style="margin:0;height:640px">
+<audio id=a src=one.wav loop></audio><button aria-label="Play the tone" style="width:700px;height:500px;background:#fc0;font-size:40px" onclick="a.play()">Play the tone</button>
+<script>
+const me=Math.random().toString(36).slice(2,6), b=document.querySelector('button'); let loops=0,stuck=0,last=0,still=0,n=0;
+setInterval(()=>{const t=a.currentTime;
+if(!a.paused){if(t<last-0.2)loops++;if(t===last){if(++still>=15){stuck++;still=0;a.pause();setTimeout(()=>a.play(),300)}}else still=0}last=t;
+b.style.background=a.paused?'#fc0':'#6c6';b.textContent=loops+' times from the start, '+stuck+' times stuck';
+if(n++%5==0)fetch('/l?'+[me,a.paused?'stands':'plays',loops,stuck,t.toFixed(2),document.visibilityState]).catch(()=>0)},100);
+</script>""")
+LOOPS = []
 WORDS, EVENTS = [], []   # (time, page, state, place, volume, ready, visible, error)
 class Page(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=HOME + "/loud", **k)
     def log_message(self, *a): pass
     def do_GET(self):
         q = urllib.parse.unquote(self.path)
+        if q[:3] == "/l?": LOOPS.append((time.time(), *q[3:].split(","))); self.send_response(204); self.end_headers(); return
         if q[:3] in ("/t?", "/e?"):
             p = q[3:].split(",")
             try:
@@ -52,7 +71,13 @@ class Page(http.server.SimpleHTTPRequestHandler):
                 else: EVENTS.append((time.time(), p[0], p[1], ",".join(p[2:])))
             except (IndexError, ValueError): pass
             self.send_response(204); self.end_headers(); return
-        EVENTS.append((time.time(), "-", "GET " + q, "")); super().do_GET()
+        EVENTS.append((time.time(), "-", "GET " + q, self.headers.get("Range") or "")); r = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range") or "")
+        if not (r and q.endswith("long.wav")): super().do_GET(); return
+        # the long sound comes in pieces, as from any real server
+        d = open(HOME + "/loud/long.wav", "rb").read(); x = int(r[1]); y = min(int(r[2] or len(d) - 1), len(d) - 1)
+        self.send_response(206); self.send_header("Content-Type", "audio/x-wav"); self.send_header("Accept-Ranges", "bytes"); self.send_header("Content-Range", "bytes %d-%d/%d" % (x, y, len(d))); self.send_header("Content-Length", str(y - x + 1)); self.end_headers()
+        try: self.wfile.write(d[x:y + 1])
+        except OSError: pass
 class Serve(socketserver.ThreadingTCPServer): allow_reuse_address = True; daemon_threads = True
 threading.Thread(target=Serve(("127.0.0.1", PORT), Page).serve_forever, daemon=True).start()
 def page(a, b):
@@ -125,7 +150,7 @@ def play(on=True):
         if until(4, now): return True
     return False
 def open_page():
-    seen = len(EVENTS); sh("open", "-a", "Safari", "http://127.0.0.1:%d/i.html" % PORT)
+    seen = len(EVENTS); sh("open", "-a", "Safari", "http://127.0.0.1:%d/i.html?%s" % (PORT, SOURCE[0]))
     ok = until(25, lambda: any(e == "opened" for _, _, e, _ in EVENTS[seen:])); time.sleep(1.2); log("  page opened %s, %s" % (ok, sh("hand", "frame", "Safari", 60, 60, 1050, 800)[:90])); return ok
 def helper():
     m = re.search(r"com\.apple\.WebKit\.GPU (\d+)", sh("sound", "plays")); return m[1] if m else ""
@@ -227,7 +252,10 @@ def many(k):
         for v, z in ((0.4, 1.6), (1.6, 0.1), (0.1, 1.2), (1.2, 0), (0, 0.9), (0.9, 0.3)): puppet("drag", *at(v), *at(z), 0.2, 0.02)
     moved("six quick drags", wild, 0.3)
     if HAS[0]:
-        ok = "->" in puppet("axpress", "Mute Safari"); check("the speaker button: muted", 0, happened=ok); ok = "->" in puppet("axpress", "Unmute Safari"); check("the speaker button: on again", level_now(), happened=ok)
+        if not SL[0]: mixer()
+        ok = "->" in puppet("axpress", "Mute Safari"); check("the speaker button: muted", 0, happened=ok)
+        if not SL[0]: mixer()
+        ok = "->" in puppet("axpress", "Unmute Safari"); check("the speaker button: on again", level_now(), happened=ok)
     do("closepanel"); SL[0] = None
     stood = play(False); mixer(); v, why = slider("", jump(0.5)) if HAS[0] else (1.0, ""); do("closepanel"); SL[0] = None; again = play(True)
     check("moved while the page stood, then it plays again", v if v is not None else 1, happened=stood and again and v is not None and (not HAS[0] or abs(v - 0.5) < 0.09), why="%s; stood %s, plays again %s" % (why, stood, again))
@@ -237,7 +265,7 @@ def ends(k):
         if not pid(): start()
         if SL[0] or mixer():
             p = subprocess.Popen(["puppet", "drag", *map(str, at(0.2)), *map(str, at(0.9)), "2.4", "0.1"]) if SL[0] else None
-            time.sleep(1.3); end(); ok = until(8, lambda: not pid())
+            time.sleep(1.3); end(); ok = until(18, lambda: not pid())   # macOS lets go of the slider first
             if p: p.wait()
             SL[0] = None; return ok
         return False
@@ -272,11 +300,31 @@ def cycles():
     x, y, l = hear(1.2); ALWAYS[0] = keep
     if (l[0] or 0) < b * 0.5 and page(x, y) == "plays": diagnose("after Perch's own sound code without Perch", b)
 
+def loops(name, sec, device=None):
+    """A sound that starts over each second, as a page with loop does: how often it does not start again."""
+    if device: log("  ", sh("sound", "default", device))
+    sh("open", "-a", "Safari", "http://127.0.0.1:%d/l.html" % PORT); n = len(LOOPS); until(20, lambda: len(LOOPS) > n + 2); time.sleep(1); safari(); a = time.time()
+    plays = lambda: bool(LOOPS) and LOOPS[-1][2] == "plays" and time.time() - LOOPS[-1][0] < 2
+    for _ in range(4):
+        puppet("click", 350, 400)
+        if until(4, plays): break
+    b = time.time()
+    while time.time() - b < sec: time.sleep(1)
+    x = [v for v in LOOPS if v[0] > b and v[1] == LOOPS[-1][1]] if LOOPS else []
+    if len(x) < sec: log("VOID LOOPS %s: the page said nothing (%d words)" % (name, len(x)))
+    else: log("LOOPS %s: from the start again %s times, stuck at the start %s times; the page %s, %s; %s; %s" % (name, x[-1][3], x[-1][4], x[-1][2], x[-1][6], "Perch runs, kept %s" % kept() if pid() else "Perch is closed", picture("loops-" + name)))
+    safari(); puppet("key", "cmd+w"); time.sleep(0.7)
+if len(sys.argv) > 2 and sys.argv[2] == "loops":
+    # Nothing of Perch has run yet and nobody has taken the sound of Safari.
+    loops("before Perch, on the loop device", LIMIT * 0.55); loops("before Perch, on the Mac's own output", LIMIT * 0.45, "Apple Virtual Sound Device"); sh("sound", "default", "LoopOut"); sh("pkill", "-x", "Safari"); sys.exit(0)
+
 # ---- the run
-w = wave.open(HOME + "/loud/tone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
-w.writeframes(b"".join(struct.pack("<hh", *(2 * [int(8000 * math.sin(i * 2 * math.pi * 440 / 48000))])) for i in range(48000 * 2))); w.close()
 sh("pkill", "-x", "TextEdit"); gone(); sh("defaults", "write", D, "sound.mixer", "-bool", "true"); sh("defaults", "delete", D, "sound.levels")
-_, _, l = hear(1); log("silence at first:", l); open_page(); ok = play(True); time.sleep(1); x, y, l = hear(1.5); BASE[0] = l[0] or 0; log("Safari without Perch: %s, the page %s, helper %s, %s" % (l, page(x, y), helper(), picture("safari-plays")))
+_, _, l = hear(1); log("silence at first:", l)
+for name in ("long.wav", "a.wav"):
+    SOURCE[0] = name; open_page(); ok = play(True)
+    if ok: break
+log("the page plays %s: %s" % (SOURCE[0], ok)); time.sleep(1); x, y, l = hear(1.5); BASE[0] = l[0] or 0; log("Safari without Perch: %s, the page %s, helper %s, %s" % (l, page(x, y), helper(), picture("safari-plays")))
 g = helper(); one = ears("listen", g, 1.5, "FILE") if g else "no helper"; play(False); time.sleep(0.5); two = ears("listen", g, 1.5, "FILE") if g else "no helper"; play(True)
 log("the ear before the loop device: while the page plays: %s; while it stands: %s (it is of use only when that is 1 and 0)" % (one, two))
 def safe(f, k):
@@ -295,6 +343,9 @@ while left() > 60:
     if left() > 80: safe(ends, k)
     if left() > 55: safe(pages, k)
     if k == 1 and left() > 90: safe(lambda _: cycles(), k)
+    if k == 1 and left() > 330:
+        gone(); start(); mixer(); v, why = slider("", jump(0.2)); do("closepanel"); SL[0] = None; log("  the slider for the loops:", v, why)
+        safe(lambda _: loops("with Safari at 20 % in Perch", 130), k); gone(); safe(lambda _: restart_safari(), k)
 gone(); EAR.off(); sh("pkill", "-x", "Safari"); sh("defaults", "delete", D, "sound.levels"); sh("defaults", "write", D, "sound.mixer", "-bool", "false")
 open(OUT + "/ear.txt", "w").write("\n".join("%.3f %.4f %d" % v for v in LEVELS)); open(OUT + "/page.txt", "w").write("\n".join("%.3f %s %s %s" % v for v in EVENTS) + "\n" + "\n".join(" ".join(map(str, v)) for v in WORDS))
 log("rounds %d, steps %d: right %d, wrong %d, void %d; the slider was moved %d times; silent %d times %s; the page stood by itself %d times" % (k, C["steps"], C["PASS"], C["FAIL"], C["VOID"], C["moves"], C["silent"], SILENT, C["stands"]))
