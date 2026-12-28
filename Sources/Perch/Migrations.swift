@@ -249,8 +249,11 @@ enum LayoutDisk {
                 let alert = NSAlert()
                 alert.messageText = title
                 alert.informativeText = why + "."
-                NSApp.activate(ignoringOtherApps: true)
+                // In front of everything, and without the keyboard: it comes in the middle of a sentence,
+                // and Return or Space would answer it before it was read.
+                alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
                 alert.runModal()
+                WindowKeys.shared.answered()
             }
         }
     }
