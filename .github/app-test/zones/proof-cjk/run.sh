@@ -2,6 +2,8 @@
 # app: f60b30059fcae12d8794737b1a46abfe9fa0c0da
 # os: macos-26 macos-15
 # minutes: 30
+# PART all: everything. PART drags: only the drags with TextEdit, and what is typed after them
+export PART=${PART:-drags}
 export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 OUT
 Z="$PWD/.github/app-test/zones/proof-cjk"; T0=$SECONDS; ALL=${LIMIT:-1710}; LIMIT=$((ALL-330)); OS=$(sw_vers -productVersion | cut -d. -f1)
 VERSION=$(git -C src rev-parse --short=7 HEAD 2>/dev/null || echo unknown); W=/tmp/work; mkdir -p "$W"
@@ -141,6 +143,7 @@ stop_() {
 is_() { [ "$1" = "$2" ] && echo 1 || echo 0; }
 STARTED=1; judge "Perch opens" 1 $KEY "$(alive && echo 1 || echo 0)" "its Settings took the key"; section "is the service reached"; fresh "a short answer"; one short1
 [ "$(seen "stream over" short1)" = 1 ] || { fail "Perch does not reach the made-up service"; tail -n 5 "$OUT/stub-err.txt"; tail -n 5 "$OUT/perch-err.log"; stop_; return 1; }
+answers_() {
 # swift WORD EARLY LATE : the longest standstill before the last words and after them, against so many hundredths of a second
 swift_() { local e l t; read -r e l t <<< "$(python3 "$Z/report.py" "$OUT" "$1" figures)"; judge "$1: while it comes in, Perch stands still for at most $2 hundredths of a second" $SEES $((e >= 0)) $((e <= $2)) "$e, all over 0.1 s together $t"; judge "$1: after the last words, for at most $3" $SEES $((l >= 0)) $((l <= $3)) "$l"; }
 # spotof FILE WORD : where a word stands on the screen, read from a picture of the launcher
@@ -180,6 +183,9 @@ sides() {
   done
 }
 room 75 "the sides of Arabic" && fresh "the sides of Arabic" && sides
+return 0
+}
+[ $PART = drags ] || answers_
 LIMIT=$((ALL-20))
 section "five drags"
 drags_() {
@@ -196,8 +202,10 @@ drags_() {
   n=$(grep -c '^PASS ' "$OUT/drags.txt"); b=$(grep -c '^FAIL ' "$OUT/drags.txt"); COUNTED=$((COUNTED+n+b)); FAILS=$((FAILS+b)); who=$(grep -c '^VOID ' "$OUT/drags.txt"); VOIDS=$((VOIDS+who)); TRIED=$((TRIED+n+b+who)); [ $((n+b)) -gt 0 ] || fail "no drag counted"
 }
 drags_
+[ $PART = drags ] || {
 section "130 lines each once more, after a restart"
 touch /tmp/stall; [ $HOOK = 1 ] && for L in ${LANGS:-zh:30 ja:30 ko:30 hi:45 ar:45 th:30 emoji:30}; do room 60 "${L%:*} once more" || break; fresh "${L%:*} once more" && { one ${L%:*}3; swift_ ${L%:*}3 ${L#*:} 9; words ${L%:*}3 parts; }; done
+}
 section "all of it"; python3 "$Z/report.py" "$OUT"
 section "the end"; [ -n "$(pid)" ] || start; stop_
-[ "$COUNTED" -ge 60 ] && [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"
+[ "$COUNTED" -ge $([ $PART = drags ] && echo 14 || echo 60) ] && [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"
