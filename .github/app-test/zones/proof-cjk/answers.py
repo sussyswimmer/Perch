@@ -12,14 +12,15 @@ def common(word):
     """The usual characters of a script in the order of its own list, so that a text shows many different ones."""
     rows, code = {"zh": (range(0xB0, 0xD7), "gb2312"), "ja": (range(0xB0, 0xCF), "euc_jp"), "ko": (range(0xB0, 0xC8), "euc_kr")}[word]
     return "".join(bytes((r, c)).decode(code, "ignore") for r in rows for c in range(0xA1, 0xFF))
-def text(word, lines=LINES, end=None):
+def text(word, lines=LINES, end=None, plain=False):
+    """plain: no bold, and every fifth line is so long that it takes two rows."""
     said, at, rare, out = SAID[word] * (lines // 3), 0, "", []
     if word in ("zh", "ja", "ko"): rare = common(word)
     for i in range(1, lines):
-        head = "%d. " % i; room = WIDE - len(head) - 4
+        head = "%d. " % i; room = (170 if plain and i % 5 == 0 else WIDE) - len(head) - 4
         if rare and i % 8 == 0: body = rare[i * 9 % 3000:][:room]
         else: body = said[at:at + room]; at += room
-        out.append(head + body[:6] + "**" + body[6:12] + "**" + body[12:])
+        out.append(head + (body.strip() if plain else body[:6] + "**" + body[6:12] + "**" + body[12:]))
     return "\n".join(out) + "\nTHEEND" + (end or {"zh": "701", "ja": "702", "ko": "703", "vi": "704", "en": "705", "hi": "741", "ar": "742", "th": "743", "ru": "744", "emoji": "745"}[word])
 # The answer of the run before: three languages in every line, and code.
 ASIAN = "".join("第%d行：这是**一段**中文，后面是日本語の文章です。「はい、そうです」と言いました。한국어도 있습니다。\n" % i + ("\n```swift\nlet 名字%d = \"小明\" // 名字\nlet 値 = 10\n```\n\n" % i if i % 9 == 0 else "") for i in range(1, 91)) + "就这些。THEEND777"
@@ -44,6 +45,13 @@ OTHER = {
  "emoji": "📷 Move the photos first 🙂 then check them ✅ and keep two copies 💾 one at home 🏠 and one in another place 🌍 before you delete the old files 🗑️. ",
 }
 SAID.update(OTHER)
+ARONE = 24 # so many lines of Arabic are still one text when they are over, and more than one part while they come in
+def long(answer):
+    """The rule of Perch: whether an answer stays in parts when it is over."""
+    lines = changes = 0; other = False
+    for c in answer:
+        lines += c == "\n"; borrowed = 0x590 <= ord(c) < 0x1E00 or ord(c) >= 0x2600; changes += borrowed != other; other = borrowed
+    return lines > 1000 or lines * changes > 15_000
 def cut(text, n): return [text[i:i + n] for i in range(0, len(text), n)]
 def answer(word):
     """The pieces and the seconds between two of them. A word may carry a number: zh2 is the text of zh."""
@@ -56,11 +64,13 @@ def answer(word):
     if word == "enpara": return cut(paragraphs("en", 600, "725"), 7), .004
     if word in ("zhless", "jaless", "koless"): return cut(text(word[:2], {"zh": 49, "ja": 48, "ko": 55}[word[:2]], {"zh": "751", "ja": "752", "ko": "753"}[word[:2]]), 2), .004
     if word == "use": return cut(used(), 3), .01
+    if word == "arone": return cut(text("ar", ARONE, "746", True), 2), .004
+    if word == "arparts": return cut(text("ar", 130, "747", True), 2), .004
     if word == "longzh": return cut(text("zh", 910, "711"), 9), .004
     if word == "longen": return cut(text("en", 910, "712"), 9), .004
     return ["Fine."], 0
 if __name__ == "__main__":
     import sys
-    for w in list(SAID) + ["asian", "longzh", "longen", "zhpara", "kopara", "enpara", "use", "zhless", "jaless", "koless"]:
+    for w in list(SAID) + ["asian", "longzh", "longen", "zhpara", "kopara", "enpara", "use", "zhless", "jaless", "koless", "arone", "arparts"]:
         t = "".join(answer(w)[0]); open(sys.argv[1] + "/text-%s.txt" % w, "w", encoding="utf-8").write(t)
-        print("%s: %d lines, %d characters, %d different, %d bytes, %d pieces" % (w, t.count("\n") + 1, len(t), len(set(t)), len(t.encode()), len(answer(w)[0])))
+        print("%s: %d lines, %d characters, %d different, %d bytes, %d pieces, in the end %s" % (w, t.count("\n") + 1, len(t), len(set(t)), len(t.encode()), len(answer(w)[0]), "in parts" if long(t) else "one text"))

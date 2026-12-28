@@ -13,8 +13,10 @@ ev = [json.loads(l) for l in open(O + "/events.jsonl.txt")]
 def when(kind, word): return next((e["t"] for e in ev if e["kind"] == kind and e.get("said") == word), None)
 if figures: # the longest standstill before and after the last words, in hundredths of a second, and how long all of them were before
     r = next((r for r in rows("asked.txt") if r[0] == only), None); a, b = when("first words", only), when("last words", only)
-    if r is None or a is None or b is None: print("-1 -1 -1"); sys.exit()
+    if r is None or a is None or b is None or r[2:5] + r[6:7] != ["1"] * 4: # it was not ready, not asked, did not end, or it is another Perch
+        print("-1 -1 -1"); sys.exit()
     s = within(float(r[8]), float(r[9]) + 1); early, late = [d for t, d in s if a - .01 <= t < b - .02], [d for t, d in s if t >= b - .02]
+    if r[5] != "1": late.append(70) # it never came to rest, and a standstill is only written down when it is over
     print("%d %d %d" % (max(early or [0]) * 100, max(late or [0]) * 100, sum(d for d in early if d > .1) * 100)); sys.exit()
 if not only: print("%-8s %5s %7s %8s %9s %9s  %s" % ("answer", "start", "writes", "longest", "over 0.1", "processor", "standstills over 0.1 s: after the first words (before the last words)"))
 for r in rows("asked.txt"):
