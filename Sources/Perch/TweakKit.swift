@@ -41,6 +41,9 @@ enum FocusCheck {
     /// True when the window in front of the app is not an ordinary window: a Quick Look panel,
     /// a sheet, a dialog. Keys there belong to it.
     static func panelInFront(_ pid: pid_t) -> Bool {
+        // A window of Perch, such as the choice of an area, can have the keyboard over the app in front.
+        var owner: pid_t = 0
+        if let element = focused(), AXUIElementGetPid(element, &owner) == .success, owner == getpid() { return true }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
         guard let window = AppWindows.element(app, kAXFocusedWindowAttribute) else { return true }
