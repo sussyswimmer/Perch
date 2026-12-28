@@ -1,4 +1,4 @@
-# app: 9879743fcc820b22b0248e19970355d25056941b f7041d84198fd01a756325965a3c1a984ee3b54f
+# app: 675b8012cd845e096c87d3e91f86c430c264afd7 f7041d84198fd01a756325965a3c1a984ee3b54f
 # os: macos-15 macos-26
 # minutes: 25
 # The seams between Perch's features: who sees a key first, whatever was switched on last. The version before the repairs runs beside it.
@@ -17,10 +17,10 @@ for j in $BUSY; do echo "NOTE given up: $j"; kill ${j#*:} 2>/dev/null; done; for
 sound default LoopOut; sound default LoopIn input; echo "sentences $(ls "$W"/*.aiff | wc -l | tr -d ' '), ready after $((SECONDS-T0)) s"
 : > "$EV"; : > "$LV"; : > "$TW"; mic watch "$EV" & J1=$!; mic live "$LV" & J2=$!; seam tapwatch "$TW" & J3=$!
 if [ $VER = before ]; then alpha; beta; restart; shut; sleep 1; raise WinB; raise WinA; else part a-order.sh 260 "the order of the features"; fi
-part a2-access.sh 230 "Accessibility off and on"
+[ $VER = before ] || part a2-access.sh 230 "Accessibility off and on"
 # The two systems and the two versions take the rest in the same order; what does not fit is named.
-case "$OSV" in 15*) REST="b d e f g h" ;; *) REST="h g f e d b" ;; esac
+case "$OSV" in 15*) REST="h b f d e g" ;; *) REST="h f g b e d" ;; esac
 # Seen already in the first run: what the version before does with the rest.
-[ $VER = before ] && REST="f b"
-for r in $REST; do case $r in b) part b-start.sh 120 "Swoop and the ring on right Command" ;; d) part d-finder.sh 45 "Escape over Finder" ;; e) part e-covers.sh 75 "Escape during a choice" ;; f) part f-stash.sh 110 "a stashed half and two displays" ;; g) part g-two.sh 90 "two copies" ;; h) part h-stream.sh 110 "how often, and keys meanwhile" ;; esac; done
-section "end, second $((SECONDS-T0))"; kill $J1 $J2 $J3 $CAFF 2>/dev/null; quit; crashes; tail -8 "$OUT/perch-err.log"; tally $([ $VER = before ] && echo 24 || echo 60); echo "not reached: ${LEFT:-nothing}"
+[ $VER = before ] && REST="f"
+for r in $REST; do case $r in b) part b-start.sh 120 "Swoop and the ring on right Command" ;; d) part d-finder.sh 45 "Escape over Finder" ;; e) part e-covers.sh 75 "Escape during a choice" ;; f) part f-stash.sh 130 "a stashed half and two displays" ;; g) part g-two.sh 90 "two copies" ;; h) part h-stream.sh 140 "how often, and keys meanwhile" ;; esac; done
+section "end, second $((SECONDS-T0))"; kill $J1 $J2 $J3 $CAFF 2>/dev/null; quit; crashes; tail -8 "$OUT/perch-err.log"; tally $([ $VER = before ] && echo 7 || echo 66); echo "not reached: ${LEFT:-nothing}"

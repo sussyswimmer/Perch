@@ -10,5 +10,7 @@ stream_() { # stream_ NAME WHAT : what happens meanwhile is run by the shell
 stream_ still 'sleep 1'; try "a stream of keys, nothing moved"; had "keys were sent" least 300 "$(num sent still)"; saw "none is lost" eq "$(num lost still)" 0; saw "none comes twice" eq "$(num twice still)" 0
 pane_ Windows; seam switch "Show windows on ⌘ Tab"
 stream_ moved 'seam switch "Show windows on ⌘ Tab" times 14 0.35 | tail -1'; try "a stream of keys, a switch is moved 14 times"; had "keys were sent" least 300 "$(num sent moved)"; did "taps were made anew" least 14 "$MADE"; echo "    longest wait: $(sed -nE 's/.*longest ([0-9-]+) ms.*/\1/p' "$W/moved.txt") ms"; saw "none is lost" eq "$(num lost moved)" 0; saw "none comes twice" eq "$(num twice moved)" 0; saw "all in order" eq "$(sed -nE 's/.*out of order ([0-9]+) .*/\1/p' "$W/moved.txt")" 0
+S="right after a switch was moved 14 times in seconds"; try "$S"; had "the switch is on" eq "$(seam switch "Show windows on ⌘ Tab")" 1; saw "all 4 taps are there" four; q_ "$S"; tab_ "$S"; hold_ "$S"; pane_ Windows
 [ "$(seam switch "Show windows on ⌘ Tab")" = 1 ] || seam switch "Show windows on ⌘ Tab" press; shut
 stream_ notice 'for i in 1 2 3; do flip notice; sleep 3; done'; try "a stream of keys, Accessibility changes for another app"; had "keys were sent" least 300 "$(num sent notice)"; did "taps were made anew" least 3 "$MADE"; saw "none is lost" eq "$(num lost notice)" 0; saw "none comes twice" eq "$(num twice notice)" 0
+sleep 1.5; S="after three changes of Accessibility"; try "$S"; saw "all 4 taps are there" four; q_ "$S"

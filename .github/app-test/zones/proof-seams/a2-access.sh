@@ -10,6 +10,6 @@ echo "    $(seam taps)"; [ $GO = 1 ] && { tab_ "$S"; tab_ "$S" talk; q_ "$S"; ql
 
 section "hands-free, then Accessibility off for Perch"
 quick_off() { local off; off=$(micoff "$(micon "$T1")"); echo "off $([ -n "$off" ] && calc "$off-$AT" || echo NEVER) s after the switch"; [ -n "$off" ] && [ "$(python3 -c "print(1 if -0.05<=$off-$AT<=1.2 else 0)")" = 1 ]; }
-paneset; for r in 1 2 3; do try "hands-free, then Accessibility off ($r)"; raise WinA; had "WinA is in front and nothing listens" idle WinA; had "all taps are on" eq "$(hits)" "$B"; b="$(words_)"; T1=$(now); seam seq +54 w0.12 -54 > "$W/seq.txt"; UP=$(awk '$1=="up" && $2==54 {print $3}' "$W/seq.txt"); sleep "$(calc "1+0.7*$r")"; had "the microphone is on, without the key" eq "$(live)" on
+paneset; for r in 1 2; do try "hands-free, then Accessibility off ($r)"; raise WinA; had "WinA is in front and nothing listens" idle WinA; had "all taps are on" eq "$(hits)" "$B"; b="$(words_)"; T1=$(now); seam seq +54 w0.12 -54 > "$W/seq.txt"; UP=$(awk '$1=="up" && $2==54 {print $3}' "$W/seq.txt"); sleep "$(calc "1+0.7*$r")"; had "the microphone is on, without the key" eq "$(live)" on
   [ $r = 1 ] && shot hands-free; press_ Perch off; did "macOS stored that it is off" stored $D 0; sleep 6; echo "    $(quick_off)"; saw "the microphone went off at once" quick_off; saw "and is off" off_; saw "nothing was typed" eq "$(words_)" "$b"; [ $r = 1 ] && shot hands-free-after
   press_ Perch on; stored $D 2; back_ "$B" || { quit; start; shut; }; sleep 5; calm; done

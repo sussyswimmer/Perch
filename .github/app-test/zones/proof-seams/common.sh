@@ -99,5 +99,5 @@ open_switch() { local R r
   puppet key esc; sleep 1; paneset; echo "switches: Perch $(flip value), WinB $(WHO=WinB flip value), stored $(DB $D) and $(DB test.WinB)"; }
 hits() { seam taps | tr ' ' '\n' | grep ':' | grep -vc '(off)'; }
 # settled : System Settings out of the way, WinA in front and WinB behind it
-settled() { closeset; sleep 1.2; hand raise WinB "$(title WinB)" >/dev/null; sleep 0.5; hand raise WinA "$(title WinA)" >/dev/null; sleep 0.5; }
+settled() { closeset; sleep 1.2; runs WinA || alpha; runs WinB || beta; hand raise WinB "$(title WinB)" >/dev/null; sleep 0.5; hand raise WinA "$(title WinA)" >/dev/null; sleep 0.5; }
 back_() { local i; for i in $(seq 1 60); do [ "$(hits)" = "$1" ] && { echo "after $(calc "$(now)-$AT") s"; return 0; }; sleep 0.3; done; echo "$(hits) of $1"; return 1; }
