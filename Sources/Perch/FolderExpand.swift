@@ -306,7 +306,9 @@ struct FolderOverlayView: View {
             ZStack(alignment: .topLeading) {
                 backdrop
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .opacity(overlay.shown ? 1 : 0)
+                    // Never quite clear: on macOS 26 a window whose first picture is only the small tile
+                    // stayed off the display until its growth was long over.
+                    .opacity(overlay.shown ? 1 : 0.03)
                     .contentShape(Rectangle())
                     .onTapGesture { overlay.close() }
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
