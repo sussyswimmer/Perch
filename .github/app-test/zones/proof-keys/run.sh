@@ -167,3 +167,4 @@ fi
 section "all of it"; python3 "$Z/report.py" "$OUT"; cat "$OUT/sizes.txt"
 section "the end"; [ -n "$(pid)" ] || start; stop_
 [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"
+# run 1798446837
