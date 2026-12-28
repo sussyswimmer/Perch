@@ -109,9 +109,9 @@ enum AX {
 
 /// Takes the pictures of single windows, for the pane over the dock and for the window switcher.
 ///
-/// macOS has no picture of a window that is out of sight. It keeps the request until the window is back, and if
-/// Perch has quit by then, it asks about the screen once for every request it kept: a pile of the same question.
-/// So such a window is left out, and no window is asked for while macOS still owes a picture of it.
+/// macOS has no picture of a window in the Dock or of a hidden app. It keeps the request until the window is
+/// back, and if Perch has quit by then, it asks about the screen once for every request it kept: a pile of the
+/// same question. So such a window is left out, and no window is asked for while macOS still owes a picture of it.
 actor WindowPictures {
     private static let shared = WindowPictures()
 
@@ -139,11 +139,12 @@ actor WindowPictures {
 
     private func came(_ id: CGWindowID) { owed.remove(id) }
 
-    /// Of a hidden app, a tab behind another, or in the Dock. A window on another desktop is not: its picture
-    /// comes at once. Without Accessibility nobody says what is in the Dock, and macOS keeps one request for each.
+    /// Of a hidden app, or in the Dock. A tab behind another and a window on another desktop are not: their
+    /// pictures come at once. Without Accessibility nobody says what is in the Dock, and macOS then keeps one
+    /// request for each.
     nonisolated private static func outOfSight(_ window: SCWindow) -> Bool {
         guard !window.isOnScreen, let pid = window.owningApplication?.processID else { return false }
-        if NSRunningApplication(processIdentifier: pid)?.isHidden == true || MacSpaces.count(window.windowID) == 0 { return true }
+        if NSRunningApplication(processIdentifier: pid)?.isHidden == true { return true }
         return AppWindows.list(pid).contains { AX.number(of: $0) == window.windowID && AppWindows.minimized($0) }
     }
 }
