@@ -420,6 +420,7 @@ final class NotchController: ObservableObject {
             NSEvent.removeMonitor(escapeMonitor)
             self.escapeMonitor = nil
         }
+        FinderKeys.shared.panelOpen = escapeMonitor != nil
     }
 
     private func pointerMoved() {

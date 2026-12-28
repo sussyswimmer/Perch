@@ -41,6 +41,7 @@ final class FinderKeys: @unchecked Sendable {
 
     private let lock = NSLock()
     private var config = Config()
+    private var covered = false
     private let tapSlot = KeyTapSlot()
     /// Keys whose press was kept from Finder, so their release is kept too. Tap thread only.
     private var kept = Set<Int64>()
@@ -49,6 +50,12 @@ final class FinderKeys: @unchecked Sendable {
     private init() {}
 
     var running: Bool { tapSlot.running }
+
+    /// True while the notch panel is open over Finder. Esc closes that, and goes up a folder after it.
+    var panelOpen: Bool {
+        get { lock.withLock { covered } }
+        set { lock.withLock { covered = newValue } }
+    }
 
     @MainActor
     func apply() {
@@ -126,7 +133,7 @@ final class FinderKeys: @unchecked Sendable {
             }
         }
         if now.escUp, code == Int64(kVK_Escape), held.isEmpty {
-            guard ordinary() else { return nil }
+            guard !panelOpen, ordinary() else { return nil }
             return take(code, repeated) { Synthetic.press(CGKeyCode(kVK_UpArrow), flags: .maskCommand) }
         }
         if now.pasteAsFile, code == now.keyV, held == .maskCommand {
