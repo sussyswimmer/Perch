@@ -204,7 +204,7 @@ struct DraggedApp {
         FolderOverlay.shared.dragBegan()
         // The pasteboard is filled once this has returned.
         DispatchQueue.main.async { MainActor.assumeIsolated { last?.board = NSPasteboard(name: .drag).changeCount } }
-        return NSItemProvider(object: URL(fileURLWithPath: path) as NSURL)
+        return LeavingFile.provider(URL(fileURLWithPath: path))
     }
 
     /// The app that is let go now, when its drag began in Perch. A drag is one press of the button and
@@ -218,7 +218,7 @@ struct DraggedApp {
     }
 
     /// How often the button went down since the Mac started, by the count of macOS.
-    private static var presses: UInt32 {
+    static var presses: UInt32 {
         CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
     }
 

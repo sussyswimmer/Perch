@@ -661,6 +661,10 @@ private struct ShelfThumb: View {
     @State private var hovering = false
 
     private var url: URL { URL(fileURLWithPath: path) }
+    private var hint: String {
+        let name = url.lastPathComponent
+        return LeavingFile.isCopy(path) ? name + ": a copy, not the original" : name
+    }
 
     var body: some View {
         Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: path))
@@ -673,7 +677,7 @@ private struct ShelfThumb: View {
             .onHover { hovering = $0 }
             .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
             .onTapGesture(perform: toggle)
-            .onDrag { NSItemProvider(object: url as NSURL) }
+            .onDrag { LeavingFile.provider(url) }
             .contextMenu {
                 Button("Open") { NSWorkspace.shared.open(url) }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -681,7 +685,7 @@ private struct ShelfThumb: View {
                 Divider()
                 Button("Remove from Shelf") { Shelf.shared.remove(path) }
             }
-            .help(url.lastPathComponent)
+            .help(hint)
             .accessibilityLabel(url.lastPathComponent)
             .task(id: path) {
                 let request = QLThumbnailGenerator.Request(
