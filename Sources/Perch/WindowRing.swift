@@ -811,6 +811,8 @@ final class WindowDragSnap {
         let mouse = NSEvent.mouseLocation
         switch type {
         case .leftMouseDown:
+            // The Mac went to sleep in the middle of a drag, say, and nobody heard the end of it.
+            if drag?.zone != nil { WindowPreview.shared.hide() }
             // On a busy Mac the press comes late, and the window has already gone along with the pointer.
             // It stands on whole points, rounded down.
             let gone = Self.way(from: place, to: mouse)
