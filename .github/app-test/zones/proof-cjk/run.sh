@@ -1,0 +1,113 @@
+# Temporary: what answers in Chinese, Japanese, Korean and Vietnamese cost Perch, beside English of the same length.
+# app: 6913ab2156748634f210d51f57eaccf3821d82a5 f7041d84198fd01a756325965a3c1a984ee3b54f
+# os: macos-26 macos-15
+# minutes: 26
+export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 OUT
+Z="$PWD/.github/app-test/zones/proof-cjk"; T0=$SECONDS; LIMIT=${LIMIT:-1440}; OS=$(sw_vers -productVersion | cut -d. -f1)
+VERSION=$(git -C src rev-parse --short=7 HEAD 2>/dev/null || echo unknown); [ "$VERSION" = 6913ab2 ] && OLD=1 || OLD=0
+python3 "$Z/answers.py" "$OUT"
+for t in hand wins; do ( swiftc -swift-version 5 "$Z/$t.swift" -o "bin/$t" 2>&1 | grep -A6 error: | head -40 ) & done
+( clang -c "$Z/hook.c" -o hook.o 2>&1 | grep -A4 error:; swiftc -swift-version 5 -emit-library "$Z/hook.swift" hook.o -framework ApplicationServices -o "$PWD/libhook.dylib" 2>&1 | grep -A6 error: | head -40 ) &
+[ $OLD = 1 ] || ( python3 "$Z/makebench.py" src/Sources/Perch/AIAnswers.swift "$Z/bench.swift" > bench-full.swift && swiftc -O -swift-version 5 bench-full.swift -o bin/bench 2>&1 | grep -A6 error: | head -40 ) &
+wait
+for t in bin/hand bin/wins libhook.dylib; do [ -f $t ] || { fail "without $t nothing can be judged"; return 1; }; done
+osascript() { guard 15 osascript "$@"; }
+TRIED=0; COUNTED=0; VOIDS=0
+# judge WHAT READY HAPPENED RIGHT WHY : the first three are 1 or 0. What was not seen to take place is VOID and never a pass
+judge() {
+  TRIED=$((TRIED+1))
+  if [ "$2" != 1 ]; then VOIDS=$((VOIDS+1)); echo "VOID $1: not ready. $5"; elif [ "$3" != 1 ]; then VOIDS=$((VOIDS+1)); echo "VOID $1: it did not take place. $5"
+  elif [ "$4" = 1 ]; then COUNTED=$((COUNTED+1)); pass "$1. $5"; else COUNTED=$((COUNTED+1)); fail "$1. $5"; fi
+}
+has() { case "$1" in *"$2"*) echo 1 ;; *) echo 0 ;; esac; }
+room() { [ $((SECONDS-T0+$1)) -lt $LIMIT ] || { echo "NO TIME for $2"; return 1; }; }
+now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
+# processor time in hundredths of a second
+cs() { ps -o cputime= -p "${1:-$(pid)}" 2>/dev/null | awk -F'[:-]' '{t=0; for(i=1;i<=NF;i++) t=t*60+$i} END{printf "%d\n", t*100+.5}'; }
+display_() { local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do guard 12 screencapture -x /tmp/there.png 2>/dev/null; [ -s /tmp/there.png ] && return 0; caffeinate -u -t 2; puppet move $((500+i)) 500; sleep 5; done; return 1; }
+display_ || { fail "NO DISPLAY: this Mac shows nothing, so nothing can be judged"; return 1; }
+SYS="/Library/Application Support/com.apple.TCC/TCC.db"
+allback() { local s; for s in Accessibility ScreenCapture PostEvent ListenEvent SystemPolicyAllFiles; do sudo sqlite3 "$SYS" "DELETE FROM access WHERE service='kTCCService$s' AND client='dev.perch.Perch'; INSERT INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified) VALUES('kTCCService$s','dev.perch.Perch',0,2,3,1,NULL,NULL,NULL,'UNUSED',NULL,0,$(date +%s));"; done; sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null; }
+HOOK=0; STARTS=0; SEES=0; STALLS="$OUT/stalls.txt"; : > "$STALLS"; ln -sf "$STALLS" /tmp/stalls.txt
+# what the main thread did in its standstills, for the start of Perch that ends now
+keepstacks() { [ $STARTS = 0 ] || for f in stacks names; do [ -s /tmp/$f.txt ] && mv /tmp/$f.txt "$OUT/$f-$(printf %02d $STARTS).txt"; done; }
+hstart() { # opens Perch with the hook
+  defaults write $D didFirstRun -bool true; rm -f /tmp/hook.txt /tmp/stacks.txt /tmp/names.txt /tmp/busy /tmp/nap
+  open -a /Applications/Perch.app --env "DYLD_INSERT_LIBRARIES=$PWD/libhook.dylib" --stdout "$OUT/perch-out.log" --stderr "$OUT/perch-err.log"
+  local i; for i in $(seq 1 40); do alive && break; sleep 0.25; done; sleep 3; STARTS=$((STARTS+1))
+  alive || { fail "Perch did not start"; tail -5 "$OUT/perch-err.log"; return 1; }
+  if grep -q "loaded $(pid)" /tmp/hook.txt 2>/dev/null; then HOOK=1; else HOOK=0; echo "Perch runs WITHOUT the hook"; tail -5 "$OUT/perch-err.log"; fi
+}
+# the other way in, when macOS does not hand the hook over: it stands in the app's own Info.plist
+hookplist() {
+  echo "the hook goes into the Info.plist"; quit || force; local p=/Applications/Perch.app/Contents/Info.plist
+  /usr/libexec/PlistBuddy -c "Delete :LSEnvironment" $p 2>/dev/null; /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" -c "Add :LSEnvironment:DYLD_INSERT_LIBRARIES string $PWD/libhook.dylib" $p; codesign --force --sign - /Applications/Perch.app 2>&1 | tail -1
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Perch.app; allback; sleep 1; hstart
+}
+# the launcher, asked of the window server and not of Perch: nothing may read the windows of Perch while it is measured
+lshown() { local n; n=$(puppet windows Perch | grep -c '870x610'); [ "$n" -gt 0 ] && echo 1 || echo 0; }
+# fresh NAME : Perch starts anew. SEES says whether a standstill made on purpose is noticed in this start
+fresh() {
+  quit || force; keepstacks; sleep 0.5; hstart || return 1; [ $HOOK = 1 ] || return 1; puppet key cmd+w; sleep 0.5
+  local n; n=$(wc -l < "$STALLS"); sleep 0.4; touch /tmp/nap; sleep 1.6; SEES=$(tail -n +$((n+1)) "$STALLS" | awk '$2>=0.55 && $2<1.5{n++} END{print (n>=1)?1:0}')
+  echo; echo "start $STARTS, for $1, pid $(pid) ($(date +%T), $((SECONDS-T0)) s). A standstill of 0.6 s made on purpose is seen: $SEES. Windows: $(puppet windows Perch | sed -E 's/.*layer ([0-9-]+) .*\[(.*)\]/\1 [\2]/' | tr '\n' ';' | cut -c1-200)"
+}
+# rests SECONDS : until Perch uses next to no processor time, twice in a row. Leaves in REST what it had used and when that began
+rests() {
+  local a b i ok=0; a=$(cs)
+  for i in $(seq 1 $(($1*2))); do sleep 0.5; b=$(cs); if [ ! -f /tmp/busy ] && [ $((b-a)) -lt 7 ]; then [ $ok = 0 ] && REST="$(now) $b"; ok=$((ok+1)); [ $ok -ge 3 ] && return 0; else ok=0; fi; a=$b; done
+  REST="$(now) $b"; return 1
+}
+seen() { grep -c "\"kind\": \"$1\".*\"said\": \"$2\"" "$EV"; }
+# one WORD [sample] : one answer, from Return until Perch rests. How it went goes to asked.txt, a picture is taken after the measure
+one() {
+  local w=$1 p c0 t0 i ready=1 asked=0 over=0 rest=0 f0 load why="" SMP=""; p=$(pid); f0=$(cs "$(pgrep -x fontd | head -1)")
+  [ "$(lshown)" = 0 ] || { puppet key alt+space; sleep 0.8; }; [ "$(lshown)" = 0 ] || { ready=0; why="the launcher does not close"; }
+  puppet key alt+space; sleep 0.9; [ "$(lshown)" = 1 ] || { ready=0; why="$why the launcher does not open"; }
+  puppet type "?$w"; sleep 0.8; [ "${2:-}" != sample ] || { sudo sample "$p" 17 3 -mayDie -file "$OUT/sample-$w.txt" > /dev/null 2>&1 & SMP=$!; sleep 1; }
+  c0=$(cs); t0=$(now); puppet key return
+  for i in $(seq 1 40); do [ "$(seen ask "$w")" -gt 0 ] && { asked=1; break; }; sleep 0.1; done
+  if [ $asked = 1 ]; then for i in $(seq 1 400); do [ "$(seen "stream over" "$w")" -gt 0 ] && { over=1; break; }; [ "$(seen "hung up" "$w")" -gt 0 ] && break; sleep 0.25; done; rests 70 && rest=1; else REST="$t0 $c0"; fi; [ -z "$SMP" ] || wait $SMP
+  shot "$w" 580 240 770 500; load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1}')
+  echo "$w $STARTS $ready $asked $over $rest $([ "$p" = "$(pid)" ] && echo 1 || echo 0) $SEES $t0 $REST $c0 $(cs "$(pgrep -x fontd | head -1)") $f0 ${load:-0} $(printf %03d $N)-$w.png" >> "$OUT/asked.txt"
+  python3 "$Z/report.py" "$OUT" "$w" | head -1; [ -z "$why" ] || echo "  $why"
+  guard 20 bin/hand read "$OUT/$(printf %03d $N)-$w.png" > "$OUT/read-$w.txt" 2>&1; local end; end=$(tail -c 9 "$OUT/answer-$w.txt" 2>/dev/null | tr -d ' ')
+  judge "$w: the end of the answer shows" $((ready && SEES)) $((asked && over)) $(has "$(tr -d ' ' < "$OUT/read-$w.txt")" "${end:-nothing}") "$end"
+}
+# words WORD [sample] : only now the text is read out of Perch, and what that costs stands by itself
+words() {
+  local t0 t1 SMP=""; [ "${2:-}" != sample ] || { sudo sample "$(pid)" 5 3 -mayDie -file "$OUT/sample-reading-$1.txt" > /dev/null 2>&1 & SMP=$!; sleep 1; }
+  t0=$(now); guard 30 bin/hand bar 400000 > "$OUT/shown-$1.txt"; sleep 0.3; t1=$(now); echo "$1 $t0 $t1" >> "$OUT/readings.txt"; [ -z "$SMP" ] || wait $SMP; python3 "$Z/report.py" "$OUT" "$1" reading
+  judge "$1: all of it is there" "$(has "$(head -c 300 "$OUT/shown-$1.txt")" "Paste Answer")" "$(seen "stream over" "$1")" "$(python3 "$Z/shown.py" "$OUT/shown-$1.txt" "$OUT/answer-$1.txt" 2>/dev/null)" "$(wc -c < "$OUT/answer-$1.txt" | tr -d ' ') bytes"
+}
+# the made-up service, and a key for it typed in Settings
+EV="$OUT/events.jsonl.txt"; : > "$EV"; rm -f /tmp/stall /tmp/busy /tmp/nap
+python3 -u "$Z/stub.py" > "$OUT/stub-err.txt" 2>&1 & STUB=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -n "$(curl -s http://localhost:8099/)" ] && break; sleep 0.3; done
+k="$HOME/Library/Keychains/talk.keychain-db"; security create-keychain -p pw talk.keychain; security set-keychain-settings talk.keychain; security unlock-keychain -p pw talk.keychain; security list-keychains -d user -s "$k" "$HOME/Library/Keychains/login.keychain-db"; security default-keychain -d user -s "$k"
+defaults write $D updates.checkedAt -float "$(date +%s)"; for k in launcher.enabled launcher.guideShown shortcuts.enabled; do defaults write $D $k -bool true; done; for k in NSAutomaticSpellingCorrectionEnabled NSAutomaticCapitalizationEnabled NSAutomaticPeriodSubstitutionEnabled; do defaults write -g $k -bool false; done
+allback; sleep 1; hstart; [ $HOOK = 1 ] || hookplist
+open -a /Applications/Perch.app; for i in 1 2 3 4 5 6 7 8; do sleep 0.6; puppet axpress Swoop --exact --role AXButton >/dev/null 2>&1 && break; done; sleep 0.9
+read -r x y w h <<< "$(puppet ax dev.perch.Perch 30 | grep "AXTextField/AXSecureTextField" | head -1 | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"
+[ -n "$h" ] && { puppet click $((x+w/2)) $((y+h/2)); sleep 0.4; puppet type made-up-claude; sleep 0.3; puppet key return; sleep 1; } || echo "no field for a key"
+puppet find "is in the Keychain"; echo "macOS $(sw_vers -productVersion), Perch $VERSION, $(sysctl -n hw.ncpu) processors"
+mkdir -p "$HOME/apps/WinB.app/Contents/MacOS"; cp bin/wins "$HOME/apps/WinB.app/Contents/MacOS/WinB"; /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string test.WinB" -c "Add :CFBundleExecutable string WinB" -c "Add :CFBundleName string WinB" -c "Add :CFBundlePackageType string APPL" -c "Add :CFBundleVersion string 1" -c "Add :NSPrincipalClass string NSApplication" "$HOME/apps/WinB.app/Contents/Info.plist" >/dev/null; codesign -s - --force "$HOME/apps/WinB.app" 2>/dev/null
+open -n -a "$HOME/apps/WinB.app" --args --log "$OUT/WinB-keys.log" "Beta:100,700,300,300"; sleep 1.5; touch /tmp/stall
+stop_() { rm -f /tmp/stall; kill $STUB 2>/dev/null; pkill -x WinB; quit || force; keepstacks; crashes; echo "TRIED $TRIED COUNTED $COUNTED VOID $VOIDS"; }
+section "is the service reached"; fresh "a short answer"; one short1
+[ "$(seen "stream over" short1)" = 1 ] || { fail "Perch does not reach the made-up service"; tail -n 5 "$OUT/stub-err.txt"; tail -n 5 "$OUT/perch-err.log"; stop_; return 1; }
+section "each language: twice in one start, once more after a restart, then the text"
+for L in ${LANGS:-zh en ko ja vi}; do room 95 $L || break; fresh $L && { one ${L}1; one ${L}2; words ${L}2; }; fresh "$L again" && { one ${L}3; words ${L}3; }; done
+section "as it was measured before: three languages in every line, with somebody reading the windows of Perch meanwhile"
+if room 80 asian; then
+  fresh asian && { bin/hand asker > "$OUT/box.jsonl.txt" 2>&1 & A=$!; one asian1; words asian1; kill $A; }; fresh "asian, nobody reads" && { one asian3; words asian3; }; fi
+section "the same with a profile taken"
+for L in zh en ko; do room 50 "a profile, $L" || break; fresh "$L, profile" && { one ${L}4 sample; words ${L}4 sample; }; done
+if [ $OLD = 0 ]; then
+  section "after the windows of Perch were read, as with a screen reader"; for L in zh en; do room 45 "$L, read" || break; [ $L = zh ] && K=5 || K=6; fresh "$L, read" && { one short$K; guard 20 bin/hand bar 200 | cut -c1-200; one ${L}5; words ${L}5; }; done
+  section "910 lines"; for L in zh en; do room 60 "910 lines, $L" || break; fresh "910 lines, $L" && { one long${L}1 ; words long${L}1; }; done
+fi
+rm -f /tmp/stall; pkill -x WinB; quit || force; keepstacks
+if [ $OLD = 0 ] && [ -f bin/bench ]; then section "the same text by itself, in other ways"; B=$((LIMIT-(SECONDS-T0)-15)); [ $B -gt 230 ] && B=230; [ $B -gt 30 ] && guard $((B+12)) bin/bench "$OUT" $B 2>&1 | tee "$OUT/bench.txt"; fi
+section "all of it"; python3 "$Z/report.py" "$OUT"; stop_
+[ "$COUNTED" -ge 10 ] && [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"
