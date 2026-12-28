@@ -249,7 +249,7 @@ final class CustomShortcuts: ObservableObject {
         case .app, .file:
             let path = (value as NSString).expandingTildeInPath
             guard !value.isEmpty, FileManager.default.fileExists(atPath: path) else {
-                NoticeCenter.shared.post(.info(symbol: "questionmark.folder", title: "Nothing to open", detail: value.isEmpty ? "The shortcut has no file yet" : (value as NSString).lastPathComponent + " is gone"))
+                NoticeCenter.shared.post(.info(symbol: "questionmark.folder", title: "Nothing to open", detail: value.isEmpty ? "The shortcut has no file yet" : "Cannot find " + (value as NSString).lastPathComponent))
                 return
             }
             NSWorkspace.shared.open(URL(fileURLWithPath: path))

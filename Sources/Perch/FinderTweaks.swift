@@ -466,14 +466,16 @@ struct FolderMove {
         }
     }
 
-    /// What the notice says after it.
+    /// What the notice says after it. A name comes last, so a long one takes none of the words away.
     var said: (title: String, detail: String) {
         var notes: [String] = []
-        if inside.count == 1 { notes.append(inside[0] + " cannot go into itself") } else if inside.count > 1 { notes.append(String(inside.count) + " folders cannot go into themselves") }
-        if stayed.count == 1 { notes.append(stayed[0] + " is already in " + folder) } else if stayed.count > 1 { notes.append(String(stayed.count) + " are already there") }
-        if failed > 0 { notes.append(String(failed) + (notes.isEmpty ? " could not be reached" : " not reached")) }
+        if inside.count == 1 { notes.append("Cannot go into itself: " + inside[0]) } else if inside.count > 1 { notes.append(String(inside.count) + " folders cannot go into themselves") }
+        if stayed.count == 1 { notes.append("Already there: " + stayed[0]) } else if stayed.count > 1 { notes.append(String(stayed.count) + " are already there") }
+        if failed > 0 { notes.append(String(failed) + " could not be reached") }
         let title = done == 0 ? (copy ? "Nothing was copied" : "Nothing was moved") : (copy ? "Copied " : "Moved ") + String(done) + (done == 1 ? " item" : " items")
-        return (title, notes.isEmpty ? folder : notes.joined(separator: ", "))
+        // The line has room for one reason. With more of them it says how many stayed behind.
+        if notes.count > 1 { return (title, String(inside.count + stayed.count + failed) + (done == 0 ? " items" : " others") + (copy ? " were not copied" : " were not moved")) }
+        return (title, notes.first ?? folder)
     }
 }
 

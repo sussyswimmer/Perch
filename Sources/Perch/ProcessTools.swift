@@ -117,7 +117,7 @@ final class ProcessTools: ObservableObject {
         if kill(process.id, signal) == 0 {
             note = (signal == SIGKILL ? "Force quit " : "Asked ") + process.name + (signal == SIGKILL ? "." : " to quit.")
         } else {
-            note = process.name + " belongs to " + process.user + ". macOS did not let Perch stop it."
+            note = "Could not stop " + process.name + ". It belongs to " + process.user + "."
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { ProcessTools.shared.refresh() } }
     }

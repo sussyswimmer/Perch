@@ -173,7 +173,7 @@ struct BlockedNotice: View {
     var body: some View {
         Image(systemName: "lock.fill").font(.system(size: 18)).foregroundStyle(Film.ink)
         VStack(alignment: .leading, spacing: 1) {
-            Text(name + " is blocked").font(.system(size: 14, weight: .semibold)).foregroundStyle(Film.ink).lineLimit(1)
+            Text(name + " is blocked").font(.system(size: 14, weight: .semibold)).foregroundStyle(Film.ink).lineLimit(1).truncationMode(.middle)
             Text(Fmt.clock(focus.remaining) + " of focus left").font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Film.secondary)
         }
         Spacer(minLength: 0)

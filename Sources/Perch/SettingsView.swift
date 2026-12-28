@@ -428,7 +428,7 @@ struct SettingsView: View {
             Rectangle()
                 .fill(Film.hairline)
                 .frame(width: 1)
-            detail
+            SettingsDetail(pane: router.pane)
         }
         .frame(
             minWidth: SettingsMetrics.window.width, maxWidth: .infinity,
@@ -507,7 +507,9 @@ struct SettingsView: View {
     }
 
     private var resultList: some View {
-        ScrollView {
+        // Looked up once: each look goes through every name there is.
+        let hits = hits
+        return ScrollView {
             // Only the rows in view are made: one letter alone finds hundreds.
             LazyVStack(alignment: .leading, spacing: 2) {
                 if hits.isEmpty {
@@ -530,29 +532,55 @@ struct SettingsView: View {
         .onAppear { searched = true }
     }
 
-    // MARK: Pane
+    /// Perch has no menu bar of its own, so the window's key commands need a home: Command-W,
+    /// Command-F for the search field, and Command-1 to 9 for the first nine panes of the sidebar.
+    private var shortcuts: some View {
+        Group {
+            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+                .keyboardShortcut("w", modifiers: .command)
+            Button("Search Settings") { search.focus() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("Back") { router.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+            Button("Forward") { router.goForward() }
+                .keyboardShortcut("]", modifiers: .command)
+            ForEach(Array(SettingsPane.sidebarOrder.prefix(9).enumerated()), id: \.element) { index, pane in
+                Button(pane.title) { router.pane = pane }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            }
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The right side of the window. It is a view of its own so that a letter typed in the search field
+/// does not make the pane anew: some panes ask macOS something each time, and that can take half a second.
+private struct SettingsDetail: View {
+    let pane: SettingsPane
 
     /// The pane's name under the film's lines: they come level from the left edge, over the
     /// title, and fall away off the bottom at the right. The light follows the pointer.
-    private var detail: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
                 LineField(shape: .rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .pointer, rest: 0.13, mirror: true)
-                PaneTitle(pane: router.pane)
+                PaneTitle(pane: pane)
                     .padding(.horizontal, SettingsMetrics.margin)
                     .padding(.bottom, 18)
             }
             .frame(height: SettingsMetrics.titleBar + 66)
-            PermissionLines(pane: router.pane)
+            PermissionLines(pane: pane)
             paneBody
-                .id(router.pane)
+                .id(pane)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder
     private var paneBody: some View {
-        switch router.pane {
+        switch pane {
         case .general: GeneralPane()
         case .features: FeaturesPane()
         case .cleaner: CleanerPane()
@@ -586,28 +614,6 @@ struct SettingsView: View {
         case .appsSystem: AppsSystemPane()
         case .permissions: PermissionsPane()
         }
-    }
-
-    /// Perch has no menu bar of its own, so the window's key commands need a home: Command-W,
-    /// Command-F for the search field, and Command-1 to 9 for the first nine panes of the sidebar.
-    private var shortcuts: some View {
-        Group {
-            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
-                .keyboardShortcut("w", modifiers: .command)
-            Button("Search Settings") { search.focus() }
-                .keyboardShortcut("f", modifiers: .command)
-            Button("Back") { router.goBack() }
-                .keyboardShortcut("[", modifiers: .command)
-            Button("Forward") { router.goForward() }
-                .keyboardShortcut("]", modifiers: .command)
-            ForEach(Array(SettingsPane.sidebarOrder.prefix(9).enumerated()), id: \.element) { index, pane in
-                Button(pane.title) { router.pane = pane }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-            }
-        }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
     }
 }
 
@@ -761,6 +767,8 @@ final class SearchHandle {
 }
 
 /// The search field of the sidebar: the system's own field, without its frame, in a rounded well.
+/// The symbol is drawn here. The field keeps no room for its own one while there is no frame, and
+/// what was typed stood on top of it.
 /// Return opens the first result, Esc empties the field.
 private struct SearchField: View {
     @Binding var text: String
@@ -769,12 +777,21 @@ private struct SearchField: View {
     @State private var editing = false
 
     var body: some View {
-        SearchBox(text: $text, editing: $editing, handle: handle, onSubmit: onSubmit)
-            .padding(.horizontal, 6)
-            .frame(height: 32)
-            .background(SettingsTheme.field, in: Film.shape(Film.Radius.m))
-            .overlay { Film.shape(Film.Radius.m).strokeBorder(editing ? Film.secondary : Film.hairline, lineWidth: 1) }
-            .animation(Film.ease, value: editing)
+        HStack(spacing: 0) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13.5))
+                .padding(.leading, 4)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+                .onTapGesture { handle.focus() }
+                .accessibilityHidden(true)
+            SearchBox(text: $text, editing: $editing, handle: handle, onSubmit: onSubmit)
+                .padding(.trailing, 6)
+        }
+        .frame(height: 32)
+        .background(SettingsTheme.field, in: Film.shape(Film.Radius.m))
+        .overlay { Film.shape(Film.Radius.m).strokeBorder(editing ? Film.secondary : Film.hairline, lineWidth: 1) }
+        .animation(Film.ease, value: editing)
     }
 }
 
@@ -787,6 +804,7 @@ private struct SearchBox: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = "Search"
+        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         field.isBezeled = false
         field.isBordered = false
         field.drawsBackground = false
@@ -991,9 +1009,12 @@ private struct PerchSwitchLine: View {
             }
             PerchSwitch(isOn: configuration.$isOn)
         }
+        // A button that is a toggle, as in the panel. The system's own switch is not in the window here,
+        // so macOS 15 puts it in the corner, two points large, and VoiceOver points there.
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }
-                .toggleStyle(.switch)
+            Button { configuration.isOn.toggle() } label: { configuration.label }
+                .accessibilityAddTraits(.isToggle)
+                .accessibilityValue(configuration.isOn ? "On" : "Off")
         }
     }
 }

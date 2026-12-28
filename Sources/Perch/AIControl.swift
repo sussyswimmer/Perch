@@ -370,7 +370,7 @@ enum AIControl {
         }
         var text = "Moved " + String(moved) + " of " + String(items.count) + " into " + named + "."
         if !problems.isEmpty { text += " Not moved: " + problems.prefix(20).joined(separator: "; ") + "." }
-        return Outcome(text: text, step: moved > 0 ? "Moved " + String(moved) + (moved == 1 ? " item" : " items") + " to " + named : nil, failed: moved == 0)
+        return Outcome(text: text, step: moved > 0 ? "Moved " + String(moved) + " to " + named : nil, failed: moved == 0)
     }
 
     private static func trashFiles(_ items: [String], from folder: URL, label: String) -> Outcome {

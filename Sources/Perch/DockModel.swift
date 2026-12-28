@@ -423,8 +423,9 @@ final class DockModel: ObservableObject {
         config.activates = true
         let url = location(of: item)
         NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-            guard let error else { return }
-            let detail = FileManager.default.fileExists(atPath: url.path) ? error.localizedDescription : "Not opened: it was moved or deleted"
+            guard error != nil else { return }
+            // The words of macOS are longer than the line, and begin with the name that stands over them.
+            let detail = FileManager.default.fileExists(atPath: url.path) ? "macOS could not open it" : "Not opened: it was moved or deleted"
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.launching.remove(item.id)
