@@ -1,5 +1,5 @@
-# app: 6c6f3189772985947d6eb3c5d13a8c3b56f74024 33d2a16d0c1a2505d37207f29f638aee4baa40c1
-# os: macos-15 macos-26
+# app: 6c6f3189772985947d6eb3c5d13a8c3b56f74024
+# os: macos-26
 # minutes: 25
 Z=.github/app-test/zones/proof-drag-2; export PYTHONDONTWRITEBYTECODE=1 LC_ALL=en_US.UTF-8
 export ROLE=old; grep -q "enum LeavingFile" src/Sources/Perch/Support.swift && ROLE=new; echo "the $ROLE build"
@@ -19,6 +19,7 @@ done
 killall tccd 2>/dev/null; sudo killall tccd 2>/dev/null
 defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false; defaults write com.apple.finder WarnOnEmptyTrash -bool false; defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false; killall Finder; sleep 2
 defaults write com.apple.dock autohide -bool true; killall Dock; sleep 1
+sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" 2>/dev/null
 export BUDGET=$((1430 - SECONDS)); echo "$BUDGET s for the tests"
 python3 -u $Z/attack.py || FAILS=$((FAILS+1))
 section "end"; crashes; head -30 "$OUT/perch-err.log"

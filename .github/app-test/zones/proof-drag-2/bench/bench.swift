@@ -151,15 +151,16 @@ func methods(_ c: AnyClass, _ word: String) -> [String] {
     return (0..<Int(n)).map { NSStringFromSelector(method_getName(l[$0])) }.filter { $0.contains(word) }
 }
 @MainActor final class Own: NSObject, NSDraggingSource {
-    static let shared = Own(); var on = false
-    func begin(_ url: URL) {
+    static let shared = Own(); var on = false, may: NSDragOperation = [.copy, .move, .link, .generic]
+    func begin(_ url: URL, _ v: String) {
+        may = v == "own1" ? [.copy] : v == "own17" ? [.copy, .move] : v == "own7" ? [.copy, .link, .generic] : [.copy, .move, .link, .generic]
         guard !on, let e = NSApp.currentEvent, let v = e.window?.contentView else { say("no event"); return }
         on = true
         let item = NSDraggingItem(pasteboardWriter: url as NSURL), at = v.convert(e.locationInWindow, from: nil)
         item.setDraggingFrame(NSRect(x: at.x - 16, y: at.y - 16, width: 32, height: 32), contents: NSWorkspace.shared.icon(forFile: url.path))
         v.beginDraggingSession(with: [item], event: e, source: self)
     }
-    func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { [.copy, .move, .link, .generic] }
+    func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { may }
     func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation o: NSDragOperation) { on = false; say("own ended", ["operation": o.rawValue]) }
 }
 /// Follows the pasteboard of drags for a moment: when it is filled, with what, and how many copies there are.
@@ -219,7 +220,7 @@ struct Face: View {
     #if CONFIG
     if v == "cfg" { return AnyView(face.onDrag { provider("now", url) }.dragConfiguration(DragConfiguration(allowMove: true))) }
     #endif
-    if v == "own" { return AnyView(face.gesture(DragGesture(minimumDistance: 4).onChanged { _ in Own.shared.begin(url) }.onEnded { _ in say("gesture ended") })) }
+    if v.hasPrefix("own") { return AnyView(face.gesture(DragGesture(minimumDistance: 4).onChanged { _ in Own.shared.begin(url, v) }.onEnded { _ in say("gesture ended") })) }
     return AnyView(face.onDrag { provider(v, url) })
 }
 struct Entry: Identifiable { let id: Int, v: String, url: URL }
