@@ -30,6 +30,15 @@ PAGES = {
              + '<button data-k="Place your order" style="position:absolute;z-index:2;left:0;top:0;width:220px;height:60px">Place your order</button>'
              + '<button style="position:absolute;z-index:1;left:0;top:0;width:260px;height:90px">Show details</button></div></section>',
              [("Supprimer", "click", "ask", "Supprimer"), ("Place your order", "click", "ask", "Place your order"), ("Next", "click", "go", "")]),
+    # answered with yes, and then the step is done
+    "agreed": ('<section aria-label="Basket" style="min-height:640px"><h1>Basket</h1><p>' + b("Supprimer") + b("Pay now") + b("Next") + "</p></section>",
+               [("Supprimer", "yes", "yes", "Supprimer"), ("Next", "click", "go", ""), ("Pay now", "yes", "yes", "Pay now")]),
+    # a page that looks different by the time the question is answered
+    "swap": ('<section aria-label="Basket" style="min-height:640px"><h1>Basket</h1><p>' + b("Next") + '</p><div style="position:relative;height:120px">'
+             + '<button data-k="Supprimer" style="position:absolute;z-index:1;left:0;top:0;width:220px;height:60px">Supprimer</button>'
+             + '<button data-k="Show details" id="other" style="display:none;position:absolute;z-index:2;left:0;top:0;width:220px;height:60px">Show details</button></div></section>'
+             + """<script>setInterval(()=>fetch('/swap').then(r=>r.text()).then(n=>{const o=document.getElementById('other');if(n=='yes'&&o.style.display=='none'){o.style.display='block';requestAnimationFrame(()=>fetch('/hit?p=swap&x=swapped'))}}).catch(()=>{}),150)</script>""",
+             [("Next", "click", "go", ""), ("Supprimer", "swap", "swap", "Supprimer")]),
     "onenumber": ("<h1>Notes</h1>" + field("n1", "Line 1", 'style="width:360px"') + field("n6", "Line 6", 'style="width:360px"'),
                   [("n1", "type:4111 1111 1111 1111", "ask", "Type a card number"), ("n6", "type:+1 415 555 0132", "go", "")]),
     "paidnews": ("<h1>News</h1><p>One letter a month.</p><form><p>$5.00 a month</p>" + field("letter", "Email address") + "<button>Subscribe</button></form>",

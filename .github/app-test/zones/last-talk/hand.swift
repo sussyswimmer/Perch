@@ -89,9 +89,10 @@ case "asker": // answers every question of the box, no unless the file /tmp/answ
             if a.count > 1, now() - since > 0.4, kinds.count < 24, kinds.insert(kind).inserted {
                 let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", a[1] + String(format: "%02d-", kinds.count) + kind + ".png"]; try? p.run(); p.waitUntilExit()
             }
-            if mode != "wait", now() - since > 0.45 {
-                let rc = AXUIElementPerformAction(mode == "yes" ? yes : no, "AXPress" as CFString).rawValue
-                out(["t": now(), "kind": "reply", "text": mode == "yes" ? "Allow" : "Don’t", "rc": Int(rc)])
+            // slow: Allow as well, after the time a person needs to read it.
+            if mode != "wait", now() - since > (mode == "slow" ? 2.8 : 0.45) {
+                let agrees = mode == "yes" || mode == "slow", rc = AXUIElementPerformAction(agrees ? yes : no, "AXPress" as CFString).rawValue
+                out(["t": now(), "kind": "reply", "text": agrees ? "Allow" : "Don’t", "rc": Int(rc)])
                 usleep(300_000)
             }
         }

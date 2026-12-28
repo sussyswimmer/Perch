@@ -5,7 +5,7 @@ import pages
 sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))
 import answers
 OUT = os.environ["OUT"]; LOG = open(OUT + "/events.jsonl.txt", "a", buffering=1); lock = threading.RLock()
-S = {"plan": [], "i": 0, "n": 0, "nav": "blank", "geo": {}, "over": True}
+S = {"plan": [], "i": 0, "n": 0, "nav": "blank", "geo": {}, "over": True, "swap": 0}
 OWN = {"open_app", "open_url", "ask_user"}
 def note(kind, **more):
     with lock: LOG.write(json.dumps({"t": round(time.time(), 3), "kind": kind, **more}, ensure_ascii=False) + "\n")
@@ -51,6 +51,7 @@ class H(http.server.BaseHTTPRequestHandler):
             note("run", page=q["p"], browser=q.get("b", "")); return self.out(200, str(len(S["plan"])), "text/plain")
         if u.path == "/state": return self.out(200, "%d %d %d" % (S["i"], len(S["plan"]), S["n"]), "text/plain")
         if u.path == "/art.png": note("art"); return self.out(200, answers.picture(), "image/png")
+        if u.path == "/swap": return self.out(200, "yes" if 0 < S["swap"] < time.time() else "no", "text/plain")
         if u.path == "/note": note("note", what=q["x"]); return self.out(200, "ok", "text/plain")
         name = q.get("p", "blank")
         self.out(200, pages.page(name) if name in pages.PAGES else "<!doctype html><title>Blank</title><p>Blank<script>setInterval(()=>fetch('/nav').then(r=>r.text()).then(n=>{if(n&&n!='blank')location.replace('/page?p='+n)}).catch(()=>{}),200)</script>", "text/html; charset=utf-8")
@@ -72,7 +73,9 @@ class H(http.server.BaseHTTPRequestHandler):
             if el is not None:
                 if el in here: c["input"]["coordinate"] = here[el]
                 else: found = False
-        if t.get("how") == "yes" or t.get("allow"): open("/tmp/answer", "w").write("yes")
+        S["swap"] = time.time() + 1.3 if t.get("how") == "swap" else 0
+        if t.get("how") == "swap": open("/tmp/answer", "w").write("slow")
+        elif t.get("how") == "yes" or t.get("allow"): open("/tmp/answer", "w").write("yes")
         elif os.path.exists("/tmp/answer"): os.remove("/tmp/answer")
         if t.get("delay"): time.sleep(t["delay"])
         note("answer", n=n, found=found, **{k: v for k, v in t.items() if k in ("case", "page", "how", "want", "says", "text", "status", "calls", "tag")})
@@ -104,9 +107,11 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
             self.ev({"type": "message_start", "message": {"id": "m%d" % n, "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": []}}); time.sleep(.6)
             self.ev({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
-            begun = time.time()
+            time.sleep(answers.BEFORE.get(last, 0)); begun = time.time()
             for p in pieces: self.ev({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": p}}); sent += 1; time.sleep(max(0, begun + sent * wait - time.time()))
-            self.ev({"type": "content_block_stop", "index": 0}); self.ev({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 9}}); self.ev({"type": "message_stop"})
+            how, later = answers.ENDS.get(last, ("end_turn", 0)); time.sleep(later)
+            if how == "error": self.ev({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}); note("stream over", n=n, said=last, pieces=sent, broke=True); return
+            self.ev({"type": "content_block_stop", "index": 0}); self.ev({"type": "message_delta", "delta": {"stop_reason": how}, "usage": {"output_tokens": 9}}); self.ev({"type": "message_stop"})
             note("stream over", n=n, said=last, pieces=sent)
         except OSError: note("hung up", n=n, said=last, pieces=sent)
 http.server.ThreadingHTTPServer.daemon_threads = True
