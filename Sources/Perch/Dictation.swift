@@ -734,6 +734,16 @@ final class DictationKeys: @unchecked Sendable {
         return false
     }
 
+    /// Another feature kept a key press, as Hold ⌘Q to quit does. It joins the key as any other does.
+    func keyKept() {
+        let joined: Bool = lock.withLock {
+            guard holding, !interrupted else { return false }
+            interrupted = true
+            return true
+        }
+        if joined { send("interrupted") { $0.interrupted() } }
+    }
+
     /// Keys went by unseen: only a new press starts a take.
     func reset() {
         lock.withLock {
@@ -868,7 +878,7 @@ final class Dictation: ObservableObject {
         keys.trigger = trigger
         let keys = self.keys
         slot.apply(wanted: wanted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.dictation",
-                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() })
+                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() }, unseen: { keys.keyKept() })
         if !wanted, phase == .listening { cancel() }
         if !SystemPrefs.shared.dictation, !Swoop.shared.speaks { ListenProcess.shared.stop() }
     }

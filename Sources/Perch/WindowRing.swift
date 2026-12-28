@@ -256,6 +256,17 @@ final class RingGate: @unchecked Sendable {
         lock.withLock { if hold == id, holding { interrupted = true } }
     }
 
+    /// Another feature kept a key press before the ring was up, as Hold ⌘Q to quit does: this hold is a
+    /// shortcut, not the ring.
+    func keyKept() {
+        let joined: Bool = lock.withLock {
+            guard holding, !shown, !interrupted else { return false }
+            interrupted = true
+            return true
+        }
+        if joined { send { $0.cancel() } }
+    }
+
     func reset() {
         lock.withLock {
             holding = false
@@ -412,6 +423,7 @@ final class WindowRing: ObservableObject {
                     gate.handle(type, event)
                 }
                 made.reset = { gate.reset() }
+                made.unseen = { gate.keyKept() }
                 if made.start() { tap = made }
                 // Made ahead, so the ring springs open the first time too.
                 makePanel()

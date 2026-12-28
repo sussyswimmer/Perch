@@ -660,6 +660,9 @@ final class KeyTap: @unchecked Sendable {
     /// Called when macOS switched the tap off for a moment, and when TapGuard closed it. Keys went
     /// by unseen, so what the handler remembers about keys that are down is out of date.
     var reset: (() -> Void)?
+    /// Called when another tap kept a key press, for a handler that counts on every one of them. It may
+    /// have been shown that press itself, before the other one had it.
+    var unseen: (() -> Void)?
 
     /// - Parameter onMain: serves the tap on the main run loop, for a handler that needs the main
     ///   thread. Such a tap is not told through `reset` that it was closed.
@@ -776,7 +779,9 @@ final class KeyTap: @unchecked Sendable {
             }
             return false
         }
-        return handler(type, event)
+        let kept = handler(type, event)
+        if kept, type == .keyDown { TapGuard.shared.kept(by: self) }
+        return kept
     }
 }
 
@@ -913,6 +918,12 @@ final class TapGuard: @unchecked Sendable {
     func leave(_ tap: KeyTap) {
         let known = lock.withLock { taps.removeValue(forKey: ObjectIdentifier(tap)) != nil }
         if known { queue.async { self.tend() } }
+    }
+
+    /// A tap kept a key press, on that tap's thread. The others may never see it.
+    func kept(by tap: KeyTap) {
+        let others = lock.withLock { taps.values.filter { $0.tap !== tap }.compactMap(\.tap.unseen) }
+        for tell in others { tell() }
     }
 
     /// macOS switched a tap off. True when it goes back on at once.
@@ -1094,7 +1105,8 @@ final class TapGuard: @unchecked Sendable {
 }
 
 /// Keeps the one event tap a feature runs. The tap is made again only when the events it asks
-/// for change; `reset` runs when macOS switched it off for a moment and keys went by unseen.
+/// for change; `reset` runs when macOS switched it off for a moment and keys went by unseen, and
+/// `unseen` when another tap kept a key press.
 final class KeyTapSlot {
     private var tap: KeyTap?
     private var events: [CGEventType] = []
@@ -1102,13 +1114,14 @@ final class KeyTapSlot {
     var running: Bool { tap?.running ?? false }
 
     func apply(wanted: Bool, events wantedEvents: [CGEventType], name: String,
-               handle: @escaping KeyTap.Handler, reset: @escaping () -> Void) {
+               handle: @escaping KeyTap.Handler, reset: @escaping () -> Void, unseen: (() -> Void)? = nil) {
         guard wanted else { stop(); return }
         if tap == nil || events != wantedEvents {
             tap?.stop()
             events = wantedEvents
             let made = KeyTap(name: name, events: wantedEvents, handler: handle)
             made.reset = reset
+            made.unseen = unseen
             tap = made
         }
         tap?.start()

@@ -159,7 +159,7 @@ final class Swoop: ObservableObject {
         keys.trigger = trigger
         let keys = keys
         slot.apply(wanted: enabled && talks && AX.trusted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.swoop.talk",
-                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() })
+                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() }, unseen: { keys.keyKept() })
     }
 
     func setCombo(_ combo: KeyCombo?) {
