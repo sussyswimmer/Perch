@@ -649,6 +649,11 @@ final class KeyTap: @unchecked Sendable {
     /// Closed by TapGuard only to be made again: the new tap tells the feature that keys went by.
     private var behind = false
     private let name: String
+    /// Which tap has a key before the others: the one with the higher number. macOS shows it to the tap made
+    /// last first, and that would change with every switch that is moved. Esc stops Swoop, whatever else is
+    /// on. One key for ⌃⌥⇧⌘ changes keys for all the others. The keys to speak count on every key pressed
+    /// with them, and the switcher keeps them all.
+    fileprivate let rank: Int
     private let mask: CGEventMask
     private let onMain: Bool
     private let handler: Handler
@@ -660,6 +665,13 @@ final class KeyTap: @unchecked Sendable {
     ///   thread. Such a tap is not told through `reset` that it was closed.
     init(name: String, mask: CGEventMask, onMain: Bool = false, handler: @escaping Handler) {
         self.name = name
+        switch name {
+        case "perch.swoop": rank = 4
+        case "perch.input": rank = 3
+        case "perch.dictation", "perch.swoop.talk": rank = 2
+        case "perch.switcher": rank = 0
+        default: rank = 1
+        }
         self.mask = mask
         self.onMain = onMain
         self.handler = handler
@@ -816,12 +828,15 @@ final class TapGuard: @unchecked Sendable {
         var patience = TapPatience()
         /// When a tap closed here may start again. Nil while it is not closed.
         var back: TimeInterval?
+        /// Counts the taps made: macOS shows a key to the one with the highest number first.
+        var turn = 0
     }
 
     /// Not the main thread, which may itself be waiting for an app that does not answer.
     private let queue = DispatchQueue(label: "perch.taps", qos: .userInteractive)
     private let lock = NSLock()
     private var taps: [ObjectIdentifier: Held] = [:]
+    private var turns = 0
     private var gone = false
     /// Until then AXIsProcessTrusted is not asked: a change was announced and may not count yet.
     private var unsettled: TimeInterval = 0
@@ -864,11 +879,34 @@ final class TapGuard: @unchecked Sendable {
     func join(_ tap: KeyTap) -> Bool {
         let welcome: Bool = lock.withLock {
             guard !gone else { return false }
-            if taps[ObjectIdentifier(tap)] == nil { taps[ObjectIdentifier(tap)] = Held(tap: tap) }
+            turns += 1
+            taps[ObjectIdentifier(tap), default: Held(tap: tap)].turn = turns
             return true
         }
         queue.async { self.tend() }
+        // Once all those are there that start together.
+        DispatchQueue.main.async { self.lineUp() }
         return welcome
+    }
+
+    /// A tap that was just made stands before all others. Those that belong ahead of it are made anew. On the
+    /// main thread, each closed and made at once, so hardly a key gets past it.
+    private func lineUp() {
+        let late: [KeyTap] = lock.withLock {
+            let open = taps.values.filter { $0.back == nil }
+            let late = open.filter { one in open.contains { $0.tap.rank < one.tap.rank && $0.turn > one.turn } }
+            for held in late { taps[ObjectIdentifier(held.tap)]?.back = 0 }
+            return Self.inOrder(late)
+        }
+        for tap in late {
+            tap.suspend(anew: true)
+            wake(tap)
+        }
+    }
+
+    /// In the order they are to be made in: the last one has every key first.
+    private static func inOrder(_ held: [Held]) -> [KeyTap] {
+        held.sorted { ($0.tap.rank, $0.turn) < ($1.tap.rank, $1.turn) }.map(\.tap)
     }
 
     /// The feature behind a tap has no more use for it.
@@ -1034,7 +1072,7 @@ final class TapGuard: @unchecked Sendable {
         let now = Self.clock
         let due: [KeyTap] = lock.withLock {
             guard !gone else { return [] }
-            return taps.values.filter { held in held.back.map { $0 <= now } ?? false }.map(\.tap)
+            return Self.inOrder(taps.values.filter { held in held.back.map { $0 <= now } ?? false })
         }
         guard !due.isEmpty else { return }
         DispatchQueue.main.async {
