@@ -1,14 +1,13 @@
 # Temporary: what answers in Chinese, Japanese, Korean and Vietnamese cost Perch, beside English of the same length.
-# app: f7041d84198fd01a756325965a3c1a984ee3b54f 6913ab2156748634f210d51f57eaccf3821d82a5
+# app: f7041d84198fd01a756325965a3c1a984ee3b54f 2b77cdc9c40c74b821f5f600cf9653a24d104534
 # os: macos-26 macos-15
 # minutes: 26
 export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 OUT
 Z="$PWD/.github/app-test/zones/proof-cjk"; T0=$SECONDS; LIMIT=${LIMIT:-1440}; OS=$(sw_vers -productVersion | cut -d. -f1)
-VERSION=$(git -C src rev-parse --short=7 HEAD 2>/dev/null || echo unknown); [ "$VERSION" = 6913ab2 ] && OLD=1 || OLD=0
+VERSION=$(git -C src rev-parse --short=7 HEAD 2>/dev/null || echo unknown); [ "$VERSION" = f7041d8 ] && OLD=1 || OLD=0
 python3 "$Z/answers.py" "$OUT"
 for t in hand wins; do ( swiftc -swift-version 5 "$Z/$t.swift" -o "bin/$t" 2>&1 | grep -A6 error: | head -40 ) & done
 ( clang -c "$Z/hook.c" -o hook.o 2>&1 | grep -A4 error:; swiftc -swift-version 5 -emit-library "$Z/hook.swift" hook.o -framework ApplicationServices -o "$PWD/libhook.dylib" 2>&1 | grep -A6 error: | head -40 ) &
-[ $OLD = 1 ] || ( python3 "$Z/makebench.py" src/Sources/Perch/AIAnswers.swift "$Z/bench.swift" > bench-full.swift && swiftc -O -swift-version 5 bench-full.swift -o bin/bench 2>&1 | grep -A6 error: | head -40 ) &
 wait
 for t in bin/hand bin/wins libhook.dylib; do [ -f $t ] || { fail "without $t nothing can be judged"; return 1; }; done
 osascript() { guard 15 osascript "$@"; }
@@ -109,18 +108,42 @@ open -n -a "$HOME/apps/WinB.app" --args --log "$OUT/WinB-keys.log" "Beta:100,700
 stop_() { rm -f /tmp/stall; kill $STUB 2>/dev/null; pkill -x WinB; quit || force; keepstacks; crashes; echo "TRIED $TRIED COUNTED $COUNTED VOID $VOIDS"; }
 section "is the service reached"; fresh "a short answer"; one short1
 [ "$(seen "stream over" short1)" = 1 ] || { fail "Perch does not reach the made-up service"; tail -n 5 "$OUT/stub-err.txt"; tail -n 5 "$OUT/perch-err.log"; stop_; return 1; }
+# swift WORD EARLY LATE : the longest standstill before the last words and after them, against so many hundredths of a second
+swift_() { local e l t; read -r e l t <<< "$(python3 "$Z/report.py" "$OUT" "$1" figures)"; judge "$1: while it comes in, Perch stands still for at most $2 hundredths of a second" $SEES $((e >= 0)) $((e <= $2)) "$e, all over 0.1 s together $t"; judge "$1: when it is over, for at most $3" $SEES $((l >= 0)) $((l <= $3)) "$l"; }
+# spotof FILE WORD : where a word stands on the screen, read from a picture of the launcher
+spotof() { guard 20 bin/hand read "$1" | python3 -c "
+import re,sys
+m=re.search(r'“[^”]*%s[^”]*” at (\d+),(\d+) (\d+)x(\d+)'%sys.argv[1],sys.stdin.read())
+if m: x,y,w,h=map(int,m.groups()); print(580+x+w//2,240+y+h//2)" "$2"; }
+# what a person does with a finished answer: copy it, select in it, click its links
+use() {
+  local f b x y fx fy hit c i; b=$(guard 20 bin/hand bar 40); shot use 580 240 770 500; f="$OUT/$(printf %03d $N)-use.png"
+  printf 'nothing yet' | pbcopy; puppet axpress "Copy" --role AXButton | tail -1 | cut -c1-80; sleep 0.5; pbpaste > "$OUT/copied.txt"; judge "Copy gives the whole answer, letter for letter" $(has "$b" "Paste Answer") $(( $(wc -c < "$OUT/copied.txt") > 20 )) $(cmp -s "$OUT/copied.txt" "$OUT/answer-use1.txt" && echo 1 || echo 0) "$(wc -c < "$OUT/copied.txt" | tr -d ' ') of $(wc -c < "$OUT/answer-use1.txt" | tr -d ' ') bytes"
+  # six rows inside the last part, then seven rows over the seam before it
+  printf 'nothing yet' | pbcopy; puppet drag 640 475 1000 575 0.5; sleep 0.3; shot use-selected 580 240 770 500; puppet key cmd+c; sleep 0.5; pbpaste > "$OUT/selected.txt"; c=$(grep -c '' "$OUT/selected.txt"); judge "a drag in the finished answer selects its words" $(has "$b" "Paste Answer") $(( $(has "$(cat "$OUT/selected.txt")" "nothing yet") == 0 )) $(( $(python3 "$Z/part_of.py" "$OUT/selected.txt" "$OUT/answer-use1.txt" 40) && c >= 5 )) "$c lines: $(tr '\n' '/' < "$OUT/selected.txt" | cut -c1-200)"
+  printf 'nothing yet' | pbcopy; puppet drag 640 335 1000 535 0.5; sleep 0.3; shot use-seam 580 240 770 500; puppet key cmd+c; sleep 0.5; pbpaste > "$OUT/selected-seam.txt"; echo "NOTE a drag over the seam copies $(grep -c '' "$OUT/selected-seam.txt") lines: $(tr '\n' '/' < "$OUT/selected-seam.txt" | cut -c1-200)"
+  read -r fx fy <<< "$(spotof "$f" OPENFILE)"; read -r x y <<< "$(spotof "$f" OPENPAGE)"; echo "  the links lie at $fx,$fy and $x,$y"
+  [ -n "$fy" ] && puppet click $fx $fy; sleep 1.8; c=$(pgrep -x Calculator | wc -l | tr -d ' '); hit=$(grep -c '"kind": "hit"' "$EV"); [ -n "$y" ] && puppet click $x $y; for i in $(seq 1 40); do [ "$(grep -c '"kind": "hit"' "$EV")" -gt "$hit" ] && break; sleep 0.25; done
+  judge "links in the finished answer: the page opens, the file does not" $(( ${#fy} > 0 && ${#y} > 0 )) $(( $(grep -c '"kind": "hit"' "$EV") > hit )) $(is_ "$c" 0) "Calculator open: $c"; pkill -x Calculator; pkill -x Safari; sleep 0.6
+}
+is_() { [ "$1" = "$2" ] && echo 1 || echo 0; }
+three() { room 95 $1 || return 1; fresh $1 && { one ${1}1; one ${1}2; words ${1}2; }; fresh "$1 again" && { one ${1}3; words ${1}3; }; }
 section "each language: twice in one start, once more after a restart, then the text"
-for L in ${LANGS:-zh en ko ja vi}; do room 95 $L || break; fresh $L && { one ${L}1; one ${L}2; words ${L}2; }; fresh "$L again" && { one ${L}3; words ${L}3; }; done
-section "as it was measured before: three languages in every line, with somebody reading the windows of Perch meanwhile"
-if room 80 asian; then
-  fresh asian && { bin/hand asker > "$OUT/box.jsonl.txt" 2>&1 & A=$!; one asian1; words asian1; kill $A; }; fresh "asian, nobody reads" && { one asian3; words asian3; }; fi
-section "the same with a profile taken"
-for L in zh en ko; do room 50 "a profile, $L" || break; fresh "$L, profile" && { one ${L}4 sample; words ${L}4 sample; }; done
+for L in ${LANGS:-zh ko ja}; do three $L || break; for i in 1 2 3; do swift_ $L$i 30 30; done; done
+section "paragraphs instead of lines"
+for L in ${PARAS:-zhpara kopara enpara}; do room 70 $L || break; fresh $L && { one ${L}1; words ${L}1; case $L in zh*) swift_ ${L}1 15 30 ;; ko*) swift_ ${L}1 25 30 ;; *) swift_ ${L}1 15 150 ;; esac; }; done
+section "what a person does with a finished answer"
+room 70 use && fresh use && { one use1; words use1; swift_ use1 30 30; use; }
+section "910 lines"
+room 130 "910 lines, zh" && fresh "910 lines, zh" && { one longzh1; words longzh1; swift_ longzh1 30 30; }
+section "three languages in every line"
+room 45 asian && fresh asian && { one asian1; words asian1; swift_ asian1 30 30; }
+section "what is not changed: English and Vietnamese, for these the limits are the times before"
+for L in ${KEPT:-en vi}; do three $L || break; for i in 1 2 3; do swift_ $L$i 30 80; done; done
+room 60 "910 lines, en" && fresh "910 lines, en" && { one longen1; words longen1; }
 if [ $OLD = 0 ]; then
-  section "after the windows of Perch were read, as with a screen reader"; for L in zh en; do room 45 "$L, read" || break; [ $L = zh ] && K=5 || K=6; fresh "$L, read" && { one short$K; guard 20 bin/hand bar 200 | cut -c1-200; one ${L}5; words ${L}5; }; done
-  section "910 lines"; for L in zh en; do room 60 "910 lines, $L" || break; fresh "910 lines, $L" && { one long${L}1 ; words long${L}1; }; done
-fi
+  section "just under the length from which an answer stays in parts, for the figures only"; room 60 "short ones" && fresh "short ones" && for L in zh ja ko; do one ${L}less1; done
+  W=""; section "other scripts, for the figures only"; room 60 "other scripts" && fresh "other scripts" && for L in hi th ar ru emoji; do room 40 $L || break; one ${L}1; W=$L; done; [ -z "${W:-}" ] || words ${W}1; fi
 rm -f /tmp/stall; pkill -x WinB; quit || force; keepstacks
-if [ $OLD = 0 ] && [ -f bin/bench ]; then section "the same text by itself, in other ways"; B=$((LIMIT-(SECONDS-T0)-15)); [ $B -gt 240 ] && B=240; [ $B -gt 30 ] && guard $((B+12)) bin/bench "$OUT" $B 2>&1 | tee "$OUT/bench.txt"; fi
 section "all of it"; python3 "$Z/report.py" "$OUT"; stop_
 [ "$COUNTED" -ge 10 ] && [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"

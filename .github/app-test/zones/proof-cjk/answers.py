@@ -20,9 +20,30 @@ def text(word, lines=LINES, end=None):
         if rare and i % 8 == 0: body = rare[i * 9 % 3000:][:room]
         else: body = said[at:at + room]; at += room
         out.append(head + body[:6] + "**" + body[6:12] + "**" + body[12:])
-    return "\n".join(out) + "\nTHEEND" + (end or {"zh": "701", "ja": "702", "ko": "703", "vi": "704", "en": "705"}[word])
+    return "\n".join(out) + "\nTHEEND" + (end or {"zh": "701", "ja": "702", "ko": "703", "vi": "704", "en": "705", "hi": "741", "ar": "742", "th": "743", "ru": "744", "emoji": "745"}[word])
 # The answer of the run before: three languages in every line, and code.
 ASIAN = "".join("第%d行：这是**一段**中文，后面是日本語の文章です。「はい、そうです」と言いました。한국어도 있습니다。\n" % i + ("\n```swift\nlet 名字%d = \"小明\" // 名字\nlet 値 = 10\n```\n\n" % i if i % 9 == 0 else "") for i in range(1, 91)) + "就这些。THEEND777"
+# Paragraphs instead of lines, with an empty line between two: 24 lines of them are far more than 24 rows.
+def paragraphs(word, wide, end, many=30):
+    said = SAID[word] * 200
+    return "\n\n".join("%d. " % (i + 1) + said[i * wide:(i + 1) * wide].strip() for i in range(many)) + "\nTHEEND" + end
+# What a person does with a finished answer: code, links, signs made of several characters, and a seam between two parts near its end.
+def used():
+    zh, out = SAID["zh"] * 40, []
+    for i in range(1, 68):
+        if i == 21: out.append("```swift")
+        elif i == 32: out.append("```")
+        elif 21 < i < 32: out.append("let 名字%d = \"小明 👩‍👩‍👧\" // 第%d行" % (i, i))
+        else: out.append("%d. " % i + zh[i * 34:i * 34 + 12] + "**" + zh[i * 34 + 12:i * 34 + 18] + "**" + zh[i * 34 + 18:i * 34 + 34] + ["👨‍👩‍👧‍👦", "Tiếng Việt", "か\u3099き", "한국어 🇰🇷", "e\u0301"][i % 5])
+    return "\n".join(out + ["[OPENFILE](file:///System/Applications/Calculator.app)", "[OPENPAGE](http://localhost:8099/hit?p=link)", "THEEND730"])
+OTHER = {
+ "hi": "अगर आप अपनी तस्वीरें किसी दूसरे कंप्यूटर पर ले जाना चाहते हैं, तो पहले देखें कि डिस्क पर कितनी जगह बची है और फिर तय करें कि केबल लेनी है या नेटवर्क। केबल आम तौर पर तेज़ होती है और बीच में नहीं रुकती। नकल करने से पहले उन ऐप को बंद करें जिनमें ये फ़ाइलें खुली हैं। ",
+ "ar": "إذا أردت نقل صورك إلى حاسوب آخر فانظر أولا كم بقي من المساحة على القرص ثم قرر هل تستخدم السلك أم الشبكة. السلك أسرع في العادة ولا يتوقف في منتصف الطريق لأن الإشارة ضعيفة. قبل أن تنسخ أي شيء أغلق التطبيقات التي فتحت هذه الملفات. ",
+ "th": "ถ้าคุณอยากย้ายรูปภาพไปยังคอมพิวเตอร์อีกเครื่อง ให้ดูก่อนว่าดิสก์เหลือที่ว่างเท่าไร แล้วค่อยเลือกว่าจะใช้สายหรือเครือข่าย ปกติสายจะเร็วกว่าและไม่หยุดกลางทางเพราะสัญญาณอ่อน ก่อนคัดลอกให้ปิดแอปที่เปิดไฟล์เหล่านี้อยู่ ",
+ "ru": "Если вы хотите перенести фотографии на другой компьютер, сначала посмотрите, сколько места осталось на диске, а потом решите, брать ли кабель или сеть. Кабель обычно быстрее и не останавливается на полпути из-за слабого сигнала. Перед копированием закройте программы, в которых открыты эти файлы. ",
+ "emoji": "📷 Move the photos first 🙂 then check them ✅ and keep two copies 💾 one at home 🏠 and one in another place 🌍 before you delete the old files 🗑️. ",
+}
+SAID.update(OTHER)
 def cut(text, n): return [text[i:i + n] for i in range(0, len(text), n)]
 def answer(word):
     """The pieces and the seconds between two of them. A word may carry a number: zh2 is the text of zh."""
@@ -30,11 +51,16 @@ def answer(word):
     if word == "short": return ["Two ", "and ", "two ", "are ", "four."], .1
     if word == "asian": return cut(ASIAN, 2), .004
     if word in SAID: return cut(text(word), 2), .004
+    if word == "zhpara": return cut(paragraphs("zh", 250, "721"), 3), .004
+    if word == "kopara": return cut(paragraphs("ko", 250, "723"), 3), .004
+    if word == "enpara": return cut(paragraphs("en", 600, "725"), 7), .004
+    if word in ("zhless", "jaless", "koless"): return cut(text(word[:2], {"zh": 49, "ja": 48, "ko": 55}[word[:2]], {"zh": "751", "ja": "752", "ko": "753"}[word[:2]]), 2), .004
+    if word == "use": return cut(used(), 3), .01
     if word == "longzh": return cut(text("zh", 910, "711"), 9), .004
     if word == "longen": return cut(text("en", 910, "712"), 9), .004
     return ["Fine."], 0
 if __name__ == "__main__":
     import sys
-    for w in list(SAID) + ["asian", "longzh", "longen"]:
+    for w in list(SAID) + ["asian", "longzh", "longen", "zhpara", "kopara", "enpara", "use", "zhless", "jaless", "koless"]:
         t = "".join(answer(w)[0]); open(sys.argv[1] + "/text-%s.txt" % w, "w", encoding="utf-8").write(t)
         print("%s: %d lines, %d characters, %d different, %d bytes, %d pieces" % (w, t.count("\n") + 1, len(t), len(set(t)), len(t.encode()), len(answer(w)[0])))

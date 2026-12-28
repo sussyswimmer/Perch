@@ -1,6 +1,6 @@
 # Temporary: report.py OUT [WORD [reading]] : what each answer cost, from asked.txt, the times of the service and the standstills.
 import json, sys
-O = sys.argv[1]; only = sys.argv[2] if len(sys.argv) > 2 else None; reading = len(sys.argv) > 3
+O = sys.argv[1]; only = sys.argv[2] if len(sys.argv) > 2 else None; reading = sys.argv[3:] == ["reading"]; figures = sys.argv[3:] == ["figures"]
 def rows(name):
     try: return [l.split() for l in open(O + "/" + name) if l.strip()]
     except OSError: return []
@@ -11,6 +11,11 @@ if reading:
     print("  reading the text of %s took %.2f s, longest standstill meanwhile %.2f s" % (only, float(r[2]) - float(r[1]) - .3, max([d for _, d in s] or [0]))); sys.exit()
 ev = [json.loads(l) for l in open(O + "/events.jsonl.txt")]
 def when(kind, word): return next((e["t"] for e in ev if e["kind"] == kind and e.get("said") == word), None)
+if figures: # the longest standstill before and after the last words, in hundredths of a second, and how long all of them were before
+    r = next((r for r in rows("asked.txt") if r[0] == only), None); a, b = when("first words", only), when("last words", only)
+    if r is None or a is None or b is None: print("-1 -1 -1"); sys.exit()
+    s = within(float(r[8]), float(r[9]) + 1); early, late = [d for t, d in s if a - .01 <= t < b - .02], [d for t, d in s if t >= b - .02]
+    print("%d %d %d" % (max(early or [0]) * 100, max(late or [0]) * 100, sum(d for d in early if d > .1) * 100)); sys.exit()
 if not only: print("%-8s %5s %7s %8s %9s %9s  %s" % ("answer", "start", "writes", "longest", "over 0.1", "processor", "standstills over 0.1 s: after the first words (before the last words)"))
 for r in rows("asked.txt"):
     w, start, ready, asked, over, rest, same, sees = r[0], *map(int, r[1:8]); t0, tr, c1, c0, f1, f0 = map(float, r[8:14])
