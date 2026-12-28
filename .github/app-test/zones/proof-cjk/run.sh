@@ -1,5 +1,5 @@
 # Temporary: what answers in Chinese, Japanese, Korean and Vietnamese cost Perch, beside English of the same length.
-# app: 6913ab2156748634f210d51f57eaccf3821d82a5 f7041d84198fd01a756325965a3c1a984ee3b54f
+# app: f7041d84198fd01a756325965a3c1a984ee3b54f 6913ab2156748634f210d51f57eaccf3821d82a5
 # os: macos-26 macos-15
 # minutes: 26
 export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 OUT
@@ -46,9 +46,16 @@ hookplist() {
 }
 # the launcher, asked of the window server and not of Perch: nothing may read the windows of Perch while it is measured
 lshown() { local n; n=$(puppet windows Perch | grep -c '870x610'); [ "$n" -gt 0 ] && echo 1 || echo 0; }
+# Settings opens by itself a few seconds after the start. It is closed, or it would be drawn meanwhile and be measured too
+setopen() { puppet windows Perch | grep -q 'layer 0 '; }
+closeset() {
+  local i; for i in $(seq 1 48); do setopen && break; sleep 0.25; done
+  for i in 1 2 3 4 5 6; do sleep 0.6; setopen || return 0; [ $i -lt 3 ] || { open -a /Applications/Perch.app; sleep 1; }; puppet key cmd+w; done
+  sleep 0.6; ! setopen || echo "SETTINGS IS STILL OPEN and is measured too"
+}
 # fresh NAME : Perch starts anew. SEES says whether a standstill made on purpose is noticed in this start
 fresh() {
-  quit || force; keepstacks; sleep 0.5; hstart || return 1; [ $HOOK = 1 ] || return 1; puppet key cmd+w; sleep 0.5
+  quit || force; keepstacks; sleep 0.5; hstart || return 1; [ $HOOK = 1 ] || return 1; closeset; open -a "$HOME/apps/WinB.app"; sleep 0.5
   local n; n=$(wc -l < "$STALLS"); sleep 0.4; touch /tmp/nap; sleep 1.6; SEES=$(tail -n +$((n+1)) "$STALLS" | awk '$2>=0.55 && $2<1.5{n++} END{print (n>=1)?1:0}')
   echo; echo "start $STARTS, for $1, pid $(pid) ($(date +%T), $((SECONDS-T0)) s). A standstill of 0.6 s made on purpose is seen: $SEES. Windows: $(puppet windows Perch | sed -E 's/.*layer ([0-9-]+) .*\[(.*)\]/\1 [\2]/' | tr '\n' ';' | cut -c1-200)"
 }
@@ -85,12 +92,18 @@ EV="$OUT/events.jsonl.txt"; : > "$EV"; rm -f /tmp/stall /tmp/busy /tmp/nap
 python3 -u "$Z/stub.py" > "$OUT/stub-err.txt" 2>&1 & STUB=$!
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -n "$(curl -s http://localhost:8099/)" ] && break; sleep 0.3; done
 k="$HOME/Library/Keychains/talk.keychain-db"; security create-keychain -p pw talk.keychain; security set-keychain-settings talk.keychain; security unlock-keychain -p pw talk.keychain; security list-keychains -d user -s "$k" "$HOME/Library/Keychains/login.keychain-db"; security default-keychain -d user -s "$k"
+defaults write $D swoop.enabled -bool true; defaults write $D swoop.talk -bool false; defaults write $D swoop.asks -bool true; defaults write $D swoop.model claude-opus-5-6; defaults write $D clips.enabled -bool true
 defaults write $D updates.checkedAt -float "$(date +%s)"; for k in launcher.enabled launcher.guideShown shortcuts.enabled; do defaults write $D $k -bool true; done; for k in NSAutomaticSpellingCorrectionEnabled NSAutomaticCapitalizationEnabled NSAutomaticPeriodSubstitutionEnabled; do defaults write -g $k -bool false; done
 allback; sleep 1; hstart; [ $HOOK = 1 ] || hookplist
-open -a /Applications/Perch.app; for i in 1 2 3 4 5 6 7 8; do sleep 0.6; puppet axpress Swoop --exact --role AXButton >/dev/null 2>&1 && break; done; sleep 0.9
-read -r x y w h <<< "$(puppet ax dev.perch.Perch 30 | grep "AXTextField/AXSecureTextField" | head -1 | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"
-[ -n "$h" ] && { puppet click $((x+w/2)) $((y+h/2)); sleep 0.4; puppet type made-up-claude; sleep 0.3; puppet key return; sleep 1; } || echo "no field for a key"
-puppet find "is in the Keychain"; echo "macOS $(sw_vers -productVersion), Perch $VERSION, $(sysctl -n hw.ncpu) processors"
+KEY=0
+for t in 1 2 3; do
+  open -a /Applications/Perch.app; for i in 1 2 3 4 5 6 7 8; do sleep 0.6; puppet axpress Swoop --exact --role AXButton >/dev/null 2>&1 && break; done; sleep 0.9
+  if puppet find "A key for Claude is in the Keychain"; then KEY=1; break; fi; h=""
+  read -r x y w h <<< "$(puppet ax dev.perch.Perch 30 | grep "AXTextField/AXSecureTextField" | head -1 | sed -E 's/.*\[([0-9-]+),([0-9-]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"
+  [ -n "$h" ] && { puppet click $((x+w/2)) $((y+h/2)); sleep 0.4; puppet type made-up-claude; sleep 0.3; puppet key return; sleep 1.5; } || echo "no field for a key"
+done
+echo "macOS $(sw_vers -productVersion), Perch $VERSION, $(sysctl -n hw.ncpu) processors"
+[ $KEY = 1 ] || { fail "the key is not in the Keychain, so nothing can be asked"; shot no-key; puppet ax dev.perch.Perch 12 > "$OUT/no-key.txt"; kill $STUB; return 1; }
 mkdir -p "$HOME/apps/WinB.app/Contents/MacOS"; cp bin/wins "$HOME/apps/WinB.app/Contents/MacOS/WinB"; /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string test.WinB" -c "Add :CFBundleExecutable string WinB" -c "Add :CFBundleName string WinB" -c "Add :CFBundlePackageType string APPL" -c "Add :CFBundleVersion string 1" -c "Add :NSPrincipalClass string NSApplication" "$HOME/apps/WinB.app/Contents/Info.plist" >/dev/null; codesign -s - --force "$HOME/apps/WinB.app" 2>/dev/null
 open -n -a "$HOME/apps/WinB.app" --args --log "$OUT/WinB-keys.log" "Beta:100,700,300,300"; sleep 1.5; touch /tmp/stall
 stop_() { rm -f /tmp/stall; kill $STUB 2>/dev/null; pkill -x WinB; quit || force; keepstacks; crashes; echo "TRIED $TRIED COUNTED $COUNTED VOID $VOIDS"; }
@@ -108,6 +121,6 @@ if [ $OLD = 0 ]; then
   section "910 lines"; for L in zh en; do room 60 "910 lines, $L" || break; fresh "910 lines, $L" && { one long${L}1 ; words long${L}1; }; done
 fi
 rm -f /tmp/stall; pkill -x WinB; quit || force; keepstacks
-if [ $OLD = 0 ] && [ -f bin/bench ]; then section "the same text by itself, in other ways"; B=$((LIMIT-(SECONDS-T0)-15)); [ $B -gt 230 ] && B=230; [ $B -gt 30 ] && guard $((B+12)) bin/bench "$OUT" $B 2>&1 | tee "$OUT/bench.txt"; fi
+if [ $OLD = 0 ] && [ -f bin/bench ]; then section "the same text by itself, in other ways"; B=$((LIMIT-(SECONDS-T0)-15)); [ $B -gt 240 ] && B=240; [ $B -gt 30 ] && guard $((B+12)) bin/bench "$OUT" $B 2>&1 | tee "$OUT/bench.txt"; fi
 section "all of it"; python3 "$Z/report.py" "$OUT"; stop_
 [ "$COUNTED" -ge 10 ] && [ $((VOIDS*5)) -le "$TRIED" ] || fail "too few steps counted"

@@ -6,7 +6,26 @@ import SwiftUI
 setvbuf(stdout, nil, _IOLBF, 0)
 enum Film { static let ink = Color.white }
 //PERCH//
-enum How: String { case asis, noselection, language, cascade }
+enum How: String { case asis, noselection, language, cascade, tail }
+extension AIAnswerPart {
+    /// As now, only the part that still grows is cut finer.
+    static func tail(of answer: String, size: Int) -> [AIAnswerPart] {
+        var parts = AIAnswerPart.parts(of: answer)
+        guard let last = parts.popLast() else { return parts }
+        var lines: [Substring] = []
+        func close() {
+            let end = (lines.lastIndex { !$0.isEmpty } ?? -1) + 1
+            if end > 0 { parts.append(AIAnswerPart(text: lines[..<end].joined(separator: "\n"), code: last.code)) }
+            lines.removeFirst(end)
+        }
+        for line in last.text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if lines.count >= size { close() }
+            lines.append(line)
+        }
+        close()
+        return parts
+    }
+}
 struct Told: Equatable { let language: String, font: String }
 @MainActor final class Feed: ObservableObject { @Published var answer = ""; @Published var done = false }
 struct Page: View {
@@ -23,7 +42,7 @@ struct Page: View {
                             // as in Perch: an answer that is over is one text
                             AIAnswerText(parts: AIAnswerPart.parts(of: feed.answer, size: .max)).equatable()
                         } else {
-                            ForEach(Array(AIAnswerPart.parts(of: feed.answer, size: size).enumerated()), id: \.offset) { _, part in row(part) }
+                            ForEach(Array((how == .tail ? AIAnswerPart.tail(of: feed.answer, size: size) : AIAnswerPart.parts(of: feed.answer, size: size)).enumerated()), id: \.offset) { _, part in row(part) }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,7 +58,7 @@ struct Page: View {
     }
     @ViewBuilder private func row(_ part: AIAnswerPart) -> some View {
         switch how {
-        case .asis: AIAnswerText(parts: [part]).equatable()
+        case .asis, .tail: AIAnswerText(parts: [part]).equatable()
         case .noselection: AIAnswerTextBare(parts: [part]).equatable()
         case .language: AIAnswerTextLanguage(parts: [part], told: told).equatable()
         case .cascade: AIAnswerTextCascade(parts: [part], told: told).equatable()
@@ -103,6 +122,7 @@ struct Page: View {
     // the first one also pays for everything that is made once
     one("en", 24); one("en", 24); one("zh", 24); one("zh", 24); one("ko", 24); one("ja", 24); one("vi", 24); one("asian", 24)
     one("zh", 24, long: true); one("en", 24, long: true)
+    one("zh", 6, .tail); one("en", 6, .tail); one("ko", 6, .tail); one("zh", 4, .tail)
     one("zh", 24, .noselection); one("en", 24, .noselection); one("zh", 12); one("zh", 6); one("en", 12); one("en", 6); one("ko", 6)
     one("zh", 24, .language); one("zh", 24, .cascade); one("ko", 24, .noselection); one("ko", 24, .language); one("ko", 24, .cascade); one("ja", 24, .cascade)
     one("zh", 6, long: true); one("en", 6, long: true); one("zh", .max); one("en", .max)
