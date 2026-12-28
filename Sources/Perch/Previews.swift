@@ -162,7 +162,7 @@ final class PreviewController: ObservableObject {
     @Published private(set) var askedForAccess = false
     @Published private(set) var loading = false
 
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var showTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
     private var hoverID: String?
@@ -218,10 +218,24 @@ final class PreviewController: ObservableObject {
     private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task { [weak self] in
-            // Long enough to cross the Space numbers on the way up to the pictures.
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            guard !Task.isCancelled else { return }
-            self?.close()
+            var height = NSEvent.mouseLocation.y
+            while true {
+                // Long enough to cross the Space numbers on the way up to the pictures.
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled, let self else { return }
+                let mouse = NSEvent.mouseLocation
+                // That the pointer left the icon can be said after it has already reached the pictures.
+                if let pictures = self.visibleFrame {
+                    if pictures.contains(mouse) { return }
+                    // A slow hand is still on its way: under the pictures, and higher than before.
+                    if mouse.y >= height + 4, mouse.y < pictures.minY, mouse.x >= pictures.minX, mouse.x <= pictures.maxX {
+                        height = mouse.y
+                        continue
+                    }
+                }
+                self.close()
+                return
+            }
         }
     }
 

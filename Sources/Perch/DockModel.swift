@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// How much room a spacer takes, or a thin line instead of empty room.
@@ -73,6 +74,8 @@ final class DockModel: ObservableObject {
     private var bundleIDCache: [String: String] = [:]
     private var noBundleID = Set<String>()
     private var timer: Timer?
+    private var days: AnyCancellable?
+    private var style = DockModel.style()
 
     private init() {
         // Each Space has its own pinned apps; the layout store knows the current ones.
@@ -91,9 +94,35 @@ final class DockModel: ObservableObject {
         }
         // Apps can change activation policy after launch, so also poll slowly.
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshRunning() }
+            MainActor.assumeIsolated {
+                self?.refreshRunning()
+                self?.refreshStyle()
+            }
         }
         refreshRunning(force: true)
+        days = DayWatch.shared.$turns.dropFirst().sink { [weak self] _ in self?.dayTurned() }
+    }
+
+    /// The style of the icons can be another one from now on: in the settings of macOS 26, and with some
+    /// styles by the time of day.
+    private func refreshStyle() {
+        let now = Self.style()
+        guard now != style else { return }
+        style = now
+        forgetIcons()
+        IconStudio.shared.objectWillChange.send()
+    }
+
+    private static func style() -> [String?] {
+        guard #available(macOS 26, *) else { return [] }
+        return ["AppleIconAppearanceTheme", "AppleInterfaceStyle"].map { UserDefaults.standard.string(forKey: $0) }
+    }
+
+    /// Calendar shows the day on its icon.
+    private func dayTurned() {
+        for path in iconCache.keys where CalendarIcon.isCalendar(path) { iconCache[path] = nil }
+        objectWillChange.send()
+        IconStudio.shared.objectWillChange.send()
     }
 
     // MARK: Import
@@ -244,6 +273,8 @@ final class DockModel: ObservableObject {
         var image = NSWorkspace.shared.icon(forFile: path)
         if IconStudio.shared.enabled, let name = customIcon(for: path), let custom = NSImage(contentsOf: IconFilm.folder.appendingPathComponent(name)) {
             image = custom
+        } else if CalendarIcon.isCalendar(path), let today = CalendarIcon.today(on: image) {
+            image = today
         }
         iconCache[path] = image
         return image

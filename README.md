@@ -224,6 +224,8 @@ Right-click an app or a folder in the dock and choose Customize Icon, or use Set
 drop a file on the picture. Only Perch shows the new icon: Finder, Launchpad and the app itself stay as they are.
 Paste takes an animated picture as a file copied in Finder. A GIF copied from a web page comes in still, so save it first.
 
+Calendar has today's date on its icon, as in the Dock of macOS, unless you chose a picture for it.
+
 A GIF, an animated PNG, WebP or HEIC, or a film (MP4, MOV, M4V) becomes an animated icon. It rests on its first frame,
 plays once when the pointer comes to it, and rests again. In an app group and in Active Apps it plays once the tile is
 open. Up to 6 seconds and 120 frames are kept. A square that fills its frame is cut to the rounded square of a Mac icon;
@@ -559,6 +561,7 @@ the Dock as it found it on quit.
 
 - `Sources/Perch/DockController.swift`: dock window, placement, auto-hide
 - `Sources/Perch/DockModel.swift`: pinned apps, spacers, open apps, custom icons
+- `Sources/Perch/CalendarIcon.swift`: the date on the icon of Calendar
 - `Sources/Perch/Icons.swift`: the picker, the folder maker and the Icons pane. `IconFilm.swift`: icons that move, from
   the file to the frames in the dock. `IconFilmCheck.swift`: their checks
 - `Sources/Perch/AssistantServer.swift`: what an assistant sees of Perch, an MCP server (`Perch --mcp`).

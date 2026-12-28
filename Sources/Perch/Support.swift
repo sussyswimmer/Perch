@@ -54,10 +54,39 @@ struct HoverTracker: NSViewRepresentable {
     }
 
     final class TrackingView: NSView {
+        private static let all = NSHashTable<TrackingView>.weakObjects()
         var onChange: ((Bool) -> Void)?
+        /// What was last said about the pointer.
+        private var inside = false
+
+        /// Tells the views of a window where the pointer is, as far as macOS did not. It can stay silent
+        /// when the pointer comes to rest on a tile at once, or when a list is scrolled under it.
+        /// `shown` is false for a dock that is hidden or still on its way: its tiles only pass the pointer.
+        static func check(_ window: NSWindow, shown: Bool = true) {
+            // During a drag nothing is said, as macOS does it.
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            let mouse = NSEvent.mouseLocation
+            let near = window.frame.contains(mouse)
+            // Not through a window in front of this one. Only asked when there is something to say: the
+            // answer comes from outside of Perch and can take a while.
+            lazy var open = shown && NSWindow.windowNumber(at: mouse, belowWindowWithWindowNumber: 0) == window.windowNumber
+            let at = window.mouseLocationOutsideOfEventStream
+            for view in all.allObjects where view.window === window && (near || view.inside) {
+                let there = near && view.bounds.intersection(view.visibleRect).contains(view.convert(at, from: nil))
+                if there != view.inside, !there || open { view.tell(there) }
+            }
+        }
+
+        private func tell(_ there: Bool) {
+            // Once each time: macOS often says it a moment after the check has.
+            guard there != inside else { return }
+            inside = there
+            onChange?(there)
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
+            Self.all.add(self)
             trackingAreas.forEach(removeTrackingArea)
             addTrackingArea(NSTrackingArea(
                 rect: .zero,
@@ -67,8 +96,8 @@ struct HoverTracker: NSViewRepresentable {
             ))
         }
 
-        override func mouseEntered(with event: NSEvent) { onChange?(true) }
-        override func mouseExited(with event: NSEvent) { onChange?(false) }
+        override func mouseEntered(with event: NSEvent) { tell(true) }
+        override func mouseExited(with event: NSEvent) { tell(false) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
@@ -76,6 +105,15 @@ struct HoverTracker: NSViewRepresentable {
 extension View {
     func onHoverAlways(_ action: @escaping (Bool) -> Void) -> some View {
         background(HoverTracker(onChange: action))
+    }
+
+    /// Keeps a value at the width the view has.
+    func tellsWidth(_ width: Binding<CGFloat>) -> some View {
+        background(GeometryReader { g in
+            Color.clear
+                .onAppear { width.wrappedValue = g.size.width }
+                .onChange(of: g.size.width) { _, new in width.wrappedValue = new }
+        })
     }
 }
 
@@ -147,7 +185,9 @@ func runProcess(_ path: String, _ args: [String]) -> (status: Int32, output: Str
     return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
 }
 
+/// Reads the files and addresses that were let go on something of Perch.
 func loadURLs(_ providers: [NSItemProvider], _ each: @escaping @MainActor (URL) -> Void) {
+    FolderOverlay.dropped()
     for p in providers where p.canLoadObject(ofClass: URL.self) {
         _ = p.loadObject(ofClass: URL.self) { url, _ in
             guard let url else { return }

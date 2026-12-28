@@ -234,17 +234,31 @@ final class FolderOverlay: ObservableObject {
     }
 
     /// A drag leaves the keys with the app in front, although the folder can still count itself as the
-    /// one that has them. Once the drag is over the folder asks for them anew, so Escape closes it.
+    /// one that has them. Once the button is up the folder asks for them anew, so Escape closes it.
     func dragBegan() {
         let mine = token
         Task { [weak self] in
-            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 30_000_000) }
             // What was dragged lands a moment after the button is let go.
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            guard let self, self.token == mine, let panel = self.panel else { return }
-            if panel.isKeyWindow { panel.resignKey() }
-            panel.makeKey()
+            for pause: UInt64 in [0, 100] {
+                try? await Task.sleep(nanoseconds: pause * 1_000_000)
+                guard let self, self.token == mine, NSEvent.pressedMouseButtons == 0 else { return }
+                self.takeKeys()
+            }
         }
+    }
+
+    /// What is dragged was let go on something of Perch's own. macOS then shows how it lands, and holds
+    /// Perch up for more than half a second: long enough to press Escape. So an open folder takes the
+    /// keys before that, as soon as the drop has been answered.
+    nonisolated static func dropped() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { shared.takeKeys() } }
+    }
+
+    private func takeKeys() {
+        guard shown, let panel else { return }
+        if panel.isKeyWindow { panel.resignKey() }
+        panel.makeKey()
     }
 
     private func putAway() {
@@ -296,6 +310,7 @@ struct FolderOverlayView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { overlay.close() }
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                        FolderOverlay.dropped()
                         // An app dragged out of a group and let go outside the panel leaves the group.
                         guard case .group(let id) = overlay.request?.source else { return false }
                         loadURLs(providers) { url in
@@ -337,7 +352,8 @@ private struct FolderSheet: View {
     /// How many files the folder has beyond the ones shown.
     @State private var more = 0
     @State private var loading = true
-    @State private var unreadable = false
+    /// Why the folder cannot be shown, when it cannot.
+    @State private var trouble: FolderState?
     @State private var targeted = false
 
     private static let cell: CGFloat = 104
@@ -525,10 +541,13 @@ private struct FolderSheet: View {
         } else {
             HStack {
                 Text(title).filmHeading(20).foregroundStyle(Film.ink).lineLimit(1)
-                if folderURL != nil {
+                // Finder finds a folder that is gone no better than Perch does.
+                if folderURL != nil, trouble == nil || trouble == .shut {
                     Spacer(minLength: 8)
                     Button("Open in Finder", action: openInFinder)
                         .buttonStyle(FilmButtonStyle(kind: .secondary))
+                        // Gone at once when the folder is, not faded out while it opens.
+                        .transition(.identity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: folderURL == nil ? .center : .leading)
@@ -544,6 +563,7 @@ private struct FolderSheet: View {
     }
 
     private func dropped(_ providers: [NSItemProvider]) -> Bool {
+        FolderOverlay.dropped()
         guard case .group(let id) = request.source else { return false }
         loadURLs(providers) { url in
             guard url.pathExtension == "app" else { return }
@@ -562,8 +582,8 @@ private struct FolderSheet: View {
     private func fileGrid(page: Int) -> some View {
         if loading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if unreadable {
-            FolderTrouble(folder: folderURL, tile: request.id)
+        } else if let trouble {
+            FolderTrouble(state: trouble, tile: request.id)
         } else if files.isEmpty {
             // The empty state: the film's rise line with light drifting along it, run out to both
             // edges of the pane, and the one line of status below it in the clear.
@@ -601,10 +621,11 @@ private struct FolderSheet: View {
         if case .folder(_, let newestFirst) = request.source { newest = newestFirst }
         Task.detached(priority: .userInitiated) {
             let found = FolderFiles.list(folder, newestFirst: newest, limit: 180)
+            let why = found == nil ? FolderState(folder.path) : nil
             await MainActor.run {
                 files = found?.files ?? []
                 more = found?.more ?? 0
-                unreadable = found == nil
+                trouble = why
                 loading = false
                 if found != nil { overlay.onLoaded?() }
             }

@@ -234,6 +234,7 @@ struct DraggedApp {
     /// Takes the app out of its group. False when it is in none.
     @discardableResult
     func leave() -> Bool {
+        FolderOverlay.dropped()
         guard let group else { return false }
         LayoutStore.shared.edit(group) { $0.paths?.removeAll { $0 == path } }
         return true
@@ -462,10 +463,10 @@ struct SoloAppTile: View {
             previewing = false
             return
         }
-        // Window previews open over the main dock, where the icon's place on screen is known.
-        let panel = DockController.shared.panel
-        guard inDock, panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) else { return }
+        // Window previews open over the main dock, where the icon's place on screen is known. The dock
+        // may still be on its way up to the pointer.
         let place = DockController.shared.place
+        guard inDock, DockController.shared.panel.isVisible, place.contains(NSEvent.mouseLocation) else { return }
         let lift = prefs.magnify ? t.h * (prefs.magnifyScale - 1) : 0
         previews.iconEntered(
             id: item.id,
@@ -497,7 +498,7 @@ struct NameBubble: View {
 }
 
 /// The name of a tile of the bar, over the tile. It stands clear of the icon, which may have grown
-/// by `lift`, and of the Space numbers.
+/// by `lift`, and of the Space numbers, and at the ends of the dock it moves in to stay whole.
 struct TileName: View {
     let text: String
     var lift: CGFloat = 0
@@ -507,9 +508,11 @@ struct TileName: View {
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let width = (text as NSString).size(withAttributes: [.font: font]).width + 18
         GeometryReader { g in
+            let middle = g.frame(in: .global).midX
+            let shift = DockMetrics.nameShift(middle: middle, width: width, room: t.room)
             NameBubble(text: text)
                 .frame(width: g.size.width)
-                .offset(y: -DockMetrics.nameTop(lift: lift, middle: g.frame(in: .global).midX, width: width, numbersEnd: t.numbersEnd))
+                .offset(x: shift, y: -DockMetrics.nameTop(lift: lift, middle: middle + shift, width: width, numbersEnd: t.numbersEnd))
         }
         .allowsHitTesting(false)
         .transition(.opacity)

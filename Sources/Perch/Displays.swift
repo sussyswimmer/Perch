@@ -255,6 +255,7 @@ final class SecondaryDocks: ObservableObject {
         let prefs = Prefs.shared
         let mouse = NSEvent.mouseLocation
         for dock in docks.values {
+            HoverTracker.TrackingView.check(dock.panel, shown: !dock.hidden && abs(dock.panel.frame.minY - dock.frame.minY) < 1)
             guard prefs.autohide else {
                 if dock.hidden { set(dock, hidden: false) }
                 continue
@@ -298,6 +299,7 @@ struct SecondaryDockView: View {
     @ObservedObject private var docks = SecondaryDocks.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cardHost: CardHost
+    @State private var room: CGFloat = 0
 
     init(displayKey: String) {
         self.displayKey = displayKey
@@ -333,7 +335,7 @@ struct SecondaryDockView: View {
             .padding(.bottom, 11)
             .background(BarSurface(look: look, radius: CGFloat(look.radius) * size / 56))
             .modifier(CardBar(host: cardHost, radius: CGFloat(look.radius) * size / 56))
-            .environment(\.tile, TileStyle(h: size, look: look))
+            .environment(\.tile, TileStyle(h: size, look: look, room: min(room, docks.screenFrame(for: displayKey).width)))
             .foregroundStyle(Prefs.foreground(tint: Color(hex: look.barHex), opacity: look.barOpacity, blur: look.blur))
             .contextMenu { menu(space) }
             .takesDraggedApp(into: space)
@@ -341,6 +343,7 @@ struct SecondaryDockView: View {
             .padding(.horizontal, 24)
             .padding(.top, DockMetrics.nameRoom(iconSize: size))
             .padding(.bottom, prefs.bottomGap)
+            .tellsWidth($room)
         }
     }
 
