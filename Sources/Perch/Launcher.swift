@@ -98,6 +98,8 @@ final class Launcher: ObservableObject {
     private var monitor: Any?
     private var apps: [AppEntry] = []
     private var appsRead = Date.distantPast
+    /// The apps whose icons were drawn ahead, for each fineness of a display.
+    private var iconsDrawn: [CGFloat: Set<String>] = [:]
     private var running = Set<String>()
     private var entries: [Entry] = []
     private var everyEntry: [Entry] = []
@@ -137,7 +139,12 @@ final class Launcher: ObservableObject {
             HotkeyCenter.shared.set("launcher", wanted, title: "Launcher") { Launcher.shared.toggle() }
         }
         if combo != wanted { combo = wanted }
-        if apps.isEmpty { readApps() }
+        if apps.isEmpty {
+            readApps()
+        } else if NSScreen.screens.contains(where: { iconsDrawn[$0.backingScaleFactor] == nil }) {
+            // A display was connected whose pixels are finer or coarser than those so far.
+            drawIcons()
+        }
         applyHotkeys()
         FloatingNotes.shared.apply()
     }
@@ -1093,8 +1100,43 @@ final class Launcher: ObservableObject {
             let found = Self.scanApps()
             await MainActor.run {
                 Launcher.shared.apps = found
+                Launcher.shared.drawIcons()
             }
         }
+    }
+
+    /// The first time an icon is drawn, macOS has to make its picture. That can take a tenth of a second for an
+    /// app, and the list needs several right after the first letter: the letters typed next had to wait. So each
+    /// app's icon is drawn once ahead as a row shows it, away from the main thread.
+    private func drawIcons() {
+        // Each fineness of a display has pictures of its own.
+        var new: [CGFloat: [String]] = [:]
+        for scale in Set(NSScreen.screens.map(\.backingScaleFactor)) {
+            new[scale] = apps.map(\.path).filter { iconsDrawn[scale, default: []].insert($0).inserted }
+        }
+        let wanted = new.filter { !$0.value.isEmpty }
+        guard !wanted.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            // macOS makes one picture for light and one for dark, and the launcher is always dark.
+            NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+                for (scale, paths) in wanted { Self.drawIcons(paths, scale: scale) }
+            }
+        }
+    }
+
+    nonisolated private static func drawIcons(_ paths: [String], scale: CGFloat) {
+        let side = LauncherIconView.rowSize
+        guard let context = CGContext(
+            data: nil, width: Int(side * scale), height: Int(side * scale), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        context.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        for path in paths {
+            autoreleasepool { NSWorkspace.shared.icon(forFile: path).draw(in: NSRect(x: 0, y: 0, width: side, height: side)) }
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     nonisolated private static func scanApps() -> [AppEntry] {
