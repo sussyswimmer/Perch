@@ -192,8 +192,10 @@ struct TrashTile: View {
                 // app stays on the Mac. A file out of an open folder or off the shelf is the file itself.
                 if let app = DraggedApp.current { return app.leave() }
                 loadURLs(providers) { url in
-                    NSWorkspace.shared.recycle([url]) { moved, _ in
+                    NSWorkspace.shared.recycle([url]) { moved, error in
+                        let failed = error != nil
                         Task { @MainActor in
+                            if failed { Self.sayNotTaken(url) }
                             for (file, place) in moved {
                                 Shelf.shared.remove(file.path)
                                 TrashWatch.shared.took(place)
@@ -211,6 +213,13 @@ struct TrashTile: View {
             }
             .onAppear { trash.start() }
             .help("Trash")
+    }
+
+    /// The file is not in the Trash, although it was let go there.
+    private static func sayNotTaken(_ url: URL) {
+        let there = (try? url.checkResourceIsReachable()) ?? false
+        let detail = there ? "Not moved to the Trash" : "Not in the Trash: it was moved or deleted"
+        NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: url.lastPathComponent, detail: detail), hold: 5)
     }
 
     private func emptyTrash() {

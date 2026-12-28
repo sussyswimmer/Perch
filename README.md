@@ -356,7 +356,8 @@ get pages (the dots, or the left and right arrow keys). Of a folder with more th
 and the last place says how many more there are and opens the folder in Finder. An app group can be renamed by
 clicking its name; drag apps from Finder into the panel to add them, drag one out of the panel to remove it. Let go on
 the bar it becomes a tile there, and on another group it moves to that group. On the Trash it only leaves its group; the
-app itself stays on the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash.
+app itself stays on the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash;
+when one cannot be moved there, a notice says so.
 Right-click an app or a file for its menu. With Reduce Motion on, the panel fades in instead of growing.
 
 A folder you have opened since Perch started gets a dot when files come to it, until you open it again, and an open folder
