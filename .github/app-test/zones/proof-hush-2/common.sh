@@ -22,4 +22,4 @@ makers() { spent "$(pgrep -d, 'iconservices(agent|d)')"; }
 # weigh NAME: what Perch takes now
 weigh() { local p; p=$(pid); echo "WEIGH $1: Perch has worked $(spent "$p") s, holds $(sudo vmmap --summary "$p" 2>/dev/null | awk '/^Physical footprint:/ {print $3}') ($(ps -o rss= -p "$p" | awk '{print int($1/1024)}') MB in memory); the makers of icons have worked $(makers) s"; }
 # work SECONDS: how much the makers of icons work in each second from now, to see when the drawing ahead is over
-work() { local i a b l=""; a=$(makers); for i in $(seq 1 "$1"); do sleep 1; b=$(makers); l="$l $(awk -v a="${a:-0}" -v b="${b:-0}" 'BEGIN {d = b - a; printf "%.1f", d < 0 ? 0 : d}')"; a=$b; done; echo "WORK of the makers of icons in each second:$l"; }
+work() { local i a b l=""; a=$(makers); for i in $(seq 1 "$1"); do sleep 1; b=$(makers); l="$l $(awk -v a="${a:-0}" -v b="${b:-0}" 'BEGIN {d = b - a; if (d < 0) d = 0; printf("%.1f", d)}')"; a=$b; done; echo "WORK of the makers of icons in each second:$l"; }

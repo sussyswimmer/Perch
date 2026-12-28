@@ -100,7 +100,12 @@ func until(_ s: Double, _ what: () -> Bool) -> Bool { let end = now() + s; while
 func closeIt() -> Bool { for _ in 0..<3 { if !shown() { return true }; optionSpace(); if until(1.2, { !shown() }) { return true } }; return !shown() }
 func run(_ path: String, _ a: [String]) { let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = a; p.standardOutput = FileHandle.nullDevice; try? p.run(); p.waitUntilExit() }
 
-let early = ProcessInfo.processInfo.environment["EARLY"] != nil
+if ProcessInfo.processInfo.environment["EARLY"] != nil {
+    // Perch has only just started: one press, and only once its main thread answers three times in a row. A press that waits in the queue would close the launcher later.
+    let app = AXUIElementCreateApplication(perch); var quick = 0
+    _ = until(20) { let t = now(); quick = attr(app, "AXRole") != nil && now() - t < 0.03 ? quick + 1 : 0; return quick >= 3 }
+}
+var samples = 0
 let born = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.perch.Perch").first?.launchDate?.timeIntervalSince1970
 let words = """
 textedit emoji safari calendar settings calculator volume wallpaper battery keyboard bluetooth displays clipboard terminal reminders messages preview photos podcasts weather
@@ -123,11 +128,9 @@ for i in 0..<count {
     if place == "launcher" {
         guard closeIt() else { line["void"] = "it does not close"; done(); continue }
         nap(0.15); _ = watch.take(); let asked = now(); optionSpace()
-        // Perch may have started a moment ago and not know the keys yet.
-        var there = until(early ? 1.2 : 2.5, shown), again = 0
-        while early, !there, again < 5 { again += 1; optionSpace(); there = until(1.2, shown) }
+        let there = until(2.5, shown)
         guard there else { line["void"] = "it does not open"; done(); continue }
-        line["opened"] = Int((now() - asked) * 1000); line["pressed"] = again + 1; if later { nap(1) }
+        line["opened"] = Int((now() - asked) * 1000); if later { nap(1) }
     } else {
         guard let area = page() else { line["void"] = "no page"; done(); continue }
         box = area; AXUIElementSetAttributeValue(area, "AXValue" as CFString, "" as CFString); nap(0.15); _ = watch.take()
@@ -146,7 +149,11 @@ for i in 0..<count {
     if whole != nil { nap(0.22); got = read(); if got != word { whole = nil; line["changed"] = got } }
     if whole == nil {
         var one: String?
-        while now() - end < 5 { got = read(); if got == word { whole = now() - end; break }; if one == nil, now() - end >= 1 { one = got }; nap(0.03) }
+        while now() - end < 5 { got = read(); if got == word { whole = now() - end; break }; if one == nil, now() - end >= 1 {
+                one = got
+                // What the main thread does while the word is still not there.
+                if samples < 3 { samples += 1; let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/sample"); p.arguments = [String(perch), "1", "-mayDie", "-file", (ProcessInfo.processInfo.environment["OUT"] ?? "/tmp") + "/slow-\(word)-\(Int(now())).txt"]; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run(); line["sampled"] = true }
+            }; nap(0.03) }
         line["at1"] = one ?? got; line["at5"] = got
         if whole == nil, pictures < 4 { pictures += 1; run("/usr/sbin/screencapture", ["-x", (ProcessInfo.processInfo.environment["OUT"] ?? "/tmp") + "/lost-\(place)-\(hand)-\(word)-\(pictures).png"]) }
     }
