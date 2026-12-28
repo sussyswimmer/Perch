@@ -242,6 +242,10 @@ final class WindowMover {
     /// The part of a screen windows are placed in, in Accessibility coordinates.
     func area(of screen: NSScreen) -> CGRect {
         var frame = screen.visibleFrame
+        if NativeDock.leaving {
+            // All of the screen below the menu bar.
+            frame = CGRect(x: screen.frame.minX, y: screen.frame.minY, width: screen.frame.width, height: frame.maxY - screen.frame.minY)
+        }
         if SystemPrefs.shared.tilingAboveDock, screen == NSScreen.screens.first {
             let top = screen.frame.minY + DockController.shared.reservedHeight
             if top > frame.minY, top < frame.maxY - 200 {

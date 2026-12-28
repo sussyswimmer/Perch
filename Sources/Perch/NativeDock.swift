@@ -69,6 +69,12 @@ enum NativeDock {
     /// True while the Dock carries every setting Perch uses to hide it.
     static var isHidden: Bool { current().hidden }
 
+    /// True for the first seconds after Perch has put the Dock away. macOS still counts its room then,
+    /// until it has started anew, and a window placed meanwhile would come out too small.
+    static var leaving: Bool {
+        holding && failures == 0 && Date().timeIntervalSince(lastApplied) < 20 && isHidden
+    }
+
     // MARK: The values from before
 
     /// Keeps the values the Dock had before Perch touched them. The long delay is never kept as an
