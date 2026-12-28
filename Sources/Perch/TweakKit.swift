@@ -197,7 +197,9 @@ enum DefaultsKeeper {
     /// The copy of Perch that wrote the lines for the helper last: what is held is its to put back.
     private static let owner = "tweaks.owner"
     /// True from when this copy quits while such another one runs.
-    private static var handedOver = false
+    private(set) static var handedOver = false
+    /// True from when another copy quit and put back what this one held too, until that is set again.
+    private static var putBack = false
 
     private static var file: URL { LayoutStore.directory.appendingPathComponent("defaults-restore.json") }
     private static var script: URL { LayoutStore.directory.appendingPathComponent("tweaks-restore.sh") }
@@ -217,8 +219,31 @@ enum DefaultsKeeper {
     /// Looks at the file again: a second copy of Perch may have put something in it or taken it out.
     /// Without a file this copy goes by what it knows itself.
     private static func reload() {
+        if isPutBack {
+            // By the helper of that copy, perhaps, which may still be at it.
+            waitForHelper()
+            entries = []
+            undo = [:]
+            putBack = true
+        }
         let known = entries
         entries = load() ?? known
+    }
+
+    /// Whether another copy of Perch, the last to write the lines for the helper, has ended and put
+    /// everything back. Nothing is left on disk then of what this copy still counts as held.
+    private static var isPutBack: Bool {
+        guard !entries.isEmpty || !undo.isEmpty else { return false }
+        let last = pid_t(UserDefaults.standard.integer(forKey: owner))
+        guard last <= 0 || kill(last, 0) != 0 else { return false }
+        return ![file, script].contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// True once after another copy of Perch put back what this one still shows as on. It is to be set again.
+    static func lost() -> Bool {
+        reload()
+        defer { putBack = false }
+        return putBack
     }
 
     /// Perch can be opened again in the very moment in which the helper of a run that ended suddenly puts
@@ -297,10 +322,11 @@ enum DefaultsKeeper {
     /// Notes the shell lines that undo a change, for the helper to run if Perch ends suddenly. Nil
     /// when there is nothing to undo any more.
     static func noteUndo(_ id: String, _ lines: String?) {
-        guard undo[id] != lines, !handedOver else { return }
+        guard !handedOver else { return }
+        reload()
+        guard undo[id] != lines else { return }
         undo[id] = lines
         UserDefaults.standard.set(undo, forKey: "tweaks.undo")
-        reload()
         save()
     }
 

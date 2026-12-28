@@ -500,7 +500,7 @@ enum CapsLockRemap {
     private static let key = "keys.capsRemapped"
     private static let id = "capsLock"
     /// True once this run of Perch has seen how the keys are mapped.
-    @MainActor private static var looked = false
+    @MainActor static var looked = false
     /// Said in Settings when another tool already remapped keys, which Perch does not overwrite.
     @MainActor static var problem: String?
 
@@ -511,6 +511,8 @@ enum CapsLockRemap {
         // So the first time in every run it is looked at.
         guard on != done || (on && !looked) else { return }
         guard on else {
+            // Another copy of Perch is still open and uses it.
+            guard !DefaultsKeeper.handedOver else { return }
             runProcess("/bin/sh", ["-c", undo])
             note(false)
             return

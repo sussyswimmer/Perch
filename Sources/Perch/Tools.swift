@@ -45,7 +45,10 @@ enum Tools {
 
     private static func sync() {
         guard Power.shared.awake else { return }
-        guard AX.trusted != hadAccess else { return }
+        // Another copy of Perch quit and gave back what this one shows as on.
+        let lost = DefaultsKeeper.lost()
+        if lost { CapsLockRemap.looked = false }
+        guard lost || AX.trusted != hadAccess else { return }
         applyAll()
     }
 
