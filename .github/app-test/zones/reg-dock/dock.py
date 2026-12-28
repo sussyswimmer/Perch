@@ -13,11 +13,12 @@ def first():
     # which group, how long Perch has been up, whether another program is in front
     for k, ((label, names), secs, front) in enumerate(((a, 1.0, 0), (b, 1.0, 1), (a, 0.2, 0), (b, 3.0, 0), (a, 1.0, 1)), 1):
         with Case("restart %d, the group %s" % (k, label)) as c:
-            old = pid(); gone = goodbye(); p = start(settle=secs, windowless=secs > 0.5); c.there(old and gone and p and p != old, "Perch %d quit and %d is the one now" % (old, p))
+            old = pid(); gone = goodbye(); t0 = time.time(); p = start(settle=secs, windowless=secs > 0.5); c.there(old and gone and p and p != old, "Perch %d quit and %d is the one now" % (old, p))
             if front: sheets(APP)
             else: nosheets(); sh("open", "-a", "Finder")
+            if secs < 0.5: print("      Settings, which opens with Perch, is there:", bool(wait(lambda: [w for w in wins() if w["name"] == "Perch Settings"], 2.5, 0.1))); nap(0.5)      # it stays open behind the group, on both pictures
             move((300, 300)); nap(0.4); f0 = shot("restart-%d-closed" % k); at = tile("^%s" % label); c.there(at and not pane(), "its tile at %s, nothing is open" % (at,))
-            click(at); w = wait(pane, 3, 0.05); nap(0.9); seen = [n for n in names if cell(n)]; f1 = shot("restart-%d-open" % k); c.took(True, "a press on it"); c.right(w and len(seen) == len(names), "it is open for VoiceOver, with %s" % (", ".join(seen) or "nothing"))
+            click(at); print("      pressed %.1f s after the start" % (time.time() - t0)); w = wait(pane, 3, 0.05); nap(0.9); seen = [n for n in names if cell(n)]; f1 = shot("restart-%d-open" % k); c.took(True, "a press on it"); c.right(w and len(seen) == len(names), "it is open for VoiceOver, with %s" % (", ".join(seen) or "nothing"))
             on, o = words_in(f1, names); d = differ(f0, f1, SHEETS); print("      reads: %s; %.1f %% other than before the click" % (o[:160], d))
             ok = len(on) == len(names) and d > 5; c.right(ok, "and on the display: %s, %.0f %% other" % (", ".join(on) or "nothing of it", d))
             if not ok:
