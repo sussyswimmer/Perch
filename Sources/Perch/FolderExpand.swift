@@ -313,9 +313,10 @@ struct FolderOverlayView: View {
                     .onTapGesture { overlay.close() }
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers, place in
                         FolderOverlay.dropped()
-                        // An app dragged out of a group and let go outside the panel leaves the group. What
-                        // is let go on the panel can arrive here too, and that app stays.
-                        guard case .group(let id) = overlay.request?.source, !overlay.pane.contains(place) else { return false }
+                        guard case .group(let id) = overlay.request?.source else { return false }
+                        // On macOS 26 what is let go on the panel can arrive here. It counts as let go there.
+                        if overlay.pane.contains(place) { return FolderSheet.take(providers, into: id) }
+                        // An app dragged out of a group and let go outside the panel leaves the group.
                         loadURLs(providers) { url in
                             LayoutStore.shared.edit(id) { $0.paths?.removeAll { $0 == url.path } }
                         }
@@ -569,6 +570,11 @@ private struct FolderSheet: View {
     private func dropped(_ providers: [NSItemProvider]) -> Bool {
         FolderOverlay.dropped()
         guard case .group(let id) = request.source else { return false }
+        return Self.take(providers, into: id)
+    }
+
+    /// Adds the apps that were let go on the panel to the group.
+    static func take(_ providers: [NSItemProvider], into id: String) -> Bool {
         loadURLs(providers) { url in
             guard url.pathExtension == "app" else { return }
             LayoutStore.shared.edit(id) { tile in
