@@ -245,8 +245,9 @@ extension NSView {
     }
 }
 
-/// SwiftUI's own word on a drag, except that another app may do with the file what it may on macOS 14
-/// and 15. From macOS 26 on SwiftUI allows a copy only, so Finder copied what it moves on the same disk.
+/// SwiftUI's own word on a drag, except that another app may also move the file or link to it, as on
+/// macOS 14 and 15. From macOS 26 on SwiftUI allows a copy only, so Finder copied what it moves on the
+/// same disk.
 @MainActor
 private final class LeavingSource: NSObject, NSDraggingSource {
     nonisolated(unsafe) private let own: NSDraggingSource

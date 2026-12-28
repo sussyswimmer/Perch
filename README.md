@@ -300,7 +300,8 @@ Dragging files onto it opens the shelf.
   Results go to `~/Library/Application Support/Perch/Shelf Output` and onto the shelf, and stay there until you
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
   On macOS 26, earlier versions of Perch could park a copy made by macOS in place of the file. In the dock's shelf such a
-  row reads "A copy, not the original"; remove it and drop the file itself there.
+  row reads "A copy, not the original"; remove it and drop the file itself there. A picture dragged there from the
+  Clipboard tab still comes as a copy on macOS 26.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
   or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card and the search
