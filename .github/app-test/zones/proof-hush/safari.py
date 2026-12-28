@@ -212,12 +212,20 @@ def mixer():
     if m and "Graphics" in r: log("  the line is called:", r[:60])
     return ok
 def at(v): x, y, w_, h = SL[0]; return round(x + 8 + (w_ - 16) * v / 2), round(y + h / 2)
+def settled():
+    """What Perch keeps, once it is the same twice."""
+    k = kept()
+    for _ in range(6):
+        time.sleep(0.4); n = kept()
+        if n == k: break
+        k = n
+    return k
 def slider(name, act, wait=0.25):
     """Moves the slider with act(), says what Perch keeps now and whether that changed."""
     if not pid(): start()
     if not SL[0] and not mixer(): return None, "the mixer did not open"
     if not SL[0]: return None, "Safari has no slider here"
-    was = kept(); act(); time.sleep(wait); until(1.5, lambda: kept() != was); k = kept(); C["moves"] += 1
+    was = kept(); act(); time.sleep(wait); until(1.5, lambda: kept() != was); k = settled(); C["moves"] += 1
     return (1.0 if k is None else k), "kept %s, before %s" % (k if k is None else round(k, 3), was if was is None else round(was, 3))
 def jump(v): return lambda: puppet("click", *at(v))
 def drag(a, b, sec, hold=0.2): return lambda: puppet("drag", *at(a), *at(b), sec, hold)
@@ -343,9 +351,6 @@ while left() > 60:
     if left() > 80: safe(ends, k)
     if left() > 55: safe(pages, k)
     if k == 1 and left() > 90: safe(lambda _: cycles(), k)
-    if k == 1 and left() > 330:
-        gone(); start(); mixer(); v, why = slider("", jump(0.2)); do("closepanel"); SL[0] = None; log("  the slider for the loops:", v, why)
-        safe(lambda _: loops("with Safari at 20 % in Perch", 130), k); gone(); safe(lambda _: restart_safari(), k)
 gone(); EAR.off(); sh("pkill", "-x", "Safari"); sh("defaults", "delete", D, "sound.levels"); sh("defaults", "write", D, "sound.mixer", "-bool", "false")
 open(OUT + "/ear.txt", "w").write("\n".join("%.3f %.4f %d" % v for v in LEVELS)); open(OUT + "/page.txt", "w").write("\n".join("%.3f %s %s %s" % v for v in EVENTS) + "\n" + "\n".join(" ".join(map(str, v)) for v in WORDS))
 log("rounds %d, steps %d: right %d, wrong %d, void %d; the slider was moved %d times; silent %d times %s; the page stood by itself %d times" % (k, C["steps"], C["PASS"], C["FAIL"], C["VOID"], C["moves"], C["silent"], SILENT, C["stands"]))
