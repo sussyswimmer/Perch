@@ -400,11 +400,19 @@ final class NotchController: ObservableObject {
         if PlayerWindow.shared.isOpen { PlayerWindow.shared.close(); return true }
         if FolderOverlay.shared.isOpen { FolderOverlay.shared.close(); return true }
         if DockUI.shared.popover != nil { DockUI.shared.popover = nil; return true }
-        guard let open = surfaces.first(where: { $0.expanded && fits($0) }) else { return false }
+        guard let open = surfaces.first(where: { $0.expanded && (fits($0) || Self.keysAreFree) }) else { return false }
         collapse(open)
         // The pointer mostly rests where the panel was, and would open it again.
         open.waitsForLeave = true
         return true
+    }
+
+    /// True while no window of Perch's has a use for Escape. Perch can still be the app with the keyboard
+    /// then, as right after Settings was closed, and no other app hears the key. A card over the dock
+    /// counts only while somebody types into it.
+    private static var keysAreFree: Bool {
+        guard let window = NSApp.keyWindow else { return true }
+        return window is DockPanel && !(window.firstResponder is NSText)
     }
 
     /// Listens for Escape in other apps while a panel is open, and at no other time. Without
