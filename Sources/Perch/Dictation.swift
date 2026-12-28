@@ -757,10 +757,12 @@ final class DictationKeys: @unchecked Sendable {
 
     /// macOS left the tap out for a moment. A take that is held goes on all the same: letGoUnseen
     /// ends it when the key came up meanwhile. Not so when the Accessibility permission is gone:
-    /// the words could go nowhere, so the microphone goes off at once.
+    /// the words could go nowhere, so the microphone goes off at once, hands-free too.
     func missed() {
-        guard TapGuard.shared.revoked || !lock.withLock({ holding && !interrupted && recording && held.known }) else { return }
+        let gone = TapGuard.shared.revoked
+        guard gone || !lock.withLock({ holding && !interrupted && recording && held.known }) else { return }
         reset()
+        if gone { send("cancel") { $0.cancel() } }
     }
 
     /// Asked all the time while the microphone is on. When the key that is held came up and the tap
