@@ -94,8 +94,11 @@ struct KeyCaps: View {
 }
 
 struct LauncherIconView: View {
+    /// The size of an icon in a row of the list.
+    nonisolated static let rowSize: CGFloat = 22
+
     let icon: LauncherIcon
-    var size: CGFloat = 22
+    var size: CGFloat = Self.rowSize
     /// The fill of a symbol's tile: one step lighter than what the icon sits on.
     var plate: Color = Film.raised
     @ObservedObject private var icons = IconStudio.shared
@@ -652,7 +655,7 @@ private struct LauncherRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            LauncherIconView(icon: item.icon, size: 22)
+            LauncherIconView(icon: item.icon)
                 .overlay(alignment: .bottom) {
                     if item.running { Circle().fill(Film.ink.opacity(0.75)).frame(width: 3, height: 3).offset(y: 5) }
                 }
