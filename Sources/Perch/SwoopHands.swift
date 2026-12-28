@@ -279,6 +279,9 @@ enum SwoopEyes {
         let electron = app.bundleURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
         guard electron || chromium.contains(app.bundleIdentifier?.lowercased() ?? "") else { return false }
         let element = application(pid)
+        // A browser does so once it is asked what it is, and goes on until it quits. The switch below is
+        // one that only Electron knows.
+        if !electron { _ = value(element, "AXRole") }
         if (value(element, "AXManualAccessibility") as? NSNumber)?.boolValue == true { return false }
         return AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
     }
@@ -559,9 +562,12 @@ final class SwoopHands: SwoopWorld {
         let landing = landing(at: point), window = landing.window
         guard !landing.perch else { throw Self.perch }
         var spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: asking) }.value
-        // A page that was just opened may not have named its parts yet.
+        // A page that was just opened may not have named its parts yet. And a browser made from Chromium
+        // answers with what it knew of the place, and looks there properly only then.
         let end = Date().addingTimeInterval(0.5)
-        while asking, !spot.closed, SwoopRules.isNameless(spot.thing), Date() < end {
+        var looks = 1
+        while asking, !spot.closed, looks < 2 || SwoopRules.isNameless(spot.thing), Date() < end {
+            looks += 1
             await Self.pause(0.12)
             try Task.checkCancellation()
             spot = await Task.detached { SwoopEyes.spot(at: point, window: window, around: true) }.value
@@ -572,7 +578,11 @@ final class SwoopHands: SwoopWorld {
         if let thing = spot.thing, SwoopRules.pastes(thing) { _ = try await writing() }
         guard asking, let thing = spot.thing, let stake = SwoopRules.click(thing, in: spot.form) else { return landing }
         guard try await consent(stake, SwoopRules.question(stake, thing), foreign: SwoopRules.isForeign(thing)) else { return landing }
-        // Time went by while the person read it.
+        // Time went by while the person read it. A browser needs two looks here as well: at the first one it
+        // may still name what was there before.
+        _ = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
+        await Self.pause(0.12)
+        try Task.checkCancellation()
         let now = await Task.detached { SwoopEyes.spot(at: point, window: window) }.value
         guard let there = now.thing, SwoopRules.isSame(there, thing), self.landing(at: point).fits(landing) else { throw SwoopNo("The user agreed, but the screen has changed since. Look again before you click.") }
         return landing
@@ -904,7 +914,7 @@ final class SwoopHands: SwoopWorld {
         if let stake, !(agreed && stake == .run) {
             var place = hand.focus ?? SwoopThing(app: bundle)
             place.appName = app?.localizedName ?? ""
-            if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed)) { try await still(app, writes: writes) }
+            if try await consent(stake, SwoopRules.question(stake, place, press: stroke.display, typed: typed, form: hand.form)) { try await still(app, writes: writes) }
         }
         guard let code else {
             // No key of this layout types it by itself.

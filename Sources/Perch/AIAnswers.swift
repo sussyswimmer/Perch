@@ -134,7 +134,15 @@ final class AIChat: ObservableObject {
         var steps: [String] = []
     }
 
-    @Published private(set) var turns: [Turn] = []
+    /// What changes here shows at once. Only the words of an answer that is being written wait a moment
+    /// for the next ones, see `receive`: they are all here, and what reads an answer gets the whole of it.
+    private(set) var turns: [Turn] = [] {
+        willSet { if !growing { objectWillChange.send() } }
+    }
+    /// True while such words are added.
+    private var growing = false
+    /// Until this is over nothing new of an answer shows. Then everything that came meanwhile does.
+    private var pause: Task<Void, Never>?
     /// True once the user chose to go on: the next question joins this conversation.
     @Published var continuing = false
 
@@ -327,6 +335,13 @@ final class AIChat: ObservableObject {
     }
 
     private func receive(_ piece: Piece, for id: UUID) {
+        // Words come in tiny pieces, often more than a hundred in a second. To show each by itself kept
+        // Perch from doing anything else, so they show together, a few times a second.
+        if case .text = piece, let last = turns.last, last.id == id, last.state == .streaming {
+            growing = true
+            showSoon()
+        }
+        defer { growing = false }
         update(id) { turn in
             switch piece {
             case .text(let more):
@@ -343,6 +358,15 @@ final class AIChat: ObservableObject {
             case .step(let what):
                 turn.steps.append(what)
             }
+        }
+    }
+
+    private func showSoon() {
+        guard pause == nil else { return }
+        pause = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.12))
+            self?.pause = nil
+            self?.objectWillChange.send()
         }
     }
 
@@ -566,6 +590,87 @@ final class AIChat: ObservableObject {
     }
 }
 
+/// A part of an answer: some lines of words, or some of code.
+struct AIAnswerPart: Equatable {
+    let text: String
+    let code: Bool
+
+    /// A few lines more than the launcher shows at once.
+    private static let size = 24
+
+    /// The answer in parts. What comes later only changes the last one or stands after it, so the
+    /// ones before never have to be read and laid out again.
+    static func parts(of answer: String, size: Int = AIAnswerPart.size) -> [AIAnswerPart] {
+        var parts: [AIAnswerPart] = [], lines: [Substring] = []
+        // How many ticks began the code this is in, and the code that is shown inside of it.
+        var code: [Int] = []
+        func close() {
+            // Empty lines at the end go to the next part: below the last words of a text they may not show.
+            let end = (lines.lastIndex { !$0.isEmpty } ?? -1) + 1
+            if end > 0 { parts.append(AIAnswerPart(text: lines[..<end].joined(separator: "\n"), code: !code.isEmpty)) }
+            lines.removeFirst(end)
+        }
+        for line in answer.split(separator: "\n", omittingEmptySubsequences: false) {
+            let bare = line.drop { $0 == " " }, name = bare.drop { $0 == "`" }
+            let ticks = bare.prefix { $0 == "`" }.count
+            var next = code
+            // A line that begins or ends code. "```ls``` lists files" is a line of words, and fewer ticks than
+            // the code began with are a line of that code.
+            if ticks >= code.last ?? 3, !name.contains("`") {
+                if code.isEmpty || name.contains(where: { $0 != " " }) { next.append(ticks) } else { next.removeLast() }
+            }
+            // An answer that shows how code is written keeps the ticks inside of it.
+            let fence = code.isEmpty != next.isEmpty
+            if fence || lines.count >= size { close() }
+            code = next
+            lines.append(fence ? name : line)
+        }
+        close()
+        return parts
+    }
+}
+
+/// The words of an answer. While they are the same they are not read and laid out again.
+private struct AIAnswerText: View, Equatable {
+    let parts: [AIAnswerPart]
+
+    var body: some View {
+        Text(styled)
+            .font(.system(size: 14))
+            .lineSpacing(3)
+            .foregroundStyle(Film.ink.opacity(0.94))
+            .tint(Film.ink)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var styled: AttributedString {
+        var whole = AttributedString()
+        for (number, part) in parts.enumerated() {
+            if number > 0 { whole += AttributedString("\n") }
+            whole += Self.styled(part)
+        }
+        return whole
+    }
+
+    private static func styled(_ part: AIAnswerPart) -> AttributedString {
+        if part.code {
+            // Not left to Markdown, which puts all lines of a piece of code into one.
+            var plain = AttributedString(part.text)
+            plain.inlinePresentationIntent = .code
+            return plain
+        }
+        var styled = (try? AttributedString(markdown: part.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(part.text)
+        // Only web links stay links. An answer cannot hide a file or an app behind a word.
+        let unsafe = styled.runs.compactMap { run -> Range<AttributedString.Index>? in
+            guard let link = run.link else { return nil }
+            return ["http", "https"].contains(link.scheme?.lowercased() ?? "") ? nil : run.range
+        }
+        for range in unsafe { styled[range].link = nil }
+        return styled
+    }
+}
+
 /// The conversation as it shows under the launcher's field.
 struct AIChatView: View {
     @ObservedObject var chat: AIChat
@@ -603,6 +708,10 @@ struct AIChatView: View {
                 }
                 .onChange(of: chat.lastAnswer) { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.turns.count) { proxy.scrollTo("end", anchor: .bottom) }
+                // Why an answer stopped halfway stands below its words, and would be under the buttons.
+                .onChange(of: chat.turns.last?.state) { _, state in
+                    if case .failed? = state { proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
         }
     }
@@ -633,7 +742,7 @@ struct AIChatView: View {
                 }
             }
         case .streaming, .done:
-            text(turn.answer)
+            text(turn.answer, growing: turn.state == .streaming)
         }
     }
 
@@ -654,20 +763,20 @@ struct AIChatView: View {
         .filmPane(Film.raised, radius: Film.Radius.m)
     }
 
-    private func text(_ raw: String) -> some View {
-        var styled = (try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(raw)
-        // Only web links stay links. An answer cannot hide a file or an app behind a word.
-        let unsafe = styled.runs.compactMap { run -> Range<AttributedString.Index>? in
-            guard let link = run.link else { return nil }
-            return ["http", "https"].contains(link.scheme?.lowercased() ?? "") ? nil : run.range
+    /// While an answer grows it stands in parts. When it is over it is one text, and what is selected in
+    /// it can go from any line to any other. More than 1000 lines stay in parts: laying them all out at
+    /// once would stop Perch for seconds.
+    @ViewBuilder
+    private func text(_ answer: String, growing: Bool = false) -> some View {
+        if growing || answer.utf8.lazy.filter({ $0 == 10 }).count > 1000 {
+            // The same room between two parts as between two lines of one.
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(AIAnswerPart.parts(of: answer).enumerated()), id: \.offset) { _, part in
+                    AIAnswerText(parts: [part]).equatable()
+                }
+            }
+        } else {
+            AIAnswerText(parts: AIAnswerPart.parts(of: answer, size: .max)).equatable()
         }
-        for range in unsafe { styled[range].link = nil }
-        return Text(styled)
-            .font(.system(size: 14))
-            .lineSpacing(3)
-            .foregroundStyle(Film.ink.opacity(0.94))
-            .tint(Film.ink)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

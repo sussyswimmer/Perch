@@ -112,8 +112,8 @@ final class Launcher: ObservableObject {
     private var toastToken = 0
     /// It lost the keyboard while the key of the AI answers was read.
     private var left = false
-    /// Until then the launcher takes the keys back when it loses them.
-    private var regains = Date.distantPast
+    /// When macOS had its answer about that key. Just after it the launcher takes the keyboard back.
+    private var answered = Date.distantPast
     private var demo = false
 
     private init() {}
@@ -209,7 +209,7 @@ final class Launcher: ObservableObject {
         clipFilter = .recent
         loading = false
         left = false
-        regains = .distantPast
+        answered = .distantPast
         fileHits = []
         query = ""
         selection = 0
@@ -257,10 +257,18 @@ final class Launcher: ObservableObject {
             return
         }
         // The question goes away a moment later, and macOS then gives the keys to the app in front.
-        regains = Date().addingTimeInterval(1)
+        answered = Date()
         guard !panel.isKeyWindow else { return }
         panel.makeKeyAndOrderFront(nil)
         focusField()
+    }
+
+    /// Whether macOS took the keyboard away as its question closed, and not the person with a click.
+    private var regains: Bool {
+        let since = Date().timeIntervalSince(answered)
+        return since < 1 && [CGEventType.leftMouseDown, .rightMouseDown].allSatisfy {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) > since
+        }
     }
 
     func focusField() {
@@ -299,7 +307,7 @@ final class Launcher: ObservableObject {
                     guard launcher.shown, NSApp.modalWindow == nil else { return }
                     if launcher.chat.opening != nil {
                         launcher.left = true
-                    } else if Date() < launcher.regains {
+                    } else if launcher.regains {
                         launcher.panel?.makeKeyAndOrderFront(nil)
                         launcher.focusField()
                     } else {

@@ -396,6 +396,13 @@ enum SwoopWords {
     private static let charging = phrases("charged, billed, ending in, belastet, abgebucht, endet auf, débité, débitée, facturé, facturée, se terminant par, cobrará, cobraremos, se te cobrará, terminada en, será cobrado, cobrado, terminando em, com final, addebitato, addebiteremo, che termina con, afgeschreven, eindigend op, debiteras, debiteret, belastes, veloitetaan, obciążymy, obciążona, naplaćeno, списано, спишем, списання, tahsil edilecek")
     private static let chargingDense = ["請求され", "課金され", "청구", "扣款", "扣费", "尾号"]
 
+    /// A button that takes an address for letters as often as it takes money: "Subscribe", "S'abonner".
+    private static let subscribing = ["subscri", "abonn", "abbona", "suscri", "subscrev", "subskry", "prenum", "assin", "pretplat", "feliratk", "langgan", "abone ol", "подпис", "підпис", "اشترك", "구독", "購読", "订阅", "訂閱"].map(fold)
+
+    static func subscribes(_ label: String) -> Bool {
+        let label = fold(label)
+        return subscribing.contains { label.contains($0) }
+    }
     static func leads(_ label: String) -> Bool { further.contains(key(label)) }
     static func ends(_ label: String) -> Bool { last.contains(key(label)) }
     static func isQuiet(_ label: String) -> Bool { [further, last, quiet].contains { $0.contains(key(label)) } }

@@ -509,8 +509,8 @@ struct AnnotateView: View {
                         model.commitText()
                     }
                     .frame(width: place.width, height: place.height, alignment: .topLeading)
-                    // A text field keeps 2 points free before its first letter.
-                    .offset(x: place.minX - 2, y: place.minY)
+                    // SwiftUI already leaves out the room a text field keeps before its first letter.
+                    .offset(x: place.minX, y: place.minY)
                     .id(words.id)
                 }
             }
