@@ -1,11 +1,11 @@
 # Temporary: where the keyboard is after a drag out of an open folder, after a folder was closed and after what else of Perch comes to the front; and what long answers cost when they are over.
-# app: f60b30059fcae12d8794737b1a46abfe9fa0c0da 28262fb8326569dd94aba3e4c323e5b918e9dac2
+# app: f6e3b9c602b3410c4a0ade39004de8db511681f6 f60b30059fcae12d8794737b1a46abfe9fa0c0da
 # os: macos-26 macos-15
 # minutes: 34
 export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 OUT
 Z="$PWD/.github/app-test/zones/proof-keys"; T0=$SECONDS; ALL=${LIMIT:-1990}; OS=$(sw_vers -productVersion | cut -d. -f1)
 VERSION=$(git -C src rev-parse --short=7 HEAD 2>/dev/null || echo unknown); ROLE=new; [ "$VERSION" = f60b300 ] && ROLE=old; W=/tmp/work; mkdir -p "$W"
-[ $ROLE = new ] && { ALL=$((ALL-60)); FORKEYS=${FORKEYS:-1080}; } || FORKEYS=${FORKEYS:-1400}; LIMIT=$ALL
+[ $ROLE = new ] && { ALL=$((ALL-60)); FORKEYS=${FORKEYS:-1000}; } || FORKEYS=${FORKEYS:-1400}; LIMIT=$ALL
 section "does it compile, and the checks Perch carries"
 for t in "hand:$Z/hand.swift" "wins:$Z/keys/wins.swift" "tk:$Z/keys/tk.swift" "lab:$Z/keys/lab.swift" "fonts:$Z/fonts.swift"; do ( swiftc -swift-version 5 "${t#*:}" -o "bin/${t%%:*}" 2>&1 | grep -A6 error: | head -40 ) & done
 ( clang -c "$Z/hook.c" -o hook.o 2>&1 | grep -A4 error:; swiftc -swift-version 5 -emit-library "$Z/hook.swift" hook.o -framework ApplicationServices -framework Security -o "$PWD/libhook.dylib" 2>&1 | grep -A6 error: | head -40 ) &
@@ -89,7 +89,7 @@ one() {
   shot "$w" 580 240 770 500; PICTURE="$OUT/$(printf %03d $N)-$w.png"; load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1}')
   echo "$w $STARTS $ready $asked $over $rest $([ "$p" = "$(pid)" ] && echo 1 || echo 0) $SEES $t0 $REST $c0 $(cs "$(pgrep -x fontd | head -1)") $f0 ${load:-0} $(printf %03d $N)-$w.png" >> "$OUT/asked.txt"
   python3 "$Z/report.py" "$OUT" "$w" | head -1; [ -z "$why" ] || echo "  $why"
-  guard 20 bin/hand read "$PICTURE" > "$OUT/read-$w.txt" 2>&1; local end; end=$(tail -c 9 "$OUT/answer-$w.txt" 2>/dev/null | tr -d ' ')
+  guard 20 bin/hand read "$PICTURE" 432 > "$OUT/read-$w.txt" 2>&1; local end; end=$(tail -c 9 "$OUT/answer-$w.txt" 2>/dev/null | tr -d ' ')
   judge "$w: the end of the answer shows" $((ready && SEES)) $((asked && over)) $(has "$(tr -d ' ' < "$OUT/read-$w.txt")" "${end:-nothing}") "$end"
 }
 # words WORD parts|whole : only now the text is read out of Perch, and what that costs stands by itself. Then whether it is one text or stands in parts
@@ -149,16 +149,16 @@ size() {
   [ "${4:-whole}" = parts ] || judge "$w: after the last words Perch stands still for at most 40 hundredths of a second" $SEES $((LATE >= 0)) $((LATE <= 40)) "$LATE"
 }
 if [ $ROLE = old ]; then
-  # letters that f60b300 does not count as borrowed, 130 lines of them, beside plain English
-  fresh "Armenian at its full length" && { size en 999; size hy 999; size en 999 b; size hy 999 b; }
+  # what the border of today costs on this Mac, just under it
+  for t in "" b; do for L in ko ja zh hi ar emoji he hy th; do room 60 "$L$t" || break 2; fresh "$L $t" && size $L 15 "$t"; done; done
+  room 60 "over the border" && fresh "over the border" && size ko 19 "" parts
 else
-  for L in ko ja zh hi ar emoji hy he th code; do
-    room 60 "$L" || break; fresh "$L" || continue; size $L 30
-    [ $LATE -ge 0 ] && [ $LATE -le 40 ] || { room 40 "$L, smaller" && size $L 22; }; [ $LATE -ge 0 ] && [ $LATE -le 40 ] || { room 40 "$L, smaller still" && size $L 16; }
+  for t in "" b c; do
+    section "just under the border, start ${t:-a}"
+    for L in ko ja zh hi ar emoji; do room 60 "$L$t" || break 2; fresh "$L $t" && size $L 20 "$t"; done
+    [ -n "$t" ] || for L in he hy th code; do room 60 "$L" || break; fresh "$L" && size $L 20; done
   done
-  section "once more, in new starts"
-  for L in emoji ja ar hi ko zh; do room 60 "$L once more" || break; fresh "$L once more" && size $L 30 b; done
-  room 60 "over the border" && fresh "over the border" && size ko 34 "" parts
+  room 60 "over the border" && fresh "over the border" && size ko 24 "" parts
 fi
 section "all of it"; python3 "$Z/report.py" "$OUT"; cat "$OUT/sizes.txt"
 section "the end"; [ -n "$(pid)" ] || start; stop_

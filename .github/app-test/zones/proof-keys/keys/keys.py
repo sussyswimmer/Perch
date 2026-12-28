@@ -1,6 +1,6 @@
 # Temporary: where the keyboard is after a drag out of an open folder, after a folder was closed, and after what else of Perch comes to the front.
 # "Writer" is the app a person writes in: it writes down every key it gets. The keys pressed are counted by macOS itself.
-import sys
+import sys, urllib.parse
 from attack import *
 import attack, pt
 LOG, FRONT = OUT + "/writer.log", S + "/Front"; NEAR, FAR = "Near:1330,430,520,360", "Far:2050,110,720,420"; WHERE = [(1590, 640)]
@@ -101,7 +101,7 @@ def closes(how):
 # --- another app's window on another display
 def into_far(place, name):
     with P("%s %s into a window of the app in front on another display, then typed" % (place, name)) as c:
-        fronted(c); o, m = haul(c, place, name, (2400, 330), display=2, picture="into-far"); c.took(wait(lambda: any(" TEXT " in x and name in x for x in told(m)), 3), "Writer took it: %s" % [x[13:140] for x in told(m) if " TEXT " in x][-1:]); print("      the folder is still open: %s" % bool(pane())); a = reaches(c, "soon", "at once"); nap(1.4); b = reaches(c, "later", "1.5 s later")
+        fronted(c); o, m = haul(c, place, name, (2400, 330), display=2, picture="into-far"); c.took(wait(lambda: any(" TEXT " in x and name in urllib.parse.unquote(x) for x in told(m)), 3), "Writer took it: %s" % [x[13:140] for x in told(m) if " TEXT " in x][-1:]); print("      the folder is still open: %s" % bool(pane())); a = reaches(c, "soon", "at once"); nap(1.4); b = reaches(c, "later", "1.5 s later")
         if place == "group": now = group_("First"); c.right(bool(now), "the group has its name" if now else "THE GROUP HAS ANOTHER NAME: %s" % look()); print("      in the group: %s" % [base(x)[:-4] for x in now])
         if pane(): click(VEIL); e = wait(lambda: not pane(), 2); c.right(e, "a click on the veil closes the folder"); nap(0.4); b = reaches(c, "end", "after the folder was closed") and b
         proves(c, a and b)
@@ -111,7 +111,9 @@ def onto_desktop(name):
 def finder_far(name):
     with P("Finder's %s onto the tile of TextEdit on another display, while a folder is open here" % name) as c:
         bare(); c.there(rest(), "nothing of Perch is open"); finder(OUTF, 2000, 60, 2700, 480); p = infinder(name); c.there(p, "%s in the Finder window at %s" % (name, p)); q = tile("^TextEdit$", 1); c.there(q, "the tile on the other display at %s" % (q,)); click(tile("^F19$")); c.there(wait(pane, 3), "a folder is open on the first display"); nap(0.6)
-        d = drag(p, q, secs=0.35, display=2, picture="finder-far"); c.took(carried(d, name), "Finder's file was dragged"); saved_(c, OUTF + "/" + name, name)
+        d = drag(p, q, secs=0.35, display=2, picture="finder-far"); c.took(carried(d, name), "Finder's file was dragged")
+        try: saved_(c, OUTF + "/" + name, name)
+        finally: tell("TextEdit", "close every document saving no"); tell("Finder", "close every window")
 
 # --- what else of Perch comes to the front
 def box():
@@ -120,7 +122,7 @@ def box():
             quit(); put("notch.enabled", "-bool", "false"); start(); fronted(c); c.there(os.access(SUP, os.W_OK), "the layout can be saved so far"); os.chmod(SUP, 0o555); haul(c, "group", "Birch", VEIL, esc=0.4); click(WHERE[0]); c.there(wait(lambda: front() == "Writer", 3), "Writer is in front again"); m, sent, seen, t = mark(), "", 0, time.time()
             while time.time() - t < 9:
                 k = chr(97 + len(sent) % 26)
-                if len(sent) % 6 == 5: puppet("key", "return"); sent += "\n"
+                if seen and "\n" not in sent[seen:]: puppet("key", "return"); sent += "\n"
                 else: puppet("type", k); sent += k
                 if not seen and wins(layer=8): seen = len(sent); print("      the box is there after %.1f s and %d keys" % (time.time() - t, seen))
                 nap(0.12)
@@ -136,9 +138,10 @@ def notes_():
 def reopen_():
     with P("a Finder window comes back late, the person types in another app by then") as c:
         c.there(rest(), "nothing of Perch is open"); finder(BOX, 900, 80, 1300, 380); c.there("In" in fwin(), "Finder shows it"); nap(2); puppet("key", "cmd+w"); c.there(wait(lambda: "In" not in fwin(), 3), "it was closed"); nap(1.5); tell("Finder", "activate"); c.there(wait(lambda: front() == "Finder", 3), "Finder is in front")
-        try: sh("pkill", "-STOP", "-x", "Finder"); nap(0.2); puppet("key", "cmd+shift+t"); nap(0.5); click(WHERE[0]); nap(0.5); a = reaches(c, "soon", "while Finder is busy")
+        puppet("key", "alt+space"); nap(1); puppet("type", "Reopen Closed"); nap(1.2); c.there(find("Reopen Closed Finder Window"), "the launcher offers to open it again"); print("      in front: %s" % front())
+        try: sh("pkill", "-STOP", "-x", "Finder"); nap(0.2); puppet("key", "return"); nap(0.6); click(WHERE[0]); c.took(wait(lambda: front() == "Writer", 4), "a click into Writer, while Finder does not answer"); c.took("In" not in [w["name"] for w in js("wins") if w["owner"] == "Finder"], "the window is not back yet"); nap(0.3); a = reaches(c, "soon", "while Finder is busy")
         finally: sh("pkill", "-CONT", "-x", "Finder")
-        t = time.time(); back = wait(lambda: any(w["owner"] == "Finder" and w["layer"] == 0 and w["name"] == "In" for w in js("wins")), 9, 0.2); c.took(back, "the window is back after %.1f s" % (time.time() - t)); nap(1); f = front(); c.right(f == "Writer", "Writer is still in front" if f == "Writer" else "%s CAME IN FRONT OF IT" % f.upper()); proves(c, reaches(c, "later", "after it came back") and a)
+        t = time.time(); back = wait(lambda: any(w["owner"] == "Finder" and w["layer"] == 0 and w["name"] == "In" for w in js("wins")), 20, 0.2); c.took(back, "the window is back after %.1f s" % (time.time() - t)); nap(1); f = front(); c.right(f == "Writer", "Writer is still in front" if f == "Writer" else "%s CAME IN FRONT OF IT" % f.upper()); proves(c, reaches(c, "later", "after it came back") and a)
 def chosen(k):
     with P("a window on another desktop is chosen, the person clicks into another app as it comes, try %d" % k) as c:
         if wins("Stage", 0): homeward()
@@ -147,15 +150,15 @@ STAGE = [""]
 def homeward(): move((900, 500)); tk("arrow", "left", "ctrl"); nap(1.6); wins("Stage", 0) and (tk("arrow", "left", "ctrl"), nap(1.6))
 def staged():
     """An app whose window fills the first display on a desktop of its own."""
-    sh("open", "-n", "-a", FRONT + "/Stage.app", "--args", "--log", OUT + "/stage.log", "Stage:300,150,700,500"); p = wait(lambda: int((sh("pgrep", "-x", "Stage") or "0").split()[0]), 6); wait(lambda: wins("Stage", 0), 6); nap(0.8); print("  ", tk("full", p, "true")); nap(3); w = wins("Stage", 0); print("   it fills %s" % [(x["w"], x["h"]) for x in w][:1]); STAGE[0] = str(w[0]["num"]) if w else ""; homeward(); print("   back on the first desktop: %s" % (not wins("Stage", 0)))
+    sh("open", "-n", "-a", FRONT + "/Stage.app", "--args", "--log", OUT + "/stage.log", "Stage:300,150,700,500"); p = wait(lambda: int((sh("pgrep", "-x", "Stage") or "0").split()[0]), 6); wait(lambda: wins("Stage", 0), 6); nap(0.8); print("  ", tk("full", p, "true")); nap(3); w = wins("Stage", 0); w = sorted(w, key=lambda x: -x["w"] * x["h"]); print("   it fills %s" % [(x["w"], x["h"]) for x in w]); STAGE[0] = str(w[0]["num"]) if w else ""; homeward(); print("   back on the first desktop: %s" % (not wins("Stage", 0)))
 def late_key():
     with P("the key of the AI answers comes late, the person types in another app by then") as c:
         LIB = os.path.abspath("libhook.dylib"); quit(); [os.path.exists(f) and os.remove(f) for f in ("/tmp/slowkey.txt", "/tmp/hook.txt")]; sh("open", "-a", "/Applications/Perch.app", "--env", "DYLD_INSERT_LIBRARIES=" + LIB, "--stdout", OUT + "/perch-out.log", "--stderr", OUT + "/perch-err.log"); p = wait(pid, 12); nap(3); wait(lambda: tk("closewin", p, "Perch Settings").startswith("closed"), 5, 0.4); c.there("loaded %d" % p in (text("/tmp/hook.txt") or ""), "the keychain of this Perch can be made slow")
-        fronted(c); tell("Finder", "activate"); c.there(wait(lambda: front() == "Finder", 4), "Finder is in front"); nap(0.4); open("/tmp/slowkey", "w").close(); said = lambda: (text("/tmp/slowkey.txt") or "").split(); puppet("key", "alt+space"); nap(1); puppet("type", "?short7"); nap(0.6); puppet("key", "return"); c.took(wait(lambda: "asked" in said(), 3, 0.1), "the key is being read"); nap(0.8); click(WHERE[0]); nap(0.3); a = reaches(c, "soon", "while the key is read"); c.took("answered" not in said(), "the key was not there yet"); c.took(wait(lambda: "answered" in said(), 4, 0.1), "then it was there"); nap(0.9); f = front(); b = reaches(c, "later", "after the key was read"); print("      in front %s, the launcher is open: %s" % (f, any(w["w"] > 700 and w["h"] > 500 and w["layer"] > 0 for w in wins()))); shot("late-key"); os.remove("/tmp/slowkey"); esc(); proves(c, a and b)
+        fronted(c); tell("Finder", "activate"); c.there(wait(lambda: front() == "Finder", 4), "Finder is in front"); nap(0.4); open("/tmp/slowkey", "w").close(); said = lambda: (text("/tmp/slowkey.txt") or "").split(); puppet("key", "alt+space"); nap(1); puppet("type", "?short7"); nap(0.6); puppet("key", "return"); c.took(wait(lambda: "asked" in said(), 3, 0.1), "the key is being read"); nap(0.8); click(WHERE[0]); nap(0.3); a = reaches(c, "soon", "while the key is read"); c.took("answered" not in said(), "the key was not there yet"); c.took(wait(lambda: "answered" in said(), 9, 0.1), "then it was there"); nap(0.9); f = front(); b = reaches(c, "later", "after the key was read"); print("      in front %s, the launcher is open: %s" % (f, any(w["w"] > 700 and w["h"] > 500 and w["layer"] > 0 for w in wins()))); shot("late-key"); os.remove("/tmp/slowkey"); esc(); proves(c, a and b)
 def lab():
     """Not Perch: which way of putting a panel away gives the keys to the app in front."""
     section("laboratory: a small app of its own")
-    for how in ("plain", "refuse", "refuse-thrice", "refuse-top", "refuse-all-top", "front", "rest"):
+    for how in ("plain", "refuse", "refuse-all-top", "refuse-second", "refuse-second-back", "refuse-second-back-late", "refuse-thrice", "front", "rest"):
         f = OUT + "/lab-%s.log" % how; click(WHERE[0]); nap(0.4); g = subprocess.Popen(["bin/lab", how, f]); ready = wait(lambda: "READY" in (text(f) or ""), 6, 0.1); m = mark(); n = write_("xyz"); nap(0.3); there = got(m); mine = sum(x.startswith("KEY ") for x in (text(f) or "").split("\n")); g.wait(); print("LAB %-15s of %d keys the app in front got %r, the panels %d. %s" % (how, n, there, mine, " / ".join(x for x in (text(f) or "").split("\n") if x and not x.startswith("KEY ")))) if ready else print("LAB %s did not get ready: %s" % (how, text(f)))
 
 def main3():

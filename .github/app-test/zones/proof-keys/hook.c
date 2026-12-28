@@ -52,7 +52,7 @@ __attribute__((constructor)) static void begin(void) {
     FILE *f = fopen("/tmp/hook.txt", "a");
     if (f) { fprintf(f, "loaded %d\n", getpid()); fclose(f); }
 }
-// While /tmp/slowkey is there, the keychain takes 2.5 s to hand out a key, as when macOS asks about it.
+// While /tmp/slowkey is there, the keychain takes 6 s to hand out a key, as when macOS asks about it.
 static void tell(const char *what) {
     FILE *f = fopen("/tmp/slowkey.txt", "a");
     if (f) { fprintf(f, "%s\n", what); fclose(f); }
@@ -60,7 +60,7 @@ static void tell(const char *what) {
 static OSStatus late_key(CFDictionaryRef ask, CFTypeRef *out) {
     OSStatus done = SecItemCopyMatching(ask, out);
     const void *data = CFDictionaryGetValue(ask, kSecReturnData);
-    if (data && CFEqual(data, kCFBooleanTrue) && !pthread_main_np() && access("/tmp/slowkey", F_OK) == 0) { tell("asked"); usleep(2500000); tell("answered"); }
+    if (data && CFEqual(data, kCFBooleanTrue) && !pthread_main_np() && access("/tmp/slowkey", F_OK) == 0) { tell("asked"); usleep(6000000); tell("answered"); }
     return done;
 }
 __attribute__((used)) static struct { const void *mine, *theirs; } swap[] __attribute__((section("__DATA,__interpose"))) = { { (const void *)late_key, (const void *)SecItemCopyMatching } };

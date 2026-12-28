@@ -145,9 +145,15 @@ case "awake": // awake X Y SECONDS : what macOS says lies there, from the first 
         if s != before { before = s; print("  after \(Int(took * 1000)) ms: \(s)") }
         usleep(15_000)
     }
-case "read": // read FILE : the words Vision finds in a picture, and where
+case "read": // read FILE [BOTTOM] : the words Vision finds in a picture, and where; with BOTTOM also those of the strips of 32, 60 and 100 lines above it
     guard let image = NSImage(contentsOfFile: a[1])?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { print("no picture \(a[1])"); exit(1) }
     let ask = VNRecognizeTextRequest(); ask.recognitionLevel = .accurate; ask.usesLanguageCorrection = false; ask.recognitionLanguages = ["en-US"]
+    if a.count > 2, let foot = Double(a[2]) {
+        for tall in [32.0, 60, 100] {
+            guard let strip = image.cropping(to: CGRect(x: 0, y: foot - tall, width: Double(image.width), height: tall)) else { continue }
+            try? VNImageRequestHandler(cgImage: strip).perform([ask]); print("foot: " + (ask.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " / "))
+        }
+    }
     try? VNImageRequestHandler(cgImage: image).perform([ask])
     let found = (ask.results ?? []).compactMap { o -> String? in
         guard let t = o.topCandidates(1).first else { return nil }
