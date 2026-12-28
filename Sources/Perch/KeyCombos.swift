@@ -648,6 +648,8 @@ final class KeyTap: @unchecked Sendable {
     private var suspended = false
     /// Closed by TapGuard only to be made again: the new tap tells the feature that keys went by.
     private var behind = false
+    /// True from the start until macOS has told that the tap was off for a moment then.
+    private var fresh = false
     private let name: String
     /// Which tap has a key before the others: the one with the higher number. macOS shows it to the tap made
     /// last first, and that would change with every switch that is moved. Esc stops Swoop, whatever else is
@@ -699,6 +701,7 @@ final class KeyTap: @unchecked Sendable {
         lock.withLock {
             port = made
             suspended = false
+            fresh = true
         }
         guard TapGuard.shared.join(self) else {
             // The permission was taken away in this very moment.
@@ -771,9 +774,19 @@ final class KeyTap: @unchecked Sendable {
 
     fileprivate func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // The same message comes when Perch switched the tap off itself, to close it or while it started. That
+            // is no fall: a tap made anew a few times in a minute would have to rest, and nothing would hold ⌘Q.
+            let (ours, first): (Bool, Bool) = lock.withLock {
+                // The thread of a tap that is closed has a last look at what came for it.
+                guard port != nil, onMain || loop === CFRunLoopGetCurrent() else { return (false, false) }
+                guard type == .tapDisabledByUserInput, fresh else { return (true, false) }
+                fresh = false
+                return (true, true)
+            }
+            guard ours else { return false }
             // macOS switched the tap off. It goes back on when the rule allows it, and while this
             // object still has it.
-            if TapGuard.shared.mayWake(self) {
+            if first || TapGuard.shared.mayWake(self) {
                 if let made = lock.withLock({ port }) { CGEvent.tapEnable(tap: made, enable: true) }
                 reset?()
             }
