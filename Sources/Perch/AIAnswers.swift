@@ -641,11 +641,11 @@ struct AIAnswerPart: Equatable {
         for sign in answer.unicodeScalars {
             if sign == "\n" { lines += 1 }
             // Latin, Greek and Cyrillic with their marks, then punctuation and arrows, are in the font of the system.
-            let borrowed = (0x590..<0x1E00).contains(sign.value) || sign.value >= 0x2600
+            let borrowed = (0x530..<0x1E00).contains(sign.value) || sign.value >= 0x2600
             if borrowed != other { changes += 1 }
             other = borrowed
         }
-        return lines > 1000 || lines * changes > 15_000
+        return lines > 1000 || lines * changes > 30_000
     }
 }
 
