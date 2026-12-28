@@ -507,11 +507,48 @@ final class WindowMover {
             placed[window] = (target, moved && stillPlaced ? (last?.action ?? action) : action)
             trim()
         }
+        send(window, from: seen, to: target)
+        if NativeDock.leaving { placeAgain(window) }
+    }
+
+    /// Moves a window to the place it was just given.
+    private func send(_ window: AXUIElement, from seen: CGRect, to target: CGRect) {
         let place = screen(of: target).map { area(of: $0).insetBy(dx: gap, dy: gap) }
         move(window, from: seen, to: target, inside: place ?? target) { landed in
             // Some windows have a smallest size and end up larger than asked. What they took is kept.
             let mover = WindowMover.shared
             if let now = mover.placed[window], now.frame == target { mover.placed[window] = (landed, now.action) }
+        }
+    }
+
+    /// While the system Dock goes, macOS still counts its room, and a window placed then comes out too
+    /// small. So it is looked at for these seconds, and gets its place once more when the free room gives
+    /// it another one. One that was moved since, or no longer has a place, is left alone.
+    private func placeAgain(_ window: AXUIElement) {
+        Task {
+            var due: CGRect?
+            var asked: CGRect?
+            while NativeDock.leaving {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let spot = placed[window], let place = screen(of: spot.frame),
+                      let target = spot.action.frame(in: area(of: place), gap: gap) else { return }
+                // The app of the window hears of the new room a moment later than Perch.
+                let new = target != due
+                due = target
+                // One with a smallest size, or sizes in steps, never gets quite there: once is enough.
+                if new || target == asked || Self.close(spot.frame, target) { continue }
+                // Off the main thread: a busy app takes its time.
+                let seen = await Task.detached { AXWindow.frame(window) }.value
+                guard let now = placed[window], now == spot else { continue }
+                if let seen, isPlaced(window, at: seen) {
+                    asked = target
+                    placed[window] = (target, spot.action)
+                    send(window, from: seen, to: target)
+                } else if flight.map({ CFEqual($0.window, window) }) != true {
+                    // It is not on its way there any more either, so somebody else has moved it.
+                    return
+                }
+            }
         }
     }
 
