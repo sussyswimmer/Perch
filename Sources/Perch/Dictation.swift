@@ -584,6 +584,61 @@ struct DictationProblem: Error, LocalizedError {
 
 // MARK: Keys
 
+extension RingTrigger {
+    /// The keys it is made of. Of each group one is down while it is held. macOS lists right Option,
+    /// right Command and right Control as the left ones, so for these only the modifiers tell.
+    private var codes: [[Int]] {
+        let control = [kVK_Control, kVK_RightControl], option = [kVK_Option, kVK_RightOption]
+        switch self {
+        case .rightOption: return [[kVK_RightOption]]
+        case .rightCommand: return [[kVK_RightCommand]]
+        case .rightControl: return [[kVK_RightControl]]
+        case .function: return [[kVK_Function]]
+        case .controlOption: return [control, option]
+        case .hyper: return [control, option, [kVK_Shift, kVK_RightShift], [kVK_Command, kVK_RightCommand]]
+        }
+    }
+
+    /// What macOS says of it now, in both of its records: the one of the keyboards and the one of
+    /// everything that types.
+    var records: [KeyRecord] {
+        [CGEventSourceStateID.hidSystemState, .combinedSessionState].map { record in
+            // The change is read first: one that comes in between counts with the next look.
+            let changed = ProcessInfo.processInfo.systemUptime - CGEventSource.secondsSinceLastEventType(record, eventType: .flagsChanged)
+            let keys = codes.allSatisfy { group in group.contains { CGEventSource.keyState(record, key: CGKeyCode($0)) } }
+            return KeyRecord(down: keys || down(CGEventSource.flagsState(record)), changed: changed)
+        }
+    }
+}
+
+/// Whether macOS has the key down in one of its records, and when a modifier last changed there.
+struct KeyRecord {
+    var down: Bool
+    var changed: TimeInterval
+}
+
+/// Follows a key that is held, for a let-go that goes by unseen. That macOS has the key up is not
+/// enough: an app that moves the pointer or types can clear the modifiers while the key is down.
+/// Only a modifier that changed since, without the tap being shown it, is a let-go. And a record
+/// counts only once it had the key down in this same hold: not every keyboard shows there.
+struct HeldKey {
+    /// The last change in each record while it still had the key down.
+    private var before: [Int: TimeInterval] = [:]
+    private var ups = 0
+
+    /// macOS can say whether the key is down.
+    var known: Bool { !before.isEmpty }
+
+    /// One look. When the key came up, once three looks in a row say so.
+    /// - Parameter shown: when the tap was last shown a change.
+    mutating func look(_ records: [KeyRecord], shown: TimeInterval) -> TimeInterval? {
+        for (place, record) in records.enumerated() where record.down { before[place] = record.changed }
+        let up = known && !records.contains { $0.down } && before.allSatisfy { records[$0.key].changed > max($0.value, shown) + 0.02 }
+        ups = up ? ups + 1 : 0
+        return ups < 3 ? nil : before.keys.map { records[$0].changed }.min()
+    }
+}
+
 /// What the key tap knows, on its own thread: whether the key is down, and whether anything was
 /// pressed with it. A key or a click while it is held makes it a shortcut, not dictation.
 final class DictationKeys: @unchecked Sendable {
@@ -593,6 +648,16 @@ final class DictationKeys: @unchecked Sendable {
     private var holding = false
     private var interrupted = false
     private var recording = false
+    /// Counts the holds, and what macOS says of the key in this one.
+    private var hold = 0
+    private var held = HeldKey()
+    private var lookedAt: TimeInterval = 0
+    /// When the tap was last shown a modifier that changed.
+    private var shownAt: TimeInterval = 0
+    /// When the key went down. How long it is held is told here: the main thread hears of the press
+    /// and the let-go late when Perch is busy or the microphone is slow to start, and a hold would
+    /// look like a tap, or a tap like a hold.
+    private var downAt: TimeInterval = 0
     /// Enter and Esc taken for dictation, so their let-go is kept from the app too.
     private var swallowed: Set<Int64> = []
 
@@ -610,9 +675,10 @@ final class DictationKeys: @unchecked Sendable {
     /// On the tap's thread. True keeps the event from the app in front: only Enter and Esc
     /// during a take.
     func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
-        if Synthetic.isOurs(event) { return false }
         lock.lock()
         defer { lock.unlock() }
+        if type == .flagsChanged { shownAt = ProcessInfo.processInfo.systemUptime }
+        if Synthetic.isOurs(event) { return false }
         switch type {
         case .flagsChanged:
             let flags = event.flags
@@ -620,6 +686,10 @@ final class DictationKeys: @unchecked Sendable {
             defer { wasDown = down }
             if down, !wasDown, !holding {
                 holding = true
+                downAt = shownAt
+                hold += 1
+                held = HeldKey()
+                lookedAt = 0
                 interrupted = !chosen.clean(flags)
                 if !interrupted { send("pressed") { $0.pressed() } }
             } else if down, holding, !interrupted, !chosen.clean(flags) {
@@ -629,7 +699,8 @@ final class DictationKeys: @unchecked Sendable {
                 holding = false
                 let finished = !interrupted
                 interrupted = false
-                if finished { send("released") { $0.released() } }
+                let long = shownAt - downAt
+                if finished { send("released") { $0.released(held: long) } }
             }
         case .keyDown:
             let code = event.getIntegerValueField(.keyboardEventKeycode)
@@ -672,6 +743,37 @@ final class DictationKeys: @unchecked Sendable {
             swallowed = []
         }
         send("interrupted") { $0.interrupted() }
+    }
+
+    /// macOS left the tap out for a moment. A take that is held goes on all the same: letGoUnseen
+    /// ends it when the key came up meanwhile. Not so when the Accessibility permission is gone:
+    /// the words could go nowhere, so the microphone goes off at once.
+    func missed() {
+        guard TapGuard.shared.revoked || !lock.withLock({ holding && !interrupted && recording && held.known }) else { return }
+        reset()
+    }
+
+    /// Asked all the time while the microphone is on. When the key that is held came up and the tap
+    /// was not shown it, the hold is over: how many seconds it was down.
+    func letGoUnseen() -> TimeInterval? {
+        let now = ProcessInfo.processInfo.systemUptime
+        let asked: (key: RingTrigger, hold: Int)? = lock.withLock {
+            guard holding, !interrupted, now - lookedAt >= 0.1 else { return nil }
+            lookedAt = now
+            return (chosen, hold)
+        }
+        guard let asked else { return nil }
+        let records = asked.key.records
+        let long: TimeInterval? = lock.withLock {
+            // The tap may have seen the let-go in the meantime.
+            guard holding, !interrupted, hold == asked.hold, chosen == asked.key,
+                  let up = held.look(records, shown: shownAt) else { return nil }
+            holding = false
+            wasDown = false
+            return up - downAt
+        }
+        if long != nil { NSLog("Perch: the key to speak was let go unseen") }
+        return long
     }
 
     /// Each call to Dictation is named here instead of made: for check runs, and for Swoop, which
@@ -766,7 +868,7 @@ final class Dictation: ObservableObject {
         keys.trigger = trigger
         let keys = self.keys
         slot.apply(wanted: wanted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.dictation",
-                   handle: { type, event in keys.handle(type, event) }, reset: { keys.reset() })
+                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() })
         if !wanted, phase == .listening { cancel() }
         if !SystemPrefs.shared.dictation, !Swoop.shared.speaks { ListenProcess.shared.stop() }
     }
@@ -797,6 +899,8 @@ final class Dictation: ObservableObject {
         guard phase == .idle else { return }
         pressedAt = Date()
         take += 1
+        // The first look, while the key is surely down.
+        _ = keys.letGoUnseen()
         guard SpeechModel.shared.state == .ready, Self.microphone == .authorized else { return }
         do {
             try recorder.start()
@@ -823,10 +927,11 @@ final class Dictation: ObservableObject {
         }
     }
 
-    fileprivate func released() {
-        guard let start = pressedAt else { return }
+    /// The key came up: just now, or a moment ago when that went by unseen.
+    /// - Parameter held: how many seconds it was down.
+    fileprivate func released(held: TimeInterval) {
+        guard pressedAt != nil else { return }
         pressedAt = nil
-        let held = Date().timeIntervalSince(start)
         guard phase == .listening else {
             // Nothing was recorded. A tap passes; a hold says why.
             if held >= 0.3, SystemPrefs.shared.dictation, phase == .idle { explain() }
@@ -1022,8 +1127,10 @@ final class Dictation: ObservableObject {
                 let shared = Dictation.shared
                 let heard = min(1, Double(shared.recorder.loudness).squareRoot() * 2.2)
                 shared.level = shared.level * 0.6 + heard * 0.4
+                // The key is up and the tap was not shown it: the take ends all the same.
+                if let held = shared.keys.letGoUnseen() { shared.released(held: held) }
                 // Ten minutes is the longest take: the microphone goes off and the words are written,
-                // also when the key was let go unseen.
+                // also when the key was let go unseen and macOS cannot say so.
                 if let start = shared.startedAt, shared.phase == .listening, Date().timeIntervalSince(start) > 600 {
                     shared.keys.reset()
                     shared.finish()
@@ -1611,6 +1718,26 @@ enum DictationCheck {
              calls: [], swallowed: [false, false])
         step("second tap ends hands-free", [(.flagsChanged, flags(down: true)), (.flagsChanged, flags(down: false))], active: true,
              calls: ["pressed", "released"], swallowed: [false, false])
+        // What macOS says of a held key, look by look: d down, u up since a change, c only cleared.
+        func looks(_ title: String, _ said: String, shown: TimeInterval = 0, up want: Int?) {
+            var held = HeldKey()
+            var changed: TimeInterval = 0
+            var last: Character = "d"
+            let found = Array(said).enumerated().first { place, says in
+                if says == "u", last != "u" { changed = Double(place) }
+                last = says
+                return held.look([KeyRecord(down: says == "d", changed: changed), KeyRecord(down: false, changed: 0)], shown: shown) != nil
+            }?.offset
+            if found != want { failures += 1 }
+            print((found == want ? "ok   " : "FAIL ") + title + ": " + said + ", up at " + (found.map(String.init) ?? "no look"))
+        }
+        looks("held", "dddddddd", up: nil)
+        looks("let go unseen", "dddduuu", up: 6)
+        looks("up for a look or two", "dduddudduud", up: nil)
+        looks("another app cleared the modifiers", "ddcccccc", up: nil)
+        looks("and then it was let go", "ddcccuuu", up: 7)
+        looks("the tap was shown the change", "dduuuuuu", shown: 2, up: nil)
+        looks("macOS never had it down", "uuuuuuuu", up: nil)
         print(failures == 0 ? "all key checks pass" : String(failures) + " key checks fail")
         return failures == 0
     }
