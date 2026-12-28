@@ -880,7 +880,7 @@ final class Dictation: ObservableObject {
         keys.trigger = trigger
         let keys = self.keys
         slot.apply(wanted: wanted, events: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown], name: "perch.dictation",
-                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() }, unseen: { keys.keyKept() })
+                   handle: { type, event in keys.handle(type, event) }, reset: { keys.missed() }, unseen: { _ in keys.keyKept() })
         if !wanted, phase == .listening { cancel() }
         if !SystemPrefs.shared.dictation, !Swoop.shared.speaks { ListenProcess.shared.stop() }
     }

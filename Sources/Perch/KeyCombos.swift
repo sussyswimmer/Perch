@@ -660,9 +660,9 @@ final class KeyTap: @unchecked Sendable {
     /// Called when macOS switched the tap off for a moment, and when TapGuard closed it. Keys went
     /// by unseen, so what the handler remembers about keys that are down is out of date.
     var reset: (() -> Void)?
-    /// Called when another tap kept a key press, for a handler that counts on every one of them. It may
-    /// have been shown that press itself, before the other one had it.
-    var unseen: (() -> Void)?
+    /// Called with the key when another tap kept its press, for a handler that counts on every one of them.
+    /// It may have been shown that press itself, before the other one had it.
+    var unseen: ((UInt16) -> Void)?
 
     /// - Parameter onMain: serves the tap on the main run loop, for a handler that needs the main
     ///   thread. Such a tap is not told through `reset` that it was closed.
@@ -780,7 +780,7 @@ final class KeyTap: @unchecked Sendable {
             return false
         }
         let kept = handler(type, event)
-        if kept, type == .keyDown { TapGuard.shared.kept(by: self) }
+        if kept, type == .keyDown { TapGuard.shared.kept(UInt16(event.getIntegerValueField(.keyboardEventKeycode)), by: self) }
         return kept
     }
 }
@@ -921,9 +921,9 @@ final class TapGuard: @unchecked Sendable {
     }
 
     /// A tap kept a key press, on that tap's thread. The others may never see it.
-    func kept(by tap: KeyTap) {
+    func kept(_ code: UInt16, by tap: KeyTap) {
         let others = lock.withLock { taps.values.filter { $0.tap !== tap }.compactMap(\.tap.unseen) }
-        for tell in others { tell() }
+        for tell in others { tell(code) }
     }
 
     /// macOS switched a tap off. True when it goes back on at once.
@@ -1114,7 +1114,7 @@ final class KeyTapSlot {
     var running: Bool { tap?.running ?? false }
 
     func apply(wanted: Bool, events wantedEvents: [CGEventType], name: String,
-               handle: @escaping KeyTap.Handler, reset: @escaping () -> Void, unseen: (() -> Void)? = nil) {
+               handle: @escaping KeyTap.Handler, reset: @escaping () -> Void, unseen: ((UInt16) -> Void)? = nil) {
         guard wanted else { stop(); return }
         if tap == nil || events != wantedEvents {
             tap?.stop()
