@@ -218,7 +218,7 @@ struct TrashTile: View {
     /// The file is not in the Trash, although it was let go there.
     private static func sayNotTaken(_ url: URL) {
         let there = (try? url.checkResourceIsReachable()) ?? false
-        let detail = there ? "Not moved to the Trash" : "Not in the Trash: it was moved or deleted"
+        let detail = there ? "Not moved to the Trash" : "Not there: moved or deleted"
         NoticeCenter.shared.post(.info(symbol: "exclamationmark.triangle.fill", title: url.lastPathComponent, detail: detail), hold: 5)
     }
 
