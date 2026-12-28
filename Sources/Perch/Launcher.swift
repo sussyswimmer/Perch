@@ -98,8 +98,8 @@ final class Launcher: ObservableObject {
     private var monitor: Any?
     private var apps: [AppEntry] = []
     private var appsRead = Date.distantPast
-    /// The apps whose icons were drawn ahead.
-    private var iconsDrawn: Set<String> = []
+    /// The apps whose icons were drawn ahead, for each fineness of a display.
+    private var iconsDrawn: [CGFloat: Set<String>] = [:]
     private var running = Set<String>()
     private var entries: [Entry] = []
     private var everyEntry: [Entry] = []
@@ -1104,13 +1104,17 @@ final class Launcher: ObservableObject {
     /// app, and the list needs several right after the first letter: the letters typed next had to wait. So each
     /// app's icon is drawn once ahead as a row shows it, away from the main thread.
     private func drawIcons(of paths: [String]) {
-        let new = paths.filter { iconsDrawn.insert($0).inserted }
-        guard !new.isEmpty else { return }
-        let scales = Set(NSScreen.screens.map(\.backingScaleFactor))
+        // A finer display needs pictures of its own. One that is connected later gets them the next time the apps are read.
+        var new: [CGFloat: [String]] = [:]
+        for scale in Set(NSScreen.screens.map(\.backingScaleFactor)) {
+            new[scale] = paths.filter { iconsDrawn[scale, default: []].insert($0).inserted }
+        }
+        let wanted = new.filter { !$0.value.isEmpty }
+        guard !wanted.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
             // macOS makes one picture for light and one for dark, and the launcher is always dark.
             NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
-                for scale in scales { Self.drawIcons(new, scale: scale) }
+                for (scale, paths) in wanted { Self.drawIcons(paths, scale: scale) }
             }
         }
     }
