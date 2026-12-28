@@ -896,11 +896,12 @@ final class WindowDragSnap {
         case .leftMouseUp:
             let ended = drag
             drag = nil
-            // At an edge the window gets the size that belongs there, from Perch or from macOS. With ⌥ held
-            // macOS places it further in as well.
-            let edge = NSEvent.modifierFlags.contains(.option) || WindowMover.screen(at: mouse).flatMap { Self.zone(mouse, in: $0.frame) } != nil
+            // Where it lands the window gets the size that belongs there: from Perch when it showed the place,
+            // from macOS at an edge and, with ⌥ held, further in as well.
+            let lands = ended?.snaps == true ? ended?.zone != nil : SystemTiling.edgeDragOn
+                && (NSEvent.modifierFlags.contains(.option) || WindowMover.screen(at: mouse).flatMap { Self.zone(mouse, in: $0.frame) } != nil)
             dropped = mouse
-            if edge, ended?.snaps == true || SystemTiling.edgeDragOn {
+            if lands {
                 turn += 1
             } else if let ended, !ended.moving, ended.late || ended.placed {
                 // A drag can also be over before the window was seen to move.
