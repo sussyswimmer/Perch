@@ -1,6 +1,6 @@
 import AppKit
 // Temporary: an app with windows of a given place and size, that writes down what it is given.
-// Args: --log FILE [--slow SECONDS: busy again and again] [--late SECONDS: busy once for each drag, from its start] [--plain] [--more TITLE of the window a signal adds] "Title:x,y,w,h[;min=WxH][;fixed]" ...
+// Args: --log FILE [--slow SECONDS: busy again and again] [--late SECONDS: busy once for each drag, from its start] [--plain] [--more TITLE of the window a signal adds] "Title:x,y,w,h[;min=WxH][;fixed][;tab][;kept]" ...
 var specs: [String] = [], log = "/dev/null", slow = 0.0, late = 0.0, plain = false, extra = "Coral"
 var i = 1; let a = CommandLine.arguments
 while i < a.count { if a[i] == "--log" { log = a[i + 1]; i += 2 } else if a[i] == "--slow" { slow = Double(a[i + 1]) ?? 0; i += 2 } else if a[i] == "--late" { late = Double(a[i + 1]) ?? 0; i += 2 } else if a[i] == "--more" { extra = a[i + 1]; i += 2 } else if a[i] == "--plain" { plain = true; i += 1 } else { specs.append(a[i]); i += 1 } }
@@ -33,7 +33,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
             w.contentView!.addSubview(text); w.initialFirstResponder = text
             if let m = parts.first(where: { $0.hasPrefix("min=") }) { let v = m.dropFirst(4).components(separatedBy: "x").map { CGFloat(Double($0)!) }; w.minSize = NSSize(width: v[0], height: v[1]) }
             w.setFrame(NSRect(x: n[0], y: high - n[1] - n[3], width: n[2], height: n[3]), display: true)
-            if later { w.orderFrontRegardless() } else { w.makeKeyAndOrderFront(nil) }; windows.append(w)
+            // tab: behind the first window as a tab. kept: closed at once, and the app keeps it.
+            if parts.contains("tab"), let front = windows.first { front.addTabbedWindow(w, ordered: .above); front.makeKeyAndOrderFront(nil) }
+            else if later { w.orderFrontRegardless() } else { w.makeKeyAndOrderFront(nil) }
+            if parts.contains("kept") { w.close() }
+            windows.append(w)
     }
     func applicationDidFinishLaunching(_ n: Notification) {
         for spec in specs { add(spec) }

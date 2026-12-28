@@ -92,7 +92,8 @@ case "leap": // leap X Y X Y ... : the button down at the first point, the point
     let p = stride(from: 1, to: args.count - 1, by: 2).map { CGPoint(x: Double(args[$0])!, y: Double(args[$0 + 1])!) }
     glide(p[0]); nap(0.15); mouse(.leftMouseDown, p[0]); nap(0.3)
     for (i, q) in p.dropFirst().enumerated() { mouse(.leftMouseDragged, q); nap(i == 0 ? 0.2 : 0.05); let at = CGEvent(source: nil)?.location ?? .zero; print("pointer \(Int(at.x)) \(Int(at.y)) \(CGEventSource.buttonState(.combinedSessionState, button: .left) ? "down" : "up")") }
-    nap(0.35); mouse(.leftMouseUp, p.last!)
+    nap(0.35); mouse(.leftMouseUp, p.last!); nap(0.15)
+    if CGEventSource.buttonState(.combinedSessionState, button: .left) { print("still down"); mouse(.leftMouseUp, p.last!) } else { print("released") }
 case "waits": // waits APP TITLE TIMES : the longest the app takes to say where its window is, in thousandths of a second
     guard let w = window(args[1], args[2]) else { print("none"); exit(1) }
     var most = 0.0; for _ in 0..<Int(args[3])! { let t = CFAbsoluteTimeGetCurrent(); _ = attr(w, "AXPosition"); most = max(most, CFAbsoluteTimeGetCurrent() - t); nap(0.09) }; print(Int(most * 1000))

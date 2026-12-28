@@ -1,4 +1,4 @@
-# app: bf50d5e9c6c433d5d92904a6931a844ad802daf4
+# app: 38a7304f29b6af1d07cecb967447ee9678fdef7c
 # os: macos-15
 # minutes: 25
 # A window dragged away from its half, once more, with drags that leave the window at once. And whether questions of macOS about the screen pile up.
