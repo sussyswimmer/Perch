@@ -7,6 +7,8 @@ let a = Array(CommandLine.arguments.dropFirst())
 func now() -> Double { Date().timeIntervalSince1970 }
 func stamp(_ t: Double = now()) -> String { String(format: "%.3f", t) }
 func nap(_ s: Double) { if s > 0 { usleep(useconds_t(s * 1_000_000)) } }
+/// Waits to the thousandth of a second: a short sleep takes much longer on these Macs.
+func spin(_ s: Double) { let end = CFAbsoluteTimeGetCurrent() + s; while CFAbsoluteTimeGetCurrent() < end {} }
 let source = CGEventSource(stateID: .hidSystemState)
 let modifiers: [Int: UInt64] = [54: 0x100010, 55: 0x100008, 61: 0x80040, 58: 0x80020, 59: 0x40001, 62: 0x42000, 56: 0x20002, 60: 0x20004]
 var held: UInt64 = 0
@@ -60,7 +62,10 @@ func toggle(_ name: String) -> AXUIElement? {
 final class Heard { var got: [Int64: [Double]] = [:]; var order: [Int64] = []; var fell = 0; var port: CFMachPort? }
 
 switch a.first ?? "" {
-case "seq": // seq +54 w0.05 t12 r12:1.5 -54 : keys down and up, a wait, a tap, a key held with its repeats
+case "seq":
+    // The first key a program makes takes a fifth of a second, which would be a part of the hold.
+    for code in [54, 12, 123] as [CGKeyCode] { _ = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)?.flags }; _ = stamp()
+    // seq +54 w0.05 t12 r12:1.5 -54 : keys down and up, a wait, a tap, a key held with its repeats
     for t in a.dropFirst() {
         let rest = String(t.dropFirst())
         switch t.first {
@@ -112,7 +117,7 @@ case "stream": // stream SECONDS GAPMS : a letter again and again, each with a n
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: source, virtualKey: 7, keyDown: down); e?.flags = []
             if down { e?.setIntegerValueField(.eventSourceUserData, value: k); sent[k] = now(); k += 1 }
-            e?.post(tap: .cghidEventTap); nap(gap / 2)
+            e?.post(tap: .cghidEventTap); spin(gap / 2)
         }
     }
     print("to \(stamp())"); nap(2.5)

@@ -74,7 +74,7 @@ asks() { awk -v t="$1" '$1+0>=t+0' "$EV" | grep -cE " box .*(needs a key|Writing
 WORDS="elephant piano garden coffee mountain bicycle camera umbrella jacket guitar rocket candle sugar island parrot hammer"; SAY="$WORDS"
 next() { WORD=${SAY%% *}; SAY="${SAY#* } $WORD"; }
 loopback() {
-  ( cd "$RUNNER_TEMP" && git clone -q --depth 1 https://github.com/ExistentialAudio/BlackHole.git && cd BlackHole && xcodebuild -quiet -project BlackHole.xcodeproj -configuration Release -target BlackHole CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/bh" PRODUCT_BUNDLE_IDENTIFIER=test.loop CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= GCC_PREPROCESSOR_DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS kNumber_Of_Channels=2 kPlugIn_BundleID=\"test.loop\" kDriver_Name=\"Loop\" kHas_Driver_Name_Format=false kDevice_Name=\"LoopOut\" kDevice2_Name=\"LoopIn\" kDevice_HasInput=false kDevice2_HasOutput=false kDevice2_IsHidden=false' 2>&1 | grep -E "error|BUILD" | head -20 )
+  ( cd "$RUNNER_TEMP" && guard 90 git clone -q --depth 1 https://github.com/ExistentialAudio/BlackHole.git && cd BlackHole && guard 200 xcodebuild -quiet -project BlackHole.xcodeproj -configuration Release -target BlackHole CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/bh" PRODUCT_BUNDLE_IDENTIFIER=test.loop CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= GCC_PREPROCESSOR_DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS kNumber_Of_Channels=2 kPlugIn_BundleID=\"test.loop\" kDriver_Name=\"Loop\" kHas_Driver_Name_Format=false kDevice_Name=\"LoopOut\" kDevice2_Name=\"LoopIn\" kDevice_HasInput=false kDevice2_HasOutput=false kDevice2_IsHidden=false' 2>&1 | grep -E "error|BUILD" | head -20 )
   if [ -d "$RUNNER_TEMP/bh/BlackHole.driver" ]; then sudo cp -R "$RUNNER_TEMP/bh/BlackHole.driver" "/Library/Audio/Plug-Ins/HAL/Loop.driver"; sudo chown -R root:wheel "/Library/Audio/Plug-Ins/HAL/Loop.driver"; sudo killall coreaudiod; sleep 5; fi
 }
 build() {
@@ -97,5 +97,7 @@ open_switch() { local R r
   R=$(log show --last 14s --info --debug --style compact --predicate 'process == "authd" OR subsystem == "com.apple.Authorization"' 2>/dev/null | grep -oE "(system|com\.apple)\.[A-Za-z0-9._-]+" | grep -vE "Authorization$|SecurityAgent|systempreferences$|authd|xpc" | sort -u | head -12); echo "rights: $(echo $R)"
   for r in $R; do security authorizationdb read "$r" >/dev/null 2>&1 && sudo security authorizationdb write "$r" allow >/dev/null 2>&1; done
   puppet key esc; sleep 1; paneset; echo "switches: Perch $(flip value), WinB $(WHO=WinB flip value), stored $(DB $D) and $(DB test.WinB)"; }
-hits() { seam taps | tr ' ' '\n' | grep -vc '(off)'; }
+hits() { seam taps | tr ' ' '\n' | grep ':' | grep -vc '(off)'; }
+# settled : System Settings out of the way, WinA in front and WinB behind it
+settled() { closeset; sleep 1.2; hand raise WinB "$(title WinB)" >/dev/null; sleep 0.5; hand raise WinA "$(title WinA)" >/dev/null; sleep 0.5; }
 back_() { local i; for i in $(seq 1 60); do [ "$(hits)" = "$1" ] && { echo "after $(calc "$(now)-$AT") s"; return 0; }; sleep 0.3; done; echo "$(hits) of $1"; return 1; }
