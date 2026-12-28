@@ -274,8 +274,8 @@ tiles get smaller there, down to 24 points. Unplug a display, and what was open 
 The panel is on by default (Settings > Panel, or the menu bar icon, turns it off). At rest it is black and
 the size of the notch, so it reads as part of the display. Rest the pointer on it, or click it, and it opens.
 Move the pointer away or press Escape and it closes. After Escape it opens at a click, or when the pointer has left the
-notch and comes back. Escape needs the Accessibility permission, except in a panel that its key opened, and the app in
-front gets it too.
+notch and comes back. Escape needs the Accessibility permission, except in a panel that its key opened or while Perch
+itself has the keyboard, as right after its Settings was closed. Another app in front gets the key too.
 Dragging files onto it opens the shelf.
 
 - The panel springs open once the pointer has rested on it for 0.12 seconds (Settings > Panel, from 0 to 0.5), and
