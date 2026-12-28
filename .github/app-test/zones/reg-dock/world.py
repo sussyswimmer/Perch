@@ -31,6 +31,7 @@ def plugged(*sizes):
 # --- the app whose windows are looked at, with a log of the keys and clicks it gets
 def sheets(*spec):
     sh("pkill", "-x", "Sheets"); wait(lambda: not running("Sheets"), 4); sh("open", "-a", SHEET, "--args", "--log", LOG, *spec); wait(lambda: running("Sheets"), 8); nap(1.2)
+def bare(front=False): tell("Finder", "close every window", *(["activate"] if front else []))          # a window of the Finder fills with the pictures of this very run
 def nosheets(): sh("pkill", "-x", "Sheets"); wait(lambda: not running("Sheets"), 4)
 def lines(): return open(LOG).read().split("\n")[:-1] if os.path.exists(LOG) else []
 def prep():

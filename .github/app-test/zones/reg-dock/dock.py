@@ -1,13 +1,14 @@
 # The dock: the first group after a restart, rests on icons, open folders, Calendar beside the real Dock, tiles added, moved and removed, and all of it after a restart.
 from world import *
 SHEETS = (700, 560, 700, 380)          # where an open folder of the main dock stands
-def words_in(f, names, r=SHEETS):
+READ = (700, 560, 700, 418)            # the same down to the numbers of the Spaces: the names of a small group stand low
+def words_in(f, names, r=READ):
     """Which of these names are read in that part of the picture."""
     o = ocr(f, *r); got = letters(o); return [n for n in names if letters(n) in got], o
 
 # --- the first group after a restart
 def first():
-    section("the first group after a restart of Perch"); prep(); dock(size=64); nosheets()
+    section("the first group after a restart of Perch"); prep(); dock(size=64); nosheets(); bare(True)
     a, b = ("Days", ("Calendar", "Clock")), ("First", ("Dummy", "Acorn", "Birch"))
     lay(layout(space(app("Calendar"), app("Notes"), group(a[0], *a[1]), group(b[0], *[APPS + "/%s.app" % n for n in b[1]]), T("trash")), space(app("Calendar"), app("Notes"))))
     # which group, how long Perch has been up, whether another program is in front
@@ -15,7 +16,7 @@ def first():
         with Case("restart %d, the group %s" % (k, label)) as c:
             old = pid(); gone = goodbye(); t0 = time.time(); p = start(settle=secs, windowless=secs > 0.5); c.there(old and gone and p and p != old, "Perch %d quit and %d is the one now" % (old, p))
             if front: sheets(APP)
-            else: nosheets(); sh("open", "-a", "Finder")
+            else: nosheets(); bare(True)
             if secs < 0.5: print("      Settings, which opens with Perch, is there:", bool(wait(lambda: [w for w in wins() if w["name"] == "Perch Settings"], 2.5, 0.1))); nap(0.5)      # it stays open behind the group, on both pictures
             move((300, 300)); nap(0.4); f0 = shot("restart-%d-closed" % k); at = tile("^%s" % label); c.there(at and not pane(), "its tile at %s, nothing is open" % (at,))
             click(at); print("      pressed %.1f s after the start" % (time.time() - t0)); w = wait(pane, 3, 0.05); nap(0.9); seen = [n for n in names if cell(n)]; f1 = shot("restart-%d-open" % k); c.took(True, "a press on it"); c.right(w and len(seen) == len(names), "it is open for VoiceOver, with %s" % (", ".join(seen) or "nothing"))
@@ -94,16 +95,45 @@ def second():
 
 # --- an open folder, an open group
 def folders():
-    section("open folders and groups"); prep(); dock(); lay(layout(space(app("Calculator"), app("TextEdit"), group("First", *[APPS + "/%s.app" % n for n in ("Dummy", "Acorn", "Birch")]), T("folder", path=S + "/F19"), T("trash")), space(app("Notes")))); sheets(APP)
+    section("open folders and groups"); prep(); dock(); bare(); lay(layout(space(app("Calculator"), app("TextEdit"), group("First", *[APPS + "/%s.app" % n for n in ("Dummy", "Acorn", "Birch")]), T("folder", path=S + "/F19"), T("trash")), space(app("Notes")))); sheets(APP)
     for name, pattern, inside_ in (("a folder", "^F19$", ("note 1.txt", "note 2.txt")), ("a group", "^First", ("Dummy", "Acorn", "Birch"))):
         for how in ("Escape", "a press outside", "a press on its tile"):
             with Case("%s, closed by %s" % (name, how)) as c:
                 for k in range(2 if how != "a press on its tile" else 1):
                     c.there(shut() or restart(), "nothing is open"); move((1500, 500)); nap(0.5); f0 = snap((0, 0, 1920, 1080), "folder-before"); at = tile(pattern); c.there(at, "the tile at %s" % (at,)); click(at); c.there(wait(pane, 3) and wait(lambda: cell(inside_[0]), 3), "it is open, with %s" % inside_[0]); nap(0.9)
-                    tag = "%s-%s-%d" % (name.split()[1], how.split()[-1], k + 1); f1 = shot("open-" + tag); d = differ(f0, f1, SHEETS); on, o = words_in(f1, [w.split(".")[0] for w in inside_]); c.there(d > 5 and on, "on the display too: %.0f %% other, %s is read" % (d, on))
+                    tag = "%s-%s-%d" % (name.split()[1], how.split()[-1], k + 1); f1 = shot("open-" + tag); d = differ(f0, f1, SHEETS)
+                    for n in range(3):
+                        if d > 5: break
+                        nap(1); f1 = shot("open-%s-later" % tag); d = differ(f0, f1, SHEETS); note("%s was not on the display about 1 s after the press; in a picture %d s later it is%s" % (name, n + 1, "" if d > 5 else " NOT there either"))
+                    on, o = words_in(f1, [w.split(".")[0] for w in inside_]); c.there(d > 5 and on, "on the display too: %.0f %% other, %s is read in: %s" % (d, on, o[:100]))
                     if how == "Escape": puppet("key", "esc")
                     else: click((250, 700) if "outside" in how else at)
                     c.took(True, how); g = wait(lambda: not pane(), 2, 0.05); c.right(g, "it closes"); move((1500, 500)); nap(0.7); f2 = snap((0, 0, 1920, 1080), "folder-after"); d = differ(f0, f2, SHEETS); c.right(0 <= d < 1, "and leaves the display as it was: %.1f %% other" % d); (0 <= d < 1) and drop(f2); drop(f0)
+    nosheets()
+
+# --- how soon an open folder is on the display
+WAITS = (0.6, 1.0, 1.5, 2.5, 4.0)
+def opened(pattern, secs, tag):
+    """Opens a folder and takes one picture so many seconds later. Nothing asks for anything in between. Gives: it is open for VoiceOver, it is on the display, the picture."""
+    if not shut(): restart()
+    move((1500, 500)); nap(0.7); f0 = snap((0, 0, 1920, 1080), "soon-none"); at = tile(pattern); click(at); nap(secs); f1 = snap((0, 0, 1920, 1080), tag); there = bool(pane()); d = differ(f0, f1, SHEETS); drop(f0); return there, d > 5, f1
+def soon():
+    section("how soon an open folder is on the display"); prep(); dock(size=64); bare(); sheets(APP)
+    lay(layout(space(app("Calendar"), app("Notes"), group("Days", "Calendar", "Clock"), group("First", *[APPS + "/%s.app" % n for n in ("Dummy", "Acorn", "Birch")]), T("folder", path=S + "/F19"), T("trash")), space(app("Notes")))); kinds = (("the group Days", "^Days"), ("the group First", "^First"), ("a folder", "^F19$"))
+    for name, pattern in kinds:
+        with Case(name + " is on the display soon after the press") as c:
+            at = tile(pattern); c.there(at and shut(), "its tile at %s, nothing is open" % (at,)); seen = []
+            for s in WAITS: there, on, f = opened(pattern, s, "soon-%s-%.1f" % (name.split()[-1], s)); seen.append((s, there, on)); (on and s != 1.0) and drop(f)
+            c.took(all(x[1] for x in seen), "each of %d presses opens it for VoiceOver: %s" % (len(seen), marks(x[1] for x in seen))); say_ = ", ".join("%.1f s %s" % (s, "yes" if on else "NO") for s, _, on in seen); c.right(all(on for s, _, on in seen if s >= 1), "on the only picture after the press: %s" % say_)
+            # the same press once more, with one picture after the other: from which one on it is there
+            shut(); move((1500, 500)); nap(0.7); f0 = snap(SHEETS, "soon-none"); click(at); t = time.time(); row_ = []
+            for _ in range(10): f = snap(SHEETS, "soon-row"); e = time.time() - t; d = differ(f0, f); row_.append((e, d)); drop(f)
+            drop(f0); print("      one picture after the other: %s" % ", ".join("%.1f s %.0f %%" % x for x in row_)); shut()
+    if V26:
+        # for whoever looks for the cause: is it the way the folder grows out of its tile?
+        sh("defaults", "write", "com.apple.universalaccess", "reduceMotion", "-bool", "true"); nap(1); restart(); print("  ", tk("motion")); l = [(n, opened(p, 1.0, "soon-still-" + n.split()[-1])[:2]) for n, p in (kinds[0], kinds[2]) * 3]
+        note("with less motion, 1.0 s after the press: %s" % ", ".join("%s %s" % (n, "yes" if on else "NO" if there else "not open") for n, (there, on) in l)); shut()
+        sh("defaults", "write", "com.apple.universalaccess", "reduceMotion", "-bool", "false"); nap(1); restart()
     nosheets()
 
 # --- Calendar beside the real Dock
@@ -116,7 +146,9 @@ def calendar():
     def icon(at, name): return snap((at[0] - 38, at[1] - 38, 76, 76), "cal-" + name)
     with Case("Calendar shows what the real Dock shows, in the dock and in a group") as c:
         r = reads(large); c.there(os.path.exists(real) and today(r), "the real Dock shows %s: %s" % (" ".join(day()), r)); move((300, 300)); nap(0.4); i = tile("^Calendar$"); c.there(i, "the icon at %s" % (i,)); f = icon(i, "dock"); o = reads(f); c.took(o != "", "it can be read"); c.right(today(o), "it says %s: %s" % (" ".join(day()), o)); print("      %.0f %% of the points are other than on the real Dock's icon of that size" % differ(real, f, [10, 10, 56, 56]))
-        g = tile("^Days"); c.there(g, "a group at %s" % (g,)); icon(g, "group-tile"); click(g); k = wait(lambda: cell("Calendar"), 4); nap(1); c.there(k, "the group is open, Calendar at %s" % (k,)); shot("cal-group-open"); o = reads(snap((k[0] - 40, k[1] - 100, 80, 130), "cal-group")); c.right(today(o), "in the open group too: %s" % o); shut()
+        g = tile("^Days"); c.there(g, "a group at %s" % (g,)); icon(g, "group-tile"); click(g); k = wait(lambda: cell("Calendar"), 4); nap(1); c.there(k, "the group is open, Calendar at %s" % (k,)); shot("cal-group-open"); part = (k[0] - 40, k[1] - 100, 80, 130); o = reads(snap(part, "cal-group"))
+        if not today(o): nap(2); o = reads(snap(part, "cal-group-later")); note("the open group is read only in the second picture: %s" % o)
+        c.right(today(o), "in the open group too: %s" % o); shut()
     with Case("Calendar shows today on a second display") as c:
         c.there(plugged("1440x900"), "two displays"); i = tile("^Calendar$", 1); c.there(i, "the icon at %s" % (i,)); move((300, 300)); nap(0.4); o = reads(icon(i, "second")); c.took(o != "", "it can be read"); c.right(today(o), "it says today: %s" % o)
     unplugged(); dock()

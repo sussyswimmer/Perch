@@ -5,7 +5,7 @@ want, left = 0, []; pt.looks()
 for a in sys.argv[1:]:
     name, n = a.split(":"); want += int(n); had = len(pt.RES); t = time.monotonic()
     if t > pt.DEADLINE - 25: left.append(name); print("NOTE NOT REACHED, no time left:", name); continue
-    try: getattr(dock if hasattr(dock, name) and name in ("first", "stand", "hide", "second", "folders", "calendar", "tiles") else panel, name)()
+    try: getattr(dock if hasattr(dock, name) and name in ("first", "stand", "hide", "second", "folders", "soon", "calendar", "tiles") else panel, name)()
     except Exception: traceback.print_exc(file=sys.stdout); pt.shot("broke-" + name)
     try: world.unplugged(); pt.puppet("key", "esc")
     except Exception: pass

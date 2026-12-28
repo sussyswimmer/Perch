@@ -9,16 +9,37 @@ def leave_(): move((330, 760)); return wait(lambda: not isopen(), 3)
 PANEL = (540, 0, 840, 260)
 TABS = (("Widgets", r"cpu|(?<!\d)%d(?!\d)" % datetime.date.today().day), ("Now", "claudecode|microphone"), ("Calendar", "%s" % datetime.date.today().strftime("%b").lower()), ("Shelf", "airdrop|archive"), ("Clipboard", "clipboardhistory|recent"), ("Timer", "starttimer"))
 def notch():
-    section("the notch panel, each of its tabs"); dock(); write([dict(id="n1", kind="date", size="compact"), dict(id="n2", kind="cpu", size="medium"), dict(id="n3", kind="daysLeft", size="medium")], SUP + "/notch.json"); quit(); start(); nosheets(); before = []
+    section("the notch panel, each of its tabs"); dock(); write([dict(id="n1", kind="date", size="compact"), dict(id="n2", kind="cpu", size="medium"), dict(id="n3", kind="daysLeft", size="medium")], SUP + "/notch.json"); quit(); start(); before = []; print("   another program has the keyboard:", other())
     for k, (name, want) in enumerate(TABS):
         with Case("the panel, " + name) as c:
-            c.there(leave_() or restart() and leave_(), "the panel is closed"); f0 = snap(PANEL, "panel-closed"); c.there(hover(), "it opens under the pointer"); key = lambda: next((r for r in tree() if r["role"] == "AXButton" and says(r) == name and r["y"] < 60 and 540 < r["x"] < 1380), None)
+            c.there(leave_() or restart() and leave_(), "the panel is closed"); f0 = snap(PANEL, "panel-closed"); c.there(hover(), "it opens under the pointer"); key = lambda: tab(name)
             b = key(); c.there(b, "its tab %s" % name); click(mid(b)); w = wait(lambda: (key() or dict(w=0))["w"] > 48, 2); c.took(w, "the tab is the open one, its name stands beside its symbol"); nap(0.7); f1 = snap(PANEL, "panel-" + name); o = ocr(f1); print("      reads:", o[:300])
             c.right(re.search(want, letters(o)), "it shows what belongs there"); d = differ(f0, f1); c.right(d > 10, "the panel is on the display: %.0f %% other" % d); same = [n for n, f in before if differ(f, f1, [10, 50, 820, 130]) < 0.5]; c.right(not same, "and is another one than the ones before: %s" % (same or "yes")); before.append((name, f1))
             if k % 2: puppet("key", "esc"); how = "Escape"
             else: move((330, 760)); how = "the pointer leaves"
             c.right(wait(lambda: not isopen(), 3), "it closes: %s" % how); move((330, 760)); nap(0.8); f2 = snap(PANEL, "panel-closed-again"); d = differ(f0, f2, [0, 40, 840, 220]); c.right(0 <= d < 1, "nothing of it is left: %.1f %% other" % d); drop(f0); (0 <= d < 1) and drop(f2)
     with Case("the panel by its key") as c: c.there(leave_(), "it is closed"); puppet("key", "ctrl+opt+n"); c.took(wait(isopen, 2.5), "ctrl+opt+N opens it"); puppet("key", "esc"); c.right(wait(lambda: not isopen(), 2.5), "Escape closes it"); move((330, 760))
+    nosheets()
+def tab(name): return next((r for r in tree() if r["role"] == "AXButton" and says(r) == name and r["y"] < 60 and 540 < r["x"] < 1380), None)
+def got(n, key=" KEY "): return [l for l in lines()[n:] if key in l]
+def other():
+    """Another program is in front and has the keyboard, as it does most of the time. A letter shows it."""
+    if not running("Sheets"): sheets("Sheets:1300,500,420,300")
+    click((1500, 640)); n = len(lines()); tk("type", "x", 0.02); return bool(wait(lambda: got(n), 2))
+def own():
+    """Settings was open and has just been closed: Perch itself is still in front, without a window."""
+    sh("open", "-a", "/Applications/Perch.app"); a = wait(sett, 5); nap(0.8); tk("closewin", pid(), "Perch Settings"); b = wait(lambda: not sett(), 3); nap(0.8); n = len(lines()); tk("type", "x", 0.02); nap(0.5); print("      a letter typed now goes to", "the other program" if got(n) else "nobody, so Perch has the keyboard"); return bool(a and b)
+def escape():
+    section("Escape in the panel, opened by the pointer"); dock(); quit(); start(); sheets("Sheets:1300,500,420,300")
+    for what, front, words, press in (("another program in front", other, "another program has the keyboard", False), ("another program in front, after a press on a tab", other, "another program has the keyboard", True), ("right after Settings was closed, after a press on a tab", own, "Settings was open and is closed", True)):
+        with Case("Escape closes the panel: " + what) as c:
+            c.there(leave_(), "the panel is closed"); c.there(front(), words); ok = []
+            for name in ("Timer", "Shelf", "Now"):
+                c.there(hover(), "it opens under the pointer")
+                if press: b = tab(name); c.there(b, "its tab " + name); click(mid(b)); c.there(wait(lambda: (tab(name) or dict(w=0))["w"] > 48, 2), "the tab is the open one"); nap(0.4)
+                c.there(isopen(), "it is open"); n = len(lines()); puppet("key", "esc"); ok.append(bool(wait(lambda: not isopen(), 2.5))); print("      Escape: %s; the other program got %s" % ("it closes" if ok[-1] else "it STAYS", got(n, " KEY 53") or "nothing")); ok[-1] or shot("escape-stays"); leave_(); nap(0.3)
+            c.took(len(ok) == 3, "Escape, 3 times"); c.right(all(ok), "it closes: %s" % marks(ok))
+    nosheets()
 
 # --- the cards over the bar
 CARDS = ("dotClock:m,date:m,weather:m,timeConverter:m,cpu:m,ram:c,network:c,disk:c,events:m,digitalClock:c,monthGrid:c,daysLeft:c,topCPU:m,activeApps:c")
@@ -49,6 +70,18 @@ def music():
         c.took(card(), "four presses, the card is still open"); c.right(all(x and x != y for x, y in zip(went[1:], went)), "each press turns it: %s" % ", ".join(went)); snap((0, 620, 1920, 460), "music-4"); move((960, 420), 4); c.right(wait(lambda: not card(), 3), "it goes with the pointer")
     sh("pkill", "-x", "Music")
 
+# --- the numbers of the Spaces, with a clock at that end of the bar
+def end(kinds): x, y, w, h = places(kinds)[0]; return x - 8, y + h // 2          # the bar left of its first tile
+def numbers():
+    section("the numbers of the Spaces beside a clock"); prep(); dock(); t = row("dotClock:m,date:m,activeApps:c") + [app("Notes")]; u = row("dotClock:m,date:m,activeApps:c") + [app("Chess")]; lay(layout(space(*t), space(*u))); sheets(APP); cur = lambda: (read() or {}).get("current")
+    for what, way in (("from the end of the bar", lambda n: (move(end(t)), nap(0.7))), ("across the clock", lambda n: (move((places(t)[-1][0] + 26, end(t)[1])), nap(0.5), tk("glide", n[0], n[1], 0.45)))):
+        with Case("a press on the number of a Space, " + what) as c:
+            move(end(t)); nap(0.8); n = [button("Space %d" % k) for k in (1, 2)]; c.there(all(n) and cur() in (0, 1), "the numbers at %s, Space %s is shown" % (n, (cur() or 0) + 1)); ok = []
+            for k in range(6):
+                move((960, 420), 6); wait(lambda: not card(), 2.5); nap(0.5); to = 1 - cur(); way(n[to]); click(n[to]); w = wait(lambda: cur() == to, 1.5); ok.append(bool(w)); w or print("   press %d: Space %d is still shown, a card is %s" % (k + 1, cur() + 1, "open" if card() else "not open")); w or shot("number-pressed-%d" % (k + 1))
+            c.took(len(ok) == 6, "6 presses"); c.right(all(ok), "the other Space comes each time: %s" % marks(ok))
+    nosheets()
+
 # --- the widgets: each kind there is, over three Spaces
 def widgets():
     section("the widgets"); prep(); dock(); put("shelf", "-array", S + "/Trip/map.txt")
@@ -57,7 +90,10 @@ def widgets():
     for k, b in enumerate(bars):
         with Case("the widgets of Space %d" % (k + 1)) as c:
             c.there(shown() and len((read() or {}).get("spaces", [])) == 3, "a dock with three Spaces")
-            if k: q = places(bars[k - 1])[0]; move((q[0] - 5, q[1] + 26)); nap(0.8); n = button("Space %d" % (k + 1)); c.there(n, "its number at %s" % (n,)); click(n)
+            if k:
+                for n in range(3):
+                    if (read() or {}).get("current") == k: break
+                    move((960, 420), 6); wait(lambda: not card(), 2.5); q = end(bars[(read() or {}).get("current") or 0]); move(q); nap(0.8); no = button("Space %d" % (k + 1)); c.there(no, "its number at %s" % (no,)); n and note("the press on the number %d did nothing, a card was %s; once more" % (k + 1, covered)); click(no); wait(lambda: (read() or {}).get("current") == k, 2); covered = "open" if card() else "not open"
             c.took(wait(lambda: (read() or {}).get("current") == k, 3) and len(look()[k]) == len(b), "it is shown, with %d widgets" % len(b)); move((900, 400)); nap(2.5); f = shot("widgets-%d" % (k + 1)); snap((0, 960, 1920, 120), "widgets-bar-%d" % (k + 1)); at = places(b); d = drawn(f, *[(x + 6, y + 6, w - 12, h - 12) for x, y, w, h in at]); print("      in each: %s" % ", ".join("%s %.0f %%" % (t["kind"], v) for t, v in zip(b, d)))
             c.right(len(d) == len(b) and all(v > 1.5 for v in d), "something is drawn in each: nothing in %s" % ([t["kind"] for t, v in zip(b, d) if v <= 1.5] or "none of them")); out = drawn(f, (at[0][0] - 60, 1040, 40, 30), (at[-1][0] + at[-1][2] + 22, 1040, 40, 30)); c.right(out and max(out) < 1, "and the bar ends where its last widget does: %s" % out); print("      reads:", ocr(f, 200, 990, 1520, 88)[:300])
     nosheets()
