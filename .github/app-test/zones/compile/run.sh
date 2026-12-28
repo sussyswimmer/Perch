@@ -1,4 +1,4 @@
-# app: cf3adf8626665de2faa02ce6fc680a685993e008
+# app: f7041d84198fd01a756325965a3c1a984ee3b54f
 # os: macos-15 macos-26
 # minutes: 15
 source .github/app-test/zones/compile/checks.sh
