@@ -1,6 +1,6 @@
 # Temporary: where the keyboard is after a drag out of an open folder, after a folder was closed and after what else of Perch comes to the front; and what long answers cost when they are over.
-# app: f6e3b9c602b3410c4a0ade39004de8db511681f6 f60b30059fcae12d8794737b1a46abfe9fa0c0da
-# os: macos-26 macos-15
+# app: f1264cda8a4015e0d5208a0041bfe8810e70a3be
+# os: macos-26
 # minutes: 34
 export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 OUT
 Z="$PWD/.github/app-test/zones/proof-keys"; T0=$SECONDS; ALL=${LIMIT:-1990}; OS=$(sw_vers -productVersion | cut -d. -f1)
@@ -126,13 +126,16 @@ is_() { [ "$1" = "$2" ] && echo 1 || echo 0; }
 STARTED=1; judge "Perch opens" 1 $KEY "$(alive && echo 1 || echo 0)" "its Settings took the key"
 section "the keyboard"
 keys_() {
-  local TCC C who kind b n; quit || force; keepstacks; mkdir -p "$OUT/keys"
+  local TCC C who kind b n k; quit || force; keepstacks; mkdir -p "$OUT/keys"
   TCC="$HOME/Library/Application Support/com.apple.TCC/TCC.db"; C="service,client,client_type,auth_value,auth_reason,auth_version,csreq,policy_id,indirect_object_identifier_type,indirect_object_identifier,indirect_object_code_identity,flags,last_modified"
-  { sudo sqlite3 "$TCC" "select distinct client||'|'||client_type from access"; sudo sqlite3 "$SYS" "select distinct client||'|'||client_type from access"; echo "/usr/bin/osascript|1"; } 2>/dev/null | sort -u | while IFS='|' read -r who kind; do
-    case "$who" in dev.perch*) continue ;; esac
-    for b in com.apple.TextEdit com.apple.finder com.apple.systemevents; do sudo sqlite3 "$TCC" "INSERT OR REPLACE INTO access ($C) VALUES('kTCCServiceAppleEvents','$who',$kind,2,3,1,NULL,NULL,0,'$b',NULL,0,$(date +%s));" 2>/dev/null; done
+  for b in 1 2 3 4; do
+    { sudo sqlite3 "$TCC" "select distinct client||'|'||client_type from access"; sudo sqlite3 "$SYS" "select distinct client||'|'||client_type from access"; echo "/usr/bin/osascript|1"; } 2>/dev/null | sort -u | while IFS='|' read -r who kind; do
+      case "$who" in dev.perch*) continue ;; esac
+      for k in com.apple.TextEdit com.apple.finder com.apple.systemevents; do sudo sqlite3 "$TCC" "INSERT OR REPLACE INTO access ($C) VALUES('kTCCServiceAppleEvents','$who',$kind,2,3,1,NULL,NULL,0,'$k',NULL,0,$(date +%s));" 2>/dev/null; done
+    done
+    killall tccd 2>/dev/null; sudo killall tccd 2>/dev/null
+    sleep 2; osascript -e 'tell application "Finder" to get name of startup disk' >/dev/null 2>$W/asks.txt && break; echo "the scripts may not speak to Finder yet, number $b: $(cat $W/asks.txt)"
   done
-  killall tccd 2>/dev/null; sudo killall tccd 2>/dev/null
   defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false; defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false; killall Finder; sleep 2
   defaults write com.apple.dock autohide -bool true; killall Dock; sleep 1
   OUT="$OUT/keys" ROLE=$ROLE BUDGET=$FORKEYS PYTHONDONTWRITEBYTECODE=1 python3 -u "$Z/keys/keys.py" 2>&1 | tee "$OUT/keys.txt"
@@ -159,6 +162,7 @@ else
     [ -n "$t" ] || for L in he hy th code; do room 60 "$L" || break; fresh "$L" && size $L 20; done
   done
   room 60 "over the border" && fresh "over the border" && size ko 24 "" parts
+  for t in d e; do section "at 17,000, start $t"; for L in ja emoji hi ar ko; do room 60 "$L$t" || break 2; fresh "$L $t" && size $L 17 "$t"; done; done
 fi
 section "all of it"; python3 "$Z/report.py" "$OUT"; cat "$OUT/sizes.txt"
 section "the end"; [ -n "$(pid)" ] || start; stop_

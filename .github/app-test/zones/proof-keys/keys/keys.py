@@ -84,10 +84,10 @@ def app_onto_app(place, name):
 def stays(place, name, where, secs, dock=0):
     with P("%s %s let go %s, Escape %.2f s later, then typed" % (place, name, where, secs)) as c:
         fronted(c); hads, hadt, hadg = shelf(), bin_(), group_("First")
-        to = {"beside the folder": VEIL, "on the Trash": lambda: tile(TRASHTILE, dock), "on the shelf": tray, "on the folder itself": lambda: (lambda r: (max(x["x"] + x["w"] for x in r) - 20, min(x["y"] for x in r) - 12))([r for r in cells() if r["w"] > 14 and r["y"] < 900])}[where]
-        o, m = haul(c, place, name, to, esc=secs, display=dock + 1, picture="let-go"); closed = wait(lambda: not pane(), 1.5); c.right(closed, "Escape closes the folder" if closed else "ESCAPE DOES NOT CLOSE THE FOLDER"); c.right(not escapes(m), "Escape went to it alone" if not escapes(m) else "ESCAPE WENT TO THE APP IN FRONT")
+        to = {"beside the folder": VEIL, "on the Trash": lambda: tile(TRASHTILE, dock), "on the shelf": tray, "on the shelf in the notch": (1200, 130), "on the folder itself": lambda: (lambda r: (max(x["x"] + x["w"] for x in r) - 20, min(x["y"] for x in r) - 12))([r for r in cells() if r["w"] > 14 and r["y"] < 900])}[where]
+        o, m = haul(c, place, name, to, *([(960, 14)] if "notch" in where else []), esc=secs, display=dock + 1, picture="let-go"); print("      the pointer is at %s, the notch panel is open: %s" % (to, bool(find("Open as a window")))) if "notch" in where else None; closed = wait(lambda: not pane(), 1.5); c.right(closed, "Escape closes the folder" if closed else "ESCAPE DOES NOT CLOSE THE FOLDER"); c.right(not escapes(m), "Escape went to it alone" if not escapes(m) else "ESCAPE WENT TO THE APP IN FRONT")
         if where == "on the Trash": c.took(wait(lambda: not os.path.lexists(o) and newin(hadt), 3.5), "the Trash got %s" % newin(hadt))
-        elif where == "on the shelf": c.took(wait(lambda: o in shelf() and o not in hads, 3), "the shelf got it")
+        elif where.startswith("on the shelf"): c.took(wait(lambda: o in shelf() and o not in hads, 3), "the shelf got it")
         else: c.took(os.path.lexists(o) and shelf() == hads and bin_() == hadt, "the file is where it was")
         nap(0.3); proves(c, reaches(c, "after", "after that"))
 def closes(how):
@@ -155,6 +155,13 @@ def late_key():
     with P("the key of the AI answers comes late, the person types in another app by then") as c:
         LIB = os.path.abspath("libhook.dylib"); quit(); [os.path.exists(f) and os.remove(f) for f in ("/tmp/slowkey.txt", "/tmp/hook.txt")]; sh("open", "-a", "/Applications/Perch.app", "--env", "DYLD_INSERT_LIBRARIES=" + LIB, "--stdout", OUT + "/perch-out.log", "--stderr", OUT + "/perch-err.log"); p = wait(pid, 12); nap(3); wait(lambda: tk("closewin", p, "Perch Settings").startswith("closed"), 5, 0.4); c.there("loaded %d" % p in (text("/tmp/hook.txt") or ""), "the keychain of this Perch can be made slow")
         fronted(c); tell("Finder", "activate"); c.there(wait(lambda: front() == "Finder", 4), "Finder is in front"); nap(0.4); open("/tmp/slowkey", "w").close(); said = lambda: (text("/tmp/slowkey.txt") or "").split(); puppet("key", "alt+space"); nap(1); puppet("type", "?short7"); nap(0.6); puppet("key", "return"); c.took(wait(lambda: "asked" in said(), 3, 0.1), "the key is being read"); nap(0.8); click(WHERE[0]); nap(0.3); a = reaches(c, "soon", "while the key is read"); c.took("answered" not in said(), "the key was not there yet"); c.took(wait(lambda: "answered" in said(), 9, 0.1), "then it was there"); nap(0.9); f = front(); b = reaches(c, "later", "after the key was read"); print("      in front %s, the launcher is open: %s" % (f, any(w["w"] > 700 and w["h"] > 500 and w["layer"] > 0 for w in wins()))); shot("late-key"); os.remove("/tmp/slowkey"); esc(); proves(c, a and b)
+def note_lies():
+    """No verdict: where the words go when a folder is closed while the window of the notes lies open."""
+    rest(); back("ab"); puppet("key", "alt+space"); nap(1); puppet("type", "Floating Notes"); nap(1); puppet("key", "return"); nap(1.2); there = bool(wins(layer=3)); how = back("cd"); click(tile("^F19$")); up = bool(wait(pane, 3)); nap(0.7); esc(); wait(lambda: not pane(), 2); nap(0.4); m = mark(); n = write_("lies"); nap(0.5); g = got(m); noted = any("lies" in says(r) for r in find("lies"))
+    print("NOTES the notes were open %s, the folder too %s, %d keys: the app in front got %r, the note has them %s" % (there, up, n, g, noted)); shot("note-lies");
+    w = next(iter(wins(layer=3)), None)
+    if w: click((w["x"] + w["w"] // 2, w["y"] + w["h"] // 2)); nap(0.4); puppet("key", "cmd+w"); nap(0.6)
+    print("NOTES closed again: %s" % (not wins(layer=3)))
 def lab():
     """Not Perch: which way of putting a panel away gives the keys to the app in front."""
     section("laboratory: a small app of its own")
@@ -164,13 +171,13 @@ def lab():
 def main3():
     world3(); quit(); lay(lay1()); tell("Finder", "close every window", "activate"); idle(); writer(NEAR, (1590, 640)); shot("dock"); print("   tiles: %s" % tiles_seen())
     section("onto the tile of an app"); do((onto_app, "note 1.txt", "Writer"), (onto_app, "note 2.txt", "TextEdit"), (onto_app, "note 3.txt", "another document"), (click_file, "note 4.txt"), (app_onto_app, "group", "Acorn"))
-    section("let go on something of Perch, or nowhere"); do((closes, "with Escape"), (closes, "with a click beside it"), (closes, "with a second click on the tile"), (stays, "folder", "note 5.txt", "beside the folder", 0.3), (stays, "folder", "note 6.txt", "on the Trash", 0.12), (stays, "folder", "note 7.txt", "on the shelf", 0.3), (stays, "folder", "note 8.txt", "on the folder itself", 0.3))
+    section("let go on something of Perch, or nowhere"); do((closes, "with Escape"), (closes, "with a click beside it"), (closes, "with a second click on the tile"), (stays, "folder", "note 5.txt", "beside the folder", 0.3), (stays, "folder", "note 6.txt", "on the Trash", 0.12), (stays, "folder", "note 7.txt", "on the shelf", 0.3), (stays, "folder", "note 8.txt", "on the folder itself", 0.3), (stays, "folder", "note 12.txt", "on the shelf in the notch", 0.3), (note_lies,))
     sh("open", "-g", "-a", APPS + "/Aardvark.app", "--args", "Aardvark:60,700,300,160"); nap(1.5); do((app_onto_app, "active", "Aardvark"))
     section("what else comes to the front"); do((notes_,), (reopen_,), (box,), (late_key,)); quit(); start(); do((lab,))
     section("two displays")
     if second_on():
         quit(); sh("pkill", "-x", "Aardvark"); lay(lay2()); writer(FAR, (2400, 330)); shot("second", 2); print("   the docks: %s" % [tiles_seen(i) for i in range(len(docks()))]); do((into_far, "folder", "note 9.txt"), (onto_desktop, "note 10.txt"), (into_far, "group", "Cedar"), (finder_far, "f 1.txt"), (stays, "folder", "note 11.txt", "on the Trash", 0.3, 1))
-        sh("open", "-g", "-a", APPS + "/Aardvark.app", "--args", "Aardvark:60,700,300,160"); nap(1.5); do((into_far, "active", "Aardvark")); staged(); do((chosen, 1), (chosen, 2), (chosen, 3)); sh("pkill", "-x", "Stage")
+        sh("open", "-g", "-a", APPS + "/Aardvark.app", "--args", "Aardvark:60,700,300,160"); nap(1.5); do((into_far, "active", "Aardvark")); staged(); do(*[(chosen, k) for k in range(1, 7)]); sh("pkill", "-x", "Stage")
     else: RES.append(("VOID", "two displays", "no second display"))
     second_off(); sh("pkill", "-x", "Writer"); shot("end"); quit(); return pt.summary(len(RES))
 if __name__ == "__main__": sys.exit(main3())
