@@ -1467,7 +1467,8 @@ private struct ClipCard: View {
     }
 
     private func provider() -> NSItemProvider {
-        if let url = service.fileURL(of: clip) { return NSItemProvider(object: url as NSURL) }
+        // A picture lies among Perch's own files, so what leaves may well be a copy of it.
+        if let url = service.fileURL(of: clip) { return clip.image == nil ? LeavingFile.provider(url) : NSItemProvider(object: url as NSURL) }
         guard let text = service.wholeText(of: clip) else { return NSItemProvider() }
         return NSItemProvider(object: text as NSString)
     }

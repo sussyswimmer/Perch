@@ -188,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Once, after the trim: puts back what removed features changed in Finder and the Keychain,
         // moves their settings, and moves the drawer's apps into the dock (Migrations.swift).
         Migrations.healOnce()
+        Migrations.healCopiedApps()
         MusicCardStyle.renameSaved()
         installSignalHandlers()
         License.shared.startChecks()

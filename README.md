@@ -299,6 +299,9 @@ Dragging files onto it opens the shelf.
   but Remove BG not its own cutouts, and Convert not its own pictures. A picture that did not work is named.
   Results go to `~/Library/Application Support/Perch/Shelf Output` and onto the shelf, and stay there until you
   remove them; originals are not touched. A converted picture keeps its rotation and drops the camera and place data.
+  On macOS 26, earlier versions of Perch could park a copy made by macOS in place of the file. In the dock's shelf such a
+  row reads "A copy, not the original"; remove it and drop the file itself there. A picture dragged there from the
+  Clipboard tab still comes as a copy on macOS 26.
 - Clipboard tab: off until you start it. Then Perch keeps up to 500 clips, sorted into Recent, Code, Text, Files,
   Screenshots, Images, Colors and Links, and into folders of your own. Click a clip to copy it again, drag it out,
   or use the buttons that appear on it: star, preview, copy, delete. A long text is kept whole; the card and the search
@@ -356,7 +359,8 @@ get pages (the dots, or the left and right arrow keys). Of a folder with more th
 and the last place says how many more there are and opens the folder in Finder. An app group can be renamed by
 clicking its name; drag apps from Finder into the panel to add them, drag one out of the panel to remove it. Let go on
 the bar it becomes a tile there, and on another group it moves to that group. On the Trash it only leaves its group; the
-app itself stays on the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash.
+app itself stays on the Mac. An app from Finder and a file out of an open folder or off the shelf do go to the Trash;
+when one cannot be moved there, a notice says so.
 Right-click an app or a file for its menu. With Reduce Motion on, the panel fades in instead of growing.
 
 A folder you have opened since Perch started gets a dot when files come to it, until you open it again, and an open folder

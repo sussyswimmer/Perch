@@ -100,6 +100,10 @@ struct ShelfRow: View {
     @State private var hover = false
 
     private var url: URL { URL(fileURLWithPath: path) }
+    /// The folder the file is in. That of a copy macOS made for a drag says nothing to anyone.
+    private var place: String {
+        LeavingFile.isCopy(path) ? "A copy, not the original" : url.deletingLastPathComponent().lastPathComponent
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -111,7 +115,7 @@ struct ShelfRow: View {
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(url.deletingLastPathComponent().lastPathComponent)
+                Text(place)
                     .font(.system(size: 10))
                     .foregroundStyle(Film.secondary)
                     .lineLimit(1)
@@ -136,6 +140,6 @@ struct ShelfRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
-        .onDrag { NSItemProvider(object: url as NSURL) }
+        .onDrag { LeavingFile.provider(url) }
     }
 }

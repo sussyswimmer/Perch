@@ -750,6 +750,20 @@ extension Migrations {
         NSLog("Perch: %d apps of the drawer moved to %d app groups named Drawer.", apps.count, groups.count)
     }
 
+    // MARK: Apps that macOS copied
+
+    /// On macOS 26 a group took the copy that macOS makes for a drag in place of an app that came from
+    /// Active Apps or another group. It gets the app itself back where that is certain (Support.swift).
+    @MainActor
+    static func healCopiedApps() {
+        for tile in LayoutStore.shared.spaces.flatMap(\.tiles) + NotchStore.shared.tiles where tile.paths?.contains(where: LeavingFile.isCopy) == true {
+            LayoutStore.shared.edit(tile.id) { tile in
+                var seen = Set<String>()
+                tile.paths = tile.paths?.map { LeavingFile.original(ofApp: $0) ?? $0 }.filter { seen.insert($0).inserted }
+            }
+        }
+    }
+
     // MARK: Launcher rows
 
     /// Moves the launcher's favorite, alias and hot key of a row to the row that took its place.

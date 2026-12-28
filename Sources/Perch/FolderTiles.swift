@@ -463,7 +463,7 @@ struct FileCell: View {
         }
         .onDrag {
             FolderOverlay.shared.dragBegan()
-            return NSItemProvider(object: url as NSURL)
+            return LeavingFile.provider(url)
         }
         .contextMenu {
             Button("Open") {
