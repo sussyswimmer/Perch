@@ -816,10 +816,10 @@ final class SwoopHands: SwoopWorld {
             now = try await hand(pressing: keys)
         }
         let end = Date().addingTimeInterval(0.5)
-        while around, !now.hand.silent, SwoopRules.isNameless(now.hand.focus), Date() < end {
+        while keys.contains(where: \.presses), !now.hand.silent, SwoopRules.isNameless(now.hand.focus), Date() < end {
             await Self.pause(0.12)
             try Task.checkCancellation()
-            now = try await hand(around: true)
+            now = try await hand(pressing: keys)
         }
         // The person may have taken over during the wait.
         try Task.checkCancellation()
