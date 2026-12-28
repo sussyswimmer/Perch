@@ -256,11 +256,11 @@ final class RingGate: @unchecked Sendable {
         lock.withLock { if hold == id, holding { interrupted = true } }
     }
 
-    /// Another feature kept a key press before the ring was up, as Hold ⌘Q to quit does: this hold is a
-    /// shortcut, not the ring.
-    func keyKept() {
+    /// Another feature kept a key press, as Hold ⌘Q to quit does: this hold is a shortcut, not the ring. Once the
+    /// ring is up its own keys do not count: a worn key can send one twice, and the second press is dropped.
+    func keyKept(_ code: UInt16) {
         let joined: Bool = lock.withLock {
-            guard holding, !shown, !interrupted else { return false }
+            guard holding, !interrupted, !shown || !codes.contains(code) else { return false }
             interrupted = true
             return true
         }
@@ -423,7 +423,7 @@ final class WindowRing: ObservableObject {
                     gate.handle(type, event)
                 }
                 made.reset = { gate.reset() }
-                made.unseen = { gate.keyKept() }
+                made.unseen = { gate.keyKept($0) }
                 if made.start() { tap = made }
                 // Made ahead, so the ring springs open the first time too.
                 makePanel()
