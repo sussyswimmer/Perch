@@ -632,27 +632,20 @@ struct AIAnswerPart: Equatable {
         return parts
     }
 
-    /// Whether an answer is too long to be one text when it is over. Perch stands still while that text is laid
-    /// out: one second for 130 lines of Chinese and 50 for 900, so the time grows with the lines times the
-    /// characters. Japanese takes twice as long and Korean three times. Those stay in parts from about fifty
-    /// full lines on.
+    /// Whether an answer is too long to be one text when it is over: Perch stands still while that text is laid
+    /// out. macOS takes Chinese, Korean, Hindi or emoji from other fonts than the letters, digits and spaces
+    /// around them, and the time grows with the lines times the changes between the two. 130 lines of a Chinese
+    /// list took about a second, of Korean three to five, and 900 of Chinese 50. Chinese paragraphs took none.
     static func long(_ answer: String) -> Bool {
-        var lines = 0, wide = 0, row = 0
-        for byte in answer.utf8 {
-            if byte == 10 {
-                lines += 1
-                row = 0
-            } else if (0xE3...0xED).contains(byte) {
-                // The first byte of such a character. About 50 of them fit beside each other.
-                wide += 1
-                row += 1
-                if row > 50 {
-                    lines += 1
-                    row = 1
-                }
-            }
+        var lines = 0, changes = 0, other = false
+        for sign in answer.unicodeScalars {
+            if sign == "\n" { lines += 1 }
+            // Latin, Greek and Cyrillic with their marks, then punctuation and arrows, are in the font of the system.
+            let borrowed = (0x590..<0x1E00).contains(sign.value) || sign.value >= 0x2600
+            if borrowed != other { changes += 1 }
+            other = borrowed
         }
-        return lines > 1000 || lines * wide > 100_000
+        return lines > 1000 || lines * changes > 15_000
     }
 }
 
