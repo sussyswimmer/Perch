@@ -188,7 +188,7 @@ func runProcess(_ path: String, _ args: [String]) -> (status: Int32, output: Str
 /// A file or an app of the person on its way out of Perch. From macOS 26 on a drag that SwiftUI starts
 /// carries a copy that macOS puts among its caches, so the Trash took the copy and an app saved into it.
 /// There the drag gets the file itself in the moment it begins. SwiftUI still starts it, with its own
-/// picture, and says what may be done with the file.
+/// picture.
 @MainActor
 enum LeavingFile {
     /// The file of the drag that is about to begin, and the press of the mouse button it belongs to.
@@ -207,15 +207,21 @@ enum LeavingFile {
         return NSItemProvider(object: url as NSURL)
     }
 
-    /// The file itself in place of what SwiftUI would drag. Any other drag stays as it is.
-    fileprivate static func filled(_ items: [NSDraggingItem]) -> [NSDraggingItem] {
+    /// Who speaks for the drag that began last. AppKit need not keep it.
+    private static var source: LeavingSource?
+
+    /// The file itself in place of what SwiftUI would drag, and who speaks for it. Nil for any other drag,
+    /// which stays as it is.
+    fileprivate static func filled(_ items: [NSDraggingItem], from own: NSDraggingSource) -> (item: NSDraggingItem, source: NSDraggingSource)? {
         defer { waiting = nil }
-        guard let (url, press) = waiting, press == DraggedApp.presses, let old = items.first else { return items }
+        guard let (url, press) = waiting, press == DraggedApp.presses, let old = items.first else { return nil }
+        let speaker = LeavingSource(own)
+        source = speaker
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         item.draggingFrame = old.draggingFrame
         let parts = old.imageComponents
         item.imageComponentsProvider = old.imageComponentsProvider ?? { parts ?? [] }
-        return [item]
+        return (item, speaker)
     }
 
     /// Whether a saved path leads to such a copy. Perch kept some before it dragged the file itself.
@@ -234,8 +240,27 @@ enum LeavingFile {
 extension NSView {
     /// Changes places with AppKit's own method, so the call inside leads to that one.
     @objc dynamic fileprivate func beginLeavingFile(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
-        beginLeavingFile(with: LeavingFile.filled(items), event: event, source: source)
+        guard let file = LeavingFile.filled(items, from: source) else { return beginLeavingFile(with: items, event: event, source: source) }
+        return beginLeavingFile(with: [file.item], event: event, source: file.source)
     }
+}
+
+/// SwiftUI's own word on a drag, except that another app may do with the file what it may on macOS 14
+/// and 15. From macOS 26 on SwiftUI allows a copy only, so Finder copied what it moves on the same disk.
+@MainActor
+private final class LeavingSource: NSObject, NSDraggingSource {
+    nonisolated(unsafe) private let own: NSDraggingSource
+
+    init(_ own: NSDraggingSource) { self.own = own }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        let allowed = own.draggingSession(session, sourceOperationMaskFor: context)
+        return context == .outsideApplication ? allowed.union([.copy, .link, .generic, .move]) : allowed
+    }
+
+    // Everything else that is asked of the source goes to SwiftUI.
+    nonisolated override func responds(to call: Selector!) -> Bool { super.responds(to: call) || own.responds(to: call) }
+    nonisolated override func forwardingTarget(for call: Selector!) -> Any? { own }
 }
 
 /// Reads the files and addresses that were let go on something of Perch.
