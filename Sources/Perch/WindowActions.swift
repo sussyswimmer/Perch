@@ -252,6 +252,7 @@ final class WindowMover {
                 frame = CGRect(x: frame.minX, y: top, width: frame.width, height: frame.maxY - top)
             }
         }
+        EdgeProbe.write("AREA leaving \(NativeDock.leaving) free \(screen.visibleFrame) of \(screen.frame) bar \(DockController.shared.reservedHeight) gives \(frame)")
         return AXWindow.flip(frame)
     }
 

@@ -182,6 +182,7 @@ final class FolderOverlay: ObservableObject {
         page = 0
         pageCount = 1
         shown = false
+        EdgeProbe.began(request.id)
         self.request = request
         prepareBackdrop(for: screen)
         if panel == nil {
@@ -200,6 +201,7 @@ final class FolderOverlay: ObservableObject {
             host.sizingOptions = []
             panel.contentView = host
             self.panel = panel
+            EdgeProbe.occlusion(panel)
         }
         panel?.setFrame(screen.frame, display: true)
         panel?.orderFrontRegardless()
@@ -207,9 +209,19 @@ final class FolderOverlay: ObservableObject {
         // One turn of the run loop later, so the first frame is drawn at the tile. A close that
         // came in between wins.
         let mine = token
+        if let panel { EdgeProbe.watch(panel) }
+        if EdgeProbe.variant == 5 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                MainActor.assumeIsolated {
+                    if self.token == mine { self.shown = true }
+                }
+            }
+            return
+        }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 if self.token == mine { self.shown = true }
+                if let panel = self.panel { EdgeProbe.help(panel) }
             }
         }
     }
@@ -306,7 +318,7 @@ struct FolderOverlayView: View {
             ZStack(alignment: .topLeading) {
                 backdrop
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .opacity(overlay.shown ? 1 : 0)
+                    .opacity(overlay.shown ? 1 : unseen)
                     .contentShape(Rectangle())
                     .onTapGesture { overlay.close() }
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -318,6 +330,7 @@ struct FolderOverlayView: View {
                         }
                         return true
                     }
+                EdgeTick(value: overlay.shown ? 1 : 0).fill(Color.clear).frame(width: 1, height: 1)
                 if let request = overlay.request {
                     FolderSheet(request: request, bounds: geometry.size, open: overlay.shown).id(request.id)
                 }
@@ -326,9 +339,18 @@ struct FolderOverlayView: View {
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
         .animation(
-            reduceMotion ? .easeOut(duration: 0.18) : Motion.smooth,
+            growth,
             value: overlay.shown
         )
+    }
+
+    private var unseen: Double { EdgeProbe.variant == 4 ? 0.03 : 0 }
+
+    private var growth: Animation? {
+        if reduceMotion || EdgeProbe.variant == 1 { return .easeOut(duration: 0.18) }
+        if EdgeProbe.variant == 8, overlay.shown { return nil }
+        if EdgeProbe.variant == 6 { return .easeOut(duration: 0.3) }
+        return Motion.smooth
     }
 
     /// A graphite veil over the desktop. No blur.
@@ -345,7 +367,8 @@ private struct FolderSheet: View {
     @ObservedObject private var model = DockModel.shared
     @ObservedObject private var store = LayoutStore.shared
     @ObservedObject private var notch = NotchStore.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var lessMotion
+    private var reduceMotion: Bool { lessMotion || EdgeProbe.variant == 1 }
     /// A group name being typed. Nil while the text is untouched, so the field follows the group.
     @State private var name: String?
     @State private var files: [URL] = []
@@ -403,6 +426,11 @@ private struct FolderSheet: View {
         let origin = overlay.local(request.origin)
         let target = targetRect(size, from: origin)
         let rect = open || reduceMotion ? target : origin
+        let scaled = EdgeProbe.variant == 7
+        let wide: CGFloat = scaled ? target.width : rect.width
+        let high: CGFloat = scaled ? target.height : rect.height
+        let across: CGFloat = scaled ? rect.width / target.width : 1
+        let down: CGFloat = scaled ? rect.height / target.height : 1
         // The tile's corner grows into the corner of a floating panel.
         let shape = Film.shape(open || reduceMotion ? Film.Radius.xl : request.radius)
 
@@ -411,7 +439,8 @@ private struct FolderSheet: View {
             shape
                 .fill(Film.raised)
                 .overlay(shape.strokeBorder(targeted ? Film.strong : Film.hairline, lineWidth: 1))
-                .frame(width: rect.width, height: rect.height)
+                .frame(width: wide, height: high)
+                .scaleEffect(x: across, y: down)
                 .contentShape(shape)
                 .onTapGesture {}
                 .onDrop(of: [.fileURL], isTargeted: $targeted, perform: dropped)
@@ -441,7 +470,10 @@ private struct FolderSheet: View {
                     let visible = index / Self.perPage == page
                     let flies = open && visible
                     let slot = flies || reduceMotion ? gridSlot(index % Self.perPage, columns: columns, in: target) : miniSlot(index, of: apps.count, in: origin)
-                    OverlayAppCell(path: path, side: slot.width, labeled: flies, request: request)
+                    let side: CGFloat = scaled ? Self.icon : slot.width
+                    let part: CGFloat = scaled ? slot.width / Self.icon : 1
+                    OverlayAppCell(path: path, side: side, labeled: flies, request: request)
+                        .scaleEffect(part)
                         .position(x: slot.midX, y: slot.midY + 10)
                         .opacity(reduceMotion ? (flies ? 1 : 0) : (flies || (!open && index < 9) ? 1 : 0))
                         .allowsHitTesting(flies)
@@ -580,7 +612,9 @@ private struct FolderSheet: View {
 
     @ViewBuilder
     private func fileGrid(page: Int) -> some View {
-        if loading {
+        if loading, EdgeProbe.variant == 10 {
+            Color.clear
+        } else if loading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let trouble {
             FolderTrouble(state: trouble, tile: request.id)
@@ -622,6 +656,7 @@ private struct FolderSheet: View {
         Task.detached(priority: .userInitiated) {
             let found = FolderFiles.list(folder, newestFirst: newest, limit: 180)
             let why = found == nil ? FolderState(folder.path) : nil
+            if EdgeProbe.variant == 10 { try? await Task.sleep(nanoseconds: 500_000_000) }
             await MainActor.run {
                 files = found?.files ?? []
                 more = found?.more ?? 0
@@ -704,7 +739,7 @@ private struct OverlayAppCell: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            MovingIcon(path: path, image: model.icon(for: path), hovering: hovering)
+            MovingIcon(path: path, image: EdgeProbe.variant == 10 ? EdgeProbe.flat(model.icon(for: path)) : model.icon(for: path), hovering: hovering)
                 .frame(width: side, height: side)
             Text(model.name(for: path))
                 .font(.system(size: 11.5, weight: .medium))

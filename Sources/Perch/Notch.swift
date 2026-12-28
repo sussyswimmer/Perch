@@ -389,6 +389,11 @@ final class NotchController: ObservableObject {
     private func local(_ event: NSEvent) -> NSEvent? {
         if event.type == .keyDown {
             guard event.keyCode == 53 else { return event }
+            let window = NSApp.keyWindow
+            let kind = window.map { String(describing: type(of: $0)) } ?? "none"
+            let first = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+            let open = surfaces.contains { $0.expanded }
+            EdgeProbe.write("ESCAPE key window \(kind), responder \(first), active \(NSApp.isActive), free \(Self.keysAreFree), open \(open)")
             return escape(where: { $0.panel.isKeyWindow }) ? nil : event
         }
         pointerMoved()
