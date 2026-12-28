@@ -628,6 +628,29 @@ struct AIAnswerPart: Equatable {
         close()
         return parts
     }
+
+    /// Whether an answer is too long to be one text when it is over. Perch stands still while that text is laid
+    /// out: one second for 130 lines of Chinese and 50 for 900, so the time grows with the lines times the
+    /// characters. Japanese takes twice as long and Korean three times. Those stay in parts from about fifty
+    /// full lines on.
+    static func long(_ answer: String) -> Bool {
+        var lines = 0, wide = 0, row = 0
+        for byte in answer.utf8 {
+            if byte == 10 {
+                lines += 1
+                row = 0
+            } else if (0xE3...0xED).contains(byte) {
+                // The first byte of such a character. About 50 of them fit beside each other.
+                wide += 1
+                row += 1
+                if row > 50 {
+                    lines += 1
+                    row = 1
+                }
+            }
+        }
+        return lines > 1000 || lines * wide > 100_000
+    }
 }
 
 /// The words of an answer. While they are the same they are not read and laid out again.
@@ -764,11 +787,11 @@ struct AIChatView: View {
     }
 
     /// While an answer grows it stands in parts. When it is over it is one text, and what is selected in
-    /// it can go from any line to any other. More than 1000 lines stay in parts: laying them all out at
-    /// once would stop Perch for seconds.
+    /// it can go from any line to any other. A long one stays in parts: laying it all out at once would
+    /// stop Perch for seconds.
     @ViewBuilder
     private func text(_ answer: String, growing: Bool = false) -> some View {
-        if growing || answer.utf8.lazy.filter({ $0 == 10 }).count > 1000 {
+        if growing || AIAnswerPart.long(answer) {
             // The same room between two parts as between two lines of one.
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(AIAnswerPart.parts(of: answer).enumerated()), id: \.offset) { _, part in
