@@ -264,7 +264,8 @@ case "early": // early APP TITLE CODE DELAY : opens Perch behind the window, the
         let e = AXUIElementCreateApplication(here); AXUIElementSetMessagingTimeout(e, 8); var v: CFTypeRef?; let r = AXUIElementCopyAttributeValue(e, "AXRole" as CFString, &v)
         print(stamp(), String(format: "Perch was ready %.0f ms after the press, code %d", (CFAbsoluteTimeGetCurrent() - at) * 1000, r.rawValue))
     }
-    while CFAbsoluteTimeGetCurrent() - at < 4.5 { if began == nil, place(id) != from { began = CFAbsoluteTimeGetCurrent() - at }; let f = frontName(); if f != fronts.last { fronts.append(f); print(stamp(), String(format: "in front %@ %.2f s after the press", f, CFAbsoluteTimeGetCurrent() - at)) }; nap(0.01) }
+    let long = args.count > 5 ? Double(args[5])! : 4.5; var last = from, since = at, told = from      // each place the window stands at for a moment
+    while CFAbsoluteTimeGetCurrent() - at < long { let q = place(id); if q != last { last = q; since = CFAbsoluteTimeGetCurrent() } else if q != told, CFAbsoluteTimeGetCurrent() - since > 0.25 { told = q; print(stamp(), String(format: "stands from %.2f s after the press at", since - at), whole(q)) }; if began == nil, q != from { began = CFAbsoluteTimeGetCurrent() - at }; let f = frontName(); if f != fronts.last { fronts.append(f); print(stamp(), String(format: "in front %@ %.2f s after the press", f, CFAbsoluteTimeGetCurrent() - at)) }; nap(0.01) }
     print(began.map { String(format: "moved %.2f s after the press", $0) } ?? "did not move", "ends at \(whole(place(id))), in front \(fronts.joined(separator: " then "))")
 case "first": // first APP TITLE CODE MARKCODE SECONDS : opens Perch behind the window, then presses until the window moves, five times in a row
     guard let w = window(args[1], args[2]), let a = running(args[1]) else { print("none"); exit(1) }

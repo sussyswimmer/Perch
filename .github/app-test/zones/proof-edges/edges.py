@@ -99,21 +99,46 @@ def areas(): o = sh("eye", "areas").split("\n")[0].split(); return [int(float(x)
 def frame(): return sh("hand", "frame", "Sheets", "Alpha")
 def begin():
     sh("hand", "set", "Sheets", "Alpha", *W0.split()); sh("hand", "raise", "Sheets", "Alpha"); nap(0.2); return frame()
+FREE = 20       # macOS's own Dock, parked and hidden, takes no more than this of the lower edge
+def room(): r = areas(); return 1080 - r[1] - r[3] if r else -1
+def dockage(): p = sh("pgrep", "-x", "Dock").split(); return "runs since " + sh("ps", "-o", "etime=", "-p", p[0]).strip() if p else "does NOT run"
+def follow(secs, more=1.6):
+    """Watches the room macOS's own Dock takes and the window, until the room is free and a moment longer. Gives the seconds it took, or None."""
+    t = time.monotonic(); was = None; free = None
+    while time.monotonic() - t < secs:
+        now = (room(), frame())
+        if now != was: print("      +%.1f s: macOS's own Dock takes %d points, the window %s" % (time.monotonic() - t, now[0], now[1])); was = now
+        if free is None and 0 <= now[0] < FREE: free = time.monotonic() - t
+        if free is not None and time.monotonic() - t > free + more: return free
+        nap(0.15)
+    print("      %.0f s later the room is still not free; the Dock %s; its settings: %s" % (secs, dockage(), " ".join(sh("defaults", "read", "com.apple.dock", k).strip() for k in ("autohide", "autohide-delay", "orientation")))); return None
+def bigdock(*more): goodbye(); [sh("defaults", "write", "com.apple.dock", *x) for x in (("tilesize", "-int", "104"), ("autohide", "-bool", "false"), ("orientation", "bottom"), ("magnification", "-bool", "false"), *more)]; sh("killall", "Dock"); nap(3)
 def early():
-    section("one window key while Perch starts, with a large Dock of macOS's own"); prep(); dock(); goodbye(); keys(); put("tiling.gap", "-float", 0); put("tiling.animate", "-bool", "true"); sheets("Alpha:300,200,700,500")
-    goodbye(); [sh("defaults", "write", "com.apple.dock", *x) for x in (("tilesize", "-int", "104"), ("autohide", "-bool", "false"), ("orientation", "bottom"), ("magnification", "-bool", "false"), ("persistent-apps", "-array"))]; sh("killall", "Dock"); nap(3)
-    # what the free part of the display is once Perch's dock stands: measured with the same key, long after the start
-    start(); nap(6); begin(); hyper(0); nap(1.5); full = frame(); a = areas(); print("   Maximize long after the start: %s, free for macOS then: %s" % (full, a)); shot("full")
+    section("one window key while Perch starts, with a large Dock of macOS's own"); prep(); dock(); goodbye(); keys(); put("tiling.gap", "-float", 0); put("tiling.animate", "-bool", "true"); sheets("Alpha:300,200,700,500"); bigdock()
+    # what the place is once Perch's dock stands and the room of the other is free: measured with the same key, long after the start
+    begin(); start(); free = follow(25); print("   the room was free %s after the start" % ("%.1f s" % free if free is not None else "never")); begin(); hyper(0); nap(1.5); full = frame(); print("   Maximize long after the start: %s, free for macOS then: %s" % (full, areas())); shot("full")
     try: fx, fy, fw, fh = map(float, full.split())
     except ValueError: print("VOID no window to measure with"); return
-    if (fx, fw) != (0, 1920) or fh > a[3] - 40: print("VOID the measured place is not the room beside Perch's dock"); return
-    bar = 1080 - fy - fh; room = lambda: (lambda r: 1080 - r[1] - r[3] if r else -1)(areas()); print("   Perch's dock takes %d points; macOS's own must take more than that to matter" % bar)
-    names = ["maximize", "left", "bottomRight", "maximize", "right", "topLeft", "maximize", "bottom", "bottomLeft"] if MEASURE else ["maximize", "left", "topLeft", "maximize", "right", "topRight", "maximize", "bottom", "bottomLeft", "maximize", "top", "bottomRight"] * 2
+    bar = 1080 - fy - fh; print("   Perch's dock takes %d points; macOS's own must take more than that to matter" % bar)
+    if (fx, fw) != (0, 1920) or free is None or not 60 < bar < 95: print("VOID the measured place is not the room beside Perch's dock"); return
+    names = ["maximize", "left", "topLeft", "maximize", "right", "topRight", "maximize", "bottom", "bottomLeft", "maximize", "top", "bottomRight"] * 2; waited = []
+    def before(c):
+        goodbye(); big = wait(lambda: room() > bar + 8, 12); c.there(big, "macOS's own Dock takes %d points and %s" % (room(), dockage())); nap(0.5); f0 = begin(); c.there(f0 == W0 and puppet("front") == "Sheets", "the window at %s, its program is in front" % f0)
+    def press(c, act, i, secs=4.5):
+        n = len(lines()); r = sh("eye", "early", "Sheets", "Alpha", ACT[act], (1.1, 1.3, 1.5)[i % 3], secs); print("      " + r.replace("\n", "\n      ")); past = [l for l in lines()[n:] if " KEY %d " % ACT[act] in l]
+        c.took(re.search("pressed .* in front Sheets, window at " + W0, r) and not past, "Perch had the key, the program did not get it (%d)" % len(past)); m = re.search(r"was ready (\d+) ms after the press, code 0", r); c.took(m and int(m[1]) >= 100, "Perch was not ready yet, it was %s ms later" % (m and m[1]))
     for i, act in enumerate(names):
         with Case("%d. %s pressed while Perch starts" % (i + 1, act)) as c:
-            goodbye(); big = wait(lambda: room() > bar + 8, 8); c.there(big, "macOS's own Dock takes %d points" % room()); nap(0.5); f0 = begin(); c.there(f0 == W0 and puppet("front") == "Sheets", "the window at %s, its program is in front" % f0); n = len(lines()); k = len(edgelog())
-            r = sh("eye", "early", "Sheets", "Alpha", ACT[act], (1.1, 1.3, 1.5)[i % 3]); print("      " + r.replace("\n", "\n      ")); past = [l for l in lines()[n:] if " KEY %d " % ACT[act] in l]
-            c.took(re.search("pressed .* in front Sheets, window at " + W0, r) and not past, "Perch had the key, the program did not get it (%d)" % len(past)); m = re.search(r"was ready (\d+) ms after the press, code 0", r); c.took(m and int(m[1]) >= 100, "Perch was not ready yet, it was %s ms later" % (m and m[1]))
-            [print("      " + l) for l in [l for l in edgelog()[k:] if l.startswith("AREA")][:3]]; f = frame(); o = sh("python3", Z + "/tile.py", "fit", act, full, 0, f, "120x80"); c.right(o.startswith("wanted") and all(abs(p - q) <= 2 for p, q in zip(*[list(map(float, re.sub("[a-z]", "", x).split())) for x in o.split(", is ")])), "the place it has later too: %s" % o); i < 2 and shot("early-" + act)
+            before(c); press(c, act, i); print("      from here on 4.5 s after the press:"); free = follow(20); c.took(free is not None, "the room of macOS's own Dock is free"); waited.append(free)
+            f = frame(); o = sh("python3", Z + "/tile.py", "fit", act, full, 0, f, "120x80"); c.right(o.startswith("wanted") and all(abs(p - q) <= 2 for p, q in zip(*[list(map(float, re.sub("[a-z]", "", x).split())) for x in o.split(", is ")])), "the place it has later too: %s" % o); i < 2 and shot("early-" + act)
             tk("closewin", pid(), "Perch Settings"); nap(0.3)
-    [sh("defaults", "delete", "com.apple.dock", x) for x in ("tilesize", "magnification", "persistent-apps")]; nosheets()
+    print("   the room was free so many seconds after the look began: %s" % " ".join("-" if x is None else "%.1f" % x for x in waited))
+    with Case("a window moved by hand before the room is free stays there") as c:
+        for i in range(3):      # the room can be free too soon for this
+            before(c); press(c, "maximize", i, 1.8); r = room(); sh("hand", "set", "Sheets", "Alpha", 400, 150, 900, 600); nap(0.3); r2 = room(); f = frame()
+            if r > bar + 8 and r2 > bar + 8: break
+            print("      too late, the room was free already: %d, %d" % (r, r2)); tk("closewin", pid(), "Perch Settings")
+        c.there(r > bar + 8 and r2 > bar + 8, "moved by hand while macOS's own Dock still takes %d points" % r2); c.took(f == "400 150 900 600", "it is at %s" % f); c.took(follow(20) is not None, "the room is free"); c.right(frame() == f, "it is where the hand put it: %s" % frame())
+    # not judged: a Dock without tiles of its own, whose room stayed counted for long
+    print("   with a Dock without tiles:"); bigdock(("persistent-apps", "-array")); begin(); start(); hyper(0); follow(30); print("   Maximize 1 s after the start ends at %s" % frame())
+    goodbye(); [sh("defaults", "delete", "com.apple.dock", x) for x in ("tilesize", "magnification", "persistent-apps")]; sh("killall", "Dock"); nosheets()

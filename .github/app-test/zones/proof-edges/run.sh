@@ -1,4 +1,4 @@
-# app: f7041d84198fd01a756325965a3c1a984ee3b54f 6ba2d5f211f933d5dc5f167cf3e13170c5921e6d
+# app: f7041d84198fd01a756325965a3c1a984ee3b54f 92ab95d59461d8a31e98988a1004d33e4a1095a9
 # os: macos-15 macos-26
 # minutes: 25
 # The three edges of dock and windows: an open folder on the display, Escape right after Settings was closed, a window key while Perch starts.
@@ -17,7 +17,7 @@ if guard 40 reel ok "$OUT"; then export REEL=tool; else
   guard 60 open -W -n -a $A --stdout /tmp/ok.txt --stderr /tmp/ok.txt --args ok "$OUT"; cat /tmp/ok.txt; grep -q "the recording: ok" /tmp/ok.txt && export REEL=app || fail "this Mac cannot record its display"
 fi
 echo "records as: ${REEL:-not at all}"
-P="${PARTS:-ways:0 early:9 escape:8}"; [ -n "${MEASURE:-}" ] || P="folders20:2 early:24 escape:8"
+P="${PARTS:-ways:0 early:9 escape:8}"; [ -n "${MEASURE:-}" ] || P="folders20:2 early:25 escape:8"
 export BUDGET=$((1410 - SECONDS)); echo "$BUDGET s for the tests"
 python3 -u $Z/main.py $P || FAILS=$((FAILS+1))
 section "end"; crashes; head -30 "$OUT/perch-err.log"
