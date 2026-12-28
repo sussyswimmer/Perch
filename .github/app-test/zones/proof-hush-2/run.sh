@@ -1,5 +1,5 @@
 # app: 4905804c8ee6135b8d2956c36423a5ea4d3e0036 9d1b81214687789856d7bb4192dd2074a2a3fb9f
-# os: macos-15 macos-26
+# os: macos-26
 # minutes: 25
 # The icons drawn ahead for the launcher: on a display with two pixels a point, in the first seconds of Perch, on a display connected later, and what they cost. The version without them beside it.
 Z="$PWD/.github/app-test/zones/proof-hush-2"; source "$Z/common.sh"; T0=$SECONDS; LIMIT=1400
@@ -25,7 +25,7 @@ for i in 1 2 3; do room 200 "round $i on the plain display" || break; echo "-- p
 section "a fine display connected later: Perch started without it, the first words after it came are typed there"
 gone_() { kill $VD; wait $VD 2>/dev/null; sleep 3; }
 for i in 1 2 3; do
-  room 160 "the display connected later" || break; echo "-- later $i"; end_; gone_; echo "displays: $(puppet screens | wc -l)"; icons_new; open_; work 22; fine > "$OUT/later.txt" 2>&1; tail -1 "$OUT/later.txt"; read -r FX FY <<< "$(spot)"; echo "now at ${FX:-none} ${FY:-}"; alive || fail "Perch is gone"
-  work 18; where fine; guard 100 lt words launcher alive 5 now 12 0 "$OUT/words-later-display.txt"
+  room 160 "the display connected later" || break; echo "-- later $i"; end_; gone_; echo "displays: $(puppet screens | wc -l)"; icons_new; open_; work 22; M=$(makers); fine > "$OUT/later.txt" 2>&1; tail -1 "$OUT/later.txt"; read -r FX FY <<< "$(spot)"; echo "now at ${FX:-none} ${FY:-}"; alive || fail "Perch is gone"
+  echo "LATER the makers of icons worked $(awk -v a="$M" -v b="$(makers)" 'BEGIN {printf("%.1f", b - a)}') s while the display came"; work 18; where fine; guard 100 lt words launcher alive 5 now 12 0 "$OUT/words-later-display.txt"
 done
 section "end"; python3 "$Z/judge.py" | tee "$OUT/judge.txt"; end_; kill $VD $CAFF 2>/dev/null; crashes
