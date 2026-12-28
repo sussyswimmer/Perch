@@ -77,6 +77,8 @@ private final class GrabWindow: NSPanel {
 final class TextGrab {
     static let shared = TextGrab()
     private var window: GrabWindow?
+    /// True while the box is being drawn. Its cover lies over everything of Perch.
+    var choosing: Bool { window != nil }
     private var key: EventHotKeyRef?
     private var handles = false
     /// What happens to the picture of the box. Nil copies its text.
