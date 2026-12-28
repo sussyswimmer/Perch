@@ -114,6 +114,8 @@ final class FolderOverlay: ObservableObject {
     @Published private(set) var request: Request?
     /// Drives the animation: true is the open panel, false the tile.
     @Published private(set) var shown = false
+    /// True from the moment a folder closes until its window is put away.
+    @Published private(set) var leaving = false
     @Published var page = 0
     @Published private(set) var backdrop: NSImage?
     var pageCount = 1
@@ -209,7 +211,9 @@ final class FolderOverlay: ObservableObject {
         let mine = token
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if self.token == mine { self.shown = true }
+                guard self.token == mine else { return }
+                self.leaving = false
+                self.shown = true
             }
         }
     }
@@ -219,6 +223,7 @@ final class FolderOverlay: ObservableObject {
         guard request != nil else { return }
         // Closed by a click elsewhere or a key: the next click on the tile opens it at once.
         lastToggle = ("", .distantPast)
+        leaving = true
         shown = false
         token += 1
         if atOnce {
@@ -264,6 +269,7 @@ final class FolderOverlay: ObservableObject {
     private func putAway() {
         panel?.orderOut(nil)
         request = nil
+        leaving = false
         onLoaded = nil
     }
 
@@ -306,9 +312,10 @@ struct FolderOverlayView: View {
             ZStack(alignment: .topLeading) {
                 backdrop
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    // Never quite clear: on macOS 26 a window whose first picture is only the small tile
-                    // stayed off the display until its growth was long over.
-                    .opacity(overlay.shown ? 1 : 0.03)
+                    // Not quite clear before it opens: on macOS 26 a window whose first picture is only the
+                    // small tile stayed off the display until its growth was long over. Quite clear as it
+                    // closes, so that nothing jumps at the end and no click is held up.
+                    .opacity(overlay.shown ? 1 : overlay.leaving ? 0 : 0.03)
                     .contentShape(Rectangle())
                     .onTapGesture { overlay.close() }
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
