@@ -595,13 +595,13 @@ struct AIAnswerPart: Equatable {
     let text: String
     let code: Bool
 
-    /// A few lines more than the launcher shows at once.
+    /// A few rows more than the launcher shows at once.
     private static let size = 24
 
     /// The answer in parts. What comes later only changes the last one or stands after it, so the
     /// ones before never have to be read and laid out again.
     static func parts(of answer: String, size: Int = AIAnswerPart.size) -> [AIAnswerPart] {
-        var parts: [AIAnswerPart] = [], lines: [Substring] = []
+        var parts: [AIAnswerPart] = [], lines: [Substring] = [], rows = 0
         // How many ticks began the code this is in, and the code that is shown inside of it.
         var code: [Int] = []
         func close() {
@@ -609,6 +609,7 @@ struct AIAnswerPart: Equatable {
             let end = (lines.lastIndex { !$0.isEmpty } ?? -1) + 1
             if end > 0 { parts.append(AIAnswerPart(text: lines[..<end].joined(separator: "\n"), code: !code.isEmpty)) }
             lines.removeFirst(end)
+            rows = lines.count
         }
         for line in answer.split(separator: "\n", omittingEmptySubsequences: false) {
             let bare = line.drop { $0 == " " }, name = bare.drop { $0 == "`" }
@@ -621,9 +622,11 @@ struct AIAnswerPart: Equatable {
             }
             // An answer that shows how code is written keeps the ticks inside of it.
             let fence = code.isEmpty != next.isEmpty
-            if fence || lines.count >= size { close() }
+            if fence || rows >= size { close() }
             code = next
             lines.append(fence ? name : line)
+            // A paragraph takes more than one row. 50 Chinese, Japanese or Korean characters, 150 bytes, fill one.
+            rows += 1 + line.utf8.count / 150
         }
         close()
         return parts
