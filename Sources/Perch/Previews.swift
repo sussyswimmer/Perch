@@ -109,9 +109,9 @@ enum AX {
 
 /// Takes the pictures of single windows, for the pane over the dock and for the window switcher.
 ///
-/// macOS has no picture of a window in the Dock. It keeps the request until the window is back, and if Perch
-/// quits before that, it asks about the screen once for every request it still has: a pile of the same
-/// question. So a window in the Dock is left out, and no window is asked for while macOS still owes a picture of it.
+/// macOS has no picture of a window that is out of sight. It keeps the request until the window is back, and if
+/// Perch has quit by then, it asks about the screen once for every request it kept: a pile of the same question.
+/// So such a window is left out, and no window is asked for while macOS still owes a picture of it.
 actor WindowPictures {
     private static let shared = WindowPictures()
 
@@ -120,7 +120,7 @@ actor WindowPictures {
 
     nonisolated static func take(_ window: SCWindow, _ config: SCStreamConfiguration) async -> CGImage? {
         let id = window.windowID
-        guard !inDock(window), await shared.ask(id) else { return nil }
+        guard !outOfSight(window), await shared.ask(id) else { return nil }
         let image = try? await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config
         )
@@ -139,9 +139,11 @@ actor WindowPictures {
 
     private func came(_ id: CGWindowID) { owed.remove(id) }
 
-    /// Without Accessibility nobody says so, and macOS then keeps one request for the window.
-    nonisolated private static func inDock(_ window: SCWindow) -> Bool {
+    /// Of a hidden app, a tab behind another, or in the Dock. A window on another desktop is not: its picture
+    /// comes at once. Without Accessibility nobody says what is in the Dock, and macOS keeps one request for each.
+    nonisolated private static func outOfSight(_ window: SCWindow) -> Bool {
         guard !window.isOnScreen, let pid = window.owningApplication?.processID else { return false }
+        if NSRunningApplication(processIdentifier: pid)?.isHidden == true || MacSpaces.count(window.windowID) == 0 { return true }
         return AppWindows.list(pid).contains { AX.number(of: $0) == window.windowID && AppWindows.minimized($0) }
     }
 }
