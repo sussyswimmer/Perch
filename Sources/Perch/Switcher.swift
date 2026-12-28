@@ -578,6 +578,7 @@ final class WindowSwitcher: ObservableObject {
     @discardableResult
     nonisolated private static func bring(_ id: CGWindowID, of app: NSRunningApplication, title: String, frame: CGRect, turn: Int) async -> Brought {
         let pid = app.processIdentifier
+        let start = Date()
         if let window = AX.window(pid: pid, id: id, title: title, frame: frame) {
             AX.raise(window)
             AX.bringToFront(pid: pid)
@@ -607,7 +608,7 @@ final class WindowSwitcher: ObservableObject {
         var last = 25
         while found == nil, look < last {
             try? await Task.sleep(nanoseconds: 60_000_000)
-            guard await MainActor.run(body: { asked == turn }) else { return .app }
+            guard await MainActor.run(body: { asked == turn }), !clicked(since: start) else { return .app }
             look += 1
             found = AX.window(pid: pid, id: id, title: title, frame: frame)
             guard found == nil, row != nil, look >= next, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { continue }
@@ -630,20 +631,30 @@ final class WindowSwitcher: ObservableObject {
         var raises = 0
         for _ in 0..<10 {
             try? await Task.sleep(nanoseconds: 100_000_000)
-            guard await MainActor.run(body: { asked == turn }) else { break }
+            guard await MainActor.run(body: { asked == turn }), !clicked(since: start) else { break }
             if inFront(id, pid: pid) {
                 held += 1
                 if held == 2 { break }
                 continue
             }
             held = 0
-            guard raises < 5, let again = AX.window(pid: pid, id: id, title: title, frame: frame) else { break }
+            let there = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            guard raises < 5, let again = AX.window(pid: pid, id: id, title: title, frame: frame), !clicked(since: start) else { break }
             AX.raise(again)
-            AX.bringToFront(pid: pid)
-            app.activate(options: [])
+            // An app that is in front is not called there again: a click into another app can come right now.
+            if !there {
+                AX.bringToFront(pid: pid)
+                app.activate(options: [])
+            }
             raises += 1
         }
         return .fetched
+    }
+
+    /// True when the person has clicked since. They may be typing into another app by then, and the window they
+    /// chose before no longer comes over it. The second half of a double click on the choice is no such click.
+    nonisolated private static func clicked(since start: Date) -> Bool {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown) < Date().timeIntervalSince(start) - 0.3
     }
 
     /// True when the app is the one in front and this window lies over every other window.
