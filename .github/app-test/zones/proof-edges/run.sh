@@ -1,4 +1,4 @@
-# app: fd5ce8be8ac6b6237030ba5f78c1b16007894882
+# app: f7041d84198fd01a756325965a3c1a984ee3b54f 6ba2d5f211f933d5dc5f167cf3e13170c5921e6d
 # os: macos-15 macos-26
 # minutes: 25
 # The three edges of dock and windows: an open folder on the display, Escape right after Settings was closed, a window key while Perch starts.

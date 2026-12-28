@@ -43,9 +43,9 @@ def folders20():
     """The version as it is: does the folder come, each time? For the old version beside the new one."""
     section("an open folder on the display"); t = ready()
     if not all(x[0] for x in t.values()): print("VOID a tile is not there"); return
-    a, b, c = (20, 10, 5) if V26 else (5, 5, 3)
+    a, b, c = (24, 14, 6) if V26 else (5, 5, 3)
     with Case("the folder and the groups are on the display soon after the press") as k:
-        k.there(True, "the tiles stand there"); rows = reel([[0, "light" if i % 2 else "dark"] + places_(t, w) for w, m in (("F19", a), ("Days", b), ("First", c)) for i in range(m)], secs=200); table(rows, "recorded")
+        k.there(True, "the tiles stand there"); rows = reel([[0, "light" if i % 2 else "dark"] + places_(t, w) for w, m in (("F19", a), ("Days", b), ("First", c)) for i in range(m)], secs=270); table(rows, "recorded")
         k.took(len(rows) >= 0.8 * (a + b + c), "%d of %d presses opened it for the list of windows" % (len(rows), a + b + c)); late = [r for r in rows if r[3] == "never" or float(r[3]) > 0.45]
         k.right(not late, "each is wholly there within 0.45 s: %d of %d" % (len(rows) - len(late), len(rows)))
     with Case("the same without a recording, one picture 0.5 s after the press") as k:
@@ -59,7 +59,7 @@ def keys():
     """The window actions, the launcher and a screenshot on all four modifiers and a key, through Settings' own file."""
     l = [dict(id="t" + a, combo=dict(code=c, mods=MODS), action=dict(kind="feature", value="tile." + a)) for a, c in ACT.items()]
     l += [dict(id="x" + v, combo=dict(code=c, mods=MODS), action=dict(kind="feature", value=v)) for v, c in (("launcher", 40), ("shot.area", 41))]
-    write(l, SUP + "/shortcuts.json"); put("shortcuts.enabled", "-bool", "true"); put("launcher.enabled", "-bool", "true"); put("launcher.guideShown", "-bool", "true")
+    write(l, SUP + "/shortcuts.json"); put("shortcuts.enabled", "-bool", "true"); put("launcher.enabled", "-bool", "true"); put("launcher.guideShown", "-bool", "true"); put("shots.enabled", "-bool", "true"); put("tools.tallyKey", "-bool", "true")
 def nums(): return {w["num"]: w for w in wins() if w["alpha"] > 0.05}
 def escape():
     section("Escape in the panel, opened by the pointer"); prep(); dock(); quit(); keys(); start(); sheets("Sheets:1300,500,420,300"); n0 = len(edgelog())
@@ -101,18 +101,19 @@ def begin():
     sh("hand", "set", "Sheets", "Alpha", *W0.split()); sh("hand", "raise", "Sheets", "Alpha"); nap(0.2); return frame()
 def early():
     section("one window key while Perch starts, with a large Dock of macOS's own"); prep(); dock(); goodbye(); keys(); put("tiling.gap", "-float", 0); put("tiling.animate", "-bool", "true"); sheets("Alpha:300,200,700,500")
-    goodbye(); [sh("defaults", "write", "com.apple.dock", *x) for x in (("tilesize", "-int", "104"), ("autohide", "-bool", "false"), ("orientation", "bottom"), ("magnification", "-bool", "false"))]; sh("killall", "Dock"); nap(3)
+    goodbye(); [sh("defaults", "write", "com.apple.dock", *x) for x in (("tilesize", "-int", "104"), ("autohide", "-bool", "false"), ("orientation", "bottom"), ("magnification", "-bool", "false"), ("persistent-apps", "-array"))]; sh("killall", "Dock"); nap(3)
     # what the free part of the display is once Perch's dock stands: measured with the same key, long after the start
     start(); nap(6); begin(); hyper(0); nap(1.5); full = frame(); a = areas(); print("   Maximize long after the start: %s, free for macOS then: %s" % (full, a)); shot("full")
     try: fx, fy, fw, fh = map(float, full.split())
     except ValueError: print("VOID no window to measure with"); return
     if (fx, fw) != (0, 1920) or fh > a[3] - 40: print("VOID the measured place is not the room beside Perch's dock"); return
+    bar = 1080 - fy - fh; room = lambda: (lambda r: 1080 - r[1] - r[3] if r else -1)(areas()); print("   Perch's dock takes %d points; macOS's own must take more than that to matter" % bar)
     names = ["maximize", "left", "bottomRight", "maximize", "right", "topLeft", "maximize", "bottom", "bottomLeft"] if MEASURE else ["maximize", "left", "topLeft", "maximize", "right", "topRight", "maximize", "bottom", "bottomLeft", "maximize", "top", "bottomRight"] * 2
     for i, act in enumerate(names):
         with Case("%d. %s pressed while Perch starts" % (i + 1, act)) as c:
-            goodbye(); big = wait(lambda: (lambda r: r and 1080 - r[1] - r[3] > 100 and r)(areas()), 8); c.there(big, "macOS's own Dock takes %d points" % (1080 - big[1] - big[3] if big else -1)); nap(0.5); f0 = begin(); c.there(f0 == W0 and puppet("front") == "Sheets", "the window at %s, its program is in front" % f0); n = len(lines()); k = len(edgelog())
+            goodbye(); big = wait(lambda: room() > bar + 8, 8); c.there(big, "macOS's own Dock takes %d points" % room()); nap(0.5); f0 = begin(); c.there(f0 == W0 and puppet("front") == "Sheets", "the window at %s, its program is in front" % f0); n = len(lines()); k = len(edgelog())
             r = sh("eye", "early", "Sheets", "Alpha", ACT[act], (1.1, 1.3, 1.5)[i % 3]); print("      " + r.replace("\n", "\n      ")); past = [l for l in lines()[n:] if " KEY %d " % ACT[act] in l]
             c.took(re.search("pressed .* in front Sheets, window at " + W0, r) and not past, "Perch had the key, the program did not get it (%d)" % len(past)); m = re.search(r"was ready (\d+) ms after the press, code 0", r); c.took(m and int(m[1]) >= 100, "Perch was not ready yet, it was %s ms later" % (m and m[1]))
             [print("      " + l) for l in [l for l in edgelog()[k:] if l.startswith("AREA")][:3]]; f = frame(); o = sh("python3", Z + "/tile.py", "fit", act, full, 0, f, "120x80"); c.right(o.startswith("wanted") and all(abs(p - q) <= 2 for p, q in zip(*[list(map(float, re.sub("[a-z]", "", x).split())) for x in o.split(", is ")])), "the place it has later too: %s" % o); i < 2 and shot("early-" + act)
             tk("closewin", pid(), "Perch Settings"); nap(0.3)
-    [sh("defaults", "delete", "com.apple.dock", x) for x in ("tilesize", "magnification")]; nosheets()
+    [sh("defaults", "delete", "com.apple.dock", x) for x in ("tilesize", "magnification", "persistent-apps")]; nosheets()
