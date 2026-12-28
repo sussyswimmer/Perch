@@ -1118,7 +1118,10 @@ final class Launcher: ObservableObject {
         let scales = Set(NSScreen.screens.map(\.backingScaleFactor))
         guard !new.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
+            let began = Date()
+            hushSay("icons of \(new.count) apps, scales \(scales)")
             for scale in scales { Self.drawIcons(new, scale: scale) }
+            hushSay(String(format: "icons drawn after %.2f s", Date().timeIntervalSince(began)))
         }
     }
 
