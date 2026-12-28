@@ -139,7 +139,12 @@ final class Launcher: ObservableObject {
             HotkeyCenter.shared.set("launcher", wanted, title: "Launcher") { Launcher.shared.toggle() }
         }
         if combo != wanted { combo = wanted }
-        if apps.isEmpty { readApps() }
+        if apps.isEmpty {
+            readApps()
+        } else if NSScreen.screens.contains(where: { iconsDrawn[$0.backingScaleFactor] == nil }) {
+            // A display was connected whose pixels are finer or coarser than those so far.
+            drawIcons()
+        }
         applyHotkeys()
         FloatingNotes.shared.apply()
     }
@@ -1095,7 +1100,7 @@ final class Launcher: ObservableObject {
             let found = Self.scanApps()
             await MainActor.run {
                 Launcher.shared.apps = found
-                Launcher.shared.drawIcons(of: found.map(\.path))
+                Launcher.shared.drawIcons()
             }
         }
     }
@@ -1103,11 +1108,11 @@ final class Launcher: ObservableObject {
     /// The first time an icon is drawn, macOS has to make its picture. That can take a tenth of a second for an
     /// app, and the list needs several right after the first letter: the letters typed next had to wait. So each
     /// app's icon is drawn once ahead as a row shows it, away from the main thread.
-    private func drawIcons(of paths: [String]) {
-        // A finer display needs pictures of its own. One that is connected later gets them the next time the apps are read.
+    private func drawIcons() {
+        // Each fineness of a display has pictures of its own.
         var new: [CGFloat: [String]] = [:]
         for scale in Set(NSScreen.screens.map(\.backingScaleFactor)) {
-            new[scale] = paths.filter { iconsDrawn[scale, default: []].insert($0).inserted }
+            new[scale] = apps.map(\.path).filter { iconsDrawn[scale, default: []].insert($0).inserted }
         }
         let wanted = new.filter { !$0.value.isEmpty }
         guard !wanted.isEmpty else { return }
