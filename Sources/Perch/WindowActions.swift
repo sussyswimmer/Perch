@@ -242,10 +242,6 @@ final class WindowMover {
     /// The part of a screen windows are placed in, in Accessibility coordinates.
     func area(of screen: NSScreen) -> CGRect {
         var frame = screen.visibleFrame
-        if NativeDock.leaving {
-            // All of the screen below the menu bar.
-            frame = CGRect(x: screen.frame.minX, y: screen.frame.minY, width: screen.frame.width, height: frame.maxY - screen.frame.minY)
-        }
         if SystemPrefs.shared.tilingAboveDock, screen == NSScreen.screens.first {
             let top = screen.frame.minY + DockController.shared.reservedHeight
             if top > frame.minY, top < frame.maxY - 200 {
@@ -511,11 +507,37 @@ final class WindowMover {
             placed[window] = (target, moved && stillPlaced ? (last?.action ?? action) : action)
             trim()
         }
+        send(window, from: seen, to: target)
+        if NativeDock.leaving, let place = screen(of: target) { placeAgain(window, room: area(of: place)) }
+    }
+
+    /// Moves a window to the place it was just given.
+    private func send(_ window: AXUIElement, from seen: CGRect, to target: CGRect) {
         let place = screen(of: target).map { area(of: $0).insetBy(dx: gap, dy: gap) }
         move(window, from: seen, to: target, inside: place ?? target) { landed in
             // Some windows have a smallest size and end up larger than asked. What they took is kept.
             let mover = WindowMover.shared
             if let now = mover.placed[window], now.frame == target { mover.placed[window] = (landed, now.action) }
+        }
+    }
+
+    /// A window that got its place while macOS still counted the room of its own Dock gets it once more when
+    /// that room is free. One that was moved since, or has another place, is left alone.
+    private func placeAgain(_ window: AXUIElement, room: CGRect) {
+        after(0.5) { [self] in
+            guard let spot = placed[window], let place = screen(of: spot.frame) else { return }
+            if area(of: place) == room {
+                if NativeDock.leaving { placeAgain(window, room: room) }
+                return
+            }
+            // The app of the window hears of the new room a moment later.
+            after(0.3) { [self] in
+                guard let spot = placed[window], let seen = AXWindow.frame(window), isPlaced(window, at: seen),
+                      let place = screen(of: seen), let target = spot.action.frame(in: area(of: place), gap: gap),
+                      !Self.close(seen, target) else { return }
+                placed[window] = (target, spot.action)
+                send(window, from: seen, to: target)
+            }
         }
     }
 
