@@ -579,6 +579,7 @@ struct ShelfTab: View {
             say("AirDrop is not available")
             return
         }
+        FolderOverlay.shared.close()
         NSApp.activate(ignoringOtherApps: true)
         service.perform(withItems: urls)
     }
