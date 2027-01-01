@@ -1,0 +1,66 @@
+/// The view classes this package makes while Perch runs, and what their objects remember.
+///
+/// macOS calls such an object back with nothing but the object itself. What it needs then lies in a
+/// box that the object names by number; `remove` empties the box, and a call that comes later finds
+/// nothing and does nothing.
+namespace mac_views
+
+pub extern service Kinds {
+    fn add_plain(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_with(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_two(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_ask(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_know(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_hit(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgPoint) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_size(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgSize) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_rect(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgRect) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_menu(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_command(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, objc.ObjcSel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_field_command(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, objc.ObjcSel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @objc_super("viewDidMoveToWindow") fn super_entered(o: mac.Obj, c: objc.ObjcClass)
+    @objc_super("setFrameSize:") fn super_resize(o: mac.Obj, c: objc.ObjcClass, move s: objc.CgSize)
+    @objc_super("viewDidChangeBackingProperties") fn super_sharpness(o: mac.Obj, c: objc.ObjcClass)
+    @objc_super("updateTrackingAreas") fn super_tracking(o: mac.Obj, c: objc.ObjcClass)
+    @objc_super("keyDown:") fn super_key(o: mac.Obj, c: objc.ObjcClass, event: Option<mac.Obj>)
+    @objc_super("menuForEvent:") fn super_menu(o: mac.Obj, c: objc.ObjcClass, event: Option<mac.Obj>) -> Option<mac.Obj>
+}
+
+/// Starts class `name` under `parent`. Nothing when it is there already or cannot be made.
+fn start_class(parent: objc.ObjcClass, name: std.ffi.CStr) -> Option<objc.ObjcClass> needs { mac.Class } {
+    mac.Class.pair(parent, name, 0)
+}
+
+fn sel(name: std.ffi.CStr) -> objc.ObjcSel needs { objc.Runtime } { objc.Runtime.sel_register(name) }
+
+/// Gives an object something to remember. False when there is no room for it.
+fn hold<T: std.Storable>(o: mac.Obj, move s: T) -> bool needs { mac.Class, mac.Value, objc.Runtime } {
+    match std.hot.try_box_new(move s) {
+        .Ok(number) => { mac.remember(o, c"perchState", number.to_i64()); true }
+        .Err(_) => false
+    }
+}
+
+fn held<T: std.Storable + std.Clone>(o: mac.Obj) -> Option<T> needs { mac.Class, mac.Value, objc.Runtime } {
+    look_in<T>(mac.recall(o, c"perchState").to_u64())
+}
+
+/// Replaces what an object remembers. Nothing happens once it was let go.
+fn hold_again<T: std.Storable + std.Clone>(o: mac.Obj, move s: T) needs { mac.Class, mac.Value, objc.Runtime } {
+    put_back<T>(mac.recall(o, c"perchState").to_u64(), move s)
+}
+
+fn let_go<T: std.Storable>(o: mac.Obj) needs { mac.Class, mac.Value, objc.Runtime } {
+    let _ = std.hot.try_box_drop<T>(mac.recall(o, c"perchState").to_u64())
+    mac.remember(o, c"perchState", 0)
+}
+
+/// A copy of what lies in a box. Nothing when the box is gone or holds something else.
+fn look_in<T: std.Storable + std.Clone>(number: u64) -> Option<T> {
+    let out: Option<T> = .None
+    let _ = std.hot.try_with_box<T, ()>(number, { s => out = .Some(s.clone()) })
+    out
+}
+
+fn put_back<T: std.Storable + std.Clone>(number: u64, move s: T) {
+    let _ = std.hot.try_with_box_mut<T, ()>(number, { mut old => old = s.clone() })
+}

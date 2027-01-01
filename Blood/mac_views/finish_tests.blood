@@ -1,0 +1,31 @@
+namespace mac_views
+
+priv fn names() -> Vec<str> { ["monthly rent", "rent", "Rebate", "total", "total rent", "#trip", "données"] }
+
+test "a name of two words is finished from its first word" {
+    assert finish_start("12 x monthly re", names()) == .Some(5)
+    assert finishes("monthly re", names()) == ["monthly rent", "monthly Rebate"]
+}
+
+test "the names that go on from all of it come first, then those from a later word" {
+    assert finishes("re", names()) == ["rent", "Rebate"]
+    assert finishes("total re", names()) == ["total rent", "total Rebate"]
+}
+
+test "a tag is finished with its mark" {
+    assert finish_start("lunch #tr", names()) == .Some(6)
+    assert finishes("#tr", names()) == ["#trip"]
+    assert finish_start("lunch tr", names()) == .None
+}
+
+test "places count in UTF-16 and letters with accents are part of a name" {
+    assert finish_start("😀 donn", names()) == .Some(3)
+    assert finishes("donné", names()) == ["données"]
+}
+
+test "nothing is offered for a whole name, a sum or an empty line" {
+    assert finish_start("", names()) == .None
+    assert finish_start("12 + 3", names()) == .None
+    assert finish_start("#trip", names()) == .None
+    assert finish_start("re", []) == .None
+}

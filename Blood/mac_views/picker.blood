@@ -1,0 +1,135 @@
+/// The system's field for a date or a time of day.
+namespace mac_views
+
+@derive(Copy, Eq, Show)
+pub enum Parts { HourMinute, HourMinuteSecond, Day, DayHourMinute }
+
+@derive(Copy, Eq, Show)
+pub enum PickerLook { Field, Stepper, Calendar }
+
+pub struct PickerSpec {
+    pub parts: Parts = .HourMinute
+    pub look: PickerLook = .Field
+    /// Seconds since 1970.
+    pub at: f64 = 0.0
+    /// The earliest and the latest that can be chosen.
+    pub first: Option<f64> = .None
+    pub last: Option<f64> = .None
+    /// "en_GB" for 24 hours, "en_US" for 12; empty follows the system.
+    pub locale: str = ""
+    /// A time zone's name; empty follows the system.
+    pub zone: str = ""
+    pub face: Face = Face {}
+    pub ink: Option<Ink> = .None
+    pub framed: bool = true
+    pub label: str = ""
+    pub help: str = ""
+}
+
+pub extern service Pickers {
+    @objc_class("NSDatePicker") fn cls() -> objc.ObjcClass
+    @objc("setDatePickerElements:") fn set_parts(p: mac.Obj, bits: u64)
+    @objc("setDatePickerStyle:") fn set_look(p: mac.Obj, kind: u64)
+    @objc("setDateValue:") fn set_date(p: mac.Obj, d: mac.Obj)
+    @objc("dateValue") fn date(p: mac.Obj) -> mac.Obj
+    @objc("setMinDate:") fn set_first(p: mac.Obj, d: Option<mac.Obj>)
+    @objc("setMaxDate:") fn set_last(p: mac.Obj, d: Option<mac.Obj>)
+    @objc("setLocale:") fn set_locale(p: mac.Obj, l: Option<mac.Obj>)
+    @objc("setTimeZone:") fn set_zone(p: mac.Obj, z: Option<mac.Obj>)
+    @objc("setAccessibilityHelp:") fn set_help(p: mac.Obj, text: Option<mac.Obj>)
+    @objc("setToolTip:") fn set_tip(p: mac.Obj, text: Option<mac.Obj>)
+    @objc("sizeToFit") fn shrink(p: mac.Obj)
+    @objc_class("NSDate") fn date_cls() -> objc.ObjcClass
+    @objc("dateWithTimeIntervalSince1970:") fn date_at(c: objc.ObjcClass, seconds: f64) -> mac.Obj
+    @objc("timeIntervalSince1970") fn seconds(d: mac.Obj) -> f64
+    @objc_class("NSLocale") fn locale_cls() -> objc.ObjcClass
+    @objc("localeWithLocaleIdentifier:") fn locale(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSTimeZone") fn zone_cls() -> objc.ObjcClass
+    @objc("timeZoneWithName:") fn zone(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @c_symbol("perch_ear_picked") fn picked() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+@c_fn("perch_ear_picked")
+pub fn ear_picked(me: mac.Obj, _cmd: objc.ObjcSel, sender: Option<mac.Obj>) {
+    provide { Pickers, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        let .Some(p) = sender else { return }
+        line_of(me).say(.Picked, Pickers.seconds(Pickers.date(p)).round().to_i64())
+    }
+}
+
+fn Parts.bits(p: Parts) -> u64 {
+    match p { .HourMinute => 0x0C, .HourMinuteSecond => 0x0E, .Day => 0xE0, .DayHourMinute => 0xEC }
+}
+
+/// A new picker, not yet in a window. `Picked` comes to `box` with the seconds since 1970 whenever
+/// the user changes it. For the loop only.
+pub fn picker(spec: PickerSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs { Pickers, Fields, Faces, Views, Layers, Kinds, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(c) = picker_ear_class() else { return .None }
+    let p = Views.init(Views.alloc(Pickers.cls()), objc.CgRect.zero())
+    let ear = mac.Class.fresh(c)
+    tie(ear, line_to(box, mark))
+    mac.Class.attach(p, sel(c"perchEar"), ear, 1)
+    mac.Value.release(ear)
+    Fields.set_target(p, .Some(ear))
+    Fields.set_action(p, sel(c"perchPicked:"))
+    Pickers.set_look(p, match spec.look { .Stepper => 0, .Calendar => 1, .Field => 2 })
+    Pickers.set_parts(p, spec.parts.bits())
+    dress_picker(p, spec)
+    limit_picker(native(p), spec.first, spec.last)
+    set_picked(native(p), spec.at)
+    Pickers.shrink(p)
+    .Some(native(p))
+}
+
+fn picker_ear_class() -> Option<objc.ObjcClass> needs { Pickers, Kinds, Later, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchPickerEar") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Later.cls(), c"PerchPickerEar") else { return .None }
+    let _ = Kinds.add_with(made, sel(c"perchPicked:"), Pickers.picked(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+fn dress_picker(p: mac.Obj, spec: PickerSpec) needs { Pickers, Fields, Faces, Views, Layers, mac.Value, mac.Text } {
+    Fields.set_font(p, spec.face.font())
+    if spec.ink is .Some(i) { Fields.set_ink(p, color_of(i)) }
+    if !spec.framed {
+        Fields.set_edge(p, false)
+        Fields.set_bezel(p, false)
+        Fields.set_ground(p, false)
+        Fields.set_ring(p, 1)
+    }
+    if spec.locale != "" { Pickers.set_locale(p, Pickers.locale(Pickers.locale_cls(), word(spec.locale))) }
+    if spec.zone != "" { if Pickers.zone(Pickers.zone_cls(), word(spec.zone)) is .Some(z) { Pickers.set_zone(p, .Some(z)) } }
+    if spec.label != "" { name_view(native(p), spec.label) }
+    if spec.help != "" {
+        Pickers.set_help(p, mac.ns(spec.help))
+        Pickers.set_tip(p, mac.ns(spec.help))
+    }
+}
+
+/// Shows another moment, without a note. For the loop only.
+pub fn set_picked(v: Native, seconds: f64) needs { Pickers } {
+    let .Some(p) = v.obj() else { return }
+    if seconds.is_finite() { Pickers.set_date(p, Pickers.date_at(Pickers.date_cls(), seconds)) }
+}
+
+/// The earliest and latest moment that can be chosen. For the loop only.
+pub fn limit_picker(v: Native, first: Option<f64>, last: Option<f64>) needs { Pickers } {
+    let .Some(p) = v.obj() else { return }
+    Pickers.set_first(p, match first { .Some(s) => Option.Some(Pickers.date_at(Pickers.date_cls(), s)), .None => Option.None })
+    Pickers.set_last(p, match last { .Some(s) => Option.Some(Pickers.date_at(Pickers.date_cls(), s)), .None => Option.None })
+}
+
+/// The moment shown now, in seconds since 1970. For the loop only.
+pub fn picked(v: Native) -> f64 needs { Pickers } {
+    match v.obj() { .Some(p) => Pickers.seconds(Pickers.date(p)), .None => 0.0 }
+}
+
+/// The size a control wants: its width and height. For the loop only.
+pub fn wants(v: Native) -> (f64, f64) needs { Sizes } {
+    let .Some(o) = v.obj() else { return (0.0, 0.0) }
+    let s = Sizes.fitting(o)
+    (s.width, s.height)
+}
+
+pub extern service Sizes { @objc("fittingSize") fn fitting(v: mac.Obj) -> objc.CgSize }

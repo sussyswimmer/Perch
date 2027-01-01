@@ -57,7 +57,8 @@ test "picture files on the disk" {
         assert facts_of("/perch/none.png") is .None && read_picture("/perch/none.png", 0) is .None
         assert read_picture(png, 100) is .Some(p) && p.width == 100 && p.height == 50
         assert convert_picture(png, "${folder}/a.jpg", .Jpeg) && facts_of("${folder}/a.jpg") is .Some(f) && f.kind == "public.jpeg"
-        assert make_smaller(png, "${folder}/s.png", "${folder}/s.jpg", 100, 0.6) is .Jpeg
+        // The red one has room for see-through parts in its file, so only a copy without is an opaque picture.
+        assert make_smaller("${folder}/a.jpg", "${folder}/s.png", "${folder}/s.jpg", 100, 0.6) is .Jpeg
         assert read_picture("${folder}/s.jpg", 0) is .Some(p) && p.width == 100
         assert save_picture(plain(50, 50, CLEAR_BLUE), png, Writing {})
         assert make_smaller(png, "${folder}/s.png", "${folder}/t.jpg", 100, 0.6) is .Png && !mac.is_there("${folder}/t.jpg")

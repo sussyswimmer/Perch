@@ -1,0 +1,61 @@
+/// The view that shows something and takes no clicks: moving bars, the line field, an arrival.
+///
+/// Every such view is one Objective-C class. What a view shows is its role; macOS's calls go to the
+/// file that draws that role.
+namespace mac_views
+
+pub extern service PassBodies {
+    @c_symbol("perch_pass_hit") fn hit() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgPoint) -> Option<mac.Obj>>
+    @c_symbol("perch_pass_entered") fn entered() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_pass_resized") fn resized() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgSize) -> ()>
+    @c_symbol("perch_pass_end") fn end() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+enum Role { Bars, Disc, Drift }
+
+/// Clicks go on to what lies under the view.
+@c_fn("perch_pass_hit")
+pub fn pass_hit(_me: mac.Obj, _cmd: objc.ObjcSel, move _at: objc.CgPoint) -> Option<mac.Obj> { .None }
+
+/// Animations are dropped when a view leaves its window, so they start again here.
+@c_fn("perch_pass_entered")
+pub fn pass_entered(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Kinds, Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+        if mac.known_class(c"PerchPass") is .Some(c) { Kinds.super_entered(me, c) }
+        if Views.window(me) is .Some(_) { restart_motion(me) }
+    }
+}
+
+@c_fn("perch_pass_resized")
+pub fn pass_resized(me: mac.Obj, _cmd: objc.ObjcSel, move size: objc.CgSize) {
+    provide { Kinds, Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+        if mac.known_class(c"PerchPass") is .Some(c) { Kinds.super_resize(me, c, size) }
+        arrange_motion(me)
+    }
+}
+
+/// `remove` asks a view to stop before it goes.
+@c_fn("perch_pass_end")
+pub fn pass_end(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { mac.Class, mac.Value, objc.Runtime } { let_go<Motion>(me) }
+}
+
+fn pass_class() -> Option<objc.ObjcClass> needs { PassBodies, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchPass") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchPass") else { return .None }
+    let _ = Kinds.add_hit(made, sel(c"hitTest:"), PassBodies.hit(), c"@@:{CGPoint=dd}")
+    let _ = Kinds.add_plain(made, sel(c"viewDidMoveToWindow"), PassBodies.entered(), c"v@:")
+    let _ = Kinds.add_size(made, sel(c"setFrameSize:"), PassBodies.resized(), c"v@:{CGSize=dd}")
+    let _ = Kinds.add_plain(made, sel(c"perchEnd"), PassBodies.end(), c"v@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// A new view of this kind with a layer of its own, and no size yet.
+fn new_pass() -> Option<mac.Obj> needs { PassBodies, Kinds, Views, mac.Class, objc.Runtime } {
+    let .Some(c) = pass_class() else { return .None }
+    let made = Views.init(Views.alloc(c), objc.CgRect.zero())
+    Views.set_layered(made, true)
+    .Some(made)
+}

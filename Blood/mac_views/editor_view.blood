@@ -1,0 +1,268 @@
+/// The text view of a sheet: the system's own, with what a sheet adds to it. Chips are copied with
+/// their lines, a double click right of an empty line makes it a subtotal, and the app's commands
+/// stand on top of the text's own menu.
+namespace mac_views
+
+pub extern service Pages {
+    fn add_text_list(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> mac.Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_stretch(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> Range>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_give(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @objc_super("mouseDown:") fn super_down(o: mac.Obj, c: objc.ObjcClass, event: Option<mac.Obj>)
+    @objc_super("mouseMoved:") fn super_moved(o: mac.Obj, c: objc.ObjcClass, event: Option<mac.Obj>)
+    @objc_super("mouseExited:") fn super_away(o: mac.Obj, c: objc.ObjcClass, event: Option<mac.Obj>)
+    @objc_super("rangeForUserCompletion") fn super_stretch(o: mac.Obj, c: objc.ObjcClass) -> Range
+    @objc_super("readablePasteboardTypes") fn super_kinds(o: mac.Obj, c: objc.ObjcClass) -> mac.Obj
+    @objc_super("acceptableDragTypes") fn super_drops(o: mac.Obj, c: objc.ObjcClass) -> mac.Obj
+    @objc_super("performDragOperation:") fn super_drop(o: mac.Obj, c: objc.ObjcClass, info: Option<mac.Obj>) -> bool
+    @objc_super("writeSelectionToPasteboard:types:") fn super_give(o: mac.Obj, c: objc.ObjcClass, board: Option<mac.Obj>, kinds: Option<mac.Obj>) -> bool
+    @objc_super("readSelectionFromPasteboard:type:") fn super_take(o: mac.Obj, c: objc.ObjcClass, board: Option<mac.Obj>, kind: Option<mac.Obj>) -> bool
+    @objc_class("NSMenu") fn menu_cls() -> objc.ObjcClass
+    @objc_class("NSMenuItem") fn item_cls() -> objc.ObjcClass
+    @objc("separatorItem") fn gap(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithTitle:action:keyEquivalent:") fn init_item(o: mac.Obj, title: mac.Obj, action: objc.ObjcSel, key: mac.Obj) -> mac.Obj
+    @objc("insertItem:atIndex:") fn insert(menu: mac.Obj, item: mac.Obj, ix: i64)
+    @objc("setTag:") fn set_number(item: mac.Obj, n: i64)
+    @objc("tag") fn number(item: mac.Obj) -> i64
+    @c_symbol("perch_page_layout") fn layout() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_page_size") fn resized() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgSize) -> ()>
+    @c_symbol("perch_page_down") fn down() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_page_moved") fn moved() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_page_away") fn away() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_page_menu") fn menu() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> Option<mac.Obj>>
+    @c_symbol("perch_page_stretch") fn stretch() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> Range>
+    @c_symbol("perch_page_kinds") fn kinds() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> mac.Obj>
+    @c_symbol("perch_page_drops") fn drops() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> mac.Obj>
+    @c_symbol("perch_page_drop") fn drop() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> bool>
+    @c_symbol("perch_page_give") fn give() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> bool>
+    @c_symbol("perch_page_take") fn take() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> bool>
+}
+
+priv fn page_class() -> Option<objc.ObjcClass> needs { objc.Runtime } { mac.known_class(c"PerchSheetText") }
+
+/// The text settles where its lines stand in this pass, so answers placed after it stand where the
+/// lines are drawn.
+@c_fn("perch_page_layout")
+pub fn page_layout(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { EditorWork } {
+        if page_class() is .Some(c) { Editors.super_layout(me, c) }
+        if home_of(me) is .Some(home) { place_rows(home) }
+    }
+}
+
+@c_fn("perch_page_size")
+pub fn page_resized(me: mac.Obj, _cmd: objc.ObjcSel, move size: objc.CgSize) {
+    provide { EditorWork } {
+        let other = (size.width - Views.frame(me).size.width).abs() > 0.5
+        if page_class() is .Some(c) { Kinds.super_resize(me, c, size) }
+        if !other { return }
+        if home_of(me) is .Some(home) { fit_text(home) }
+    }
+}
+
+@c_fn("perch_page_down")
+pub fn page_down(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        if event is .Some(e) { if Touches.clicks(e) == 2 && makes_subtotal(me, e) { return } }
+        if page_class() is .Some(c) { Pages.super_down(me, c, event) }
+    }
+}
+
+/// A double click where an empty line's answer would be makes that line a subtotal.
+priv fn makes_subtotal(me: mac.Obj, event: mac.Obj) -> bool needs { EditorWork } {
+    let .Some(home) = home_of(me) else { return false }
+    let (x, y) = place_in(me, event)
+    if x < divider_of(home, Views.bounds(home).size.width) { return false }
+    let .Some(at) = row_start(me, y) else { return false }
+    let row = in_sheet<Option<(u64, Range)>>(home) { mut s =>
+        let line = line_at(s.starts, at)
+        match line_range(s.starts, line, s.total) { .Some(r) => .Some((line, r)), .None => .None }
+    }
+    let .Some(.Some((line, r))) = row else { return false }
+    if !std.text.trim(part_of(me, r)).is_empty() { return false }
+    caret_to(home, line)
+    subtotal_in(home)
+    true
+}
+
+@c_fn("perch_page_moved")
+pub fn page_moved(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        if page_class() is .Some(c) { Pages.super_moved(me, c, event) }
+        let (.Some(e), .Some(home)) = (event, home_of(me)) else { return }
+        rest_at(home, .Some(place_in(me, e)))
+    }
+}
+
+@c_fn("perch_page_away")
+pub fn page_away(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        if page_class() is .Some(c) { Pages.super_away(me, c, event) }
+        if home_of(me) is .Some(home) { rest_at(home, .None) }
+    }
+}
+
+/// The app's commands on top of what the text view offers itself.
+@c_fn("perch_page_menu")
+pub fn page_menu(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) -> Option<mac.Obj> {
+    provide { EditorWork } {
+        let own: Option<mac.Obj> = match page_class() { .Some(c) => Kinds.super_menu(me, c, event), .None => .None }
+        let (.Some(e), .Some(home)) = (event, home_of(me)) else { return own }
+        let menu = own ?? Faces.later_freed(mac.Class.fresh(Pages.menu_cls()))
+        let (x, y) = place_in(me, e)
+        let chip = chip_range(home, me, x, y)
+        let _ = in_sheet<()>(home, { mut s => s.asked = chip })
+        add_commands(home, menu, chip is .Some(_))
+        .Some(menu)
+    }
+}
+
+priv fn add_commands(home: mac.Obj, menu: mac.Obj, on_chip: bool) needs { EditorWork } {
+    let at: i64 = 0
+    for c in in_sheet<Vec<Command>>(home, { mut s => s.menu.clone() }) ?? [] {
+        if c.on_chip && !on_chip { continue }
+        let item = Pages.init_item(Views.alloc(Pages.item_cls()), word(c.title), sel(c"perchChose:"), word(c.key))
+        Fields.set_target(item, .Some(home))
+        Pages.set_number(item, c.number)
+        Pages.insert(menu, item, at)
+        mac.Value.release(item)
+        at += 1
+        if c.gap { Pages.insert(menu, Pages.gap(Pages.item_cls()), at); at += 1 }
+    }
+}
+
+@c_fn("perch_sheet_chose")
+pub fn sheet_chose(me: mac.Obj, _cmd: objc.ObjcSel, item: Option<mac.Obj>) {
+    provide { Pages, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        if item is .Some(i) { line_of(me).say(.Chose, Pages.number(i)) }
+    }
+}
+
+/// The chip under a place of the text. A click on its right half falls behind it.
+priv fn chip_range(home: mac.Obj, text: mac.Obj, x: f64, y: f64) -> Option<Range> needs { EditorWork } {
+    let at = Typing.place_at(text, objc.CgPoint.new(x, y))
+    let marks = in_sheet<Vec<u64>>(home, { mut s => s.marks.clone() }) ?? []
+    for m in [at, at - std.num.min(at, 1)] { if marks.contains(m) { return .Some(Range { start: m, count: 1 }) } }
+    .None
+}
+
+/// What Escape finishes: the stretch before the caret that is the start of a name, such as "monthly
+/// re" for "monthly rent".
+@c_fn("perch_page_stretch")
+pub fn page_stretch(me: mac.Obj, _cmd: objc.ObjcSel) -> Range {
+    provide { EditorWork } {
+        if name_started(me) is .Some(r) { return r }
+        match page_class() { .Some(c) => Pages.super_stretch(me, c), .None => Range {} }
+    }
+}
+
+priv fn name_started(me: mac.Obj) -> Option<Range> needs { EditorWork } {
+    let .Some(home) = home_of(me) else { return .None }
+    let chosen = Typing.chosen(me)
+    if chosen.count != 0 { return .None }
+    let .Some((start, names)) = in_sheet<(u64, Vec<str>)>(home, { mut s => (s.starts[line_at(s.starts, chosen.start)], s.names.clone()) }) else { return .None }
+    if chosen.start < start { return .None }
+    let long = chosen.start - start
+    let .Some(from) = finish_start(part_of(me, Range { start, count: long }), names) else { return .None }
+    if from > long { return .None }
+    .Some(Range { start: start + from, count: long - from })
+}
+
+@c_fn("perch_page_kinds")
+pub fn page_kinds(me: mac.Obj, _cmd: objc.ObjcSel) -> mac.Obj {
+    provide { EditorWork } {
+        let own: Option<mac.Obj> = match page_class() { .Some(c) => .Some(Pages.super_kinds(me, c)), .None => .None }
+        with_ours(me, own)
+    }
+}
+
+@c_fn("perch_page_drops")
+pub fn page_drops(me: mac.Obj, _cmd: objc.ObjcSel) -> mac.Obj {
+    provide { EditorWork } {
+        let own: Option<mac.Obj> = match page_class() { .Some(c) => .Some(Pages.super_drops(me, c)), .None => .None }
+        with_ours(me, own)
+    }
+}
+
+/// What the text view takes from the clipboard, with lines that have chips first.
+priv fn with_ours(me: mac.Obj, own: Option<mac.Obj>) -> mac.Obj needs { EditorWork } {
+    let out = mac.Value.new_array(mac.Value.array_cls())
+    if our_kind(me) is .Some(k) { mac.Value.push(out, word(k)) }
+    for o in mac.items_of(own) { mac.Value.push(out, o) }
+    out
+}
+
+priv fn our_kind(me: mac.Obj) -> Option<str> needs { EditorWork } {
+    let .Some(home) = home_of(me) else { return .None }
+    in_sheet<str>(home, { mut s => s.kind.clone() })
+}
+
+/// An answer dragged from the answers goes in where it is dropped.
+@c_fn("perch_page_drop")
+pub fn page_drop(me: mac.Obj, _cmd: objc.ObjcSel, info: Option<mac.Obj>) -> bool {
+    provide { EditorWork } {
+        if info is .Some(i) { if dropped(me, i) is .Some(done) { return done } }
+        match page_class() { .Some(c) => Pages.super_drop(me, c, info), .None => false }
+    }
+}
+
+priv fn dropped(me: mac.Obj, info: mac.Obj) -> Option<bool> needs { EditorWork } {
+    let (.Some(home), .Some(kind), .Some(c)) = (home_of(me), our_kind(me), answer_class()) else { return .None }
+    let .Some(from) = Boards.source(info) else { return .None }
+    if !mac.Value.is_kind(from, c) { return .None }
+    let .Some(text) = Boards.text(Boards.dragged(info), word(kind)) else { return .None }
+    let at = Typing.place_at(me, Views.from_view(me, Boards.drop_place(info), .None))
+    .Some(paste_lines(home, whole_text(text), Range { start: at, count: 0 }))
+}
+
+/// Chips are copied as chips for a sheet and as their answers for other apps.
+@c_fn("perch_page_give")
+pub fn page_give(me: mac.Obj, _cmd: objc.ObjcSel, board: Option<mac.Obj>, kinds: Option<mac.Obj>) -> bool {
+    provide { EditorWork } {
+        if board is .Some(b) { if give_chips(me, b) { return true } }
+        match page_class() { .Some(c) => Pages.super_give(me, c, board, kinds), .None => false }
+    }
+}
+
+priv fn give_chips(me: mac.Obj, board: mac.Obj) -> bool needs { EditorWork } {
+    let (.Some(home), .Some(kind), .Some(storage)) = (home_of(me), our_kind(me), Typing.storage(me)) else { return false }
+    let r = Typing.chosen(me)
+    let chips = tokens_in(storage, r, in_sheet<Vec<u64>>(home, { mut s => s.marks.clone() }) ?? [])
+    if !chips.any({ c => !c.id.is_empty() }) { return false }
+    let text = part_of(me, r)
+    put_texts(board, [(kind, as_stored(text, chips)), (PLAIN.clone(), as_shown(text, chips))])
+    true
+}
+
+@c_fn("perch_page_take")
+pub fn page_take(me: mac.Obj, _cmd: objc.ObjcSel, board: Option<mac.Obj>, kind: Option<mac.Obj>) -> bool {
+    provide { EditorWork } {
+        if board is .Some(b) { if taken(me, b, mac.str_of(kind)) is .Some(done) { return done } }
+        match page_class() { .Some(c) => Pages.super_take(me, c, board, kind), .None => false }
+    }
+}
+
+priv fn taken(me: mac.Obj, board: mac.Obj, asked: str) -> Option<bool> needs { EditorWork } {
+    let (.Some(home), .Some(kind)) = (home_of(me), our_kind(me)) else { return .None }
+    if asked != kind { return .None }
+    let .Some(text) = Boards.text(board, word(kind)) else { return .None }
+    .Some(paste_lines(home, whole_text(text), Typing.change_range(me)))
+}
+
+fn sheet_text_class() -> Option<objc.ObjcClass> needs { Pages, Typing, Kinds, mac.Class, objc.Runtime } {
+    if page_class() is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Typing.cls(), c"PerchSheetText") else { return .None }
+    let _ = Kinds.add_plain(made, sel(c"layout"), Pages.layout(), c"v@:")
+    let _ = Kinds.add_size(made, sel(c"setFrameSize:"), Pages.resized(), c"v@:{CGSize=dd}")
+    let _ = Kinds.add_with(made, sel(c"mouseDown:"), Pages.down(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseMoved:"), Pages.moved(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseExited:"), Pages.away(), c"v@:@")
+    let _ = Kinds.add_menu(made, sel(c"menuForEvent:"), Pages.menu(), c"@@:@")
+    let _ = Pages.add_stretch(made, sel(c"rangeForUserCompletion"), Pages.stretch(), c"{_NSRange=QQ}@:")
+    let _ = Pages.add_text_list(made, sel(c"readablePasteboardTypes"), Pages.kinds(), c"@@:")
+    let _ = Pages.add_text_list(made, sel(c"acceptableDragTypes"), Pages.drops(), c"@@:")
+    let _ = Kinds.add_ask(made, sel(c"performDragOperation:"), Pages.drop(), c"B@:@")
+    let _ = Pages.add_give(made, sel(c"writeSelectionToPasteboard:types:"), Pages.give(), c"B@:@@")
+    let _ = Pages.add_give(made, sel(c"readSelectionFromPasteboard:type:"), Pages.take(), c"B@:@@")
+    mac.Class.register(made)
+    .Some(made)
+}

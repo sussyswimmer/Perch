@@ -1,0 +1,123 @@
+/// The text of a sheet as the editor keeps it: lines broken by a newline and nothing else, and one
+/// mark for each chip. macOS counts text in UTF-16 units, so every place here does too.
+namespace mac_views
+
+/// Stands for a chip in the text, the way macOS marks anything that is not a letter.
+pub const CHIP_MARK: str = "\u{FFFC}"
+
+/// The line breaks of other apps, the longest first.
+priv const BREAKS: [str; 5] = ["\r\n", "\r", "\u{2028}", "\u{2029}", "\u{0085}"]
+
+/// True when text from elsewhere breaks its lines in another way, or holds a mark that no chip
+/// stands behind, or a NUL, which would end the text early on its way out again.
+pub fn needs_cleaning(text: str) -> bool {
+    text.contains(CHIP_MARK) || text.contains("\0") || BREAKS.any({ b => text.contains(b) })
+}
+
+/// The same text with one newline for each break and no stray marks.
+pub fn clean_lines(text: str) -> str {
+    if !needs_cleaning(text) { return text.clone() }
+    let out = text.replace(CHIP_MARK, "").replace("\0", "")
+    for b in BREAKS { out = out.replace(b, "\n") }
+    out
+}
+
+/// How long a text is in UTF-16 units.
+pub fn units_of(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() { n += units_at(text.byte(i)) }
+    n
+}
+
+/// What one byte of a text adds to its length in UTF-16: the first byte of a letter counts one, and
+/// one more when the letter needs four bytes, as a smiley does.
+priv fn units_at(b: u8) -> u64 { if b >= 0xF0 { 2 } else if b & 0xC0 != 0x80 { 1 } else { 0 } }
+
+/// Where each line of a text starts. There is always a first line.
+pub fn line_starts(text: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let at: u64 = 0
+    for i in 0..text.len() {
+        at += units_at(text.byte(i))
+        if text.byte(i) == 10 { out.push(at) }
+    }
+    out
+}
+
+/// The line a place falls on.
+pub fn line_at(starts: [u64], place: u64) -> u64 {
+    if starts.is_empty() { return 0 }
+    let low: u64 = 0
+    let high = starts.len() - 1
+    while low < high {
+        let middle = (low + high + 1) / 2
+        if starts[middle] <= place { low = middle } else { high = middle - 1 }
+    }
+    low
+}
+
+/// A line without its newline, in a text of `total` units.
+pub fn line_range(starts: [u64], line: u64, total: u64) -> Option<Range> {
+    if line >= starts.len() { return .None }
+    let start = std.num.min(starts[line], total)
+    let end = if line + 1 < starts.len() { starts[line + 1] - 1 } else { total }
+    .Some(Range { start, count: std.num.max(std.num.min(end, total), start) - start })
+}
+
+/// The lines a selection touches, as the first one and the one after the last. Nothing when nothing
+/// is selected. A selection that ends right behind a newline does not touch the line after it.
+pub fn lines_touched(starts: [u64], r: Range) -> Option<(u64, u64)> {
+    if r.count == 0 { return .None }
+    let first = line_at(starts, r.start)
+    .Some((first, std.num.max(first, line_at(starts, r.start + r.count - 1)) + 1))
+}
+
+/// Where the chips of a line stand, counted from its start.
+pub fn marks_in(line: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let unit: u64 = 0
+    let n = line.len()
+    for i in 0..n {
+        if line.byte(i) == 0xEF && i + 2 < n && line.byte(i + 1) == 0xBF && line.byte(i + 2) == 0xBC { out.push(unit) }
+        unit += units_at(line.byte(i))
+    }
+    out
+}
+
+/// A number for each line that changes when the line does.
+pub fn line_sums(text: str) -> Vec<u64> { [text_sum(l) for l in text.split("\n")] }
+
+/// A number for a piece of text. Two different texts have two different numbers, near enough.
+fn text_sum(text: str) -> u64 { std.hash.fnv1a_from(0xCBF2_9CE4_8422_2325, std.bytes.of_str(text)) }
+
+/// For each new line the old one it was, so that an answer stays with its line until the next ones
+/// are worked out. Lines above and below a change are the ones they were; between them the first
+/// stay the first, and what is left over is new.
+pub fn follow(old: [u64], new: [u64]) -> Vec<Option<u64>> {
+    let most = std.num.min(old.len(), new.len())
+    let head: u64 = 0
+    while head < most && old[head] == new[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < most - head && old[old.len() - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
+    let out: Vec<Option<u64>> = []
+    for i in 0..new.len() {
+        out.push(if i < head { .Some(i) }
+            else if i >= new.len() - tail { .Some(old.len() - (new.len() - i)) }
+            else if i < old.len() - tail { .Some(i) }
+            else { .None })
+    }
+    out
+}
+
+/// A heading starts with a hash and a space. New text on such a line is written large at once.
+pub fn is_heading(line: str) -> bool {
+    let t = std.text.trim(line)
+    t == "#" || t.starts_with("# ")
+}
+
+/// How many units at the start of a heading are its marks, which are quieter than its words.
+pub fn heading_marks(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && (line.byte(n) == 35 || line.byte(n) == 32) { n += 1 }
+    n
+}

@@ -27,7 +27,7 @@ pub struct Keeper {
     priv guarded: bool
 }
 
-pub layer Keeping = { Reading, Tasks, mac.Pipe, Processes, std.sys.SystemProcess, std.sys.SystemFs }
+pub layer Keeping = { mac.Class, objc.Runtime, Reading, Tasks, mac.Pipe, Processes, std.sys.SystemProcess, std.sys.SystemFs }
 
 /// Reads what an earlier run still held. `undo` are the shell lines saved under `tweaks.undo`.
 pub fn Keeper.load(folder: str, undo: [str]) -> Keeper needs { std.sys.Fs } {
@@ -117,7 +117,7 @@ pub const TWEAKS_GUARD: str = "pid=\"$$1\"\nscript=\"$$2\"\nwhile kill -0 \"$$pi
 
 /// Starts a shell helper that outlives Perch. It gets Perch's process id as `$$1` and `file` as
 /// `$$2`, and nothing of Perch's surroundings but `path` to find its tools. False when it did not start.
-pub fn guard(name: str, script: str, file: str, path: str) -> bool needs { Tasks, mac.Pipe, Basic, Processes } {
+pub fn guard(name: str, script: str, file: str, path: str) -> bool needs { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic, Processes } {
     let how = Start {
         program: "/bin/sh"
         args: ["-c", script.clone(), name.clone(), "${own_pid()}", file.clone()]

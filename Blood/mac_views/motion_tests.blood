@@ -1,0 +1,36 @@
+namespace mac_views
+
+test "the bars share the width with two points between them" {
+    let (wide, places) = bar_places(5, 28.0)
+    assert wide == 4.0
+    assert places == [2.0, 8.0, 14.0, 20.0, 26.0]
+    assert bar_places(0, 28.0).1.is_empty()
+    // Too narrow for all of them: each keeps a point of width.
+    assert bar_places(20, 10.0).0 == 1.0
+}
+
+test "no two bars next to each other move alike, and each pass ends where it began" {
+    for i in 0..8 {
+        let (heights, seconds, _) = bar_motion(i)
+        assert heights[0] == heights[heights.len() - 1]
+        assert seconds >= 1.9 && seconds < 3.0
+        assert heights != bar_motion(i + 1).0
+    }
+    assert bar_motion(2).2 == 1.0
+}
+
+test "the drifting picture never shows its edge" {
+    let (w, h): (f64, f64) = (300.0, 200.0)
+    for t in [drift_ends(w, h).0, drift_ends(w, h).1] {
+        // Half of what it grew by is more than what it moved.
+        assert (t.m[0] - 1.0) * w / 2.0 >= t.m[12].abs()
+        assert (t.m[5] - 1.0) * h / 2.0 >= t.m[13].abs()
+    }
+}
+
+test "the film fits on a small screen and is never larger than it was drawn" {
+    assert film_fit(3000.0, 2000.0) == 1.0
+    assert film_fit(1440.0, 796.0) == 0.875
+    assert film_fit(516.0, 2000.0) == 0.5
+    assert film_fit(0.0, 0.0) == 0.05
+}

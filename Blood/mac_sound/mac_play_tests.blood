@@ -126,7 +126,7 @@ test "a closed player is not opened by asking" {
 
 extern service MakeEvent {
     @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
-    fn other(c: objc.ObjcClass, kind: u64, at: objc.CgPoint, flags: u64, time: f64, window: i64, context: Option<mac.Obj>, subtype: i16, data: i64, more: i64) -> Option<mac.Obj>
+    fn other(c: objc.ObjcClass, kind: u64, move at: objc.CgPoint, flags: u64, time: f64, window: i64, context: Option<mac.Obj>, subtype: i16, data: i64, more: i64) -> Option<mac.Obj>
     @objc("CGEvent") fn plain(e: mac.Obj) -> Option<mac.Obj>
 }
 

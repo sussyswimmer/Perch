@@ -1,0 +1,322 @@
+/// Perch's film on the first launch and after an update: a black plate in the middle of the
+/// dimmed screen, over everything. It can always be skipped and never keeps the screen waiting.
+namespace mac_views
+
+/// The size the film was drawn for, in points. The file has twice as many pixels.
+pub const FILM_WIDTH: f64 = 840.0
+pub const FILM_HEIGHT: f64 = 800.0
+priv const FILM_CORNER: f64 = 26.0
+
+/// A film that is playing. Once it is over the number names nothing and the calls do nothing.
+@derive(Copy, Eq, Show)
+pub struct Film { pub number: u64 = 0 }
+
+/// `movie` and `still` are paths. With `reduce`, for a user who asked macOS for less motion, the
+/// still stands for a moment instead of the film.
+pub struct FilmSpec { pub movie: str, pub still: str = "", pub reduce: bool = false }
+
+pub extern service Films {
+    @objc_class("NSPanel") fn panel_cls() -> objc.ObjcClass
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_panel(o: mac.Obj, move r: objc.CgRect, style: u64, backing: u64, later: bool) -> mac.Obj
+    @objc("setOpaque:") fn set_solid(w: mac.Obj, on: bool)
+    @objc("setBackgroundColor:") fn set_ground(w: mac.Obj, color: mac.Obj)
+    @objc("setHasShadow:") fn set_shadow(w: mac.Obj, on: bool)
+    @objc("setReleasedWhenClosed:") fn set_released(w: mac.Obj, on: bool)
+    @objc("setContentView:") fn set_content(w: mac.Obj, v: mac.Obj)
+    @objc("setIgnoresMouseEvents:") fn set_clickless(w: mac.Obj, on: bool)
+    @objc("setAlphaValue:") fn set_alpha(w: mac.Obj, share: f64)
+    @objc("orderFrontRegardless") fn bring(w: mac.Obj)
+    @objc("orderOut:") fn hide(w: mac.Obj, sender: Option<mac.Obj>)
+    @objc("makeKeyWindow") fn take_keys(w: mac.Obj)
+    @objc("animator") fn slowly(w: mac.Obj) -> mac.Obj
+    @objc_class("NSAnimationContext") fn pace_cls() -> objc.ObjcClass
+    @objc("beginGrouping") fn begin(c: objc.ObjcClass)
+    @objc("endGrouping") fn end(c: objc.ObjcClass)
+    @objc("currentContext") fn pace(c: objc.ObjcClass) -> mac.Obj
+    @objc("setDuration:") fn set_seconds(pace: mac.Obj, v: f64)
+    @objc("mainScreen") fn screen(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("visibleFrame") fn room(s: mac.Obj) -> objc.CgRect
+    @objc("backingScaleFactor") fn sharpness(s: mac.Obj) -> f64
+    @objc_class("NSEvent") fn event_cls() -> objc.ObjcClass
+    @objc("addLocalMonitorForEventsMatchingMask:handler:") fn watch_keys(c: objc.ObjcClass, kinds: u64, f: objc.ObjcBlock<fn(mac.Obj) -> Option<mac.Obj>>) -> Option<mac.Obj>
+    @objc("removeMonitor:") fn stop_keys(c: objc.ObjcClass, watch: mac.Obj)
+    @objc_block("repeatable") fn on_key(f: (mac.Obj) -> Option<mac.Obj>) -> objc.ObjcBlock<fn(mac.Obj) -> Option<mac.Obj>>
+    @objc("keyCode") fn key(event: mac.Obj) -> u16
+    @c_symbol("perch_film_keys") fn may_have_keys() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+    @c_symbol("perch_film_step") fn step() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_film_ended") fn ended() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_film_clicked") fn clicked() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+pub extern service Players {
+    @objc_class("AVPlayer") fn cls() -> objc.ObjcClass
+    @objc("playerWithURL:") fn make(c: objc.ObjcClass, url: mac.Obj) -> mac.Obj
+    @objc("setMuted:") fn set_muted(p: mac.Obj, on: bool)
+    @objc("setAllowsExternalPlayback:") fn set_elsewhere(p: mac.Obj, on: bool)
+    @objc("setPreventsDisplaySleepDuringVideoPlayback:") fn set_keeps_awake(p: mac.Obj, on: bool)
+    @objc("setActionAtItemEnd:") fn set_at_end(p: mac.Obj, act: i64)
+    @objc("play") fn play(p: mac.Obj)
+    @objc("pause") fn pause(p: mac.Obj)
+    @objc("currentItem") fn item(p: mac.Obj) -> Option<mac.Obj>
+    @objc("status") fn status(item: mac.Obj) -> i64
+    @objc_class("AVPlayerLayer") fn layer_cls() -> objc.ObjcClass
+    @objc("playerLayerWithPlayer:") fn layer(c: objc.ObjcClass, p: mac.Obj) -> mac.Obj
+    @objc("setVideoGravity:") fn set_fit(l: mac.Obj, name: mac.Obj)
+}
+
+/// What a playing film holds. All of it is owned here and given back in `close_film`.
+@derive(Copy)
+struct Showing {
+    panel: mac.Obj
+    view: mac.Obj
+    player: Option<mac.Obj> = .None
+    keys: Option<mac.Obj> = .None
+    line: Line = Line {}
+    /// The end has begun; later ends do nothing.
+    ending: bool = false
+}
+
+priv const CHECK: i64 = 1
+priv const LIMIT: i64 = 2
+priv const STILL_OVER: i64 = 3
+priv const FADE: i64 = 4
+priv const CLOSE: i64 = 5
+priv const ESCAPE: u16 = 53
+
+/// How much smaller than drawn the plate is on a screen with this much room.
+pub fn film_fit(room_width: f64, room_height: f64) -> f64 {
+    ((room_height - 96.0) / FILM_HEIGHT).min((room_width - 96.0) / FILM_WIDTH).min(1.0).max(0.05)
+}
+
+@c_fn("perch_film_keys")
+pub fn film_keys(_me: mac.Obj, _cmd: objc.ObjcSel) -> bool { true }
+
+@c_fn("perch_film_clicked")
+pub fn film_clicked(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) {
+    provide { Films, Players, Later, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime } { end_in(film_of(me), true) }
+}
+
+@c_fn("perch_film_ended")
+pub fn film_ended(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { Films, Players, Later, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime } { end_in(film_of(me), false) }
+}
+
+@c_fn("perch_film_step")
+pub fn film_step(me: mac.Obj, _cmd: objc.ObjcSel, arg: Option<mac.Obj>) {
+    provide { Films, Players, Later, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime } {
+        let .Some(n) = arg else { return }
+        let film = film_of(me)
+        match mac.Value.i64_of(n) {
+            1 => if film_failed(film) { end_in(film, true) }
+            2 => end_in(film, true)
+            3 => end_in(film, false)
+            4 => fade_film(film, mac.recall(me, c"perchQuick") != 0)
+            _ => close_film(film)
+        }
+    }
+}
+
+/// Plays the film on the screen with the keys. `Finished` comes to `box` once its window is gone.
+/// Escape or a click skips it. Nothing when there is no such film or no screen, and then no note
+/// comes. For the loop only.
+pub fn play_film(spec: FilmSpec, box: mac.Inbox, mark: u32) -> Option<Film> needs { Films, Players, Touches, Kinds, Views, Layers, Motions, Later, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(url) = mac.file_url(spec.movie) else { return .None }
+    let .Some(screen) = Films.screen(mac.Windows.screen_cls()) else { return .None }
+    let .Some(panel) = film_panel(mac.Windows.frame(screen)) else { return .None }
+    let .Some(view) = film_view(mac.Windows.frame(screen).size) else { mac.Value.release(panel); return .None }
+    Films.set_content(panel, view)
+    let player: Option<mac.Obj> = if spec.reduce { .None } else { .Some(mac.Value.retain(film_player(url))) }
+    build_plate(view, screen, player, spec)
+    let s = Showing { panel, view, player, line: line_to(box, mark) }
+    if !hold(view, s) { drop_showing(s); return .None }
+    let film = film_of(view)
+    Films.bring(panel)
+    Films.take_keys(panel)
+    fade(panel, 1.0, 0.3)
+    watch_escape(film)
+    start_film(view, player)
+    .Some(film)
+}
+
+/// Ends the film: at once when `quick`, otherwise after the mark has stood for a moment. Nothing
+/// happens when it is ending already. For the loop only.
+pub fn end_film(f: Film, quick: bool) needs { Films, Players, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } { end_in(f, quick) }
+
+fn film_of(view: mac.Obj) -> Film needs { mac.Class, mac.Value, objc.Runtime } { Film { number: mac.recall(view, c"perchState").to_u64() } }
+
+fn film_panel(frame: objc.CgRect) -> Option<mac.Obj> needs { Films, Kinds, Views, Layers, mac.Windows, mac.Class, objc.Runtime } {
+    let .Some(c) = film_panel_class() else { return .None }
+    // Borderless, and it takes the keys without making Perch the active app.
+    let w = Films.init_panel(Views.alloc(c), frame, 128, 2, false)
+    Films.set_solid(w, false)
+    Films.set_ground(w, color_of(Ink { alpha: 0.0 }))
+    Films.set_shadow(w, false)
+    mac.Windows.set_level(w, 25)
+    // On every Space, still, out of the window cycle, over full-screen apps.
+    mac.Windows.set_behavior(w, 1 | 16 | 64 | 256)
+    Films.set_released(w, false)
+    Films.set_alpha(w, 0.0)
+    .Some(w)
+}
+
+fn film_panel_class() -> Option<objc.ObjcClass> needs { Films, Kinds, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchFilmPanel") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Films.panel_cls(), c"PerchFilmPanel") else { return .None }
+    let _ = Kinds.add_know(made, sel(c"canBecomeKeyWindow"), Films.may_have_keys(), c"B@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+fn film_view(size: objc.CgSize) -> Option<mac.Obj> needs { Films, Touches, Kinds, Views, mac.Class, objc.Runtime } {
+    let .Some(c) = film_view_class() else { return .None }
+    let v = Views.init(Views.alloc(c), objc.CgRect.new(0.0, 0.0, size.width, size.height))
+    Views.set_layered(v, true)
+    .Some(v)
+}
+
+fn film_view_class() -> Option<objc.ObjcClass> needs { Films, Touches, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchFilm") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchFilm") else { return .None }
+    let _ = Kinds.add_ask(made, sel(c"acceptsFirstMouse:"), Touches.first(), c"B@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseDown:"), Films.clicked(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchStep:"), Films.step(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchEnded:"), Films.ended(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+fn film_player(url: mac.Obj) -> mac.Obj needs { Players } {
+    let p = Players.make(Players.cls(), url)
+    Players.set_muted(p, true)
+    Players.set_elsewhere(p, false)
+    Players.set_keeps_awake(p, false)
+    Players.set_at_end(p, 1)
+    p
+}
+
+/// The dimmed screen, and on it the plate with its hairline edge and no shadow.
+fn build_plate(view: mac.Obj, screen: mac.Obj, player: Option<mac.Obj>, spec: FilmSpec) needs { Films, Players, Views, Layers, Motions, mac.Windows, mac.Value, mac.Text } {
+    let .Some(root) = Views.layer(view) else { return }
+    let (frame, room) = (mac.Windows.frame(screen), Films.room(screen))
+    let fit = film_fit(room.size.width, room.size.height)
+    let box = objc.CgRect.new(0.0, 0.0, FILM_WIDTH * fit, FILM_HEIGHT * fit)
+    hush()
+    let veil = new_layer(root, objc.CgRect.new(0.0, 0.0, frame.size.width, frame.size.height))
+    Layers.set_ground(veil, .Some(flat(Ink { rgb: 0, alpha: 0.35 })))
+    let holder = new_layer(root, box)
+    Layers.set_middle(holder, objc.CgPoint.new(room.origin.x + room.size.width / 2.0 - frame.origin.x, room.origin.y + room.size.height / 2.0 - frame.origin.y))
+    let plate = new_layer(holder, box)
+    Layers.set_ground(plate, .Some(flat(Ink { rgb: 0 })))
+    Layers.set_corner(plate, FILM_CORNER)
+    Layers.set_curve(plate, word("continuous"))
+    Layers.set_clips(plate, true)
+    Layers.set_edge(plate, 1.0)
+    Layers.set_edge_ink(plate, .Some(flat(Ink { alpha: 0.1 })))
+    let film = film_layer(player, spec.still)
+    Layers.set_frame(film, box)
+    Layers.set_sharpness(film, Films.sharpness(screen))
+    Layers.add(plate, film)
+    settle()
+    if player is .Some(_) { grow_plate(holder) }
+}
+
+fn film_layer(player: Option<mac.Obj>, still: str) -> mac.Obj needs { Players, Layers, mac.Value, mac.Text } {
+    if player is .Some(p) {
+        let l = Players.layer(Players.layer_cls(), p)
+        Players.set_fit(l, word("AVLayerVideoGravityResizeAspect"))
+        return l
+    }
+    let l = Layers.make(Layers.cls())
+    show_picture(l, .File(still.clone()))
+    Layers.set_fit(l, word("resizeAspect"))
+    l
+}
+
+/// The plate settles in as the screen dims.
+fn grow_plate(holder: mac.Obj) needs { Layers, Motions, mac.Value, mac.Text } {
+    let grow = Motions.make(Motions.spring_cls(), word("transform.scale"))
+    Motions.set_from(grow, mac.real(0.96))
+    Motions.set_to(grow, mac.real(1.0))
+    Motions.set_stiffness(grow, 260.0)
+    Motions.set_damping(grow, 28.0)
+    Motions.set_seconds(grow, Motions.settles(grow))
+    Layers.animate(holder, grow, word("grow"))
+}
+
+fn start_film(view: mac.Obj, player: Option<mac.Obj>) needs { Players, Later, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(p) = player else { step_later(view, STILL_OVER, 1.4); return }
+    if Players.item(p) is .Some(item) { listen(view, c"perchEnded:", "AVPlayerItemDidPlayToEndTimeNotification", .Some(item)) }
+    Players.play(p)
+    // A film that cannot play ends at once, and none keeps the screen waiting.
+    step_later(view, CHECK, 1.5)
+    step_later(view, LIMIT, 9.0)
+}
+
+/// Escape skips the film whichever of Perch's windows has the keys.
+fn watch_escape(f: Film) needs { Films, Players, Later, mac.Class, mac.Value, mac.Text, objc.Runtime, objc.BlockSys, objc.BlockRuntime } {
+    let block = Films.on_key() { e =>
+        if Films.key(e) != ESCAPE { return .Some(e) }
+        end_in(f, true)
+        .None
+    }
+    // macOS keeps a copy of the block until the watch is taken back.
+    let watch = Films.watch_keys(Films.event_cls(), 1024, block)
+    objc.block_release(move block)
+    let .Some(w) = watch else { return }
+    let .Some(s) = look_in<Showing>(f.number) else { return }
+    s.keys = .Some(mac.Value.retain(w))
+    put_back<Showing>(f.number, s)
+}
+
+fn film_failed(f: Film) -> bool needs { Players } {
+    let .Some(s) = look_in<Showing>(f.number) else { return false }
+    let .Some(p) = s.player else { return false }
+    let .Some(item) = Players.item(p) else { return false }
+    Players.status(item) == 2
+}
+
+/// Holds the mark a moment unless skipped, then fades everything out.
+fn end_in(f: Film, quick: bool) needs { Films, Players, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(s) = look_in<Showing>(f.number) else { return }
+    if s.ending { return }
+    s.ending = true
+    let keys = s.keys
+    s.keys = .None
+    put_back<Showing>(f.number, s)
+    stop_listening(s.view)
+    drop_steps(s.view)
+    if keys is .Some(k) { Films.stop_keys(Films.event_cls(), k); mac.Value.release(k) }
+    Films.set_clickless(s.panel, true)
+    mac.remember(s.view, c"perchQuick", if quick { 1 } else { 0 })
+    if quick { fade_film(f, true) } else { step_later(s.view, FADE, 0.35) }
+}
+
+fn fade_film(f: Film, quick: bool) needs { Films, Later, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(s) = look_in<Showing>(f.number) else { return }
+    let seconds = if quick { 0.25 } else { 0.5 }
+    fade(s.panel, 0.0, seconds)
+    step_later(s.view, CLOSE, seconds)
+}
+
+fn fade(panel: mac.Obj, goal: f64, seconds: f64) needs { Films } {
+    Films.begin(Films.pace_cls())
+    Films.set_seconds(Films.pace(Films.pace_cls()), seconds)
+    Films.set_alpha(Films.slowly(panel), goal)
+    Films.end(Films.pace_cls())
+}
+
+fn close_film(f: Film) needs { Films, Players, Later, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+    let .Some(s) = look_in<Showing>(f.number) else { return }
+    Films.hide(s.panel, .None)
+    if s.player is .Some(p) { Players.pause(p) }
+    let_go<Showing>(s.view)
+    let line = s.line
+    drop_showing(s)
+    line.say(.Finished, 0)
+}
+
+fn drop_showing(s: Showing) needs { mac.Value } {
+    if s.player is .Some(p) { mac.Value.release(p) }
+    mac.Value.release(s.view)
+    mac.Value.release(s.panel)
+}

@@ -1,0 +1,47 @@
+/// Keys a native text view hands to the app instead of using them itself.
+namespace mac_views
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Key { Return, Escape, Tab, BackTab, Up, Down, Left, Right, PageUp, PageDown, Top, Bottom, Backspace, Delete, NewLine }
+
+/// What macOS calls each key once the input method has had its turn, so a Return that confirms a
+/// Japanese word never gets here. `NewLine` is Return with Option or Control held.
+priv fn commands(k: Key) -> Vec<str> {
+    match k {
+        .Return => ["insertNewline:"]
+        .Escape => ["cancelOperation:", "cancel:"]
+        .Tab => ["insertTab:"]
+        .BackTab => ["insertBacktab:"]
+        .Up => ["moveUp:"]
+        .Down => ["moveDown:"]
+        .Left => ["moveLeft:"]
+        .Right => ["moveRight:"]
+        .PageUp => ["scrollPageUp:", "pageUp:"]
+        .PageDown => ["scrollPageDown:", "pageDown:"]
+        .Top => ["moveToBeginningOfDocument:", "scrollToBeginningOfDocument:"]
+        .Bottom => ["moveToEndOfDocument:", "scrollToEndOfDocument:"]
+        .Backspace => ["deleteBackward:"]
+        .Delete => ["deleteForward:"]
+        .NewLine => ["insertNewlineIgnoringFieldEditor:", "insertLineBreak:"]
+    }
+}
+
+/// The key behind one of macOS's commands.
+pub fn key_named(command: str) -> Option<Key> {
+    std.Variants.values<Key>().find({ k => commands(k).contains(command) })
+}
+
+/// The key of a `Pressed` note.
+pub fn key_of(h: Heard) -> Option<Key> {
+    if h.said != .Pressed || h.detail < 0 { return .None }
+    std.Variants.at<Key>(h.detail.to_u64())
+}
+
+/// A set of keys in one number.
+fn bits_of(keys: [Key]) -> i64 {
+    let out: i64 = 0
+    for k in keys { out = out | (1i64 << std.arena.Ordinal.index(k).to_i64()) }
+    out
+}
+
+fn among(k: Key, bits: i64) -> bool { bits & (1i64 << std.arena.Ordinal.index(k).to_i64()) != 0 }

@@ -1,0 +1,42 @@
+namespace mac_views
+
+test "a place counted from the top is turned for AppKit and back" {
+    let at = Spot { x: 10.0, y: 20.0, width: 100.0, height: 30.0 }
+    assert at.turned(200.0) == Spot { x: 10.0, y: 150.0, width: 100.0, height: 30.0 }
+    assert at.turned(200.0).turned(200.0) == at
+    assert at.scaled(2.0) == Spot { x: 20.0, y: 40.0, width: 200.0, height: 60.0 }
+    assert at.inset(4.0) == Spot { x: 14.0, y: 24.0, width: 92.0, height: 22.0 }
+    assert at.inset(40.0).height == 0.0
+}
+
+test "a place macOS would stop at is refused" {
+    assert Spot {}.sound()
+    assert !Spot { x: std.f64.NAN }.sound()
+    assert !Spot { width: -1.0 }.sound()
+    assert !Spot { height: std.f64.INFINITY }.sound()
+}
+
+test "the right and bottom edges belong to the neighbor" {
+    let at = Spot { x: 10.0, y: 20.0, width: 100.0, height: 30.0 }
+    assert at.holds(10.0, 20.0) && at.holds(109.9, 49.9)
+    assert !at.holds(110.0, 30.0) && !at.holds(30.0, 50.0) && !at.holds(std.f64.NAN, 30.0)
+}
+
+test "a color comes apart into its parts" {
+    assert Ink { rgb: 0xFF8000, alpha: 0.5 }.parts() == (1.0, 128.0 / 255.0, 0.0, 0.5)
+    assert Ink { alpha: 7.0 }.parts() == (1.0, 1.0, 1.0, 1.0)
+    assert clamp01(std.f64.NAN) == 0.0 && clamp01(-1.0) == 0.0 && clamp01(0.25) == 0.25
+}
+
+test "rounded corners are counted from the bottom as Core Animation does" {
+    assert Corners {}.bits() == 15
+    assert Corners { bottom_left: false, bottom_right: false }.bits() == 12
+    assert Corners { top_left: false, top_right: false }.bits() == 3
+}
+
+test "a picture too large for the graphics chip is made smaller in proportion" {
+    assert texture_size(1600, 900) == (1600, 900)
+    assert texture_size(8192, 4096) == (4096, 2048)
+    assert texture_size(1, 100_000) == (1, 4096)
+    assert texture_size(0, 0) == (0, 0)
+}

@@ -1,0 +1,159 @@
+/// The system's text view and the scroll view around it, as the editor of a sheet uses them.
+namespace mac_views
+
+pub extern service Typing {
+    @objc_class("NSTextView") fn cls() -> objc.ObjcClass
+    @objc("textViewUsingTextLayoutManager:") fn make(c: objc.ObjcClass, on: bool) -> mac.Obj
+    @objc("textStorage") fn storage(t: mac.Obj) -> Option<mac.Obj>
+    @objc("textContainer") fn container(t: mac.Obj) -> Option<mac.Obj>
+    @objc("undoManager") fn undo(t: mac.Obj) -> Option<mac.Obj>
+    @objc("isUndoing") fn undoing(u: mac.Obj) -> bool
+    @objc("isRedoing") fn redoing(u: mac.Obj) -> bool
+    @objc("removeAllActions") fn forget_all(u: mac.Obj)
+    @objc("breakUndoCoalescing") fn end_step(t: mac.Obj)
+    @objc("unmarkText") fn unmark(t: mac.Obj)
+    @objc("updateDragTypeRegistration") fn take_drags(t: mac.Obj)
+    @objc("setDefaultParagraphStyle:") fn set_room(t: mac.Obj, s: mac.Obj)
+    @objc("setTypingAttributes:") fn set_looks(t: mac.Obj, d: mac.Obj)
+    @objc("setSelectedTextAttributes:") fn set_chosen_looks(t: mac.Obj, d: mac.Obj)
+    @objc("setInsertionPointColor:") fn set_caret_ink(t: mac.Obj, c: mac.Obj)
+    @objc("setTextContainerInset:") fn set_margin(t: mac.Obj, move s: objc.CgSize)
+    @objc("setMinSize:") fn set_least(t: mac.Obj, move s: objc.CgSize)
+    @objc("setMaxSize:") fn set_most(t: mac.Obj, move s: objc.CgSize)
+    @objc("setLineFragmentPadding:") fn set_padding(c: mac.Obj, v: f64)
+    @objc("setSize:") fn set_size(c: mac.Obj, move s: objc.CgSize)
+    @objc("size") fn size(c: mac.Obj) -> objc.CgSize
+    @objc("selectedRange") fn chosen(t: mac.Obj) -> Range
+    @objc("rangeForUserTextChange") fn change_range(t: mac.Obj) -> Range
+    @objc("scrollRangeToVisible:") fn show_range(t: mac.Obj, move r: Range)
+    @objc("shouldChangeTextInRange:replacementString:") fn may_change(t: mac.Obj, move r: Range, text: mac.Obj) -> bool
+    @objc("didChangeText") fn changed(t: mac.Obj)
+    @objc("insertText:replacementRange:") fn insert(t: mac.Obj, text: mac.Obj, move r: Range)
+    @objc("characterIndexForInsertionAtPoint:") fn place_at(t: mac.Obj, move p: objc.CgPoint) -> u64
+    @objc("visibleRect") fn in_sight(v: mac.Obj) -> objc.CgRect
+    @objc("setNeedsLayout:") fn set_loose(v: mac.Obj, on: bool)
+
+    @objc("string") fn string(t: mac.Obj) -> mac.Obj
+    @objc("substringWithRange:") fn part(text: mac.Obj, move r: Range) -> mac.Obj
+    @objc("lineRangeForRange:") fn row_of(text: mac.Obj, move r: Range) -> Range
+    @objc("dataUsingEncoding:allowLossyConversion:") fn encoded(text: mac.Obj, kind: u64, loose: bool) -> Option<mac.Obj>
+    @objc("beginEditing") fn open(s: mac.Obj)
+    @objc("endEditing") fn close(s: mac.Obj)
+    @objc("setAttributes:range:") fn dress(s: mac.Obj, looks: mac.Obj, move r: Range)
+    @objc("addAttributes:range:") fn dress_more(s: mac.Obj, looks: mac.Obj, move r: Range)
+    @objc("addAttribute:value:range:") fn add_look(s: mac.Obj, name: mac.Obj, value: mac.Obj, move r: Range)
+    @objc("attribute:atIndex:effectiveRange:") fn look(s: mac.Obj, name: mac.Obj, at: u64, range: u64) -> Option<mac.Obj>
+    @objc("setAttributedString:") fn set_all(s: mac.Obj, rich: mac.Obj)
+    @objc("replaceCharactersInRange:withAttributedString:") fn swap(s: mac.Obj, move r: Range, rich: mac.Obj)
+    @objc_class("NSMutableAttributedString") fn rich_cls() -> objc.ObjcClass
+
+    @objc_class("NSScrollView") fn scroll_cls() -> objc.ObjcClass
+    @objc("setBorderType:") fn set_frame_kind(s: mac.Obj, kind: u64)
+    @objc("setScrollerStyle:") fn set_bar_kind(s: mac.Obj, kind: i64)
+    @objc("setDocumentView:") fn set_page(s: mac.Obj, v: mac.Obj)
+
+    @objc("isVisible") fn seen(w: mac.Obj) -> bool
+    @objc("mouseLocationOutsideOfEventStream") fn pointer_in(w: mac.Obj) -> objc.CgPoint
+    @objc("ignoresMouseEvents") fn passes_clicks(w: mac.Obj) -> bool
+    @objc("windowNumber") fn window_number(w: mac.Obj) -> i64
+    @objc_class("NSWindow") fn window_cls() -> objc.ObjcClass
+    @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") fn window_at(c: objc.ObjcClass, move p: objc.CgPoint, below: i64) -> i64
+    @objc_class("NSEvent") fn event_cls() -> objc.ObjcClass
+    @objc("mouseLocation") fn pointer(c: objc.ObjcClass) -> objc.CgPoint
+    @objc("doubleClickInterval") fn double_time(c: objc.ObjcClass) -> f64
+    fn beep() = "NSBeep"
+    /// Turns one of the many switches of a view on or off. Every name given here takes one yes or no.
+    fn flip(o: mac.Obj, s: objc.ObjcSel, on: bool) = "objc_msgSend"
+}
+
+/// What the text view does by itself and what it leaves alone. "---" must stay three hyphens and
+/// quotes must stay straight: both mean something in a sheet.
+fn set_switches(t: mac.Obj) needs { Typing, objc.Runtime } {
+    for s in [c"setRichText:", c"setImportsGraphics:", c"setAutomaticQuoteSubstitutionEnabled:", c"setAutomaticDashSubstitutionEnabled:",
+        c"setAutomaticTextReplacementEnabled:", c"setAutomaticSpellingCorrectionEnabled:", c"setAutomaticLinkDetectionEnabled:",
+        c"setAutomaticDataDetectionEnabled:", c"setContinuousSpellCheckingEnabled:", c"setGrammarCheckingEnabled:",
+        c"setSmartInsertDeleteEnabled:", c"setDrawsBackground:", c"setHorizontallyResizable:"] { Typing.flip(t, sel(s), false) }
+    for s in [c"setAllowsUndo:", c"setUsesFindBar:", c"setIncrementalSearchingEnabled:", c"setVerticallyResizable:"] { Typing.flip(t, sel(s), true) }
+}
+
+/// The text view of a sheet, before it has text. Kept until the loop is done with this turn.
+fn new_sheet_text(c: objc.ObjcClass, label: str) -> mac.Obj needs { Typing, Fields, Styles, Faces, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let t = Typing.make(c, true)
+    set_switches(t)
+    Typing.take_drags(t)
+    Fields.set_font(t, BODY.font())
+    Fields.set_ink(t, color_of(SHEET_INK))
+    Typing.set_room(t, room_of(.None))
+    Typing.set_looks(t, base_looks(false))
+    let chosen = mac.Value.new_dict(mac.Value.dict_cls())
+    mac.Value.put(chosen, color_of(CHOSEN), word("NSBackgroundColor"))
+    Typing.set_chosen_looks(t, chosen)
+    Typing.set_caret_ink(t, color_of(SHEET_INK))
+    Typing.set_margin(t, objc.CgSize.new(SHEET_LEFT, 16.0))
+    if Typing.container(t) is .Some(box) {
+        Typing.set_padding(box, 0.0)
+        Typing.flip(box, sel(c"setWidthTracksTextView:"), false)
+    }
+    Views.set_springs(t, 2)
+    Typing.set_least(t, objc.CgSize.new(0.0, 0.0))
+    Typing.set_most(t, objc.CgSize.new(ENDLESS, ENDLESS))
+    Views.set_label(t, .Some(word(label)))
+    t
+}
+
+/// As tall as a text can get: the largest number macOS's sizes hold.
+const ENDLESS: f64 = 1.7976931348623157e308
+
+/// The scroll view of a sheet, owned by the caller. Its bar shows while it scrolls.
+fn new_scroll(page: mac.Obj) -> mac.Obj needs { Typing, Views, objc.Runtime } {
+    let s = Views.init(Views.alloc(Typing.scroll_cls()), objc.CgRect.zero())
+    Typing.flip(s, sel(c"setDrawsBackground:"), false)
+    Typing.set_frame_kind(s, 0)
+    Typing.flip(s, sel(c"setHasVerticalScroller:"), true)
+    Typing.flip(s, sel(c"setHasHorizontalScroller:"), false)
+    Typing.flip(s, sel(c"setAutohidesScrollers:"), true)
+    Typing.set_bar_kind(s, 1)
+    Typing.set_page(s, page)
+    if Views.content(s) is .Some(clip) { Typing.flip(clip, sel(c"setPostsBoundsChangedNotifications:"), true) }
+    s
+}
+
+/// All of a text macOS holds, also when it has a NUL or half a letter in it, which then comes as
+/// another sign of the same length.
+fn whole_text(text: mac.Obj) -> str needs { Typing, mac.Value } {
+    let .Some(data) = Typing.encoded(text, 4, true) else { return "" }
+    std.text.from_utf8_lossy(mac.bytes_of(.Some(data)))
+}
+
+/// Part of what a text view or its storage holds. Empty when the text is shorter.
+fn part_of(holder: mac.Obj, r: Range) -> str needs { Typing, mac.Value } {
+    let text = Typing.string(holder)
+    let n = mac.Value.byte_count(text)
+    if r.count == 0 || r.start > n || r.count > n - r.start { return "" }
+    whole_text(Typing.part(text, r))
+}
+
+pub extern service Boards {
+    @objc_class("NSPasteboard") fn cls() -> objc.ObjcClass
+    @objc("generalPasteboard") fn general(c: objc.ObjcClass) -> mac.Obj
+    @objc("declareTypes:owner:") fn declare(b: mac.Obj, kinds: mac.Obj, owner: Option<mac.Obj>) -> i64
+    @objc("setString:forType:") fn put(b: mac.Obj, text: mac.Obj, kind: mac.Obj) -> bool
+    @objc("stringForType:") fn text(b: mac.Obj, kind: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSPasteboardItem") fn item_cls() -> objc.ObjcClass
+    @objc_class("NSDraggingItem") fn drag_cls() -> objc.ObjcClass
+    @objc("initWithPasteboardWriter:") fn init_drag(o: mac.Obj, item: mac.Obj) -> mac.Obj
+    @objc("setDraggingFrame:contents:") fn set_drag_picture(o: mac.Obj, move at: objc.CgRect, picture: Option<mac.Obj>)
+    @objc("beginDraggingSessionWithItems:event:source:") fn drag(v: mac.Obj, items: mac.Obj, event: mac.Obj, source: mac.Obj) -> Option<mac.Obj>
+    @objc("draggingPasteboard") fn dragged(info: mac.Obj) -> mac.Obj
+    @objc("draggingSource") fn source(info: mac.Obj) -> Option<mac.Obj>
+    @objc("draggingLocation") fn drop_place(info: mac.Obj) -> objc.CgPoint
+}
+
+/// What plain text is called on the clipboard.
+const PLAIN: str = "public.utf8-plain-text"
+
+/// Puts texts on a clipboard under their names, in place of what was there.
+fn put_texts(board: mac.Obj, texts: [(str, str)]) needs { Boards, mac.Value, mac.Text } {
+    let _ = Boards.declare(board, mac.array_of([word(t.0) for t in texts]), .None)
+    for t in texts { let _ = Boards.put(board, word(t.1), word(t.0)) }
+}

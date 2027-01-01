@@ -1,0 +1,135 @@
+/// What the editor of a sheet shows: the looks of its text, and for each line what stands beside it.
+namespace mac_views
+
+/// How a stretch of a line looks. Text nothing is said about is in the full white of the mark.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Part {
+    /// Words and tags, a step back from the figures.
+    Soft
+    /// Signs, small words of a sum, comments.
+    Dim
+    /// A label.
+    Strong
+    /// A heading, with its own size and room around it.
+    Heading
+    /// The dashes of a divider, which give way to the rule drawn in their place.
+    Hidden
+}
+
+/// A stretch of a line, counted from its start in UTF-16 units.
+@derive(Copy, Eq, Show)
+pub struct Paint { pub at: u64, pub count: u64, pub part: Part }
+
+/// What a name on a line stands for, shown when the pointer rests on it.
+@derive(Eq, Show)
+pub struct Meaning { pub at: u64, pub count: u64, pub text: str }
+
+/// What a line is, for what is drawn beside it: a divider is a rule, a subtotal is ruled off.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum RowKind { Plain, Heading, Divider, Subtotal }
+
+/// Everything that is shown for one line, once it is worked out.
+@derive(Eq, Show)
+pub struct SheetLine {
+    /// The line's id as the sheet's file writes it in a chip, in capitals.
+    pub id: str = ""
+    pub kind: RowKind = .Plain
+    pub answer: Option<str> = .None
+    /// What Copy gives, when it is not the answer as shown.
+    pub copy: Option<str> = .None
+    /// What a chip for this line becomes when it is unlinked: text that reads back as the same
+    /// amount.
+    pub plain: str = ""
+    pub paint: Vec<Paint> = []
+    pub meanings: Vec<Meaning> = []
+}
+
+/// A command the app adds on top of the text's own menu.
+@derive(Eq, Show)
+pub struct Command {
+    pub title: str
+    /// Comes back with `Chose`.
+    pub number: i64
+    /// Its key with Command held, shown beside it; a capital letter means Shift as well.
+    pub key: str = ""
+    /// Only there when a chip is under the click.
+    pub on_chip: bool = false
+    /// A line follows it.
+    pub gap: bool = false
+}
+
+/// The colors of a sheet, from the film's kit.
+const SHEET_INK: Ink = Ink { rgb: 0xF4F3EF }
+const SOFT: Ink = Ink { alpha: 0.68 }
+const DIM: Ink = Ink { alpha: 0.56 }
+const RULE: Ink = Ink { alpha: 0.12 }
+const FAINT: Ink = Ink { alpha: 0.26 }
+const WASH: Ink = Ink { alpha: 0.09 }
+const CHOSEN: Ink = Ink { alpha: 0.14 }
+const CONTROL_GROUND: Ink = Ink { alpha: 0.06 }
+const LIFTED: Ink = Ink { rgb: 0x303030 }
+
+const BODY: Face = Face { size: 15.0, cut: .Digits }
+const LABEL: Face = Face { size: 15.0, weight: .Semibold, cut: .Digits }
+const HEADING: Face = Face { size: 19.0, weight: .Semibold }
+const ANSWER: Face = Face { size: 15.0, weight: .Medium, cut: .Digits }
+const SUBTOTAL: Face = Face { size: 15.0, weight: .Semibold, cut: .Digits }
+/// A heading is tracked in, as the film's headings are.
+const HEADING_TRACKING: f64 = -0.665
+
+pub extern service Styles {
+    @objc_class("NSMutableParagraphStyle") fn cls() -> objc.ObjcClass
+    @objc("setLineSpacing:") fn set_between(s: mac.Obj, v: f64)
+    @objc("setParagraphSpacing:") fn set_after(s: mac.Obj, v: f64)
+    @objc("setParagraphSpacingBefore:") fn set_before(s: mac.Obj, v: f64)
+}
+
+/// The room around a line. A divider stays on one row however many dashes it has: its rule is drawn
+/// on the first row.
+fn room_of(part: Option<Part>) -> mac.Obj needs { Styles, Faces, Fields, mac.Class } {
+    let s = mac.Class.fresh(Styles.cls())
+    Styles.set_between(s, 3.0)
+    Styles.set_after(s, if part == .Some(.Heading) { 10.0 } else { 8.0 })
+    if part == .Some(.Heading) { Styles.set_before(s, 4.0) }
+    if part == .Some(.Hidden) { Fields.set_cut(s, 2) }
+    Faces.later_freed(s)
+}
+
+/// The looks of text nothing is said about, or of a heading.
+fn base_looks(heading: bool) -> mac.Obj needs { Styles, Faces, Fields, Layers, mac.Class, mac.Value, mac.Text } {
+    let d = looks_of(if heading { HEADING } else { BODY }, SHEET_INK)
+    mac.Value.put(d, room_of(if heading { .Some(.Heading) } else { .None }), word("NSParagraphStyle"))
+    if heading { mac.Value.put(d, mac.real(HEADING_TRACKING), word("NSKern")) }
+    d
+}
+
+/// What a stretch adds to the looks it already has.
+fn added_looks(part: Part) -> mac.Obj needs { Styles, Faces, Fields, Layers, mac.Class, mac.Value, mac.Text } {
+    if part == .Heading { return base_looks(true) }
+    let d = mac.Value.new_dict(mac.Value.dict_cls())
+    match part {
+        .Strong => mac.Value.put(d, LABEL.font(), word("NSFont"))
+        .Soft => mac.Value.put(d, color_of(SOFT), word("NSColor"))
+        .Hidden => {
+            mac.Value.put(d, color_of(Ink { rgb: 0, alpha: 0.0 }), word("NSColor"))
+            mac.Value.put(d, room_of(.Some(.Hidden)), word("NSParagraphStyle"))
+        }
+        _ => mac.Value.put(d, color_of(DIM), word("NSColor"))
+    }
+    d
+}
+
+/// A number for how a line is colored: it changes when its text, its kind or a stretch does, and is
+/// never 0, which stands for a line that was not colored yet.
+@overflow(wrap)
+fn paint_sum(text: u64, line: SheetLine) -> u64 {
+    let n = text ^ 0x9E37_79B9_7F4A_7C15
+    let mix: fn(u64, u64) -> u64 = { a, b => (a ^ b).wrapping_mul(0x100_0000_01B3) }
+    n = mix(n, std.arena.Ordinal.index(line.kind))
+    for p in line.paint {
+        n = mix(n, p.at)
+        n = mix(n, p.count)
+        n = mix(n, std.arena.Ordinal.index(p.part) + 7)
+    }
+    if n == 0 { 1 } else { n }
+}

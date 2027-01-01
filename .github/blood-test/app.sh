@@ -37,6 +37,9 @@ S=$(at Safari || at "Launchpad" || true); echo "Safari at ${S:-nowhere}"
 if [ -n "$S" ]; then
   read -r X Y <<<"$S"
   puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover
+  # The window turns away from the mouse above the bar, and must still hear that the pointer left.
+  for d in 30 60 120 300; do puppet move "$X" $((Y-d)); sleep 0.1; done; sleep 0.6; shot left
+  puppet move "$X" "$Y"; sleep 0.5
   puppet rclick "$X" "$Y"; sleep 1.2; shot menu; puppet key esc; sleep 0.6
   check "runs after a menu" pgrep -x Perch
   puppet click "$X" "$Y"; for i in $(seq 1 20); do pgrep -x Safari >/dev/null && break; sleep 0.5; done

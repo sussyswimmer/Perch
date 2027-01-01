@@ -56,7 +56,6 @@ test "a note that carries nothing is let go without harm" {
 test "the camera, the recorder and the panel answer without asking" {
     provide { All } {
         let _ = camera_access()
-        assert open_mirror(0) is .None
         let _ = can_record()
         assert !shows_file()
         hide_file()

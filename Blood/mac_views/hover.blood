@@ -1,0 +1,68 @@
+/// A view that only watches the pointer. Clicks go through it.
+///
+/// For places where `ui` cannot know: over a native view, or while Perch's window is not in front.
+namespace mac_views
+
+pub extern service Hovers {
+    @objc_class("NSTrackingArea") fn cls() -> objc.ObjcClass
+    @objc("initWithRect:options:owner:userInfo:") fn init(o: mac.Obj, move r: objc.CgRect, options: u64, owner: mac.Obj, info: Option<mac.Obj>) -> mac.Obj
+    @objc("addTrackingArea:") fn add(v: mac.Obj, area: mac.Obj)
+    @objc("locationInWindow") fn place(event: mac.Obj) -> objc.CgPoint
+    @c_symbol("perch_hover_over") fn over() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_hover_away") fn away() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_hover_moved") fn moved() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+@c_fn("perch_hover_over")
+pub fn hover_over(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe, objc.Runtime } { line_of(me).say(.Over, 0) }
+}
+
+@c_fn("perch_hover_away")
+pub fn hover_away(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe, objc.Runtime } { line_of(me).say(.Away, 0) }
+}
+
+@c_fn("perch_hover_moved")
+pub fn hover_moved(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { Hovers, Views, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        let .Some(e) = event else { return }
+        let (x, y) = place_in(me, e)
+        line_of(me).say(.At, pack(x, y))
+    }
+}
+
+/// Where an event happened in a view, from its top left corner.
+fn place_in(v: mac.Obj, event: mac.Obj) -> (f64, f64) needs { Hovers, Views } {
+    let p = Views.from_view(v, Hovers.place(event), .None)
+    (p.x, if Views.flipped(v) { p.y } else { Views.bounds(v).size.height - p.y })
+}
+
+/// A new watcher, not yet in a window: `Over` and `Away` come to `box`, and with `moves` also `At`
+/// with the place from the top left. It works whichever app is in front. For the loop only.
+pub fn hover(moves: bool, box: mac.Inbox, mark: u32) -> Option<Native> needs { Hovers, PassBodies, Kinds, Views, mac.Class, mac.Value, objc.Runtime } {
+    let .Some(c) = hover_class() else { return .None }
+    let v = Views.init(Views.alloc(c), objc.CgRect.zero())
+    tie(v, line_to(box, mark))
+    watch_pointer(v, moves)
+    .Some(native(v))
+}
+
+/// Entering and leaving, always, in whatever part of the view shows; moves when asked.
+fn watch_pointer(v: mac.Obj, moves: bool) needs { Hovers, Views, mac.Value } {
+    let options: u64 = 0x01 | 0x80 | 0x200 | (if moves { 2 } else { 0 })
+    let area = Hovers.init(Views.alloc(Hovers.cls()), objc.CgRect.zero(), options, v, .None)
+    Hovers.add(v, area)
+    mac.Value.release(area)
+}
+
+fn hover_class() -> Option<objc.ObjcClass> needs { Hovers, PassBodies, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchHover") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchHover") else { return .None }
+    let _ = Kinds.add_hit(made, sel(c"hitTest:"), PassBodies.hit(), c"@@:{CGPoint=dd}")
+    let _ = Kinds.add_with(made, sel(c"mouseEntered:"), Hovers.over(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseExited:"), Hovers.away(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseMoved:"), Hovers.moved(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}

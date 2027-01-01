@@ -1,0 +1,38 @@
+/// Calls that come after a while, and macOS's notifications. Both end with the object that asked.
+namespace mac_views
+
+pub extern service Later {
+    @objc("performSelector:withObject:afterDelay:inModes:") fn call(o: mac.Obj, s: objc.ObjcSel, arg: Option<mac.Obj>, seconds: f64, modes: mac.Obj)
+    @objc("cancelPreviousPerformRequestsWithTarget:") fn drop_all(c: objc.ObjcClass, o: mac.Obj)
+    @objc("cancelPreviousPerformRequestsWithTarget:selector:object:") fn drop_one(c: objc.ObjcClass, o: mac.Obj, s: objc.ObjcSel, arg: Option<mac.Obj>)
+    @objc_class("NSObject") fn cls() -> objc.ObjcClass
+    @objc_class("NSNotificationCenter") fn center_cls() -> objc.ObjcClass
+    @objc("defaultCenter") fn center(c: objc.ObjcClass) -> mac.Obj
+    @objc("addObserver:selector:name:object:") fn listen(center: mac.Obj, me: mac.Obj, s: objc.ObjcSel, name: mac.Obj, about: Option<mac.Obj>)
+    @objc("removeObserver:") fn stop_all(center: mac.Obj, me: mac.Obj)
+    @objc("object") fn about(note: mac.Obj) -> Option<mac.Obj>
+}
+
+/// Calls `perchStep:` on `o` with `step` after `seconds`, also while a menu is open or a window is
+/// being resized. The object is kept alive until then.
+fn step_later(o: mac.Obj, step: i64, seconds: f64) needs { Later, mac.Value, mac.Text, objc.Runtime } {
+    Later.call(o, sel(c"perchStep:"), .Some(mac.int(step)), seconds, mac.array_of([word("kCFRunLoopCommonModes")]))
+}
+
+/// As `step_later`, but takes back the same step asked for before, so only the last one comes.
+fn step_once(o: mac.Obj, step: i64, seconds: f64) needs { Later, mac.Value, mac.Text, objc.Runtime } {
+    drop_step(o, step)
+    step_later(o, step, seconds)
+}
+
+fn drop_step(o: mac.Obj, step: i64) needs { Later, mac.Value, objc.Runtime } {
+    Later.drop_one(Later.cls(), o, sel(c"perchStep:"), .Some(mac.int(step)))
+}
+
+fn drop_steps(o: mac.Obj) needs { Later } { Later.drop_all(Later.cls(), o) }
+
+fn listen(o: mac.Obj, call: std.ffi.CStr, name: str, about: Option<mac.Obj>) needs { Later, mac.Text, mac.Value, objc.Runtime } {
+    Later.listen(Later.center(Later.center_cls()), o, sel(call), word(name), about)
+}
+
+fn stop_listening(o: mac.Obj) needs { Later } { Later.stop_all(Later.center(Later.center_cls()), o) }

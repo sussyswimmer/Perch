@@ -252,3 +252,17 @@ test "while the dock is edited a tile takes no click, and its button removes it"
     w.input_with(mut s, .Up { x: second + 3.0, y: top + 3.0 }, shown, heard)
     assert ids(s.dock) == ["a"]
 }
+
+test "only the bar takes clicks, and above it what the pointer brought up" {
+    let s = with([icon("a", SAFARI), icon("b", MAIL)])
+    let p = prefs.Table.new()
+    let size = s.window_size(p)
+    let (bar, kept) = s.solid(p)
+    assert bar.x == MARGIN_X && bar.w == size.w - 2.0 * MARGIN_X && bar.y == headroom(p, s.icon_size(p))
+    assert bar.y + bar.h <= size.h && kept.y + kept.h == bar.y && kept.h == 28.0
+    p.set_flag(prefs.SHOW_SPACES, false)
+    p.set_flag(prefs.MAGNIFY, false)
+    assert s.solid(p).1.h == 0.0
+    s.editing = true
+    assert s.solid(p).0.y == headroom(p, s.icon_size(p)) - 28.0
+}

@@ -1,0 +1,83 @@
+/// The numbers here came out of the Swift line field, run with the same sizes and times.
+namespace mac_views
+
+priv fn level() -> LineSpec { LineSpec { shape: .Level, size: 0.7, x: 0.3, y: 0.6, lines: 5, gap: 10.0, light: .Drift, rest: 0.2, mirror: true, inked: true } }
+
+/// Each distance times one to seven in turn, as one number for the whole grid.
+priv fn weight(g: Grid) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..g.data.len() { sum += g.data[i].to_f64() * (i % 7 + 1).to_f64() }
+    sum / g.data.len().to_f64()
+}
+
+priv fn close(got: [f64], want: [f64]) -> bool {
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() { if !near(got[i], want[i]) { return false } }
+    true
+}
+
+test "the bird's back runs where it ran in the Swift version" {
+    let g = grid_for(LineSpec {}, 640, 400, 2.0)
+    assert g.across == 162 && g.down == 102 && g.data.len() == 162 * 102 * 2
+    assert close([g.cell, g.unit, g.right, g.left, g.view_right, g.view_left], [4.0, 2.5, -24.0, 75.091115, -128.0, 167.572011])
+    assert near(weight(g), 72.550177)
+    let (d, s) = g.sample(333.3, 121.7)
+    assert near(d, 31.32) && near(s, -5.32)
+}
+
+test "a level line, seen in a mirror, runs where it ran" {
+    let g = grid_for(level(), 640, 400, 2.0)
+    assert close([g.cell, g.unit, g.right, g.left, g.view_right, g.view_left], [4.0, 3.5, -24.0, 80.0, -54.857143, 128.0])
+    assert near(weight(g), 327.914912)
+    let (d, s) = g.sample(333.3, 121.7)
+    assert near(d, 33.8) && near(s, 32.771429)
+}
+
+test "the lights stand where they stood at that moment" {
+    let lamp = Lamp { s: 12.0, d: 5.0, gain: 0.5 }
+    assert close(light_rows(LineSpec {}, grid_for(LineSpec {}, 640, 400, 2.0), 8.52, lamp), [
+        -234.563828, 39.127716, 24.0, 17.0, 117.917885, 8.430913, 22.0, 14.0, 34.945377, 32.478283, 18.0, 11.0, 12.0, 5.0, 26.0, 16.0
+        0.090931, 0.427375, 0.334030, 0.5
+    ])
+    assert close(light_rows(level(), grid_for(level(), 640, 400, 2.0), 8.52, lamp), [
+        -239.080002, 39.548374, 24.0, 17.0, 110.800003, 9.146746, 22.0, 14.0, 33.080002, 32.694511, 18.0, 11.0, 12.0, 5.0, 26.0, 16.0
+        0.135945, 0.947550, 0.744499, 0.5
+    ])
+}
+
+test "without light every pool is dark, also the pointer's" {
+    let p = LineSpec { light: .Off, ..LineSpec {} }
+    assert light_rows(p, grid_for(p, 64, 40, 1.0), 3.0, Lamp { gain: 1.0 }) == [0.0 for _ in 0..20]
+}
+
+test "the shader takes nine rows, the switches among them" {
+    let g = grid_for(level(), 640, 400, 2.0)
+    let u = line_uniforms(level(), g, 640, 400, 8.52, 3, Lamp {})
+    assert u.len() == 36
+    let first: Vec<f32> = [640.0, 400.0, 4.0, 3.5, 162.0, 102.0, 8.52, 3.0, 5.0, -10.98, 10.0]
+    for i in 0..first.len() { assert near(u[i].to_f64(), first[i].to_f64()) }
+    assert near(u[11].to_f64(), 0.0289906)
+    assert u[12] == 1.0 && u[13] == 1.0 && u[14] == 1.0 && u[15] == 0.0
+    // Light that follows the pointer leaves the drifting pools dim.
+    assert line_uniforms(LineSpec {}, g, 640, 400, 0.0, 0, Lamp {})[14] == 0.0
+}
+
+test "a field with no lines draws one, and one with no height does not divide by zero" {
+    let none = LineSpec { lines: 0, size: 0.0, ..LineSpec {} }
+    let g = grid_for(none, 64, 40, 2.0)
+    assert g.unit > 0.0 && weight(g).is_finite()
+    assert line_uniforms(none, g, 64, 40, 0.0, 0, Lamp {})[8] == 1.0
+}
+
+test "a place outside the view reads the edge of the grid" {
+    let g = grid_for(LineSpec {}, 64, 40, 2.0)
+    for p in [g.sample(-500.0, -500.0), g.sample(9000.0, 9000.0)] { assert p.0.is_finite() && p.1.is_finite() }
+}
+
+test "lines move unless the user asked macOS for less motion" {
+    assert moves(LineSpec {})
+    assert !moves(LineSpec { reduce: true, ..LineSpec {} })
+    assert !moves(LineSpec { light: .Still, ..LineSpec {} })
+    assert !moves(LineSpec { light: .Off, ..LineSpec {} })
+    assert near(still_time(LineSpec {}), 8.52)
+}

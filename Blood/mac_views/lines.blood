@@ -1,0 +1,229 @@
+/// The lines of the Perch film: where they run and where the light is, worked out from the time
+/// alone. `lines_view.blood` draws them.
+namespace mac_views
+
+/// The line of the bird's back, level to the right and falling away to the left; or a level line.
+@derive(Copy, Eq, Show)
+pub enum LineShape { Rise, Level }
+
+/// Light that drifts by itself, light that follows the pointer, light that stands, or none.
+@derive(Copy, Eq, Show)
+pub enum LineLight { Drift, Pointer, Still, Off }
+
+@derive(Copy, Eq, Show)
+pub struct LineSpec {
+    pub shape: LineShape = .Rise
+    /// Height of the shape (100 units) as a share of the view's height.
+    pub size: f64 = 0.5
+    pub x: f64 = 0.5
+    pub y: f64 = 0.5
+    pub lines: u64 = 7
+    pub gap: f64 = 12.75
+    pub light: LineLight = .Pointer
+    pub speed: f64 = 0.6
+    pub rest: f64 = 0.12
+    pub mirror: bool = false
+    /// Black ink on a light ground.
+    pub inked: bool = false
+    /// The user asked macOS for less motion: one still picture.
+    pub reduce: bool = false
+}
+
+/// One straight piece of the line.
+@derive(Copy)
+struct Piece { x: f64, y: f64, dx: f64, dy: f64, square: f64, length: f64, start: f64 }
+
+/// Distance from the line (positive above it) and length along it, on a grid of cells, in pixels.
+/// The shader reads between the cells, so a coarse grid is enough.
+struct Grid {
+    data: Vec<f32>
+    across: u64
+    down: u64
+    cell: f64
+    unit: f64
+    right: f64
+    left: f64
+    view_right: f64
+    view_left: f64
+}
+
+/// The corners of the line in a view of `width` by `height` pixels; `u` is one unit, `reach` far
+/// enough to leave the view on both sides.
+fn line_points(p: LineSpec, width: f64, height: f64, u: f64, reach: f64) -> Vec<(f64, f64)> {
+    let cx = (if p.mirror { 1.0 - p.x } else { p.x }) * width
+    let cy = p.y * height
+    if p.shape == .Level { return [(cx + reach, cy), (cx, cy), (cx - reach, cy)] }
+    let at: fn(f64, f64, f64, f64, f64) -> (f64, f64) = { ux, uy, cx, cy, u => (cx + (ux - 64.0) * u, cy - (uy - 80.0) * u) }
+    let out: Vec<(f64, f64)> = [(cx + reach, cy), at(64.0, 80.0, cx, cy, u)]
+    for i in 1..25 {
+        let (bx, by) = bend(i.to_f64() / 24.0)
+        out.push(at(bx, by, cx, cy, u))
+    }
+    out.push(at(9.0, 31.0, cx, cy, u))
+    let dx: f64 = -18.0
+    let dy: f64 = -14.0
+    let l = (dx * dx + dy * dy).sqrt()
+    out.push(at(9.0 + dx / l * (reach / u), 31.0 + dy / l * (reach / u), cx, cy, u))
+    out
+}
+
+/// The curve of the bird's back.
+fn bend(t: f64) -> (f64, f64) {
+    let v = 1.0 - t
+    let (a, b, c, d) = (v * v * v, 3.0 * v * v * t, 3.0 * v * t * t, t * t * t)
+    (a * 64.0 + b * 52.0 + c * 40.0 + d * 27.0, a * 80.0 + b * 80.0 + c * 62.0 + d * 45.0)
+}
+
+fn pieces_of(points: [(f64, f64)]) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let total = 0.0
+    for k in 0..points.len() - 1 {
+        let (a, b) = (points[k], points[k + 1])
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+        let square = (dx * dx + dy * dy).max(0.000000001)
+        out.push(Piece { x: a.0, y: a.1, dx, dy, square, length: square.sqrt(), start: total })
+        total += square.sqrt()
+    }
+    out
+}
+
+/// The height of the line above `x`, and the length along it there.
+fn height_at(line: [Piece], x: f64) -> (f64, f64) {
+    for p in line {
+        if x <= p.x && x >= p.x + p.dx {
+            let h = if p.dx == 0.0 { 0.0 } else { (x - p.x) / p.dx }
+            return (p.y + p.dy * h, p.start + p.length * h)
+        }
+    }
+    let last = line[line.len() - 1]
+    if x > line[0].x { (line[0].y, 0.0) } else { (last.y + last.dy, last.start + last.length) }
+}
+
+/// Distance to the nearest piece, and the length along the line there.
+fn nearest(line: [Piece], x: f64, y: f64) -> (f64, f64) {
+    let best = std.f64.INFINITY
+    let along: f64 = 0.0
+    for p in line {
+        let (ax, ay) = (x - p.x, y - p.y)
+        let h = ((ax * p.dx + ay * p.dy) / p.square).max(0.0).min(1.0)
+        let (qx, qy) = (ax - p.dx * h, ay - p.dy * h)
+        let dd = qx * qx + qy * qy
+        if dd < best {
+            best = dd
+            along = p.start + h * p.length
+        }
+    }
+    (best.sqrt(), along)
+}
+
+/// Works the grid out for a view of `width` by `height` pixels on a screen of `scale`.
+fn grid_for(p: LineSpec, width: u64, height: u64, scale: f64) -> Grid {
+    let (w, h) = (width.to_f64(), height.to_f64())
+    let u = (p.size * h / 80.0).max(0.000001)
+    let line = pieces_of(line_points(p, w, h, u, (w + h) * 2.0))
+    let cx = (if p.mirror { 1.0 - p.x } else { p.x }) * w
+    let crown = height_at(line, cx).1
+    let cell = (4.0 * scale / 2.0).round().max(2.0)
+    let (across, down) = ((w / cell).ceil().to_u64() + 2, (h / cell).ceil().to_u64() + 2)
+    let heights: Vec<f64> = [height_at(line, i.to_f64() * cell).0 for i in 0..across]
+    let data: Vec<f32> = []
+    for j in 0..down {
+        let y = j.to_f64() * cell
+        for i in 0..across {
+            let (d, along) = nearest(line, i.to_f64() * cell, y)
+            data.push((if y <= heights[i] { d } else { -d }).to_f32())
+            data.push((along - crown).to_f32())
+        }
+    }
+    let share: fn([Piece], f64, f64, f64) -> f64 = { line, x, crown, u => (height_at(line, x).1 - crown) / u }
+    Grid {
+        data, across, down, cell, unit: u
+        right: share(line, cx + 24.0 * u, crown, u)
+        left: share(line, cx - (if p.shape == .Level { 80.0 } else { 55.0 }) * u, crown, u)
+        view_right: share(line, w, crown, u)
+        view_left: share(line, 0.0, crown, u)
+    }
+}
+
+/// Distance and length, in units, at a place in the view, in pixels from the top left.
+fn Grid.sample(g: Grid, x: f64, y: f64) -> (f64, f64) {
+    let gx = (x / g.cell).max(0.0).min(g.across.to_f64() - 1.001)
+    let gy = (y / g.cell).max(0.0).min(g.down.to_f64() - 1.001)
+    let (i, j) = (gx.to_u64(), gy.to_u64())
+    let (u, v) = (gx - i.to_f64(), gy - j.to_f64())
+    (g.between(i, j, u, v, 0) / g.unit, g.between(i, j, u, v, 1) / g.unit)
+}
+
+fn Grid.between(g: Grid, i: u64, j: u64, u: f64, v: f64, part: u64) -> f64 {
+    let at: fn(Grid, u64, u64, u64) -> f64 = { g, i, j, part => g.data[(j * g.across + i) * 2 + part].to_f64() }
+    (at(g, i, j, part) * (1.0 - u) + at(g, i + 1, j, part) * u) * (1.0 - v) + (at(g, i, j + 1, part) * (1.0 - u) + at(g, i + 1, j + 1, part) * u) * v
+}
+
+/// A pool of light: whether it runs near the curve, where in its round it starts, which way it
+/// goes, how far from the line it starts and ends, how long and how wide it is, and how bright.
+@derive(Copy)
+struct Pool { near: bool, phase: f64, back: bool, from: f64, to: f64, long: f64, wide: f64, gain: f64 }
+
+fn pools() -> Vec<Pool> {
+    [
+        Pool { near: false, phase: 0.08, back: false, from: 40.0, to: 11.0, long: 24.0, wide: 17.0, gain: 1.1 }
+        Pool { near: true, phase: 0.55, back: true, from: 20.0, to: 3.0, long: 22.0, wide: 14.0, gain: 0.95 }
+        Pool { near: false, phase: 0.62, back: false, from: 50.0, to: 26.0, long: 18.0, wide: 11.0, gain: 0.75 }
+    ]
+}
+
+/// The light at the pointer: where it is along and above the line, in units, and how bright.
+@derive(Copy, Eq, Show)
+struct Lamp { s: f64 = 0.0, d: f64 = 0.0, gain: f64 = 0.0 }
+
+/// Where pool `p` is at time `t`: its four numbers and its brightness.
+fn pool_at(g: Grid, p: Pool, t: f64, dim: f64) -> ((f64, f64, f64, f64), f64) {
+    let (a, b) = if p.near {
+        (g.left + 160.0, g.right + 20.0)
+    } else {
+        (g.view_right.min(g.right - 160.0) - 60.0, g.view_left.max(g.left + 120.0) + 60.0)
+    }
+    let (from, to) = if p.back { (b, a) } else { (a, b) }
+    let period = ((to - from).abs() / 55.0).max(0.001)
+    let k = std.f64.rem_euclid(t / period + p.phase, 1.0)
+    let e = 1.0 - (1.0 - k).pow(1.6)
+    let bright = p.gain * dim * (std.f64.PI * k).sin().max(0.0).pow(0.6)
+    ((from + (to - from) * k, p.from + (p.to - p.from) * e, p.long, p.wide), bright)
+}
+
+/// The nine rows of four numbers the shader takes: the view and the grid, the lines, the switches,
+/// the four pools of light and how bright each is.
+fn line_uniforms(p: LineSpec, g: Grid, width: u64, height: u64, t: f64, seed: i64, lamp: Lamp) -> Vec<f32> {
+    let lines = std.num.max(p.lines, 1).to_f64()
+    let flag: fn(bool) -> f64 = { on => if on { 1.0 } else { 0.0 } }
+    let out: Vec<f64> = [
+        width.to_f64(), height.to_f64(), g.cell, g.unit
+        g.across.to_f64(), g.down.to_f64(), t, seed.to_f64()
+        lines, -0.2745 * (lines - 1.0) * p.gap, p.gap, p.rest.max(0.0).pow(2.2)
+        flag(p.inked), flag(p.mirror), flag(p.light != .Pointer), 0.0
+    ]
+    for v in light_rows(p, g, t, lamp) { out.push(v) }
+    [v.to_f32() for v in out]
+}
+
+/// The last five rows: the pools, the pointer's light, and how bright the four are.
+fn light_rows(p: LineSpec, g: Grid, t: f64, lamp: Lamp) -> Vec<f64> {
+    if p.light == .Off { return [0.0 for _ in 0..20] }
+    let out: Vec<f64> = []
+    let gains: Vec<f64> = []
+    for pool in pools() {
+        let (row, bright) = pool_at(g, pool, t, if p.light == .Pointer { 0.45 } else { 1.0 })
+        for v in [row.0, row.1, row.2, row.3] { out.push(v) }
+        gains.push(bright)
+    }
+    for v in [lamp.s, lamp.d, 26.0, 16.0] { out.push(v) }
+    for v in gains { out.push(v) }
+    out.push(lamp.gain)
+    out
+}
+
+/// The moment a still shows: the lights are well inside the frame then.
+fn still_time(p: LineSpec) -> f64 { 6.0 + 4.2 * p.speed }
+
+/// True when the field moves at all.
+fn moves(p: LineSpec) -> bool { !p.reduce && p.light != .Still && p.light != .Off }

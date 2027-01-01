@@ -1,0 +1,55 @@
+/// Letters: which of the system's fonts, how large and how heavy.
+namespace mac_views
+
+@derive(Copy, Eq, Show)
+pub enum Weight { Light, Regular, Medium, Semibold, Bold }
+
+/// The system font, the one whose digits are all equally wide, or the one where every letter is.
+@derive(Copy, Eq, Show)
+pub enum Cut { Plain, Digits, Mono }
+
+@derive(Copy, Eq, Show)
+pub struct Face { pub size: f64 = 13.0, pub weight: Weight = .Regular, pub cut: Cut = .Plain }
+
+pub extern service Faces {
+    @objc_class("NSFont") fn cls() -> objc.ObjcClass
+    @objc("systemFontOfSize:weight:") fn plain(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn digits(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+    @objc("monospacedSystemFontOfSize:weight:") fn mono(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+    @objc("ascender") fn ascender(f: mac.Obj) -> f64
+    @objc("descender") fn descender(f: mac.Obj) -> f64
+    @objc("xHeight") fn x_height(f: mac.Obj) -> f64
+    @objc_class("NSAttributedString") fn rich_cls() -> objc.ObjcClass
+    @objc("initWithString:attributes:") fn init_rich(o: mac.Obj, text: mac.Obj, looks: mac.Obj) -> mac.Obj
+    @objc("autorelease") fn later_freed(o: mac.Obj) -> mac.Obj
+    @objc("size") fn size(rich: mac.Obj) -> objc.CgSize
+    @objc("drawAtPoint:") fn draw(rich: mac.Obj, move at: objc.CgPoint)
+    @objc("drawWithRect:options:") fn draw_in(rich: mac.Obj, move at: objc.CgRect, options: i64)
+}
+
+/// The numbers macOS gives its weights.
+fn Weight.number(w: Weight) -> f64 {
+    match w { .Light => -0.4, .Regular => 0.0, .Medium => 0.23, .Semibold => 0.3, .Bold => 0.4 }
+}
+
+fn Face.font(f: Face) -> mac.Obj needs { Faces } {
+    let size = if f.size.is_finite() { f.size.max(1.0).min(400.0) } else { 13.0 }
+    match f.cut {
+        .Plain => Faces.plain(Faces.cls(), size, f.weight.number())
+        .Digits => Faces.digits(Faces.cls(), size, f.weight.number())
+        .Mono => Faces.mono(Faces.cls(), size, f.weight.number())
+    }
+}
+
+/// The font and color of a piece of text, as macOS's text calls want them.
+fn looks_of(face: Face, ink: Ink) -> mac.Obj needs { Faces, Layers, mac.Value, mac.Text } {
+    let d = mac.Value.new_dict(mac.Value.dict_cls())
+    mac.Value.put(d, face.font(), word("NSFont"))
+    mac.Value.put(d, color_of(ink), word("NSColor"))
+    d
+}
+
+/// Text with one look, kept until the loop is done with this turn.
+fn rich(text: str, face: Face, ink: Ink) -> mac.Obj needs { Faces, Views, Layers, mac.Value, mac.Text } {
+    Faces.later_freed(Faces.init_rich(Views.alloc(Faces.rich_cls()), word(text), looks_of(face, ink)))
+}

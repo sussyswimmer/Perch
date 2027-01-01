@@ -1,0 +1,115 @@
+/// Where the rows of a text stand, as the system's newer text engine (TextKit 2) lays them out.
+namespace mac_views
+
+pub extern service Kit {
+    @objc("textLayoutManager") fn layout(text: mac.Obj) -> Option<mac.Obj>
+    @objc("textContentManager") fn content(m: mac.Obj) -> Option<mac.Obj>
+    @objc("documentRange") fn whole(m: mac.Obj) -> mac.Obj
+    @objc("location") fn start(range: mac.Obj) -> mac.Obj
+    @objc("offsetFromLocation:toLocation:") fn distance(c: mac.Obj, from: mac.Obj, to: mac.Obj) -> i64
+    @objc("locationFromLocation:withOffset:") fn ahead(c: mac.Obj, from: mac.Obj, by: i64) -> Option<mac.Obj>
+    @objc_class("NSTextRange") fn range_cls() -> objc.ObjcClass
+    @objc("initWithLocation:endLocation:") fn init_range(o: mac.Obj, from: mac.Obj, to: mac.Obj) -> Option<mac.Obj>
+    @objc("invalidateLayoutForRange:") fn forget(m: mac.Obj, range: mac.Obj)
+    @objc("textLayoutFragmentForPosition:") fn row_at(m: mac.Obj, move p: objc.CgPoint) -> Option<mac.Obj>
+    @objc("enumerateTextLayoutFragmentsFromLocation:options:usingBlock:") fn each_row(m: mac.Obj, from: mac.Obj, options: u64, f: objc.ObjcBlock<fn(mac.Obj) -> bool>) -> Option<mac.Obj>
+    @objc_block("repeatable") fn on_row(f: (mac.Obj) -> bool) -> objc.ObjcBlock<fn(mac.Obj) -> bool>
+    @objc("enumerateTextSegmentsInRange:type:options:usingBlock:") fn each_piece(m: mac.Obj, range: mac.Obj, kind: i64, options: u64, f: objc.ObjcBlock<fn(Option<mac.Obj>, move objc.CgRect, f64, Option<mac.Obj>) -> bool>)
+    @objc_block("repeatable") fn on_piece(f: (Option<mac.Obj>, move objc.CgRect, f64, Option<mac.Obj>) -> bool) -> objc.ObjcBlock<fn(Option<mac.Obj>, move objc.CgRect, f64, Option<mac.Obj>) -> bool>
+    @objc("layoutFragmentFrame") fn row_frame(f: mac.Obj) -> objc.CgRect
+    @objc("rangeInElement") fn row_range(f: mac.Obj) -> mac.Obj
+    @objc("textLineFragments") fn row_lines(f: mac.Obj) -> mac.Obj
+    @objc("typographicBounds") fn line_box(l: mac.Obj) -> objc.CgRect
+    @objc("glyphOrigin") fn line_base(l: mac.Obj) -> objc.CgPoint
+    @objc("textContainerOrigin") fn origin(text: mac.Obj) -> objc.CgPoint
+}
+
+/// The engine of a text view with its content and the place the text starts at.
+@derive(Copy)
+struct Engine { layout: mac.Obj, content: mac.Obj, start: mac.Obj }
+
+fn engine_of(text: mac.Obj) -> Option<Engine> needs { Kit } {
+    let .Some(layout) = Kit.layout(text) else { return .None }
+    let .Some(content) = Kit.content(layout) else { return .None }
+    .Some(Engine { layout, content, start: Kit.start(Kit.whole(layout)) })
+}
+
+/// A row as it was laid out, without its place in the view.
+priv fn laid(e: Engine, row: mac.Obj) -> Option<Laid> needs { Kit, mac.Value } {
+    let lines = Kit.row_lines(row)
+    if mac.Value.count(lines) == 0 { return .None }
+    let first = mac.Value.at(lines, 0)
+    let box = Kit.line_box(first)
+    .Some(Laid {
+        at: std.num.max(Kit.distance(e.content, e.start, Kit.start(Kit.row_range(row))), 0).to_u64()
+        top: Kit.row_frame(row).origin.y + box.origin.y
+        height: box.size.height
+        base: Kit.line_base(first).y
+    })
+}
+
+/// The first row of each line from the top of the text down to `low`. All of them are laid out for
+/// this, so every one stands where it is drawn and not where the engine guesses it is.
+fn rows_down_to(text: mac.Obj, low: f64) -> Vec<Laid> needs { Kit, mac.Value, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(e) = engine_of(text) else { return [] }
+    let y = Kit.origin(text).y
+    let none: Vec<Laid> = []
+    let .Ok(box) = std.hot.try_box_new(none) else { return [] }
+    let found = Kit.on_row() { row =>
+        if Kit.row_frame(row).origin.y > low - y { return false }
+        if laid(e, row) is .Some(l) {
+            let _ = std.hot.try_with_box_mut<Vec<Laid>, ()>(box, { mut all => all.push(Laid { top: l.top + y, ..l }) })
+        }
+        true
+    }
+    // Lay out whatever is not laid out yet.
+    let _ = Kit.each_row(e.layout, e.start, 4, found)
+    objc.block_release(move found)
+    take_box<Vec<Laid>>(box) ?? []
+}
+
+/// Where a stretch of the text is drawn in its view, a piece for each row it wraps over and eight
+/// at most. Empty while it is not laid out.
+fn frames_of(text: mac.Obj, r: Range) -> Vec<Spot> needs { Kit, Views, mac.Value, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(e) = engine_of(text) else { return [] }
+    let .Some(from) = Kit.ahead(e.content, e.start, r.start.to_i64()) else { return [] }
+    let .Some(to) = Kit.ahead(e.content, from, r.count.to_i64()) else { return [] }
+    let .Some(range) = Kit.init_range(Views.alloc(Kit.range_cls()), from, to) else { return [] }
+    let at = Kit.origin(text)
+    let none: Vec<Spot> = []
+    let made = std.hot.try_box_new(none)
+    if made is .Ok(box) {
+        let found = Kit.on_piece() { _range, move frame, _base, _container =>
+            let s = spot_of(frame)
+            std.hot.try_with_box_mut<Vec<Spot>, bool>(box, { mut all =>
+                all.push(Spot { x: s.x + at.x, y: s.y + at.y, ..s })
+                all.len() < 8
+            }) ?? false
+        }
+        Kit.each_piece(e.layout, range, 0, 0, found)
+        objc.block_release(move found)
+        mac.Value.release(range)
+        return take_box<Vec<Spot>>(box) ?? []
+    }
+    mac.Value.release(range)
+    []
+}
+
+/// The place in the text of the row at a height of its view.
+fn row_start(text: mac.Obj, y: f64) -> Option<u64> needs { Kit } {
+    let .Some(e) = engine_of(text) else { return .None }
+    let .Some(row) = Kit.row_at(e.layout, objc.CgPoint.new(0.0, y - Kit.origin(text).y)) else { return .None }
+    .Some(std.num.max(Kit.distance(e.content, e.start, Kit.start(Kit.row_range(row))), 0).to_u64())
+}
+
+/// Forgets where every row stands, after the text got another width.
+fn lay_again(text: mac.Obj) needs { Kit } {
+    if Kit.layout(text) is .Some(m) { Kit.forget(m, Kit.whole(m)) }
+}
+
+/// What lies in a box, which is empty and gone afterwards.
+priv fn take_box<T: std.Storable + std.Clone>(number: u64) -> Option<T> {
+    let out = look_in<T>(number)
+    let _ = std.hot.try_box_drop<T>(number)
+    out
+}

@@ -2,7 +2,7 @@ namespace mac_system
 
 @target(os: "macos")
 test "a helper hears, answers and quits when the pipe closes" {
-    provide { Tasks, mac.Pipe, Basic, mac.Queue, std.sys.Clock.Live } {
+    provide { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic, mac.Queue, std.sys.Clock.Live } {
         let got = start_child(Start { program: "/bin/cat", feed: true, answers: true })
         let .Ok { value: cat } = got else { assert false
             return }
@@ -26,7 +26,7 @@ test "a helper hears, answers and quits when the pipe closes" {
 
 @target(os: "macos")
 test "a program that cannot start says why, and names reach it" {
-    provide { Tasks, mac.Pipe, Basic, std.sys.Clock.Live } {
+    provide { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic, std.sys.Clock.Live } {
         let bad = start_child(Start { program: "/nowhere/tool" })
         assert bad is .Err { error } && error != ""
         let how = Start {

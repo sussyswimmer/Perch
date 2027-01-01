@@ -1,0 +1,191 @@
+/// Native views inside the windows `ui` draws.
+///
+/// `ui` draws into one Metal view that fills the window. A native view goes beside it, above the
+/// drawing or behind it, at a rectangle the caller takes from its own layout and sends again when
+/// the layout moves. `ui` hands clicks and keys to such a view by itself, and keeps its menus and
+/// other overlays above it.
+namespace mac_views
+
+/// A view made here, as a number, so it can travel in messages. 0 is no view.
+@derive(Copy, Eq, Show)
+pub struct Native { pub number: i64 = 0 }
+
+/// Above or behind what `ui` draws. Behind shows only where the drawing is clear.
+@derive(Copy, Eq, Show)
+pub enum Depth { Over, Under }
+
+pub extern service Views {
+    @objc_class("NSView") fn cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithFrame:") fn init(o: mac.Obj, move r: objc.CgRect) -> mac.Obj
+    @objc("contentView") fn content(w: mac.Obj) -> Option<mac.Obj>
+    @objc("window") fn window(v: mac.Obj) -> Option<mac.Obj>
+    @objc("superview") fn parent(v: mac.Obj) -> Option<mac.Obj>
+    @objc("subviews") fn children(v: mac.Obj) -> mac.Obj
+    @objc("bounds") fn bounds(v: mac.Obj) -> objc.CgRect
+    @objc("frame") fn frame(v: mac.Obj) -> objc.CgRect
+    @objc("setFrame:") fn set_frame(v: mac.Obj, move r: objc.CgRect)
+    @objc("isFlipped") fn flipped(v: mac.Obj) -> bool
+    @objc("addSubview:") fn add(v: mac.Obj, child: mac.Obj)
+    @objc("addSubview:positioned:relativeTo:") fn add_beside(v: mac.Obj, child: mac.Obj, order: i64, other: Option<mac.Obj>)
+    @objc("removeFromSuperview") fn take_out(v: mac.Obj)
+    @objc("setAutoresizingMask:") fn set_springs(v: mac.Obj, bits: u64)
+    @objc("setHidden:") fn set_hidden(v: mac.Obj, on: bool)
+    @objc("isHidden") fn hidden(v: mac.Obj) -> bool
+    @objc("setAlphaValue:") fn set_alpha(v: mac.Obj, share: f64)
+    @objc("setWantsLayer:") fn set_layered(v: mac.Obj, on: bool)
+    @objc("layer") fn layer(v: mac.Obj) -> Option<mac.Obj>
+    @objc("setLayer:") fn set_layer(v: mac.Obj, layer: mac.Obj)
+    @objc("setNeedsDisplay:") fn set_dirty(v: mac.Obj, on: bool)
+    @objc("isDescendantOf:") fn is_inside(v: mac.Obj, other: mac.Obj) -> bool
+    @objc("makeFirstResponder:") fn give_keys(w: mac.Obj, v: Option<mac.Obj>) -> bool
+    @objc("firstResponder") fn has_keys(w: mac.Obj) -> Option<mac.Obj>
+    @objc("setAccessibilityLabel:") fn set_label(v: mac.Obj, text: Option<mac.Obj>)
+    @objc("convertRect:toView:") fn to_view(v: mac.Obj, move r: objc.CgRect, other: Option<mac.Obj>) -> objc.CgRect
+    @objc("convertPoint:fromView:") fn from_view(v: mac.Obj, move p: objc.CgPoint, other: Option<mac.Obj>) -> objc.CgPoint
+    @objc("convertRectToScreen:") fn to_screen(w: mac.Obj, move r: objc.CgRect) -> objc.CgRect
+    @objc("backingScaleFactor") fn sharpness(w: mac.Obj) -> f64
+    @objc("perchEnd") fn end(v: mac.Obj)
+}
+
+priv const ABOVE: i64 = 1
+priv const BELOW: i64 = -1
+/// The gap to the right and below gives way when a window grows, so the view stays at the top left.
+priv const TOP_LEFT: u64 = 4 | 8
+/// Width and height follow the window.
+priv const FILLS: u64 = 2 | 16
+
+/// A view this package owns once, until `remove`.
+fn native(o: mac.Obj) -> Native { Native { number: o.number() } }
+fn Native.obj(v: Native) -> Option<mac.Obj> { mac.Obj.of(v.number) }
+
+/// What a window holds, or nothing when it has no native window (a test, or one already closed).
+fn content_of(host: u64) -> Option<mac.Obj> needs { mac.Windows, Views } {
+    let .Some(w) = mac.Windows.of_host(host) else { return .None }
+    Views.content(w)
+}
+
+/// The view `ui` draws into, among the ones beside it.
+fn drawing_in(root: mac.Obj) -> Option<mac.Obj> needs { Views, mac.Value, objc.Runtime } {
+    let .Some(kind) = objc.Runtime.get_class(c"UiMetalView") else { return .None }
+    mac.items_of(.Some(Views.children(root))).find({ v => mac.Value.is_kind(v, kind) })
+}
+
+fn join(root: mac.Obj, v: mac.Obj, depth: Depth) needs { Views, mac.Value, objc.Runtime } {
+    let order = if depth == .Over { ABOVE } else { BELOW }
+    Views.add_beside(root, v, order, drawing_in(root))
+}
+
+fn frame_in(root: mac.Obj, at: Spot) -> objc.CgRect needs { Views } {
+    if Views.flipped(root) { at.rect() } else { at.turned(Views.bounds(root).size.height).rect() }
+}
+
+/// Puts a view into the window behind `host` at `at`, above or behind what `ui` draws. It keeps its
+/// distance to the top left corner until `move_to`. False when there is no such window or no such
+/// view, or the rectangle is not one. For the loop only.
+pub fn put(host: u64, v: Native, at: Spot, depth: Depth) -> bool needs { mac.Windows, Views, mac.Value, objc.Runtime } {
+    let .Some(root) = content_of(host) else { return false }
+    put_in(root, v, at, depth)
+}
+
+/// As `put`, for a content view got another way: a dialog's, or a window this package made.
+pub fn put_in(root: mac.Obj, v: Native, at: Spot, depth: Depth) -> bool needs { Views, mac.Value, objc.Runtime } {
+    let .Some(o) = v.obj() else { return false }
+    if !at.sound() { return false }
+    Views.set_springs(o, TOP_LEFT)
+    Views.set_frame(o, frame_in(root, at))
+    join(root, o, depth)
+    true
+}
+
+/// Puts a view over the whole window; it grows and shrinks with it. For the loop only.
+pub fn fill(host: u64, v: Native, depth: Depth) -> bool needs { mac.Windows, Views, mac.Value, objc.Runtime } {
+    let .Some(root) = content_of(host) else { return false }
+    fill_in(root, v, depth)
+}
+
+/// As `fill`, for a content view got another way.
+pub fn fill_in(root: mac.Obj, v: Native, depth: Depth) -> bool needs { Views, mac.Value, objc.Runtime } {
+    let .Some(o) = v.obj() else { return false }
+    Views.set_springs(o, FILLS)
+    Views.set_frame(o, Views.bounds(root))
+    join(root, o, depth)
+    true
+}
+
+/// Moves a view to where the layout now wants it. Call it only when the place changed. False while
+/// the view is in no window. For the loop only.
+pub fn move_to(v: Native, at: Spot) -> bool needs { Views } {
+    let .Some(o) = v.obj() else { return false }
+    let .Some(root) = Views.parent(o) else { return false }
+    if !at.sound() { return false }
+    let goal = frame_in(root, at)
+    if Views.frame(o) != goal { Views.set_frame(o, goal) }
+    true
+}
+
+/// Where a view is in its window now, from the top left. Nothing while it is in none.
+pub fn place_of(v: Native) -> Option<Spot> needs { Views } {
+    let .Some(o) = v.obj() else { return .None }
+    let .Some(root) = Views.parent(o) else { return .None }
+    let f = spot_of(Views.frame(o))
+    .Some(if Views.flipped(root) { f } else { f.turned(Views.bounds(root).size.height) })
+}
+
+/// Shows a view or hides it. Hidden, it takes no clicks and keeps its content. For the loop only.
+pub fn show(v: Native, on: bool) needs { Views } {
+    if v.obj() is .Some(o) { if Views.hidden(o) == on { Views.set_hidden(o, !on) } }
+}
+
+/// How much of a view shows, from 0 to 1. For the loop only.
+pub fn set_opacity(v: Native, share: f64) needs { Views } {
+    if v.obj() is .Some(o) { Views.set_alpha(o, clamp01(share)) }
+}
+
+/// What VoiceOver calls a view. For the loop only.
+pub fn name_view(v: Native, text: str) needs { Views, mac.Text } {
+    if v.obj() is .Some(o) { Views.set_label(o, mac.ns(text)) }
+}
+
+/// Gives the keys to a view. False when its window refuses or is not there. For the loop only.
+pub fn focus(v: Native) -> bool needs { Views } {
+    let .Some(o) = v.obj() else { return false }
+    let .Some(w) = Views.window(o) else { return false }
+    Views.give_keys(w, .Some(o))
+}
+
+/// Takes the keys back, so that they go to what `ui` draws again. Nothing happens when the keys
+/// are elsewhere. For the loop only.
+pub fn unfocus(v: Native) needs { Views, mac.Value, objc.Runtime } {
+    if !focused(v) { return }
+    let .Some(o) = v.obj() else { return }
+    let .Some(w) = Views.window(o) else { return }
+    let next: Option<mac.Obj> = match Views.content(w) { .Some(root) => drawing_in(root), .None => .None }
+    let _ = Views.give_keys(w, next)
+}
+
+/// True while the keys go to this view or to one inside it, such as the editor of a text field.
+pub fn focused(v: Native) -> bool needs { Views, mac.Value, objc.Runtime } {
+    let .Some(o) = v.obj() else { return false }
+    let .Some(w) = Views.window(o) else { return false }
+    let .Some(holder) = Views.has_keys(w) else { return false }
+    mac.Value.is_kind(holder, Views.cls()) && Views.is_inside(holder, o)
+}
+
+/// Where a view is on the screen, counted from the bottom left the way macOS does, for what starts
+/// or ends at it. For the loop only.
+pub fn on_screen(v: Native) -> Option<Spot> needs { Views } {
+    let .Some(o) = v.obj() else { return .None }
+    let .Some(w) = Views.window(o) else { return .None }
+    .Some(spot_of(Views.to_screen(w, Views.to_view(o, Views.bounds(o), .None))))
+}
+
+/// Takes a view out of its window for good: what it runs stops, and its memory goes back. The
+/// number must not be used again. For the loop only.
+pub fn remove(v: Native) needs { Views, mac.Value, mac.Class, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    unfocus(v)
+    if mac.Class.responds(o, objc.Runtime.sel_register(c"perchEnd")) { Views.end(o) }
+    Views.take_out(o)
+    mac.Value.release(o)
+}

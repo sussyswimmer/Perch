@@ -1,0 +1,164 @@
+/// The glass arrival on the screen: a clear layer that Metal draws into, one frame for each time
+/// the screen is ready for one.
+///
+/// A Metal display link hands over something to draw into when it is free, so the loop never waits
+/// for one, and says when the frame will be seen, so the moment drawn is the moment shown.
+namespace mac_views
+
+pub extern service Arrivals {
+    @c_symbol("perch_glass_frame") fn frame() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_glass_end") fn end() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @objc("initWithMetalLayer:") fn link(o: mac.Obj, l: mac.Obj) -> Option<mac.Obj>
+    @objc("setDelegate:") fn set_ear(l: mac.Obj, ear: Option<mac.Obj>)
+    @objc("setPreferredFrameLatency:") fn set_lead(l: mac.Obj, frames: f32)
+    @objc("targetPresentationTimestamp") fn seen_at(update: mac.Obj) -> f64
+    @objc("drawable") fn drawable(update: mac.Obj) -> Option<mac.Obj>
+}
+
+/// What a glass arrival remembers. `picture` and `link` are owned here.
+@derive(Copy)
+struct Glassy {
+    gpu: Gpu
+    stage: Stage
+    picture: mac.Obj
+    scale: f64
+    started: f64 = 0.0
+    link: Option<mac.Obj> = .None
+}
+
+@c_fn("perch_glass_frame")
+pub fn glass_frame(me: mac.Obj, _cmd: objc.ObjcSel, _link: Option<mac.Obj>, update: Option<mac.Obj>) {
+    provide { Arrivals, Metals, Lined, mac.Class, mac.Value, mac.Pool, objc.Runtime } {
+        let .Some(s) = held<Glassy>(me) else { return }
+        let .Some(u) = update else { return }
+        let t = Arrivals.seen_at(u) - s.started
+        mac.pooled() { if Arrivals.drawable(u) is .Some(d) { show_glass(s, d, t) } }
+        if t > GLASS_LENGTH + 0.2 { drop_link(me) }
+    }
+}
+
+@c_fn("perch_glass_end")
+pub fn glass_end(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Lined, mac.Class, mac.Value, objc.Runtime } {
+        drop_link(me)
+        let old = held<Glassy>(me)
+        let_go<Glassy>(me)
+        if old is .Some(s) { mac.Value.release(s.picture) }
+    }
+}
+
+/// A view that shows the glass arrival, clear where there is no glass. Clicks go through it. Place
+/// it at the size of the stage; `scale` is the screen's pixels per point. Nothing when this Mac has
+/// no graphics processor to draw with or the picture cannot be read: play the comet then. For the
+/// loop only.
+pub fn glass_arrival(s: Stage, p: Picture, g: Gpu, scale: f64) -> Option<Native> needs { Arrivals, Metals, Pixels, PassBodies, Kinds, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    if !g.has_glass() || !s.sound() || !scale.is_finite() || scale <= 0.0 { return .None }
+    let (width, height) = (s.width * scale, s.height * scale)
+    if width < 2.0 || height < 2.0 || width > 16384.0 || height > 16384.0 { return .None }
+    let .Some(d) = mac.Obj.of(g.device) else { return .None }
+    let .Some(c) = glass_class() else { return .None }
+    let .Some(picture) = picture_texture(g, p) else { return .None }
+    let v = Views.init(Views.alloc(c), objc.CgRect.new(0.0, 0.0, s.width, s.height))
+    let l = metal_layer(d)
+    Layers.set_sharpness(l, scale)
+    Layers.set_frame(l, objc.CgRect.new(0.0, 0.0, s.width, s.height))
+    Metals.set_size(l, objc.CgSize.new(width, height))
+    Views.set_layer(v, l)
+    Views.set_layered(v, true)
+    if !hold(v, Glassy { gpu: g, stage: s, picture, scale }) { mac.Value.release(picture); mac.Value.release(v); return .None }
+    .Some(native(v))
+}
+
+fn glass_class() -> Option<objc.ObjcClass> needs { Arrivals, PassBodies, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchGlass") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchGlass") else { return .None }
+    let _ = Kinds.add_hit(made, sel(c"hitTest:"), PassBodies.hit(), c"@@:{CGPoint=dd}")
+    let _ = Kinds.add_two(made, sel(c"metalDisplayLink:needsUpdate:"), Arrivals.frame(), c"v@:@@")
+    let _ = Kinds.add_plain(made, sel(c"perchEnd"), Arrivals.end(), c"v@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Plays it, counting from `start` on the clock of `clock_now`, until it is over. For the loop only.
+pub fn run_glass(v: Native, start: f64) needs { Arrivals, Lined, Views, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    drop_link(o)
+    let .Some(s) = held<Glassy>(o) else { return }
+    let .Some(l) = Views.layer(o) else { return }
+    let .Some(c) = mac.known_class(c"CAMetalDisplayLink") else { return }
+    let .Some(link) = Arrivals.link(Views.alloc(c), l) else { return }
+    Arrivals.set_ear(link, .Some(o))
+    Arrivals.set_lead(link, 2.0)
+    Lined.start(link, Lined.main_loop(Lined.loop_cls()), word("kCFRunLoopCommonModes"))
+    hold_again(o, Glassy { started: start, link: .Some(link), ..s })
+}
+
+/// Shows one moment and stays there. For the loop only.
+pub fn hold_glass(v: Native, moment: f64) needs { Lined, Metals, Views, mac.Class, mac.Value, mac.Pool, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    drop_link(o)
+    let .Some(s) = held<Glassy>(o) else { return }
+    let .Some(l) = Views.layer(o) else { return }
+    mac.pooled() { if Metals.drawable(l) is .Some(d) { show_glass(s, d, moment) } }
+}
+
+/// Stops it where it is. For the loop only.
+pub fn stop_glass(v: Native) needs { Lined, mac.Class, mac.Value, objc.Runtime } {
+    if v.obj() is .Some(o) { drop_link(o) }
+}
+
+/// The run loop keeps a display link going until it is told to stop, even once its view is gone.
+fn drop_link(o: mac.Obj) needs { Lined, mac.Class, mac.Value, objc.Runtime } {
+    let .Some(s) = held<Glassy>(o) else { return }
+    let .Some(link) = s.link else { return }
+    hold_again(o, Glassy { link: .None, ..s })
+    Lined.stop(link)
+    mac.Value.release(link)
+}
+
+fn show_glass(s: Glassy, drawable: mac.Obj, t: f64) needs { Metals } {
+    let .Some(q) = mac.Obj.of(s.gpu.queue) else { return }
+    let .Some(commands) = Metals.commands(q) else { return }
+    encode_glass(commands, Metals.texture_of(drawable), s, t)
+    Metals.present(commands, drawable)
+    Metals.commit(commands)
+}
+
+fn encode_glass(commands: mac.Obj, target: mac.Obj, s: Glassy, t: f64) needs { Metals } {
+    let .Some(e) = open_pass(commands, target) else { return }
+    let m = glass_moment(s.stage, t)
+    if m.area(s.stage, s.scale, Metals.width(target), Metals.height(target)) is .Some(area) { paint_glass(e, s, m, area) }
+    Metals.end(e)
+}
+
+fn paint_glass(e: mac.Obj, s: Glassy, m: Moment, area: Scissor) needs { Metals } {
+    let .Some(pipeline) = mac.Obj.of(s.gpu.glass) else { return }
+    let .Some(sampler) = mac.Obj.of(s.gpu.sampler) else { return }
+    let aspect = Metals.width(s.picture).to_f64() / Metals.height(s.picture).to_f64().max(1.0)
+    let (params, blobs) = (m.params(s.stage, s.scale, aspect), m.packed())
+    Metals.set_scissor(e, area)
+    Metals.use_pipeline(e, pipeline)
+    Metals.give_numbers(e, params, params.len() * 4, 0)
+    Metals.give_numbers(e, blobs, blobs.len() * 4, 1)
+    Metals.give_texture(e, s.picture, 0)
+    Metals.give_sampler(e, sampler, 0)
+    Metals.draw(e, 3, 0, 3)
+}
+
+/// One moment as a picture of the whole stage: its width and height in pixels, then rows from the
+/// top, four bytes a pixel in the order blue, green, red, alpha, multiplied by alpha. For settings
+/// that show it stopped, and for looking at it. Waits, so it belongs on a worker.
+pub fn glass_picture(s: Stage, p: Picture, g: Gpu, t: f64, scale: f64) -> Option<(u64, u64, Vec<u8>)> needs { Metals, Pixels, Layers, mac.Value, mac.Text, mac.Pool } {
+    if !g.has_glass() || !s.sound() || !scale.is_finite() || scale <= 0.0 { return .None }
+    let (width, height) = ((s.width * scale).to_u64(), (s.height * scale).to_u64())
+    mac.pooled() {
+        let .Some(picture) = picture_texture(g, p) else { return .None }
+        let state = Glassy { gpu: g, stage: s, picture, scale }
+        let out = drawn_off_screen(g, width, height) { commands, target => encode_glass(commands, target, state, t) }
+        mac.Value.release(picture)
+        match out { .Some(bytes) => .Some((width, height, bytes)), .None => .None }
+    }
+}
+
+/// Now, in seconds, on the clock the arrivals count by.
+pub fn clock_now() -> f64 needs { Layers } { Layers.now() }

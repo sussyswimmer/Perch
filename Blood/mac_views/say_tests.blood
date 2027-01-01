@@ -1,0 +1,20 @@
+namespace mac_views
+
+test "the loop reads back what a view said" {
+    for s in [Said.Changed, .Sent, .AnswerAsked, .Divided] {
+        assert heard(note_of(12, s, -5)) == .Some(Heard { mark: 12, said: s, detail: -5 })
+    }
+}
+
+test "a menu's note is not taken for a view's" {
+    assert heard(mac.Note { kind: .Picked, tag: 3, a: 4 }) == .None
+    assert heard(mac.Note { kind: .Job, tag: 3, a: 7_000_001 }) == .None
+    assert heard(mac.Note { kind: .Picked, tag: 3, a: 9_000_000 }) == .None
+}
+
+test "a place travels in one number, also left of and above the view" {
+    let places: Vec<(f64, f64)> = [(0.0, 0.0), (12.5, 640.25), (-3.5, 7.0), (4.0, -0.75), (-1.0, -1.0)]
+    for p in places {
+        assert unpack(pack(p.0, p.1)) == p
+    }
+}

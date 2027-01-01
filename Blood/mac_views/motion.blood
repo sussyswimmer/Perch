@@ -1,0 +1,219 @@
+/// Pictures that move for as long as they are on the screen: bars that breathe with the music, a
+/// turning record, artwork that drifts. The window server moves them by itself, so Perch uses no
+/// processor time for them.
+namespace mac_views
+
+/// What a moving view remembers. `parts` are its layers, which the view's own layer keeps alive.
+struct Motion {
+    role: Role
+    parts: Vec<mac.Obj> = []
+    moving: bool = false
+    /// The size the drift was measured in. It starts again only when that changes.
+    width: f64 = 0.0
+    height: f64 = 0.0
+}
+
+/// Where the bars stand: the middle of each and how wide they are, `gap` of 2 points between them.
+pub fn bar_places(count: u64, width: f64) -> (f64, Vec<f64>) {
+    if count == 0 { return (1.0, []) }
+    let n = count.to_f64()
+    let wide = ((width - 2.0 * (n - 1.0)) / n).max(1.0)
+    (wide, [i.to_f64() * (wide + 2.0) + wide / 2.0 for i in 0..count])
+}
+
+/// How bar `ix` moves: its heights in turn, the seconds of one pass and where in the pass it
+/// starts. Each bar has its own pattern and pace, so together they never look like a loop, and a
+/// pass of about two seconds lets them breathe instead of flicker.
+pub fn bar_motion(ix: u64) -> (Vec<f64>, f64, f64) {
+    let heights: Vec<f64> = match ix % 3 {
+        0 => [0.3, 1.0, 0.5, 0.8, 0.3]
+        1 => [0.7, 0.35, 1.0, 0.45, 0.7]
+        _ => [0.45, 0.9, 0.3, 1.0, 0.45]
+    }
+    (heights, 1.9 + 0.35 * (ix % 4).to_f64(), ix.to_f64() * 0.5)
+}
+
+/// Round-ended bars, moving slowly while music plays and low and still otherwise. They stand in
+/// for the sound: Perch does not listen to it. Five is the usual count. For the loop only.
+pub fn bars(count: u64, ink: Ink, moving: bool) -> Option<Native> needs { PassBodies, Kinds, Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = new_motion(.Bars) else { return .None }
+    set_bars(native(o), count, ink, moving)
+    .Some(native(o))
+}
+
+/// Gives the bars another number, color or state. Pass `moving: false` when the user asked macOS
+/// for less motion. For the loop only.
+pub fn set_bars(v: Native, count: u64, ink: Ink, moving: bool) needs { Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    let .Some(m) = held<Motion>(o) else { return }
+    hush()
+    if m.parts.len() != count {
+        for l in m.parts { Layers.take_out(l) }
+        m.parts = new_parts(o, count)
+    }
+    for l in m.parts { Layers.set_ground(l, .Some(flat(ink))) }
+    settle()
+    let idle = m.parts.len() > 0 && Layers.animation(m.parts[0], word("wave")) is .None
+    let again = moving != m.moving || moving && idle
+    m.moving = moving
+    hold_again(o, m.clone())
+    arrange_motion(o)
+    if again { restart_motion(o) }
+}
+
+/// A round picture that turns once in six seconds: the label of a record. For the loop only.
+pub fn disc(picture: Picture, turning: bool) -> Option<Native> needs { PassBodies, Kinds, Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = new_motion(.Disc) else { return .None }
+    let .Some(m) = held<Motion>(o) else { return .None }
+    Layers.set_clips(m.parts[0], true)
+    Layers.set_fit(m.parts[0], word("resizeAspectFill"))
+    Layers.set_ground(m.parts[0], .Some(flat(Ink { alpha: 0.16 })))
+    set_disc(native(o), picture, turning)
+    .Some(native(o))
+}
+
+/// Gives the record another picture, stops it where it is or lets it turn on. For the loop only.
+pub fn set_disc(v: Native, picture: Picture, turning: bool) needs { Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    let .Some(m) = held<Motion>(o) else { return }
+    hush()
+    show_picture(m.parts[0], picture)
+    settle()
+    m.moving = turning
+    hold_again(o, m.clone())
+    if Layers.animation(m.parts[0], word("turn")) is .None { restart_motion(o) }
+    set_running(m.parts[0], turning)
+}
+
+/// A picture that fills its place and drifts slowly, in place of moving artwork. For the loop only.
+pub fn drifting(picture: Picture, moving: bool) -> Option<Native> needs { PassBodies, Kinds, Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = new_motion(.Drift) else { return .None }
+    let .Some(m) = held<Motion>(o) else { return .None }
+    if Views.layer(o) is .Some(root) { Layers.set_clips(root, true) }
+    Layers.set_fit(m.parts[0], word("resizeAspectFill"))
+    Layers.set_clips(m.parts[0], true)
+    set_drifting(native(o), picture, moving)
+    .Some(native(o))
+}
+
+/// Gives the drifting picture another picture or stops it. For the loop only.
+pub fn set_drifting(v: Native, picture: Picture, moving: bool) needs { Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    let .Some(m) = held<Motion>(o) else { return }
+    hush()
+    show_picture(m.parts[0], picture)
+    settle()
+    let again = moving != m.moving || Layers.animation(m.parts[0], word("drift")) is .None
+    m.moving = moving
+    hold_again(o, m.clone())
+    if again { restart_motion(o) }
+}
+
+fn new_motion(role: Role) -> Option<mac.Obj> needs { PassBodies, Kinds, Views, Layers, mac.Class, mac.Value, objc.Runtime } {
+    let .Some(o) = new_pass() else { return .None }
+    let parts = if role == .Bars { new_parts(o, 0) } else { new_parts(o, 1) }
+    if !hold(o, Motion { role, parts }) { mac.Value.release(o); return .None }
+    .Some(o)
+}
+
+fn new_parts(o: mac.Obj, count: u64) -> Vec<mac.Obj> needs { Views, Layers } {
+    let .Some(root) = Views.layer(o) else { return [] }
+    let parts: Vec<mac.Obj> = []
+    for _ in 0..count {
+        let l = Layers.make(Layers.cls())
+        Layers.add(root, l)
+        parts.push(l)
+    }
+    parts
+}
+
+/// Puts the layers where the view's size wants them, at once.
+fn arrange_motion(o: mac.Obj) needs { Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(m) = held<Motion>(o) else { return }
+    if m.parts.is_empty() { return }
+    let b = Views.bounds(o).size
+    hush()
+    match m.role {
+        .Bars => arrange_bars(m.parts.view_of(), b.width, b.height)
+        .Disc => {
+            let side = b.width.min(b.height)
+            Layers.set_bounds(m.parts[0], objc.CgRect.new(0.0, 0.0, side, side))
+            Layers.set_middle(m.parts[0], objc.CgPoint.new(b.width / 2.0, b.height / 2.0))
+            Layers.set_corner(m.parts[0], side / 2.0)
+        }
+        .Drift => Layers.set_frame(m.parts[0], objc.CgRect.new(0.0, 0.0, b.width, b.height))
+    }
+    settle()
+    if m.role == .Drift && (m.width != b.width || m.height != b.height) {
+        m.width = b.width
+        m.height = b.height
+        hold_again(o, m.clone())
+        restart_motion(o)
+    }
+}
+
+fn arrange_bars(parts: [mac.Obj], width: f64, height: f64) needs { Layers } {
+    let (wide, middles) = bar_places(parts.len(), width)
+    for i in 0..parts.len() {
+        Layers.set_bounds(parts[i], objc.CgRect.new(0.0, 0.0, wide, height))
+        Layers.set_middle(parts[i], objc.CgPoint.new(middles[i], height / 2.0))
+        Layers.set_corner(parts[i], wide / 2.0)
+    }
+}
+
+/// Starts the movement over, or leaves the view at rest.
+fn restart_motion(o: mac.Obj) needs { Views, Layers, Motions, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(m) = held<Motion>(o) else { return }
+    match m.role {
+        .Bars => for i in 0..m.parts.len() { restart_bar(m.parts[i], i, m.moving) }
+        .Disc => restart_disc(m.parts[0], m.moving)
+        .Drift => restart_drift(m.parts[0], m.moving, Views.bounds(o).size)
+    }
+}
+
+fn restart_bar(bar: mac.Obj, ix: u64, moving: bool) needs { Layers, Motions, mac.Value, mac.Text } {
+    Layers.stop(bar, word("wave"))
+    Layers.set_turn(bar, if moving { Turn {} } else { squeezed(0.28) })
+    if !moving { return }
+    let (heights, seconds, offset) = bar_motion(ix)
+    let wave = Motions.make(Motions.steps_cls(), word("transform.scale.y"))
+    Motions.set_values(wave, reals(heights))
+    Motions.set_seconds(wave, seconds)
+    Motions.set_times_over(wave, std.f32.INFINITY)
+    Motions.set_mode(wave, word("cubic"))
+    Motions.set_offset(wave, offset)
+    Layers.animate(bar, wave, word("wave"))
+}
+
+fn restart_disc(label: mac.Obj, turning: bool) needs { Layers, Motions, mac.Value, mac.Text } {
+    Layers.stop(label, word("turn"))
+    Layers.set_speed(label, 1.0)
+    Layers.set_time_offset(label, 0.0)
+    Layers.set_begin(label, 0.0)
+    let turn = Motions.make(Motions.basic_cls(), word("transform.rotation.z"))
+    Motions.set_from(turn, mac.real(0.0))
+    Motions.set_to(turn, mac.real(-2.0 * std.f64.PI))
+    Motions.set_seconds(turn, 6.0)
+    Motions.set_times_over(turn, std.f32.INFINITY)
+    Layers.animate(label, turn, word("turn"))
+    set_running(label, turning)
+}
+
+/// Where the drift starts and ends, in the size of the view.
+pub fn drift_ends(width: f64, height: f64) -> (Turn, Turn) {
+    (grown(1.03, -width * 0.012, 0.0), grown(1.15, width * 0.02, height * 0.01))
+}
+
+fn restart_drift(l: mac.Obj, moving: bool, size: objc.CgSize) needs { Layers, Motions, mac.Value, mac.Text } {
+    Layers.stop(l, word("drift"))
+    if !moving || size.width <= 0.0 { return }
+    let (near, far) = drift_ends(size.width, size.height)
+    let drift = Motions.make(Motions.basic_cls(), word("transform"))
+    Motions.set_from(drift, Motions.turn_value(Motions.value_cls(), near))
+    Motions.set_to(drift, Motions.turn_value(Motions.value_cls(), far))
+    Motions.set_seconds(drift, 26.0)
+    Motions.set_back_and_forth(drift, true)
+    Motions.set_times_over(drift, std.f32.INFINITY)
+    Motions.set_timing(drift, Motions.timing(Motions.timing_cls(), word("easeInEaseOut")))
+    Layers.animate(l, drift, word("drift"))
+}

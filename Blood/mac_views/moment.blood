@@ -1,0 +1,173 @@
+/// The glass arrival, worked out from the time alone: where every piece of glass is, and how far
+/// the picture has come into focus. `glass_arrival.blood` draws it.
+///
+/// A drop of liquid glass wells up under the notch, is drawn down on a neck, lets go and falls.
+/// Where it lands it flattens and spreads into a pane the size of the card, the picture comes into
+/// focus under it, and at the end the pane gathers back into a drop that rises into the notch.
+namespace mac_views
+
+/// How long the glass arrival lasts, in seconds.
+pub const GLASS_LENGTH: f64 = 4.0
+/// When the pane has spread and the words can show under it.
+pub const GLASS_HELD: f64 = 1.75
+
+const GLASS_LANDED: f64 = 1.08
+
+/// One piece of glass: its middle (y up), its size and its corner, in points.
+@derive(Copy, Eq, Show)
+struct Blob { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0, corner: f64 = 0.0 }
+
+@derive(Show)
+struct Moment {
+    blobs: Vec<Blob>
+    /// The pane the picture is in.
+    pane: Blob
+    /// How far the picture has come into focus, and how much of it is left at the end.
+    develop: f64
+    shown: f64
+}
+
+/// Everything at `t` seconds from the start.
+fn glass_moment(s: Stage, t: f64) -> Moment {
+    let blobs: Vec<Blob> = []
+    let bead = bead_at(s, t)
+    if bead is .Some(b) { blobs.push(b) }
+    let fallen = if t < GLASS_LANDED { falling(s, t) } else { resting(s, t) }
+    let drop = if t > s.leave { rising(s, fallen, t) } else { fallen }
+    if drop.w > 0.5 { blobs.push(drop) }
+    for b in splashes(s, t) { blobs.push(b) }
+    Moment {
+        blobs
+        pane: drop
+        develop: smooth(clamp01((t - 0.95) / 0.95))
+        shown: 1.0 - smooth(clamp01((t - s.leave - 0.1) / 0.35))
+    }
+}
+
+/// The lower edge of the notch.
+fn notch_bottom(s: Stage) -> f64 { s.notch_y * 2.0 - s.height }
+
+/// Liquid gathering under the notch at the start, and again at the end.
+fn bead_at(s: Stage, t: f64) -> Option<Blob> {
+    let well = smooth(clamp01(t / 0.32)) * (1.0 - smooth(clamp01((t - 0.8) / 0.4)))
+    let back = smooth(clamp01((t - s.leave - 0.15) / 0.22)) * (1.0 - smooth(clamp01((t - s.leave - 0.55) / 0.3)))
+    let bead = well.max(back)
+    if !(bead > 0.01) { return .None }
+    let size = s.u * bead
+    .Some(Blob { x: s.notch_x, y: notch_bottom(s) - 2.0 * size, w: 170.0 * size, h: 34.0 * size, corner: 17.0 * size })
+}
+
+/// The drop swells in the bead, is drawn down on a neck, lets go and falls.
+fn falling(s: Stage, t: f64) -> Blob {
+    let swell = smooth(clamp01((t - 0.1) / 0.3))
+    let draw = clamp01((t - 0.34) / 0.38)
+    let fall = clamp01((t - 0.72) / 0.36)
+    let size = 66.0 * s.u * swell
+    let hung = notch_bottom(s) - 16.0 * s.u - draw * draw * 74.0 * s.u
+    let bulge = (fall * std.f64.PI).sin()
+    let w = size * (1.0 - 0.14 * draw) * (1.0 - 0.12 * bulge)
+    let h = size * (1.0 + 0.3 * draw) * (1.0 + 0.28 * bulge)
+    Blob { x: s.notch_x, y: hung + (s.rest_y - hung) * fall * fall, w, h, corner: w.min(h) / 2.0 }
+}
+
+/// It lands flat, then spreads into the pane with a spring, and breathes while it is held.
+fn resting(s: Stage, t: f64) -> Blob {
+    let after = t - GLASS_LANDED
+    let squash = if after < 0.09 { (after / 0.09 * std.f64.PI / 2.0).sin() } else { (1.0 - (after - 0.09) / 0.1).max(0.0) }
+    let spread = sprung(after - 0.04, 0.48, 11.0)
+    let round = 66.0 * s.u
+    let w = round * (1.0 + 0.55 * squash) + (s.card_width - round) * spread
+    let h = round * (1.0 - 0.4 * squash) + (s.card_height - round) * spread
+    let corner = w.min(h) / 2.0
+    let held = t - 1.8
+    let breath = if held > 0.0 { (held * 3.2).sin() * 0.01 } else { 0.0 }
+    Blob {
+        x: s.rest_x
+        y: s.rest_y
+        w: w * (1.0 + breath)
+        h: h * (1.0 - breath)
+        corner: corner + (22.0 * s.u - corner) * clamp01(spread)
+    }
+}
+
+/// At the end the pane gathers into a drop again and rises into the notch.
+fn rising(s: Stage, pane: Blob, t: f64) -> Blob {
+    let gone = t - s.leave
+    let g = smooth(clamp01(gone / 0.3))
+    let round = 72.0 * s.u
+    let rise = clamp01((gone - 0.18) / 0.42)
+    let (r, bulge) = (rise * rise, (rise * std.f64.PI).sin())
+    let w = (pane.w + (round - pane.w) * g) * (1.0 - 0.25 * bulge)
+    let h = (pane.h + (round - pane.h) * g) * (1.0 + 0.4 * bulge)
+    let corner = (pane.corner + (round / 2.0 - pane.corner) * g).min(w.min(h) / 2.0)
+    let left = 1.0 - smooth(clamp01((gone - 0.55) / 0.22))
+    Blob {
+        x: pane.x + (s.notch_x - pane.x) * r
+        y: pane.y + (notch_bottom(s) - 6.0 * s.u - pane.y) * r
+        w: w * left
+        h: h * left
+        corner: corner * left
+    }
+}
+
+/// Thrown out where the drop lands, they fall back into the pane.
+fn splashes(s: Stage, t: f64) -> Vec<Blob> {
+    if !(t > GLASS_LANDED) || t >= GLASS_LANDED + 0.7 { return [] }
+    let share = (t - GLASS_LANDED) / 0.7
+    let out: Vec<Blob> = []
+    for i in 0..6 {
+        let angle = -0.35 + i.to_f64() * (std.f64.PI + 0.7) / 5.0
+        let far = (share * std.f64.PI).sin() * (70.0 + (i % 2).to_f64() * 46.0)
+        let size = (24.0 - (i % 3).to_f64() * 6.0) * s.u * (1.0 - share * 0.5)
+        out.push(Blob { x: s.rest_x + angle.cos() * far * 1.9 * s.u, y: s.rest_y + angle.sin() * far * s.u, w: size, h: size, corner: size / 2.0 })
+    }
+    out
+}
+
+/// The five rows of four numbers the shader takes. `picture` is the picture's width over its height.
+fn Moment.params(m: Moment, s: Stage, scale: f64, picture: f64) -> Vec<f32> {
+    let (w, h) = (m.pane.w.max(1.0), m.pane.h.max(1.0))
+    // The picture fills the pane and is cut to it.
+    let frame = w / h
+    let (across, down) = if picture > frame { (frame / picture, 1.0f64) } else { (1.0f64, picture / frame) }
+    let bend = (30.0 * s.u).min(m.pane.w.min(m.pane.h) * 0.3)
+    let rows: Vec<f64> = [
+        s.width, s.height, scale, s.u
+        m.pane.x, m.pane.y, w / 2.0, h / 2.0
+        m.pane.corner, m.develop, (1.0 - m.develop) * 5.5, m.shown
+        across, down, 46.0 * s.u, m.blobs.len().to_f64()
+        bend, notch_bottom(s), 0.0, 0.0
+    ]
+    [v.to_f32() for v in rows]
+}
+
+/// Two rows of four numbers for each piece of glass: the middle and half the size, then the corner.
+fn Moment.packed(m: Moment) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for b in m.blobs {
+        for v in [b.x, b.y, b.w / 2.0, b.h / 2.0, b.corner, 0.0, 0.0, 0.0] { out.push(v.to_f32()) }
+    }
+    out
+}
+
+/// The pixels the glass and its shadow can reach, counted from the top left of a picture of
+/// `width` by `height`. Nothing when there is no glass. Only these are worked out.
+fn Moment.area(m: Moment, s: Stage, scale: f64, width: u64, height: u64) -> Option<Scissor> {
+    if m.blobs.is_empty() { return .None }
+    let (left, right) = (std.f64.INFINITY, -std.f64.INFINITY)
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for b in m.blobs {
+        left = left.min(b.x - b.w / 2.0)
+        right = right.max(b.x + b.w / 2.0)
+        low = low.min(b.y - b.h / 2.0)
+        high = high.max(b.y + b.h / 2.0)
+    }
+    // Room for the soft shadow below and the light at the edge.
+    let margin = 80.0 * s.u
+    let x0 = ((left - margin) * scale).floor().max(0.0).to_u64()
+    let x1 = std.num.min(((right + margin) * scale).ceil().max(0.0).to_u64(), width)
+    let y0 = ((s.height - high - margin) * scale).floor().max(0.0).to_u64()
+    let y1 = std.num.min(((s.height - low + margin) * scale).ceil().max(0.0).to_u64(), height)
+    if x1 <= x0 || y1 <= y0 { return .None }
+    .Some(Scissor { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+}

@@ -1,0 +1,19 @@
+/// Names macOS keeps in its frameworks (a key, a kind of light), read while Perch runs, and copies
+/// into and out of memory that macOS owns.
+namespace mac_views
+
+pub shareable extern service Memory {
+    fn read(@ptr mut into: [u8], from: u64, count: u64) -> u64 = "memcpy"
+    fn write(into: u64, @ptr from: [u8], count: u64) -> u64 = "memcpy"
+}
+
+/// The text macOS keeps under `name` in the framework at `path`. Nothing when this macOS lacks it.
+fn named(path: std.ffi.CStr, name: std.ffi.CStr) -> Option<mac.Obj> needs { mac.Loader, Memory } {
+    let at = mac.symbol(path, name)
+    if at == 0 { return .None }
+    let bytes: Vec<u8> = [0u8 for _ in 0..8]
+    let _ = Memory.read(mut bytes, at, 8)
+    let number: u64 = 0
+    for i in 0..8 { number = number | bytes[i].to_u64() << (8 * i) }
+    mac.Obj.of(number.to_i64())
+}

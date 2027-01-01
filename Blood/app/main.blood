@@ -54,6 +54,8 @@ struct Desk {
     opening: std.Map<u32, str> = std.Map.new()
     opened: u32 = 0
     drops: Option<mac_menus.DropSpot> = Option.None
+    /// Lets clicks through the clear parts of the windows.
+    passage: Option<mac_menus.Passage> = Option.None
     /// What the system Dock was last told: away, or back.
     dock_away: Option<bool> = Option.None
     /// A worker still sees to the system Dock. One at a time, so the last word is the one that counts.
@@ -153,11 +155,17 @@ fn turn(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: D
     see_to_dock_window(s, r.window_handle(.Dock), r.is_open(.Dock), mut desk)
 }
 
+fn area(r: ui.Rect) -> mac_menus.Area { mac_menus.Area { x: r.x.to_f64(), y: r.y.to_f64(), width: r.w.to_f64(), height: r.h.to_f64() } }
+
 /// What the window library cannot do for the dock's window.
 fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) needs { Loop } {
     if !open { return }
     if !desk.raised { desk.raised = mac.make_dock(host) }
     if desk.drops is .None { desk.drops = mac_menus.take_drops(host, mac_menus.Takes { links: true }, MARK_DROP, desk.box) }
+    if desk.passage is .Some(p) {
+        let (always, kept) = s.dock.solid(s.prefs)
+        let _ = p.set(host, mac_menus.Shape { solid: [area(always)], kept: [area(kept)] })
+    }
     // A new size puts the window back over the edge, also while it is to stay below.
     if s.dock.hidden && mac_menus.frame_of(host) is .Some(f) && f.y >= 0.0 && mac_menus.alpha_of(host) == .Some(0.0) {
         let _ = mac_menus.set_frame(host, mac_menus.Area { y: 0.0 - f.height, ..f })
@@ -181,7 +189,7 @@ fn run() -> u8 needs { Loop } {
     let found = layout.load(dir, moved, seconds().to_i64(), { name => is_zone(name) }, || first_layout(table))
     let save_at = if found.fresh { seconds() + SAVE_DELAY } else if found.changed { seconds() + MOVE_DELAY } else { 0.0 }
     let s = core.State.new(move table, move found.layout)
-    let desk = Desk { box, dir: dir.clone(), saved_in: if id == "" { .None } else { mac.defaults() }, original: move found.original, copies: move found.copies, save_at, moved: save_at != 0.0 }
+    let desk = Desk { box, dir: dir.clone(), saved_in: if id == "" { .None } else { mac.defaults() }, original: move found.original, copies: move found.copies, save_at, moved: save_at != 0.0, passage: mac_menus.follow_pointer() }
     if mac.first_screen() is .Some((w, h)) { s.dock.screen = ui.Size { w: w.to_f32(), h: h.to_f32() } }
     s.now = seconds()
     s.dock.still = mac_menus.reduces_motion()
@@ -204,6 +212,7 @@ fn run() -> u8 needs { Loop } {
             s.now = seconds()
             mac.pooled() { turn(mut s, mut r, mut desk, jobs, answers) }
         }
+        if desk.passage is .Some(p) { p.stop() }
         save_layout(s, mut desk, jobs, true)
         std.sync.Channel.close(jobs)
         std.tasks.Task.join_ok(move one)

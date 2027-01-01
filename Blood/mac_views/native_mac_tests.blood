@@ -1,0 +1,181 @@
+/// Views in a real window that is never put on the screen. They need no permission, and nothing on
+/// the Mac is changed: the window, the views and the pipe are gone when a test ends.
+namespace mac_views
+
+extern service Bench {
+    @objc_class("NSApplication") fn app_cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn app(c: objc.ObjcClass) -> mac.Obj
+    fn on_main() -> i32 = "pthread_main_np"
+    @objc("mouseEntered:") fn come(v: mac.Obj, event: Option<mac.Obj>)
+    @objc("mouseExited:") fn go(v: mac.Obj, event: Option<mac.Obj>)
+    @objc("hitTest:") fn under(v: mac.Obj, move p: objc.CgPoint) -> Option<mac.Obj>
+    @objc("doCommandBySelector:") fn press(editor: mac.Obj, s: objc.ObjcSel)
+    @objc("undo") fn undo(u: mac.Obj)
+    @objc("redo") fn redo(u: mac.Obj)
+    /// Eight bytes in which macOS writes 0 as soon as an object is gone.
+    fn room(count: u64, size: u64) -> u64 = "calloc"
+    fn let_room_go(at: u64) = "free"
+    fn watch(at: u64, o: mac.Obj) -> Option<mac.Obj> = "objc_initWeak"
+    fn seen(at: u64) -> Option<mac.Obj> = "objc_loadWeakRetained"
+    fn unwatch(at: u64) = "objc_destroyWeak"
+}
+
+/// A window that is never shown, for the length of one test. `close_desk` gives it back.
+fn open_desk(width: f64, height: f64) -> mac.Obj needs { Bench, Films, Views } {
+    let _ = Bench.app(Bench.app_cls())
+    let w = Films.init_panel(Views.alloc(Films.panel_cls()), objc.CgRect.new(0.0, 0.0, width, height), 0, 2, false)
+    Films.set_released(w, false)
+    w
+}
+
+fn close_desk(w: mac.Obj) needs { Views, mac.Value } {
+    let _ = Views.give_keys(w, .None)
+    mac.Value.release(w)
+}
+
+/// The detail of the next note that says `said`. What comes before it is passed over.
+fn next(box: mac.Inbox, said: Said) -> Option<i64> needs { mac.Pipe } {
+    while box.take() is .Some(n) { if heard(n) is .Some(h) { if h.said == said { return .Some(h.detail) } } }
+    .None
+}
+
+/// Removes a view. True when its memory comes back soon after: what macOS only lets go of later gets
+/// a second for it. Call it outside every pool, since a pool keeps what was asked for inside it.
+fn leaves(v: Native) -> bool needs { Bench, Views, mac.Class, mac.Value, mac.Queue, mac.Pool, objc.Runtime, std.Unsafe } {
+    let .Some(o) = v.obj() else { return false }
+    let at = Bench.room(1, 8)
+    if at == 0 { return false }
+    let _ = Bench.watch(at, o)
+    mac.pooled() { remove(v) }
+    let gone = false
+    for _ in 0..50 {
+        mac.pooled() {
+            mac.let_run(0.02)
+            match Bench.seen(at) { .Some(still) => mac.Value.release(still), .None => gone = true }
+        }
+        if gone { break }
+    }
+    Bench.unwatch(at)
+    Bench.let_room_go(at)
+    gone
+}
+
+@target(os: "macos")
+test "these tests run where macOS allows windows" {
+    provide { Bench } { assert Bench.on_main() == 1 }
+}
+
+@target(os: "macos")
+test "a view is put in from the top left, moved, hidden and taken out for good" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let w = open_desk(400.0, 300.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let (v, over) = (blur(Blur { radius: 12.0 }), blur(Blur { material: .Menu, behind: false, dark: .Some(true) }))
+        assert place_of(v) == .None && on_screen(v) == .None && !move_to(v, Spot { width: 5.0, height: 5.0 })
+        assert !put_in(root, v, Spot { x: std.f64.NAN, width: 5.0, height: 5.0 }, .Over)
+        let at = Spot { x: 20.0, y: 30.0, width: 100.0, height: 50.0 }
+        assert put_in(root, v, at, .Over)
+        assert place_of(v) == .Some(at)
+        // macOS counts from the bottom, and the window stands in the corner of the screen.
+        assert on_screen(v) == .Some(Spot { y: 300.0 - 30.0 - 50.0, ..at })
+        assert move_to(v, Spot { y: 0.0, ..at }) && place_of(v) == .Some(Spot { y: 0.0, ..at })
+        assert fill_in(root, over, .Over) && place_of(over) == .Some(Spot { width: 400.0, height: 300.0 })
+        assert fill_in(root, over, .Under)
+        let order = mac.items_of(.Some(Views.children(root)))
+        assert order.len() == 2 && Option.Some(order[0]) == over.obj() && Option.Some(order[1]) == v.obj()
+        show(v, false)
+        assert v.obj() is .Some(o) && Views.hidden(o)
+        show(v, true)
+        assert v.obj() is .Some(o) && !Views.hidden(o)
+        set_blur(v, Blur { material: .Sidebar })
+        round(v, 8.0, Corners { bottom_left: false, bottom_right: false })
+        mask_blur(v, 8.0)
+        set_opacity(v, 0.5)
+        name_view(v, "A test")
+        assert !focused(v)
+        mac.Pool.pop(pool)
+        assert leaves(v)
+        assert leaves(over)
+        assert mac.pooled() { mac.items_of(.Some(Views.children(root))).is_empty() }
+        close_desk(w)
+    }
+}
+
+@target(os: "macos")
+test "glass is there on a macOS that has it, and nothing where it does not" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let _ = Bench.app(Bench.app_cls())
+        let made = glass(Glass { radius: 16.0, tint: .Some(Ink { rgb: 0xFF8800, alpha: 0.2 }) })
+        assert has_glass() == (made is .Some(_))
+        if made is .Some(v) { set_glass(v, Glass { clear: true }) }
+        mac.Pool.pop(pool)
+        if made is .Some(v) { remove(v) }
+    }
+}
+
+@target(os: "macos")
+test "a watcher tells of the pointer and lets clicks through" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let w = open_desk(200.0, 200.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let .Some(v) = hover(true, box, 6) else { assert false; return }
+        let .Some(o) = v.obj() else { assert false; return }
+        assert fill_in(root, v, .Over)
+        Bench.come(o, .None)
+        assert box.take() == .Some(note_of(6, .Over, 0))
+        Bench.go(o, .None)
+        assert box.take() == .Some(note_of(6, .Away, 0))
+        assert Bench.under(o, objc.CgPoint.new(50.0, 50.0)) is .None
+        mac.Pool.pop(pool)
+        assert leaves(v)
+        close_desk(w)
+    }
+}
+
+/// True while the first layer of a moving view has the movement called `name`.
+priv fn runs(v: Native, name: str) -> bool needs { mac.Class, mac.Value, mac.Text, Layers, objc.Runtime } {
+    let .Some(o) = v.obj() else { return false }
+    let .Some(m) = held<Motion>(o) else { return false }
+    !m.parts.is_empty() && Layers.animation(m.parts[0], word(name)) is .Some(_)
+}
+
+@target(os: "macos")
+test "bars, a record and a drifting picture move only when asked and go when taken out" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let w = open_desk(200.0, 100.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let picture = Picture.Bytes(little_picture())
+        let (.Some(a), .Some(b), .Some(c)) = (bars(5, Ink {}, false), disc(picture.clone(), true), drifting(picture, true)) else { assert false; return }
+        for v in [a, b, c] { assert put_in(root, v, Spot { x: 10.0, y: 10.0, width: 60.0, height: 40.0 }, .Over) }
+        assert !runs(a, "wave")
+        set_bars(a, 4, Ink { rgb: 0x33AAFF }, true)
+        assert runs(a, "wave")
+        set_bars(a, 4, Ink {}, false)
+        assert !runs(a, "wave")
+        assert runs(b, "turn")
+        set_disc(b, .None, false)
+        set_drifting(c, .None, false)
+        mac.Pool.pop(pool)
+        for v in [a, b, c] { assert leaves(v) }
+        close_desk(w)
+    }
+}
+
+/// Four by four orange points as a BMP file, the simplest kind of picture macOS reads.
+fn little_picture() -> Vec<u8> {
+    let out: Vec<u8> = [66u8, 77, 118, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 0, 32, 0]
+    for _ in 0..24 { out.push(0) }
+    for _ in 0..16 { for b in [0u8, 136, 255, 255] { out.push(b) } }
+    out
+}
+
+test "the picture the tests use is as long as its header says" {
+    let p = little_picture()
+    assert p.len() == 118 && p[2] == 118 && p[10] == 54
+}

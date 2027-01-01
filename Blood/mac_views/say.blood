@@ -1,0 +1,93 @@
+/// What the native views tell the app's loop.
+///
+/// A note carries numbers only: which view (`tag`, the mark the caller gave it), what happened (`a`)
+/// and one detail (`b`). Text stays in the view until the loop asks for it with a call.
+namespace mac_views
+
+/// What happened in a view. The comment says what the detail is; where none is named it is 0.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Said {
+    /// The text is another one.
+    Changed
+    /// The caret or the selection moved.
+    Moved
+    /// The first letter was typed since the field got the keys. That is when macOS tells of it; ask
+    /// `focused` for where the keys are before that.
+    Entered
+    /// The keys went elsewhere.
+    Left
+    /// Return was pressed in a field.
+    Sent
+    /// The field was emptied with its own button or with Escape.
+    Cleared
+    /// Another key the caller asked for. Detail: the `Key` number.
+    Pressed
+    /// A click. Detail: how many in a row.
+    Clicked
+    /// A click with the other button, or with Control held.
+    Asked
+    /// The pointer came over the view.
+    Over
+    /// The pointer left the view.
+    Away
+    /// The pointer moved over the view. Detail: the place, as `pack` packs it.
+    At
+    /// Another date or time was chosen. Detail: seconds since 1970.
+    Picked
+    /// A film is over and its window is gone.
+    Finished
+    /// The user's answer to a question macOS asked. Detail: 1 when allowed.
+    Answered
+    /// A right click on a line's answer. Detail: the line.
+    AnswerAsked
+    /// The user chose a command from the text's own menu. Detail: the number the caller gave it.
+    Chose
+    /// The line between the text and the answers is being moved. Detail: the width of the answers in
+    /// hundredths of a point.
+    Dividing
+    /// The line between the text and the answers was let go. Detail: as `Dividing`, or 0 after a
+    /// double click, which means the usual width.
+    Divided
+}
+
+/// The view a note is from and what happened there.
+@derive(Copy, Eq, Show)
+pub struct Heard { pub mark: u32, pub said: Said, pub detail: i64 }
+
+/// Reads a note from one of these views. Nothing for any other note.
+pub fn heard(n: mac.Note) -> Option<Heard> {
+    if n.kind != .Picked || n.a < FIRST { return .None }
+    let .Some(said) = std.Variants.at<Said>((n.a - FIRST).to_u64()) else { return .None }
+    .Some(Heard { mark: n.tag, said, detail: n.b })
+}
+
+/// Notes from menus carry small numbers in the same place, so these start far above them.
+priv const FIRST: i64 = 7_000_000
+
+/// The note a view sends. Public for tests of the code that hears it.
+pub fn note_of(mark: u32, said: Said, detail: i64) -> mac.Note {
+    mac.Note { kind: .Picked, tag: mark, a: FIRST + std.arena.Ordinal.index(said).to_i64(), b: detail }
+}
+
+/// A place in one number, to a hundredth of a point.
+pub fn pack(x: f64, y: f64) -> i64 {
+    let part: fn(f64) -> i64 = { v => (v.max(-20_000_000.0).min(20_000_000.0) * 100.0).round().to_i32().to_i64() }
+    part(x) * 4_294_967_296 + part(y)
+}
+
+pub fn unpack(n: i64) -> (f64, f64) {
+    let y = n.to_i32()
+    let x = ((n - y.to_i64()) / 4_294_967_296).to_i32()
+    (x.to_f64() / 100.0, y.to_f64() / 100.0)
+}
+
+/// Where a view sends its notes: the writing end of the app's pipe and the view's mark.
+@derive(Copy, Eq)
+struct Line { writer: i32 = -1, mark: u32 = 0 }
+
+fn line_to(box: mac.Inbox, mark: u32) -> Line { Line { writer: box.writer, mark } }
+
+fn Line.say(l: Line, said: Said, detail: i64) needs { mac.Pipe } {
+    if l.writer < 0 { return }
+    let _ = mac.Inbox { reader: -1, writer: l.writer }.put(note_of(l.mark, said, detail))
+}

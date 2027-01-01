@@ -1,0 +1,121 @@
+/// Fields and pickers, typed into the way macOS does it, in a window that is never shown.
+namespace mac_views
+
+/// Where typed text goes when no place is named.
+priv const CARET: u64 = 0x7FFF_FFFF_FFFF_FFFF
+
+/// Types into whatever has the keys in a window. False when nothing there takes text.
+fn type_in(w: mac.Obj, text: str) -> bool needs { Views, Typing, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(holder) = Views.has_keys(w) else { return false }
+    if !mac.Class.responds(holder, sel(c"insertText:replacementRange:")) { return false }
+    Typing.insert(holder, word(text), Range { start: CARET, count: 0 })
+    true
+}
+
+/// Presses a key by the name of what it does.
+fn press_in(w: mac.Obj, command: std.ffi.CStr) needs { Views, Bench, objc.Runtime } {
+    if Views.has_keys(w) is .Some(holder) { Bench.press(holder, sel(command)) }
+}
+
+@target(os: "macos")
+test "a field tells of typing, of Return, of a key the app asked for and of the end" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let w = open_desk(300.0, 80.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let .Some(v) = field(FieldSpec { text: "safari", hint: "Search", label: "Search", keys: [.Down] }, box, 4) else { assert false; return }
+        assert put_in(root, v, Spot { x: 10.0, y: 10.0, width: 200.0, height: 24.0 }, .Over)
+        assert text_of(v) == "safari" && box.take() == .None
+        set_text(v, "mail")
+        assert text_of(v) == "mail" && box.take() == .None
+        assert !focused(v) && !composing(v) && focus(v) && focused(v)
+        select_field(v)
+        assert type_in(w, "Cá")
+        assert next(box, .Entered) is .Some(_) && next(box, .Changed) is .Some(_)
+        assert text_of(v) == "Cá"
+        press_in(w, c"moveUp:")
+        press_in(w, c"moveDown:")
+        assert next(box, .Pressed) == .Some(std.arena.Ordinal.index(Key.Down).to_i64())
+        set_field_keys(v, [])
+        press_in(w, c"moveDown:")
+        press_in(w, c"insertNewline:")
+        assert box.take() == .Some(note_of(4, .Sent, 0))
+        unfocus(v)
+        assert !focused(v) && next(box, .Left) is .Some(_)
+        enable_field(v, false)
+        assert text_of(v) == "Cá"
+        mac.Pool.pop(pool)
+        remove(v)
+        close_desk(w)
+    }
+}
+
+@target(os: "macos")
+test "a field that is taken out gives its memory back, and its listener's" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let w = open_desk(300.0, 80.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let .Some(v) = field(FieldSpec { text: "safari" }, box, 4) else { assert false; return }
+        assert put_in(root, v, Spot { x: 10.0, y: 10.0, width: 200.0, height: 24.0 }, .Over)
+        mac.Pool.pop(pool)
+        assert leaves(v)
+        close_desk(w)
+    }
+}
+
+@target(os: "macos")
+test "a secure field holds what is typed and a search field can be emptied" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let w = open_desk(300.0, 120.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let (.Some(secret), .Some(search)) = (field(FieldSpec { kind: .Secure, framed: true, ink: .None, hint: "Key" }, box, 1), field(FieldSpec { kind: .Search, cut: .Tail }, box, 2)) else { assert false; return }
+        assert put_in(root, secret, Spot { x: 10.0, y: 10.0, width: 200.0, height: 24.0 }, .Over)
+        assert put_in(root, search, Spot { x: 10.0, y: 50.0, width: 200.0, height: 24.0 }, .Over)
+        assert focus(secret) && type_in(w, "made-up-key") && text_of(secret) == "made-up-key"
+        assert focus(search) && focused(search) && !focused(secret)
+        assert type_in(w, "notes") && text_of(search) == "notes"
+        set_text(search, "")
+        assert text_of(search) == ""
+        set_hint(search, "Find", .None)
+        set_hint(search, "Find", .Some((Face { size: 15.0 }, Ink { alpha: 0.4 })))
+        unfocus(search)
+        mac.Pool.pop(pool)
+        remove(secret)
+        remove(search)
+        close_desk(w)
+    }
+}
+
+@target(os: "macos")
+test "a picker shows the moment it is given and says how large it wants to be" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let _ = Bench.app(Bench.app_cls())
+        // 2 January 2026, 10:30 in Ho Chi Minh City.
+        let at = 1_767_324_600.0
+        let .Some(v) = picker(PickerSpec { at, parts: .DayHourMinute, look: .Field, zone: "Asia/Ho_Chi_Minh", locale: "en_US", label: "Starts" }, box, 8) else { assert false; return }
+        assert picked(v) == at
+        set_picked(v, at + 3600.0)
+        assert picked(v) == at + 3600.0
+        set_picked(v, std.f64.NAN)
+        assert picked(v) == at + 3600.0
+        limit_picker(v, .Some(at - 86400.0), .Some(at + 86400.0))
+        assert picked(v) == at + 3600.0
+        limit_picker(v, .None, .None)
+        let (width, height) = wants(v)
+        assert width > 60.0 && width < 400.0 && height > 10.0 && height < 60.0
+        assert box.take() == .None
+        mac.Pool.pop(pool)
+        assert leaves(v)
+    }
+}

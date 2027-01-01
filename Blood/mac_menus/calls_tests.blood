@@ -174,7 +174,7 @@ test "the texts behind AppKit's names are the ones this package writes" {
     provide { mac.Loader, mac.Text, std.Unsafe } {
         let wrong: Vec<str> = []
         for (name, ours) in NAMES { if text_behind(name) != ours { wrong.push("${name} is ${text_behind(name)}") } }
-        assert wrong == []
+        std.test.assert_eq("names that differ", wrong, [])
     }
 }
 
@@ -186,6 +186,6 @@ test "each notice of this app and of the workspace bears the name AppKit has for
             // The notices of any app have no name in AppKit.
             if voice != .Everywhere && text_behind(name) != name { wrong.push("${name} is ${text_behind(name)}") }
         }
-        assert wrong == []
+        std.test.assert_eq("names that differ", wrong, [])
     }
 }

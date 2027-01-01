@@ -114,6 +114,7 @@ test "an item in the menu bar takes a look, reports a click and goes" {
     provide { MenuProbe, All, std.Unsafe } {
         let box = mac.Inbox.open()?
         defer box.close()
+        let _ = the_app()
         let .Some(item) = add_status(12, false, .Release, box) else { assert false; return }
         let look = StatusLook { title: "42%", picture: [b for b in DOT], tip: "Battery" }
         dress_status(item, look, .None)

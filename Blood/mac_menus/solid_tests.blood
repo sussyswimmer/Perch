@@ -1,0 +1,33 @@
+namespace mac_menus
+
+priv const PARTS: [Area; 2] = [Area { x: 0.0, y: 36.0, width: 100.0, height: 60.0 }, Area { x: 10.0, y: 5.0, width: 20.0, height: 20.0 }]
+
+test "a point is solid on each part up to its far edges" {
+    assert is_solid(PARTS, 0.0, 36.0) && is_solid(PARTS, 99.9, 95.9) && is_solid(PARTS, 29.0, 24.0)
+    assert !is_solid(PARTS, 100.0, 50.0) && !is_solid(PARTS, 50.0, 96.0) && !is_solid(PARTS, 50.0, 20.0) && !is_solid([], 1.0, 1.0)
+}
+
+priv fn passes(x: f64, y: f64, pressed: bool, now: bool) -> bool {
+    lets_through(Shape { solid: PARTS.to_vec(), kept: [Area { x: 0.0, y: 26.0, width: 100.0, height: 10.0 }] }, x, y, pressed, now)
+}
+
+test "what was pressed on a window stays with it until the button is up" {
+    assert passes(50.0, 10.0, false, false) && !passes(50.0, 50.0, false, true)
+    assert !passes(50.0, 10.0, true, false)
+    // A drag that began elsewhere may come in, and out again.
+    assert !passes(50.0, 50.0, true, true) && passes(50.0, 10.0, true, true)
+}
+
+test "what shows only under the pointer is reached from the bar, and not from outside" {
+    assert !passes(50.0, 30.0, false, false) && passes(50.0, 30.0, false, true)
+}
+
+@target(os: "macos")
+test "following the pointer begins and ends" {
+    provide { All } {
+        let _ = the_app()
+        let .Some(p) = follow_pointer() else { assert false; return }
+        p.drop(7)
+        p.stop()
+    }
+}
