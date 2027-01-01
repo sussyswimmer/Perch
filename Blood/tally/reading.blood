@@ -1,0 +1,202 @@
+/// One line worked out: the longest run of its tokens that makes sense.
+namespace tally
+
+/// A line as read, with what the sheet does with it.
+priv struct Reading {
+    result: LineResult
+    assignment: Option<Assignment>
+    aggregate: Option<Sum>
+    /// The answer of the line above, when this line goes on from it.
+    from: Option<Amount> = .None
+    /// The lines whose names this line uses.
+    uses: Vec<u64>
+    /// Which of the line's references were read as part of its sum, by order; a reference in
+    /// a comment or a label is not.
+    refs: Vec<u64>
+    /// The tags on the line, in lower case without the #.
+    tags: Vec<str>
+    /// "total of #food": what to work out over the lines with a tag.
+    tag_sum: Option<TagSum>
+    /// A count written on its x, of no amount of money: "2x iphone 15", "2x 32gb ram".
+    loose: bool = false
+}
+
+/// One line on its own, as the Launcher asks. None unless something was worked out, so an app name
+/// with a number in it ("iPhone 15") gets no answer. A line with a date in it is left to the
+/// Launcher's own dates, which say more about a day.
+pub fn Engine.answer(e: Engine, line: str) -> Option<LineResult> {
+    let result = e.single(line)?
+    if result.dated { .None } else { .Some(result) }
+}
+
+/// A sum with a date or a time in it ("June 20 + 3 weeks"), for the Launcher once its own dates have
+/// nothing to say.
+pub fn Engine.date_answer(e: Engine, line: str) -> Option<LineResult> {
+    let result = e.single(line)?
+    if result.dated && result.answer is .Some(_) { .Some(result) } else { .None }
+}
+
+/// The text without the spaces around it. Line breaks stay.
+priv fn without_blanks(text: str) -> str {
+    let (from, to) = (0u64, text.len())
+    while from < to {
+        let c = std.text.decode_char(text, from)
+        if !is_blank(c.c) { break }
+        from += c.len
+    }
+    while to > from {
+        let at = to - 1
+        while at > from && !text.is_char_boundary(at) { at -= 1 }
+        if !is_blank(std.text.decode_char(text, at).c) { break }
+        to = at
+    }
+    text[from..to].clone()
+}
+
+fn Engine.single(e: Engine, line: str) -> Option<LineResult> {
+    let text = without_blanks(line)
+    if text.is_empty() || std.text.grapheme_count(text) >= 120 { return .None }
+    let rng = std.rand.seeded(e.seed)
+    let reading = e.reading(LineInput { id: "", text }, e.definitions.names, .None, [], mut rng)
+    // "windows 10 x32", "2x iphone 15": more likely a search than a sum.
+    if reading.loose || reading.result.kind != LineKind.Calc { return .None }
+    if reading.result.worked || reading.result.waits_for_rates { .Some(reading.result) } else { .None }
+}
+
+fn Engine.reading(e: Engine, line: LineInput, names: Names, before: Option<Amount>, refs: [Option<Amount>], mut rng: std.rand.Rng) -> Reading {
+    let r = Reader.new(line.text, e.format.locale)
+    let (kind, tokens) = r.read(e, names, refs)
+    let result = LineResult { id: line.id.clone(), kind }
+    for name in r.named {
+        if e.present(name.amount, .None) is .Some(shown) { result.values.push(NameValue { at: name.at, len: name.len, text: shown.answer.clone() }) }
+    }
+    let goes_on = kind == LineKind.Calc && tokens.len() > 1 && before is .Some(_) && r.continues(tokens[0])
+    let (counted, remarked, broken) = (r.counted, !r.remarks.is_empty(), r.broken)
+    result.tokens = std.mem.take(mut r.colours)
+    let reading = Reading {
+        result, assignment: std.mem.take(mut r.assignment), aggregate: r.aggregate, uses: std.mem.take(mut r.uses)
+        refs: std.mem.take(mut r.consumed), tags: std.mem.take(mut r.tags), tag_sum: std.mem.take(mut r.tag_sum)
+    }
+    // A reference to a line that is gone, or not above, leaves the whole line without an answer.
+    if kind != LineKind.Calc && kind != LineKind.Assignment || broken { return reading }
+    if goes_on && before is .Some(amount) { tokens = joined_to(amount, tokens) }
+    let .Some(found) = e.best(tokens.view_of(), mut rng) else { return reading }
+    let amount = found.amount.clone()
+    reading.loose = (found.counted || counted) && (amount.is_bare() || !amount.dims.is(.Money) && remarked && !found.converted)
+    if goes_on && found.start == 0 { reading.from = before.clone() }
+    if amount.currencies.len() > 1 && amount.currencies.any({ code => e.rate(code) is .None }) {
+        reading.result.waits_for_rates = true
+        reading.result.uses_rates = true
+        reading.result.worked = found.worked
+        return reading
+    }
+    e.finish(mut reading.result, amount, found.worked, .None)
+    reading.result.dated = found.dated
+    reading
+}
+
+/// The tokens of a line that goes on from the answer above it.
+priv fn joined_to(before: Amount, move tokens: Vec<Token>) -> Vec<Token> {
+    let out = [Token { kind: .Value(before.clone()) }]
+    for token in move tokens { out.push(token) }
+    out
+}
+
+/// Whether a line goes on from the answer above it: it starts with an operator and then a number or
+/// a sign ("+ 8% tax", "- $$4", "x 3"). A list ("- eggs") and a negative number ("-5 °C") stand on
+/// their own.
+fn Reader.continues(r: Reader, first: Token) -> bool {
+    let .Some(op) = first.op() else { return false }
+    if op == Op.Open || op == Op.Close || first.text.is_empty() { return false }
+    let all = r.glyphs.len() - 1
+    let start: u64 = 0
+    while start < all && r.is_space(start) { start += 1 }
+    let rest = start + std.text.grapheme_count(first.text)
+    if rest > all || r.slice(start, rest) != first.text { return false }
+    let next = rest
+    while next < all && r.is_space(next) { next += 1 }
+    if next == all || r.is_letter(next) && !r.is_letter(start) { return false }
+    op != Op.Minus || next > rest
+}
+
+/// The run that was worked out.
+priv struct Found {
+    amount: Amount
+    worked: bool
+    /// Where it starts in the line.
+    start: u64
+    dated: bool
+    counted: bool
+    converted: bool
+}
+
+/// The longest run of tokens that works out, and where it starts; on a tie, the later one. When a
+/// price rules out all of them, the price itself is better than nothing: "3/$$10 deal", "w/ tax $$50".
+fn Engine.best(e: Engine, all: [Token], mut rng: std.rand.Rng) -> Option<Found> {
+    if all.is_empty() { return .None }
+    let found = e.longest(all, true, mut rng)
+    if found is .Some(_) { found } else { e.longest(all, false, mut rng) }
+}
+
+/// How many tokens at the end of a line are looked at.
+priv const MOST_TOKENS: u64 = 48
+
+fn Engine.longest(e: Engine, all: [Token], strict: bool, mut rng: std.rand.Rng) -> Option<Found> {
+    let skipped = if all.len() > MOST_TOKENS { all.len() - MOST_TOKENS } else { 0 }
+    let tokens = all[skipped..all.len()]
+    let count = tokens.len()
+    let priced = strict && has_price(tokens)
+    let length = count
+    while length > 0 {
+        let start = count - length + 1
+        while start > 0 {
+            start -= 1
+            let run = tokens[start..start + length]
+            if !run.any({ token => token.is_number() || token.is_unit() }) { continue }
+            // A run cannot start with an operator that needs a left side, or end with one that needs a right side.
+            if run[0].needs_left() || run[length - 1].needs_right() { continue }
+            // A run never splits a sum: "1 / 0" has no answer, not "0".
+            if start > 0 && tokens[start - 1].op() is .Some(op) && op != Op.Close && (strict || !(run[0].lead && run[0].is_price())) { continue }
+            if start + length < count {
+                let next = tokens[start + length]
+                if next.op() is .Some(op) && op != Op.Open { continue }
+                // Nor the sign from its number: in "3x iPhone 15 $$999" the $$ is not the 15's.
+                if run[length - 1].sign && next.kind is .Number(_) { continue }
+            }
+            let parser = Parser {}
+            let .Some(found) = parser.whole(e, run, mut rng) else { continue }
+            // Where there is a price, a size is no answer, however long: "2x 500g pasta $$3", "8 x 10 rug $$200".
+            // Nor a number from the sign before it: "$$45 in SF" is no 45 inches. "$$60/200 as %" is a share, and in
+            // "corn 4/$$1 + $$3" the sign has no reading of its own. "$$20 USD to EUR" says its currency twice.
+            let signed = start > 0 && tokens[start - 1].sign && run[0].is_number() && !(length > 1 && run[1].is_price())
+            if strict && signed && found.form == Form.Plain {
+                if start < 2 { continue }
+                let .Some(op) = tokens[start - 2].op() else { continue }
+                if op == Op.Close || op == Op.Open { continue }
+            }
+            if priced && !(signed && found.form != Form.Plain) && !found.dims.is(.Money) && !run.any({ token => token.is_price() || token.is_value() }) { continue }
+            let dated = found.moment is .Some(_)
+                || run.any({ token => if token.kind is .Value(amount) { amount.moment is .Some(_) } else { false } })
+            return .Some(Found { amount: found, worked: parser.worked, start: start + skipped, dated, counted: parser.counted, converted: parser.converted })
+        }
+        length -= 1
+    }
+    .None
+}
+
+/// Whether the tokens hold a price, a sum of money of its own.
+priv fn has_price(tokens: [Token]) -> bool {
+    let count = tokens.len()
+    for i in 0..count {
+        if !tokens[i].is_price() { continue }
+        let lead = tokens[i].lead
+        // A rate leaves the hours beside it an answer: "8 h + 7 h at $$20/h".
+        let next = if lead { i + 2 } else { i + 1 }
+        let first = if lead { i } else if i > 0 { i - 1 } else { 0 }
+        if first > 0 && tokens[first - 1].op() is .Some(_) { return true }
+        if next + 1 < count && tokens[next].kind is .Op(.Divide) && tokens[next + 1].is_unit() { continue }
+        if lead && i + 1 < count && tokens[i + 1].kind is .Number(_) { return true }
+        if i > 0 && tokens[i - 1].kind is .Number(_) { return true }
+    }
+    false
+}

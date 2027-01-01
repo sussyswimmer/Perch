@@ -1,0 +1,139 @@
+namespace updates.install_tests
+
+/// A Mac with Perch 0.5.0 on it and a download of 0.6.0. The folder names say what goes wrong.
+layer updates.Bench.Mac: updates.Bench {
+    let trades: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let removed: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+
+    fn make_folder(target: str) -> Result<str, str> {
+        if target.contains("full") { return .Err("The disk is full.") }
+        .Ok(std.text.replace(std.text.replace(target, "/Apps/", "/work/"), "/Perch.app", ""))
+    }
+    fn list_zip(zip: str) -> (i32, str) {
+        let inside = "Perch.app/\nPerch.app/Contents/\nPerch.app/Contents/Info.plist\n"
+        if zip == "/work/broken-zip/Perch.zip" { return (9, inside) }
+        if zip == "/work/empty/Perch.zip" { return (0, "") }
+        if zip == "/work/extra/Perch.zip" { return (0, "${inside}install.sh\n") }
+        if zip == "/work/climbs/Perch.zip" { return (0, "${inside}Perch.app/../../evil\n") }
+        (0, inside)
+    }
+    fn unzip(zip: str, folder: str) -> bool { folder != "/work/locked/unpacked" && zip.ends_with("/Perch.zip") }
+    fn is_plain_folder(path: str) -> bool { removed.load(.Relaxed) == 0 && path != "/work/link/unpacked/Perch.app" }
+    fn signature(path: str) -> updates.Signature {
+        if path.contains("unreadable") { return .Unreadable }
+        if path.contains("foreign") { return .Checked { status: -67050 } }
+        if path.starts_with("/Apps/changed") && trades.load(.Relaxed) == 1 { return .Checked { status: -67061 } }
+        .Checked { status: 0 }
+    }
+    fn facts(path: str) -> updates.Facts {
+        // The new copy is at the target after an odd number of trades.
+        let new = path.starts_with("/Apps/") == (trades.load(.Relaxed) % 2 == 1)
+        let id: Option<str> = if path.contains("other-app") { .Some("dev.test.other") } else if path.contains("no-id") { .None } else { .Some("dev.test.perch") }
+        let version: Option<str> = if !new { .Some("0.5.0") } else if path.contains("old") { .Some("0.5") } else if path.contains("no-version") { .None } else { .Some("0.6.0") }
+        updates.Facts { id, version }
+    }
+    fn trade(a: str, b: str) -> Result<(), str> {
+        let done = trades.load(.Relaxed)
+        if a.contains("busy") || done == 1 && b.contains("changed-stuck") { return .Err("Resource busy") }
+        trades.fetch_add(1, .Relaxed)
+        .Ok(())
+    }
+    fn remove(path: str) {
+        if path.starts_with("/work/") { let _ = removed.fetch_add(1, .Relaxed) }
+    }
+}
+
+priv fn own() -> updates.Own { updates.Own { id: "dev.test.perch", version: "0.5.0", requirement: .Some("identifier \"dev.test.perch\" and certificate leaf = H\"00\"") } }
+
+/// How an install goes on the Mac where `fault` is wrong: what it says, the version in place afterwards,
+/// and whether the work folder is still there.
+priv fn install(fault: str, own: updates.Own, reopen: bool) -> (str, str, bool) {
+    provide { updates.Bench.Mac } {
+        let target = "/Apps/${fault}/Perch.app"
+        let job = match updates.begin(updates.Release { version: "0.6.0" }, target) {
+            .Ok(job) => job
+            .Err(words) => return (words, "", false)
+        }
+        let problem = job.install(own, reopen)
+        return (problem ?? "", updates.Bench.facts(target).version ?? "", updates.Bench.is_plain_folder(job.work))
+    }
+}
+
+test "a good download takes the place of this copy" {
+    assert install("good", own(), false) == ("", "0.6.0", false)
+    // The previous copy waits in the work folder until the new one has opened.
+    assert install("good", own(), true) == ("", "0.6.0", true)
+}
+
+test "every fault leaves this copy in place and says why" {
+    let foreign = "The download is not signed by the maker of this copy of Perch (-67050), so it was not installed."
+    let changed = "The download is not signed by the maker of this copy of Perch (-67061), so it was not installed."
+    for (fault, why) in [
+        ("broken-zip", "The download holds more than Perch.app.")
+        ("empty", "The download holds more than Perch.app.")
+        ("extra", "The download holds more than Perch.app.")
+        ("climbs", "The download holds more than Perch.app.")
+        ("locked", "The download could not be unpacked.")
+        ("link", "The download holds no Perch.app.")
+        ("unreadable", "The download is not an app macOS can read.")
+        ("foreign", foreign)
+        ("other-app", "The download is not Perch.")
+        ("no-id", "The download is not Perch.")
+        ("old", "The download (0.5) is not newer than this copy (0.5.0).")
+        ("no-version", "The download (0) is not newer than this copy (0.5.0).")
+        ("busy", "Perch could not replace itself. Resource busy")
+        ("changed", changed)
+    ] {
+        assert install(fault, own(), true) == (why.clone(), "0.5.0", false)
+    }
+    assert install("full", own(), true).0 == "Perch could not make a folder for the download. The disk is full."
+}
+
+test "when the way back is blocked the text says where the previous copy is" {
+    let (why, version, kept) = install("changed-stuck", own(), true)
+    assert why == "The download is not signed by the maker of this copy of Perch (-67061), so it was not installed. The previous Perch is at /work/changed-stuck/unpacked/Perch.app."
+    assert version == "0.6.0" && kept
+}
+
+test "a copy without a signer of its own installs nothing" {
+    let words: Vec<Option<str>> = [.None, .Some(""), .Some("cdhash H\"00\""), .Some("certificate leaf = H\"00\" or cdhash H\"00\"")]
+    for requirement in words {
+        let me = own()
+        me.requirement = requirement.clone()
+        assert install("good", me, true) == ("This copy of Perch is signed ad-hoc, so it cannot tell who signed a download.", "0.5.0", false)
+        assert updates.cannot_install_here("/Applications/Perch.app", true, me) == Option.Some("This copy of Perch is signed ad-hoc, so it cannot tell who signed a download.")
+    }
+    let nameless = own()
+    nameless.id = ""
+    assert install("no-id", nameless, true).0 == "The download is not Perch."
+}
+
+test "where this copy cannot replace itself" {
+    let me = own()
+    assert updates.cannot_install_here("/Applications/Perch.app", true, me).is_none()
+    for (path, writable, why) in [
+        ("/private/var/folders/x/AppTranslocation/Y/d/Perch.app", false, "macOS runs this copy of Perch from a read-only place. Move Perch to Applications, open it from there, and try again.")
+        ("/usr/local/bin", true, "This copy of Perch is not an app bundle.")
+        ("/Applications/.app", true, "This copy of Perch is not an app bundle.")
+        ("/Applications/Perch.APP", false, "This copy of Perch is not an app bundle.")
+        ("/Applications/Perch.app", false, "Perch cannot write to Applications, the folder it is in.")
+        ("/My Apps/Perch.app/", false, "Perch cannot write to My Apps, the folder it is in.")
+        ("/Perch.app", false, "Perch cannot write to /, the folder it is in.")
+    ] {
+        assert updates.cannot_install_here(path, writable, me) == Option.Some(why.clone())
+    }
+}
+
+test "the entries of a zip stay inside Perch.app" {
+    for good in ["Perch.app/", "Perch.app/a\nPerch.app/b..c/..d\n", "\nPerch.app/x\n\n"] { assert updates.holds_only_perch(good) }
+    for bad in ["", "\n", "Perch.app", "/Perch.app/", "perch.app/", "Perch.app/..", "Perch.app/a/../b", "Perch.app/a\n../b", "Perch.app/a\n__MACOSX/b"] {
+        assert !updates.holds_only_perch(bad)
+    }
+}
+
+test "--update-verify leaves the version out" {
+    let me = own()
+    let older = updates.Facts { id: .Some("dev.test.perch"), version: .Some("0.1") }
+    assert updates.verify(.Checked { status: 0 }, older, me, false).is_none()
+    assert updates.verify(.Checked { status: 0 }, older, me, true).is_some()
+}

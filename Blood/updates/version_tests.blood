@@ -1,0 +1,21 @@
+namespace updates.version_tests
+
+test "versions of other apps compare part by part" {
+    // The pairs of --updates-check.
+    assert updates.compare("1.9", "1.10") is .Less
+    assert updates.compare("2.0", "2") is .Equal
+    assert updates.compare("3.5.10", "3.5.9") is .Greater
+    assert updates.compare("1.0b2", "1.0b10") is .Less
+    assert updates.compare("", "0.0") is .Equal
+    assert updates.compare("1.0 (230)", "1.0.231") is .Less
+    assert updates.compare("2024-01-02", "2024.1.2") is .Equal
+    assert updates.compare("1.0", "1.0b1") is .Less
+}
+
+test "Perch's own versions count missing and odd parts as 0" {
+    assert updates.is_newer("0.10.0", "0.9.9") && !updates.is_newer("0.9.9", "0.10.0")
+    assert !updates.is_newer("1.0", "1.0.0") && !updates.is_newer("1.0.0", "1.0")
+    assert updates.is_newer("1.0.1", "1.0") && updates.is_newer("1", "0.99.99")
+    assert !updates.is_newer("", "0") && !updates.is_newer("garbage", "0.1")
+    assert updates.plain("v1.2") == "1.2" && updates.plain("1.2") == "1.2"
+}

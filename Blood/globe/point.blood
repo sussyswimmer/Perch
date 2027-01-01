@@ -1,0 +1,75 @@
+/// Points on the globe, and the globe as it is seen.
+namespace globe
+
+/// Degrees to radians, by the same steps as the Swift app, so the last bit agrees too.
+priv fn radians(degrees: f64) -> f64 { degrees * std.f64.PI / 180.0 }
+priv fn in_degrees(radians: f64) -> f64 { radians * 180.0 / std.f64.PI }
+
+/// A latitude and a longitude, in degrees.
+@derive(Copy, Eq, Show)
+pub struct Spot {
+    pub latitude: f64
+    pub longitude: f64
+}
+
+/// A point on a sphere of radius 1: x toward 90 E, y toward the north pole, z toward 0 N 0 E.
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn Point.at(latitude: f64, longitude: f64) -> Point {
+    let a = radians(latitude)
+    let b = radians(longitude)
+    Point { x: std.f64.cos(a) * std.f64.sin(b), y: std.f64.sin(a), z: std.f64.cos(a) * std.f64.cos(b) }
+}
+
+pub fn Point.dot(p: Point, other: Point) -> f64 { p.x * other.x + p.y * other.y + p.z * other.z }
+
+/// The angle between two places, in degrees.
+pub fn Point.distance(p: Point, other: Point) -> f64 { in_degrees(std.f64.acos(p.dot(other).clamp(-1.0, 1.0))) }
+
+/// A longitude between -180 and 180.
+pub fn wrap(longitude: f64) -> f64 {
+    let x = longitude + 180.0
+    let turned = x - std.f64.trunc(x / 360.0) * 360.0
+    (if turned < 0.0 { turned + 360.0 } else { turned }) - 180.0
+}
+
+/// A point of a picture: x to the right.
+@derive(Copy, Eq, Show)
+pub struct Xy {
+    pub x: f64
+    pub y: f64
+}
+
+/// The globe as seen from far away, with one place in the middle.
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    pub latitude: f64
+    pub longitude: f64
+}
+
+/// Where a point stands on a disk of radius 1, x to the right and y up. `None` on the far side.
+pub fn Camera.project(c: Camera, p: Point) -> Option<Xy> {
+    let a = radians(c.latitude)
+    let b = radians(c.longitude)
+    let side = p.x * std.f64.cos(b) - p.z * std.f64.sin(b)
+    let front = p.x * std.f64.sin(b) + p.z * std.f64.cos(b)
+    if !(p.y * std.f64.sin(a) + front * std.f64.cos(a) > 0.0) { return .None }
+    .Some(Xy { x: side, y: p.y * std.f64.cos(a) - front * std.f64.sin(a) })
+}
+
+/// The place under a point of the disk. `None` outside it.
+pub fn Camera.place(c: Camera, x: f64, y: f64) -> Option<Spot> {
+    let squared = x * x + y * y
+    if !(squared <= 1.0) { return .None }
+    let depth = (1.0 - squared).sqrt()
+    let a = radians(c.latitude)
+    let up = y * std.f64.cos(a) + depth * std.f64.sin(a)
+    let front = depth * std.f64.cos(a) - y * std.f64.sin(a)
+    let longitude = wrap(c.longitude + in_degrees(std.f64.atan2(x, front)))
+    .Some(Spot { latitude: in_degrees(std.f64.asin(up.clamp(-1.0, 1.0))), longitude })
+}

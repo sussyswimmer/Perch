@@ -1,0 +1,179 @@
+/// Before and after a move: what goes to the Trash and what stays, the question that lists every path,
+/// and what the user reads when it is done. Nothing here moves anything; the package that does asks for a
+/// plan right before each row goes, carries out its `.Move` steps and hands back how they went.
+namespace cleaner
+
+/// What happens to one file or folder of a row.
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    /// It goes to the Trash.
+    Move
+    /// The user skips it, or something in it.
+    Keep
+    /// It is a place that must never go.
+    Refuse
+}
+
+@derive(Eq, Show)
+pub struct Step {
+    pub path: str
+    pub verdict: Verdict
+    /// A program to run first, whatever comes of it: a launch agent that is loaded would start again from
+    /// memory.
+    pub before: Option<Command> = Option.None
+}
+
+/// A program and what it is given.
+@derive(Eq, Show)
+pub struct Command { pub program: str, pub args: Vec<str> }
+
+/// What happens to one row.
+@derive(Eq, Show)
+pub struct Plan {
+    /// The app of this cache is open again, so the row stays as it is and there are no steps.
+    pub in_use: bool = false
+    pub steps: Vec<Step> = []
+    /// What the row takes in all.
+    pub bytes: i64 = 0
+}
+
+/// What goes to the Trash for a row: the files it names, what is in its folder, hidden files too, or the
+/// row itself.
+pub fn targets(row: Item) -> Vec<str> needs { std.sys.Fs } {
+    if !row.members.is_empty() { return row.members.clone() }
+    if !row.empties { return [row.path.clone()] }
+    if !is_folder(row.path) { return [] }
+    let all = std.sys.Fs.list(row.path) catch { _ => return [] }
+    [inside(row.path, one.name) for one in all]
+}
+
+/// What to do for a row the user said yes to. None for a row that can't be ticked. Ask for it right before
+/// the row goes: a cache whose app opened since the scan stays, and a row can be a folder with a skipped
+/// folder in it, and then the part of it that holds that one stays. A folder that empties keeps existing.
+pub fn plan(row: Item, context: Context) -> Option<Plan> needs { std.sys.Fs } {
+    if !row.selectable() { return .None }
+    if row.category == .AppCaches && context.user_of(last_part(row.path), row.owner_id).is_some() {
+        return .Some(Plan { in_use: true, bytes: row.bytes })
+    }
+    let agents = standard(context.library("LaunchAgents"))
+    let out = Plan { bytes: row.bytes }
+    for target in targets(row) {
+        let verdict: Verdict = if context.keeps(target) { .Keep } else if movable(target, context) { .Move } else { .Refuse }
+        let is_agent = verdict == .Move && context.real() && ending(target) == "plist" && same(standard(parent(target)), agents)
+        let before: Option<Command> = .None
+        if is_agent { before = .Some(Command { program: "/bin/launchctl", args: ["bootout", "gui/${context.user}", target.clone()] }) }
+        out.steps.push(Step { path: target.clone(), verdict, before })
+    }
+    .Some(out)
+}
+
+/// What came of a move.
+@derive(Copy, Eq, Show)
+pub struct Moved {
+    pub moved: i64 = 0
+    pub failed: i64 = 0
+    /// Rows left where they were because their app was open.
+    pub skipped: i64 = 0
+    /// Files and folders left where they were because the user skips them, or something in them.
+    pub kept: i64 = 0
+    pub bytes: i64 = 0
+}
+
+/// What came of one row. `went` tells for each step whether it went to the Trash; a step that was not to
+/// go counts as staying whatever it says. What stayed is measured, so ask once the row is done.
+pub fn Plan.result(plan: Plan, went: [bool]) -> Moved needs { std.sys.Fs, Mac } {
+    let out = Moved {}
+    if plan.in_use { out.skipped = 1 }
+    let stayed: i64 = 0
+    for i in 0..plan.steps.len() {
+        let step = plan.steps[i].clone()
+        if step.verdict == .Move && i < went.len() && went[i] {
+            out.moved += 1
+            continue
+        }
+        if step.verdict == .Keep { out.kept += 1 } else { out.failed += 1 }
+        stayed += room_of(step.path)
+    }
+    if out.moved > 0 { out.bytes = std.num.max(0, plan.bytes - stayed) }
+    out
+}
+
+pub fn Moved.add(mut m: Moved, other: Moved) {
+    m.moved += other.moved
+    m.failed += other.failed
+    m.skipped += other.skipped
+    m.kept += other.kept
+    m.bytes += other.bytes
+}
+
+/// What the user reads after a move.
+pub fn Moved.summary(m: Moved, marks: Marks) -> str {
+    let used = if m.skipped > 0 { " ${m.skipped}${if m.skipped == 1 { " item was" } else { " items were" }} in use and stayed." } else { "" }
+    let text = "Moved ${size_text(m.bytes, marks)} to the Trash.$used${m.kept_note()}${m.failed_note()}"
+    if m.moved > 0 { "$text Empty the Trash to get the room back." } else { text }
+}
+
+/// What stayed for the skip list, as a sentence with a space before it, or nothing.
+pub fn Moved.kept_note(m: Moved) -> str { if m.kept == 0 { "" } else { " ${items(m.kept)} stayed, as your skip list says." } }
+
+/// What could not be moved, the same way.
+pub fn Moved.failed_note(m: Moved) -> str { if m.failed == 0 { "" } else { " ${items(m.failed)} could not be moved." } }
+
+priv fn items(n: i64) -> str { if n == 1 { "1 item" } else { "$n items" } }
+
+/// One line of the question before a move: a path that goes to the Trash and the room it takes. The size
+/// is empty for a file listed under its row, whose size is in the row's own line.
+@derive(Eq, Show)
+pub struct Line { pub path: str, pub size: str }
+
+/// The question before anything moves. Only its "Move to Trash" acts.
+@derive(Eq, Show)
+pub struct Question { pub title: str, pub lines: Vec<Line>, pub total: str }
+
+/// Every path that goes to the Trash, with its size and the total.
+pub fn question(rows: [Item], context: Context, marks: Marks) -> Question needs { std.sys.Fs } {
+    let lines: Vec<Line> = []
+    let count: i64 = 0
+    let bytes: i64 = 0
+    let most = false
+    for row in rows {
+        let shown = context.shows(row.path)
+        let size = size_text(row.bytes, marks)
+        if !goes(row, context) {
+            lines.push(Line { path: "$shown (stays: it is on your skip list, or something in it is)", size: "" })
+            continue
+        }
+        count += 1
+        bytes += row.bytes
+        // What stays inside a folder that is emptied was measured with the rest of it.
+        let holds = context.holds_skipped(row.path)
+        most = most || holds
+        if !row.members.is_empty() {
+            let files: i64 = 0
+            for member in row.members {
+                if context.keeps(member) { continue }
+                files += 1
+                lines.push(Line { path: context.shows(member), size: "" })
+            }
+            lines.push(Line { path: "$files files from $shown", size })
+        } else if row.empties {
+            lines.push(Line { path: if holds { "$shown/ (what is in it, without what you skip)" } else { "$shown/ (what is in it)" }, size })
+        } else {
+            lines.push(Line { path: shown, size })
+        }
+    }
+    Question {
+        title: "Move ${items(count)} to the Trash?"
+        lines
+        total: "${if most { "At most " } else { "" }}${size_text(bytes, marks)} in all. It stays in the Trash until you empty it."
+    }
+}
+
+/// True when something of the row goes. One that is kept whole is only listed.
+priv fn goes(row: Item, context: Context) -> bool needs { std.sys.Fs } {
+    if !row.members.is_empty() {
+        for member in row.members { if !context.keeps(member) { return true } }
+        return false
+    }
+    if row.empties { !context.skips(row.path) } else { !context.keeps(row.path) }
+}

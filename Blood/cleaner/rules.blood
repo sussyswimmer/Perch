@@ -1,0 +1,515 @@
+/// The cleanup as data: one rule for each kind of thing that piles up. Each rule says what it is,
+/// whether its rows may start ticked, what it needs, and how its rows are found. Nothing here moves or
+/// changes a file.
+///
+/// Removing unused language files from apps is left out on purpose. Every app is signed, changing
+/// anything inside a signed .app breaks its signature, and macOS may then refuse to open the app.
+namespace cleaner
+
+@derive(Copy, Eq, Show)
+pub struct Rule {
+    pub id: Category
+    /// Whether its rows may start ticked. Even then only a certain row is.
+    pub ticked: bool = false
+    pub full_disk_access: bool = false
+    pub admin: bool = false
+    /// Runs a command that acts on the whole Mac (brew, tmutil), so a check on a made-up home leaves it
+    /// out.
+    pub this_mac_only: bool = false
+}
+
+pub const RULES: [Rule; 17] = [
+    Rule { id: .AppCaches, ticked: true }
+    Rule { id: .SystemCaches, admin: true }
+    Rule { id: .AppLogs, ticked: true }
+    Rule { id: .CrashReports, ticked: true }
+    Rule { id: .SystemLogs, admin: true }
+    Rule { id: .BrokenSettings }
+    Rule { id: .BrokenStartup }
+    Rule { id: .Leftovers }
+    Rule { id: .Xcode, ticked: true }
+    Rule { id: .Developer }
+    Rule { id: .Homebrew, this_mac_only: true }
+    Rule { id: .Backups, full_disk_access: true }
+    Rule { id: .IosUpdates, ticked: true }
+    Rule { id: .MailDownloads, full_disk_access: true }
+    Rule { id: .Installers }
+    Rule { id: .Trash }
+    Rule { id: .Purgeable, this_mac_only: true }
+]
+
+/// The rule of a category. The uninstaller's rows come from no rule.
+pub fn rule_of(id: Category) -> Option<Rule> {
+    for rule in RULES { if rule.id == id { return .Some(rule) } }
+    .None
+}
+
+pub fn Rule.explanation(rule: Rule) -> str {
+    match rule.id {
+        .AppCaches => "Files apps keep so they start faster. Apps make them again by themselves."
+        .SystemCaches => "The caches of macOS itself."
+        .AppLogs => "What apps wrote down while they ran."
+        .CrashReports => "Reports of apps that quit unexpectedly, older than a week."
+        .SystemLogs => "The logs of macOS itself."
+        .BrokenSettings => "Settings files that can no longer be read."
+        .BrokenStartup => "Items that start at login a program that is gone."
+        .Leftovers => "Data of apps that are no longer installed."
+        .Xcode => "Build files, simulator caches, device files and archives."
+        .Developer => "Packages that npm, Yarn, pnpm, pip, Cargo, Gradle, CocoaPods and Go downloaded."
+        .Homebrew => "Downloads and old versions Homebrew no longer needs."
+        .Backups => "Backups of iPhones and iPads made on this Mac."
+        .IosUpdates => "iOS updates downloaded for a device and already installed."
+        .MailDownloads => "Attachments opened from Mail."
+        .Installers => "Disk images, packages and archives downloaded more than 30 days ago."
+        .Trash => "What is in the Trash."
+        .Purgeable => "Room macOS holds for local Time Machine snapshots and gives back when it is needed."
+        .Uninstall => ""
+    }
+}
+
+/// Everything a rule finds, before `settle` has looked at it.
+pub fn Rule.find(rule: Rule, context: Context, apps: AppIndex) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    match rule.id {
+        .AppCaches => app_caches(context, apps)
+        .SystemCaches => guarded(context, context.system("Library/Caches"), "System caches", .SystemCaches)
+        .AppLogs => app_logs(context, apps)
+        .CrashReports => crash_reports(context)
+        .SystemLogs => system_logs(context)
+        .BrokenSettings => broken_settings(context)
+        .BrokenStartup => broken_startup(context)
+        .Leftovers => orphans(context, apps)
+        .Xcode => xcode(context)
+        .Developer => developer(context)
+        .Homebrew => homebrew(context)
+        .Backups => backups(context)
+        .IosUpdates => ios_updates(context)
+        .MailDownloads => mail_downloads(context)
+        .Installers => installers(context)
+        .Trash => trash(context)
+        .Purgeable => purgeable(context)
+        .Uninstall => []
+    }
+}
+
+/// Rows smaller than this are not worth a line among the caches and logs.
+pub const SMALL: i64 = 1_000_000
+
+/// Folders in Caches that another rule counts.
+priv fn is_counted_elsewhere(name: str) -> bool {
+    match lowered(name) { "homebrew" | "yarn" | "pip" | "cocoapods" | "go-build" => true, _ => false }
+}
+
+priv fn app_caches(context: Context, apps: AppIndex) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    // iCloud's own process keeps the CloudKit cache open the whole time it runs.
+    let icloud_busy = context.real() && Mac.run("/usr/bin/pgrep", ["-x", "cloudd"]).status != 1
+    let out: Vec<Item> = []
+    for path in children(context.library("Caches")) {
+        if Stop.asked() { break }
+        let name = last_part(path)
+        if is_counted_elsewhere(name) || !is_usable(path, context) { continue }
+        // The cache of an app that is gone is a leftover, and counted there.
+        if orphan_id(name, "Caches", apps).is_some() && is_settled(last_change(path, true), context.now) { continue }
+        let bytes = room_until(path)
+        if bytes < SMALL { continue }
+        let owner = apps.owner_of_folder(name)
+        let locked: Option<str> = .None
+        if same(name, "CloudKit") && icloud_busy {
+            locked = .Some("Skipped while iCloud is using it")
+        } else if context.user_of(name, id_of(owner)) is .Some(user) {
+            locked = .Some("Skipped while ${user.name} is open")
+        }
+        out.push(Item {
+            path: standard(path)
+            title: name_of(owner) ?? readable(name)
+            detail: context.shows(path)
+            bytes: bytes
+            chosen: locked.is_none()
+            confidence: .Certain
+            category: .AppCaches
+            owner_app: name_of(owner)
+            owner_id: if owner.is_none() && is_bundle_like(name) { .Some(name.clone()) } else { id_of(owner) }
+            empties: is_folder(path)
+            locked: locked
+            owner_path: path_of(owner)
+        })
+    }
+    out
+}
+
+priv fn id_of(app: Option<AppRecord>) -> Option<str> { if app is .Some(a) { .Some(a.bundle_id.clone()) } else { .None } }
+priv fn name_of(app: Option<AppRecord>) -> Option<str> { if app is .Some(a) { .Some(a.name.clone()) } else { .None } }
+priv fn path_of(app: Option<AppRecord>) -> Option<str> { if app is .Some(a) { .Some(a.path.clone()) } else { .None } }
+
+priv fn app_logs(context: Context, apps: AppIndex) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let out: Vec<Item> = []
+    for path in children(context.library("Logs")) {
+        let name = last_part(path)
+        if name == "DiagnosticReports" { continue }
+        if Stop.asked() { break }
+        if !is_usable(path, context) { continue }
+        let bytes = room_until(path)
+        if bytes < SMALL { continue }
+        let owner = apps.owner_of_folder(name)
+        out.push(Item {
+            path: standard(path)
+            title: name_of(owner) ?? readable(name)
+            detail: context.shows(path)
+            bytes: bytes
+            chosen: true
+            confidence: .Certain
+            category: .AppLogs
+            owner_app: name_of(owner)
+            empties: is_folder(path)
+            owner_path: path_of(owner)
+        })
+    }
+    out
+}
+
+priv fn crash_reports(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let folder = context.library("Logs/DiagnosticReports")
+    let old: Vec<str> = []
+    for path in children(folder) {
+        if !is_crash_kind(ending(path)) || is_folder(path) || context.skips(path) { continue }
+        let date = modified(path) ?? continue
+        if is_older(date, 7, context.now) { old.push(path.clone()) }
+    }
+    if old.is_empty() { return [] }
+    [Item {
+        path: standard(folder)
+        title: "Crash reports"
+        detail: counted(old.len(), "report", "reports")
+        bytes: rooms_of(old)
+        chosen: true
+        confidence: .Certain
+        category: .CrashReports
+        members: standards(old)
+    }]
+}
+
+/// "1 file", "2 files".
+fn counted(n: u64, one: str, more: str) -> str { if n == 1 { "$n $one" } else { "$n $more" } }
+
+priv fn system_logs(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let out = guarded(context, context.system("private/var/log"), "System logs", .SystemLogs)
+    for row in guarded(context, context.system("Library/Logs"), "Logs of system services", .SystemLogs) { out.push(row.clone()) }
+    out
+}
+
+priv fn broken_settings(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let out: Vec<Item> = []
+    for path in children(context.library("Preferences")) {
+        if ending(path) != "plist" || is_folder(path) || !is_usable(path, context) { continue }
+        let bytes = std.sys.Fs.read(path) catch { _ => continue }
+        if read_plist(bytes).is_some() { continue }
+        out.push(Item {
+            path: standard(path)
+            title: stem(path)
+            detail: context.shows(path)
+            bytes: room_of(path)
+            chosen: false
+            confidence: .Likely
+            category: .BrokenSettings
+            reason: .Some("This settings file can't be read.")
+        })
+    }
+    out
+}
+
+priv fn broken_startup(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let out: Vec<Item> = []
+    for path in children(context.library("LaunchAgents")) {
+        if ending(path) != "plist" || !is_usable(path, context) { continue }
+        let agent = settings(path) ?? continue
+        let program = program_of(agent) ?? continue
+        if !program.starts_with("/") { continue }
+        // A program on a disk that is not connected now is not gone.
+        let parts = pieces(program, "/")
+        if parts.len() > 1 && parts[0] == "Volumes" && !is_there("/Volumes/${parts[1]}") { continue }
+        if is_there(program) { continue }
+        out.push(Item {
+            path: standard(path)
+            title: agent.text("Label") ?? stem(path)
+            detail: context.shows(program)
+            bytes: room_of(path)
+            chosen: false
+            confidence: .Likely
+            category: .BrokenStartup
+            reason: .Some("The program it starts is gone")
+        })
+    }
+    out
+}
+
+priv fn xcode(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let places: [(str, str, Confidence, Option<str>); 4] = [
+        ("Developer/Xcode/DerivedData", "Xcode build files", .Certain, .None)
+        ("Developer/CoreSimulator/Caches", "Simulator caches", .Certain, .None)
+        ("Developer/Xcode/iOS DeviceSupport", "Device support files", .Likely, .Some("Xcode copies these again from a device"))
+        ("Developer/Xcode/Archives", "Xcode archives", .Unsure, .Some("Builds you archived"))
+    ]
+    let out: Vec<Item> = []
+    for (place, title, confidence, reason) in places {
+        if emptied(context, context.library(place), title, .Xcode, confidence, reason) is .Some(row) { out.push(row) }
+    }
+    if context.real() { if simulators(context) is .Some(row) { out.push(row) } }
+    out
+}
+
+/// Simulators whose runtime is gone. simctl removes them itself, so this is a button.
+priv fn simulators(context: Context) -> Option<Item> needs { std.sys.Fs, Mac, Stop } {
+    let devices = context.library("Developer/CoreSimulator/Devices")
+    if !is_there(devices) || !is_there("/Library/Developer/PrivateFrameworks/CoreSimulator.framework") { return .None }
+    let answer = Mac.run("/usr/bin/xcrun", ["simctl", "list", "-j", "devices", "unavailable"])
+    if answer.status != 0 { return .None }
+    let ids = simulator_ids(answer.output)
+    if ids.is_empty() { return .None }
+    let bytes: i64 = 0
+    for id in ids { bytes += room_until(inside(devices, id)) }
+    .Some(Item {
+        path: standard(devices)
+        title: "Unavailable simulators"
+        detail: counted(ids.len(), "simulator", "simulators")
+        bytes: bytes
+        chosen: false
+        confidence: .Likely
+        category: .Xcode
+        action: .Some(.DeleteSimulators)
+    })
+}
+
+priv const DEVELOPER: [(str, str); 8] = [
+    ("npm cache", ".npm/_cacache"), ("Yarn cache", "Library/Caches/Yarn"), ("pnpm store", "Library/pnpm/store"),
+    ("pip cache", "Library/Caches/pip"), ("Cargo downloads", ".cargo/registry/cache"), ("Gradle caches", ".gradle/caches"),
+    ("CocoaPods cache", "Library/Caches/CocoaPods"), ("Go build cache", "Library/Caches/go-build"),
+]
+
+priv fn developer(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let out: Vec<Item> = []
+    for (title, place) in DEVELOPER {
+        let row = emptied(context, inside(context.home, place), title, .Developer, .Likely, .Some("Downloaded again when a project needs it"))
+        if row is .Some(r) { out.push(r.clone()) }
+    }
+    out
+}
+
+/// Where Homebrew's program is, on Apple silicon or on Intel.
+pub fn brew_path() -> Option<str> needs { Mac } {
+    for path in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] { if Mac.can_run(path) { return .Some(path.clone()) } }
+    .None
+}
+
+priv fn homebrew(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let brew = brew_path() ?? return []
+    let lines = pieces(Mac.run(brew, ["cleanup", "-n"]).output, "\n")
+    let removals = [line.clone() for line in lines if begins(line, "Would remove")]
+    if removals.is_empty() { return [] }
+    let whole: Option<i64> = .None
+    for line in lines {
+        if line.contains("would free approximately") {
+            whole = brew_size(line)
+            break
+        }
+    }
+    let sum: i64 = 0
+    for line in removals { sum += brew_size(line) ?? 0 }
+    [Item {
+        path: standard(context.library("Caches/Homebrew"))
+        title: "Old downloads and versions"
+        detail: counted(removals.len(), "file", "files")
+        bytes: whole ?? sum
+        chosen: false
+        confidence: .Likely
+        category: .Homebrew
+        action: .Some(.BrewCleanup)
+    }]
+}
+
+priv fn backups(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let folder = context.library("Application Support/MobileSync/Backup")
+    if !is_there(folder) { return [] }
+    if !is_folder(folder) || !can_list(folder) {
+        return [Item {
+            path: standard(folder)
+            title: "iPhone and iPad backups"
+            detail: context.shows(folder)
+            bytes: 0
+            chosen: false
+            confidence: .Unsure
+            category: .Backups
+            locked: .Some(NEEDS_FULL_DISK_ACCESS)
+        }]
+    }
+    let out: Vec<Item> = []
+    for path in children(folder) {
+        if !is_folder(path) || context.skips(path) { continue }
+        let info = settings(inside(path, "Info.plist")) ?? .Other
+        let date = info.date("Last Backup Date")
+        out.push(Item {
+            path: standard(path)
+            title: info.text("Device Name") ?? "A device"
+            detail: if date is .Some(d) { "Backed up ${Mac.day(d)}" } else { context.shows(path) }
+            bytes: room_until(path)
+            chosen: false
+            confidence: .Unsure
+            category: .Backups
+            reason: .Some("A backup you may still need")
+            date: date
+        })
+    }
+    out
+}
+
+priv fn ios_updates(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let out: Vec<Item> = []
+    for folder in children(context.library("iTunes")) {
+        if !ends(last_part(folder), "Software Updates") { continue }
+        for path in children(folder) {
+            if lowered(ending(path)) != "ipsw" || !is_usable(path, context) { continue }
+            out.push(Item {
+                path: standard(path)
+                title: last_part(path)
+                detail: context.shows(path)
+                bytes: room_of(path)
+                chosen: true
+                confidence: .Certain
+                category: .IosUpdates
+            })
+        }
+    }
+    out
+}
+
+priv fn mail_downloads(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let container = context.library("Containers/com.apple.mail")
+    let downloads = inside(container, "Data/Library/Mail Downloads")
+    if !is_there(container) || context.skips(downloads) { return [] }
+    if !context.full_disk_access {
+        return [Item {
+            path: standard(downloads)
+            title: "Mail downloads"
+            detail: context.shows(downloads)
+            bytes: 0
+            chosen: false
+            confidence: .Likely
+            category: .MailDownloads
+            locked: .Some(NEEDS_FULL_DISK_ACCESS)
+        }]
+    }
+    let row = emptied(context, downloads, "Mail downloads", .MailDownloads, .Likely, .Some("Mail keeps its own copy")) ?? return []
+    [row]
+}
+
+priv fn is_installer(end: str) -> bool { match lowered(end) { "dmg" | "pkg" | "zip" | "xip" => true, _ => false } }
+
+priv fn installers(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let out: Vec<Item> = []
+    for path in children(inside(context.home, "Downloads")) {
+        if !is_installer(ending(path)) || !is_usable(path, context) { continue }
+        let made = Mac.made(path) ?? modified(path) ?? continue
+        if !is_older(made, 30, context.now) { continue }
+        out.push(Item {
+            path: standard(path)
+            title: last_part(path)
+            detail: context.shows(path)
+            bytes: room_of(path)
+            chosen: false
+            confidence: .Unsure
+            category: .Installers
+            reason: .Some("Downloaded more than 30 days ago")
+            date: .Some(made)
+        })
+    }
+    out
+}
+
+priv fn trash(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let own = inside(context.home, ".Trash")
+    let places: Vec<str> = [own.clone()]
+    for volume in children(context.system("Volumes")) {
+        let place = inside(volume, ".Trashes/${context.user}")
+        if !is_link(volume) && is_there(place) { places.push(place) }
+    }
+    let bytes: i64 = 0
+    let unread = false
+    for place in places {
+        if !is_there(place) { continue }
+        // The Trash can be read only with Full Disk Access.
+        if can_list(place) { bytes += room_until(place) } else { unread = true }
+    }
+    if bytes <= 0 && !unread { return [] }
+    [Item {
+        path: standard(own)
+        title: "Trash"
+        detail: if unread { "Its size needs Full Disk Access" } else { context.shows(own) }
+        bytes: bytes
+        chosen: false
+        confidence: .Certain
+        category: .Trash
+        members: standards(places)
+        action: .Some(.EmptyTrash)
+    }]
+}
+
+priv fn purgeable(context: Context) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let space = Mac.space(context.root) ?? return []
+    let room = std.num.max(0, space.important - space.available)
+    let lines = pieces(Mac.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"]).output, "\n")
+    let snapshots = [line.clone() for line in lines if line.contains("com.apple.TimeMachine")].len()
+    if room <= 0 && snapshots == 0 { return [] }
+    [Item {
+        path: standard(context.root)
+        title: "Purgeable space"
+        detail: if snapshots == 0 { "Startup disk" } else { counted(snapshots, "local snapshot", "local snapshots") }
+        bytes: room
+        chosen: false
+        confidence: .Likely
+        category: .Purgeable
+        // Thinning frees only Time Machine's local snapshots; the rest macOS gives back by itself.
+        locked: if snapshots == 0 { .Some("No local snapshots") } else { .None }
+        action: .Some(.FreePurgeable)
+    }]
+}
+
+/// False for a link, a place that is never touched, and a place the user skips.
+priv fn is_usable(path: str, context: Context) -> bool needs { std.sys.Fs } {
+    !is_link(path) && !forbidden(path, context) && !context.skips(path)
+}
+
+/// A readable name for a folder in Caches or Logs: the app's last name part for an identifier.
+priv fn readable(name: str) -> str { if is_bundle_like(name) { guess_name(name) } else { name.clone() } }
+
+/// A folder that is emptied, not moved, as one row.
+priv fn emptied(context: Context, path: str, title: str, category: Category, confidence: Confidence, reason: Option<str>) -> Option<Item> needs { std.sys.Fs, Mac, Stop } {
+    if !is_there(path) || !is_usable(path, context) { return .None }
+    let bytes = room_until(path)
+    if bytes <= 0 { return .None }
+    .Some(Item {
+        path: standard(path)
+        title: title.clone()
+        detail: context.shows(path)
+        bytes: bytes
+        chosen: confidence == .Certain
+        confidence: confidence
+        category: category
+        reason: reason.clone()
+        empties: true
+    })
+}
+
+/// A place only an administrator can clean: shown with its size, never ticked.
+priv fn guarded(context: Context, path: str, title: str, category: Category) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    if !is_there(path) || forbidden(path, context) || context.skips(path) { return [] }
+    let bytes = room_until(path)
+    if bytes <= 0 { return [] }
+    [Item {
+        path: standard(path)
+        title: title.clone()
+        detail: context.shows(path)
+        bytes: bytes
+        chosen: false
+        confidence: .Admin
+        category: category
+        locked: .Some(NEEDS_ADMINISTRATOR)
+    }]
+}

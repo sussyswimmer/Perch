@@ -1,0 +1,302 @@
+/// What the two modules of Perch Cleaner say: their first screens, the one number of a scan and the lines
+/// under it, and the words beside each row.
+namespace cleaner
+
+pub const WINDOW_TITLE: str = "Perch Cleaner"
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Module { Cleanup, Applications }
+
+pub fn Module.title(m: Module) -> str { match m { .Cleanup => "Cleanup", .Applications => "Applications" } }
+
+pub fn Module.symbol(m: Module) -> str { match m { .Cleanup => "trash", .Applications => "square.grid.2x2" } }
+
+/// What it looks at, on its first screen.
+pub fn Module.about(m: Module) -> str {
+    match m {
+        .Cleanup => "Caches, logs, leftovers of deleted apps and the Trash"
+        .Applications => "Every app, its size and what it leaves behind"
+    }
+}
+
+/// What a scan found, without purgeable space, which is macOS's to give back.
+pub fn found_bytes(rows: [Item]) -> i64 {
+    let sum: i64 = 0
+    for row in rows { if row.category != .Purgeable { sum += row.bytes } }
+    sum
+}
+
+/// A size, or a dash for none.
+pub fn size_or_dash(bytes: i64, marks: Marks) -> str { if bytes > 0 { size_text(bytes, marks) } else { "\u{2013}" } }
+
+/// The size of an app, or dots while it is measured.
+pub fn size_or_dots(bytes: Option<i64>, marks: Marks) -> str { if bytes is .Some(n) { size_text(n, marks) } else { "\u{2026}" } }
+
+/// What a module shows: its name with one button, what a scan found, or the lists behind that.
+@derive(Copy, Eq, Show)
+pub enum Screen { First, Summary, Lists }
+
+/// `reviewing` is true once the user asked for the lists.
+pub fn Cleanup.screen(c: Cleanup, reviewing: bool) -> Screen {
+    let nothing = c.scan.items.is_empty() && c.scan.scanned_at.is_none()
+    if c.is_busy() || nothing { .First } else if reviewing { .Lists } else { .Summary }
+}
+
+pub fn Cleanup.is_busy(c: Cleanup) -> bool { c.scan.scanning || c.moving }
+
+pub fn Center.screen(c: Center) -> Screen {
+    if c.reviewing { .Lists } else if c.apps.is_empty() && (c.scanning || c.scanned_at.is_none()) { .First } else { .Summary }
+}
+
+/// The line on Cleanup's first screen.
+pub fn Cleanup.line(c: Cleanup, marks: Marks) -> str {
+    let s = c.scan
+    if c.moving { return "Moving to the Trash" }
+    if !s.scanning { return Module.Cleanup.about() }
+    let bytes = found_bytes(s.items)
+    let so_far = if bytes > 0 { " \u{b7} ${size_text(bytes, marks)} so far" } else { "" }
+    "Measuring ${s.finished.len()} of ${RULES.len()}$so_far"
+}
+
+/// The line on Applications' first screen.
+pub fn Center.line(c: Center) -> str { if c.scanning { "Reading the app folders" } else { Module.Applications.about() } }
+
+/// What Cleanup found, beside its name in the sidebar.
+pub fn Cleanup.side(c: Cleanup, marks: Marks) -> Option<str> {
+    let s = c.scan
+    if s.scanned_at.is_none() || s.scanning { return .None }
+    let bytes = found_bytes(s.items)
+    if bytes > 0 { .Some(size_text(bytes, marks)) } else { .None }
+}
+
+/// The number of apps, beside Applications in the sidebar.
+pub fn Center.side(c: Center) -> Option<str> { if c.apps.is_empty() { .None } else { .Some("${c.apps.len()}") } }
+
+/// Where a line of a summary leads.
+@derive(Copy, Eq, Show)
+pub enum Opens {
+    Group { category: Category }
+    Apps { filter: AppFilter }
+    Tab { tab: AppsTab }
+}
+
+@derive(Eq, Show)
+pub struct SummaryLine {
+    /// Tells one line from another.
+    pub id: str
+    pub title: str
+    pub count: Option<str> = Option.None
+    pub value: str
+    pub opens: Opens
+}
+
+/// What a scan found: one big number with its unit, and a line for each kind of thing found.
+@derive(Eq, Show)
+pub struct Summary { pub number: str, pub unit: str, pub lines: Vec<SummaryLine> }
+
+pub fn Cleanup.summary(c: Cleanup, marks: Marks) -> Summary {
+    let s = c.scan
+    let lines: Vec<SummaryLine> = []
+    for category in groups(s.items) {
+        let rows = [r.clone() for r in s.items if r.category == category]
+        lines.push(SummaryLine {
+            id: category.name().clone()
+            title: category.title()
+            count: .Some("${rows.len()}")
+            value: size_or_dash(total(rows), marks)
+            opens: .Group { category }
+        })
+    }
+    Summary { number: size_text(found_bytes(s.items), marks), unit: "found", lines }
+}
+
+/// The button that moves what is ticked. It can be pressed only when something is.
+pub fn Cleanup.move_title(c: Cleanup, marks: Marks) -> str {
+    let rows = picked(c.scan.items)
+    if rows.is_empty() { "Move to Trash\u{2026}" } else { "Move ${size_text(total(rows), marks)} to the Trash\u{2026}" }
+}
+
+/// What is known about updates: how many, whether anyone looked, and whether a look is under way.
+@derive(Copy, Eq, Show)
+pub struct UpdatesSeen { pub count: u64 = 0, pub looked: bool = false, pub looking: bool = false }
+
+/// The number of updates, once it is known.
+priv fn UpdatesSeen.number(u: UpdatesSeen) -> Option<str> { if !u.looked || u.looking { .None } else { .Some("${u.count}") } }
+
+priv fn UpdatesSeen.value(u: UpdatesSeen) -> str {
+    if u.looking { "\u{2026}" } else if !u.looked { "Not checked" } else if u.count == 0 { "Up to date" } else { "" }
+}
+
+/// How many apps the leftovers come from.
+priv fn Center.owners(c: Center) -> u64 {
+    let ids: std.Set<str> = std.Set.new()
+    for row in c.orphans { if row.owner_id is .Some(id) { ids.insert(same_form(id)) } }
+    ids.len()
+}
+
+pub fn Center.summary(c: Center, updates: UpdatesSeen, now: std.time.Timestamp, marks: Marks) -> Summary {
+    let lines: Vec<SummaryLine> = []
+    c.add_line(mut lines, .Unused, "Not opened in 90 days", true, now, marks)
+    if !c.orphans.is_empty() || c.scanning {
+        lines.push(SummaryLine {
+            id: "leftovers"
+            title: "Leftovers of removed apps"
+            count: if c.scanning { .None } else { .Some("${c.owners()}") }
+            value: if c.scanning { "\u{2026}" } else { size_text(total(c.orphans), marks) }
+            opens: .Tab { tab: .Leftovers }
+        })
+    }
+    lines.push(SummaryLine { id: "updates", title: "Updates", count: updates.number(), value: updates.value(), opens: .Tab { tab: .Updates } })
+    c.add_line(mut lines, .Intel, "Intel only", false, now, marks)
+    c.add_line(mut lines, .AppStore, "From the App Store", false, now, marks)
+    c.add_line(mut lines, .Homebrew, "From Homebrew", false, now, marks)
+    c.add_line(mut lines, .Setapp, "From Setapp", false, now, marks)
+    if largest(c.apps) is .Some(app) { if app.bytes is .Some(bytes) {
+        lines.push(SummaryLine { id: "largest", title: "Largest: ${app.name}", value: size_text(bytes, marks), opens: .Apps { filter: .Largest } })
+    } }
+    Summary {
+        number: "${c.apps.len()}"
+        unit: if c.measuring { "apps \u{b7} measuring" } else { "apps \u{b7} ${size_text(apps_total(c.apps), marks)}" }
+        lines
+    }
+}
+
+priv fn Center.add_line(c: Center, mut lines: Vec<SummaryLine>, filter: AppFilter, title: str, always: bool, now: std.time.Timestamp, marks: Marks) {
+    let list = c.kept_by(filter, now)
+    if list.is_empty() && !always { return }
+    lines.push(SummaryLine {
+        id: filter.name().clone(), title: title.clone(), count: .Some("${list.len()}"), value: size_text(apps_total(list), marks), opens: .Apps { filter }
+    })
+}
+
+/// The first of the largest apps.
+priv fn largest(apps: [AppEntry]) -> Option<AppEntry> {
+    let best: Option<AppEntry> = .None
+    for app in apps {
+        let more = if best is .Some(b) { (b.bytes ?? 0) < (app.bytes ?? 0) } else { true }
+        if more { best = .Some(app.clone()) }
+    }
+    best
+}
+
+/// The number beside a tab. Empty for updates nobody looked for.
+pub fn Center.tab_count(c: Center, tab: AppsTab, updates: UpdatesSeen) -> str {
+    match tab {
+        .Apps => "${c.apps.len()}"
+        .Leftovers => "${c.owners()}"
+        .Updates => updates.number() ?? ""
+    }
+}
+
+/// What the lists are still waiting for.
+pub fn Center.waits_for(c: Center) -> Option<str> { if c.scanning { .Some("Reading") } else if c.measuring { .Some("Measuring") } else { .None } }
+
+/// The line above the list: how many apps show, and their size.
+pub fn list_count(shown: [AppEntry], marks: Marks) -> str { "${shown.len()} \u{b7} ${size_text(apps_total(shown), marks)}" }
+
+/// What stands under an app's name in the list.
+pub fn AppEntry.subtitle(app: AppEntry) -> str {
+    if app.version.is_empty() { app.source.title() } else { "${app.version} \u{b7} ${app.source.title()}" }
+}
+
+/// The six facts about an app, two rows of three. `offset` gives the seconds the user's clocks are ahead of
+/// UTC at a time.
+pub fn AppEntry.facts(app: AppEntry, is_open: bool, now: Moment, marks: Marks, offset: |std.time.Timestamp| -> i64) -> Vec<(str, str)> {
+    let last: Option<Moment> = if app.last_opened is .Some(at) { .Some(Moment { at, offset: offset(at) }) } else { .None }
+    [
+        ("Version", if app.version.is_empty() { "\u{2013}" } else { app.version.clone() })
+        ("Size", if app.bytes is .Some(n) { size_text(n, marks) } else { "Measuring" })
+        ("Source", app.source.title())
+        ("Last opened", opened(last, now))
+        ("Runs on", app.kind.title())
+        ("State", if is_open { "Open" } else { "Closed" })
+    ]
+}
+
+/// Which buttons under an app can be pressed. Homebrew's is there only for an app it installed.
+@derive(Copy, Eq, Show)
+pub struct Buttons { pub uninstall: bool, pub reset: bool, pub homebrew: bool, pub has_homebrew: bool, pub quit: bool }
+
+pub fn Center.buttons(c: Center, app: AppEntry, brew: Option<str>) -> Buttons {
+    let open = c.is_open(app)
+    let free = !open && !c.busy
+    Buttons {
+        uninstall: free && !c.loading_parts && !c.chosen_parts(false).is_empty()
+        reset: free && !c.loading_parts && !c.chosen_parts(true).is_empty()
+        homebrew: free
+        has_homebrew: app.cask.is_some() && brew.is_some()
+        quit: open
+    }
+}
+
+/// The line above the parts of an app.
+pub fn Center.parts_count(c: Center) -> str { if c.loading_parts { "Looking" } else { counted(c.parts.len(), "part", "parts") } }
+
+/// "3 ticked", with their size.
+pub fn ticked_text(rows: [Item], marks: Marks) -> str {
+    if rows.is_empty() { "Nothing ticked" } else { "${rows.len()} ticked \u{b7} ${size_text(total(rows), marks)}" }
+}
+
+/// What stands beside a row: why it is locked, or why it is not ticked. The first is true for a lock.
+pub fn Item.note(item: Item) -> Option<(bool, str)> {
+    if item.locked is .Some(why) { return .Some((true, why.clone())) }
+    if item.chosen || item.action.is_some() { return .None }
+    .Some((false, item.reason.clone()?))
+}
+
+/// The leftovers of one app that is gone.
+@derive(Eq, Show)
+pub struct OrphanGroup {
+    pub id: str
+    pub name: str
+    pub rows: Vec<Item>
+    pub bytes: i64
+    /// When any of it last changed.
+    pub changed: Option<std.time.Timestamp> = Option.None
+}
+
+/// The leftovers, one group for each app, the largest first.
+pub fn orphan_groups(rows: [Item]) -> Vec<OrphanGroup> {
+    let order: Vec<str> = []
+    let by_id: std.Map<str, Vec<Item>> = std.Map.new()
+    for row in rows {
+        let id = row.owner_id.clone() ?? last_part(row.path)
+        let known = by_id.get_cloned(same_form(id)) ?? []
+        if known.is_empty() { order.push(id.clone()) }
+        known.push(row.clone())
+        by_id.insert(same_form(id), known)
+    }
+    let out = [group_of(id, by_id.get_cloned(same_form(id)) ?? []) for id in order]
+    out.sort_by({ a, b => b.bytes.cmp(a.bytes) })
+    out
+}
+
+priv fn group_of(id: str, move rows: Vec<Item>) -> OrphanGroup {
+    let changed: Option<std.time.Timestamp> = .None
+    for row in rows {
+        if row.date is .Some(at) { if (if changed is .Some(c) { at.ns > c.ns } else { true }) { changed = .Some(at) } }
+    }
+    let name: Option<str> = if rows.is_empty() { .None } else { rows[0].owner_app.clone() }
+    OrphanGroup { id: id.clone(), name: name ?? guess_name(id), bytes: total(rows), rows, changed }
+}
+
+/// "Changed 3 months ago".
+pub fn changed_text(then: Moment, now: Moment) -> str { "Changed ${opened(.Some(then), now).lower()}" }
+
+/// A leftover under its app's name: the folder of the Library it is in.
+pub fn orphan_title(row: Item) -> str { last_part(parent(row.path)) }
+
+/// The startup disk in the sidebar: its name, the room left, and how far it is full from 0 to 1.
+@derive(Eq, Show)
+pub struct DiskMeter { pub name: str, pub text: Option<str>, pub used: f64 }
+
+pub fn disk_meter(space: Option<Space>, marks: Marks) -> DiskMeter {
+    if space is .Some(s) { if s.total > 0 {
+        return DiskMeter {
+            name: s.name.clone()
+            text: .Some("${size_text(s.important, marks)} free of ${size_text(s.total, marks)}")
+            used: (s.total - s.important).to_f64() / s.total.to_f64()
+        }
+    } }
+    DiskMeter { name: "Startup disk", text: .None, used: 0.0 }
+}

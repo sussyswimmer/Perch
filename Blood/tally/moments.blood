@@ -1,0 +1,101 @@
+/// Dates and clock times on a sheet: "June 20 + 3 weeks", "3 weeks from today", "9:30am + 2h 45m",
+/// "days between June 1 and June 20".
+namespace tally
+
+priv const DAY: f64 = 86400.0
+
+/// Today, as a day.
+fn Engine.today(e: Engine) -> Amount { Amount.at(start_of_day(e.zone, e.now), .Day) }
+
+/// A date or a time plus or minus a length of time, or the time from one date to another.
+fn Engine.add_moment(e: Engine, a: Amount, b: Amount, subtract: bool) -> Option<Amount> {
+    if a.form != Form.Plain || b.form != Form.Plain { return .None }
+    if a.moment is .None { return if subtract { .None } else { e.shifted(b, a, 1.0) } }
+    if b.moment is .None { return e.shifted(a, b, if subtract { -1.0 } else { 1.0 }) }
+    if subtract { e.span(b, a) } else { .None }
+}
+
+/// The part of the calendar a unit of time moves a date by, when it is one of the calendar's own.
+priv fn span_of(unit: Unit) -> Option<Step> {
+    match unit.name {
+        "days" => .Some(.Days)
+        "weeks" => .Some(.Weeks)
+        "months" => .Some(.Months)
+        "years" => .Some(.Years)
+        _ => .None
+    }
+}
+
+/// A date moved by a length of time. Days, weeks, months and years follow the calendar, so
+/// January 31 and a month is the last day of February, and a day is a day across a clock change.
+fn Engine.shifted(e: Engine, date: Amount, length: Amount, sign: f64) -> Option<Amount> {
+    if date.moment is .None || length.moment is .Some(_) || !length.dims.is(.Time) || !length.base.is_finite() { return .None }
+    let .Some(unit) = length.unit else { return .None }
+    let count = e.value(length, unit) * sign
+    if span_of(unit) is .Some(span) && count == count.round() && count.abs() < 1e6 {
+        return .Some(Amount { base: moved(e.zone, date.base, span, count.to_i64()), ..date.clone() })
+    }
+    let seconds = sign * length.base
+    if seconds % DAY == 0.0 && seconds.abs() < DAY * 1e6 {
+        return .Some(Amount { base: moved(e.zone, date.base, .Days, (seconds / DAY).to_i64()), ..date.clone() })
+    }
+    // A day moved by hours has a time of day now.
+    let moment: Option<Moment> = if date.moment == Option.Some(Moment.Day) { .Some(.Both) } else { date.moment }
+    .Some(Amount { base: date.base + seconds, moment, ..date.clone() })
+}
+
+/// The time from one date to another: days between days, hours when a time of day is involved.
+fn Engine.span(e: Engine, start: Amount, end: Amount) -> Option<Amount> {
+    let .Some(first) = start.moment else { return .None }
+    let .Some(second) = end.moment else { return .None }
+    if first == Moment.Day && second == Moment.Day {
+        let days = days_between(e.zone, start_of_day(e.zone, start.base), start_of_day(e.zone, end.base))
+        return .Some(e.amount(days.to_f64(), Unit.day()))
+    }
+    .Some(e.amount((end.base - start.base) / 3600.0, Unit.hour()))
+}
+
+/// "days between June 1 and June 20", "weeks until June 20": the time between two dates in a unit.
+fn Engine.between(e: Engine, start: Amount, end: Amount, unit: Amount, absolute: bool) -> Option<Amount> {
+    let .Some(target) = unit.unit else { return .None }
+    if !target.dims.is(.Time) { return .None }
+    let found = e.span(start, end)?
+    if absolute { found.base = found.base.abs() }
+    e.convert(found, target)
+}
+
+/// "3 weeks ago": a day when the length is whole days, otherwise a day and a time.
+fn Engine.ago(e: Engine, length: Amount) -> Option<Amount> {
+    if length.moment is .Some(_) || !length.dims.is(.Time) || !length.base.is_finite() { return .None }
+    let from = if length.base % DAY == 0.0 { e.today() } else { Amount.at(e.now, .Both) }
+    e.shifted(from, length, -1.0)
+}
+
+/// "workdays between June 1 and June 13": Mondays to Fridays from the first day up to the last.
+fn Engine.workdays(e: Engine, start: Amount, end: Amount) -> Option<Amount> {
+    if start.moment is .None || end.moment is .None { return .None }
+    let first = wall(e.zone, start_of_day(e.zone, start.base.min(end.base))).day
+    let last = wall(e.zone, start_of_day(e.zone, start.base.max(end.base))).day
+    .Some(e.amount(workdays_between(e.zone, first, last).to_f64(), Unit.day()))
+}
+
+/// "1700000000 as date": seconds since 1970, or milliseconds when the number is that large.
+fn Engine.as_date(e: Engine, a: Amount) -> Option<Amount> {
+    if a.moment is .Some(_) { return .Some(Amount { base: start_of_day(e.zone, a.base), moment: .Some(.Day), ..a.clone() }) }
+    if !a.is_bare() || !a.base.is_finite() || a.base.abs() >= 1e14 { return .None }
+    .Some(Amount.at(if a.base.abs() >= 1e11 { a.base / 1000.0 } else { a.base }, .Both))
+}
+
+/// "now as unix": seconds since 1970.
+priv fn as_unix(a: Amount) -> Option<Amount> {
+    if a.moment is .None || !a.base.is_finite() || a.base.abs() >= 1e14 { return .None }
+    let seconds = a.base.round()
+    .Some(Amount { base: seconds, text: .Some("${seconds.to_i64()}") })
+}
+
+/// "June 20 as iso": 2026-06-20, with the time and the zone when there is a time of day.
+fn Engine.as_iso(e: Engine, a: Amount) -> Option<Amount> {
+    let .Some(moment) = a.moment else { return .None }
+    if !a.base.is_finite() { return .None }
+    .Some(Amount { base: a.base, text: .Some(iso_text(e.zone, a.base, moment == Moment.Day)) })
+}

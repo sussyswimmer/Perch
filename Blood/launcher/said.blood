@@ -1,0 +1,55 @@
+/// What the launcher says once something is done: a line at the bottom of its window, or a notice
+/// when the window is gone.
+namespace launcher
+
+// Lines at the bottom of the window
+pub const LINK_DELETED: str = "Quicklink deleted"
+pub const NOTE_DELETED: str = "Note deleted"
+/// For `copied_notice`.
+pub const NOTE_COPIED: str = "Note copied"
+pub const DISABLED: str = "Disabled"
+pub const SAVED: str = "Saved"
+pub const HISTORY_ON: str = "The clipboard history is on"
+pub const NO_LINK: str = "That link cannot be opened"
+pub const NO_SELECTION: str = "Select some text in an app first"
+/// Seconds such a line stays.
+pub const LINE_TIME: f64 = 2.6
+
+pub fn star_note(on: bool) -> str { if on { "Added to Favorites" } else { "Removed from Favorites" } }
+
+pub fn trash_note(moved: bool) -> str { if moved { "Moved to the Trash" } else { "Could not move it to the Trash" } }
+
+pub fn quit_note(app: str) -> str { "Asked ${app} to quit" }
+
+// Why Perch asks for Accessibility
+pub const WHY_WINDOWS: str = "To move and size the window in front, Perch asks its app through Accessibility."
+pub const WHY_MENUS: str = "To list the menus of the app in front and choose from them, Perch asks the app through Accessibility."
+pub const WHY_SELECTION: str = "To read the text you selected in another app, Perch asks that app through Accessibility."
+
+pub const CALENDAR_PRIVACY: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+
+// Notices
+
+/// A tool ran. Stays 2.5 seconds.
+pub fn Done.notice(d: Done) -> Notice { notice(if d.failed { WARNING } else { "checkmark.circle.fill" }, d.note, "") }
+
+/// An answer was copied.
+pub fn Answer.notice(a: Answer) -> Notice { notice("equal.circle.fill", a.text, "Copied") }
+
+/// A text was copied from a row. `note` is the second text of `Deed.Copy`. Stays 2 seconds.
+pub fn copied_notice(note: str) -> Notice { notice("doc.on.doc.fill", note, "") }
+
+/// A clip was copied with ⌘ Return.
+pub fn clip_notice() -> Notice { notice("doc.on.clipboard", "Copied", "") }
+
+/// Without Accessibility Perch cannot paste, so the text is only copied.
+pub fn paste_notice() -> Notice { notice("doc.on.clipboard", "Copied", "Press ⌘V to paste it") }
+
+/// `note` is from `timer_note`. Stays 2 seconds.
+pub fn timer_notice(note: str) -> Notice { notice("timer", note, "") }
+
+/// `note` is from `Port.note`. Stays 3 seconds.
+pub fn port_notice(note: str) -> Notice { notice("bolt.horizontal.circle.fill", note, "") }
+
+/// File changes of an AI model were undone. Stays 3 seconds.
+pub fn undo_notice(note: str) -> Notice { notice("arrow.uturn.backward.circle.fill", note, "") }

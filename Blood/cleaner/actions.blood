@@ -1,0 +1,60 @@
+/// The rows that are buttons. Each runs a command that macOS or Homebrew carries out itself, so what it
+/// removes does not go to the Trash: the user is told so, and the button names the command.
+namespace cleaner
+
+/// The question before a button acts. Its first button is the command, its second is "Cancel".
+@derive(Eq, Show)
+pub struct Warning { pub title: str, pub text: str, pub button: str }
+
+/// What a button runs.
+@derive(Eq, Show)
+pub enum Job {
+    Program { command: Command }
+    /// An AppleScript, on the queue Perch keeps for scripts.
+    Script { text: str }
+    /// It can't run, and this says why.
+    Nothing { said: str }
+}
+
+pub fn Action.warning(a: Action) -> Warning {
+    let (title, text) = match a {
+        .EmptyTrash => ("Empty the Trash?", "Items in the Trash are deleted permanently.")
+        .BrewCleanup => ("Run brew cleanup?", "Homebrew deletes its old downloads and versions itself. They do not go to the Trash.")
+        .DeleteSimulators => ("Run xcrun simctl delete unavailable?", "Simulators whose iOS version is gone are deleted. They do not go to the Trash.")
+        .FreePurgeable => ("Remove local Time Machine snapshots?", "This runs tmutil thinlocalsnapshots. The snapshots are deleted; backups on your Time Machine disk stay.")
+    }
+    Warning { title, text, button: a.command() }
+}
+
+/// The command behind a button. `brew` is what `brew_path` gave.
+pub fn Action.job(a: Action, brew: Option<str>) -> Job {
+    match a {
+        // Finder empties the Trash of every disk, as the Finder menu does.
+        .EmptyTrash => .Script { text: "tell application \"Finder\" to empty trash" }
+        .BrewCleanup => if brew is .Some(path) { .Program { command: Command { program: path.clone(), args: ["cleanup"] } } } else { .Nothing { said: "Homebrew is not installed." } }
+        .DeleteSimulators => .Program { command: Command { program: "/usr/bin/xcrun", args: ["simctl", "delete", "unavailable"] } }
+        .FreePurgeable => .Program { command: Command { program: "/usr/bin/tmutil", args: ["thinlocalsnapshots", "/", "999999999999", "4"] } }
+    }
+}
+
+/// What the user reads when the command is done. A script that gave no answer counts as status 1.
+pub fn Action.said(a: Action, ran: Ran, marks: Marks) -> str {
+    let good = ran.status == 0
+    match a {
+        .EmptyTrash => if good { "Emptied the Trash." } else { "Could not empty the Trash. Allow Perch to control Finder in System Settings." }
+        .BrewCleanup => if good { freed(ran.output, marks) } else { "brew cleanup stopped with an error." }
+        .DeleteSimulators => if good { "Deleted the unavailable simulators." } else { "simctl stopped with an error." }
+        .FreePurgeable => if good && !lowered(ran.output).contains("root") {
+            "Removed the local snapshots. macOS shows the room as free in a minute or two."
+        } else {
+            "$NEEDS_ADMINISTRATOR to remove the snapshots."
+        }
+    }
+}
+
+priv fn freed(output: str, marks: Marks) -> str {
+    let last: Option<str> = .None
+    for line in pieces(output, "\n") { if line.contains("freed") { last = .Some(line.clone()) } }
+    let bytes = brew_size(last ?? "") ?? return "Homebrew has nothing more to remove."
+    "Homebrew freed ${size_text(bytes, marks)}."
+}

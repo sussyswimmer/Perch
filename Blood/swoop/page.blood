@@ -1,0 +1,182 @@
+/// Web addresses: which ones may be opened, and how they are written.
+namespace swoop
+
+/// A web page to open.
+@derive(Eq, Show)
+pub struct Page {
+    /// The whole address, every sign it cannot hold written as %XX.
+    pub address: str
+    /// Whose page it is.
+    pub host: str
+}
+
+/// Signs that mean something in an address, and may still stand in its parts.
+priv const INNER: str = "!$$&'()*+,;="
+
+priv fn is_plain(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~'
+}
+
+priv fn is_one_of(b: u8, signs: str) -> bool {
+    for i in 0..signs.len() { if signs.byte(i) == b { return true } }
+    false
+}
+
+/// True when `s` is made of plain signs, of those in `signs`, and of %XX.
+priv fn is_clean(s: str, signs: str) -> bool {
+    loop (at: u64 = 0) {
+        if at >= s.len() { break true }
+        let b = s.byte(at)
+        if b == '%' {
+            if at + 2 >= s.len() || std.enc.hex_nibble(s.byte(at + 1)) == .None || std.enc.hex_nibble(s.byte(at + 2)) == .None { break false }
+            continue(at + 3)
+        }
+        if !is_plain(b) && !is_one_of(b, signs) { break false }
+        continue(at + 1)
+    }
+}
+
+/// Puts a part of an address behind `out`. One wrong sign in it, and each % is taken as a sign too.
+priv fn push_part(mut out: str, s: str, signs: str) {
+    if is_clean(s, signs) { out.push(s); return }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 128 && (is_plain(b) || is_one_of(b, signs)) { out.push_byte(b); continue }
+        out.push_byte('%')
+        out.push_hex_u64_upper(b.to_u64(), 2)
+    }
+}
+
+/// What the %XX in `s` stand for. None when that is no text.
+priv fn opened(s: str) -> Option<str> {
+    let out: Vec<u8> = []
+    loop (at: u64 = 0) {
+        if at >= s.len() { break }
+        if s.byte(at) != '%' { out.push(s.byte(at)); continue(at + 1) }
+        let high = std.enc.hex_nibble(s.byte(at + 1)) ?? 0
+        let low = std.enc.hex_nibble(s.byte(at + 2)) ?? 0
+        out.push(high * 16 + low)
+        continue(at + 3)
+    }
+    let text = std.text.from_utf8(out) catch { std.Malformed => return .None }
+    .Some(text)
+}
+
+/// Signs that do not show. Older tables have no place for them in a name, newer ones leave them out without
+/// a word.
+priv const UNSEEN: [(u32, u32); 9] = [
+    (0x115F, 0x1160), (0x17B4, 0x17B5), (0x1806, 0x1806), (0x180E, 0x180E), (0x2061, 0x2063), (0x206A, 0x206F), (0x3164, 0x3164), (0xFFA0, 0xFFA0)
+    (0x1D173, 0x1D17A)
+]
+
+/// A name in letters beyond a to z, in the form the rest of the world finds it by.
+priv fn spelled(name: str) -> Option<str> {
+    for c: u32 in name.chars() { if within(UNSEEN, c) { return .None } }
+    // The conversion knows no %, so a sign the name does not hold stands in for it.
+    let held = name.replace("\u{FF05}", "%").replace("\u{FE6A}", "%").replace("\u{FF5E}", "~")
+    let .Some(other) = ["~", "!", "$$", "&", "*", "="].to_vec().find({ sign => !held.contains(sign) }) else { return .None }
+    let rules = std.url.IdnaOptions { check_hyphens: false, ..std.url.IdnaOptions.default() }
+    let found = std.url.domain_to_ascii_with(held.replace("%", other), rules) catch { std.Malformed => return .None }
+    // After parts in plain letters alone, a last part of nothing but signs that do not show is no part.
+    let strange = name.find_byte_from(0, { b => b >= 0x80 }) ?? 0
+    let small = std.text.ascii_lower_str(name)
+    let front = ".${small[0..strange]}"
+    let dot = front.rfind(".") ?? 0
+    if dot > 0 && found.len() == dot && !front.contains(".xn--") { return .None }
+    let labels: Vec<str> = []
+    for label in found.split(".") {
+        let whole = if label.starts_with("xn--") { std.url.punycode_decode(label[4..label.len()]) catch { std.Malformed => return .None } } else { label.clone() }
+        if !splits_well(whole) || (label.starts_with("xn--") && label.ends_with("-")) || !joins_well(whole) { return .None }
+        labels.push(whole)
+    }
+    if turns_well(labels) { .Some(found.replace(other, "%")) } else { .None }
+}
+
+/// A hyphen neither begins nor ends a part, and no two stand in its third and fourth place. A sign beyond
+/// the first 65,536 takes two places there.
+priv fn splits_well(label: str) -> bool {
+    if label.starts_with("-") || label.ends_with("-") { return false }
+    loop (at: u64 = 0, place: u64 = 0) {
+        if place >= 2 || at >= label.len() { return place != 2 || !label[at..label.len()].starts_with("--") }
+        let size = label.decode_char(at).len
+        continue(at + size, place + if size == 4 { 2 } else { 1 })
+    }
+}
+
+priv fn is_zone(s: str) -> bool { s.is_empty() || (s.starts_with("%25") && is_clean(s, "")) }
+
+/// True for a number that may stand in brackets as it is. What follows a % in it names a network of this Mac.
+priv fn is_number(s: str) -> bool {
+    let at = s.find("%") ?? s.len()
+    !s.is_empty() && is_clean(s[0..at], "$INNER:") && is_zone(s[at..s.len()])
+}
+
+/// A number in brackets. When the part from the % on is not written as it should be it is written anew, and
+/// nothing is asked of what stands before it.
+priv fn bracketed(s: str) -> Option<str> {
+    if is_number(s) { return .Some("[$s]") }
+    let at = s.find("%") catch { std.NotFound => return .None }
+    let out = s[0..at].clone()
+    std.url.encode_component(mut out, s[at..s.len()])
+    .Some("[$out]")
+}
+
+/// A name as it stands in the address. None when there can be no such place.
+priv fn named_place(s: str) -> Option<str> {
+    if s.is_empty() { return .None }
+    let out = if s.is_ascii() { s.clone() } else { spelled(s)? }
+    if is_clean(out, INNER) { .Some(out) } else { .None }
+}
+
+priv fn is_port(s: str) -> bool { s.is_empty() || (s.byte(0) == ':' && s.skip_bytes(1, { b => b >= '0' && b <= '9' }) == s.len()) }
+
+priv fn first_of(s: str, from: u64, signs: str) -> u64 { s.find_byte_from(from, { b => is_one_of(b, signs) }) ?? s.len() }
+
+priv fn opens_with(s: str, start: str) -> bool {
+    if s.len() < start.len() { return false }
+    for i in 0..start.len() {
+        if std.text.ascii_lower(s.byte(i)) != start.byte(i) { return false }
+    }
+    true
+}
+
+/// What stands between the scheme and the path: the name or number, and a colon with figures or nothing.
+priv fn place_of(s: str) -> Option<(str, str)> {
+    if s.contains("@") { return .None }
+    let stop: str = if s.starts_with("[") { "]" } else { ":" }
+    let found = s.find(stop) ?? s.len()
+    let end = if s.starts_with("[") { found + 1 } else { found }
+    if end > s.len() { return .None }
+    let port = s[end..s.len()].clone()
+    if !is_port(port) { return .None }
+    let name = if s.starts_with("[") { bracketed(s[1..end - 1].clone())? } else { named_place(s[0..end].clone())? }
+    .Some((name, port))
+}
+
+/// A port without what it does not need. None at all when it is empty or longer than a number can be.
+priv fn short_port(port: str) -> str {
+    if port.len() < 2 { return "" }
+    let number = std.num.parse_i64(port[1..port.len()]) catch { std.Malformed | std.Overflow => return "" }
+    ":$number"
+}
+
+/// The page an address names. None when it is no address of a web page, or one that brings a user's name along.
+/// Without a scheme it is taken for https.
+pub fn page(said: str) -> Option<Page> {
+    let text = stripped(said)
+    let whole = if seek(text, "://", 0) is .None { "https://$text" } else { text.clone() }
+    let start: u64 = if opens_with(whole, "https://") { 8 } else if opens_with(whole, "http://") { 7 } else { return .None }
+    let path = first_of(whole, start, "/?#")
+    let query = first_of(whole, path, "?#")
+    let mark = first_of(whole, query, "#")
+    let (name, port) = place_of(whole[start..path])?
+    let host = opened(if name.starts_with("[") { name[1..name.len() - 1] } else { name[0..name.len()] })?
+    let rest = ""
+    push_part(mut rest, whole[path..query], "$INNER:@/")
+    if query < mark { rest.push("?"); push_part(mut rest, whole[query + 1..mark], "$INNER:@/?") }
+    if mark < whole.len() { rest.push("#"); push_part(mut rest, whole[mark + 1..whole.len()], "$INNER:@/?") }
+    let front = "${whole[0..start]}$name"
+    // An address that is right as it stands is left alone.
+    let same = "$front$port$rest"
+    .Some(Page { address: if same == whole { same } else { "$front${short_port(port)}$rest" }, host })
+}

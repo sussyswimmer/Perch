@@ -1,0 +1,319 @@
+/// JSON as the system reads and writes it: what it takes, what it refuses, and the form it gives a
+/// number. The launcher tidies copied JSON with it and reads the exchange rates.
+namespace launcher
+
+priv enum Json {
+    Null
+    Bool(bool)
+    /// As it was typed.
+    Number(str)
+    Text(str)
+    List(Vec<Json>)
+    Table(Vec<Pair>)
+}
+
+priv struct Pair { name: str, value: Json }
+
+/// Lists in lists go no deeper than this.
+priv const DEEPEST: u64 = 512
+
+priv struct Reader { text: str, at: u64 = 0 }
+
+/// Reads one value with nothing but space around it.
+priv fn read_json(text: str) -> Option<Json> {
+    let r = Reader { text: std.text.from_utf8(as_utf8(std.bytes.of_str(text))?) catch { _ => return .None } }
+    let value = r.value(0)?
+    r.skip()
+    if r.at < r.text.len() { .None } else { .Some(value) }
+}
+
+/// A text with its quotes and escapes, as it means. Nothing when there is a fault in it.
+fn unquoted(raw: [u8]) -> Option<str> {
+    let r = Reader { text: std.text.from_utf8(raw.to_vec()) catch { _ => return .None } }
+    r.string()
+}
+
+/// The value of a number, when JSON may hold it in this form.
+fn json_number(typed: str) -> Option<f64> {
+    let r = Reader { text: typed.clone() }
+    let _ = r.number()?
+    if r.at < typed.len() { return .None }
+    .Some(std.num.parse_f64(typed) catch { _ => return .None })
+}
+
+/// The byte at the place of the reader, and 0 at the end.
+priv fn Reader.now(r: Reader) -> u8 { if r.at < r.text.len() { r.text.byte(r.at) } else { 0 } }
+
+priv fn Reader.skip(mut r: Reader) {
+    while r.now() == ' ' || (r.now() >= 9 && r.now() <= 13 && r.now() != 11 && r.now() != 12) { r.at += 1 }
+}
+
+priv fn Reader.takes(mut r: Reader, b: u8) -> bool {
+    if r.now() != b { return false }
+    r.at += 1
+    true
+}
+
+priv fn Reader.takes_word(mut r: Reader, word: str) -> bool {
+    if !std.text.starts_with(r.text[r.at..], word) { return false }
+    r.at += word.len()
+    true
+}
+
+priv fn Reader.value(mut r: Reader, depth: u64) -> Option<Json> {
+    r.skip()
+    match r.now() {
+        '{' => if depth >= DEEPEST { .None } else { r.table(depth + 1) }
+        '[' => if depth >= DEEPEST { .None } else { r.list(depth + 1) }
+        '"' => .Some(.Text(r.string()?))
+        't' => if r.takes_word("true") { .Some(.Bool(true)) } else { .None }
+        'f' => if r.takes_word("false") { .Some(.Bool(false)) } else { .None }
+        'n' => if r.takes_word("null") { .Some(.Null) } else { .None }
+        _ => .Some(.Number(r.number()?))
+    }
+}
+
+/// A list may end in a comma.
+priv fn Reader.list(mut r: Reader, depth: u64) -> Option<Json> {
+    r.at += 1
+    let out: Vec<Json> = []
+    loop {
+        r.skip()
+        if r.takes(']') { return .Some(.List(out)) }
+        out.push(r.value(depth)?)
+        r.skip()
+        if r.takes(',') { continue }
+        return if r.takes(']') { .Some(.List(out)) } else { .None }
+    }
+}
+
+/// A table may end in a comma. Of two fields with one name the last counts.
+priv fn Reader.table(mut r: Reader, depth: u64) -> Option<Json> {
+    r.at += 1
+    let out: Vec<Pair> = []
+    loop {
+        r.skip()
+        if r.takes('}') { return .Some(.Table(out)) }
+        if r.now() != '"' { return .None }
+        let name = r.string()?
+        r.skip()
+        if !r.takes(':') { return .None }
+        let value = r.value(depth)?
+        out.retain({ f => f.name != name })
+        out.push(Pair { name, value })
+        r.skip()
+        if r.takes(',') { continue }
+        return if r.takes('}') { .Some(.Table(out)) } else { .None }
+    }
+}
+
+priv fn Reader.digits(mut r: Reader) -> u64 {
+    let from = r.at
+    while r.now() >= '0' && r.now() <= '9' { r.at += 1 }
+    r.at - from
+}
+
+priv fn Reader.number(mut r: Reader) -> Option<str> {
+    let from = r.at
+    let _ = r.takes('-')
+    let zero = r.now() == '0'
+    let whole = r.digits()
+    if whole == 0 || (zero && whole > 1) { return .None }
+    if r.takes('.') && r.digits() == 0 { return .None }
+    if r.takes('e') || r.takes('E') {
+        let _ = r.takes('+') || r.takes('-')
+        if r.digits() == 0 { return .None }
+    }
+    shown_number(r.text[from..r.at].clone())
+}
+
+priv fn Reader.string(mut r: Reader) -> Option<str> {
+    r.at += 1
+    let out = ""
+    let from = r.at
+    loop {
+        let b = r.now()
+        // A text ends before the end of the copied text, and holds no control characters.
+        if b < 0x20 { return .None }
+        if b != '"' && b != '\\' { r.at += 1; continue }
+        out.push(r.text[from..r.at])
+        r.at += 1
+        if b == '"' { return .Some(out) }
+        out.push_char(r.escape()?)
+        from = r.at
+    }
+}
+
+/// The character after a backslash.
+priv fn Reader.escape(mut r: Reader) -> Option<std.text.Char> {
+    let b = r.now()
+    r.at += 1
+    match b {
+        '"' | '\\' | '/' => .Some(std.text.Char(b.to_u32()))
+        'b' => .Some(std.text.Char(8))
+        'f' => .Some(std.text.Char(12))
+        'n' => .Some('\n')
+        'r' => .Some('\r')
+        't' => .Some('\t')
+        'u' => r.pair()
+        _ => .None
+    }
+}
+
+/// Four digits of sixteen, or eight of them for a character past the first 65,536.
+priv fn Reader.pair(mut r: Reader) -> Option<std.text.Char> {
+    let high = r.unit()?
+    if high >= 0xDC00 && high < 0xE000 { return .None }
+    if high < 0xD800 || high >= 0xE000 { return .Some(std.text.Char(high)) }
+    if !r.takes('\\') || !r.takes('u') { return .None }
+    let low = r.unit()?
+    if low < 0xDC00 || low >= 0xE000 { return .None }
+    .Some(std.text.Char(0x10000 + (high - 0xD800) * 1024 + low - 0xDC00))
+}
+
+priv fn Reader.unit(mut r: Reader) -> Option<u32> {
+    if r.at + 4 > r.text.len() { return .None }
+    let value: u32 = 0
+    for i in r.at..r.at + 4 {
+        let b = r.text.byte(i)
+        let digit: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return .None }
+        value = value * 16 + digit.to_u32()
+    }
+    r.at += 4
+    .Some(value)
+}
+
+/// The most digits a long number keeps are those that fit in 128 bits.
+priv const LARGEST: str = "340282366920938463463374607431768211455"
+
+/// A number as the system writes it again: "1.0" is 1 and "1e3" is 1000. None for one that is too large.
+priv fn shown_number(typed: str) -> Option<str> {
+    let power_at: u64 = typed.len()
+    for i in 0..typed.len() { if typed.byte(i) == 'e' || typed.byte(i) == 'E' { power_at = i; break } }
+    let power = if power_at < typed.len() { almanac.power_of(typed[power_at + 1..]) } else { 0 }
+    let whole = !std.text.contains(typed, ".") && power_at == typed.len()
+    // Numbers with more digits than a float can hold are kept digit by digit.
+    if whole || (power_at > 17 && power >= -128 && power <= 127) {
+        let long = long_number(typed[..power_at].clone(), power)
+        if long is .Some(_) { return long }
+    }
+    let value = std.num.parse_f64(typed) catch { _ => return .None }
+    if !value.is_finite() { return .None }
+    .Some(float_text(value))
+}
+
+priv fn long_number(typed: str, power: i64) -> Option<str> {
+    let minus = typed.byte(0) == '-'
+    let digits = ""
+    let scale = power
+    let point = false
+    let full = false
+    let first: u64 = if minus { 1 } else { 0 }
+    for i in first..typed.len() {
+        let b = typed.byte(i)
+        if b == '.' { point = true; continue }
+        if !full {
+            let longer = digits.clone()
+            if b != '0' || digits.len() > 0 { longer.push_byte(b) }
+            full = longer.len() > LARGEST.len() || (longer.len() == LARGEST.len() && longer > LARGEST)
+            if !full { digits = longer; if point { scale -= 1 }; continue }
+        }
+        if !point { scale += 1 }
+    }
+    if digits.is_empty() { return .Some("0") }
+    while scale < 0 && digits.byte(digits.len() - 1) == '0' { digits = digits[..digits.len() - 1].clone(); scale += 1 }
+    if scale < -128 || scale > 127 { return .None }
+    let out = if minus { "-" } else { "" }
+    let before = digits.len().to_i64() + scale
+    if scale >= 0 {
+        out.push(digits)
+        for _ in 0..scale { out.push("0") }
+        return .Some(out)
+    }
+    if before > 0 { out.push(digits[..before.to_u64()]) } else { out.push("0") }
+    out.push(".")
+    for _ in before..0 { out.push("0") }
+    out.push(digits[std.num.max(before, 0).to_u64()..])
+    .Some(out)
+}
+
+/// A float with the fewest digits that give it back, and a power of ten where it is very large or small.
+priv fn float_text(value: f64) -> str {
+    if value == 0.0 { return if 1.0 / value < 0.0 { "-0" } else { "0" } }
+    let size = value.abs()
+    let (digits, point) = almanac.digits_of(size)
+    let count = digits.len().to_i64()
+    let out = if value < 0.0 { "-" } else { "" }
+    if size <= 18014398509481984.0 && point > -4 {
+        if point <= 0 { out.push("0.") }
+        for _ in point..0 { out.push("0") }
+        for i in 0..std.num.max(count, point) {
+            if i == point && i > 0 { out.push(".") }
+            out.push_i64(almanac.digit_at(digits, i).to_i64())
+        }
+        return out
+    }
+    out.push_i64(digits[0].to_i64())
+    if count > 1 { out.push(".") }
+    for i in 1..count { out.push_i64(almanac.digit_at(digits, i).to_i64()) }
+    out.push(if point > 0 { "e+" } else { "e-" })
+    out.push(almanac.padded((point - 1).abs(), 2))
+    out
+}
+
+/// The value written over lines, its tables in the order of `order`, with two spaces a step.
+priv fn Json.write(j: Json, order: |str, str| -> Ordering, indent: str, mut out: str) {
+    match j {
+        .Null => out.push("null")
+        .Bool(b) => out.push(if b { "true" } else { "false" })
+        .Number(n) => out.push(n)
+        .Text(t) => push_quoted(t, mut out)
+        .List(list) => {
+            let inner = "${indent}  "
+            out.push("[\n")
+            for i in 0..list.len() {
+                out.push(if i > 0 { ",\n" } else { "" })
+                out.push(inner)
+                list[i].write(order, inner, mut out)
+            }
+            out.push("\n${indent}]")
+        }
+        .Table(fields) => {
+            let inner = "${indent}  "
+            let sorted = fields.clone()
+            sorted.sort_by({ a, b => order(a.name, b.name) })
+            out.push("{\n")
+            for i in 0..sorted.len() {
+                out.push(if i > 0 { ",\n" } else { "" })
+                out.push(inner)
+                push_quoted(sorted[i].name, mut out)
+                out.push(" : ")
+                sorted[i].value.write(order, inner, mut out)
+            }
+            out.push("\n${indent}}")
+        }
+    }
+}
+
+priv fn push_quoted(text: str, mut out: str) {
+    out.push("\"")
+    for c in text.chars() {
+        match c {
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            '\n' => out.push("\\n")
+            '\r' => out.push("\\r")
+            '\t' => out.push("\\t")
+            _ => if c == 8 { out.push("\\b") } else if c == 12 { out.push("\\f") } else if c < 0x20 { out.push("\\u00${if c < 16 { "0" } else { "1" }}"); out.push_char(std.text.Char("0123456789abcdef".byte((c % 16).to_u64()).to_u32())) } else { out.push_char(c) }
+        }
+    }
+    out.push("\"")
+}
+
+/// JSON over lines, with two spaces a step and the names in order. None when the text is not JSON.
+/// `order` is the system's own order of names, or `natural_order`.
+pub fn tidy_json(text: str, order: |str, str| -> Ordering) -> Option<str> {
+    let out = ""
+    read_json(text)?.write(order, "", mut out)
+    .Some(out)
+}

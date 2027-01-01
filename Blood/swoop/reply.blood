@@ -1,0 +1,118 @@
+/// What came back for one request.
+namespace swoop
+
+@derive(Eq)
+pub struct Reply {
+    pub id: str
+    /// Why it ended: "tool_use", "end_turn", "max_tokens", "refusal", "failed", or what else the service says.
+    pub stop: str
+    /// The answer exactly as it came, to be sent back like that.
+    pub content: str
+    pub calls: Vec<Call>
+    /// What it says to the person.
+    pub text: str
+    /// What it is at, in a few words, while it works.
+    pub note: str
+}
+
+/// Reads an answer. None when it is not one.
+pub fn Reply.read(data: [u8], service: Service) -> Option<Reply> {
+    let root = read_object(data)?
+    if service == .Openai { of_items(root, data) } else { of_blocks(root, data, service) }
+}
+
+priv fn is_type(of: std.json.Value, kind: str) -> bool { text_of(of, "type") == kind }
+
+/// What the blocks of one kind say, those that say nothing left out.
+priv fn said_in(blocks: [std.json.Value], kind: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for block in blocks {
+        let line = if is_type(block, kind) { stripped(text_of(block, kind)) } else { "" }
+        if !line.is_empty() { out.push(line) }
+    }
+    out
+}
+
+priv fn empty() -> std.json.Value { std.json.object().finish() }
+
+/// The form two of the services answer in.
+priv fn of_blocks(root: std.json.Value, data: [u8], service: Service) -> Option<Reply> {
+    let blocks = objects_at(root, "content")?
+    let content = field("content", data)?
+    let calls: Vec<Call> = []
+    for block in blocks {
+        if !is_type(block, "tool_use") { continue }
+        let input = match object_at(block, "input") { .Some(given) => given.to_owned(), .None => empty() }
+        calls.push(Call { id: text_of(block, "id"), name: text_of(block, "name"), toolset: text_at(block, "toolset_name"), input })
+    }
+    let text = std.text.join(said_in(blocks, "text"), "\n")
+    // What one of them puts there is written for the person. The other thinks aloud in it.
+    let thoughts = if service == .Claude { said_in(blocks, "thinking") } else { [] }
+    let note = if !thoughts.is_empty() { thoughts[thoughts.len() - 1].clone() } else if calls.is_empty() { "" } else { text.clone() }
+    .Some(Reply { id: text_of(root, "id"), stop: text_of(root, "stop_reason"), content, calls, text, note })
+}
+
+priv fn call_of(item: std.json.Value) -> Option<Call> {
+    let id = text_of(item, "call_id")
+    match text_of(item, "type") {
+        "computer_call" => {
+            let one: Vec<std.json.Value> = match object_at(item, "action") { .Some(given) => [given.to_owned()], .None => [] }
+            let batch = objects_at(item, "actions") ?? one
+            let checks = objects_at(item, "pending_safety_checks") ?? []
+            .Some(Call { id, name: "computer", input: empty(), batch: .Some(batch), checks })
+        }
+        "function_call" => {
+            // No object can be read from nothing either.
+            let input = read_object(std.bytes.of_str(text_of(item, "arguments"))) ?? empty()
+            .Some(Call { id, name: text_of(item, "name"), input })
+        }
+        _ => .None
+    }
+}
+
+/// What the messages say, those made in passing or the others.
+priv fn messages_in(items: [std.json.Value], aside: bool) -> str {
+    let lines: Vec<str> = []
+    for item in items {
+        if !is_type(item, "message") || (text_of(item, "phase") == "commentary") != aside { continue }
+        for part in objects_at(item, "content") ?? [] {
+            let line = stripped(text_of(part, "text"))
+            if !line.is_empty() { lines.push(line) }
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn refuses(items: [std.json.Value]) -> bool {
+    for item in items {
+        if !is_type(item, "message") { continue }
+        for part in objects_at(item, "content") ?? [] { if is_type(part, "refusal") { return true } }
+    }
+    false
+}
+
+/// The form of the third, a list of items.
+priv fn of_items(root: std.json.Value, data: [u8]) -> Option<Reply> {
+    let items = objects_at(root, "output")?
+    let raw = field("output", data)?
+    let calls: Vec<Call> = []
+    for item in items { if call_of(item) is .Some(call) { calls.push(call) } }
+    let answer = messages_in(items, false)
+    let aside = messages_in(items, true)
+    let why = match object_at(root, "incomplete_details") { .Some(details) => text_of(details, "reason"), .None => "" }
+    let stop = match text_of(root, "status") {
+        "incomplete" => if why == "content_filter" { "refusal" } else { "max_tokens" }
+        "failed" | "cancelled" => "failed"
+        _ => if refuses(items) { "refusal" } else if calls.is_empty() { "end_turn" } else { "tool_use" }
+    }
+    let note = if calls.is_empty() { "" } else if aside.is_empty() { answer.clone() } else { aside.clone() }
+    .Some(Reply {
+        id: text_of(root, "id")
+        stop
+        // The items go back as they are, among the others of the conversation.
+        content: stripped(raw[1..raw.len() - 1])
+        calls
+        text: if answer.is_empty() { aside } else { answer }
+        note
+    })
+}

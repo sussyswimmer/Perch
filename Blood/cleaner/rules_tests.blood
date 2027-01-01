@@ -1,0 +1,256 @@
+/// Each rule on a made-up disk: what it finds, what it leaves alone, and what it says.
+namespace cleaner
+
+/// A disk where these folders may not be listed, as on a Mac without Full Disk Access.
+layer Shut(places: Vec<str>): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if places.any({ p => p == path }) { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        std.sys.Fs.list(path)?
+    }
+    ..
+}
+
+fn rows_of(id: Category, c: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } { if rule_of(id) is .Some(rule) { run_all([rule], c) } else { [] } }
+
+fn said(program: str, output: str) -> Answers {
+    let a = Answers {}
+    a.output.insert(program.clone(), Ran { status: 0, output: output.clone() })
+    a
+}
+
+fn brew_says(output: str) -> Answers {
+    let a = said("/opt/homebrew/bin/brew cleanup -n", output)
+    a.programs.push("/opt/homebrew/bin/brew")
+    a
+}
+
+fn notes_of(rows: [Item]) -> Vec<str> { ["${r.title} | ${r.detail} | ${r.bytes} | ${r.locked.clone() ?? "-"}" for r in rows] }
+
+fn launches(name: str, program: str) needs { std.sys.Fs } fails { std.sys.IoError } { agent("$HOME/Library/LaunchAgents/$name.plist", name, program)? }
+
+test "there are seventeen rules, each with a line that explains it, and no rule for the uninstaller" {
+    assert RULES.len() == 17
+    for rule in RULES { assert rule.explanation() != "" && rule_of(rule.id) == .Some(rule) }
+    assert rule_of(.Uninstall).is_none()
+    assert [r.id for r in RULES if r.ticked] == [.AppCaches, .AppLogs, .CrashReports, .Xcode, .IosUpdates]
+    assert [r.id for r in RULES if r.admin] == [.SystemCaches, .SystemLogs]
+    assert [r.id for r in RULES if r.full_disk_access] == [.Backups, .MailDownloads]
+    assert [r.id for r in RULES if r.this_mac_only] == [.Homebrew, .Purgeable]
+}
+
+test "caches below a megabyte, those of other rules, links and Apple's are left out" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        let caches = "$HOME/Library/Caches"
+        blob("$caches/Just/x", 999_424)?
+        blob("$caches/Enough/x", 999_425)?
+        for name in ["Homebrew", "YARN", "pip", "CocoaPods", "go-build", "com.apple.thing", ".hidden"] { blob("$caches/$name/x", 5_000_000)? }
+        std.sys.Fs.symlink("$caches/Enough", "$caches/Link")?
+        blob("$caches/com.apple.Safari/x", 2_000_000)?
+        age("$caches/com.apple.Safari", TODAY)?
+        assert sorted([r.title.clone() for r in rows_of(.AppCaches, at_home([]))]) == ["Enough", "Safari"]
+    }
+}
+
+test "the cache of an open app is locked, by its identifier, its maker or its name" {
+    let a = Answers { running: [Running { id: .Some("com.Google.Chrome"), name: "Google Chrome" }, Running { id: .None, name: "Tool Box" }] }
+    provide { std.sys.MemFs, Mac.Test(a), Stop.Never } {
+        app_at("/Applications/Google Chrome.app", "com.google.Chrome", "Google Chrome")?
+        for name in ["com.google.Chrome", "com.google.Chrome.helper", "Google", "Tool", "Toolbox", "CloudKit"] { blob("$HOME/Library/Caches/$name/x", 2_000_000)? }
+        let rows = rows_of(.AppCaches, at_home([]))
+        let locks = sorted(["${last_part(r.path)}: ${r.locked.clone() ?? "-"}" for r in rows])
+        assert locks == [
+            "CloudKit: Skipped while iCloud is using it", "Google: Skipped while Google Chrome is open", "Tool: Skipped while Tool Box is open", "Toolbox: -"
+            "com.google.Chrome.helper: Skipped while Google Chrome is open", "com.google.Chrome: Skipped while Google Chrome is open"
+        ]
+        assert !rows.any({ r => r.locked.is_some() && r.chosen })
+    }
+    // The same name with its K stored as the sign for kelvin.
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        blob("$HOME/Library/Caches/Cloud\u{212A}it/x", 2_000_000)?
+        let rows = rows_of(.AppCaches, at_home([]))
+        assert rows.len() == 1 && rows[0].locked == .Some("Skipped while iCloud is using it") && !rows[0].chosen
+    }
+    // pgrep answers 1 when iCloud's process is not there.
+    let b = Answers {}
+    b.output.insert("/usr/bin/pgrep -x cloudd", Ran { status: 1, output: "" })
+    provide { std.sys.MemFs, Mac.Test(b), Stop.Never } {
+        blob("$HOME/Library/Caches/CloudKit/x", 2_000_000)?
+        let rows = rows_of(.AppCaches, at_home([]))
+        assert rows.len() == 1 && rows[0].locked.is_none() && rows[0].chosen
+    }
+}
+
+test "only crash reports older than a week go" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        let folder = "$HOME/Library/Logs/DiagnosticReports"
+        let week = std.time.Timestamp { ns: TODAY.ns - 7 * 86_400_000_000_000 }
+        for name in ["a.ips", "b.crash", "c.txt", "d.ips", "e.hang"] { make("$folder/$name")?; touch("$folder/$name", LONG_AGO)? }
+        touch("$folder/d.ips", week)?
+        let rows = rows_of(.CrashReports, at_home([]))
+        assert rows.len() == 1
+        let kinds = [m.clone() for m in rows[0].members]
+        assert kinds.any({ m => m == "$folder/a.ips" }) && kinds.any({ m => m == "$folder/b.crash" }) && !kinds.any({ m => m == "$folder/d.ips" || m == "$folder/c.txt" })
+        assert rows[0].detail == "${kinds.len()} reports" && rows[0].chosen && !rows[0].empties
+        // One report the user skips stays out of it.
+        let fewer = rows_of(.CrashReports, at_home(["$folder/a.ips"]))
+        assert !fewer[0].members.any({ m => m == "$folder/a.ips" })
+    }
+}
+
+test "a login item is broken only when its program is surely gone" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        make("/opt/here")?
+        std.sys.Fs.make_dir_all("/Volumes/On")?
+        launches("gone", "/opt/gone")?
+        launches("here", "/opt/here")?
+        launches("relative", "opt/gone")?
+        launches("off", "/Volumes/Off/tool")?
+        launches("on", "/Volumes/On/tool")?
+        launches("com.apple.gone", "/opt/gone")?
+        make("$HOME/Library/LaunchAgents/unreadable.plist", "no list")?
+        put_plist("$HOME/Library/LaunchAgents/args.plist", "<key>ProgramArguments</key><array><string>/opt/gone2</string><string>/opt/here</string></array>")?
+        let rows = rows_of(.BrokenStartup, at_home([]))
+        assert sorted(["${r.title}: ${r.detail}" for r in rows]) == ["args: /opt/gone2", "gone: /opt/gone", "on: /Volumes/On/tool"]
+        assert rows.all({ r => !r.chosen && r.reason == .Some("The program it starts is gone") })
+    }
+}
+
+test "backups say their device and day, or that they need Full Disk Access" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        let folder = "$HOME/Library/Application Support/MobileSync/Backup"
+        assert rows_of(.Backups, at_home([])) == []
+        put_plist("$folder/a/Info.plist", "<key>Device Name</key><string>My Phone</string><key>Last Backup Date</key><date>2026-01-01T00:00:00Z</date>")?
+        blob("$folder/b/data", 9_000)?
+        make("$folder/loose")?
+        assert notes_of(rows_of(.Backups, at_home([]))) == ["A device | ~/Library/Application Support/MobileSync/Backup/b | 12288 | -", "My Phone | Backed up Jan 1, 2026 | 4096 | -"]
+        provide { Shut([folder.clone()]) } {
+            assert notes_of(rows_of(.Backups, at_home([]))) == ["iPhone and iPad backups | ~/Library/Application Support/MobileSync/Backup | 0 | Needs Full Disk Access"]
+        }
+    }
+}
+
+test "Full Disk Access is known from Safari's folder, and Mail's downloads need it" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        assert has_full_disk_access(HOME)
+        let safari = "$HOME/Library/Safari"
+        make("$safari/History.db")?
+        make("$HOME/Library/Containers/com.apple.mail/Data/Library/Mail Downloads/a.pdf")?
+        let place = "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads"
+        assert at_home([]).full_disk_access
+        assert notes_of(rows_of(.MailDownloads, at_home([]))) == ["Mail downloads | $place | 4096 | -"]
+        provide { Shut([safari.clone()]) } {
+            assert !at_home([]).full_disk_access
+            assert notes_of(rows_of(.MailDownloads, at_home([]))) == ["Mail downloads | $place | 0 | Needs Full Disk Access"]
+            assert rows_of(.MailDownloads, at_home(["$HOME/Library/Containers"])) == []
+        }
+    }
+}
+
+test "the Trash of every disk counts, and one that can't be read says so" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        assert rows_of(.Trash, at_home([])) == []
+        make("$HOME/.Trash/a")?
+        make("/Volumes/Big/.Trashes/501/b")?
+        make("/Volumes/Big/.Trashes/502/c")?
+        std.sys.Fs.symlink("/Volumes/Big", "/Volumes/Again")?
+        let rows = rows_of(.Trash, at_home([]))
+        assert notes_of(rows) == ["Trash | ~/.Trash | 8192 | -"]
+        assert rows[0].members == ["$HOME/.Trash", "/Volumes/Big/.Trashes/501"]
+        assert rows[0].action == .Some(.EmptyTrash) && !rows[0].chosen && !rows[0].selectable()
+        provide { Shut(["$HOME/.Trash"]) } { assert notes_of(rows_of(.Trash, at_home([]))) == ["Trash | Its size needs Full Disk Access | 4096 | -"] }
+    }
+}
+
+test "only installers downloaded more than 30 days ago are listed, by the day they came" {
+    let a = Answers {}
+    a.made.insert("$HOME/Downloads/Fresh.dmg", TODAY)
+    a.made.insert("$HOME/Downloads/Copied.PKG", LONG_AGO)
+    provide { std.sys.MemFs, Mac.Test(a), Stop.Never } {
+        for name in ["Fresh.dmg", "Copied.PKG", "Old.zip", "Old.xip", "Old.txt", "New.zip"] { make("$HOME/Downloads/$name")?; touch("$HOME/Downloads/$name", LONG_AGO)? }
+        touch("$HOME/Downloads/Copied.PKG", TODAY)?
+        touch("$HOME/Downloads/New.zip", TODAY)?
+        let rows = rows_of(.Installers, at_home([]))
+        assert sorted([r.title.clone() for r in rows]) == ["Copied.PKG", "Old.xip", "Old.zip"]
+        assert rows.all({ r => !r.chosen && r.confidence == .Unsure && r.date == .Some(LONG_AGO) })
+    }
+}
+
+test "Homebrew says what it would remove" {
+    provide { std.sys.MemFs, Mac.Test(brew_says("Would remove: /a (1.5KB)\nWould remove: /b (2 files, 1MB)\n==> This operation would free approximately 3.0GB of disk space.")), Stop.Never } {
+        let rows = rows_of(.Homebrew, at_home([]))
+        assert notes_of(rows) == ["Old downloads and versions | 2 files | 3221225472 | -"] && rows[0].action == .Some(.BrewCleanup)
+        // It acts on the whole Mac, so a made-up home does not ask it.
+        assert run_rule(rule_of(.Homebrew).get()?, fake_context("/fx", .None, TODAY), index_of([], [], false)).is_none()
+    }
+    provide { std.sys.MemFs, Mac.Test(brew_says("Would remove: /a (1.5KB)")), Stop.Never } { assert notes_of(rows_of(.Homebrew, at_home([]))) == ["Old downloads and versions | 1 file | 1536 | -"] }
+    provide { std.sys.MemFs, Mac.Test(brew_says("Nothing to do")), Stop.Never } { assert rows_of(.Homebrew, at_home([])) == [] }
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } { assert rows_of(.Homebrew, at_home([])) == [] && brew_path().is_none() }
+}
+
+test "purgeable space is what the disk would give back, and a button only with snapshots" {
+    let space = Space { available: 100, important: 5_000, total: 10_000, name: "Macintosh HD" }
+    let a = said("/usr/bin/tmutil listlocalsnapshots /", "Snapshots for disk /:\ncom.apple.TimeMachine.2026-12-14-010203.local")
+    a.space = .Some(space.clone())
+    provide { std.sys.MemFs, Mac.Test(a), Stop.Never } {
+        let rows = rows_of(.Purgeable, at_home([]))
+        assert notes_of(rows) == ["Purgeable space | 1 local snapshot | 4900 | -"] && rows[0].path == "/"
+        assert found_bytes(rows) == 0
+    }
+    provide { std.sys.MemFs, Mac.Test(Answers { space: .Some(space) }), Stop.Never } { assert notes_of(rows_of(.Purgeable, at_home([]))) == ["Purgeable space | Startup disk | 4900 | No local snapshots"] }
+    provide { std.sys.MemFs, Mac.Test(Answers { space: .Some(Space { available: 9, important: 5, total: 10, name: "" }) }), Stop.Never } { assert rows_of(.Purgeable, at_home([])) == [] }
+}
+
+test "simulators whose iOS is gone are a button that Xcode's own tool answers" {
+    let list = "{\"devices\":{\"com.apple.iOS-16\":[{\"udid\":\"AAA\",\"isAvailable\":false},{\"udid\":\"BBB\"}],\"x\":[]}}"
+    provide { std.sys.MemFs, Mac.Test(said("/usr/bin/xcrun simctl list -j devices unavailable", list)), Stop.Never } {
+        for id in ["AAA", "CCC"] { blob("$HOME/Library/Developer/CoreSimulator/Devices/$id/data", 8_192)? }
+        assert rows_of(.Xcode, at_home([])) == []
+        std.sys.Fs.make_dir_all("/Library/Developer/PrivateFrameworks/CoreSimulator.framework")?
+        let rows = rows_of(.Xcode, at_home([]))
+        assert notes_of(rows) == ["Unavailable simulators | 2 simulators | 8192 | -"] && rows[0].action == .Some(.DeleteSimulators)
+    }
+}
+
+test "a settings file is broken only when no form of it can be read" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        let folder = "$HOME/Library/Preferences"
+        make("$folder/bad.plist", "this is not a property list")?
+        make("$folder/old.plist", "{ a = b; }")?
+        make("$folder/bad.txt", "this is not a property list")?
+        make("$folder/com.apple.bad.plist", "this is not a property list")?
+        put_plist("$folder/good.plist", "")?
+        put_bytes("$folder/empty.plist", [])?
+        std.sys.Fs.symlink("$folder/bad.plist", "$folder/link.plist")?
+        let rows = rows_of(.BrokenSettings, at_home([]))
+        assert sorted([r.title.clone() for r in rows]) == ["bad", "empty"]
+        assert rows.all({ r => !r.chosen && r.reason == .Some("This settings file can't be read.") })
+    }
+}
+
+test "data is a leftover only when no app on the Mac could own it" {
+    let a = Answers { apps: [("com.known.Elsewhere", "/Volumes/X/Elsewhere.app")] }
+    provide { std.sys.MemFs, Mac.Test(a), Stop.Never } {
+        app_at("/Applications/Here.app", "com.maker.Here", "Here")?
+        let support = "$HOME/Library/Application Support"
+        for name in ["com.maker.Here", "com.MAKER.here", "com.maker.Here.helper", "com.known.Elsewhere", "com.gone.Thing", "com.apple.gone", "Plain", "com.gone"] { make("$support/$name/x")?; age("$support/$name", LONG_AGO)? }
+        make("$support/com.gone.Fresh/x")?
+        age("$support/com.gone.Fresh", TODAY)?
+        let rows = rows_of(.Leftovers, at_home([]))
+        assert [last_part(r.path) for r in rows] == ["com.gone.Thing"]
+        assert rows[0].owner_app == .Some("Thing") && rows[0].owner_id == .Some("com.gone.Thing") && !rows[0].chosen && rows[0].reason == .Some("No installed app uses this")
+    }
+}
+
+test "a scan that is told to stop keeps what the finished rules found" {
+    provide { std.sys.MemFs, Mac.Test(fixture_mac()) } {
+        build_fixture()?
+        let c = fake_context(FIX, .None, TODAY)
+        provide { Stop.After(0) } { assert run_all(RULES, c) == [] }
+        let all = provide { Stop.Never } { run_all(RULES, c) }
+        for asks in [3u64, 20, 40] {
+            let some = provide { Stop.After(asks) } { run_all(RULES, c) }
+            assert some.len() <= all.len() && some.all({ r => all.any({ a => a == r }) })
+        }
+    }
+}

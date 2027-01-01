@@ -1,0 +1,140 @@
+/// Which keys are asked about first. A lot hangs on what has the keyboard: Return sends a message in one
+/// place, runs a command in another, and only ends the line in a third.
+namespace swoop
+
+priv const TERMINALS: [str; 15] = [
+    "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "dev.warp.warp-preview", "com.mitchellh.ghostty", "net.kovidgoyal.kitty"
+    "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby", "dev.commandline.waveterm", "com.raphaelamorim.rio"
+    "com.termius-dmg.mac", "com.termius.mac"
+]
+
+/// Code editors with a terminal in one of their panes.
+priv const EDITORS: [str; 13] = [
+    "com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf"
+    "dev.zed.zed", "dev.zed.zed-preview", "dev.zed.zed-nightly", "dev.kiro.desktop", "com.trae.app", "com.google.antigravity"
+    "com.google.android.studio", "com.panic.nova"
+]
+
+priv const CHATS: [str; 14] = [
+    "com.apple.mobilesms", "com.apple.ichat", "net.whatsapp.whatsapp", "ru.keepcoder.telegram", "org.telegram.desktop", "com.tinyspeck.slackmacgap"
+    "com.hnc.discord", "com.vng.zalo", "com.tencent.xinwechat", "com.microsoft.teams2", "com.microsoft.teams", "org.whispersystems.signal-desktop"
+    "com.facebook.archon", "jp.naver.line.mac"
+]
+
+priv const DOCUMENTS: [str; 15] = [
+    "com.apple.notes", "com.apple.textedit", "com.apple.iwork.pages", "com.apple.iwork.keynote", "com.apple.iwork.numbers", "com.microsoft.word"
+    "com.microsoft.powerpoint", "com.microsoft.excel", "md.obsidian", "net.shinyfrog.bear", "com.apple.dt.xcode", "com.apple.mail"
+    "com.apple.reminders", "com.apple.ical", "com.apple.finder"
+]
+
+priv const BROWSERS: [str; 12] = [
+    "com.apple.safari", "com.google.chrome", "com.google.chrome.canary", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser"
+    "company.thebrowser.dia", "com.vivaldi.vivaldi", "com.operasoftware.opera", "org.mozilla.firefox", "app.zen-browser.zen", "com.openai.atlas"
+]
+
+/// Apps in which Delete by itself throws something away.
+priv const LISTS: [str; 7] = [
+    "com.apple.mail", "com.apple.photos", "com.apple.ical", "com.apple.reminders", "com.apple.addressbook", "com.microsoft.outlook"
+    "com.apple.notes"
+]
+
+priv const SHELLS: [str; 7] = ["terminal", "shell", "console", "command line", "zsh", "bash", "powershell"]
+
+/// Fields that look something up.
+priv const LOOKING: [str; 12] = ["search", "find", "filter", "address", "url", "location", "go to", "tìm", "tìm kiếm", "搜索", "搜尋", "查找"]
+
+/// Fields for a message to somebody.
+priv const MESSAGES: [str; 12] = ["message", "reply", "comment", "chat", "compose", "post", "tin nhắn", "trả lời", "bình luận", "消息", "回复", "评论"]
+priv const WRITING: [str; 3] = ["ask", "prompt", "write"]
+
+/// Fields that are a document.
+priv const PAGES: [str; 6] = ["document content", "document", "editor", "slide", "cell", "formula"]
+
+/// A window or a page as a whole, which says no more than nothing.
+priv const WHOLE: [str; 5] = ["", "AXWindow", "AXWebArea", "AXApplication", "AXUnknown"]
+
+/// Whether Return runs what is typed there: in a terminal, or in the terminal of a code editor or a web
+/// page, which goes by the name of its field ("Terminal 1, zsh"). An editor that does not say what has the
+/// keyboard may have its terminal there, so that counts as well.
+pub fn runs(app: str, focus: view Option<Thing>) -> bool {
+    let own = lower(app)
+    if among(own, TERMINALS) || seek(own, "terminal", 0) != .None { return true }
+    let (said, hint) = match focus { .Some(f) => (f.label.clone(), f.hint.clone()), .None => ("", "") }
+    let label = plain(said)
+    let name = plain("$label $hint")
+    // The file being edited, whatever it is called: "terminal.swift, Editor Group 1". With one group the
+    // editor leaves that out, but it describes the field as an editor.
+    if holds(name, "editor group") || begins(label, "editor for ") || holds(plain(hint), "editor") { return false }
+    if focus is .Some(f) && f.role != "AXSearchField" {
+        // "Terminal 1, search-service": what comes after the number is its title.
+        let list = words_of(label)
+        if !list.is_empty() && bare_word(list[0]) == "terminal" && (list.len() == 1 || !among(bare_word(list[1]), LOOKING)) { return true }
+        // "Message to shell-help" is a message, and "Search terminal docs" a search.
+        if !holds_any(name, LOOKING) && !holds_any(name, MESSAGES) && holds_any(name, SHELLS) { return true }
+    }
+    if !among(own, EDITORS) && !begins(own, "com.jetbrains.") { return false }
+    match focus { .Some(f) => !f.is_button() && (label.is_empty() || among(f.role, WHOLE)), .None => true }
+}
+
+/// Return in a field: what it comes to when it sends what is in it.
+pub fn sends(field: Thing) -> Option<Stake> {
+    let app = lower(field.app)
+    if runs(app, .Some(field.clone())) { return .Some(.Run) }
+    if !field.is_text() { return .None }
+    let name = plain("${field.label} ${field.hint}")
+    // Writing comes before looking: "Search or message" is where people write.
+    let writes = holds_any(name, MESSAGES) || holds_any(name, WRITING)
+    if field.role == "AXSearchField" || (!writes && holds_any(name, LOOKING)) { return .None }
+    if among(app, CHATS) { return .Some(.Send) }
+    if among(app, DOCUMENTS) { return .None }
+    // A larger field in a web page is a message or a post, unless it is a document.
+    if writes || (among(app, BROWSERS) && field.role == "AXTextArea" && !holds_any(name, PAGES)) { .Some(.Send) } else { .None }
+}
+
+/// Where a key goes.
+pub struct Keyboard {
+    /// The app that gets it, by its bundle ID.
+    pub front: str
+    /// What has the keyboard in it, when the app says.
+    pub focus: Option<Thing> = .None
+    /// The button that Return presses in the window in front, when it has one.
+    pub standard: Option<Thing> = .None
+}
+
+priv fn click_of(thing: view Option<Thing>) -> Option<Stake> { match thing { .Some(t) => click(t), .None => .None } }
+
+/// What a press comes to, or nothing when it goes ahead without a question.
+pub fn key(stroke: Stroke, at: Keyboard) -> Option<Stake> {
+    let app = lower(at.front)
+    let held = Mods { function: false, ..stroke.mods }
+    let text = match at.focus { .Some(f) => f.is_text(), .None => false }
+    let pressed: Option<Stake> = match at.focus { .Some(f) if f.is_button() => click(f), _ => .None }
+    let shell = runs(app, at.focus)
+    if stroke.is_return() {
+        // With Shift, Option or Control as well: a shell runs the line all the same.
+        if shell && !held.command { return .Some(.Run) }
+        if held == (Mods { command: true }) || held == (Mods { control: true }) {
+            return if app == "com.apple.finder" || (among(app, DOCUMENTS) && app != "com.apple.mail") { .None } else { .Some(.Send) }
+        }
+        if !held.is_empty() { return .None }
+        if text && at.focus is .Some(f) {
+            let sent = sends(f)
+            return if sent != .None || f.role == "AXTextArea" { sent } else { click_of(at.standard) }
+        }
+        return if pressed != .None { pressed } else { click_of(at.standard) }
+    }
+    match stroke.key {
+        // Space presses the button that has the keyboard.
+        .Code { code: 49 } if held.is_empty() => pressed
+        .Code { code: 51 | 117 } => if !text && (held.command || (held.is_empty() && among(app, LISTS))) { .Some(.Delete) } else { .None }
+        .Code { code: 53 } if held == (Mods { command: true, option: true }) => .Some(.Leave)
+        .Code { code: _ } => .None
+        .Sign { sign } => {
+            // With Shift it logs out.
+            if sign == "q" && held.command { return .Some(if held.shift { .End } else { .Leave }) }
+            // Return by another name.
+            if held == (Mods { control: true }) && shell && (lower(sign) is "m" | "j" | "o") { return .Some(.Run) }
+            if sign == "d" && held == (Mods { command: true, shift: true }) && app == "com.apple.mail" { .Some(.Send) } else { .None }
+        }
+    }
+}

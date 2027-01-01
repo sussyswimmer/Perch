@@ -1,0 +1,102 @@
+/// What goes to the Trash and what stays, and the words around it.
+namespace cleaner
+
+fn verdicts(p: Plan) -> Vec<str> { ["${last_part(s.path)} ${s.verdict.show_word()}" for s in p.steps] }
+
+fn Verdict.show_word(v: Verdict) -> str { match v { .Move => "goes", .Keep => "stays", .Refuse => "never" } }
+
+test "a folder that empties goes piece by piece, hidden files too, and stays itself" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let cache = "$HOME/Library/Caches/App"
+        for name in ["a", ".b", "keep/x", "Work/y"] { make("$cache/$name")? }
+        let item = Item { category: .AppCaches, empties: true, ..found(cache, 16_384) }
+        let c = at_home(["$cache/keep", "$cache/work/y"])
+        let p = plan(item, c).get()?
+        assert sorted(verdicts(p)) == [".b goes", "Work stays", "a goes", "keep stays"]
+        assert p.bytes == 16_384 && p.steps.all({ s => s.before.is_none() })
+        // What stayed is not in the sum.
+        let went = [s.verdict == .Move for s in p.steps]
+        assert p.result(went) == Moved { moved: 2, kept: 2, bytes: 8_192 }
+        assert p.result([]) == Moved { failed: 2, kept: 2 }
+        assert p.result([true, true, true, true]) == Moved { moved: 2, kept: 2, bytes: 8_192 }
+        assert (plan(Item { empties: true, ..found("$HOME/gone") }, c).get()?).steps == []
+    }
+}
+
+test "a place that must stay is refused whatever row names it" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        for path in ["/System/x", "$HOME/Library/Keychains", "$HOME/Library/Caches", HOME, "$HOME/Library/Caches/../Mail/x", "/Applications", "$HOME/Downloads"] {
+            let p = plan(found(path), c).get()?
+            assert p.steps.len() == 1 && p.steps[0].verdict == .Refuse
+            assert p.result([true]) == Moved { failed: 1 }
+        }
+        let p = plan(Item { members: ["$HOME/r/a", "/usr/b"], ..found("$HOME/r") }, c).get()?
+        assert verdicts(p) == ["a goes", "b never"]
+        assert plan(Item { locked: .Some("x"), ..found("$HOME/a") }, c).is_none()
+        assert plan(Item { action: .Some(.EmptyTrash), ..found("$HOME/a") }, c).is_none()
+    }
+}
+
+test "a cache whose app opened since the scan stays" {
+    provide { std.sys.MemFs, Mac.Test(Answers { running: [Running { id: .Some("com.a.App"), name: "App" }] }) } {
+        let c = at_home([])
+        for (name, id) in [("com.a.App", "x.y"), ("Other", "com.a.app")] {
+            let p = plan(Item { category: .AppCaches, owner_id: .Some(id.clone()), ..found("$HOME/Library/Caches/$name", 7) }, c).get()?
+            assert p == Plan { in_use: true, bytes: 7 } && p.result([]) == Moved { skipped: 1 }
+        }
+        // Only caches: the uninstaller asks in its own way.
+        assert !(plan(Item { category: .Uninstall, ..found("$HOME/Library/Caches/com.a.App") }, c).get()?).in_use
+    }
+}
+
+test "a login item is stopped first, and only on the real Mac" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let path = "$HOME/Library/LaunchAgents/a.plist"
+        let p = plan(found(path), at_home([])).get()?
+        assert p.steps[0].before == .Some(Command { program: "/bin/launchctl", args: ["bootout", "gui/501", path.clone()] })
+        for other in ["$HOME/Library/LaunchAgents/a.txt", "$HOME/Library/LaunchAgents/b/a.plist", "$HOME/Library/Preferences/a.plist"] { assert (plan(found(other), at_home([])).get()?).steps[0].before.is_none() }
+        assert (plan(found(path), at_home([path])).get()?).steps[0].before.is_none()
+        let fake = fake_context("/fx", .None, TODAY)
+        assert (plan(found("/fx/Library/LaunchAgents/a.plist"), fake).get()?).steps[0].before.is_none()
+    }
+}
+
+test "the words after a move" {
+    let marks = Marks {}
+    for (m, text) in [
+        (Moved { moved: 3, bytes: 1_250_000 }, "Moved 1.2 MB to the Trash. Empty the Trash to get the room back.")
+        (Moved {}, "Moved Zero KB to the Trash.")
+        (Moved { skipped: 1, kept: 1, failed: 1 }, "Moved Zero KB to the Trash. 1 item was in use and stayed. 1 item stayed, as your skip list says. 1 item could not be moved.")
+        (Moved { moved: 1, skipped: 2, kept: 2, failed: 2, bytes: 1 }, "Moved 1 byte to the Trash. 2 items were in use and stayed. 2 items stayed, as your skip list says. 2 items could not be moved. Empty the Trash to get the room back.")
+    ] { assert m.summary(marks) == text }
+    let sum = Moved { moved: 1, bytes: 5 }
+    sum.add(Moved { moved: 2, failed: 1, skipped: 3, kept: 4, bytes: 6 })
+    assert sum == Moved { moved: 3, failed: 1, skipped: 3, kept: 4, bytes: 11 }
+}
+
+test "the question lists every path, its size and the total" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home(["$HOME/c/skip", "$HOME/kept", "$HOME/r/b"])
+        let q = question([
+            found("$HOME/one", 1_000)
+            Item { empties: true, ..found("$HOME/c", 2_000) }
+            Item { empties: true, ..found("$HOME/d", 3_000) }
+            found("$HOME/kept/x", 9_000)
+            Item { members: ["$HOME/r/a", "$HOME/r/b"], ..found("$HOME/r", 4_000) }
+            found("/opt/two", 1_000)
+        ], c, Marks {})
+        assert q.title == "Move 5 items to the Trash?" && q.total == "At most 11 KB in all. It stays in the Trash until you empty it."
+        assert ["${l.path} | ${l.size}" for l in q.lines] == [
+            "~/one | 1 KB"
+            "~/c/ (what is in it, without what you skip) | 2 KB"
+            "~/d/ (what is in it) | 3 KB"
+            "~/kept/x (stays: it is on your skip list, or something in it is) | "
+            "~/r/a | "
+            "1 files from ~/r | 4 KB"
+            "/opt/two | 1 KB"
+        ]
+        let small = question([found("/opt/two", 1)], at_home([]), Marks {})
+        assert small.title == "Move 1 item to the Trash?" && small.total == "1 byte in all. It stays in the Trash until you empty it."
+    }
+}

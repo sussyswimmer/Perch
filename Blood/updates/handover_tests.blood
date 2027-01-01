@@ -1,0 +1,49 @@
+namespace updates.handover_tests
+
+test "the new copy finds the pid of the old one" {
+    assert updates.handover_arguments(123, ["--relaunch-probe", "/tmp/x"]) == ["--after-update", "123", "--relaunch-probe", "/tmp/x"]
+    for (text, pid) in [("5", 5i32), ("+5", 5), ("05", 5), ("2147483647", 2147483647)] {
+        assert updates.previous(["Perch", "--after-update", text.clone()], 99) == Option.Some(pid)
+    }
+    for bad in ["", "1", "0", "-5", "99", " 5", "5 ", "0x5", "2147483648", "99999999999999999999", "٥"] {
+        assert updates.previous(["Perch", "--after-update", bad.clone()], 99).is_none()
+    }
+    assert updates.previous(["Perch"], 99).is_none() && updates.previous(["Perch", "--after-update"], 99).is_none()
+    // Only the first flag counts.
+    assert updates.previous(["--after-update", "x", "--after-update", "5"], 99).is_none()
+}
+
+test "an old copy that stays is asked, stopped, and left behind" {
+    let h = updates.Handover {}
+    let seen: Vec<updates.Nudge> = []
+    for second in 0..17 { seen.push(h.step(second.to_f64(), true)) }
+    assert [n for n in seen if n != updates.Nudge.Wait] == [updates.Nudge.Ask, updates.Nudge.Stop, updates.Nudge.GoOn]
+    assert seen[8] is .Ask
+    assert seen[15] is .Stop
+    assert seen[16] is .GoOn
+    let quick = updates.Handover {}
+    assert quick.step(0.0, true) is .Wait
+    assert quick.step(0.2, false) is .GoOn
+}
+
+test "a copy that an update opened says so once" {
+    let a = updates.arrival(.Some("0.6.0"), .Some("/private/var/folders/a/TemporaryItems/b"), "0.6.0")
+    assert a.updated && a.remove == Option.Some("/private/var/folders/a/TemporaryItems/b")
+    let .Some(n) = a.notice else {
+        assert false
+        return
+    }
+    assert n.symbol == "arrow.down.circle" && n.title == "Perch 0.6.0" && n.detail == "Updated" && n.hold == 4.0
+    // Nothing else is ever removed.
+    for path in ["/Users/someone", "/", "", "TemporaryItems/x"] { assert updates.arrival(.Some("0.6.0"), .Some(path.clone()), "0.6.0").remove.is_none() }
+    assert updates.arrival(.Some("0.6.0"), .Some("/a/TemporaryItems/b"), "0.5.0") == updates.Arrival {}
+    assert updates.arrival(.None, .Some("/a/TemporaryItems/b"), "0.6.0") == updates.Arrival {}
+}
+
+test "the fallback waits for this copy to quit" {
+    let (program, arguments) = updates.reopen_command("/Applications/My Perch.app", 42)
+    assert program == "/bin/sh"
+    assert arguments == ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"", "/Applications/My Perch.app", "42"]
+}
+
+test "a line of --relaunch-test" { assert updates.relaunch_note(1800000000.1239, 42, "took over") == "1800000000.124 pid 42 took over\n" }

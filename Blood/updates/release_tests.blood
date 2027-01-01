@@ -1,0 +1,97 @@
+namespace updates.release_tests
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn read(text: str) -> Option<updates.Release> { updates.read_release(bytes(text).view_of(), false) }
+
+const WHOLE: str = "{\"tag_name\":\"v0.5.1\",\"draft\":false,\"prerelease\":false,\"body\":\"## New\\n- One\",\"html_url\":\"https://github.com/a/b/releases/tag/v0.5.1\",\"assets\":[{\"name\":\"notes.txt\",\"browser_download_url\":\"https://x.test/notes.txt\",\"size\":5},{\"name\":\"Perch.zip\",\"browser_download_url\":\"https://x.test/Perch.zip\",\"size\":84000000}]}"
+
+test "a release is read from GitHub's answer" {
+    assert read(WHOLE) == Option.Some(updates.Release {
+        version: "0.5.1", notes: "## New\n- One", page: "https://github.com/a/b/releases/tag/v0.5.1"
+        download: .Some("https://x.test/Perch.zip"), size: 84_000_000
+    })
+    assert read("{\"tag_name\":\"1.0\"}") == Option.Some(updates.Release { version: "1.0" })
+}
+
+test "a draft, a trial version and anything malformed is no release" {
+    for bad in [
+        "", "null", "[]", "3", "{}", "{\"tag_name\":5}", "{\"tag_name\":null}", "{\"tag_name\":\"v1\",\"draft\":true}"
+        "{\"tag_name\":\"v1\",\"prerelease\":true}", "{\"tag_name\":\"v1\",\"draft\":1}", "{\"tag_name\":\"v1\"} x", "{\"tag_name\":\"v1\",,}"
+        "{,\"tag_name\":\"v1\"}", "{\"tag_name\":\"v1\",\"assets\":[,]}"
+        "{'tag_name':'v1'}", "{\"tag_name\":\"v1\",\"size\":1e999}", "{\"tag_name\":\"\\ud800\"}"
+    ] {
+        assert read(bad).is_none()
+    }
+    for end in 0..WHOLE.len() { assert updates.read_release(bytes(WHOLE).view_of()[0..end], false).is_none() }
+}
+
+test "one comma too many at the end of a list is read over" {
+    for text in ["{\"tag_name\":\"v1\",}", "{\"tag_name\":\"v1\",\"assets\":[3, ] , }"] {
+        assert read(text) == Option.Some(updates.Release { version: "1" })
+    }
+    // Commas inside a text stay.
+    assert read("{\"tag_name\":\"v1,]\",\"body\":\"a,}\\\",]\"}") == Option.Some(updates.Release { version: "1,]", notes: "a,}\",]" })
+}
+
+test "only a secure link to Perch.zip is a download" {
+    for link in ["http://x.test/Perch.zip", "file:///tmp/Perch.zip", "HTTPS://x.test/Perch.zip", "Perch.zip", "", "https://x y/Perch.zip"] {
+        let r = read("{\"tag_name\":\"v1\",\"assets\":[{\"name\":\"Perch.zip\",\"browser_download_url\":\"${link}\",\"size\":9}]}")
+        assert r == Option.Some(updates.Release { version: "1" })
+    }
+    // One asset that is no object and none of them count.
+    assert read("{\"tag_name\":\"v1\",\"assets\":[3,{\"name\":\"Perch.zip\",\"browser_download_url\":\"https://x.test/a\"}]}") == Option.Some(updates.Release { version: "1" })
+    // The last one counts when there are two.
+    let .Some(r) = read("{\"tag_name\":\"v1\",\"assets\":[{\"name\":\"Perch.zip\",\"browser_download_url\":\"https://x.test/a\",\"size\":4},{\"name\":\"Perch.zip\",\"browser_download_url\":\"https://x.test/b\"}]}") else {
+        assert false
+        return
+    }
+    assert r.download == Option.Some("https://x.test/b") && r.size == 0
+    // A page that is not secure is not opened.
+    let .Some(p) = read("{\"tag_name\":\"v1\",\"html_url\":\"javascript:alert(1)\"}") else {
+        assert false
+        return
+    }
+    assert p.page == updates.PAGE
+}
+
+test "a test may install from a file on this Mac" {
+    let text = "{\"tag_name\":\"v1\",\"assets\":[{\"name\":\"Perch.zip\",\"browser_download_url\":\"file:///tmp/Perch.zip\"}]}"
+    let .Some(r) = updates.read_release(bytes(text).view_of(), true) else {
+        assert false
+        return
+    }
+    assert r.download == Option.Some("file:///tmp/Perch.zip")
+}
+
+test "each answer of GitHub has its words" {
+    assert updates.read_answer(404, bytes(WHOLE).view_of()) is .Nothing
+    assert updates.read_answer(403, bytes(WHOLE).view_of()) == updates.Answer.Failed { text: "GitHub answered with error 403." }
+    assert updates.read_answer(200, bytes("<html>").view_of()) == updates.Answer.Failed { text: "GitHub's answer could not be read." }
+    assert updates.read_answer(200, bytes(WHOLE).view_of()) is .Newest { .. }
+    assert updates.unreachable() == updates.Answer.Failed { text: "GitHub could not be reached." }
+}
+
+test "the question names the version and nothing else" {
+    let r = updates.latest_request("0.19.0")
+    assert r.url == "https://api.github.com/repos/sussyswimmer/Perch/releases/latest" && r.timeout == 15.0
+    assert r.headers == [("Accept", "application/vnd.github+json"), ("User-Agent", "Perch/0.19.0")]
+    assert updates.download_request("https://x.test/a", "0.19.0").headers == [("User-Agent", "Perch/0.19.0")]
+}
+
+test "addresses are mended as Foundation mends them" {
+    for (text, out) in [
+        ("https://a.test/b c", "https://a.test/b%20c"), ("https://a.test/50%", "https://a.test/50%25"), ("https://a.test:/x", "https://a.test:/x")
+        ("https://bücher.test/", "https://xn--bcher-kva.test/"), ("https://[::1]:80/", "https://[::1]:80/"), ("mailto:a@b", "mailto:a@b")
+        // A mended address loses an empty port and the zeros before one, and the colons of its first part.
+        ("https://a.test:/b c", "https://a.test/b%20c"), ("https://a.test:080/b c", "https://a.test:80/b%20c"), ("https://a.test:080/", "https://a.test:080/")
+        ("x:b:c", "x:b:c"), ("x:b:c d/e:f", "x:b%3Ac%20d/e:f"), ("https://u p:q@a.test/", "https://u%20p:q@a.test/")
+    ] {
+        let .Some(a) = updates.Address.read(text) else {
+            assert false
+            return
+        }
+        assert a.text == out
+    }
+    for bad in ["", ":", "a", "1a:b", "https://a:b/", "https://a b/", "https://[::1/"] { assert updates.Address.read(bad).is_none() }
+}

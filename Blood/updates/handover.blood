@@ -1,0 +1,89 @@
+/// How an update hands over from the copy it replaced to the new one.
+///
+/// The old copy asks macOS to open a second copy of the app, with "--after-update <its pid>". The new copy
+/// finishes launching, waits until the old one has quit, and only then starts the dock, the notch and the
+/// rest, so the two never write the same files at once.
+namespace updates
+
+pub const AFTER_UPDATE: str = "--after-update"
+/// Seconds the old copy waits for macOS to say that the new one is open. After that a new copy that runs
+/// all the same counts.
+pub const OPENS_WITHIN: f64 = 20.0
+const ASK_AFTER: f64 = 8.0
+const STOP_AFTER: f64 = 15.0
+const GO_ON_AFTER: f64 = 16.0
+
+/// The arguments the new copy is opened with.
+pub fn handover_arguments(own_pid: i32, extra: [str]) -> Vec<str> {
+    let out: Vec<str> = [AFTER_UPDATE, "${own_pid}"]
+    for e in extra { out.push(e.clone()) }
+    out
+}
+
+/// The copy this one takes over from, when an update opened it.
+pub fn previous(args: [str], own_pid: i32) -> Option<i32> {
+    let pid = whole(behind(args, AFTER_UPDATE)?)?
+    if pid <= 1 || pid > 0x7fff_ffff || pid == own_pid.to_i64() { return .None }
+    .Some(pid.to_i32())
+}
+
+/// What to do about the old copy.
+@derive(Copy, Eq, Show)
+pub enum Nudge {
+    Wait
+    /// Ask it to quit (SIGTERM).
+    Ask
+    /// Stop it (SIGKILL).
+    Stop
+    /// Start. When yet another copy of Perch runs by now, it got there first, and this one leaves.
+    GoOn
+}
+
+pub struct Handover { pub asked: bool = false, pub stopped: bool = false }
+
+/// The next step, `seconds` after the wait began. `running`: a process with the old pid and the name of
+/// this app is there. Asked at the start, when the old copy exits and about once a second.
+pub fn Handover.step(mut h: Handover, seconds: f64, running: bool) -> Nudge {
+    if !running || seconds >= GO_ON_AFTER { return .GoOn }
+    if seconds >= STOP_AFTER && !h.stopped {
+        h.stopped = true
+        return .Stop
+    }
+    if seconds >= ASK_AFTER && !h.asked && !h.stopped {
+        h.asked = true
+        return .Ask
+    }
+    .Wait
+}
+
+/// The command that opens the new copy once this one is gone, for when macOS would not do it at once.
+/// Before that, `open` would bring this copy forward.
+pub fn reopen_command(app: str, own_pid: i32) -> (str, Vec<str>) {
+    ("/bin/sh", ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"", app.clone(), "${own_pid}"])
+}
+
+/// What a copy finds out about itself when it starts.
+@derive(Eq, Show)
+pub struct Arrival {
+    /// An update to this version opened this copy.
+    pub updated: bool = false
+    pub notice: Option<Notice> = Option.None
+    /// The folder with the previous copy. The new one opened, so it can go.
+    pub remove: Option<str> = Option.None
+}
+
+/// Reads "updates.installed" and "updates.leftover", which the old copy kept before it opened this one.
+/// The caller then removes both.
+pub fn arrival(installed: Option<str>, leftover: Option<str>, current: str) -> Arrival {
+    let .Some(version) = installed else { return Arrival {} }
+    if !same_text(version, current) { return Arrival {} }
+    Arrival {
+        updated: true
+        notice: .Some(Notice { symbol: "arrow.down.circle", title: "Perch ${version}", detail: "Updated", hold: 4.0 })
+        // Nothing but a folder macOS made for an update is removed.
+        remove: if leftover is .Some(path) && path.contains("/TemporaryItems/") { .Some(path.clone()) } else { .None }
+    }
+}
+
+/// One line of a --relaunch-test file: the time, this process, what happened.
+pub fn relaunch_note(now: f64, own_pid: i32, text: str) -> str { "${std.text.fmt_f64_fixed_ties_even(now, 3)} pid ${own_pid} ${text}\n" }

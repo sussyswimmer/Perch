@@ -1,0 +1,120 @@
+/// What a name on disk says about the app it came from.
+namespace cleaner
+
+/// Ten capital letters and digits, the shape of a team identifier.
+pub fn is_team(text: str) -> bool {
+    let all = letters(text)
+    all.len() == 10 && all.all({ c => c.len() == 1 && c.byte(0) >= 'A' && c.byte(0) <= 'Z' || is_number(c) })
+}
+
+/// True for a name shaped like a bundle identifier: three or more parts with dots, the first a short
+/// lowercase word (com, org, io). A plain name with no dots is never one.
+pub fn is_bundle_like(name: str) -> bool {
+    let parts = all_pieces(name, ".")
+    if parts.len() < 3 { return false }
+    let first = letters(parts[0])
+    if first.len() < 2 || first.len() > 10 || !first.all({ c => c.len() == 1 && c.byte(0) >= 'a' && c.byte(0) <= 'z' }) { return false }
+    parts.all({ part => !part.is_empty() && letters(part).all({ c => is_letter_or_number(c) || c == "-" || c == "_" }) })
+}
+
+/// The maker's part of an identifier, in small letters: com.example for com.example.App.
+pub fn maker_of(id: str) -> str {
+    let parts = pieces(lowered(plain_id(id)), ".")
+    if parts.is_empty() { return "" }
+    if parts.len() == 1 { parts[0].clone() } else { "${parts[0]}.${parts[1]}" }
+}
+
+/// The identifier without the team or group. in front of it that shared containers carry.
+priv fn plain_id(id: str) -> str {
+    if halves(id, ".") is .Some((first, rest)) { if is_team(first) || first == "group" { return rest } }
+    id.clone()
+}
+
+/// Last parts that name no app.
+priv fn is_plain_word(part: str) -> bool {
+    match lowered(part) {
+        "client" | "mac" | "macos" | "osx" | "app" | "desktop" | "application" | "launcher" | "helper" | "agent" | "main" | "xos" | "electron" | "beta" | "nightly" => true
+        _ => false
+    }
+}
+
+/// A name for an app that is gone: the last part of its identifier, with a capital.
+pub fn guess_name(id: str) -> str {
+    let parts = pieces(plain_id(id), ".")
+    if parts.is_empty() { return id.clone() }
+    // com.spotify.client is Spotify and us.zoom.xos is Zoom: a last part that names no app gives way to
+    // the one before it.
+    let at = parts.len() - 1
+    while at > 1 && is_plain_word(parts[at]) { at -= 1 }
+    let word = letters(parts[at])
+    for end in ["macgap", "macos", "desktop", "mac"] {
+        if ends(lowered(parts[at]), end) && word.len() >= end.len() + 3 {
+            word.truncate(word.len() - end.len())
+            break
+        }
+    }
+    let out = capital(word[0])
+    for i in 1..word.len() { out.push(word[i]) }
+    out
+}
+
+/// Where apps keep data named after their bundle identifier, and what each place adds to the name.
+pub const ORPHAN_PLACES: [(str, str); 8] = [
+    ("Application Support", ""), ("Caches", ""), ("Containers", ""), ("Group Containers", ""),
+    ("Preferences", ".plist"), ("Saved Application State", ".savedState"), ("HTTPStorages", ""), ("WebKit", ""),
+]
+
+priv fn without_end(s: str, end: str) -> str { if ends(s, end) { s[0..s.len() - end.len()].clone() } else { s.clone() } }
+
+/// The bundle identifier a Library entry is named after, when it is named like one and no installed app
+/// has it. None for everything else.
+pub fn orphan_id(name: str, folder: str, apps: AppIndex) -> Option<str> needs { Mac } {
+    let id = name.clone()
+    for (place, end) in ORPHAN_PLACES { if place == folder && !end.is_empty() { id = without_end(id, end) } }
+    if folder == "HTTPStorages" { id = without_end(id, ".binarycookies") }
+    if folder == "Group Containers" {
+        if halves(id, ".") is .Some((team, rest)) {
+            if is_team(team) {
+                return if apps.teams.contains(same_form(team)) || apps.owns(rest) { .None } else { .Some(id) }
+            }
+        }
+        if begins(id, "group.") {
+            let rest = id[6..id.len()].clone()
+            return if is_bundle_like(rest) && !apps.owns(rest) { .Some(id) } else { .None }
+        }
+    }
+    if !is_bundle_like(id) || apps.owns(id) { return .None }
+    .Some(id)
+}
+
+/// True for data at least two weeks old: anything newer may belong to an app that is being reinstalled.
+pub fn is_settled(date: Option<std.time.Timestamp>, now: std.time.Timestamp) -> bool {
+    if date is .Some(d) { is_older(d, 14, now) } else { false }
+}
+
+pub fn is_crash_kind(end: str) -> bool {
+    match lowered(end) { "ips" | "crash" | "spin" | "hang" | "diag" => true, _ => false }
+}
+
+/// True for a crash report of that program: "Name-2026-01-02-030405.ips", or the older
+/// "Name_2026-01-02_….crash".
+pub fn is_crash_report(path: str, program: str) -> bool {
+    if !is_crash_kind(ending(path)) { return false }
+    let name = last_part(path)
+    for mark in ["-", "_"] {
+        if !begins(name, "$program$mark") { continue }
+        let date = letters(without_first(name, letter_count(program) + 1))
+        if date.len() < 10 { continue }
+        let digits = true
+        for at in [0u64, 1, 2, 3, 5, 6, 8, 9] { if !is_number(date[at]) { digits = false } }
+        if digits && date[4] == "-" && date[7] == "-" { return true }
+    }
+    false
+}
+
+/// The program a launch agent starts, when it names one.
+pub fn program_of(agent: Plist) -> Option<str> {
+    if agent.text("Program") is .Some(program) { return .Some(program) }
+    let words = agent.texts("ProgramArguments") ?? return .None
+    if words.is_empty() { .None } else { .Some(words[0].clone()) }
+}

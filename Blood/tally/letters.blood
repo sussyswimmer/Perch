@@ -1,0 +1,124 @@
+/// The characters of a line as people see them, one for each grapheme cluster, and the ways of
+/// writing one accented letter made the same.
+namespace tally
+
+/// One character. Comparing `code` with a letter or a sign says whether the character is that one.
+@derive(Copy, Eq, Show)
+priv struct Glyph {
+    /// Where it starts in the line, in bytes.
+    at: u32
+    /// Where it starts in the line, in UTF-16 units.
+    unit: u32
+    /// The scalar when the character is one scalar, otherwise 0.
+    code: u32
+    traits: u8
+}
+
+priv const LETTER: u8 = 1
+priv const SPACE: u8 = 2
+priv const UPPER: u8 = 4
+priv const NUMBER: u8 = 8
+
+fn Glyph.is_letter(g: Glyph) -> bool { (g.traits & LETTER) != 0 }
+
+fn Glyph.is_space(g: Glyph) -> bool { (g.traits & SPACE) != 0 }
+
+fn Glyph.is_upper(g: Glyph) -> bool { (g.traits & UPPER) != 0 }
+
+/// A digit of any script, or a sign such as "½".
+fn Glyph.is_number(g: Glyph) -> bool { (g.traits & NUMBER) != 0 }
+
+fn Glyph.is_digit(g: Glyph) -> bool { g.code >= 48 && g.code <= 57 }
+
+/// What a character is, from its first scalar. Numbers that are also letters, such as "三", count
+/// as letters alone.
+priv fn traits(c: std.text.Char) -> u8 {
+    let out: u8 = 0
+    if std.text.is_alphabetic(c) {
+        out = LETTER
+        if std.text.lower_char(c) != c && std.text.upper_char(c) == c { out = out | UPPER }
+    } else if std.text.is_alphanumeric(c) { out = NUMBER }
+    if std.text.is_whitespace(c) { out = out | SPACE }
+    out
+}
+
+/// Signs that are only another way to write a plain one: the Greek question mark is a semicolon.
+priv fn plain_code(c: u32) -> u32 {
+    if c < 0x340 { return c }
+    match c {
+        0x37E => 0x3B
+        0x387 => 0xB7
+        0x1FEF => 0x60
+        0x2126 => 0x3A9
+        0x212A => 0x4B
+        _ => c
+    }
+}
+
+/// The characters of a line, and one past the end that carries the length.
+priv fn glyphs(line: str) -> Vec<Glyph> {
+    let out = Vec.with_capacity<Glyph>(line.len() + 1)
+    let at: u64 = 0
+    let unit: u32 = 0
+    while at < line.len() {
+        let first = std.text.decode_char(line, at)
+        let end = std.text.next_grapheme(line, at)
+        let alone = end == at + first.len
+        out.push(Glyph { at: at.to_u32(), unit, code: if alone { plain_code(first.c) } else { 0 }, traits: traits(first.c) })
+        if alone {
+            unit += if first.c >= 0x10000 { 2 } else { 1 }
+        } else {
+            unit += std.text.utf16_count(line[at..end]).to_u32()
+        }
+        at = end
+    }
+    out.push(Glyph { at: at.to_u32(), unit, code: 0, traits: 0 })
+    out
+}
+
+/// Text in lower case, each letter on its own.
+priv fn lowered(s: str) -> str {
+    if !std.text.is_ascii(s) && s.contains("\u{130}") { return std.text.replace(s, "\u{130}", "i\u{307}").lower() }
+    s.lower()
+}
+
+priv fn push_parts(mut out: Vec<u32>, c: std.text.Char) {
+    match std.text.decompose(c) {
+        .None => { let code: u32 = c; out.push(code) }
+        .Some(.Single(a)) => push_parts(mut out, a)
+        .Some(.Pair(a, b)) => { push_parts(mut out, a); push_parts(mut out, b) }
+    }
+}
+
+priv fn rank(c: u32) -> u8 { if std.text.Char.check(c) is .Some(x) { std.text.combining_class(x) } else { 0 } }
+
+/// Text with every accented letter written one way, so that names typed either way are one name.
+priv fn canonical(s: str) -> str {
+    if std.text.is_ascii(s) { return s.clone() }
+    let parts: Vec<u32> = []
+    for c in s.chars() { push_parts(mut parts, c) }
+    // Marks on one letter go in the order of their classes.
+    for i in 1..parts.len() {
+        let j = i
+        while j > 0 && rank(parts[j]) != 0 && rank(parts[j - 1]) > rank(parts[j]) { parts.swap(j, j - 1); j -= 1 }
+    }
+    let out: Vec<u32> = []
+    let starter: Option<u64> = .None
+    let last: u8 = 0
+    for c in parts {
+        let own = rank(c)
+        if starter is .Some(at) && (last == 0 && at + 1 == out.len() || last != 0 && last < own) {
+            if std.text.Char.check(out[at]) is .Some(a) && std.text.Char.check(c) is .Some(b) && std.text.compose(a, b) is .Some(whole) {
+                let code: u32 = whole
+                out[at] = code
+                continue
+            }
+        }
+        if own == 0 { starter = .Some(out.len()) }
+        last = own
+        out.push(c)
+    }
+    let text = std.text.with_capacity(s.len())
+    for c in out { text.push_scalar(c) }
+    text
+}

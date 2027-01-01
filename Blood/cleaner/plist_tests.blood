@@ -1,0 +1,54 @@
+/// Settings files in each of the forms macOS writes, and ones that can't be read.
+namespace cleaner
+
+fn plist_from(text: str) -> Option<Plist> { read_plist(std.bytes.of_str(text)) }
+
+fn in_plist(body: str) -> Option<Plist> { plist_from("$PLIST_HEAD<dict>$body</dict></plist>") }
+
+test "a settings file written as XML" {
+    let p = in_plist("<key>Label</key><string>a &amp; b&#x2e;c</string><!-- x --><key>Args</key><array><string>/bin/x</string><string>-v</string></array><key>When</key><date>2026-01-01T00:00:00Z</date><key>N</key><integer>3</integer>").get()?
+    assert p.text("Label") == .Some("a & b.c")
+    assert p.texts("Args") == .Some(["/bin/x", "-v"])
+    assert p.date("When") == .Some(LONG_AGO)
+    assert p.text("N").is_none() && p.text("label").is_none() && p.texts("Label").is_none() && p.date("Label").is_none()
+}
+
+test "a settings file written in binary" {
+    // {"Label": "x.y"}
+    let bytes: [u8; 54] = [
+        0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30
+        0xd1, 1, 2
+        0x55, 0x4c, 0x61, 0x62, 0x65, 0x6c
+        0x53, 0x78, 0x2e, 0x79
+        8, 11, 17
+        0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    let whole = bytes.to_vec()
+    for b in [0u8, 21] { whole.push(b) }
+    // The trailer is 32 bytes: 30 above, then the last two of the place of the table.
+    assert (read_plist(whole).get()?).text("Label") == .Some("x.y")
+    for end in 9..whole.len() { assert read_plist(whole[0..end].to_vec()).is_none() }
+}
+
+test "a settings file that names its encoding can be read, whatever the Mac calls it" {
+    for name in ["UTF-8", "utf8", "UTF-7", "ISO-8859-1", "latin1", "US-ASCII", "Windows-1252", "macintosh", "Shift_JIS"] {
+        let p = plist_from("<?xml version=\"1.0\" encoding=\"$name\"?><plist version=\"1.0\"><dict><key>Label</key><string>x.y</string></dict></plist>").get()?
+        assert p.text("Label") == .Some("x.y")
+    }
+    for name in ["", "x-none", "8859"] { assert plist_from("<?xml version=\"1.0\" encoding=\"$name\"?><plist><true/></plist>").is_none() }
+}
+
+test "a settings file in the old form" {
+    let p = plist_from("{ Label = \"x.y\"; /* said */ Args = (a, \"b c\"); }").get()?
+    assert p.text("Label") == .Some("x.y") && p.texts("Args") == .Some(["a", "b c"])
+    assert (plist_from("Label = x;").get()?).text("Label") == .Some("x")
+    // One word is a whole file in this form.
+    assert plist_from("bplist00") is .Some(.Text(word)) && word == "bplist00"
+}
+
+test "text that is no settings file, and one cut short, can't be read" {
+    for bad in ["this is not a property list", "<plist><dict><key>a</key></dict></plist>", "<?xml version=\"1.0\"?><plist><dict><key>a</key><string>b</dict></plist>", "{ a = ", "<html/>"] { assert plist_from(bad).is_none() }
+    let good = "$PLIST_HEAD<dict><key>a</key><string>b</string></dict></plist>"
+    let end = good.len() - 8
+    for at in PLIST_HEAD.len()..end { assert plist_from(good[0..at].clone()).is_none() }
+}

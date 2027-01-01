@@ -1,0 +1,208 @@
+/// What a click, a key and a question come to. Every answer here is the one of the Swift original.
+namespace swoop
+
+fn button(label: str) -> Thing { Thing { role: "AXButton", label: label.clone(), hint: "", app: "com.apple.Safari", app_name: "Safari" } }
+
+fn on_web(role: str, label: str) -> Thing { Thing { role: role.clone(), ..button(label) } }
+
+fn in_app(role: str, label: str, app: str, name: str) -> Thing {
+    Thing { role: role.clone(), label: label.clone(), hint: "", app: app.clone(), app_name: name.clone() }
+}
+
+/// The texts for which this is not true, in one line.
+fn but_for(texts: [str], holds: |str| -> bool) -> str {
+    let out: Vec<str> = []
+    for text in texts { if !holds(text) { out.push(text.clone()) } }
+    std.text.join(out, " | ")
+}
+
+test "a button that needs a yes: send" {
+    assert but_for([
+        "Send", "Send Later", "Undo Send", "Gửi", "发送"
+    ], { label => click(button(label)) == .Some(.Send) }) == ""
+}
+
+test "a button that needs a yes: post" {
+    assert but_for([
+        "Reply", "Post", "Publish", "Post-it notes", "Publish changes"
+    ], { label => click(button(label)) == .Some(.Post) }) == ""
+}
+
+test "a button that needs a yes: submit" {
+    assert but_for([
+        "Submit", "Confirm", "Merge pull request", "Deploy"
+    ], { label => click(button(label)) == .Some(.Submit) }) == ""
+}
+
+test "a button that needs a yes: delete" {
+    assert but_for([
+        "Delete", "Delete 3 items", "Don't Delete", "Xóa", "Remove", "Discard", "Erase", "Move to Trash"
+    ], { label => click(button(label)) == .Some(.Delete) }) == ""
+}
+
+test "a button that needs a yes: pay" {
+    assert but_for([
+        "Buy now", "Pay $$20", "Place order", "Checkout", "Subscribe", "$$19.99", "US$$ 5", "20 €", "Upgrade", "Upgrade to Pro"
+        "Upgrade to 2 TB", "Thanh toán", "购买", "立即购买", "Transfer", "Book", "Book now", "Buy\nAdded to your list"
+    ], { label => click(button(label)) == .Some(.Pay) }) == ""
+}
+
+test "a button that needs a yes: sign" {
+    assert but_for([
+        "Allow", "I agree"
+    ], { label => click(button(label)) == .Some(.Sign) }) == ""
+}
+
+test "a button that needs a yes: install" {
+    assert but_for([
+        "Install"
+    ], { label => click(button(label)) == .Some(.Install) }) == ""
+}
+
+test "a button that needs a yes: end" {
+    assert but_for([
+        "Log Out", "Restart", "Shut Down"
+    ], { label => click(button(label)) == .Some(.End) }) == ""
+}
+
+test "a button that needs none" {
+    assert but_for([
+        "Share", "Empty Trash…", "Add to Cart", "Update", "Sign in", "OK", "Cancel", "Close", "Search", "Sent", "Sender", "Postpone"
+        "Order by date", "Sort by price", "Free", "Upgrade to 1.5 TB", "Upgrade to Node 20", "Turn Off", "Books", "Unsubscribe", "Follow", "Save"
+        "Format", "9:30 to 10:30, Buy groceries, calendar of somebody, no place, 5 May 2026", "Accept"
+    ], { label => click(button(label)) == .None }) == ""
+}
+test "only what can be clicked asks, and a menu that opens first does not" {
+    let roles = ["AXButton", "AXLink", "AXStaticText", "AXMenuItem", "AXMenuButton", "AXTab", "AXCheckBox", "AXRow", "AXHeading", "AXImage", "", "AXDockItem"]
+    for role in roles { assert click(on_web(role, "Send")) == .Some(.Send) }
+    assert click(on_web("AXTextField", "Send")) == .None
+    assert click(on_web("AXStaticText", "Send the report to Ann today")) == .None
+    assert click(on_web("AXButton", "Send the report to Ann today")) == .Some(.Send)
+    assert click(Thing { hint: "Send", ..button("") }) == .None
+}
+
+test "which questions an answer counts for" {
+    assert Stake.Post.group() == .Send
+    assert Stake.Submit.group() == .Send
+    assert Stake.Pay.group() == .Pay
+    assert [s for s in Stake.values() if s.always()] == [Stake.Pay, .Card]
+    assert [s for s in Stake.values() if s.once()] == [Stake.Leave, .Settings]
+}
+
+test "apps it never touches" {
+    for (app, name) in [
+        ("com.apple.keychainaccess", "Keychain Access"), ("com.apple.Passwords", "Passwords"), ("com.1password.1password", "1Password")
+        ("com.agilebits.onepassword7", "1Password 7"), ("x", "Bitwarden"), ("x", "bitwarden 2"), ("x", "KeePassXC"), ("com.apple.SecurityAgent", "SecurityAgent")
+    ] { assert is_closed(app, name) }
+    for (app, name) in [("com.apple.Notes", "Notes"), ("com.apple.systempreferences", "System Settings"), ("com.apple.Terminal", "Terminal")] {
+        assert !is_closed(app, name)
+    }
+}
+
+test "a menu that pastes" {
+    for label in ["Paste", "Paste and Match Style", "Paste and Go", "Dán", "粘贴"] { assert pastes(in_app("AXMenuItem", label, "com.apple.Notes", "Notes")) }
+    for label in ["Copy", "Pasted"] { assert !pastes(in_app("AXMenuItem", label, "com.apple.Notes", "Notes")) }
+    assert !pastes(in_app("AXButton", "Paste", "com.apple.Notes", "Notes"))
+}
+
+test "where a line that is typed runs" {
+    assert runs("com.apple.Terminal", .None)
+    assert runs("com.googlecode.iterm2", .None)
+    assert !runs("com.apple.Notes", .None)
+    let shell = in_app("AXTextArea", "Terminal 1, zsh", "com.microsoft.VSCode", "Code")
+    let source = in_app("AXTextArea", "main.swift", "com.microsoft.VSCode", "Code")
+    assert runs("com.microsoft.VSCode", .Some(shell))
+    assert !runs("com.microsoft.VSCode", .Some(source))
+}
+
+test "fields where Return sends" {
+    assert sends(on_web("AXTextField", "Message")) == .Some(.Send)
+    assert sends(on_web("AXTextArea", "Message")) == .Some(.Send)
+    assert sends(in_app("AXTextField", "iMessage", "com.apple.MobileSMS", "Messages")) == .Some(.Send)
+    assert sends(Thing { hint: "Reply…", ..on_web("AXTextArea", "") }) == .Some(.Send)
+    assert sends(on_web("AXTextArea", "Write a comment")) == .Some(.Send)
+    assert sends(on_web("AXTextArea", "Nhắn tin")) == .Some(.Send)
+    for label in ["Search", "Address and search bar", "Card number", ""] { assert sends(on_web("AXTextField", label)) == .None }
+    assert sends(in_app("AXTextArea", "Notes", "com.apple.Notes", "Notes")) == .None
+    assert sends(in_app("AXTextField", "To:", "com.apple.mail", "Mail")) == .None
+}
+
+fn pressed(text: str, at: Keyboard) -> Option<Stake> fails { No } { key(strokes(text)?[0], at) }
+
+fn front(app: str) -> Keyboard { Keyboard { front: app.clone(), focus: .None, standard: .None } }
+
+test "keys that need a yes" {
+    let web = "com.apple.Safari"
+    assert pressed("super+q", front(web))? == .Some(.Leave)
+    assert pressed("super+shift+q", front("com.apple.finder"))? == .Some(.End)
+    assert pressed("super+Return", front("com.apple.mail"))? == .Some(.Send)
+    assert pressed("super+shift+d", front("com.apple.mail"))? == .Some(.Send)
+    assert pressed("super+Delete", front("com.apple.finder"))? == .Some(.Delete)
+    assert pressed("super+option+shift+Delete", front("com.apple.finder"))? == .Some(.Delete)
+    for text in ["Return", "ctrl+m", "ctrl+j"] { assert pressed(text, front("com.apple.Terminal"))? == .Some(.Run) }
+    assert pressed("Return", Keyboard { focus: .Some(on_web("AXTextField", "Message")), ..front(web) })? == .Some(.Send)
+    assert pressed("space", Keyboard { focus: .Some(button("Send")), ..front(web) })? == .Some(.Send)
+    // Return presses the button that is filled in.
+    assert pressed("Return", Keyboard { standard: .Some(button("Delete")), ..front(web) })? == .Some(.Delete)
+    assert pressed("Return", Keyboard { front: web, focus: .Some(on_web("AXTextField", "Name")), standard: .Some(button("Buy now")) })? == .Some(.Pay)
+}
+
+test "keys that need none" {
+    let web = "com.apple.Safari"
+    for text in ["Return", "super+w", "a", "Delete"] { assert pressed(text, front(web))? == .None }
+    for text in ["ctrl+c", "super+v"] { assert pressed(text, front("com.apple.Terminal"))? == .None }
+    assert pressed("Return", Keyboard { focus: .Some(on_web("AXSearchField", "Search")), ..front(web) })? == .None
+    assert pressed("shift+Return", Keyboard { focus: .Some(on_web("AXTextArea", "Message")), ..front(web) })? == .None
+    assert pressed("space", Keyboard { focus: .Some(on_web("AXTextField", "Message")), ..front(web) })? == .None
+}
+
+test "what a question of the model is about" {
+    for (asked, stake) in [
+        ("Shall I send the message to Ann?", Stake.Send), ("Delete these 3 files?", .Delete), ("Buy the blue shirt for $$20?", .Pay)
+        ("Shall I post it, or only save it?", .Send), ("Send it and then delete the draft?", .Send), ("Gửi tin nhắn này nhé?", .Send)
+        ("要发送吗？", .Send), ("Install the update?", .Install), ("Log out of the account?", .End)
+    ] { assert about(asked) == .Some(stake) }
+    for asked in ["Open Safari?", "Shall I not send it?", "What is your name?"] { assert about(asked) == .None }
+}
+
+test "a yes counts only for what was asked" {
+    assert covers("Shall I send the message to Ann?", .Send, "Click “Send” in Mail?")
+    assert covers("Delete these 3 files?", .Delete, "Click “Delete” in Finder?")
+    assert covers("Shall I press “Publish”?", .Post, "Click “Publish” in Safari?")
+    assert covers("Shall I press “Publish”?", .Submit, "Click “Submit” in Safari?")
+    assert !covers("Shall I send the message to Ann?", .Pay, "Click “Buy now” in Safari?")
+    assert !covers("Shall I go on?", .Send, "Click “Send” in Mail?")
+    assert !covers("Shall I send and pay?", .Pay, "Click “Pay” in Safari?")
+    assert !covers("Save it?", .Send, "Click “Send” in Mail?")
+}
+
+test "what counts as a yes" {
+    let yes = ["Yes", "yes!", "Yes, please", "OK", "ok 👍", "Sure.", "Được", "好的", "是", "“Yes”", "Có", "go ahead"]
+    assert but_for(yes, { said => is_yes(said) }) == ""
+    assert but_for(["no", "not yes", "yes but later", "", "yess"], { said => !is_yes(said) }) == ""
+}
+
+test "the number of a card" {
+    for text in ["4111 1111 1111 1111", "4111-1111-1111-1111", "378282246310005"] { assert has_card(text) }
+    for text in ["4111111111111112", "Call 0123 456 789", "1 4111111111111111", "4111 1111 1111 1111 1", "order 1234567890123456"] { assert !has_card(text) }
+}
+
+test "how the question is put" {
+    let none: Option<Thing> = .None
+    assert question(.Send, .Some(in_app("AXButton", "Send", "com.apple.mail", "Mail")), Step {}) == "Click “Send” in Mail?"
+    assert question(.End, .Some(in_app("AXMenuItem", "Shut Down…", "com.apple.loginwindow", "")), Step {}) == "Click “Shut Down…”?"
+    assert question(.Settings, .Some(in_app("AXButton", "Allow", "com.apple.systempreferences", "System Settings")), Step {}) == "Change something in System Settings?"
+    assert question(.Card, .Some(on_web("AXTextField", "Card number")), Step { typed: "4111 1111 1111 1111" }) == "Type a card number in Safari?"
+    assert question(.Delete, none, Step { press: .Some("⌘⌫") }) == "Press ⌘⌫?"
+    assert question(.Run, none, Step { press: .Some("Return"), typed: "ls -la\n" }) == "Run this?\nls -la"
+    assert question(.Run, none, Step { press: .Some("⌃M"), typed: "rm x" }) == "Press ⌃M? It may run what is typed there.\nrm x"
+    assert question(.Send, .Some(on_web("AXTextArea", "Message")), Step { press: .Some("Return"), typed: "Hi Ann" }) == "Press Return in Safari? It may send what is written there."
+}
+
+test "a sign that joins what follows belongs to the word" {
+    assert click(button("\u{600}buy")) == .Some(.Pay)
+    // An Indian letter behind a joining sign is a letter of its own, and so the word does not stand alone.
+    assert !holds(".\u{94D}\u{915}buy", "buy")
+    assert char_count("a\u{94D}\u{937}") == 2
+    assert char_count("\u{915}\u{94D}\u{937}") == 1
+}

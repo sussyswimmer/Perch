@@ -1,0 +1,130 @@
+/// Which clicks are asked about first.
+namespace swoop
+
+priv const SETTERS: [str; 6] = ["AXCheckBox", "AXSwitch", "AXButton", "AXPopUpButton", "AXRadioButton", "AXSlider"]
+priv const BARE_ROLES: [str; 4] = ["AXStaticText", "AXCell", "AXRow", "AXHeading"]
+
+/// A label that begins with one of these and asks is a line to unfold: "How do I cancel my order?"
+priv const ASKING: [str; 15] = ["how", "what", "why", "when", "where", "who", "which", "can", "could", "do", "does", "is", "are", "will", "should"]
+
+/// What the long name of a button begins with when it comes to the point later.
+priv const AGREEING: [str; 10] = ["yes", "i", "ok", "click", "save", "continue", "agree", "accept", "confirm", "xác"]
+
+priv const MAILERS: [str; 5] = [
+    "com.apple.mail", "com.microsoft.outlook", "com.readdle.smartemail-mac", "com.readdle.sparkdesktop", "com.mimestream.mimestream"
+]
+
+/// Nothing is lost when these are cleared.
+priv const CLEARED: [str; 8] = ["filter", "filters", "selection", "selected", "formatting", "notifications", "breakpoints", "tags"]
+
+/// Words that bare text often is without being a button, such as the folder named Trash.
+priv const READ: [str; 16] = [
+    "trash", "bin", "post", "comment", "transfer", "checkout", "order", "bid", "rent", "reply", "merge", "clear all", "replace", "book", "reserve"
+    "sell"
+]
+
+/// On a link or a tab these only lead there, and a reply opens as a draft, as in Gmail.
+priv const LEADING: [str; 7] = ["book", "reserve", "sell", "reply", "trả lời", "回复", "回覆"]
+
+/// Whether there is a version or the name of a system in it: "Upgrade to Node 20". "2 TB" is no version.
+fn names_software(label: str) -> bool {
+    let s = scalars(label)
+    for at in 0..s.len() {
+        if !at_edge(s, at) { continue }
+        for end in after_any(s, at, ["macos", "windows", "latest", "version", "beta", "passkey", "passkeys"]) { if at_edge(s, end) { return true } }
+        let from = if s[at] == 0x76 { at + 1 } else { at }
+        loop (i: u64 = from) {
+            let end = loop (j: u64 = i) { if j >= s.len() || !is_digit(s[j]) { break j }; continue(j + 1) }
+            if end == i { break }
+            let room = false
+            for unit in after_gap(s, end) { if unit + 1 < s.len() && (s[unit] is 0x67 | 0x74) && s[unit + 1] == 0x62 { room = true } }
+            if !room && at_edge(s, end) { return true }
+            if end < s.len() && s[end] == 0x2E { continue(end + 1) }
+            break
+        }
+    }
+    false
+}
+
+/// Whether it begins with a time, as an event in a calendar does: "9am to 10am, Buy groceries, …".
+fn is_event(label: str) -> bool {
+    let s = scalars(label)
+    if after(s, 0, "all day,") != .None { return true }
+    let ends: Vec<u64> = []
+    for n in 1..3 {
+        if s.len() < n || !is_digit(s[n - 1]) { break }
+        ends.push(n)
+        if n + 2 < s.len() && s[n] == 0x3A && is_digit(s[n + 1]) && is_digit(s[n + 2]) { ends.push(n + 3) }
+    }
+    for hour in ends {
+        for at in after_gap(s, hour) {
+            let halves = after_any(s, at, ["am", "pm"])
+            halves.push(at)
+            for half in halves {
+                for gap in after_gap(s, half) {
+                    for to in after_any(s, gap, ["to", "-", "–"]) {
+                        for next in after_gap(s, to) { if next < s.len() && is_digit(s[next]) { return true } }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The first `n` words.
+priv fn start_of(list: [str], n: u64) -> str { std.text.join(list[0..std.num.min(n, list.len())].to_vec(), " ") }
+
+/// What a click on this comes to, or nothing when it goes ahead without a question.
+pub fn click(thing: Thing) -> Option<Stake> {
+    let label = plain(thing.label)
+    if lower(thing.app) == "com.apple.systempreferences" && among(thing.role, SETTERS) {
+        // Restart Now is more than a setting.
+        return .Some(if holds_any(label, words(.End)) { .End } else { .Settings })
+    }
+    if thing.is_text() || label.is_empty() { return .None }
+    let button = thing.is_button()
+    if ends(label, "…") || ends(label, "...") {
+        // "Delete…" opens a window that asks again. The one of "Shut Down…" does it by itself after a minute.
+        return if button && thing.role != "AXMenuBarItem" && stake_of(label, false) == .Some(.End) { .Some(.End) } else { .None }
+    }
+    let list = words_of(label)
+    let n = list.len()
+    if among(list[0], ASKING) && (ends(label, "?") || n > 8 || begins(label, "how to ")) { return .None }
+    if label == "check this out" { return .None }
+    if holds(label, "clear all") && holds_any(label, CLEARED) { return .None }
+    // The price on it says that it costs that: "Continue · $$49.99", "Send $$20", "Remove ads – $$2.99".
+    // "Delete invoice $$20" deletes.
+    if thing.role == "AXButton" && costs(label) && (holds(label, "ads") || !(stake_of(start_of(list, 3), false) is .Some(.Delete | .End))) { return .Some(.Pay) }
+    // A title in the menu bar only opens its menu, and signing in is not signing.
+    if thing.role == "AXMenuBarItem" || holds_any(label, ["sign in", "sign up", "log in"]) { return .None }
+    // Bare text is mostly there to be read. It counts when it is nothing but the word, as on a button a
+    // web page made out of text.
+    if among(thing.role, BARE_ROLES) { return if among(label, READ) { .None } else { stake_of(label, true) } }
+    if button {
+        // Any plan by its name, or more room: "Upgrade to Family", "Upgrade to 2 TB". Not software.
+        if begins(label, "upgrade to ") && n <= 8 && !names_software(label) { return .Some(.Pay) }
+        // In a mail app Reply only opens a draft, and its Send is asked about.
+        if among(lower(thing.app), MAILERS) && among(label, ANSWERS) { return .None }
+        if n <= 8 && char_count(label) <= 60 { return stake_of(label, false) }
+        // An event in a calendar only opens.
+        if is_event(label) { return .None }
+        // A long name of a button says first what it does: "Place your order. By placing it you agree to…".
+        // The row of a chat is as long: "Anna can you send me the…".
+        let found = stake_of(start_of(list, 4), false)
+        if found != .None || !among(bare_word(list[0]), AGREEING) { return found }
+        // "Yes, I want to delete my account…" gets to it later.
+        let later = stake_of(start_of(list, 6), false)
+        return if later is .Some(.Pay | .Delete) { later } else { .None }
+    }
+    // Anything else that is long is there to be read: the headline "How to delete a file". A link that pays
+    // can be a little longer: "Start your free trial".
+    if n > 5 || char_count(label) > 60 || among(label, LEADING) { return .None }
+    let found = stake_of(label, false)
+    if n <= 3 || found == .Some(.Pay) { found } else { .None }
+}
+
+/// The Paste of a menu, by its name or by the key beside it, which comes as `hint`.
+pub fn pastes(thing: Thing) -> bool {
+    thing.role == "AXMenuItem" && (thing.hint is "V" | "v" || holds_any(plain(thing.label), ["paste", "dán", "粘贴", "貼上"]))
+}

@@ -1,0 +1,319 @@
+/// The rows of the launcher: what each stands for, what can be done with it, and the small form and
+/// the one line that take the place of the list.
+namespace launcher
+
+/// The picture in front of a row.
+@derive(Eq, Show)
+pub enum Icon {
+    /// The icon of an app or a file, by its path.
+    File(str)
+    /// A system symbol on a quiet tile.
+    Symbol(str)
+    /// A system symbol on a tile of a color.
+    Tile(str, str)
+    /// The picture that was copied, by the name of its file.
+    Picture(str)
+    /// The icon of the app with this process number.
+    App(i32)
+    /// An emoji, or one character.
+    Glyph(str)
+    Swatch(str)
+}
+
+/// What a row stands for.
+@derive(Eq, Show)
+pub enum Target {
+    /// A file, a folder or an app.
+    Open(str)
+    /// A quick command.
+    Command(str)
+    /// A place for the window in front.
+    Tile(str)
+    /// A feature of another part of Perch.
+    Feature(str)
+    Page(Page)
+    /// A quicklink, with the words for its {query} when they were typed with it.
+    Quicklink(Shortcut, Option<str>)
+    Web(str)
+    Clip(Clip)
+    /// The emoji and its name.
+    Emoji(str, str)
+    Answer(Answer)
+    Ask(str)
+    Ai(AskCommand)
+    Event(Event)
+    Menu(MenuEntry)
+    Window(Window)
+    Note(str)
+    /// Something small the launcher does itself, such as opening a sheet or a new note.
+    Action(str)
+}
+
+@derive(Eq, Show)
+pub struct Row {
+    pub id: str
+    pub section: str
+    pub title: str
+    pub detail: str = ""
+    /// What kind of thing it is, shown at the right end of the row.
+    pub kind: str = ""
+    pub icon: Icon
+    pub target: Target
+    /// True for an app that is open.
+    pub running: bool = false
+}
+
+/// The file behind a row.
+pub fn Row.path(r: Row) -> Option<str> { if r.target is .Open(path) { .Some(path.clone()) } else { .None } }
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum ClipKind { Text, Code, Link, Color, File, Image, Screenshot }
+
+/// Something that was copied, as the clipboard history keeps it.
+@derive(Eq, Show)
+pub struct Clip {
+    pub id: str
+    pub kind: ClipKind
+    /// The text, the address of a link, or the hex value of a color.
+    pub text: Option<str> = .None
+    /// The title of a link.
+    pub title: Option<str> = .None
+    pub paths: Vec<str> = []
+    /// The file of a copied picture, when it can still be read.
+    pub picture: Option<str> = .None
+    pub date: f64
+    pub pinned: bool = false
+}
+
+/// A window, or an open app that has none.
+@derive(Eq, Show)
+pub struct Window {
+    pub id: str
+    pub pid: i32
+    pub app: str
+    pub title: str
+    pub is_window: bool
+}
+
+pub fn Window.label(w: Window) -> str { if w.title == "" { w.app.clone() } else { w.title.clone() } }
+
+pub struct Note { pub id: str, pub title: str, pub text: str, pub date: f64 }
+
+pub struct Sheet { pub id: str, pub title: str, pub detail: str }
+
+/// What listens on a port.
+pub struct Port { pub port: i64, pub pid: i32, pub command: str, pub address: str }
+
+/// A feature of another part of Perch, or a place for a window.
+pub struct Feature { pub id: str, pub title: str, pub symbol: str, pub keywords: Vec<str> = [] }
+
+/// What an action does.
+@derive(Eq, Show)
+pub enum Deed {
+    /// What the row stands for.
+    Perform
+    Settings
+
+    // With a file or an app. Each holds the path.
+    Reveal(str)
+    Peek(str)
+    Quit(str)
+    Trash(str)
+
+    /// Copies a text, puts the launcher away and says the second text. An empty text is not copied.
+    Copy(str, str)
+    /// Opens a web address.
+    Browse(str)
+    /// Puts a text in the search field. An empty one changes nothing.
+    Search(str)
+
+    EditLink(Shortcut)
+    /// Deletes a quicklink, with its hot key, its alias and its star.
+    DeleteLink(str)
+    NewLink
+
+    CopyClip(str)
+    PinClip(str)
+    DeleteClip(str)
+    /// Asks first: `CLEAR_CLIPS`.
+    ClearClips
+    ClipsOn
+    NextFilter
+
+    /// Counts the emoji as used and copies it.
+    CopyEmoji(str)
+    ShowEvent(Event)
+    /// Asks every window of an app to close by asking the app to quit.
+    QuitWindow(i32)
+    /// Copies the text of a note as `Copy` does, and says `NOTE_COPIED`.
+    CopyNote(str)
+    DeleteNote(str)
+    NewNote
+    NewSheet
+
+    AskCalendar
+    CalendarPrivacy
+    ReadCalendar
+    AllowMenus
+
+    // With a row the search over everything finds. Each holds its id.
+    Star(str)
+    Alias(str)
+    RecordKey(str)
+    RemoveKey(str)
+    Disable(str)
+}
+
+/// One thing that can be done with a row. The one with Return as its key is what Return does.
+@derive(Eq, Show)
+pub struct Action {
+    pub title: str
+    pub symbol: str
+    pub key: Option<Combo>
+    pub destructive: bool = false
+    pub deed: Deed
+}
+
+@derive(Eq, Show)
+pub struct Field { pub id: str, pub label: str, pub placeholder: str = "", pub value: str = "" }
+
+/// A few fields to fill in, in place of the list.
+@derive(Eq, Show)
+pub struct Form {
+    pub title: str
+    pub symbol: str
+    pub fields: Vec<Field>
+    pub error: Option<str> = .None
+    pub submit: str = "Save"
+}
+
+pub fn Form.value(f: Form, id: str) -> str {
+    for x in f.fields { if x.id == id { return x.value.clone() } }
+    ""
+}
+
+/// One line typed in the search field for something other than a search.
+@derive(Eq, Show)
+pub struct Prompt {
+    pub title: str
+    pub symbol: str
+    pub placeholder: str
+    pub verb: str = "Save"
+}
+
+/// Asks for the other name of a row. `now` is the one it has.
+pub fn alias_prompt(title: str, now: Option<str>) -> Prompt {
+    Prompt { title: "Alias for ${title}", symbol: "character.cursor.ibeam", placeholder: now.clone() ?? "A short word. Leave empty to remove it." }
+}
+
+/// What is said once an alias was typed. The text is trimmed.
+pub fn alias_note(text: str) -> str { if text == "" { "Alias removed" } else { "Alias “${lower(text)}” set" } }
+
+/// Asks for the words of a quicklink.
+pub fn words_prompt(link: Shortcut) -> Prompt {
+    Prompt { title: link.name.clone(), symbol: "magnifyingglass", placeholder: "Words to search for", verb: "Search" }
+}
+
+priv const MOST_OF_LINK: u64 = 500
+
+/// The fields of a quicklink, for a new one or for `editing`. A link that was just copied is most
+/// likely the one to keep.
+pub fn quicklink_form(editing: Option<Shortcut>, copied: || -> Option<str>) -> Form {
+    let old = editing.clone() ?? Shortcut { id: "", keyword: "", name: "", url: "" }
+    let url = old.url.clone()
+    if editing is .None && copied() is .Some(text) {
+        let link = trim_lines(text)
+        if count(link) < MOST_OF_LINK && !has_gap(link) && (starts(link, "https://") || starts(link, "http://")) { url = link }
+    }
+    let is_new = editing is .None
+    Form {
+        title: if is_new { "Create Quicklink" } else { "Edit Quicklink" }, symbol: "link"
+        fields: [
+            Field { id: "name", label: "Name", placeholder: "Google", value: old.name.clone() }
+            Field { id: "url", label: "Link", placeholder: "https://www.google.com/search?q={query}", value: url }
+            Field { id: "keyword", label: "Keyword", placeholder: "Optional", value: old.keyword.clone() }
+        ]
+        submit: if is_new { "Create Quicklink" } else { "Save Quicklink" }
+    }
+}
+
+/// Keeps the quicklink that was typed, or says why it cannot. `new_id` makes the id of a new one.
+pub fn save_quicklink(mut links: Vec<Shortcut>, form: Form, editing: Option<Shortcut>, new_id: || -> str) -> Option<str> needs { Disk } {
+    let link = Shortcut {
+        id: if editing is .Some(e) { e.id.clone() } else { new_id() }
+        keyword: trim(form.value("keyword")), name: trim(form.value("name")), url: trim(form.value("url"))
+    }
+    if link.name == "" { return .Some("Give it a name.") }
+    if link.problem() is .Some(problem) { return .Some(problem) }
+    let keyword = lower(link.keyword)
+    if keyword != "" && links.any({ l => l.id != link.id && same(lower(l.keyword), keyword) }) { return .Some("Another quicklink has this keyword.") }
+    for i in 0..links.len() { if links[i].id == link.id { links[i] = link; return .None } }
+    links.push(link)
+    .None
+}
+
+/// Asked before the clipboard history is emptied.
+pub fn clear_clips_question() -> Question {
+    Question { question: "Delete the whole clipboard history?", detail: "Pinned clips and the clips in folders stay.", button: "Delete All" }
+}
+
+/// Asked before the process on a port is asked to quit. Return confirms this one.
+pub fn Port.question(p: Port) -> Question {
+    Question { question: "Quit ${p.command} on port ${p.port}?", detail: "Perch asks process ${p.pid} to quit, as Quit does. Unsaved work in it may be lost.", button: "Quit ${p.command}" }
+}
+
+pub fn Port.note(p: Port) -> str { "Asked ${p.command} to quit" }
+
+/// The process a row "port.<port>.<process>" stands for, while it still listens. Without one the
+/// launcher says "Nothing listens there now".
+pub fn find_port(list: [Port], value: str) -> Option<Port> {
+    let parts: Vec<i64> = []
+    for w in std.text.split(value, ".") { if w != "" && whole(w) is .Some(n) { parts.push(n) } }
+    if parts.len() != 2 { return .None }
+    for p in list { if p.port == parts[0] && p.pid.to_i64() == parts[1] { return .Some(Port { port: p.port, pid: p.pid, command: p.command.clone(), address: p.address.clone() }) } }
+    .None
+}
+
+pub const NO_PORT: str = "Nothing listens there now"
+
+priv fn whole(text: str) -> Option<i64> { .Some(std.num.parse_i64(text) catch { _ => return .None }) }
+
+/// What the launcher says after a timer was asked for. `focus` is true while a focus session runs,
+/// and then the timer is not started.
+pub fn timer_note(seconds: i64, focus: bool) -> str { if focus { "A focus session is running" } else { "${spoken(seconds)} timer started" } }
+
+/// Shown once, when the launcher is turned on while Spotlight still has ⌘ Space. "Later" is the other
+/// button.
+pub fn spotlight_guide() -> Question {
+    Question {
+        question: "Give ⌘ Space to the launcher"
+        detail: "Spotlight has ⌘ Space, and Perch does not take it away. To hand it over:\n\n1. Open System Settings, Keyboard.\n2. Click Keyboard Shortcuts…, then Spotlight.\n3. Switch off “Show Spotlight search”.\n\nUntil then the launcher opens with ⌥ Space. Perch moves to ⌘ Space by itself within a few seconds of the change, and back to ⌥ Space if you give the shortcut to Spotlight again."
+        button: "Open Keyboard Settings"
+    }
+}
+
+/// The keys that open the launcher: ⌘ Space once Spotlight has let go of it, and ⌥ Space until then.
+pub fn launcher_key(held: [Combo]) -> Combo { if held.any({ c => c == SPOTLIGHT }) { Combo.new(SPACE, OPTION) } else { SPOTLIGHT } }
+
+/// Gives a row a hot key, unless macOS or another part of Perch has the combination, and says what
+/// happened. `title` is the name of the row. While the launcher is off its rows have no keys, and the
+/// choice is kept for later.
+pub fn change_hotkey(combo: Option<Combo>, id: str, title: str, on: bool, held: [Combo], keyboard: Keyboard, mut memory: Memory, mut keys: Hotkeys) -> str needs { Keys } {
+    let name = "launcheritem.${id}"
+    let .Some(c) = combo else {
+        memory.set_hotkey(.None, id)
+        keys.clear(name)
+        return "Hot key removed"
+    }
+    if !c.usable() { return "A hot key needs ⌘, ⌥ or ⌃" }
+    let shown = c.display(keyboard)
+    if held.any({ h => h == c }) { return "macOS uses ${shown}. Choose another." }
+    if keys.owner(c, .Some(name.clone())) is .Some(owner) { return "${shown} is the key of ${owner}" }
+    if on && !keys.set(name, .Some(c), title) {
+        keys.clear(name)
+        if memory.hotkeys.get_cloned(id) is .Some(old) { let _ = keys.set(name, .Some(old), title) }
+        return "${shown} cannot be taken"
+    }
+    memory.set_hotkey(.Some(c), id)
+    "Hot key ${shown} set"
+}

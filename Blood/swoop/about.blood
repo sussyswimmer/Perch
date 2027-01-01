@@ -1,0 +1,155 @@
+/// What a question the model puts to the person is about, and which step a yes to it covers.
+namespace swoop
+
+/// The words that say a thing will not happen.
+priv const NEGATIONS: [str; 9] = ["not", "never", "nothing", "without", "before", "until", "không", "chưa", "trước khi"]
+
+/// Where such a word ends, "isn't" and "won't" among them.
+priv fn after_negation(s: [u32], at: u64) -> Option<u64> {
+    if !at_edge(s, at) { return .None }
+    for end in after_any(s, at, NEGATIONS) { if at_edge(s, end) { return .Some(end) } }
+    let end = loop (i: u64 = at) { if i >= s.len() || !is_small(s[i]) { break i }; continue(i + 1) }
+    if end < at + 2 || s[end - 1] != 0x6E || end + 2 > s.len() { return .None }
+    if (s[end] == 0x27 || s[end] == 0x2019) && s[end + 1] == 0x74 && at_edge(s, end + 2) { .Some(end + 2) } else { .None }
+}
+
+/// The question without what it says will not happen: "I will stop before I place the order", "nothing is
+/// sent yet". A yes to that is none to the order.
+fn willing(question: str) -> str {
+    let s = scalars(plain(question))
+    let stops = scalars(",.;:!?“”\"\n")
+    let out: Vec<u32> = []
+    loop (at: u64 = 0) {
+        if at >= s.len() { break }
+        if after_negation(s, at) is .Some(end) {
+            out.push(0x20)
+            continue(loop (i: u64 = end) { if i >= s.len() || stops.contains(s[i]) { break i }; continue(i + 1) })
+        }
+        out.push(s[at])
+        continue(at + 1)
+    }
+    from_scalars(out)
+}
+
+/// What is quoted is what the mail says, and no part of the question.
+priv fn unquoted(question: str) -> str {
+    let s = scalars(question)
+    let out: Vec<u32> = []
+    loop (at: u64 = 0) {
+        if at >= s.len() { break }
+        let close: u32 = match s[at] { 0x201C => 0x201D, 0x22 => 0x22, _ => 0 }
+        let end = if close == 0 { at } else { loop (i: u64 = at + 1) { if i >= s.len() { break at }; if s[i] == close { break i }; continue(i + 1) } }
+        if end == at {
+            out.push(s[at])
+        } else {
+            out.push(0x201C)
+            out.push(0x201D)
+        }
+        continue(end + 1)
+    }
+    from_scalars(out)
+}
+
+/// What is asked: the last sentence before the last question mark. What stands before or after it tells
+/// about the question: "The mail reads: “I will buy the tickets.” Send it?" is about sending.
+priv fn asked_in(text: str) -> str {
+    let mark: Option<u64> = .None
+    loop (at: u64 = 0) {
+        if at >= text.len() { break }
+        let next = next_char(text, at)
+        if text[at..next] == "?" { mark = .Some(at) }
+        continue(next)
+    }
+    let .Some(end) = mark else { return text.clone() }
+    let s = scalars(text[0..end])
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if !(s[i] is 0x2E | 0x21 | 0x3F | 0x3A | 0x3B) { continue }
+        let gap = if i + 1 < s.len() && s[i + 1] == 0x201D { i + 2 } else { i + 1 }
+        if gap < s.len() && s[gap] == 0x20 { from = gap + 1 }
+    }
+    from_scalars(s[from..s.len()])
+}
+
+/// Pages and offers, which a question names without meaning to pay.
+priv const PLACES: [str; 3] = ["checkout", "free trial", "day trial"]
+
+/// Words that are as often about a draft.
+priv const DRAFTS: [str; 7] = ["reply", "trả lời", "回复", "回覆", "replace", "replace all", "merge"]
+
+/// They say that something goes ahead, not what.
+priv const SURE: [str; 4] = ["confirm", "xác nhận", "确认", "確認"]
+
+/// They count where the question begins with them: "Book the 7:05 flight?", but not "Shall I add the book
+/// to the list?".
+priv const FIRST: [str; 6] = ["book", "reserve", "sell", "bid", "rent", "upgrade"]
+
+struct Named {
+    stake: Stake
+    phrase: str
+    at: u64
+}
+
+/// The one that stands first, and of two at one place the longer.
+priv fn nearer(move first: Option<Named>, text: str, stake: Stake, phrase: str) -> Option<Named> {
+    let .Some(at) = find(text, phrase) else { return first }
+    if first is .Some(f) && (f.at < at || (f.at == at && char_count(f.phrase) >= char_count(phrase))) { return first }
+    .Some(Named { stake: stake, phrase: phrase.clone(), at: at })
+}
+
+/// The step that is named first.
+fn named(text: str) -> Option<Named> {
+    let first: Option<Named> = .None
+    for stake in STAKES { for phrase in words(stake) { if !among(phrase, PLACES) { first = nearer(move first, text, stake, phrase) } } }
+    for stake in ALONE {
+        if stake == .Pay { continue }
+        for phrase in words_alone(stake) { if !among(phrase, SURE) { first = nearer(move first, text, stake, phrase) } }
+    }
+    for phrase in FIRST { if begins(text, "${phrase} ") { first = nearer(move first, text, .Pay, phrase) } }
+    first
+}
+
+/// What a yes to this question covers, as a group. The words that come first count: "Shall I reply to Anna
+/// about the $$20 order?" is about a reply, and a yes to it is none to paying.
+pub fn about(question: str) -> Option<Stake> {
+    let whole = willing(unquoted(question))
+    for text in [asked_in(whole), whole.clone(), willing(question)] {
+        let .Some(n) = named(text) else { continue }
+        // "Shall I draft a reply?" is no yes to sending it. "Shall I write a reply and send it?" is one.
+        if !among(n.phrase, DRAFTS) { return .Some(n.stake.group()) }
+        for s in STAKES { if s.group() == n.stake.group() && holds_any(text, words(s)) { return .Some(n.stake.group()) } }
+        return .None
+    }
+    .None
+}
+
+/// Whether a yes to the model's question is one to this step, which comes as Perch would ask about it.
+/// Places and drafts cover only a button that says the same and nothing more: "Shall I go on to the
+/// checkout?" covers "Proceed to checkout" and not "Place your order".
+pub fn covers(question: str, stake: Stake, step: str) -> bool {
+    if about(question) == .Some(stake.group()) { return true }
+    let asked = willing(question)
+    let own = plain(step)
+    PLACES.any { w => is_only(asked, own, w) } || DRAFTS.any { w => is_only(asked, own, w) }
+}
+
+/// Whether the word is in both, and nothing else in the step gives something away.
+priv fn is_only(asked: str, step: str, word: str) -> bool {
+    if !holds(asked, word) || !holds(step, word) { return false }
+    let rest = without(step, word)
+    !STAKES.any { s => holds_any(rest, words(s)) }
+}
+
+/// The text with a space for each place where the word stands, as a part of another word too.
+priv fn without(text: str, word: str) -> str {
+    let out = ""
+    loop (from: u64 = 0) {
+        let .Some(at) = seek(text, word, from) else {
+            out.push(text[from..text.len()])
+            return out
+        }
+        out.push(text[from..at])
+        out.push(" ")
+        continue(at + word.len())
+    }
+}

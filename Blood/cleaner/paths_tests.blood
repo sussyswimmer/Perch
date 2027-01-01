@@ -1,0 +1,55 @@
+namespace cleaner
+
+test "a path is cut the way the Mac cuts it" {
+    for (path, last, top) in [("/a/b.txt", "b.txt", "/a"), ("/a/b/", "b", "/a"), ("/a", "a", "/"), ("/", "/", "/"), ("a", "a", ""), ("/a//b", "b", "/a")] {
+        assert last_part(path) == last
+        assert parent(path) == top || path == "/"
+    }
+    for (path, end, rest) in [("/a/x.tar.gz", "gz", "x.tar"), ("/a/.hidden", "", ".hidden"), ("/a/..a", "", "..a"), ("/a/x.", "", "x."), ("/a/Fixture.app/", "app", "Fixture"), ("/a/x.a b", "", "x"), ("/a/x", "", "x"), ("/a/x.\u{e4}", "\u{e4}", "x")] {
+        assert ending(path) == end
+        assert stem(path) == rest
+    }
+    assert inside("/", "a") == "/a" && inside("/a/", "b/c") == "/a/b/c" && inside("/a", "") == "/a"
+}
+
+test "a path is in a folder only at a slash" {
+    for (path, folder) in [("/a", "/a"), ("/a/b", "/a"), ("/a", "/"), ("/Caf\u{e9}/x", "/Cafe\u{301}")] { assert is_in(path, folder) }
+    for (path, folder) in [("/ab", "/a"), ("/a", "/a/b"), ("/A/b", "/a"), ("a", "/"), ("/Cafe\u{301}", "/Cafe")] { assert !is_in(path, folder) }
+}
+
+test "a path that is not there is folded by its text" {
+    provide { std.sys.MemFs } {
+        for (path, whole) in [("/a/./b//c/", "/a/b/c"), ("/a/../b", "/b"), ("/../../b", "/b"), ("/a/b/../..", "/"), ("//", "/"), ("/a/...", "/a/..."), ("", "/")] { assert standard(path) == whole }
+    }
+}
+
+test "the short name of /private/var is used when it is there" {
+    provide { std.sys.MemFs } {
+        make("/private/var/log/x")?
+        make("/private/etc/hosts")?
+        make("/private/opt/x")?
+        std.sys.Fs.symlink("private/var", "/var")?
+        assert standard("/private/var/log/x") == "/var/log/x" && standard("/private/var") == "/var"
+        assert standard("/private/etc/hosts") == "/private/etc/hosts" && standard("/private/nothing") == "/private/nothing"
+        assert standard("/private/opt/x") == "/private/opt/x" && standard("/private") == "/private" && standard("/privatex/var") == "/privatex/var"
+        assert followed("/var/log/x") == "/var/log/x"
+    }
+}
+
+test "links are followed when asked, and one that leads nowhere stays" {
+    provide { std.sys.MemFs } {
+        make("/big/data/a")?
+        std.sys.Fs.make_dir_all("/home")?
+        std.sys.Fs.symlink("/big/data", "/home/link")?
+        std.sys.Fs.symlink("/gone", "/home/dead")?
+        assert standard("/home/link/a") == "/home/link/a" && followed("/home/link/a") == "/big/data/a"
+        assert standard("/home/link/../data") == "/big/data" && standard("/home/link/../gone") == "/home/gone"
+        assert followed("/home/dead") == "/home/dead" && !is_there("/home/dead") && is_link("/home/dead") && !is_folder("/home/link")
+    }
+}
+
+test "a path as a person types it" {
+    assert typed("~", "/Users/you") == "/Users/you" && typed("~/a", "/Users/you") == "/Users/you/a" && typed("~x/a", "/Users/you") == "/~x/a"
+    assert typed("/a", "/Users/you") == "/a" && typed("a/b", "/Users/you") == "/a/b"
+    assert rooted("~/a") == "/~/a" && rooted("a") == "/a" && below("/a/b/c", "/a/") == "b/c"
+}

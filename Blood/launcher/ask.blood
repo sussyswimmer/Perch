@@ -1,0 +1,42 @@
+/// What the model can do with the text that is selected in the app in front.
+namespace launcher
+
+@derive(Eq, Show)
+pub struct AskCommand {
+    pub id: str
+    pub title: str
+    pub symbol: str
+    pub instruction: str
+}
+
+priv const ASKS: [(str, str, str, str); 10] = [
+    ("fix", "Fix Spelling and Grammar", "textformat.abc.dottedunderline", "Fix the spelling and grammar of the text below. Keep its meaning, tone and line breaks. Reply with the corrected text only.")
+    ("improve", "Improve Writing", "pencil.and.outline", "Improve the writing of the text below: clearer, tighter, same meaning and voice. Reply with the improved text only.")
+    ("shorter", "Make Shorter", "arrow.down.right.and.arrow.up.left", "Make the text below shorter without losing what matters. Reply with the shorter text only.")
+    ("longer", "Make Longer", "arrow.up.left.and.arrow.down.right", "Expand the text below with useful detail, in the same voice. Reply with the longer text only.")
+    ("professional", "Change Tone to Professional", "briefcase.fill", "Rewrite the text below in a professional tone. Reply with the rewritten text only.")
+    ("friendly", "Change Tone to Friendly", "hand.wave.fill", "Rewrite the text below in a warm, friendly tone. Reply with the rewritten text only.")
+    ("simple", "Explain This in Simple Terms", "lightbulb.fill", "Explain the text below in simple terms, in a few short sentences.")
+    ("summarize", "Summarize", "list.bullet.rectangle", "Summarize the text below in a few short points.")
+    ("english", "Translate to English", "character.bubble.fill", "Translate the text below to English. Reply with the translation only.")
+    ("bugs", "Find Bugs in Code", "ladybug.fill", "Find the bugs in the code below. Name each one with the line it is on and the fix, shortest first.")
+]
+
+pub fn ask_commands() -> Vec<AskCommand> {
+    [AskCommand { id: id.clone(), title: title.clone(), symbol: symbol.clone(), instruction: instruction.clone() } for (id, title, symbol, instruction) in ASKS]
+}
+
+/// Letters of selected text that go to the model.
+priv const LONGEST_SELECTION: u64 = 24000
+
+/// What the model is sent. The text comes from another app, so send it as foreign text: the model
+/// answers about it and can do nothing on this Mac.
+pub fn AskCommand.question(c: AskCommand, selected: str) -> str { "${c.instruction}\n\n${first(selected, LONGEST_SELECTION)}" }
+
+/// The text selected in the focused field of an app, or nothing when there is none. `selected` is
+/// never asked for a password field, whose kind is "AXSecureTextField".
+pub fn selected_text(kind: Option<str>, selected: || -> Option<str>) -> Option<str> {
+    if kind is .Some(k) && k == "AXSecureTextField" { return .None }
+    let text = selected()?
+    if trim_lines(text) == "" { .None } else { .Some(text) }
+}

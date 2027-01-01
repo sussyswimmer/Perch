@@ -1,0 +1,101 @@
+/// Sums of money on a button, such as "$$4.99", "20 €" and "199.000đ", and whether pressing it costs that.
+namespace swoop
+
+/// Signs that stand before an amount.
+priv const SIGNS_BEFORE: str = "$$€£¥￥₫₹₩฿₱₺₽"
+
+/// Signs that stand behind one.
+priv const SIGNS_BEHIND: str = "€£¥￥₫₹₩฿₱₺₽元円원"
+
+priv const CODES: [str; 14] = ["usd", "eur", "gbp", "vnd", "vnđ", "cny", "rmb", "jpy", "krw", "chf", "aud", "sgd", "hkd", "inr"]
+priv const SHORT_CODES: [str; 3] = ["đ", "zł", "kr"]
+
+/// Where a sum that begins at `at` may end.
+fn after_sum(s: [u32], at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let signs = if at_edge(s, at) { after_any(s, at, CODES) } else { [] }
+    if at < s.len() && scalars(SIGNS_BEFORE).contains(s[at]) { signs.push(at + 1) }
+    for sign in signs { for number in after_gap(s, sign) { out.append_move(move after_amount(s, number)) } }
+    for number in after_amount(s, at) {
+        for unit in after_gap(s, number) {
+            if unit < s.len() && scalars(SIGNS_BEHIND).contains(s[unit]) { out.push(unit + 1) }
+            let codes = after_any(s, unit, CODES)
+            codes.append_move(move after_any(s, unit, SHORT_CODES))
+            for end in codes { if end == s.len() || !is_letter(s[end]) { out.push(end) } }
+        }
+    }
+    out
+}
+
+fn has_sum(s: [u32]) -> bool {
+    for at in 0..s.len() { if !after_sum(s, at).is_empty() { return true } }
+    false
+}
+
+/// "Cart $$40", "Shopping bag (2) $$18", and not "Bag of rice $$12".
+priv fn is_cart(s: [u32]) -> bool {
+    let starts: Vec<u64> = [0]
+    starts.append_move(move after_any(s, 0, ["shopping "]))
+    starts.any { at => after_any(s, at, ["cart", "basket", "bag"]).any { end => at_edge(s, end) && after(s, end, " of") == .None } }
+}
+
+/// "Under $$25", "Over US$$100 (12)", "Up to $$50 off everything".
+priv fn is_limit(s: [u32]) -> bool {
+    for word in after_any(s, 0, ["under ", "over ", "up to ", "less than ", "more than ", "below ", "above "]) {
+        for at in word..std.num.min(word + 4, s.len()) {
+            if at > word && !is_small(s[at - 1]) { break }
+            for end in after_sum(s, at) {
+                if end == s.len() { return true }
+                if after(s, end, " off") is .Some(off) && at_edge(s, off) { return true }
+                if after(s, end, " (") is .Some(count) && s[s.len() - 1] == 0x29 && only_amounts(s[0..s.len() - 1], count) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// "$$25 to $$50", "$$25 - 50", "$$100 & above", "$$100+".
+priv fn is_range(s: [u32]) -> bool {
+    for at in 0..s.len() {
+        for end in after_sum(s, at) {
+            for gap in after_gap(s, end) {
+                for next in after_any(s, gap, ["to", "-", "–"]) {
+                    for to in after_gap(s, next) { if !after_sum(s, to).is_empty() { return true } }
+                }
+            }
+        }
+    }
+    for end in after_sum(s, 0) {
+        for gap in after_gap(s, end) {
+            if after(s, gap, "+") == .Some(s.len()) { return true }
+            for next in after_any(s, gap, ["-", "–"]) {
+                for to in after_gap(s, next) { if only_amounts(s, to) { return true } }
+            }
+            for next in after_any(s, gap, ["& ", "and ", "or "]) {
+                if after_any(s, next, ["above", "up", "more", "less", "under"]).contains(s.len()) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// What the button of an offer begins with.
+priv const GETTING: [str; 24] = [
+    "yes", "i", "activate", "claim", "extend", "switch", "get", "continue", "start", "try", "join", "unlock", "confirm", "sign", "go", "upgrade"
+    "send", "order", "place", "proceed", "complete", "donate", "book", "reserve"
+]
+
+/// Whether the price on a button is what a press of it costs. One that puts something in the cart, opens
+/// the cart or narrows a search only shows it.
+fn costs(label: str) -> bool {
+    let s = scalars(label)
+    if !has_sum(s) || holds_any(label, ["add to cart", "add to basket", "add to bag"]) { return false }
+    if is_cart(s) || is_limit(s) || is_range(s) { return false }
+    // A card of a flight or a room has many words and a price, and only opens. A button says what to do.
+    // "Yes! Add this to my order for just $$27" charges the card at once.
+    let list = words_of(label)
+    list.len() <= 8 || (list.len() <= 14 && (among(bare_word(list[0]), GETTING) || holds_any(label, ["to my order", "to your order"])))
+}
+
+/// A word without the punctuation around it.
+fn bare_word(word: str) -> str { trimmed(word) { c => is_punctuation(c) } }

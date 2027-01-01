@@ -1,0 +1,92 @@
+/// What the Launcher remembers, and how it moves rows.
+namespace launcher
+
+priv const NOW: f64 = 1000000.0
+
+test "each use moves a thing up, twelve at most, and a late use more" {
+    let m = Memory.new()
+    assert m.weight("act.x", NOW) == 0
+    m.used("act.x", NOW)
+    assert m.weight("act.x", NOW) == 10
+    assert m.weight("act.x", NOW + 86400.0) == 6
+    assert m.weight("act.x", NOW + 7.0 * 86400.0) == 2
+    for _ in 0..30 { m.used("act.x", NOW) }
+    assert m.weight("act.x", NOW) == 32
+}
+
+test "apps counted by their path alone still count" {
+    let m = Memory.new()
+    m.counts.insert("/Applications/A.app", 3)
+    assert m.weight("app./Applications/A.app", NOW) == 6
+    assert m.weight("/Applications/A.app", NOW) == 6
+    assert m.weight("act./Applications/A.app", NOW) == 0
+}
+
+test "past 500 things those used once are forgotten" {
+    let m = Memory.new()
+    m.used("kept", NOW)
+    for i in 0..499 { m.used("id ${i}", NOW) }
+    m.used("kept", NOW)
+    assert m.counts.len() == 500
+    m.used("one more", NOW)
+    assert m.counts.len() == 1
+    assert m.last.len() == 1
+    assert m.counts.get_cloned("kept") == .Some(2)
+}
+
+test "the most used come first" {
+    let m = Memory.new()
+    for id in ["a", "b", "b", "c", "c", "c"] { m.used(id, NOW) }
+    assert m.most_used(2, NOW) == ["c", "b"]
+    assert m.most_used(9, NOW) == ["c", "b", "a"]
+}
+
+test "the last emoji used is first, once, and 24 are kept" {
+    let m = Memory.new()
+    for i in 0..30 { m.used_emoji("${i}") }
+    assert m.recent_emoji.len() == 24
+    assert m.recent_emoji[0] == "29"
+    m.used_emoji("20")
+    assert m.recent_emoji.len() == 24
+    assert m.recent_emoji[0] == "20"
+    assert m.recent_emoji[1] == "29"
+}
+
+test "a favorite is added and removed" {
+    let m = Memory.new()
+    m.toggle_favorite("a")
+    m.toggle_favorite("b")
+    assert m.is_favorite("a")
+    m.toggle_favorite("a")
+    assert m.favorites == ["b"]
+}
+
+test "an alias is small letters, trimmed and short" {
+    let m = Memory.new()
+    m.set_alias("  VSC ", "app.code")
+    assert m.aliases.get_cloned("app.code") == .Some("vsc")
+    m.set_alias("x".repeat(60), "app.code")
+    assert m.aliases.get_cloned("app.code") == .Some("x".repeat(24))
+    m.set_alias("   ", "app.code")
+    assert m.aliases.get_cloned("app.code") == .None
+}
+
+test "a command is switched off once" {
+    let m = Memory.new()
+    m.set_on(false, "b")
+    m.set_on(false, "a")
+    m.set_on(false, "b")
+    assert m.disabled == ["a", "b"]
+    assert !m.is_on("a")
+    m.set_on(true, "a")
+    assert m.is_on("a")
+    assert m.disabled == ["b"]
+}
+
+test "a hot key is kept until it is taken away" {
+    let m = Memory.new()
+    m.set_hotkey(.Some(Combo.new(40, COMMAND)), "act.x")
+    assert m.hotkeys.get_cloned("act.x") == .Some(Combo.new(40, COMMAND))
+    m.set_hotkey(.None, "act.x")
+    assert m.hotkeys.is_empty()
+}

@@ -1,0 +1,121 @@
+/// What a model's calls ask for. Every answer here is the one of the Swift original.
+namespace swoop
+
+/// A call of a tool with this input, which is JSON.
+fn called(name: str, input: str) -> Call { Call { id: "1", name: name.clone(), input: read_json(bytes(input)) ?? .Null } }
+
+fn asked_for(name: str, input: str) -> Act fails { No } { act(called(name, input), .None)? }
+
+fn why_not(name: str, input: str, grid: Option<Grid>) -> str {
+    let _ = act(called(name, input), grid) catch { No { text } => return text }
+    "done"
+}
+
+fn action_in(json: str) -> Option<Act> fails { No } { action(read_json(bytes(json)) ?? .Null)? }
+
+fn why_no_action(json: str) -> str {
+    let _ = action_in(json) catch { No { text } => return text }
+    "done"
+}
+
+fn spot(x: f64, y: f64) -> Spot { Spot { x, y } }
+
+test "clicks" {
+    let place = Option.Some(spot(1.0, 2.0))
+    let shift = Mods { shift: true }
+    for (name, button, times) in [
+        ("left_click", Button.Left, 1i64), ("double_click", .Left, 2), ("triple_click", .Left, 3), ("right_click", .Right, 1), ("middle_click", .Middle, 1)
+    ] { assert asked_for(name, r#"{"coordinate":[1,2]}"#)? == .Click { button, times, at: place, holding: Mods {} } }
+    assert asked_for("left_click", r#"{"coordinate":[1,2],"text":"shift"}"#)? == .Click { button: .Left, times: 1, at: place, holding: shift }
+    // Without a place it clicks where the pointer is.
+    assert asked_for("left_click", "{}")? == .Click { button: .Left, times: 1, at: .None, holding: Mods {} }
+    for input in [r#"{"coordinate":[720]}"#, r#"{"coordinate":"720,450"}"#] {
+        assert why_not("left_click", input, .None) == "“coordinate” has to be two numbers, [x, y]."
+    }
+}
+
+test "the pointer" {
+    assert asked_for("mouse_move", r#"{"coordinate":[3,4]}"#)? == .Move { to: spot(3.0, 4.0) }
+    assert asked_for("left_click_drag", r#"{"start_coordinate":[1,2],"coordinate":[3,4]}"#)? == .Drag { from: spot(1.0, 2.0), to: spot(3.0, 4.0), through: [], holding: Mods {} }
+    assert why_not("left_click_drag", r#"{"coordinate":[3,4]}"#, .None) == "“start_coordinate” is missing."
+    assert asked_for("left_mouse_down", "{}")? == .Press { down: true }
+    assert asked_for("left_mouse_up", "{}")? == .Press { down: false }
+    assert asked_for("cursor_position", "{}")? == .Pointer
+    assert asked_for("scroll", r#"{"coordinate":[5,6],"scroll_direction":"down","scroll_amount":3}"#)? == .Scroll { way: .Down, notches: 3, at: .Some(spot(5.0, 6.0)), holding: Mods {} }
+    assert asked_for("scroll", r#"{"coordinate":[5,6],"scroll_direction":"up","scroll_amount":500}"#)? == .Scroll { way: .Up, notches: 50, at: .Some(spot(5.0, 6.0)), holding: Mods {} }
+    // The original stops with a trap at a count that is no number.
+    assert asked_for("scroll", r#"{"coordinate":[5,6],"scroll_direction":"up","scroll_amount":"nan"}"#)? == .Scroll { way: .Up, notches: 3, at: .Some(spot(5.0, 6.0)), holding: Mods {} }
+    assert why_not("scroll", r#"{"scroll_direction":"sideways"}"#, .None) == "“scroll_direction” is up, down, left or right."
+}
+
+test "the keyboard" {
+    assert asked_for("type", r#"{"text":"Hi"}"#)? == .Type { text: "Hi" }
+    assert why_not("type", "{}", .None) == "“text” is missing."
+    assert asked_for("key", r#"{"text":"super+c"}"#)? == .Keys { strokes: strokes("super+c")?, times: 1 }
+    assert asked_for("key", r#"{"text":"Return","repeat":200}"#)? == .Keys { strokes: strokes("Return")?, times: 100 }
+    assert why_not("key", r#"{"text":"nope"}"#, .None) == "There is no key named “nope”."
+    assert asked_for("hold_key", r#"{"text":"a","duration":500}"#)? == .Hold { strokes: strokes("a")?, seconds: 30.0 }
+}
+
+test "the rest" {
+    assert asked_for("screenshot", "{}")? == .Look
+    assert asked_for("zoom", r#"{"region":[0,0,100,50]}"#)? == .Zoom { box: [0.0, 0.0, 100.0, 50.0] }
+    assert why_not("zoom", r#"{"region":[0,0,100]}"#, .None) == "“region” has to be four numbers, [x0, y0, x1, y1]."
+    assert asked_for("wait", r#"{"duration":90}"#)? == .Wait { seconds: 30.0 }
+    assert why_not("wait", "{}", .None) == "“duration” is missing."
+    assert asked_for("open_app", r#"{"name":"Safari"}"#)? == .OpenApp { name: "Safari" }
+    assert asked_for("open_url", r#"{"url":"https://example.com/a b"}"#)? == .OpenPage { page: Page { address: "https://example.com/a%20b", host: "example.com" } }
+    assert why_not("open_url", r#"{"url":"file:///etc/passwd"}"#, .None) == "Only web addresses that begin with https:// or http:// can be opened."
+    assert asked_for("ask_user", r#"{"question":"Send it?","kind":"confirm"}"#)? == .Ask { question: "Send it?", kind: .Confirm }
+    // Only a clear "confirm" can be a yes.
+    for kind in ["answer", "x"] { assert asked_for("ask_user", "{\"question\":\"Hm?\",\"kind\":\"$kind\"}")? == .Ask { question: "Hm?", kind: .Answer } }
+    assert why_not("ask_user", r#"{"question":"","kind":"confirm"}"#, .None) == "“question” is missing."
+    assert why_not("dance", "{}", .None) == "There is no tool named “dance”."
+}
+
+test "places in thousandths" {
+    let grid = Option.Some(Grid { width: 1440.0, height: 900.0 })
+    assert act(called("left_click", r#"{"coordinate":[500,1000]}"#), grid)? == .Click { button: .Left, times: 1, at: .Some(spot(720.0, 900.0)), holding: Mods {} }
+    assert act(called("zoom", r#"{"region":[0,0,500,500]}"#), grid)? == .Zoom { box: [0.0, 0.0, 720.0, 450.0] }
+    assert why_not("left_click", r#"{"coordinate":[1200,10]}"#, grid) == "Places are thousandths of the picture, from 0 to 1000, not pixels."
+}
+
+test "what a person watching reads" {
+    for (name, input, caption) in [
+        ("screenshot", "{}", "Looking"), ("left_click", "{}", "Clicking"), ("right_click", "{}", "Opening a menu")
+        ("mouse_move", r#"{"coordinate":[3,4]}"#, "Moving the pointer"), ("type", r#"{"text":"secret"}"#, "Typing"), ("key", r#"{"text":"super+c"}"#, "Pressing ⌘C")
+        ("hold_key", r#"{"text":"shift","duration":2}"#, "Holding Shift"), ("wait", r#"{"duration":1}"#, "Waiting"), ("open_app", r#"{"name":"Safari"}"#, "Opening Safari")
+        ("open_url", r#"{"url":"example.com/x"}"#, "Opening example.com"), ("ask_user", r#"{"question":"Hm?"}"#, "Asking"), ("cursor_position", "{}", "Moving the pointer")
+    ] { assert asked_for(name, input)?.caption() == caption }
+}
+
+test "what may change the screen" {
+    for name in ["screenshot", "cursor_position"] { assert !asked_for(name, "{}")?.changes() }
+    assert !asked_for("zoom", r#"{"region":[0,0,100,50]}"#)?.changes()
+    assert !asked_for("ask_user", r#"{"question":"Hm?"}"#)?.changes()
+    for name in ["left_click", "left_mouse_down", "left_mouse_up"] { assert asked_for(name, "{}")?.changes() }
+}
+
+test "the actions of the service that sends several at once" {
+    let place = Option.Some(spot(10.0, 20.0))
+    assert action_in(r#"{"type":"click","button":"left","x":10,"y":20}"#)? == .Some(.Click { button: .Left, times: 1, at: place, holding: Mods {} })
+    assert action_in(r#"{"type":"click","button":"wheel","x":10,"y":20}"#)? == .Some(.Click { button: .Middle, times: 1, at: place, holding: Mods {} })
+    assert action_in(r#"{"type":"click","x":10,"y":20,"keys":["SHIFT"]}"#)? == .Some(.Click { button: .Left, times: 1, at: place, holding: Mods { shift: true } })
+    assert action_in(r#"{"type":"double_click","x":10,"y":20}"#)? == .Some(.Click { button: .Left, times: 2, at: place, holding: Mods {} })
+    assert action_in(r#"{"type":"drag","path":[{"x":1,"y":2},{"x":3,"y":4},{"x":5,"y":6}]}"#)? == .Some(.Drag { from: spot(1.0, 2.0), to: spot(5.0, 6.0), through: [spot(3.0, 4.0)], holding: Mods {} })
+    assert action_in(r#"{"type":"keypress","keys":["CMD","C"]}"#)? == .Some(.Keys { strokes: strokes("super+c")?, times: 1 })
+    assert action_in(r#"{"type":"scroll","x":1,"y":2,"scroll_x":0,"scroll_y":240}"#)? == .Some(.Scroll { way: .Down, notches: 2, at: .Some(spot(1.0, 2.0)), holding: Mods {} })
+    assert action_in(r#"{"type":"scroll","x":1,"y":2,"scroll_x":-120,"scroll_y":0}"#)? == .Some(.Scroll { way: .Left, notches: 1, at: .Some(spot(1.0, 2.0)), holding: Mods {} })
+    assert action_in(r#"{"type":"type","text":"Hi"}"#)? == .Some(.Type { text: "Hi" })
+    assert action_in(r#"{"type":"wait"}"#)? == .Some(.Wait { seconds: 2.0 })
+    // A picture follows anyway.
+    assert action_in(r#"{"type":"screenshot"}"#)? == .None
+}
+
+test "actions that cannot be done" {
+    assert why_no_action(r#"{"type":"click","button":"back","x":10,"y":20}"#) == "This mouse has no “back” button. Use the keys for it, such as CMD and [."
+    assert why_no_action(r#"{"type":"drag","path":[{"x":1,"y":2}]}"#) == "A drag needs a place to begin and a place to end."
+    assert why_no_action(r#"{"type":"keypress","keys":[]}"#) == "No key was named."
+    assert why_no_action(r#"{"type":"dance"}"#) == "There is no action named “dance”."
+    assert why_no_action("{}") == "There is no action named “”."
+}

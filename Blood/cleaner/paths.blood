@@ -1,0 +1,146 @@
+/// Paths as text, cut and compared the way the Mac's own file functions do it.
+namespace cleaner
+
+/// The last part of a path. The top of the disk is its own last part.
+pub fn last_part(path: str) -> str {
+    let p = no_last_slash(path)
+    if p == "/" { return p }
+    let at = (std.text.rfind(p, "/") catch { _ => return p }) + 1
+    p[at..p.len()].clone()
+}
+
+/// The folder a path is in.
+pub fn parent(path: str) -> str {
+    let p = no_last_slash(path)
+    let at = std.text.rfind(p, "/") catch { _ => return "" }
+    if at == 0 { return "/" }
+    no_last_slash(p[0..at])
+}
+
+/// The path of something inside a folder.
+pub fn inside(folder: str, place: str) -> str {
+    let f = no_last_slash(folder)
+    if place.is_empty() { return f }
+    if f == "/" { "/$place" } else { "$f/$place" }
+}
+
+/// Where the dot before the ending is, when the name has one.
+priv fn dot(name: str) -> Option<u64> {
+    let at = std.text.rfind(name, ".") catch { _ => return .None }
+    if at == 0 || at + 1 == name.len() { return .None }
+    // A name such as ..a has no ending.
+    for i in 0..at { if name.byte(i) != 46 { return .Some(at) } }
+    .None
+}
+
+/// The ending of a name, without its dot. An ending with a space in it does not count as one.
+pub fn ending(path: str) -> str {
+    let name = last_part(path)
+    let at = dot(name) ?? return ""
+    let end = name[at + 1..name.len()].clone()
+    for c in end.chars() {
+        let u: u32 = c
+        if u == 32 || u == 0x200e || u == 0x200f || u >= 0x202a && u <= 0x202e || u >= 0x2066 && u <= 0x2069 { return "" }
+    }
+    end
+}
+
+/// The last part of a path without its ending. What looks like an ending goes, even one with a space.
+pub fn stem(path: str) -> str {
+    let name = last_part(path)
+    let at = dot(name) ?? return name
+    name[0..at].clone()
+}
+
+/// True when the path is the folder or anything below it. /a/bc is not in /a/b.
+pub fn is_in(path: str, folder: str) -> bool {
+    if folder == "/" { return path.starts_with("/") }
+    same(path, folder) || begins(path, "$folder/")
+}
+
+priv fn no_last_slash(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == 47 { end -= 1 }
+    path[0..end].clone()
+}
+
+/// The path without "." and "..", double slashes or a last slash, by its text alone.
+priv fn folded(path: str) -> str {
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            let _ = parts.pop() catch { _ => "" }
+        } else {
+            parts.push(part.clone())
+        }
+    }
+    "/${std.text.join(parts, "/")}"
+}
+
+priv fn has_up(path: str) -> bool {
+    for part in path.split("/") { if part == ".." { return true } }
+    false
+}
+
+/// Places the Mac keeps under two names. What stays as it is when the longer name is cut off.
+priv const DOUBLE: [str; 3] = ["/private/var/automount", "/var/automount", "/private"]
+priv const WHOLE: [str; 12] = [
+    "/Applications", "/Library", "/System", "/Users", "/Volumes", "/bin", "/cores", "/dev", "/opt", "/private", "/sbin", "/usr",
+]
+
+/// /private/var/… becomes /var/…, when that is there too.
+priv fn short_form(path: str) -> str needs { std.sys.Fs } {
+    for top in DOUBLE {
+        if !path.starts_with("$top/") { continue }
+        let rest = path[top.len()..path.len()].clone()
+        for w in WHOLE { if is_in(rest, w) { return path.clone() } }
+        return if is_there(rest) { rest } else { path.clone() }
+    }
+    path.clone()
+}
+
+/// Everything there is at a path, links followed. A link that leads nowhere is not there.
+pub fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return false }
+    true
+}
+
+/// The path as every row keeps it: without "." or "..", double slashes or a last slash, and with
+/// /var for /private/var. Where ".." comes after a link it means the folder above the place the link
+/// leads to, if all of it is there; a path that is not there is folded by its text.
+pub fn standard(path: str) -> str needs { std.sys.Fs } {
+    if has_up(path) && is_there(path) {
+        if real_path(path) is .Some(p) { return short_form(p) }
+    }
+    short_form(folded(path))
+}
+
+/// The path with every link followed. One that is not there stays as it is.
+pub fn followed(path: str) -> str needs { std.sys.Fs } {
+    if is_there(path) {
+        if real_path(path) is .Some(p) { return short_form(p) }
+    }
+    standard(path)
+}
+
+priv fn real_path(path: str) -> Option<str> needs { std.sys.Fs } {
+    let p = std.sys.Fs.resolve(path) catch { _ => return .None }
+    .Some(p)
+}
+
+/// A path as a person types it: ~ is the home folder, and one without a first slash starts at the
+/// top of the disk, where a Mac app runs.
+pub fn typed(path: str, home: str) -> str {
+    if path == "~" || path.starts_with("~/") { return "$home${path[1..path.len()]}" }
+    if path.starts_with("/") { path.clone() } else { "/$path" }
+}
+
+/// A path from a settings file, where ~ means nothing.
+pub fn rooted(path: str) -> str { if path.starts_with("/") { path.clone() } else { "/$path" } }
+
+/// What is left of a path in a folder when the folder is cut off its front.
+pub fn below(path: str, folder: str) -> str {
+    if path.starts_with(folder) { return path[folder.len()..path.len()].clone() }
+    without_first(path, letter_count(folder))
+}

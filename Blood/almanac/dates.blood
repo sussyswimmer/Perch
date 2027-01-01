@@ -1,0 +1,124 @@
+/// How a place writes its dates and times. The app fills this in from the system's own settings.
+namespace almanac
+
+/// The forms are written with the letters of the system: `EEEE` and `EEE` are the day of the week,
+/// `MMMM`, `MMM` and `M` the month, `d` the day, `y` the year, `h` and `H` the hour of the twelve and
+/// of the twenty four hour clock, `mm` the minutes and `a` the half of the day. `LLLL` and `cccc` are
+/// a month and a day of the week that stand alone. Text between single marks stays as it is.
+@derive(Eq, Show)
+pub struct DateStyle {
+    /// "11:06 PM"
+    pub time: str
+    /// "Jan 9, 2026"
+    pub day: str
+    /// "Jan 9, 2026 at 11:06 PM"
+    pub both: str
+    /// "Fri, Jan 9"
+    pub brief: str
+    /// "Friday, January 9"
+    pub named: str
+    /// "Friday, January 9, 2026"
+    pub full: str
+    /// January first.
+    pub months: [str; 12]
+    pub short_months: [str; 12]
+    pub lone_months: [str; 12]
+    /// Sunday first.
+    pub days: [str; 7]
+    pub short_days: [str; 7]
+    pub lone_days: [str; 7]
+    pub am: str
+    pub pm: str
+}
+
+/// English in the United States. The space before AM and PM is a narrow one that does not break.
+pub fn DateStyle.en_us() -> DateStyle {
+    DateStyle {
+        time: "h:mm\u{202F}a", day: "MMM d, y", both: "MMM d, y 'at' h:mm\u{202F}a"
+        brief: "EEE, MMM d", named: "EEEE, MMMM d", full: "EEEE, MMMM d, y"
+        months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        short_months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        lone_months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        short_days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        lone_days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        am: "AM", pm: "PM"
+    }
+}
+
+/// Where and when something is asked.
+pub struct Here {
+    /// Seconds since 1970.
+    pub now: f64
+    pub zone: time.TimeZone
+    /// "America/New_York"
+    pub zone_name: str
+    pub dates: DateStyle
+    pub numbers: NumberStyle
+}
+
+/// An instant written in one of the forms of `style`.
+pub fn date_text(at: f64, zone: time.TimeZone, style: DateStyle, form: str) -> str {
+    let shown = wall(zone, at)
+    let date = Civil.from_days(shown.day)
+    let hour = shown.second / 3600
+    let month = (date.month - 1).to_u64()
+    let day = (week_day(shown.day) - 1).to_u64()
+    let out = ""
+    let i: u64 = 0
+    while i < form.len() {
+        let letter = std.text.decode_char(form, i)
+        let end = i + letter.len
+        if letter.c == '\'' {
+            i = quoted(form, end, mut out)
+            continue
+        }
+        while end < form.len() && std.text.decode_char(form, end).c == letter.c { end += letter.len }
+        let wide = end - i
+        match letter.c {
+            'y' => out.push(if wide == 2 { padded(shown_year(date.year) % 100, 2) } else { padded(shown_year(date.year), wide) })
+            'M' => out.push(if wide == 3 { style.short_months[month].clone() } else if wide > 3 { style.months[month].clone() } else { padded(date.month, wide) })
+            'L' => out.push(if wide == 3 { style.short_months[month].clone() } else if wide > 3 { style.lone_months[month].clone() } else { padded(date.month, wide) })
+            'E' => out.push(if wide < 4 { style.short_days[day].clone() } else { style.days[day].clone() })
+            'c' => out.push(if wide < 4 { style.short_days[day].clone() } else { style.lone_days[day].clone() })
+            'd' => out.push(padded(date.day, wide))
+            'h' => out.push(padded(if hour % 12 == 0 { 12 } else { hour % 12 }, wide))
+            'K' => out.push(padded(hour % 12, wide))
+            'H' => out.push(padded(hour, wide))
+            'k' => out.push(padded(if hour == 0 { 24 } else { hour }, wide))
+            'm' => out.push(padded(shown.second % 3600 / 60, wide))
+            's' => out.push(padded(shown.second % 60, wide))
+            'a' => out.push(if hour < 12 { style.am } else { style.pm })
+            _ => out.push(form[i..end])
+        }
+        i = end
+    }
+    out
+}
+
+/// Copies the text after a single mark up to the next one, and gives the place behind it. Two marks
+/// together are one mark of the text.
+priv fn quoted(form: str, from: u64, mut out: str) -> u64 {
+    if from < form.len() && form.byte(from) == '\'' { out.push("'"); return from + 1 }
+    let i = from
+    while i < form.len() {
+        let letter = std.text.decode_char(form, i)
+        i += letter.len
+        if letter.c != '\'' { out.push_char(letter.c); continue }
+        if i >= form.len() || form.byte(i) != '\'' { break }
+        out.push("'")
+        i += 1
+    }
+    i
+}
+
+/// "3:00 PM" in a time zone.
+pub fn Here.clock(here: Here, at: f64, zone: time.TimeZone) -> str { date_text(at, zone, here.dates, here.dates.time) }
+
+/// "Friday, January 9, 2026"
+pub fn Here.full_day(here: Here, at: f64) -> str { date_text(at, here.zone, here.dates, here.dates.full) }
+
+/// True for an instant in the day `days` after today, or before it.
+pub fn Here.is_day(here: Here, at: f64, days: i64) -> bool {
+    wall(here.zone, at).day == wall(here.zone, moved(here.zone, here.now, .Days, days)).day
+}

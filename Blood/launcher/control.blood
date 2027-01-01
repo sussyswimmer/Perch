@@ -1,0 +1,83 @@
+/// What an AI model may do through the launcher: run a command by name, or open an app.
+namespace launcher
+
+/// What the model is told.
+@derive(Eq, Show)
+pub struct Outcome {
+    pub text: str
+    pub failed: bool = false
+    /// What was done, for the list of steps in the conversation.
+    pub step: Option<str> = .None
+}
+
+priv fn refused(text: str) -> Outcome { Outcome { text: text.clone(), failed: true } }
+
+/// The entries a model may run by name: the ones that are switched on, act at once and need nothing
+/// typed. Swoop is left out on purpose. It can do anything a person can on this Mac, so only a person
+/// asks it.
+pub fn model_entries(on: [Entry]) -> Vec<Entry> { [e.clone() for e in on if e.fits_model()] }
+
+priv const MODEL_ACTIONS: [str; 5] = ["notes.toggle", "notes.new", "tally.open", "tally.new", "settings"]
+
+priv fn Entry.fits_model(e: Entry) -> bool {
+    match e.target {
+        .Command(_) | .Tile(_) | .Feature(_) => true
+        .Action(id) => MODEL_ACTIONS.any({ a => a == id })
+        .Quicklink(link, _) => !holds(link.url, "{")
+        _ => false
+    }
+}
+
+@derive(Show)
+pub enum Choice<T> { Run(T), Refused(Outcome) }
+
+priv const SURE: i64 = 100
+priv const SURE_APP: i64 = 80
+priv const MOST_NAMED: u64 = 5
+
+/// The entry a model named. A name that is not exact still counts when one entry clearly is the one
+/// meant. An entry that cannot be undone asks the person first.
+pub fn named_entry(list: [Entry], name: str) -> Choice<Entry> {
+    let wanted = trim(lower(name))
+    for e in list { if same(lower(e.title), wanted) { return .Run(e.clone()) } }
+    let ranked: Vec<(i64, Entry)> = []
+    for e in list { if score(wanted, e.title, e.keywords, .None) is .Some(n) { ranked.push((n, e.clone())) } }
+    ranked.sort_by({ a, b => b.0.cmp(a.0) })
+    if ranked.len() > 0 && ranked[0].0 >= SURE && (ranked.len() == 1 || ranked[1].0 < ranked[0].0) { return .Run(ranked[0].1.clone()) }
+    let close = std.text.join([r.1.title.clone() for r in ranked[0..std.num.min(MOST_NAMED, ranked.len())]], "; ")
+    .Refused(refused("No launcher command is named “${name}”.${closest(close)}"))
+}
+
+priv fn closest(names: str) -> str { if names == "" { "" } else { " The closest are: ${names}." } }
+
+pub fn Entry.done(e: Entry) -> Outcome { Outcome { text: "Done: ${e.title}.", step: .Some(e.title.clone()) } }
+
+pub fn Entry.declined(e: Entry) -> Outcome { refused("The user was asked to confirm “${e.title}” and said no. Nothing was done.") }
+
+pub fn Entry.not_opened(e: Entry) -> Outcome { refused("“${e.title}” cannot be opened.") }
+
+/// For an entry that is not among `model_entries`.
+pub fn Entry.not_run(e: Entry) -> Outcome { refused("“${e.title}” cannot be run this way.") }
+
+pub fn no_window_moved() -> Outcome { refused("Perch does not have the Accessibility permission yet, so no window was moved. The user was asked for it.") }
+
+/// The app a model named. With no app known yet the list is still being read.
+pub fn named_app(apps: [App], name: str) -> Choice<App> {
+    let wanted = trim(lower(name))
+    if ends(wanted, ".app") { wanted = first(wanted, count(wanted) - 4) }
+    if apps.len() == 0 { return .Refused(refused("The list of apps is still being read. Try again in a moment.")) }
+    let ranked: Vec<(i64, App)> = []
+    for a in apps { if score(wanted, a.name, [], .None) is .Some(n) { ranked.push((n, a.clone())) } }
+    let best: Option<(i64, App)> = .None
+    for r in ranked {
+        // Of two apps that match as well, the one with the shorter name is meant.
+        if best is .Some(held) && (held.0 > r.0 || (held.0 == r.0 && count(held.1.name) <= count(r.1.name))) { continue }
+        best = .Some((r.0, r.1.clone()))
+    }
+    if best is .Some(held) && held.0 >= SURE_APP { return .Run(held.1.clone()) }
+    ranked.sort_by({ a, b => b.0.cmp(a.0) })
+    let close = std.text.join([r.1.name.clone() for r in ranked[0..std.num.min(MOST_NAMED, ranked.len())]], ", ")
+    .Refused(refused("No app named “${name}” is installed.${closest(close)}"))
+}
+
+pub fn App.opened(a: App) -> Outcome { Outcome { text: "Opened ${a.name}.", step: .Some("Opened ${a.name}") } }

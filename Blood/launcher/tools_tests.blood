@@ -1,0 +1,109 @@
+/// The small tools, with answers taken from the Swift app.
+namespace launcher
+
+priv fn changed(id: str, text: str) -> str {
+    let d = change_text(id, text, { a, b => natural_order(a, b) })
+    d.copy.clone() ?? "${if d.failed { "failed: " } else { "" }}${d.note}"
+}
+
+test "copied text in other letters" {
+    assert changed("upper", "hello ß") == "HELLO SS"
+    assert changed("lower", "Hello") == "hello"
+    assert changed("titlecase", "hello wORLD o'neil") == "Hello World O'neil"
+    assert changed("trim", "  a b \n") == "a b"
+}
+
+test "lines are sorted as Finder sorts names" {
+    assert changed("sortlines", "b2\nb10\na\n") == "\na\nb2\nb10"
+    assert changed("sortlines", "é\nf\nE\ne") == "e\nE\né\nf"
+}
+
+test "text in an address" {
+    assert changed("urlencode", "a b&c=\"; rm -rf ~") == "a%20b%26c%3D%22%3B%20rm%20-rf%20~"
+    assert changed("urlencode", "a%20b") == "a%2520b"
+    assert changed("urldecode", "a%20b%C3%A9") == "a bé"
+    assert changed("urldecode", "a%zz") == "failed: That did not work on the copied text"
+    assert changed("urldecode", "plain") == "The copied text is already like that"
+}
+
+test "text in Base64" {
+    assert changed("base64", "日本 a&b") == "5pel5pysIGEmYg=="
+    assert changed("unbase64", "aGk=") == "hi"
+    assert changed("unbase64", " aG\nk= ") == "hi"
+    for bad in ["hello wORLD", "/w==", "{bad"] { assert changed("unbase64", bad) == "failed: The copied text is not Base64 of text" }
+}
+
+test "copied JSON is laid out, with its names in order" {
+    assert changed("json", r#"{"b":[1,2],"a":"é/"}"#) == "{\n  \"a\" : \"é/\",\n  \"b\" : [\n    1,\n    2\n  ]\n}"
+    for bad in ["{bad", "x", "[1,"] { assert changed("json", bad) == "failed: The copied text is not JSON" }
+}
+
+test "copied text is counted" {
+    assert changed("count", "b2\nb10\na\n") == "3 words, 9 characters, 4 lines"
+    assert changed("count", "👨‍👩‍👧 é") == "2 words, 3 characters, 1 lines"
+}
+
+test "without copied text every change says so" {
+    for t in tools() {
+        if ["password", "uuid", "ip"].any({ o => t.id == o }) { continue }
+        assert changed(t.id, "") == "failed: There is no copied text"
+    }
+    assert changed("nope", "x") == "failed: Unknown tool"
+}
+
+test "a password has 20 letters and stays out of the history" {
+    let d = run_tool("password", { => "" }, { => .None }, { => "ID" }, { n => n - 1 }, { a, b => natural_order(a, b) })
+    assert d.copy == .Some("%".repeat(20))
+    assert d.concealed
+    assert d.note == "Password copied. It stays out of the clipboard history."
+    // Every letter can come, and none that is easy to mix up is among them.
+    let all = ""
+    for i in 0..61u64 { all.push(password(1, { n => std.num.min(i, n - 1) })) }
+    for c in ["0", "O", "1", "l", "I", "i", "o"] { assert !std.text.contains(all, c) }
+    assert all.len() == 61
+    assert password(0, { _ => 0 }) == ""
+}
+
+test "the id and the address of this Mac" {
+    let d = run_tool("uuid", { => "" }, { => .None }, { => "ID" }, { _ => 0 }, { a, b => natural_order(a, b) })
+    assert d == Done { note: "UUID copied", copy: .Some("ID") }
+    let d = run_tool("ip", { => "" }, { => .Some("10.0.0.2") }, { => "" }, { _ => 0 }, { a, b => natural_order(a, b) })
+    assert d == Done { note: "10.0.0.2 copied", copy: .Some("10.0.0.2") }
+    let d = run_tool("ip", { => "" }, { => .None }, { => "" }, { _ => 0 }, { a, b => natural_order(a, b) })
+    assert d == Done { note: "This Mac has no network address now", failed: true }
+}
+
+priv fn net(port: str, address: str) -> NetAddress { NetAddress { port: port.clone(), address: address.clone(), up: true, loopback: port == "lo0" } }
+
+test "Wi-Fi comes before the wired ports, and those before the rest" {
+    assert local_address([net("lo0", "127.0.0.1"), net("utun3", "10.8.0.2"), net("en5", "10.0.0.5"), net("en0", "10.0.0.2")]) == .Some("10.0.0.2")
+    assert local_address([net("lo0", "127.0.0.1"), net("utun3", "10.8.0.2"), net("en5", "10.0.0.5")]) == .Some("10.0.0.5")
+    assert local_address([net("utun3", "10.8.0.2")]) == .Some("10.8.0.2")
+    assert local_address([net("lo0", "127.0.0.1")]) == .None
+    let off = net("en0", "10.0.0.2")
+    off.up = false
+    assert local_address([off]) == .None
+}
+
+priv fn timer(typed: str) -> str { if timer_length(typed) is .Some(n) { "${n} ${spoken(n)}" } else { "none" } }
+
+test "a timer is read before and after its word" {
+    for (typed, length) in [
+        ("timer 10m", "600 10 Minute"), ("timer 90", "5400 1 Hour 30 Minute"), ("timer 1.5h", "5400 1 Hour 30 Minute"), ("timer 5 seconds", "5 5 Second")
+        ("TIMER 5M", "300 5 Minute"), ("10m timer", "600 10 Minute"), ("5 minute timer", "300 5 Minute"), ("timer 0.5 min", "30 30 Second"), ("timer 12h", "43200 12 Hour")
+        ("timer 3661s", "3661 1 Hour 1 Minute 1 Second")
+    ] { assert timer(typed) == length }
+    for typed in [
+        "timer 1h 30m", "timer 1:30", "timer 0", "timer -5", "timer 43201s", "timer 13h", "timer abc", "timer", "timer ", "timer 1 day", "timer10m", "set timer 5m"
+        "timer 999999999999999h", "timer ٣m", "10m"
+    ] { assert timer(typed) == "none" }
+}
+
+test "only a port that can exist is read" {
+    for (typed, port) in [("port 3000", 3000i64), ("kill port 8080", 8080), ("free port 80", 80), ("stop port 1", 1), ("PORT 65535", 65535), ("port 08", 8)] {
+        assert port_in(typed) == .Some(port)
+    }
+    for typed in ["port", "port 0", "port 65536", "port 99999999999999999999", "port -1", "port 3000 a", "port:80", "port ٣٠٠٠", "port 80; rm -rf ~", "80", "kill 80", "port $(id)"] {
+        assert port_in(typed) == .None
+    }
+}

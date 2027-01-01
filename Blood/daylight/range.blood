@@ -1,0 +1,111 @@
+/// Named ranges of hours: a workday, a night shift, one evening at the gym.
+namespace daylight
+
+/// A day of the week, Sunday first, the way the calendar of a Mac counts them.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Weekday { Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday }
+
+/// The names a Mac set to English shows.
+pub const ENGLISH_DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+/// 1 for Sunday to 7 for Saturday, the number a saved range uses.
+pub fn Weekday.number(day: Weekday) -> i64 {
+    match day { .Sunday => 1, .Monday => 2, .Tuesday => 3, .Wednesday => 4, .Thursday => 5, .Friday => 6, .Saturday => 7 }
+}
+
+/// The short name the automation links use: mon, tue and so on.
+pub fn Weekday.code(day: Weekday) -> str {
+    match day { .Sunday => "sun", .Monday => "mon", .Tuesday => "tue", .Wednesday => "wed", .Thursday => "thu", .Friday => "fri", .Saturday => "sat" }
+}
+
+/// The name of the day out of the seven names of a language, Sunday first.
+pub fn Weekday.title(day: Weekday, names: [str]) -> str {
+    (names.get((day.number() - 1).to_u64()) ?? "").clone()
+}
+
+/// The week as the range editor lists it: Sunday first where the calendar starts on Sunday, Monday
+/// first everywhere else.
+pub fn week(sunday_first: bool) -> Vec<Weekday> {
+    let first: u64 = if sunday_first { 0 } else { 1 }
+    [Weekday.at((i + first) % 7) ?? .Sunday for i in 0..Weekday.count()]
+}
+
+/// A time on the clock, without a day.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ClockTime {
+    pub hour: i64
+    pub minute: i64
+}
+
+/// Minutes since midnight. A saved file can hold any number, so this stops at the largest there is.
+pub fn ClockTime.minutes(time: ClockTime) -> i64 {
+    let most = std.i64.MAX / 120
+    std.num.max(std.num.min(time.hour, most), -most) * 60 + std.num.max(std.num.min(time.minute, most), -most)
+}
+
+/// Reads "9:00", "09:00" or "17:30". Anything else is `None`.
+pub fn clock_time(text: str) -> Option<ClockTime> {
+    let parts = std.text.split(trim_blanks(text), ":")
+    if parts.len() != 2 || std.text.grapheme_count(parts[1]) != 2 { return .None }
+    let .Some(hour) = whole(parts[0]) else { return .None }
+    let .Some(minute) = whole(parts[1]) else { return .None }
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 { return .None }
+    .Some(ClockTime { hour, minute })
+}
+
+/// A whole number with an optional sign and nothing else.
+priv fn whole(text: str) -> Option<i64> {
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    if digits.starts_with("-") && digits.len() < text.len() { return .None }
+    .Some(std.num.parse_i64(digits) catch { _ => return .None })
+}
+
+/// The hours a range covers on one day.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Span {
+    pub on: bool = true
+    pub start: ClockTime = ClockTime { hour: 9, minute: 0 }
+    /// At or before the start: the range ends the next day. The same time as the start is a full day.
+    pub end: ClockTime = ClockTime { hour: 17, minute: 0 }
+}
+
+/// True when the span ends on the day after the one it starts on.
+pub fn Span.overnight(span: Span) -> bool { span.end.minutes() <= span.start.minutes() }
+
+/// One named range of hours, with the same hours every day or its own for each weekday.
+@derive(Eq, Show)
+pub struct Range {
+    pub id: str
+    pub name: str = "Workday"
+    pub enabled: bool = true
+    pub same_every_day: bool = true
+    pub every_day: Span = Span {}
+    /// The hours of each weekday, by `Weekday.number`. A day with no entry is off.
+    pub per_day: std.BTreeMap<i64, Span> = std.BTreeMap.new()
+    /// A Shortcuts shortcut to run when the range ends. Empty is none.
+    pub shortcut_at_end: str = ""
+}
+
+/// The hours on a weekday, or `None` when the range is off that day.
+pub fn Range.span(range: Range, day: Weekday) -> Option<Span> {
+    let span = if range.same_every_day { range.every_day } else { range.per_day.get_cloned(day.number()) ?? Span { on: false } }
+    if span.on { .Some(span) } else { .None }
+}
+
+/// A range for one stretch of time only, added by a `perch://daylight/add` link and removed once over.
+@derive(Eq, Show)
+pub struct OneOff {
+    pub id: str
+    pub name: str
+    pub start: std.time.Timestamp
+    pub end: std.time.Timestamp
+}
+
+/// Ids for what a file or a link brings in without one.
+pub service Ids {
+    fn next() -> str
+}
+
+pub layer Ids.Live: Ids needs { std.sys.Random } {
+    fn next() -> str { (std.Uuid.v4() catch { _ => std.Uuid.nil() }).text().upper() }
+}

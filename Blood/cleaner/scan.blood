@@ -1,0 +1,176 @@
+/// The scan: each rule's rows go through the same gate, and the rows of all rules make one list. A scan
+/// only reads.
+namespace cleaner
+
+/// What every rule's rows go through. Places that are never touched and places the user skips are
+/// dropped. A row starts ticked only when its rule allows it, it is certain, it can be ticked, and it is
+/// in the home folder. The largest come first.
+pub fn settle(rows: [Item], rule: Rule, context: Context) -> Vec<Item> needs { std.sys.Fs } {
+    let out: Vec<Item> = []
+    for found in rows {
+        if forbidden(found.path, context) || context.skips(found.path) { continue }
+        let row = found.clone()
+        row.members = []
+        for member in found.members {
+            if !forbidden(member, context) && !context.skips(member) { row.members.push(member.clone()) }
+        }
+        if rule.admin {
+            row.confidence = .Admin
+            row.locked = .Some(row.locked ?? NEEDS_ADMINISTRATOR)
+        }
+        row.chosen = row.chosen && rule.ticked && row.confidence == .Certain && row.selectable() && context.is_at_home(row.path)
+        out.push(row)
+    }
+    sort_by_size(mut out)
+    out
+}
+
+/// The largest first. Rows of one size keep their order.
+fn sort_by_size(mut rows: Vec<Item>) {
+    rows.sort_by({ a, b => if a.bytes > b.bytes { std.Ordering.Less } else if a.bytes < b.bytes { std.Ordering.Greater } else { std.Ordering.Equal } })
+}
+
+/// The rows of all rules in the order of the rules. A path found by two rules stays with the first.
+pub fn merge(found: std.Map<Category, Vec<Item>>, order: [Category]) -> Vec<Item> {
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<Item> = []
+    for category in order {
+        for row in found.get_cloned(category) ?? [] {
+            if row.action.is_some() || seen.insert(same_form(row.path)) { out.push(row.clone()) }
+        }
+    }
+    out
+}
+
+/// What one rule finds, ready to show. None when the rule acts on the whole Mac and this is not the
+/// real home and disk: then it does not run.
+pub fn run_rule(rule: Rule, context: Context, apps: AppIndex) -> Option<Vec<Item>> needs { std.sys.Fs, Mac, Stop } {
+    if rule.this_mac_only && !context.real() { return .None }
+    let rows = rule.find(context, apps)
+    .Some(settle(rows, rule, context))
+}
+
+/// Runs the rules one after another. The installed apps are read once, before the first. A scan that is
+/// told to stop gives what the finished rules found.
+pub fn run_all(rules: [Rule], context: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let apps = build_index(context)
+    let found: std.Map<Category, Vec<Item>> = std.Map.new()
+    for rule in rules {
+        if Stop.asked() { break }
+        let rows = run_rule(rule, context, apps) ?? continue
+        if !Stop.asked() { found.insert(rule.id, rows) }
+    }
+    merge(found, [r.id for r in rules])
+}
+
+/// The scan that the window shows, while it runs and after.
+pub struct Scan {
+    /// The rows of every rule that has answered, in the order of the rules.
+    pub items: Vec<Item> = []
+    pub scanning: bool = false
+    /// The rules that have answered in this scan.
+    pub finished: Vec<Category> = []
+    pub scanned_at: Option<std.time.Timestamp> = Option.None
+    priv found: std.Map<Category, Vec<Item>> = std.Map.new()
+    priv order: Vec<Category> = []
+    /// Counts scans, so the rows of one that was cancelled are not taken.
+    priv ticket: u64 = 0
+}
+
+/// The rules to run now, and the ticket their rows come back with.
+pub struct Work { pub rules: Vec<Rule>, pub ticket: u64 }
+
+priv fn Scan.start(mut s: Scan, rules: [Rule]) -> Work {
+    s.scanning = true
+    s.ticket += 1
+    Work { rules: [r for r in rules], ticket: s.ticket }
+}
+
+/// Starts a scan, unless one is running.
+pub fn Scan.begin(mut s: Scan, rules: [Rule]) -> Option<Work> {
+    if s.scanning { return .None }
+    s.found = std.Map.new()
+    s.finished = []
+    s.items = []
+    s.order = [r.id for r in rules]
+    .Some(s.start(rules))
+}
+
+/// Runs some rules again and replaces only their rows, as after a button has acted on them.
+pub fn Scan.begin_again(mut s: Scan, categories: [Category]) -> Option<Work> {
+    if s.scanning { return .None }
+    let rules = [r for r in RULES if categories.any({ c => c == r.id })]
+    if rules.is_empty() { return .None }
+    if s.order.is_empty() { s.order = [r.id for r in RULES] }
+    s.finished = [f for f in s.finished if !categories.any({ c => c == f })]
+    .Some(s.start(rules))
+}
+
+/// The rows of one rule have come. A row the user ticked or unticked while the scan went on keeps that
+/// choice.
+pub fn Scan.take(mut s: Scan, category: Category, move rows: Vec<Item>, ticket: u64) {
+    if ticket != s.ticket { return }
+    s.found.insert(category, rows)
+    if !s.finished.any({ f => f == category }) { s.finished.push(category) }
+    let picked: std.Map<str, bool> = std.Map.new()
+    for row in s.items {
+        let id = same_form(row.id())
+        if !picked.contains(id) { picked.insert(id, row.chosen) }
+    }
+    let all = merge(s.found, s.order)
+    for i in 0..all.len() {
+        if picked.get_cloned(same_form(all[i].id())) is .Some(chosen) { all[i].chosen = chosen }
+    }
+    s.items = all
+}
+
+/// Every rule has answered.
+pub fn Scan.end(mut s: Scan, ticket: u64, now: std.time.Timestamp) {
+    if ticket != s.ticket { return }
+    s.scanning = false
+    s.scanned_at = .Some(now)
+}
+
+/// The user stopped the scan. What was found so far stays.
+pub fn Scan.cancel(mut s: Scan) {
+    s.ticket += 1
+    s.scanning = false
+}
+
+/// "Always Skip This": the rows at this path and below it leave the list at once. The path itself goes on
+/// the skip list with `skip_list_with`.
+pub fn Scan.leave_out(mut s: Scan, path: str) {
+    for category in s.order.clone() {
+        let rows = s.found.get_cloned(category) ?? continue
+        s.found.insert(category, [r.clone() for r in rows if !is_in(r.path, path)])
+    }
+    s.items = [r.clone() for r in s.items if !is_in(r.path, path)]
+}
+
+/// The places on the skip list as it is saved, one on a line. Lines that are no whole path count for
+/// nothing.
+pub fn skip_list(text: str) -> Vec<str> needs { Mac } {
+    let out: Vec<str> = []
+    for line in pieces(text, "\n") {
+        let path = with_home(trimmed(line))
+        if path.starts_with("/") { out.push(path) }
+    }
+    out
+}
+
+/// The path with ~ and ~name at its start written out. An unknown name stays as it is.
+priv fn with_home(path: str) -> str needs { Mac } {
+    if !path.starts_with("~") { return path.clone() }
+    let end = path.find("/") catch { _ => path.len() }
+    let home = if end == 1 { Option.Some(Mac.home()) } else { Mac.home_of(path[1..end].clone()) }
+    "${home ?? return path.clone()}${path[end..path.len()]}"
+}
+
+/// The list with this path on it too, written with ~ when it is in the home folder.
+pub fn skip_list_with(text: str, path: str, home: str) -> str needs { std.sys.Fs } {
+    let top = standard(home)
+    let line = standard(path)
+    if begins(line, "$top/") { line = "~${below(line, top)}" }
+    if pieces(text, "\n").any({ l => same(trimmed(l), line) }) { return text.clone() }
+    if text.is_empty() { line } else { "${without_line_ends(text)}\n$line" }
+}

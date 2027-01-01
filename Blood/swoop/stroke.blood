@@ -1,0 +1,149 @@
+/// One press: a key and what is held with it, as a model names it ("super+shift+t") and as a person is told.
+namespace swoop
+
+/// What is held.
+@derive(Copy, Eq, Show)
+pub struct Mods {
+    pub control: bool = false
+    pub option: bool = false
+    pub shift: bool = false
+    pub command: bool = false
+    pub function: bool = false
+}
+
+pub fn Mods.is_empty(m: Mods) -> bool { !(m.control || m.option || m.shift || m.command || m.function) }
+
+@derive(Eq, Show)
+pub enum Key {
+    /// A key that has the same number on every keyboard.
+    Code { code: u16 }
+    /// A key found through the keyboard layout in use.
+    Sign { sign: str }
+}
+
+@derive(Eq, Show)
+pub struct Stroke {
+    pub mods: Mods = Mods {}
+    pub key: Key
+    /// As it is told to a person.
+    pub name: str
+}
+
+pub const RETURN: u16 = 36
+
+/// A step that cannot be done, and why, in words for the model.
+@derive(Eq, Show)
+pub struct No { pub text: str }
+
+pub fn Stroke.display(s: Stroke) -> str {
+    let out = ""
+    if s.mods.function { out.push("fn ") }
+    if s.mods.control { out.push("⌃") }
+    if s.mods.option { out.push("⌥") }
+    if s.mods.shift { out.push("⇧") }
+    if s.mods.command { out.push("⌘") }
+    out.push(s.name)
+    out
+}
+
+pub fn Stroke.is_return(s: Stroke) -> bool { s.key is .Code { code: RETURN | 76 } }
+
+/// Whether it puts something in the field that has the keyboard: a letter, a space or a paste.
+pub fn Stroke.writes(s: Stroke) -> bool {
+    let bare = !s.mods.command && !s.mods.control
+    match s.key {
+        .Code { code } => bare && code == 49
+        .Sign { sign } => bare || (s.mods.command && lower(sign) == "v")
+    }
+}
+
+@derive(Copy)
+priv enum Mod { Control, Option, Shift, Command, Function }
+
+priv fn mod_named(word: str) -> Option<Mod> {
+    match lower(word) {
+        "super" | "cmd" | "command" | "meta" | "win" | "super_l" | "super_r" => .Some(.Command)
+        "ctrl" | "control" | "control_l" | "control_r" => .Some(.Control)
+        "alt" | "option" | "opt" | "alt_l" | "alt_r" => .Some(.Option)
+        "shift" | "shift_l" | "shift_r" => .Some(.Shift)
+        "fn" | "function" => .Some(.Function)
+        _ => .None
+    }
+}
+
+/// The key that is the modifier itself.
+priv fn mod_key(mod: Mod) -> (u16, str) {
+    match mod { .Command => (55, "Command"), .Shift => (56, "Shift"), .Option => (58, "Option"), .Control => (59, "Control"), .Function => (63, "Function") }
+}
+
+priv fn key_named(word: str) -> Option<(u16, str)> {
+    match word {
+        "return" | "enter" => .Some((36, "Return")), "kp_enter" => .Some((76, "Enter")), "tab" => .Some((48, "Tab")),
+        "space" => .Some((49, "Space")), "backspace" => .Some((51, "Delete")), "delete" | "del" => .Some((117, "Forward Delete")),
+        "escape" | "esc" => .Some((53, "Esc")), "left" | "arrowleft" => .Some((123, "←")), "right" | "arrowright" => .Some((124, "→")),
+        "down" | "arrowdown" => .Some((125, "↓")), "up" | "arrowup" => .Some((126, "↑")), "home" => .Some((115, "Home")),
+        "end" => .Some((119, "End")), "page_up" | "pageup" | "prior" => .Some((116, "Page Up")),
+        "page_down" | "pagedown" | "next" => .Some((121, "Page Down")), "help" | "insert" => .Some((114, "Help")), "f1" => .Some((122, "F1")),
+        "f2" => .Some((120, "F2")), "f3" => .Some((99, "F3")), "f4" => .Some((118, "F4")), "f5" => .Some((96, "F5")), "f6" => .Some((97, "F6")),
+        "f7" => .Some((98, "F7")), "f8" => .Some((100, "F8")), "f9" => .Some((101, "F9")), "f10" => .Some((109, "F10")),
+        "f11" => .Some((103, "F11")), "f12" => .Some((111, "F12")),
+        _ => .None
+    }
+}
+
+priv fn sign_named(word: str) -> str {
+    match lower(word) {
+        "minus" => "-", "equal" => "=", "plus" => "+", "comma" => ",", "period" => ".", "slash" => "/", "backslash" => "\\", "semicolon" => ";",
+        "apostrophe" | "quoteright" => "'", "grave" | "quoteleft" => "`", "bracketleft" => "[", "bracketright" => "]", "underscore" => "_",
+        "question" => "?", "exclam" => "!", "at" => "@", "numbersign" => "#", "dollar" => "$$", "percent" => "%", "asterisk" => "*", "colon" => ":",
+        "parenleft" => "(", "parenright" => ")", "quotedbl" => "\"", "less" => "<", "greater" => ">", "bar" => "|", "ampersand" => "&",
+        _ => word.clone()
+    }
+}
+
+/// Adds what the word names, and answers false when it names no key to hold.
+fn hold(mut mods: Mods, word: str) -> bool {
+    match mod_named(word) {
+        .Some(.Control) => mods.control = true
+        .Some(.Option) => mods.option = true
+        .Some(.Shift) => mods.shift = true
+        .Some(.Command) => mods.command = true
+        .Some(.Function) => mods.function = true
+        .None => return false
+    }
+    true
+}
+
+/// Reads "super+shift+t", "Return", or several with spaces between them.
+pub fn strokes(text: str) -> Vec<Stroke> fails { No } {
+    let list = parts(text) { c, _ => is_space(c) }
+    if list.is_empty() {
+        if text == " " { return [Stroke { key: .Code { code: 49 }, name: "Space" }] }
+        fail No { text: "No key was named." }
+    }
+    let out: Vec<Stroke> = []
+    for word in list { out.push(stroke(word)?) }
+    out
+}
+
+priv fn stroke(text: str) -> Stroke fails { No } {
+    let words = parts(text) { c, len => c == 0x2B && len == 1 }
+    // The plus sign itself: "+" or "super++".
+    if text == "+" || ends(text, "++") { words.push("+") }
+    let last = words.pop() catch { _ => fail No { text: "No key was named." } }
+    let mods = Mods {}
+    for word in words {
+        if !hold(mut mods, word) { fail No { text: "“$word” in “$text” is not a key to hold. Those are super, ctrl, alt, shift and fn." } }
+    }
+    if key_named(lower(last)) is .Some((code, name)) { return Stroke { mods: mods, key: .Code { code: code }, name: name } }
+    if mod_named(last) is .Some(mod) {
+        let (code, name) = mod_key(mod)
+        return Stroke { mods: mods, key: .Code { code: code }, name: name }
+    }
+    let sign = sign_named(last)
+    if char_count(sign) != 1 { fail No { text: "There is no key named “$last”." } }
+    // A capital by itself is the letter with Shift.
+    let small = lower(sign)
+    if mods.is_empty() && sign != small { mods.shift = true }
+    Stroke { mods: mods, key: .Sign { sign: small }, name: upper(sign) }
+}

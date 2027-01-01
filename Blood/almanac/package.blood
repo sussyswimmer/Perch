@@ -1,0 +1,7 @@
+/// Days, times and numbers the way a place writes them. Pure: the time zone and the forms come from the
+/// caller.
+Package {
+    name: "almanac"
+    version: "0.1.0"
+    deps: [Dep { name: "time", source: .Blood, caps: [.Fs] }]
+}

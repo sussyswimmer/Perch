@@ -1,0 +1,150 @@
+/// How answers read: the separators of the place, two decimals for money, other numbers trimmed,
+/// and suffixes for large numbers (1.2M) while notation is on.
+namespace tally
+
+@derive(Eq, Show)
+pub struct Format {
+    pub locale: Locale
+    /// Large numbers as 1.2M, 3.4B and 5T.
+    pub notation: bool = true
+    /// Decimal places chosen for one line, shown in full: 2 gives 3.30. None leaves them to each
+    /// kind of answer.
+    pub places: Option<i64> = .None
+}
+
+/// How one number is written, before the choices of the line.
+@derive(Copy)
+priv struct Figure {
+    places: u64 = 2
+    /// Zeros at the end stay.
+    fixed: bool = false
+    grouped: bool = true
+}
+
+/// Four significant digits of a number of 1e15 or more, as the C library's `%.4g` writes them: half way
+/// between two, the even digit.
+priv fn four_digits(value: f64) -> str {
+    let text = std.text.fmt_f64_sci(value, 3)
+    let exact = std.text.fmt_f64_fixed(value.abs(), 3)
+    let whole = exact.len() - 4
+    let half = exact.byte(4) == 53u8 && only_zeros("${exact[5..whole]}${exact[whole + 1..exact.len()]}")
+    if half && (exact.byte(3) - 48) % 2 == 0 { text = "${if value < 0.0 { "-" } else { "" }}${exact[0..1]}.${exact[1..4]}e+${whole - 1}" }
+    let .Some(mark) = std.text.find_byte_from(text, 0, { b => b == 101u8 }) else { return text }
+    let digits = text[0..mark].clone()
+    while digits.contains(".") && (digits.ends_with("0") || digits.ends_with(".")) { digits = digits[0..digits.len() - 1].clone() }
+    let power = text[mark + 1..text.len()].clone()
+    let sign = if power.starts_with("-") { "-" } else { "+" }
+    let size = std.text.trim_matches(power, "+")
+    if size.len() < 2 { size = "0$size" }
+    "${digits}e$sign$size"
+}
+
+priv fn only_zeros(text: str) -> bool { std.text.find_byte_from(text, 0, { b => b != 48u8 }) is .None }
+
+fn Format.figure(f: Format, value: f64, spec: Figure) -> str {
+    if !value.is_finite() { return if value.is_nan() { "?" } else if value < 0.0 { "-∞" } else { "∞" } }
+    let size = value.abs()
+    if size >= 1e15 {
+        let text = four_digits(value)
+        return if f.locale.decimal == "." { text } else { std.text.replace(text, ".", f.locale.decimal) }
+    }
+    let places = std.num.min(std.num.max(f.places ?? spec.places.to_i64(), 0), 12).to_u64()
+    let fixed = spec.fixed || f.places is .Some(_)
+    // A number too small to show in two places keeps two significant digits instead of reading 0.
+    if !fixed && size > 0.0 && size < 0.01 { places = std.num.min(12, (-size.log10().floor()).to_u64() + 1) }
+    let whole = ""
+    let fraction = ""
+    if size == size.trunc() {
+        whole.push_u64(size.to_u64())
+        if fixed { fraction = "0".repeat(places) }
+    } else {
+        let text = std.text.fmt_f64_fixed_ties_even(size, places)
+        let mark = text.len() - if places > 0 { places + 1 } else { 0 }
+        whole = text[0..mark].clone()
+        let end = text.len()
+        if !fixed { while end > mark + 1 && text.byte(end - 1) == 48u8 { end -= 1 } }
+        if end > mark + 1 { fraction = text[mark + 1..end].clone() }
+    }
+    let out = ""
+    if value < 0.0 && !(only_zeros(whole) && only_zeros(fraction)) { out.push("-") }
+    if spec.grouped && whole.len() > 3 {
+        let lead = whole.len() % 3
+        if lead > 0 { out.push(whole[0..lead]) }
+        for i in 0..whole.len() / 3 {
+            if i > 0 || lead > 0 { out.push(f.locale.grouping) }
+            out.push(whole[lead + i * 3..lead + i * 3 + 3])
+        }
+    } else { out.push(whole) }
+    if fraction.len() > 0 { out.push(f.locale.decimal); out.push(fraction) }
+    out
+}
+
+/// A number with at most two decimals. Zeros at the end go unless the places are chosen.
+pub fn Format.number(f: Format, value: f64) -> str { f.figure(value, Figure {}) }
+
+/// 1.2M, 3.4B, 5T; none when notation is off or the number is under a million.
+fn Format.compact(f: Format, value: f64) -> Option<str> {
+    let size = value.abs()
+    if !f.notation || !value.is_finite() || size >= 1e15 || size < 1e6 { return .None }
+    .Some(
+        if size >= 1e12 { "${f.number(value / 1e12)}T" }
+        else if size >= 1e9 { "${f.number(value / 1e9)}B" }
+        else { "${f.number(value / 1e6)}M" }
+    )
+}
+
+pub fn Format.plain(f: Format, value: f64) -> str { f.compact(value) ?? f.number(value) }
+
+pub fn Format.money(f: Format, value: f64, code: str) -> str {
+    let size = value.abs()
+    let body = f.compact(size) ?? f.figure(size, Figure { places: currency_places(code), fixed: true })
+    let zero = std.text.find_byte_from(body, 0, { b => b >= 49u8 && b <= 57u8 }) is .None
+    "${if value < 0.0 && !zero { "-" } else { "" }}${currency_sign(code)}$body"
+}
+
+/// A share as a percentage: 0.1667 reads 16.67%.
+pub fn Format.percent(f: Format, share: f64) -> str { "${f.number(share * 100.0)}%" }
+
+pub fn Format.multiplier(f: Format, value: f64) -> str { "${f.number(value)}x" }
+
+pub fn Format.quantity(f: Format, value: f64, unit: Unit) -> str {
+    if unit.clock { return f.clock(value * unit.scale) }
+    // The label follows the number as shown, so 1.000001 days reads "1 day".
+    let label = unit.label((value * 100.0).round() / 100.0)
+    "${f.plain(value)}${if unit.symbol == "°" { "" } else { " " }}$label"
+}
+
+/// Hours, minutes and seconds: "6h 0m 0s". A length with more seconds than a whole number holds is written
+/// in hours alone.
+pub fn Format.clock(f: Format, seconds: f64) -> str {
+    if !(seconds.abs() < 9223372036854775808.0) { return "${f.number(seconds / 3600.0)}h" }
+    let total = seconds.abs().round().to_i64()
+    "${if seconds < 0.0 { "-" } else { "" }}${total / 3600}h ${total % 3600 / 60}m ${total % 60}s"
+}
+
+/// The simplest fraction for a number, from its continued fraction: 0.5 reads 1/2.
+pub fn Format.fraction(f: Format, value: f64) -> Option<str> {
+    if !value.is_finite() { return .None }
+    let target = value.abs()
+    let x = target
+    // The last two steps of the fraction, top and bottom.
+    let (top, top_before): (f64, f64) = (1.0, 0.0)
+    let (low, low_before): (f64, f64) = (0.0, 1.0)
+    for _ in 0..40 {
+        let a = x.floor()
+        let (next_top, next_low) = (a * top + top_before, a * low + low_before)
+        top_before = top
+        low_before = low
+        top = next_top
+        low = next_low
+        if (target - top / low).abs() <= 1e-9 * target.max(1.0) { break }
+        let rest = x - a
+        if !(rest > 1e-12 && low < 1e6) { break }
+        x = 1.0 / rest
+    }
+    if !(low > 0.0 && low <= 1e6 && (target - top / low).abs() <= 1e-6 * target.max(1.0)) { return .None }
+    let sign = if value < 0.0 { "-" } else { "" }
+    let over = f.figure(top, Figure { grouped: false })
+    if low == 1.0 { return .Some("$sign$over") }
+    .Some("$sign$over/${f.figure(low, Figure { grouped: false })}")
+}

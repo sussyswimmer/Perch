@@ -1,0 +1,150 @@
+/// The check every web address passes before it is opened, and the escapes of text put into one.
+namespace launcher
+
+/// Every byte outside A-Z, a-z, 0-9 and `-._~` as an escape, so no typed or copied text can end the
+/// part of the address it is put in.
+pub fn escape(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+/// The text with its escapes read, or nothing when one is broken or what it spells is no text. As on
+/// macOS, a mark of the encoding at the start is dropped, text of that mark alone is nothing, and
+/// the byte A9 on its own, a © of older encodings, becomes the sign for an unknown letter.
+pub fn unescape(text: str) -> Option<str> {
+    let bytes = unescaped_bytes(text)?
+    let marked = bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+    if marked && bytes.len() == 3 { return .None }
+    let out: Vec<u8> = []
+    let i: u64 = if marked { 3 } else { 0 }
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == 0xA9 { for b in [0xEFu8, 0xBF, 0xBD] { out.push(b) }; i += 1; continue }
+        let size: u64 = if b < 0x80 { 1 } else if b < 0xC0 { return .None } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+        if i + size > bytes.len() { return .None }
+        for k in i..i + size { out.push(bytes[k]) }
+        i += size
+    }
+    .Some(std.text.from_utf8(out) catch { _ => return .None })
+}
+
+priv fn unescaped_bytes(text: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '%' { out.push(text.byte(i)); i += 1; continue }
+        if i + 2 >= text.len() || !std.text.is_ascii_hexdigit(text.byte(i + 1)) || !std.text.is_ascii_hexdigit(text.byte(i + 2)) { return .None }
+        out.push((std.num.parse_i64_radix(text[i + 1..i + 3].clone(), 16) catch { _ => return .None }).to_u8())
+        i += 3
+    }
+    .Some(out)
+}
+
+priv fn is_plain(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '.' || b == '_' || b == '~' }
+
+/// True for a byte that stands for itself in every part of an address.
+priv fn is_common(b: u8) -> bool { is_plain(b) || is_one_of(b, "!$&'()*+,;=") }
+
+priv fn in_path(b: u8) -> bool { is_common(b) || b == ':' || b == '@' || b == '/' }
+
+priv fn in_query(b: u8) -> bool { in_path(b) || b == '?' }
+
+priv fn is_one_of(b: u8, marks: str) -> bool { std.bytes.find_byte_opt(marks, b) is .Some(_) }
+
+/// True when `part` holds only bytes that `ok` allows, and whole escapes.
+priv fn is_clean(part: str, ok: |u8| -> bool) -> bool {
+    let i: u64 = 0
+    while i < part.len() {
+        let b = part.byte(i)
+        if b == '%' {
+            if i + 2 >= part.len() || !std.text.is_ascii_hexdigit(part.byte(i + 1)) || !std.text.is_ascii_hexdigit(part.byte(i + 2)) { return false }
+            i += 3
+        } else {
+            if !ok(b) { return false }
+            i += 1
+        }
+    }
+    true
+}
+
+/// The part with what it may not hold as escapes. A part with a fault has every percent sign in it
+/// escaped, those of whole escapes too, as macOS does.
+priv fn cleaned(part: str, ok: |u8| -> bool) -> str {
+    if is_clean(part, ok) { part.clone() } else { escaped(part, ok) }
+}
+
+priv fn escaped(part: str, ok: |u8| -> bool) -> str {
+    let out = ""
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if ok(b) { out.push_byte(b) } else { out.push("%"); std.text.push_hex_u64_upper(mut out, b.to_u64(), 2) }
+    }
+    out
+}
+
+/// The place of the first of `marks` in `text` from `from`, or its end.
+priv fn place_of(text: str, marks: str, from: u64) -> u64 {
+    std.text.find_byte_from(text, from, { b => is_one_of(b, marks) }) ?? text.len()
+}
+
+/// A web address as macOS reads it, with what may not stand in one as escapes. Nothing for any other
+/// scheme, for one without a host part, and for one that is no address.
+pub fn web_address(text: str) -> Option<str> {
+    let colon = place_of(text, ":/?#", 0)
+    let scheme = text[0..colon].clone()
+    let small = std.text.ascii_lower_str(scheme)
+    if (small != "http" && small != "https") || !text[colon..text.len()].starts_with("://") { return .None }
+    let from = colon + 3
+    let host_end = place_of(text, "/?#", from)
+    let .Some((server, port)) = clean_server(text[from..host_end].clone()) else { return .None }
+    let path_end = place_of(text, "?#", host_end)
+    let path = cleaned(text[host_end..path_end].clone(), { b => in_path(b) })
+    let query_end = if path_end < text.len() && text.byte(path_end) == '?' { place_of(text, "#", path_end) } else { path_end }
+    let query = if query_end > path_end { "?${cleaned(text[path_end + 1..query_end].clone(), { b => in_query(b) })}" } else { "" }
+    let fragment = if query_end < text.len() { "#${cleaned(text[query_end + 1..text.len()].clone(), { b => in_query(b) })}" } else { "" }
+    let whole = "${scheme}://${server}${port}${path}${query}${fragment}"
+    // A colon with no port behind it stays only in an address that had no fault.
+    .Some(if whole == text || port != ":" { whole } else { "${scheme}://${server}${path}${query}${fragment}" })
+}
+
+/// The name, password and host of an address, and its port with the colon.
+priv fn clean_server(text: str) -> Option<(str, str)> {
+    // The last sign counts: no address may look as if it led elsewhere.
+    let .Some(end) = std.bytes.rfind_byte(text, '@') else { return clean_host(text) }
+    let .Some((host, port)) = clean_host(text[end + 1..text.len()].clone()) else { return .None }
+    .Some(("${clean_person(text[0..end].clone())}@${host}", port))
+}
+
+/// A name, and a password after the first colon.
+priv fn clean_person(text: str) -> str {
+    let colon = place_of(text, ":", 0)
+    let name = cleaned(text[0..colon].clone(), { b => is_common(b) })
+    if colon == text.len() { return name }
+    "${name}:${cleaned(text[colon + 1..text.len()].clone(), { b => is_common(b) || b == ':' })}"
+}
+
+priv fn clean_host(text: str) -> Option<(str, str)> {
+    let literal = text.starts_with("[")
+    let end = if literal { place_of(text, "]", 0) + 1 } else { place_of(text, ":", 0) }
+    if end > text.len() { return .None }
+    if end < text.len() && (text.byte(end) != ':' || std.text.find_byte_from(text, end + 1, { b => !std.text.is_ascii_digit(b) }) is .Some(_)) { return .None }
+    let port = text[end..text.len()].clone()
+    if literal {
+        let .Some(inner) = clean_literal(text[1..end - 1].clone()) else { return .None }
+        return .Some(("[${inner}]", port))
+    }
+    if is_clean(text[0..end], { b => is_common(b) }) { return .Some((text[0..end].clone(), port)) }
+    let .Some(host) = ascii_host(text[0..end].clone()) else { return .None }
+    if is_clean(host, { b => is_common(b) }) { .Some((host, port)) } else { .None }
+}
+
+/// What is between the brackets of a host that is a number, with the name of a network after a
+/// percent sign.
+priv fn clean_literal(text: str) -> Option<str> {
+    let split = place_of(text, "%", 0)
+    if !is_clean(text[0..split], { b => is_common(b) || b == ':' }) { return .None }
+    let zone = text[split..text.len()]
+    if zone == "" || (zone.starts_with("%25") && is_clean(zone[3..zone.len()], { b => is_plain(b) })) { return .Some(text.clone()) }
+    .Some("${text[0..split]}${escaped(zone, { b => is_plain(b) })}")
+}

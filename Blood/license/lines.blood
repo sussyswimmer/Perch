@@ -1,0 +1,54 @@
+/// The checks from the command line.
+///
+/// --license-status              what this Mac holds, without asking the server
+/// --license-activate <key>      takes a seat on the key
+/// --license-check               asks the server for a new receipt now
+/// --license-deactivate          gives the seat back and forgets the key
+/// --license-shot <dir>          pictures of the license window
+///
+/// None of them restarts Perch: the caller sets `License.restarts` to false first.
+namespace license
+
+@derive(Eq, Show)
+pub enum Command {
+    Status
+    Activate { key: str }
+    Check
+    Deactivate
+    Pictures { folder: str }
+}
+
+priv fn behind(args: [str], flag: str) -> Option<str> {
+    let at = args.find_index({ a => a == flag })?
+    if at + 1 < args.len() { .Some(args[at + 1].clone()) } else { .None }
+}
+
+/// The check the command line asks for.
+pub fn command(args: [str]) -> Option<Command> {
+    if args.any({ a => a == "--license-status" }) { return .Some(.Status) }
+    if behind(args, "--license-activate") is .Some(key) { return .Some(.Activate { key: key.clone() }) }
+    if args.any({ a => a == "--license-check" }) { return .Some(.Check) }
+    if args.any({ a => a == "--license-deactivate" }) { return .Some(.Deactivate) }
+    if behind(args, "--license-shot") is .Some(folder) { return .Some(.Pictures { folder: folder.clone() }) }
+    .None
+}
+
+/// What --license-status prints, and --license-activate when it went well. `day` writes a day for the
+/// user's region, and `zone` is how many seconds the clock here is ahead of London's winter time on the
+/// day the receipt ends.
+pub fn License.status_line(l: License, zone: i64, day: |std.time.Date| -> str) -> str {
+    let .Some(r) = l.receipt else { return if l.notice is .Some(why) { "locked: ${why}" } else { "locked" } }
+    let end = if r.last_day() is .Some(last) { "key ends ${day(last)}" } else { "no end date" }
+    "licensed to ${r.name}, key ${r.lic}, receipt good until ${day(day_at(r.until, zone))}, ${end}"
+}
+
+/// What --license-activate prints when it went wrong. It then exits with 1.
+pub fn not_activated(problem: str) -> str { "not activated: ${problem}" }
+
+/// What --license-deactivate prints. It exits with 0 only without a problem.
+pub fn deactivated(problem: Option<str>) -> str { if problem is .Some(text) { "not deactivated: ${text}" } else { "deactivated" } }
+
+/// The pictures of --license-shot: the name of each file, the key in the field and the message.
+pub fn pictures() -> [(str, str, Option<str>); 2] {
+    [("license-window", "", .None), ("license-window-notice", "PERCH-7K2M4-QX9TD-3HWPA-B6VNE", .Some(message("devices")))]
+}

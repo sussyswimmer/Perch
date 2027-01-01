@@ -1,0 +1,24 @@
+/// The services, their models, and what a person is told when one refuses. Every answer here is the one of the Swift original.
+namespace swoop
+
+test "the models of each service, its first one first" {
+    assert Service.Claude.models() == [Model.Opus, .Sonnet, .Haiku]
+    assert Service.Openai.models() == [Model.Sol, .Astra, .Terra, .Luna]
+    assert Service.Deepseek.models() == [Model.Flash]
+    for model in Model.values() { assert Model.of(model.id()) == .Some(model) }
+    assert Model.of("gone") == .None
+}
+
+test "what each problem is called" {
+    assert problem(.Claude, 401, .None) == "Claude did not accept the API key. Check it in Settings, Swoop."
+    assert problem(.Openai, 402, .None) == "The OpenAI account behind the key has no credit left, or has reached its limit. A ChatGPT plan does not pay for this."
+    assert problem(.Deepseek, 402, .None) == "The DeepSeek account has no credit left."
+    assert problem(.Claude, 403, .Some("No.")) == "Claude refused the request: No."
+    assert problem(.Claude, 403, .None) == "Claude refused the request: the key may not have access to this model."
+    assert problem(.Openai, 404, .Some("x")) == "This key cannot use the model. Choose another one in Settings, Swoop."
+    assert problem(.Claude, 413, .None) == "This has become too long to go on with. Ask again to begin anew."
+    assert problem(.Openai, 429, .None) == "ChatGPT is limiting requests for this key. Try again in a moment."
+    assert problem(.Claude, 529, .None) == "Claude is busy right now. Try again in a moment."
+    assert problem(.Claude, 400, .Some("Bad.")) == "Claude answered with an error (400): Bad."
+    assert problem(.Deepseek, 418, .None) == "DeepSeek answered with an error (418)."
+}

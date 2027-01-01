@@ -1,0 +1,69 @@
+namespace updates.whats_new_tests
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn read(text: str) -> Option<updates.Article> { updates.read_article(bytes(text).view_of(), "/Perch.app/Contents/Resources/WhatsNew/0.6.0") }
+
+priv fn page(version: str) -> updates.Article { updates.Article { version: version.clone(), title: "", folder: "" } }
+
+test "a page is read from its article.json" {
+    let .Some(a) = read("{\"version\":\"0.6.0\",\"date\":\"2027-01-15\",\"title\":\"T\",\"heroAlt\":\"H\",\"dek\":null,\"new\":1,\"blocks\":[{\"heading\":\"One\"},{\"images\":[\"a.png\",\"b.png\"],\"caption\":\"C\"},{\"list\":[]},{}]}") else {
+        assert false
+        return
+    }
+    assert a.date == Option.Some("2027-01-15") && a.title == "T" && a.hero_alt == Option.Some("H") && a.dek.is_none()
+    assert a.blocks == [
+        updates.Block { heading: .Some("One") }, updates.Block { images: .Some(["a.png", "b.png"]), caption: .Some("C") }
+        updates.Block { list: .Some([]) }, updates.Block {}
+    ]
+    assert a.blocks[1].spoken() == "C" && a.blocks[3].spoken() == ""
+    assert a.label() == "What's New in Perch 0.6.0" && a.hint() == "Opens the page about Perch 0.6.0"
+}
+
+test "a page that is not whole is left out" {
+    assert read("{\"version\":\"0.6.0\",\"title\":\"\",\"blocks\":[]}").is_some()
+    for bad in [
+        "", "[]", "{}", "{\"version\":\"0.6.0\",\"title\":\"T\"}", "{\"version\":\"0.6.0\",\"blocks\":[]}", "{\"title\":\"T\",\"blocks\":[]}"
+        "{\"version\":\"0.6.1\",\"title\":\"T\",\"blocks\":[]}", "{\"version\":\"0.6.0\",\"title\":null,\"blocks\":[]}"
+        "{\"version\":\"0.6.0\",\"title\":\"T\",\"blocks\":null}", "{\"version\":\"0.6.0\",\"title\":\"T\",\"blocks\":[1]}"
+        "{\"version\":\"0.6.0\",\"title\":\"T\",\"blocks\":[{\"text\":5}]}", "{\"version\":\"0.6.0\",\"title\":\"T\",\"blocks\":[{\"list\":[null]}]}"
+        "{\"version\":\"0.6.0\",\"title\":\"T\",\"date\":1,\"blocks\":[]}"
+    ] {
+        assert read(bad).is_none()
+    }
+}
+
+test "the page that opens after an update" {
+    let all: Vec<updates.Article> = [page("0.8.0"), page("0.10.0"), page("0.9.0")]
+    updates.sort_articles(mut all)
+    assert [a.version.clone() for a in all] == ["0.10.0", "0.9.0", "0.8.0"]
+    for (current, seen, updated, automatic, opens) in [
+        ("0.9.0", "0.8.0", false, true, "0.9.0"), ("0.9.5", "0.8.0", false, true, "0.9.0"), ("0.9.5", "0.9.0", true, true, "")
+        ("0.9.0", "0.9.0", true, true, ""), ("0.8.0", "0.9.0", true, true, ""), ("0.10.0", "0.8.0", false, false, "")
+        ("0.10.0", "", false, true, ""), ("0.10.0", "", true, true, "0.10.0"), ("0.7.0", "", true, true, "")
+    ] {
+        let found = updates.page_to_open(all, current, seen, updated, automatic)
+        assert (if found is .Some(a) { a.version.clone() } else { "" }) == opens
+    }
+}
+
+test "the list at the end of a page" {
+    let all = [page("0.10.0"), page("0.9.0"), page("0.8.0")]
+    let newest = updates.others(all, "0.10.0")
+    assert [a.version.clone() for a in newest] == ["0.9.0", "0.8.0"] && updates.others_title(newest, "0.10.0") == "Earlier updates"
+    assert updates.others_title(updates.others(all, "0.9.0"), "0.9.0") == "Other updates"
+}
+
+test "the day of a page" {
+    for text in ["2027-01-15", "2027-1-15", " 2027-001-15 ", "2027/01/15", "2027.01.15", "2027 01 15", "\n2027 - 01 - 15", "2027\n-01\u{200e}-15", "2027/-01./15", "2027\u{3000}01,15", "2027 --01-\u{202a}15", "٢٠٢٧-٠١-١٥"] {
+        let .Some(day) = updates.read_day(text) else {
+            assert false
+            return
+        }
+        assert updates.english_day(day) == "January 15, 2027"
+    }
+    for bad in ["", "20270115", "2027-01", "2027-13-01", "2027-00-01", "2027-01-32", "2027-02-29", "2027-01-15x", "0-01-15", "+2027-01-15", "2027‐01‐15", "2027\u{200b}01-15", "2027\u{200e}01-15", "2027--01-15", "2027- -01-15", "144684-01-15", "January 15"] {
+        assert updates.read_day(bad).is_none()
+    }
+    assert updates.read_day("2028-02-29").is_some() && updates.read_day("144683-12-31").is_some()
+}

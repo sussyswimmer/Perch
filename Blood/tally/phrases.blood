@@ -1,0 +1,226 @@
+/// The phrases of percentages and proportions, tried before plain arithmetic: "50 as a % of $$300",
+/// "20 is 10% of what", "50 to 75 is what %", "if 20 is 30%, what is 60%"; then the functions and the
+/// questions about dates.
+namespace tally
+
+@derive(Copy)
+priv enum Part {
+    /// Any expression.
+    Any
+    /// An expression that is a percentage.
+    Share
+    Word(Keyword)
+    Sign
+    X
+    Divide
+    /// Any unit, which the rule gets as one of it: the "days" of "days between".
+    Unit
+}
+
+/// How a share stands to the whole: 20% of it, 20% on top of it, 20% taken off it.
+@derive(Copy, Eq, Show)
+priv enum Side { Of, On, Off }
+
+/// What a phrase works out from its slots, in order.
+@derive(Copy, Eq, Show)
+priv enum Answer {
+    Proportion, SameShare
+    /// The first over the second, as a percentage.
+    Percentage(Side)
+    Multiple
+    /// What the first is a share of, and the same with the share written first.
+    Whole(Side), WholeAfter(Side)
+    /// From the first to the second.
+    Change, ChangeTimes
+    Remainder, Larger, Smaller, Half, Midpoint, Random, Divisor, CommonMultiple, Permutations, Combinations, Clamp
+    Between, Since, Until, After, Before, Ago, Span, Workdays
+}
+
+priv struct Rule {
+    parts: Vec<Part>
+    /// The words of the rule, one bit each.
+    words: u64
+    answer: Answer
+}
+
+/// In the order they are tried: the first that fits wins. `_` is any expression, `_%` a percentage,
+/// `#` a unit, `%` the sign on its own, and a bar stands between words that may take each other's place.
+priv const PHRASES: [(str, Answer); 42] = [
+    ("_ is to _ as _ is to what", .Proportion)
+    ("if _ is _% what is _%", .SameShare)
+    ("_ as % of _", .Percentage(.Of)), ("_ as % on _", .Percentage(.On)), ("_ as % off _", .Percentage(.Off))
+    ("_ as x of _", .Multiple)
+    ("_ is _% of what", .Whole(.Of)), ("_ is _% off what", .Whole(.Off)), ("_ is _% on what", .Whole(.On))
+    ("_% of what is _", .WholeAfter(.Of)), ("_% on what is _", .WholeAfter(.On)), ("_% off what is _", .WholeAfter(.Off))
+    ("_ is what % of _", .Percentage(.Of)), ("_ is what % off _", .Percentage(.Off)), ("_ is what % on _", .Percentage(.On))
+    ("_ to _ is what %", .Change), ("_ to _ as %", .Change)
+    ("_ to _ is what x", .ChangeTimes), ("_ to _ as x", .ChangeTimes)
+    ("remainder of _ / _", .Remainder)
+    ("larger|largest|bigger|biggest|greater|max|maximum of _ and _", .Larger)
+    ("smaller|smallest|lesser|minimum of _ and _", .Smaller)
+    ("half of _", .Half)
+    ("midpoint between|of _ and _", .Midpoint)
+    ("random number between _ and _", .Random), ("random between _ and _", .Random)
+    ("gcd|gcf|hcf of _ and _", .Divisor)
+    ("lcm of _ and _", .CommonMultiple)
+    ("_ permutation|permutations|npr _", .Permutations)
+    ("_ combination|combinations|choose|ncr _", .Combinations)
+    ("clamp _ between _ and _", .Clamp)
+    ("# between _ and _", .Between), ("# from _ to _", .Between)
+    ("# since _", .Since)
+    ("_ from _", .After), ("_ after _", .After)
+    ("_ before _", .Before)
+    ("_ ago", .Ago)
+    ("_ to _", .Span)
+    ("# until|till|til _", .Until)
+    ("workdays|weekdays between _ and _", .Workdays), ("workdays|weekdays from _ to _", .Workdays)
+]
+
+priv fn bit(k: Keyword) -> u64 { 1u64 << k.tag() }
+
+priv fn part_of(piece: str) -> Part {
+    match piece {
+        "_" => .Any
+        "_%" => .Share
+        "%" => .Sign
+        "x" => .X
+        "/" => .Divide
+        "#" => .Unit
+        _ => if KEYWORDS.lookup(piece) is .Some(word) { .Word(word) } else { .Any }
+    }
+}
+
+priv fn rules() -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    for (text, answer) in PHRASES {
+        // One rule for each of the words between bars.
+        let ways: Vec<Vec<Part>> = [[]]
+        for piece in move std.text.split(text, " ") {
+            let longer: Vec<Vec<Part>> = []
+            for choice in move std.text.split(piece, "|") {
+                for start in ways {
+                    let parts = start.clone()
+                    parts.push(part_of(choice))
+                    longer.push(parts)
+                }
+            }
+            ways = longer
+        }
+        for parts in move ways {
+            let words: u64 = 0
+            for part in parts { if part is .Word(word) { words |= bit(word) } }
+            out.push(Rule { parts, words, answer })
+        }
+    }
+    out
+}
+
+priv const RULES: Vec<Rule> = rules()
+
+/// The answer of the first phrase that fits all the tokens.
+priv fn phrase(e: Engine, tokens: [Token], mut rng: std.rand.Rng) -> Option<Amount> {
+    let present: u64 = 0
+    for token in tokens { if token.kind is .Word(word) { present |= bit(word) } }
+    if present == 0 { return .None }
+    for rule in RULES {
+        if (rule.words & present) != rule.words { continue }
+        let slots: Vec<Amount> = []
+        if fill(e, rule.parts.view_of(), tokens, mut slots) && e.answer_of(rule.answer, slots.view_of(), mut rng) is .Some(found) {
+            return .Some(found)
+        }
+    }
+    .None
+}
+
+priv fn fits(part: Part, token: Token) -> bool {
+    match part {
+        .Word(word) => token.kind == Kind.Word(word)
+        .Sign => token.kind is .PercentSign
+        .X => token.x
+        .Divide => token.kind is .Op(.Divide)
+        .Unit => token.kind is .Unit(_)
+        .Any | .Share => false
+    }
+}
+
+/// Fills the slots of a rule, trying each split of the tokens between its words.
+priv fn fill(e: Engine, parts: [Part], tokens: [Token], mut slots: Vec<Amount>) -> bool {
+    if parts.is_empty() { return tokens.is_empty() }
+    if tokens.is_empty() { return false }
+    let (rest, count) = (parts[1..parts.len()], tokens.len())
+    if parts[0] is .Unit {
+        let .Unit(unit) = tokens[0].kind else { return false }
+        slots.push(e.amount(1.0, unit))
+        if fill(e, rest, tokens[1..count], mut slots) { return true }
+        slots.truncate(slots.len() - 1)
+        return false
+    }
+    if !(parts[0] is .Any | .Share) { return fits(parts[0], tokens[0]) && fill(e, rest, tokens[1..count], mut slots) }
+    for stop in 1..=count {
+        if rest.is_empty() { if stop != count { continue } } else if stop == count || !fits(rest[0], tokens[stop]) { continue }
+        let parser = Parser {}
+        let .Some(value) = parser.expression(e, tokens[0..stop]) else { continue }
+        if parts[0] is .Share && value.form != Form.Percent { continue }
+        slots.push(value)
+        if fill(e, rest, tokens[stop..count], mut slots) { return true }
+        slots.truncate(slots.len() - 1)
+    }
+    false
+}
+
+fn Side.factor(s: Side, share: f64) -> f64 {
+    match s {
+        .Of => share
+        .On => 1.0 + share
+        .Off => 1.0 - share
+    }
+}
+
+/// An amount divided by a plain factor.
+fn Engine.undone(e: Engine, a: Amount, factor: f64) -> Option<Amount> { if factor == 0.0 { .None } else { .Some(e.scaled(a, 1.0 / factor)) } }
+
+/// What a phrase works out from its slots.
+fn Engine.answer_of(e: Engine, answer: Answer, s: [Amount], mut rng: std.rand.Rng) -> Option<Amount> {
+    match answer {
+        .Proportion => {
+            let k = e.ratio(s[1], s[0])?
+            .Some(e.scaled(s[2], k))
+        }
+        .SameShare => if s[1].base == 0.0 { .None } else { .Some(e.scaled(s[0], s[2].base / s[1].base)) }
+        .Percentage(side) => {
+            let found = e.ratio(s[0], s[1])?
+            .Some(Amount.share(match side {
+                .Of => found
+                .On => found - 1.0
+                .Off => 1.0 - found
+            }))
+        }
+        .Multiple => .Some(Amount.times(e.ratio(s[0], s[1])?))
+        .Whole(side) => e.undone(s[0], side.factor(s[1].base))
+        .WholeAfter(side) => e.undone(s[1], side.factor(s[0].base))
+        .Change => .Some(Amount.share(e.ratio(s[1], s[0])? - 1.0))
+        .ChangeTimes => .Some(Amount.times(e.ratio(s[1], s[0])?))
+        .Remainder => e.combine(s[0], s[1], .Mod)
+        .Larger => pick(s[0], s[1], true)
+        .Smaller => pick(s[0], s[1], false)
+        .Half => if s[0].moment is .None { .Some(e.scaled(s[0], 0.5)) } else { .None }
+        .Midpoint => {
+            let both = e.add(s[0], s[1], false)?
+            if both.moment is .None { .Some(e.scaled(both, 0.5)) } else { .None }
+        }
+        .Random => random_between(s[0], s[1], mut rng)
+        .Divisor => divisor(s[0], s[1], false)
+        .CommonMultiple => divisor(s[0], s[1], true)
+        .Permutations => arrangements(s[0], s[1], true)
+        .Combinations => arrangements(s[0], s[1], false)
+        .Clamp => clamp(s[0], s[1], s[2])
+        .Between => e.between(s[1], s[2], s[0], true)
+        .Since => e.between(s[1], e.today(), s[0], false)
+        .Until => e.between(e.today(), s[1], s[0], false)
+        .After => e.shifted(s[1], s[0], 1.0)
+        .Before => e.shifted(s[1], s[0], -1.0)
+        .Ago => e.ago(s[0])
+        .Span => if s[0].moment is .Some(_) && s[1].moment is .Some(_) { e.span(s[0], s[1]) } else { .None }
+        .Workdays => e.workdays(s[0], s[1])
+    }
+}

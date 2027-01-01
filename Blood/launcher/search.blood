@@ -1,0 +1,184 @@
+/// The rows for what is typed when no page is open, and the rows before anything is typed.
+namespace launcher
+
+/// What the search over everything looks through. Read again each time the launcher opens.
+pub struct Pool {
+    /// The entries that are switched on.
+    pub entries: Vec<Entry> = []
+    pub apps: Vec<App> = []
+    /// The paths of the apps that are open.
+    pub running: Vec<str> = []
+}
+
+/// What other parts found for the same words.
+pub struct Found {
+    pub answer: Option<Answer> = .None
+    /// Everything that listens on a port.
+    pub ports: Vec<Port> = []
+    /// From `file_rows`.
+    pub files: Vec<Row> = []
+    /// The clipboard history, the last copy first.
+    pub clips: Vec<Clip> = []
+}
+
+priv const RESULTS: str = "Results"
+priv const COMMANDS: str = "Commands"
+priv const MOST_EMOJI_FOUND: u64 = 9
+priv const MOST_HITS: u64 = 9
+priv const MOST_FILES: u64 = 4
+priv const MOST_CLIPS: u64 = 2
+priv const MOST_SEARCHES: u64 = 3
+/// An app comes before a command of the same worth.
+priv const APP_BONUS: i64 = 6
+/// A keyword in front is a clear wish, so its search comes first.
+priv const KEYWORD_SCORE: i64 = 1000
+
+/// The rows for what was typed. With nothing typed `home_rows` has them.
+pub fn search(typed: str, kit: Kit, pool: Pool, emoji: [Emoji], found: Found, memory: Memory, now: f64) -> Vec<Row> {
+    let text = trim(typed)
+    if starts(text, "?") && kit.model is .Some(model) {
+        // A question mark in front: the rest goes to the AI model.
+        let question = trim(after(text, 1))
+        if question == "" { return [] }
+        return [Row { id: "ask", section: "Ask", title: "Ask ${model}", detail: question.clone(), kind: "AI", icon: tile("sparkles", PURPLE), target: .Ask(question) }]
+    }
+    if starts(text, ":") && count(text) >= 2 && memory.is_on(Page.Emoji.id()) {
+        return [emoji_row(e, "Emoji", "Emoji") for e in find_emoji(emoji, after(text, 1), MOST_EMOJI_FOUND)]
+    }
+    let out: Vec<Row> = []
+    if found.answer is .Some(a) {
+        out.push(Row { id: "answer", section: "Calculator", title: a.text.clone(), detail: a.detail.clone(), icon: .Symbol("equal"), target: .Answer(a.clone()) })
+    }
+    if memory.is_on(UTILITIES) {
+        if timer_length(text) is .Some(seconds) {
+            out.push(Row { id: "timer", section: "Timer", title: "Start ${spoken(seconds)} Timer", detail: "Chimes when it is done", kind: "Timer", icon: tile("timer", AMBER), target: .Action("timer.${seconds}") })
+        }
+        if port_in(text) is .Some(port) { for p in found.ports { if p.port == port { out.push(p.row()) } } }
+    }
+    for row in best(text, kit, pool, memory, now) { out.push(row.clone()) }
+    for row in found.files[0..std.num.min(MOST_FILES, found.files.len())] { out.push(row.clone()) }
+    if kit.clipboard && kit.history && count(text) >= 2 { add_clips(mut out, text, found.clips) }
+    if count(text) >= 2 { add_uses(mut out, text, kit, memory) }
+    out
+}
+
+/// The quicklink whose keyword was typed, then the entries and apps that match, the best first.
+priv fn best(text: str, kit: Kit, pool: Pool, memory: Memory, now: f64) -> Vec<Row> {
+    let query = lower(text)
+    let hits: Vec<(i64, str, Row)> = []
+    if find_shortcut(kit.links, text) is .Some((link, words)) && memory.is_on("link.${link.id}") {
+        let title = "Search ${link.name} for “${words}”"
+        let row = Row { id: "web.${link.id}", section: RESULTS.clone(), title: title.clone(), kind: "Quicklink", icon: link_icon(true), target: .Quicklink(link.clone(), .Some(words.clone())) }
+        hits.push((KEYWORD_SCORE, lower(title), row))
+    }
+    for e in pool.entries {
+        if score(query, e.title, e.keywords, memory.aliases.get_cloned(e.id)) is .Some(n) { hits.push((n + memory.weight(e.id, now), lower(e.title), e.row(RESULTS))) }
+    }
+    for a in pool.apps {
+        let id = "app.${a.path}"
+        if score(query, a.name, [], memory.aliases.get_cloned(id)) is .Some(n) { hits.push((n + APP_BONUS + memory.weight(id, now), lower(a.name), pool.app_row(a.path, a.name, RESULTS))) }
+    }
+    hits.sort_by({ a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { order(a.1, b.1) } })
+    [h.2.clone() for h in hits[0..std.num.min(MOST_HITS, hits.len())]]
+}
+
+priv fn add_clips(mut out: Vec<Row>, text: str, clips: [Clip]) {
+    let added: u64 = 0
+    for c in clips {
+        if added == MOST_CLIPS { return }
+        if c.kind != .Text && c.kind != .Code && c.kind != .Link && c.kind != .Color { continue }
+        if !holds_any_case(c.text ?? "", text) { continue }
+        out.push(Row { kind: c.kind.title(), ..c.row("Clipboard") })
+        added += 1
+    }
+}
+
+/// What else the words can be used for.
+priv fn add_uses(mut out: Vec<Row>, text: str, kit: Kit, memory: Memory) {
+    let section = "Use “${first(text, 32)}” with…"
+    let searches: u64 = 0
+    for link in kit.links {
+        if searches == MOST_SEARCHES || !link.is_search() || !memory.is_on("link.${link.id}") { continue }
+        let id = "web.${link.id}"
+        if out.any({ r => r.id == id }) { continue }
+        out.push(Row { id: "use.${link.id}", section: section.clone(), title: "Search ${link.name}", kind: "Quicklink", icon: link_icon(true), target: .Quicklink(link.clone(), .Some(text.clone())) })
+        searches += 1
+    }
+    if memory.is_on(Page.Files.id()) {
+        let page = Page.Files.info()
+        out.push(Row { id: "use.files", section: section.clone(), title: "Search Files", kind: "Command", icon: tile(page.symbol, page.tint), target: .Action("files.query") })
+    }
+    if kit.model is .Some(model) {
+        out.push(Row { id: "use.ask", section: section.clone(), title: "Ask ${model}", kind: "AI", icon: tile("sparkles", PURPLE), target: .Ask(text.clone()) })
+    }
+    if kit.swoop && memory.is_on("act.swoop.ask") {
+        out.push(Row { id: "use.swoop", section: section.clone(), title: "Ask Swoop", kind: "Command", icon: tile("cursorarrow.motionlines", ORANGE), target: .Action("swoop.query") })
+    }
+}
+
+fn Port.row(p: Port) -> Row {
+    Row {
+        id: "port.${p.pid}.${p.port}", section: "Port ${p.port}", title: "Quit ${p.command}", detail: "Process ${p.pid} on ${p.address}", kind: "Port"
+        icon: tile("bolt.horizontal.circle.fill", RED), target: .Action("port.${p.port}.${p.pid}")
+    }
+}
+
+fn Pool.app_row(p: Pool, path: str, name: str, section: str) -> Row {
+    Row { id: "app.${path}", section: section.clone(), title: name.clone(), kind: "Application", icon: .File(path.clone()), target: .Open(path.clone()), running: p.running.contains(path) }
+}
+
+/// The row for an id that was kept: a favorite, a hot key, a thing used often. `shown` gives the name
+/// Finder shows for the app at a path, and nothing when no file is there.
+pub fn Pool.row(p: Pool, id: str, section: str, shown: |str| -> Option<str>) -> Option<Row> {
+    if starts(id, "app.") {
+        let path = after(id, 4)
+        let name = shown(path)?
+        return .Some(p.app_row(path, app_name(name), section))
+    }
+    for e in p.entries { if e.id == id { return .Some(e.row(section)) } }
+    .None
+}
+
+// Before anything is typed
+
+priv const QUICK: [str; 8] = ["page.clipboard", "page.files", "page.emoji", "act.chat", "page.schedule", "act.notes.toggle", "page.windows", "page.quicklinks"]
+priv const CORE: [str; 7] = ["page.menu", "page.quicklinks", "page.windows", "feature.tool.color", "act.util.password", "act.quicklink.new", "act.notes.new"]
+/// The codes of the keys 1 to 6.
+priv const DIGIT_KEYS: [u32; 6] = [18, 19, 20, 21, 23, 22]
+priv const MOST_RANKED: u64 = 14
+priv const MOST_SUGGESTED: u64 = 6
+
+/// The commands ⌘ 1 to ⌘ 6 open, in this order, as far as each is switched on.
+pub fn quick_rows(pool: Pool) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for id in QUICK { if out.len() < DIGIT_KEYS.len() && pool.row(id, COMMANDS, { _ => .None }) is .Some(row) { out.push(row) } }
+    out
+}
+
+/// The place in `quick_rows` that a key stands for while ⌘ is held and nothing is typed.
+pub fn quick_place(code: u32) -> Option<u64> { DIGIT_KEYS.find_index({ k => k == code }) }
+
+/// The digit after ⌘ that opens a row, while nothing is typed.
+pub fn quick_number(quick: [Row], id: str) -> Option<u64> { .Some(quick.find_index({ r => r.id == id })? + 1) }
+
+/// What shows before anything is typed: the favorites, a call about to start, the things used most,
+/// then the core commands. `next` comes from `Schedule.up_next`.
+pub fn home_rows(pool: Pool, next: Option<Event>, here: almanac.Here, memory: Memory, shown: |str| -> Option<str>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let seen: Vec<str> = []
+    for id in memory.favorites { add_kept(mut out, mut seen, pool, id, "Favorites", shown) }
+    if memory.is_on(Page.Schedule.id()) && next is .Some(e) {
+        out.push(Row { id: "next.${e.id}", section: "Up Next", title: e.title.clone(), detail: when(here, e), kind: "Join", icon: tile("video.fill", GREEN), target: .Event(e.clone()) })
+    }
+    let most = out.len() + MOST_SUGGESTED
+    for id in memory.most_used(MOST_RANKED, here.now) { if out.len() < most { add_kept(mut out, mut seen, pool, id, "Suggestions", shown) } }
+    for id in QUICK { add_kept(mut out, mut seen, pool, id, COMMANDS, shown) }
+    for id in CORE { add_kept(mut out, mut seen, pool, id, COMMANDS, shown) }
+    out
+}
+
+/// Adds the row for an id, unless it is there already or there is no such thing any more.
+priv fn add_kept(mut out: Vec<Row>, mut seen: Vec<str>, pool: Pool, id: str, section: str, shown: |str| -> Option<str>) {
+    if seen.any({ s => same(s, id) }) { return }
+    if pool.row(id, section, shown) is .Some(row) { out.push(row); seen.push(id.clone()) }
+}

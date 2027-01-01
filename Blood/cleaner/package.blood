@@ -1,0 +1,3 @@
+/// What the cleaner may remove, what it must never touch, and which files belong to an app. It only
+/// reads folders; removing is done elsewhere.
+Package { name: "cleaner", version: "0.1.0" }

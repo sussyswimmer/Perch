@@ -1,0 +1,106 @@
+/// Which range is going, how far along it is, and which one comes next.
+namespace daylight
+
+/// One stretch of time a range covers: real instants, worked out from the clock times of one day.
+@derive(Eq, Show)
+pub struct Occurrence {
+    pub range: str
+    pub name: str
+    pub start: std.time.Timestamp
+    pub end: std.time.Timestamp
+}
+
+/// The range in progress at one moment.
+@derive(Eq, Show)
+pub struct Now {
+    pub range: str
+    pub name: str
+    pub start: std.time.Timestamp
+    pub end: std.time.Timestamp
+    /// Share of the range that has passed, 0 to 1.
+    pub fraction: f64
+}
+
+/// Seconds from one instant to a later one.
+pub fn seconds_between(from: std.time.Timestamp, to: std.time.Timestamp) -> f64 {
+    std.time.between(from, to).to_seconds_f64()
+}
+
+/// Seconds left.
+pub fn Now.left(now: Now) -> f64 { seconds_between(now.start, now.end) * (1.0 - now.fraction) }
+
+/// Seconds done.
+pub fn Now.done(now: Now) -> f64 { seconds_between(now.start, now.end) * now.fraction }
+
+/// The stretches the enabled ranges cover that start on the days `first` to `last`, counted from the
+/// day `t` is in.
+pub fn occurrences(zone: time.TimeZone, ranges: [Range], t: std.time.Timestamp, first: i64, last: i64) -> Vec<Occurrence> {
+    let today = start_of_day(zone, t)
+    let found: Vec<Occurrence> = []
+    for ahead in first..last + 1 {
+        let day = add_days(zone, today, ahead)
+        let weekday = weekday_at(zone, day)
+        for range in ranges {
+            if !range.enabled { continue }
+            let .Some(span) = range.span(weekday) else { continue }
+            let .Some(start) = moment(zone, span.start, day) else { continue }
+            let end_day = if span.overnight() { add_days(zone, day, 1) } else { day }
+            let .Some(end) = moment(zone, span.end, end_day) else { continue }
+            if end.ns <= start.ns { continue }
+            found.push(Occurrence { range: range.id.clone(), name: range.name.clone(), start, end })
+        }
+    }
+    found
+}
+
+/// A clock time on a day. A change of the clock on that day moves it the way a wall clock moves.
+priv fn moment(zone: time.TimeZone, at: ClockTime, day: std.time.Timestamp) -> Option<std.time.Timestamp> {
+    if at.hour == 0 && at.minute == 0 { return .Some(start_of_day(zone, day)) }
+    at_clock(zone, day, at.hour, at.minute)
+}
+
+priv fn OneOff.occurrence(one: OneOff) -> Occurrence {
+    Occurrence { range: one.id.clone(), name: one.name.clone(), start: one.start, end: one.end }
+}
+
+/// The one that started last among those going at `t`, and the first of those that started together.
+priv fn latest(all: [Occurrence], t: std.time.Timestamp) -> Option<Occurrence> {
+    let pick: Option<Occurrence> = .None
+    for o in all {
+        if o.start.ns > t.ns || t.ns >= o.end.ns { continue }
+        if pick is .Some(p) && p.start.ns >= o.start.ns { continue }
+        pick = .Some(o.clone())
+    }
+    pick
+}
+
+/// The range in progress at `t`. A one-off range comes first. Among the rest the one that started last
+/// wins, and on the same start the one higher in the list.
+pub fn current(zone: time.TimeZone, t: std.time.Timestamp, ranges: [Range], one_offs: [OneOff]) -> Option<Now> {
+    let picked = latest([o.occurrence() for o in one_offs], t)
+    // Yesterday's ranges count: 21:00 to 02:00 is still going at 01:00.
+    if picked is .None { picked = latest(occurrences(zone, ranges, t, -1, 1), t) }
+    let .Some(o) = picked else { return .None }
+    let length = seconds_between(o.start, o.end)
+    let fraction = if length > 0.0 { (seconds_between(o.start, t) / length).max(0.0).min(1.0) } else { 1.0 }
+    .Some(Now { range: o.range.clone(), name: o.name.clone(), start: o.start, end: o.end, fraction })
+}
+
+/// The range that starts next after `t`, one-off ranges included. A week and a day ahead is far enough
+/// for a range that is on one weekday only.
+pub fn upcoming(zone: time.TimeZone, t: std.time.Timestamp, ranges: [Range], one_offs: [OneOff]) -> Option<Occurrence> {
+    let all = occurrences(zone, ranges, t, 0, 8)
+    for one in one_offs { all.push(one.occurrence()) }
+    let pick: Option<Occurrence> = .None
+    for o in all {
+        if o.start.ns <= t.ns { continue }
+        if pick is .Some(p) && p.start.ns <= o.start.ns { continue }
+        pick = .Some(o.clone())
+    }
+    pick
+}
+
+/// When the next range starts after `t`.
+pub fn next_start(zone: time.TimeZone, t: std.time.Timestamp, ranges: [Range]) -> Option<std.time.Timestamp> {
+    match upcoming(zone, t, ranges, []) { .Some(o) => .Some(o.start), .None => .None }
+}

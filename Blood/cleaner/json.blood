@@ -1,0 +1,107 @@
+/// Reading what a command answers in JSON, as strictly as Foundation does: one bad letter anywhere and
+/// the whole answer counts for nothing.
+namespace cleaner
+
+const DEEPEST_JSON: u64 = 512
+
+/// The code of the \uXXXX escape at `at`, or 0.
+priv fn escaped(text: str, at: u64) -> u64 {
+    if at + 6 > text.len() || text.byte(at) != '\\' || text.byte(at + 1) != 'u' { return 0 }
+    let code: u64 = 0
+    for i in 2u64..6 { code = code * 16 + (std.enc.hex_nibble(text.byte(at + i)) ?? 0).to_u64() }
+    code
+}
+
+/// True when every \u escape that is half a character has its other half behind it.
+priv fn halves_match(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) != '\\' {
+            at += 1
+            continue
+        }
+        let unit = escaped(text, at)
+        if unit >= 0xdc00 && unit <= 0xdfff { return false }
+        if unit >= 0xd800 && unit <= 0xdbff {
+            let other = escaped(text, at + 6)
+            if other < 0xdc00 || other > 0xdfff { return false }
+            at += 12
+            continue
+        }
+        at += 2
+    }
+    true
+}
+
+/// True when every number has a size a Double can hold.
+priv fn numbers_fit(value: std.json.Value) -> bool {
+    match value {
+        .Number { value: number } => (std.num.parse_f64(number.text) catch { _ => std.f64.INFINITY }).is_finite()
+        .List { items } => items.view_of().all({ x => numbers_fit(x) })
+        .Object { values, .. } => values.view_of().all({ x => numbers_fit(x) })
+        _ => true
+    }
+}
+
+/// The JSON in a text, or none when any of it is malformed.
+fn read_json(text: str) -> Option<std.json.Value> {
+    let value = std.json.decode_value_bytes(std.bytes.of_str(text), DEEPEST_JSON) catch { _ => return .None }
+    if halves_match(text) && numbers_fit(value) { .Some(value) } else { .None }
+}
+
+/// The member of an object with this name. The last one counts when it comes twice.
+fn member(value: std.json.Value, name: str) -> Option<std.json.Value> { try value.get(name) }
+
+fn text_at(value: std.json.Value, name: str) -> Option<str> {
+    let found = member(value, name) ?? return .None
+    found.as_str()
+}
+
+fn items_of(value: std.json.Value) -> Option<Vec<std.json.Value>> {
+    match value { .List { items } => .Some(items.view_of().to_vec()), _ => .None }
+}
+
+/// The objects in a list. A list that holds anything else counts as none.
+fn objects_of(value: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let items = items_of(value) ?? return .None
+    if items.all({ x => x.is_object() }) { .Some(items) } else { .None }
+}
+
+/// The identifiers of the simulators in what `simctl list -j devices unavailable` prints.
+pub fn simulator_ids(output: str) -> Vec<str> {
+    let root = read_json(output) ?? return []
+    let groups = member(root, "devices") ?? return []
+    let .Object { values, .. } = groups else { return [] }
+    let out: Vec<str> = []
+    for group in values.view_of() {
+        for device in objects_of(group) ?? return [] { if text_at(device, "udid") is .Some(id) { out.push(id) } }
+    }
+    out
+}
+
+/// The file names of the apps Homebrew installed, each with the name of its cask, from what
+/// `brew info --cask --json=v2 --installed` prints. Warnings may come before the JSON.
+pub fn casks_in(output: str) -> std.Map<str, str> {
+    let out: std.Map<str, str> = std.Map.new()
+    let start = output.find("{") catch { _ => return out }
+    let root = read_json(output[start..output.len()]) ?? return out
+    let list = objects_of(member(root, "casks") ?? return out) ?? return out
+    for cask in list {
+        let token = text_at(cask, "token") ?? continue
+        for artifact in objects_of(member(cask, "artifacts") ?? continue) ?? continue {
+            for entry in items_of(member(artifact, "app") ?? continue) ?? continue {
+                if app_name(entry) is .Some(name) { out.insert(same_form(last_part(name)), token.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// "Name.app", or ["Name.app", {"target": "Other Name.app"}] for an app that gets another name.
+priv fn app_name(entry: std.json.Value) -> Option<str> {
+    if entry.as_str() is .Some(name) { return .Some(name) }
+    let pair = items_of(entry) ?? return .None
+    if pair.is_empty() { return .None }
+    if text_at(pair[pair.len() - 1], "target") is .Some(name) { return .Some(name) }
+    pair[0].as_str()
+}

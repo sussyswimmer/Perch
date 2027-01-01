@@ -1,0 +1,148 @@
+/// The calendar: days, months and years as people count them, in the time zone of the caller. An
+/// instant is held as seconds since 1970.
+///
+/// Days before 15 October 1582 are counted in the Julian calendar, as the system counts them.
+namespace almanac
+
+/// The parts of the calendar a date moves by.
+@derive(Copy, Eq, Show)
+pub enum Step { Days, Weeks, Months, Years }
+
+/// A day of the calendar. The year before the year 1 is 0.
+@derive(Copy, Eq, Show)
+pub struct Civil {
+    pub year: i64
+    /// January is 1.
+    pub month: i64
+    pub day: i64
+}
+
+/// The first day of the Gregorian calendar, 15 October 1582, counted from 1 January 1970.
+priv const REFORM: i64 = -141427
+
+pub const DAY_SECONDS: i64 = 86400
+
+/// Instants past these, about 5.8 million years away, have no date of their own and count as the last
+/// or the first one there is.
+pub const LATEST: f64 = 183882168921600.0
+pub const EARLIEST: f64 = -184303902528000.0
+
+/// The day a number of days after 1 January 1970.
+pub fn Civil.from_days(days: i64) -> Civil {
+    let shifted: i64 = days + 719468
+    let (year, of_year): (i64, i64) = if days >= REFORM {
+        let era = shifted.div_floor(146097)
+        let of_era = shifted - era * 146097
+        let year = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+        (year + era * 400, of_era - (365 * year + year / 4 - year / 100))
+    } else {
+        let julian: i64 = shifted + 2
+        let cycle = julian.div_floor(1461)
+        let of_cycle = julian - cycle * 1461
+        let year = (of_cycle - of_cycle / 1460) / 365
+        (year + cycle * 4, of_cycle - 365 * year)
+    }
+    // The year starts in March here, so that a leap day is its last.
+    let month = (5 * of_year + 2) / 153
+    let day = of_year - (153 * month + 2) / 5 + 1
+    let from_january = if month < 10 { month + 3 } else { month - 9 }
+    Civil { year: if from_january <= 2 { year + 1 } else { year }, month: from_january, day }
+}
+
+/// Days from 1 January 1970 to a day. Months past December run on into later years.
+pub fn Civil.days(c: Civil) -> i64 {
+    let months = c.month - 1
+    let year = c.year + months.div_floor(12)
+    let month = months.rem_floor(12) + 1
+    if month <= 2 { year -= 1 }
+    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + c.day - 1
+    let era = year.div_floor(400)
+    let of_era = year - era * 400
+    let gregorian = era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+    if gregorian >= REFORM { return gregorian }
+    year * 365 + year.div_floor(4) + of_year - 719470
+}
+
+/// How many days a month has.
+pub fn month_length(year: i64, month: i64) -> i64 {
+    Civil { year, month: month + 1, day: 1 }.days() - Civil { year, month, day: 1 }.days()
+}
+
+/// An instant as the clock on the wall shows it.
+@derive(Copy, Eq, Show)
+pub struct Wall {
+    /// Days since 1 January 1970.
+    pub day: i64
+    /// Since midnight.
+    pub second: i64
+    /// The part of a second left over.
+    pub rest: f64
+}
+
+pub fn offset(zone: time.TimeZone, second: i64) -> i64 { zone.offset_at(second).offset_secs.to_i64() }
+
+pub fn wall(zone: time.TimeZone, at: f64) -> Wall {
+    let at = at.clamp(EARLIEST, LATEST)
+    let whole = at.floor()
+    let local = whole.to_i64() + offset(zone, whole.to_i64())
+    Wall { day: local.div_floor(DAY_SECONDS), second: local.rem_floor(DAY_SECONDS), rest: at - whole }
+}
+
+/// The instant a clock on the wall shows a time. Of a time that comes twice the first is taken, and
+/// a time that is skipped is read as if the clock had not been moved yet.
+pub fn instant(zone: time.TimeZone, day: i64, second: i64) -> i64 {
+    let local = day * DAY_SECONDS + second
+    let early = offset(zone, local - DAY_SECONDS)
+    let first = local - early
+    let late = offset(zone, first)
+    if late == early || offset(zone, local - late) != late { first } else { local - late }
+}
+
+/// The first instant of the day an instant is in, which is not midnight where the clock skips it.
+pub fn start_of_day(zone: time.TimeZone, at: f64) -> f64 { instant(zone, wall(zone, at).day, 0).to_f64() }
+
+/// An instant moved by days, weeks, months or years. The time of day stays, and a day past the end
+/// of a month becomes the last one.
+pub fn moved(zone: time.TimeZone, at: f64, span: Step, count: i64) -> f64 {
+    let now = wall(zone, at)
+    let day = match span {
+        .Days | .Weeks => {
+            let days = if span == Step.Weeks { count * 7 } else { count }
+            now.day + days + days_left_out(zone, at, at + (days * DAY_SECONDS).to_f64())
+        }
+        .Months | .Years => {
+            let from = Civil.from_days(now.day)
+            let months = from.year * 12 + from.month - 1 + if span == Step.Years { count * 12 } else { count }
+            let (year, month) = (months.div_floor(12), months.rem_floor(12) + 1)
+            Civil { year, month, day: std.num.min(from.day, month_length(year, month)) }.days()
+        }
+    }
+    instant(zone, day, now.second).to_f64() + now.rest
+}
+
+/// The day of the week of a day. Sunday is 1.
+pub fn week_day(day: i64) -> i64 { (day + 4).rem_floor(7) + 1 }
+
+/// The whole days from the start of one day to the start of another. A day the clock has moved
+/// past midnight starts late, so counting on from it comes out one short.
+pub fn days_between(zone: time.TimeZone, from: f64, to: f64) -> i64 {
+    let days = wall(zone, to).day - wall(zone, from).day - days_left_out(zone, from, to)
+    if days > 0 && moved(zone, from, .Days, days) > to { days - 1 } else { days }
+}
+
+/// Days a place left out of its calendar between two instants, as Samoa did in 2011. The system does
+/// not see them where the clock reads the same before and after.
+pub fn days_left_out(zone: time.TimeZone, from: f64, to: f64) -> i64 {
+    let change = offset(zone, to.floor().to_i64()) - offset(zone, from.floor().to_i64())
+    if change % DAY_SECONDS == 0 { change / DAY_SECONDS } else { 0 }
+}
+
+pub fn padded(value: i64, width: u64) -> str {
+    let out = ""
+    for _ in std.text.i64_len(value)..width { out.push("0") }
+    out.push_i64(value)
+    out
+}
+
+/// The year as it is written: years before the year 1 count back from 1.
+pub fn shown_year(year: i64) -> i64 { if year > 0 { year } else { 1 - year } }

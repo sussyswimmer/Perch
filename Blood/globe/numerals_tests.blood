@@ -1,0 +1,51 @@
+/// The numeral clock's face at a few times and sizes.
+namespace globe
+
+test "twelve, three, six and nine stand at the edges" {
+    let f = numeral_face(100.0, 100.0, Clock { hour: 3, minute: 0, second: 0 }, false, true)
+    assert [n.hour for n in f.numerals] == [12, 3, 6, 9]
+    assert close(f.numerals[0].middle.x, 50.0) && close(f.numerals[0].middle.y, 17.0)
+    assert close(f.numerals[1].middle.x, 83.0) && close(f.numerals[1].middle.y, 50.0)
+    assert close(f.font_size, 36.0)
+}
+
+test "a square face has its numerals further out" {
+    let round = numeral_face(100.0, 100.0, Clock { hour: 3, minute: 0, second: 0 }, false, true)
+    let square = numeral_face(100.0, 100.0, Clock { hour: 3, minute: 0, second: 0 }, false, false)
+    assert square.numerals[0].middle.y < round.numerals[0].middle.y
+    assert square.font_size > round.font_size
+}
+
+test "the hands point at the time" {
+    let f = numeral_face(100.0, 100.0, Clock { hour: 15, minute: 0, second: 30 }, true, true)
+    let quarter = numeral_face(100.0, 100.0, Clock { hour: 15, minute: 15, second: 0 }, false, true)
+    // Three hands with the seconds, two without.
+    assert f.hands.len() > quarter.hands.len()
+    // At a quarter past three the minute hand lies flat to the right.
+    let minute = quarter.hands[quarter.hands.len() - 1]
+    assert close(minute.to.y, 50.0) && minute.to.x > 50.0
+    // The seconds point down at half a minute.
+    let second = f.hands[f.hands.len() - 1]
+    assert close(second.to.x, 50.0) && second.to.y > 50.0
+}
+
+test "the slot of a hand lies inside it, and the numerals show past a dark rim" {
+    let f = numeral_face(100.0, 100.0, Clock { hour: 3, minute: 0, second: 0 }, false, true)
+    assert [h.tone for h in f.hands] == [Tone.Face, Tone.Ink, Tone.Hand, Tone.Face, Tone.Ink, Tone.Face]
+    assert close(f.hands[0].width, 11.5) && close(f.hands[1].width, 8.5) && close(f.hands[2].width, 3.06)
+    assert close(f.hands[2].from.x, 58.84) && close(f.hands[2].to.x, 73.4)
+    assert close(f.hub[0].width, 5.0) && close(f.hub[1].width, 2.2)
+}
+
+test "the date stands on a plate under the hub" {
+    let tag = date_tag(100.0, 100.0, 30.0, 10.0)
+    assert close(tag.x, 32.0) && close(tag.y, 60.0) && close(tag.width, 36.0) && close(tag.height, 12.2)
+    assert close(tag.middle().y, 66.1)
+    assert tag.tag_corner(4.0) == 4.0
+    assert close(tag.tag_corner(9.0), 6.1)
+}
+
+test "a small face has no date" {
+    assert numeral_face(83.9, 83.9, Clock { hour: 3, minute: 0, second: 0 }, false, true).date_size is .None
+    assert numeral_face(84.0, 84.0, Clock { hour: 3, minute: 0, second: 0 }, false, true).date_size is .Some(_)
+}

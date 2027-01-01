@@ -1,0 +1,231 @@
+/// The state of a license through each answer of the server, with receipts of a throwaway key pair.
+namespace license.license_tests
+
+const MAC: str = "0123456789abcdef0123456789abcdef"
+const NOW: f64 = 1_800_000_000.0
+const DAY: f64 = 86400.0
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+/// A receipt written at `iat` that lasts 30 days.
+priv fn receipt(iat: f64) -> str needs { crypto.Crypto } {
+    license.receipt_tests.sealed(license.receipt_tests.facts(iat.to_i64(), (iat + 30.0 * DAY).to_i64(), "null"), 1)
+}
+
+priv fn open(file: str, mark: Option<str>, now: f64) -> license.License needs { crypto.Crypto } {
+    license.License.open(.Some(bytes(file).view_of()), mark, MAC, license.receipt_tests.signer(1), now)
+}
+
+priv fn kept(text: str) -> str { "{\"key\":\"PERCH-A\",\"receipt\":\"${text}\",\"checkedAt\":1800000000}" }
+
+test "a key is taken, kept and read again" {
+    provide { crypto.Unaudited } {
+        let l = license.License.open(.None, .None, MAC, license.receipt_tests.signer(1), NOW)
+        assert !l.unlocked() && l.notice.is_none() && l.key == ""
+        let typed = license.begin_activation(" PERCH-A\n")
+        assert typed == Result.Ok("PERCH-A")
+        let text = receipt(NOW)
+        let (problem, acts) = l.finish_activation("PERCH-A", .Receipt { text: text.clone() }, NOW)
+        assert problem.is_none() && l.unlocked() && l.key == "PERCH-A"
+        assert acts.len() == 2 && acts[0] is .Unmark
+        let .Save { text: file } = acts[1] else {
+            assert false
+            return
+        }
+        assert file == "{\"key\":\"PERCH-A\",\"receipt\":\"${text}\",\"checkedAt\":1800000000.0}"
+        let again = open(file, .None, NOW + DAY)
+        assert again.unlocked() && again.key == "PERCH-A" && again.checked_at == NOW
+    }
+}
+
+test "what can go wrong when a key is entered" {
+    provide { crypto.Unaudited } {
+        for blank in ["", "  ", "\n\t"] { assert license.begin_activation(blank) == Result.Err("Enter a license key.") }
+        let unreadable = "This copy of Perch could not read the server's answer. Check the date on this Mac, or get the newest Perch."
+        let trouble = "The license server had a problem. Try again in a minute."
+        let answers: Vec<(license.Answer, str)> = [
+            (.Receipt { text: "" }, unreadable.clone()), (.Receipt { text: "a.b" }, unreadable.clone())
+            (.Receipt { text: receipt(NOW - 31.0 * DAY) }, unreadable.clone()), (.Receipt { text: receipt(NOW + 2.0 * DAY) }, unreadable.clone())
+            (.Receipt { text: license.receipt_tests.sealed(license.receipt_tests.facts(1_800_000_000, 1_900_000_000, "null"), 2) }, unreadable)
+            (.Done, trouble.clone()), (.Failed, trouble)
+            (.Unreachable, "Perch could not reach the license server. Check the connection and try again.")
+            (.Refused { error: "unknown" }, "That key is not valid. Check it and try again."), (.Refused { error: "invalid" }, "That key is not valid. Check it and try again.")
+            (.Refused { error: "revoked" }, "This key has been turned off."), (.Refused { error: "expired" }, "This key has ended.")
+            (.Refused { error: "devices" }, "This key is in use on as many Macs as it covers. Deactivate Perch on one of them, in Settings > General, then try again.")
+            (.Refused { error: "device" }, "This Mac was taken off the key. Activate again to put it back.")
+        ]
+        for (answer, words) in answers {
+            let l = license.License { device: MAC, signer: license.receipt_tests.signer(1) }
+            let (problem, acts) = l.finish_activation("PERCH-A", answer, NOW)
+            assert problem == Option.Some(words.clone()) && acts.is_empty() && !l.unlocked() && l.key == ""
+        }
+    }
+}
+
+test "a kept file that is missing, cut short or changed keeps Perch locked" {
+    provide { crypto.Unaudited } {
+        let file = kept(receipt(NOW))
+        assert open(file, .None, NOW).unlocked()
+        for end in 0..file.len() { assert !open(file[0..end].clone(), .None, NOW).unlocked() }
+        for bad in [
+            "", "null", "[]", "{}", std.text.replace(file, "\"PERCH-A\"", "5"), std.text.replace(file, "\"checkedAt\":1800000000", "\"checkedAt\":null")
+            std.text.replace(file, "PERCH-A\"", "PERCH-A\",\"notice\":5"), std.text.replace(file, "\"receipt\"", "\"Receipt\""), kept("")
+            kept(license.receipt_tests.sealed(license.receipt_tests.facts(1_800_000_000, 1_900_000_000, "null"), 2)), "${file}x"
+        ] {
+            assert !open(bad, .None, NOW).unlocked()
+        }
+        // What Foundation reads over: a mark at the start, and one comma too many at the end.
+        assert open("\u{feff}${file}", .None, NOW).unlocked() && open("${file[0..file.len() - 1]},}", .None, NOW).unlocked()
+        assert !open("${file[0..file.len() - 1]},,}", .None, NOW).unlocked()
+        // The file of another Mac.
+        assert !license.License.open(.Some(bytes(file).view_of()), .None, "ffffffffffffffffffffffffffffffff", license.receipt_tests.signer(1), NOW).unlocked()
+    }
+}
+
+test "a receipt that ran out locks Perch and says why" {
+    provide { crypto.Unaudited } {
+        let file = kept(receipt(NOW))
+        let away = "Perch could not reach the license server for 30 days. Connect to the internet and activate again."
+        assert open(file, .None, NOW + 30.0 * DAY - 1.0).unlocked()
+        let l = open(file, .None, NOW + 30.0 * DAY)
+        assert !l.unlocked() && l.notice == Option.Some(away.clone()) && l.key == "PERCH-A"
+        // A clock set back by more than a day gives the same words.
+        assert open(file, .None, NOW - 2.0 * DAY).notice == Option.Some(away)
+        let ended = kept(license.receipt_tests.sealed(license.receipt_tests.facts(1_800_000_000, 1_800_500_000, "1800500000"), 1))
+        assert open(ended, .None, 1_800_500_000.0).notice == Option.Some("This key has ended.")
+        // A reason in the file comes first.
+        assert open(std.text.replace(file, "}", ",\"notice\":\"Why.\"}"), .None, NOW + 40.0 * DAY).notice == Option.Some("Why.")
+    }
+}
+
+test "the mark holds the lock though a good receipt is on disk" {
+    provide { crypto.Unaudited } {
+        let file = kept(receipt(NOW))
+        let l = open(file, .Some("This key has been turned off."), NOW)
+        assert !l.unlocked() && l.notice == Option.Some("This key has been turned off.") && l.key == "PERCH-A"
+        assert !open(file, .Some(""), NOW).unlocked()
+        // A new receipt opens it again and clears the mark.
+        let (problem, acts) = l.finish_activation("PERCH-A", .Receipt { text: receipt(NOW) }, NOW)
+        assert problem.is_none() && acts[0] is .Unmark
+        assert l.unlocked()
+    }
+}
+
+test "the hourly look" {
+    provide { crypto.Unaudited } {
+        let l = open(kept(receipt(NOW)), .None, NOW)
+        assert l.look(NOW + 71_999.0) is .Fine
+        assert l.look(NOW + 72_000.0) is .Check
+        let .Locked { acts } = l.look(NOW + 30.0 * DAY) else {
+            assert false
+            return
+        }
+        let why = "Perch could not reach the license server for 30 days. Connect to the internet and activate again."
+        assert acts == [
+            license.Act.Mark { why: why.clone() }
+            license.Act.Save { text: "{\"key\":\"PERCH-A\",\"checkedAt\":1800000000.0,\"notice\":\"${why}\"}" }
+            license.Act.StopLooks, license.Act.Restart
+        ]
+        assert !l.unlocked() && l.notice == Option.Some(why)
+        assert l.look(NOW) is .Fine
+    }
+}
+
+test "the daily check" {
+    provide { crypto.Unaudited } {
+        let old = receipt(NOW)
+        let later = NOW + DAY
+        let l = open(kept(old), .None, NOW)
+        assert l.begin_check() == Result.Ok("PERCH-A")
+        assert l.begin_check() == Result.Err("no check: Perch is locked or a check is running")
+        let held = l.receipt.clone()
+        for (answer, line) in [
+            (license.Answer.Unreachable, "server not reached; the old receipt stays"), (license.Answer.Failed, "server problem; the old receipt stays")
+            (license.Answer.Done, "server problem; the old receipt stays"), (license.Answer.Receipt { text: "a.b" }, "the server's answer could not be read; the old receipt stays")
+        ] {
+            assert l.finish_check("PERCH-A", answer, later) == (line.clone(), [])
+            assert l.receipt == held && l.checked_at == NOW && !l.checking
+        }
+        let fresh = receipt(later)
+        assert l.finish_check("PERCH-A", .Receipt { text: fresh.clone() }, later) == ("renewed", [license.Act.Save { text: "{\"key\":\"PERCH-A\",\"receipt\":\"${fresh}\",\"checkedAt\":1800086400.0}" }])
+        assert l.checked_at == later && l.receipt != held
+        // The key was given back, or another was entered, meanwhile.
+        assert l.finish_check("PERCH-B", .Refused { error: "revoked" }, later).0 == "no change: the license was given up meanwhile"
+        assert l.unlocked()
+        l.restarts = false
+        let (line, acts) = l.finish_check("PERCH-A", .Refused { error: "revoked" }, later)
+        assert line == "locked: revoked" && acts.len() == 3 && acts[0] == license.Act.Mark { why: "This key has been turned off." } && acts[2] is .StopLooks
+        assert !l.unlocked() && l.key == "PERCH-A"
+        assert l.begin_check() == Result.Err("no check: Perch is locked or a check is running")
+    }
+}
+
+test "giving the seat back" {
+    provide { crypto.Unaudited } {
+        let l = open(kept(receipt(NOW)), .None, NOW)
+        let (offline, none) = l.finish_deactivation(.Unreachable)
+        assert offline == Option.Some("Perch could not reach the license server, so this Mac still holds its place on the key. Try again when you are online.")
+        assert none.is_empty() && l.unlocked()
+        assert l.finish_deactivation(.Failed).0 == Option.Some("The license server had a problem. Try again in a minute.") && l.unlocked()
+        // A key the server no longer knows is given up too.
+        assert l.finish_deactivation(.Refused { error: "unknown" }) == (Option.None, [license.Act.Remove, license.Act.Restart])
+        assert !l.unlocked() && l.key == "" && l.notice.is_none()
+    }
+}
+
+test "what the server is asked" {
+    assert license.request_body(.Activate, "PERCH-\"A\"", MAC, "Mac15,7") == "{\"action\":\"activate\",\"key\":\"PERCH-\\\"A\\\"\",\"device\":\"${MAC}\",\"model\":\"Mac15,7\"}"
+    assert license.request_body(.Check, "", "", "").starts_with("{\"action\":\"check\"") && license.request_body(.Deactivate, "", "", "").starts_with("{\"action\":\"deactivate\"")
+    // echo -n perch-device:TEST-UUID | sha256sum
+    assert license.device_id("TEST-UUID") == "9be0d63b4564e869620314bac2df59b1" && license.stand_in("me", .None) == "me@mac" && license.stand_in("me", .Some("desk")) == "me@desk"
+}
+
+test "what the server answers" {
+    for (text, answer) in [
+        ("{\"ok\":true,\"receipt\":\"a.b\"}", license.Answer.Receipt { text: "a.b" }), ("{\"ok\":true}", license.Answer.Done), ("{\"ok\":1}", license.Answer.Done)
+        ("{\"ok\":true,\"receipt\":5}", license.Answer.Done), ("{\"ok\":false,\"error\":\"revoked\",\"receipt\":\"a.b\"}", license.Answer.Refused { error: "revoked" })
+        ("{\"error\":\"devices\"}", license.Answer.Refused { error: "devices" }), ("{\"error\":\"server\"}", license.Answer.Failed), ("{\"ok\":\"true\"}", license.Answer.Failed)
+        ("{\"ok\":2}", license.Answer.Failed), ("{}", license.Answer.Failed), ("", license.Answer.Failed), ("<html>", license.Answer.Failed), ("[]", license.Answer.Failed)
+        ("{\"ok\":true,\"receipt\":\"a.b\"", license.Answer.Failed), ("{\"error\":5}", license.Answer.Failed)
+    ] {
+        assert license.read_answer(bytes(text).view_of()) == answer
+    }
+}
+
+test "a pasted or typed key is cleaned" {
+    for (text, key) in [
+        ("", ""), ("PERCH-A", "PERCH-A"), ("  PERCH-A \t\r\nmore", "PERCH-A"), ("\n\r\n\u{2028}PERCH-A\u{85}x", "PERCH-A"), ("   \nPERCH-A", ""), ("\u{a0}PERCH-A\u{3000}", "PERCH-A")
+    ] {
+        assert license.pasted_key(text) == key
+    }
+    let long = std.text.repeat("é", 70)
+    assert license.pasted_key(long) == std.text.repeat("é", 64)
+    assert license.typed_key("\n PERCH-A \u{2029}") == "PERCH-A" && license.typed_key("A\nB") == "A\nB"
+}
+
+test "what Settings and the command line say" {
+    provide { crypto.Unaudited } {
+        let l = open(kept(receipt(NOW)), .None, NOW)
+        assert l.title(false) == "Licensed to Zoë Test" && l.title(true) == "Licensed to Perch Demo"
+        assert l.caption(false, { d => license.english_day(d) }) == "No end date. Perch checks the license once a day."
+        assert l.status_line(0, { d => license.english_day(d) }) == "licensed to Zoë Test, key PERCH-7K2M4, receipt good until Feb 14, 2027, no end date"
+        assert l.can_deactivate(false, false) && !l.can_deactivate(true, false) && !l.can_deactivate(false, true)
+        let ends = open(kept(license.receipt_tests.sealed(license.receipt_tests.facts(1_800_000_000, 1_802_592_000, "1810000000"), 1)), .None, NOW)
+        assert ends.caption(false, { d => license.english_day(d) }) == "Ends May 10, 2027. Perch checks the license once a day."
+        assert ends.caption(true, { d => license.english_day(d) }) == "No end date. Perch checks the license once a day."
+        assert ends.status_line(-36_000, { d => license.english_day(d) }) == "licensed to Zoë Test, key PERCH-7K2M4, receipt good until Feb 13, 2027, key ends May 10, 2027"
+        let none = license.License { device: MAC, signer: "" }
+        assert none.title(false) == "No license" && none.caption(false, { d => license.english_day(d) }) == "Perch checks the license once a day." && none.status_line(0, { d => license.english_day(d) }) == "locked"
+        none.notice = .Some("This key has ended.")
+        assert none.status_line(0, { d => license.english_day(d) }) == "locked: This key has ended."
+    }
+    assert license.not_activated("No.") == "not activated: No." && license.deactivated(.None) == "deactivated" && license.deactivated(.Some("No.")) == "not deactivated: No."
+    assert license.can_activate(" A ", false) && !license.can_activate("  ", false) && !license.can_activate("A", true)
+}
+
+test "the flags of the checks" {
+    assert license.command(["Perch", "--license-activate", "PERCH-A"]) == Option.Some(license.Command.Activate { key: "PERCH-A" })
+    assert license.command(["Perch", "--license-activate"]).is_none() && license.command(["Perch"]).is_none()
+    assert license.command(["Perch", "--license-check", "--license-status"]) == Option.Some(license.Command.Status)
+    assert license.command(["Perch", "--license-shot", "/x"]) == Option.Some(license.Command.Pictures { folder: "/x" })
+}

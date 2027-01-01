@@ -1,0 +1,197 @@
+/// Dates at the edges: months of other lengths, clocks that change, years far away. The answers are
+/// those of the Swift app.
+namespace tally
+
+const NEW_YORK: str = "EST5EDT,M3.2.0,M11.1.0"
+const CAIRO: str = "EET-2EEST,M4.5.5/0,M10.5.4/24"
+
+/// A time zone from its rule alone, so the tests read no file: a zone file with no changes in it.
+fn zone_of(rule: str) -> time.TimeZone {
+    let half: Vec<u8> = [84, 90, 105, 102, 50]
+    for i in 5..44 { half.push(if i == 39 { 1 } else if i == 43 { 4 } else { 0 }) }
+    half.push_bytes([0u8, 0, 0, 0, 0, 0, 76, 77, 84, 0])
+    let file = half.clone()
+    file.append_cloned(half)
+    file.push(10)
+    file.push_bytes(rule)
+    file.push(10)
+    time.TimeZone.parse(file.view_of()) catch { _ => time.TimeZone.fixed(-43200, "BAD") }
+}
+
+/// The rows of a table that do not hold in a time zone, as [[wrong]] tells them.
+fn wrong_in(zone: str, table: str) -> str { wrong_among(zone_of(zone), table) }
+
+fn wrong_among(move zone: time.TimeZone, table: str) -> str {
+    let e = engine(true)
+    e.zone = zone
+    let out: Vec<str> = []
+    for line in std.text.split(table, "\n") {
+        let bar = std.text.find(line, " | ") ?? 0
+        if bar == 0 { continue }
+        let (input, want) = (line[0..bar].clone(), line[bar + 3..line.len()].clone())
+        let got = read(e, [input.clone()])[0].answer.clone() ?? "none"
+        if got != want { out.push("$input  ->  $got, expected $want") }
+    }
+    std.text.join(out, "\n")
+}
+
+const MONTHS: str = r#"
+Jan 31 2024 + 1 month | 29 February 2024
+Feb 29 2024 + 1 year | 28 February 2025
+Feb 29 2024 - 1 year | 28 February 2023
+6 months before March 31 2026 | 30 September 2025
+Jan 31 2024 - 23 months | 1 March 2022
+Jan 31 2024 - 47 months | 28 February 2020
+"#
+
+test "a date moved by months stays in its month, but for the calendar's own slips" {
+    assert wrong_in("UTC0", MONTHS) == ""
+    assert wrong_in(NEW_YORK, MONTHS) == ""
+}
+
+const CLOCKS: str = r#"
+March 8 2026 + 1 day | 9 March
+days between March 7 2026 and March 9 2026 | 2 days
+weeks between 1 Jan 2026 and 1 Feb 2026 | 4.43 weeks
+9am + 20 hours | 5:00 AM
+"#
+
+test "a day is a day where the clocks change" {
+    assert wrong_in(NEW_YORK, CLOCKS) == ""
+    assert wrong_in(CAIRO, CLOCKS) == ""
+}
+
+/// Cairo has no midnight on 24 April 2026: that day starts at one.
+const NO_MIDNIGHT: str = r#"
+April 23 2026 + 1 day | 24 April
+days between April 23 2026 and April 25 2026 | 2 days
+April 24 2026 + 3 hours | 24 April, 4:00 AM
+April 24 2026 - 2 hours | 23 April, 10:00 PM
+days between April 24 2026 and April 25 2026 | 0 days
+"#
+
+test "a day that starts at one in the morning" {
+    assert wrong_in(CAIRO, NO_MIDNIGHT) == ""
+}
+
+test "years far away are still dates" {
+    assert wrong_in("UTC0", "1150-05-23 - 29754723 months + 2 min | 22 April 2476714, 6:02 PM") == ""
+    assert wrong_in("UTC0", "today + 100000000 days | 20 February 275817, 12:00 AM") == ""
+    assert wrong_in(NEW_YORK, "today + 100000000 days | 19 February 275817, 11:00 PM") == ""
+}
+
+/// A number in a zone file, high byte first.
+fn big(value: i64, size: u64) -> Vec<u8> { [((value >> (8 * (size - 1 - i)).to_i64()) & 255).to_u8() for i in 0..size] }
+
+fn zone_header(changes: i64, kinds: i64) -> Vec<u8> {
+    let out: Vec<u8> = [84, 90, 105, 102, 50]
+    for _ in 5..32 { out.push(0) }
+    for count in [changes, kinds, 4] { out.append_cloned(big(count, 4)) }
+    out
+}
+
+/// A zone that is `first` seconds east of UTC until its clock is set: a zone file with these changes in it,
+/// each an instant and the seconds east of UTC from then on.
+fn zone_with_changes(first: i64, changes: [(i64, i64)]) -> time.TimeZone {
+    let file = zone_header(0, 1)
+    file.push_bytes([0u8, 0, 0, 0, 0, 0, 76, 77, 84, 0])
+    let count = changes.len().to_i64()
+    file.append_cloned(zone_header(count, count + 1))
+    for c in changes { file.append_cloned(big(c.0, 8)) }
+    for kind in 1..=count { file.push(kind.to_u8()) }
+    file.append_cloned(big(first, 4))
+    file.push_bytes([0u8, 0])
+    for c in changes { file.append_cloned(big(c.1, 4)); file.push_bytes([0u8, 0]) }
+    file.push_bytes([76u8, 77, 84, 0, 10, 10])
+    time.TimeZone.parse(file.view_of()) catch { _ => time.TimeZone.fixed(-43200, "BAD") }
+}
+
+/// Samoa went to the other side of the date line and had no 30 December 2011. The system still counts
+/// that day when it moves a date by days, so the date lands one day further on.
+const NO_DAY: str = r#"
+Dec 29 2011 + 1 day | 31 December 2011
+Dec 29 2011 + 2 days | 1 January 2012
+Dec 15 2011 + 30 days | 15 January 2012
+Dec 15 2011 + 2 weeks | 29 December 2011
+Dec 15 2011 + 1 month | 15 January 2012
+Nov 30 2011 + 1 month | 31 December 2011
+Jan 2 2012 - 5 days | 27 December 2011
+Dec 31 2011 - 1 day | 29 December 2011
+days between Dec 28 2011 and Jan 3 2012 | 5 days
+days between Jan 3 2012 and Dec 28 2011 | 5 days
+days between Nov 1 2011 and Mar 1 2012 | 120 days
+workdays between Dec 26 2011 and Jan 7 2012 | 9 days
+workdays from March 3 2000 to 2273-12-17 | 71,427 days
+workdays from March 3 2000 to 2273-12-18 | 71,428 days
+Dec 30 2011 | 2,011
+"#
+
+test "a day that never came" {
+    assert wrong_among(zone_with_changes(-36000, [(1325239200, 50400)]), NO_DAY) == ""
+}
+
+/// Christmas Island was ten hours and forty minutes behind UTC, then ten, and had no 31 December 1994.
+/// Counted from before both changes, a date that would land on that day lands on the one before.
+const TWO_CHANGES: str = r#"
+Jan 28 1934 + 22251 days | 30 December 1994
+Jan 28 1934 + 22252 days | 30 December 1994
+Jan 28 1934 + 22253 days | 1 January 1995
+Jan 2 1995 - 2 days | 30 December 1994
+days between Jan 28 1934 and Jan 2 1995 | 22,254 days
+"#
+
+test "a day that never came, counted from before the clock was set twice" {
+    assert wrong_among(zone_with_changes(-38400, [(307622400, -36000), (788868000, 50400)]), TWO_CHANGES) == ""
+}
+
+/// In Havana the clock goes back to midnight at one in the morning, so 5 November 2023 starts twice.
+const TWO_MIDNIGHTS: str = r#"
+Nov 5 2023 as unix | 1699156800
+Nov 3 2023 + 2 days as unix | 1699156800
+Nov 7 2023 - 2 days as unix | 1699160400
+days between Nov 3 2023 and Nov 7 2023 | 4 days
+"#
+
+test "a midnight that comes twice is the one the days reach" {
+    assert wrong_among(zone_with_changes(-14400, [(1699160400, -18000)]), TWO_MIDNIGHTS) == ""
+}
+
+/// The system rounds an instant to a thousandth of a second before it writes it.
+const ROUNDED: str = r#"
+59.9994 as date as iso | 1970-01-01T00:00:59Z
+59.9995 as date as iso | 1970-01-01T00:01:00Z
+0 - 1.0004 as date as iso | 1969-12-31T23:59:59Z
+59.9994 as date | 1 January 1970, 12:00 AM
+59.9995 as date | 1 January 1970, 12:01 AM
+86399.9999 as date | 2 January 1970, 12:00 AM
+"#
+
+test "a time a hair before the minute is written as the minute" {
+    assert wrong_in("UTC0", ROUNDED) == ""
+}
+
+/// What a clock pattern makes of five past midnight, noon and a quarter to eight in the evening.
+fn clocks(pattern: str) -> str {
+    let e = engine(true)
+    e.format.locale.time = pattern.clone()
+    answers(read(e, ["00:05", "12:00", "19:45"]).view_of())
+}
+
+test "every pattern a system writes the clock in" {
+    assert clocks("h:mm a") == "12:05 AM | 12:00 PM | 7:45 PM"
+    assert clocks("HH.mm") == "00.05 | 12.00 | 19.45"
+    // Japanese with the clock of twelve hours starts at 0, and a clock can end at 24.
+    assert clocks("aK:mm") == "AM0:05 | PM0:00 | PM7:45"
+    assert clocks("kk:mm") == "24:05 | 12:00 | 19:45"
+    // Words stand in quotes: Upper Sorbian, Occitan and Ewe.
+    assert clocks("H:mm 'hodź'.") == "0:05 hodź. | 12:00 hodź. | 19:45 hodź."
+    assert clocks("h'h'mm a") == "12h05 AM | 12h00 PM | 7h45 PM"
+    assert clocks("a 'ga' h:mm") == "AM ga 12:05 | PM ga 12:00 | PM ga 7:45"
+    assert clocks("H 'o''clock' ''mm") == "0 o'clock '05 | 12 o'clock '00 | 19 o'clock '45"
+}
+
+test "dates in the digits of the place" {
+    let e = engine(true)
+    e.format.locale.digits = "٠١٢٣٤٥٦٧٨٩"
+    assert answers(read(e, ["June 20 2031", "14:05", "1,250 x 2", "June 20 2031 as iso"]).view_of()) == "٢٠ June ٢٠٣١ | ٢:٠٥ PM | 2,500 | 2031-06-20"
+}

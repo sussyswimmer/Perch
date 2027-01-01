@@ -1,0 +1,58 @@
+/// Lists that Perch saved, or that someone made by hand, read as forgivingly as the Swift app reads
+/// them.
+namespace launcher
+
+priv fn ids(file: Vec<u8>) -> str {
+    let .Some(list) = read_snippets(file) else { return "no list" }
+    std.text.join([s.id.clone() for s in list], ",")
+}
+
+priv fn ids_of(text: str) -> str { ids(std.bytes.of_str(text)) }
+
+priv fn one(more: str) -> str { ids_of("[{\"id\":\"1\",\"trigger\":\";a\",\"text\":\"x\"${more}}]") }
+
+test "a comma at the end is allowed, two are not" {
+    assert one(",") == "1"
+    assert ids_of("[{\"id\":\"1\",\"trigger\":\";a\",\"text\":\"x\"},]") == "1"
+    assert one(",,") == "no list"
+    assert ids_of("[,]") == "no list"
+}
+
+test "what is not used is only skipped" {
+    for more in [",\"n\":+1", ",\"n\":.5"] { assert one(more) == "no list" }
+    for more in [",\"n\":1-2", ",\"n\":1e", ",\"n\":--", ",\"n\":[1,{\"a\":null}]", ",\"n\":\"\\q\""] { assert one(more) == "1" }
+}
+
+test "of two fields with one name the first counts" {
+    assert ids_of(r#"[{"id":"1","id":"2","trigger":";a","text":"x"}]"#) == "1"
+}
+
+test "a file may be in any Unicode form" {
+    let text = "[{\"id\":\"é1\",\"trigger\":\";a\",\"text\":\"x\"}]"
+    let wide: Vec<u8> = [0xFF, 0xFE]
+    let big: Vec<u8> = []
+    for c in text.chars() {
+        let (low, high) = ((c & 255).to_u8(), (c >> 8).to_u8())
+        wide.push(low)
+        wide.push(high)
+        big.push(high)
+        big.push(low)
+    }
+    assert ids(wide) == "é1"
+    assert ids(big) == "é1"
+    assert ids_of("\u{FEFF}${text}") == "é1"
+}
+
+test "broken files are no list" {
+    for text in ["", " ", "{", "[", "null", "1", "\"x\"", "[1]", "[{}]", "[{\"id\":\"1\"}]", "[[]]", "[]]", "[] x"] { assert ids_of(text) == "no list" }
+    assert ids([0xFF]) == "no list"
+    assert ids([91, 34, 0xC3, 34, 93]) == "no list"
+    // A field name that is half of a pair stops the Swift app. Here it is only no list.
+    assert ids_of(r#"[{"\uD800":1,"id":"1","trigger":";a","text":"x"}]"#) == "no list"
+}
+
+test "a list inside a list inside a list ends somewhere" {
+    assert ids_of("[".repeat(100000)) == "no list"
+    assert one(",\"n\":${"[".repeat(600)}${"]".repeat(600)}") == "no list"
+    assert one(",\"n\":${"[".repeat(400)}${"]".repeat(400)}") == "1"
+}

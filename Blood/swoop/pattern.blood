@@ -1,0 +1,43 @@
+/// Small steps through the scalars of a text, for what the rules look for beyond whole words. Each step
+/// answers where it may end; where there are several answers, each of them counts.
+namespace swoop
+
+/// Where `word` ends when it stands at `at`.
+fn after(s: [u32], at: u64, word: str) -> Option<u64> {
+    let want = scalars(word)
+    if at + want.len() > s.len() { return .None }
+    for i in 0..want.len() { if s[at + i] != want[i] { return .None } }
+    .Some(at + want.len())
+}
+
+/// The same for each word of a list.
+fn after_any(s: [u32], at: u64, words: [str]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in words { if after(s, at, w) is .Some(end) { out.push(end) } }
+    out
+}
+
+/// With one blank or without.
+fn after_gap(s: [u32], at: u64) -> Vec<u64> { if at < s.len() && is_space(s[at]) { [at, at + 1] } else { [at] } }
+
+fn is_digit(c: u32) -> bool { c >= 0x30 && c <= 0x39 }
+
+fn is_small(c: u32) -> bool { c >= 0x61 && c <= 0x7A }
+
+/// A digit, a point or a comma.
+fn in_amount(c: u32) -> bool { is_digit(c) || c == 0x2E || c == 0x2C }
+
+/// An amount, which begins with a digit. Any shorter one counts as well.
+fn after_amount(s: [u32], at: u64) -> Vec<u64> {
+    if at >= s.len() || !is_digit(s[at]) { return [] }
+    let out: Vec<u64> = [at + 1]
+    loop (i: u64 = at + 1) {
+        if i >= s.len() || !in_amount(s[i]) { break }
+        out.push(i + 1)
+        continue(i + 1)
+    }
+    out
+}
+
+/// Whether amounts are all that is left, and something is.
+fn only_amounts(s: [u32], at: u64) -> bool { at < s.len() && s[at..s.len()].all { c => in_amount(c) } }

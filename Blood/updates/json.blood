@@ -1,0 +1,152 @@
+/// Reading an answer in JSON as strictly as Foundation does. One bad letter anywhere and the whole
+/// answer counts for nothing.
+namespace updates
+
+/// How deep lists and objects may sit inside each other. No answer comes near it.
+const DEEPEST: u64 = 256
+
+/// True when every \u escape that is half a character has its other half behind it.
+priv fn halves_match(text: str) -> bool {
+    let data = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at < data.len() {
+        if data[at] != '\\' {
+            at = at + 1
+            continue
+        }
+        let .Some(next) = std.json.decode_escape_at(data.view_of(), at, .Reject) else { return false }
+        at = next.next
+    }
+    true
+}
+
+/// `data` without the comma that may stand behind the last part of a list or an object. Foundation lets
+/// one pass there, and nowhere else.
+priv fn without_last_commas(data: [u8]) -> Vec<u8> {
+    let out = data.to_vec()
+    let comma: Option<u64> = .None
+    let inside = false
+    // What comes before a comma that may be left over: the end of a part.
+    let ended = false
+    let at: u64 = 0
+    while at < data.len() {
+        let b = data[at]
+        if inside {
+            if b == '\\' { at = at + 1 }
+            inside = b != '"'
+        } else if b == ',' {
+            comma = if ended { .Some(at) } else { .None }
+            ended = false
+        } else if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
+            if (b == ']' || b == '}') && comma is .Some(i) { out[i] = ' ' }
+            comma = .None
+            inside = b == '"'
+            ended = b != '[' && b != '{' && b != ':'
+        }
+        at = at + 1
+    }
+    out
+}
+
+priv fn amount(number: str) -> f64 { std.num.parse_f64(number) catch { _ => std.f64.INFINITY } }
+
+/// True when every number in `value` has a size a Double can hold.
+priv fn numbers_fit(value: std.json.Value) -> bool {
+    match value {
+        .Number { value: number } => amount(number.text).is_finite()
+        .List { items } => items.view_of().all({ x => numbers_fit(x) })
+        .Object { values, .. } => values.view_of().all({ x => numbers_fit(x) })
+        _ => true
+    }
+}
+
+/// The JSON in `data`, or none when any of it is malformed.
+pub fn read_json(data: [u8]) -> Option<std.json.Value> {
+    let text = json_text(data)?
+    let value = std.json.decode_value_bytes(without_last_commas(std.bytes.of_str(text).view_of()).view_of(), DEEPEST) catch { _ => return .None }
+    if halves_match(text) && numbers_fit(value) { .Some(value) } else { .None }
+}
+
+/// A number as written: the digits before its point, and whether anything but zeros follows them.
+priv struct Written { below: bool, digits: str, more: bool }
+
+/// The part of `text` before `mark` and the part behind it.
+priv fn cut(text: str, mark: str) -> (str, str) {
+    let at = text.find(mark) catch { _ => return (text.clone(), "") }
+    (text[0..at].clone(), text[at + 1..text.len()].clone())
+}
+
+priv fn written(number: str) -> Written {
+    let below = number.starts_with("-")
+    let text = if below { number[1..number.len()].clone() } else { number.clone() }
+    let (mantissa, power) = cut(text.lower(), "e")
+    let (front, back) = cut(mantissa, ".")
+    let all = "${front}${back}"
+    let from = std.text.skip_bytes(all, 0, { b => b == '0' })
+    if from == all.len() || amount(number) == 0.0 { return Written { below, digits: "0", more: false } }
+    let digits = all[from..all.len()].clone()
+    let shift = std.text.parse_i64(std.text.replace(power, "+", "")) catch { _ => 0 }
+    let point = front.len().to_i64() + shift - from.to_i64()
+    if point <= 0 { return Written { below, digits: "0", more: true } }
+    let count = point.to_u64()
+    if count >= digits.len() {
+        return Written { below, digits: "${digits}${std.text.repeat("0", count - digits.len())}", more: false }
+    }
+    Written { below, digits: digits[0..count].clone(), more: std.text.skip_bytes(digits, count, { b => b == '0' }) < digits.len() }
+}
+
+/// The number before its point, or none when 64 bits with a sign cannot hold it.
+priv fn Written.whole(n: Written) -> Option<i64> { whole(if n.below { "-${n.digits}" } else { n.digits.clone() }) }
+
+/// The member `key` of an object. The last one counts when a key comes twice.
+pub fn member(value: std.json.Value, key: str) -> Option<std.json.Value> { try value.get(key) }
+
+/// The text at `key`, or none when there is none or it is something else.
+pub fn text_at(value: std.json.Value, key: str) -> Option<str> { member(value, key)?.as_str() }
+
+/// True when `key` holds true, or the number 1, which Foundation takes for true.
+pub fn is_true_at(value: std.json.Value, key: str) -> bool {
+    match member(value, key) ?? .Null {
+        .Bool { value: flag } => flag
+        .Number { value: number } => {
+            let n = written(number.text)
+            n.digits == "1" && !n.more && !n.below
+        }
+        _ => false
+    }
+}
+
+/// The whole number at `key`. A fraction or a number beyond 64 bits is none.
+pub fn whole_at(value: std.json.Value, key: str) -> Option<i64> {
+    match member(value, key) ?? .Null {
+        .Bool { value: flag } => .Some(if flag { 1 } else { 0 })
+        .Number { value: number } => {
+            let n = written(number.text)
+            if n.more { .None } else { n.whole() }
+        }
+        _ => .None
+    }
+}
+
+/// The number at `key` cut to a whole one, or 0. A number that only fits without a sign comes out
+/// negative, and one beyond 64 bits counts as 0.
+pub fn cut_at(value: std.json.Value, key: str) -> i64 {
+    match member(value, key) ?? .Null {
+        .Bool { value: flag } => if flag { 1 } else { 0 }
+        .Number { value: number } => {
+            let n = written(number.text)
+            if n.whole() is .Some(size) { return size }
+            let large: u64 = std.text.parse_u64(n.digits) catch { _ => return 0 }
+            if n.below { 0 } else { -(0xffff_ffff_ffff_ffff - large).to_i64() - 1 }
+        }
+        _ => 0
+    }
+}
+
+/// The objects in the list at `key`. A list that holds anything else counts as none.
+pub fn objects_at(value: std.json.Value, key: str) -> Vec<std.json.Value> {
+    match member(value, key) ?? .Null {
+        .List { items } => if items.view_of().all({ x => x.is_object() }) { items.view_of().to_vec() } else { [] }
+        _ => []
+    }
+}

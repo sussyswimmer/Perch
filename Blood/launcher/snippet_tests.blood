@@ -1,0 +1,101 @@
+namespace launcher
+
+priv fn snippet(id: str, trigger: str, text: str) -> Snippet { Snippet { id: id.clone(), name: .None, text: text.clone(), trigger: trigger.clone() } }
+
+priv fn filled(text: str, copied: str) -> str { plain(expand(text, sample_here(), { => "ID" }, { => copied.clone() })) }
+
+test "dates, times, an id and the copied text are put in" {
+    assert filled("{date}|{time}|{datetime}|{day}", "") == "Mar 9, 2026|4:00 AM|Mar 9, 2026 at 4:00 AM|Monday"
+    assert filled("{uuid} {clipboard}{clipboard}", "a") == "ID aa"
+    assert filled("{{date}}", "") == "{Mar 9, 2026}"
+    assert filled("{DATE} {date", "") == "{DATE} {date"
+}
+
+test "nothing in the copied text is taken for a place" {
+    assert filled("{uuid} {clipboard}", "{date} {uuid} {clipboard}") == "ID {date} {uuid} {clipboard}"
+}
+
+test "what is wrong with a trigger is said" {
+    let items = [snippet("1", ";em", "x"), snippet("2", ";;", "y")]
+    for (trigger, problem) in [
+        ("", "A trigger needs two characters or more."), (";", "A trigger needs two characters or more."), ("a", "A trigger needs two characters or more.")
+        (";a b", "A trigger has no spaces."), ("; ", "A trigger has no spaces.")
+        ("ab", "Start it with a mark such as ; so it does not fire inside words."), ("日本", "Start it with a mark such as ; so it does not fire inside words.")
+        (";em", "Another snippet has this trigger."), (";email", "“;em” expands first, so this one is never reached.")
+    ] {
+        assert snippet("me", trigger, "x").problem(items) == .Some(problem.clone())
+    }
+    for trigger in ["é;", "😀😀", ";e", "x;em"] { assert snippet("me", trigger, "x").problem(items) == .None }
+    assert snippet("1", ";em", "x").problem(items) == .None
+}
+
+priv const OLD: str = ";old"
+
+priv fn brought_in(text: str) -> (str, Vec<Snippet>) {
+    let items: Vec<Snippet> = [snippet("9", OLD, "kept")]
+    let note = import_snippets(mut items, std.bytes.of_str(text), { => "NEW" })
+    (note, items)
+}
+
+test "a file of snippets is added, and each gets an id of its own" {
+    let (note, items) = brought_in(r#"[{"id":"1","trigger":";a","text":"A","name":"N"},{"id":"1","trigger":";a","text":"second"}]"#)
+    assert note == "Added 1 of 2."
+    assert items.len() == 2
+    assert items[1] == Snippet { id: "NEW", name: .Some("N"), text: "A", trigger: ";a" }
+}
+
+test "a trigger that would fire inside words is left out, and one in use keeps its text" {
+    let (note, items) = brought_in(r#"[{"id":"1","trigger":"ab","text":"A"},{"id":"1","trigger":"; b","text":"A"},{"id":"1","trigger":";","text":"A"},{"id":"1","trigger":"","text":"A"},{"id":"1","trigger":";old","text":"A"},{"id":"1","trigger":";ok","text":"{clipboard}"}]"#)
+    assert note == "Added 1 of 6. Left out 3: a trigger needs two characters or more, no spaces, and a mark such as ; in it."
+    assert [s.trigger.clone() for s in items] == [OLD, ";ok"]
+    assert items[0].text == "kept"
+}
+
+test "very long triggers are left out and very long texts are cut" {
+    let (note, _) = brought_in("[{\"id\":\"1\",\"trigger\":\"${";".repeat(65)}\",\"text\":\"A\"}]")
+    assert note == "Added 0 of 1. Left out 1: a trigger needs two characters or more, no spaces, and a mark such as ; in it."
+    let (note, items) = brought_in("[{\"id\":\"1\",\"trigger\":\"${";".repeat(64)}\",\"text\":\"${"é".repeat(20001)}\"}]")
+    assert note == "Added 1 of 1."
+    assert count(items[1].text) == 20000
+}
+
+test "a file that is no list, or too large, adds nothing" {
+    for text in ["", "{}", "null", "[null]", r#"[{"id":"1","trigger":";a"}]"#, r#"[{"id":1,"trigger":";a","text":"A"}]"#] {
+        let (note, items) = brought_in(text)
+        assert note == "That file is not a list of snippets."
+        assert items.len() == 1
+    }
+    let (note, _) = brought_in("[]${" ".repeat(1999998)}")
+    assert note == "That file is not a list of snippets."
+    let (note, _) = brought_in("[]${" ".repeat(1999997)}")
+    assert note == "Added 0 of 0."
+}
+
+test "2,000 snippets of one file are added at most" {
+    let text = "["
+    for i in 0..2001 { text.push("{\"id\":\"x\",\"trigger\":\";${i}\",\"text\":\"t\"},") }
+    text.push("]")
+    let (note, items) = brought_in(text)
+    assert note == "Added 2000 of 2001."
+    assert items.len() == 2001
+}
+
+test "what is written is read again" {
+    let items: Vec<Snippet> = [snippet("1", ";a", "line\n\"quoted\" \\ é 😀 \u{1}"), Snippet { id: "2", name: .Some("N/A"), text: "", trigger: ";b" }]
+    let text = snippets_text(items)
+    assert read_snippets(std.bytes.of_str(text)) == .Some(items)
+    assert snippets_text([snippet("9", OLD, "kept")]) == "[\n  {\n    \"id\" : \"9\",\n    \"text\" : \"kept\",\n    \"trigger\" : \";old\"\n  }\n]"
+}
+
+test "what an export says" {
+    assert exported_note(1) == "Saved 1 snippet."
+    assert exported_note(0) == "Saved 0 snippets."
+    assert not_exported_note("No space") == "Could not save: No space"
+}
+
+test "copied text that a password app marks is not used" {
+    assert copied_text(["public.utf8-plain-text"], { => .Some("a") }) == "a"
+    assert copied_text([CONCEALED], { => .Some("a") }) == ""
+    assert copied_text(["x", TRANSIENT], { => .Some("a") }) == ""
+    assert copied_text(["public.png"], { => .None }) == ""
+}

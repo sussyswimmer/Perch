@@ -1,0 +1,165 @@
+/// Adding, multiplying and comparing amounts.
+namespace tally
+
+@derive(Copy, Eq, Show)
+priv enum Op { Plus, Minus, Times, Divide, Power, Mod, Open, Close }
+
+/// The amount times a plain factor, in the same unit.
+fn Engine.scaled(e: Engine, a: Amount, k: f64) -> Amount {
+    if a.unit is .Some(unit) && unit.is_temperature() { return e.amount(e.shown(a) * k, unit) }
+    Amount { base: a.base * k, fraction: false, text: .None, ..a.clone() }
+}
+
+fn Engine.negate(e: Engine, a: Amount) -> Amount { e.scaled(a, -1.0) }
+
+/// Plus and minus. A bare percentage is applied to the other side: 200 + 10% is 220.
+fn Engine.add(e: Engine, a: Amount, b: Amount, subtract: bool) -> Option<Amount> {
+    if a.moment is .Some(_) || b.moment is .Some(_) { return e.add_moment(a, b, subtract) }
+    let sign: f64 = if subtract { -1.0 } else { 1.0 }
+    if a.form != Form.Plain {
+        if a.form != b.form { return .None }
+        return .Some(Amount { base: a.base + sign * b.base, ..a.clone() })
+    }
+    match b.form {
+        .Percent => return .Some(e.scaled(a, 1.0 + sign * b.base))
+        .Multiplier => return .None
+        .Plain => {}
+    }
+    let (bare_a, bare_b) = (a.is_bare(), b.is_bare())
+    if bare_a && bare_b { return .Some(Amount.number(a.base + sign * b.base)) }
+    // A plain number beside a unit takes that unit: 300 + 20 km is 320 km.
+    if bare_a && b.unit is .Some(unit) { return e.same_kind(e.amount(a.base, unit), b, sign) }
+    if bare_b && a.unit is .Some(unit) { return e.same_kind(a, e.amount(b.base, unit), sign) }
+    if a.dims == b.dims { return e.same_kind(a, b, sign) }
+    // No shared base: the last unit wins.
+    let .Some(unit) = b.unit else { return .None }
+    .Some(e.amount(e.shown(a) + sign * e.shown(b), unit))
+}
+
+/// Two amounts of one kind. The larger unit wins: 1 km + 1,000 m is 2 km.
+fn Engine.same_kind(e: Engine, a: Amount, b: Amount, sign: f64) -> Option<Amount> {
+    let .Some(first) = a.unit else { return .None }
+    let .Some(second) = b.unit else { return .None }
+    // Temperatures add as differences, in the first unit.
+    if first.is_temperature() { return .Some(e.amount(e.shown(a) + sign * e.shown(b) * second.scale / first.scale, first)) }
+    let unit = if e.factor(second) > e.factor(first) { second.clone() } else { first.clone() }
+    .Some(Amount { base: a.base + sign * b.base, unit: .Some(unit), currencies: codes_of(a, b), fraction: false, ..a.clone() })
+}
+
+fn Engine.combine(e: Engine, a: Amount, b: Amount, op: Op) -> Option<Amount> {
+    if a.moment is .Some(_) || b.moment is .Some(_) { return .None }
+    match op {
+        .Times => e.multiply(a, b)
+        .Divide => e.divide(a, b)
+        .Mod => e.modulo(a, b)
+        _ => .None
+    }
+}
+
+/// What is left after taking one amount from another as often as it goes.
+fn Engine.modulo(e: Engine, a: Amount, b: Amount) -> Option<Amount> {
+    if a.form != Form.Plain || b.form != Form.Plain || b.base == 0.0 { return .None }
+    if b.is_bare() {
+        let .Some(unit) = a.unit else { return .Some(Amount.number(a.base % b.base)) }
+        return .Some(e.amount(e.shown(a) % b.base, unit))
+    }
+    if a.dims != b.dims || a.is_temperature() { return .None }
+    .Some(Amount { base: a.base % b.base, currencies: codes_of(a, b), ..a.clone() })
+}
+
+fn Engine.multiply(e: Engine, a: Amount, b: Amount) -> Option<Amount> {
+    if a.moment is .Some(_) || b.moment is .Some(_) { return .None }
+    match (a.form, b.form) {
+        (.Plain, .Plain) => {}
+        (.Percent, .Percent) => return .Some(Amount.share(a.base * b.base))
+        (_, .Plain) => return .Some(e.scaled(b, a.base))
+        (.Plain, _) => return .Some(e.scaled(a, b.base))
+        _ => return .None
+    }
+    if a.is_bare() { return .Some(e.scaled(b, a.base)) }
+    if b.is_bare() { return .Some(e.scaled(a, b.base)) }
+    let .Some(first) = a.unit else { return .None }
+    let .Some(second) = b.unit else { return .None }
+    if first.is_temperature() || second.is_temperature() { return .None }
+    // Money times days (or nights, or anything not money) reads as a rate: $$30 × 4 days is $$120.
+    let (paid_a, paid_b) = (a.dims.is(.Money), b.dims.is(.Money))
+    if paid_a && !paid_b { return .Some(e.scaled(a, e.shown(b))) }
+    if paid_b && !paid_a { return .Some(e.scaled(b, e.shown(a))) }
+    let dims = a.dims.times(b.dims)
+    let base = a.base * b.base
+    let currencies = codes_of(a, b)
+    if dims.is_none() { return .Some(Amount { base, currencies }) }
+    let unit = named_unit(dims, e.factor(first) * e.factor(second), first.currency ?? second.currency ?? "USD")?
+    .Some(Amount { base, dims, unit: .Some(unit), currencies })
+}
+
+fn Engine.divide(e: Engine, a: Amount, b: Amount) -> Option<Amount> {
+    if a.moment is .Some(_) || b.moment is .Some(_) || b.base == 0.0 { return .None }
+    match (a.form, b.form) {
+        (.Plain, .Plain) => {}
+        (.Plain, _) => return .Some(e.scaled(a, 1.0 / b.base))
+        (_, .Plain) => return if b.is_bare() { .Some(Amount { base: a.base / b.base, ..a.clone() }) } else { .None }
+        _ => return if a.form == b.form { .Some(Amount.number(a.base / b.base)) } else { .None }
+    }
+    if b.is_bare() { return .Some(Amount { fraction: a.is_bare(), ..e.scaled(a, 1.0 / b.base) }) }
+    let .Some(below) = b.unit else { return .None }
+    if a.is_temperature() || below.is_temperature() { return .None }
+    let dims = a.dims.over(b.dims)
+    let base = a.base / b.base
+    let currencies = codes_of(a, b)
+    if dims.is_none() { return .Some(Amount { base, currencies }) }
+    let .Some(top) = a.unit else {
+        let unit = named_unit(dims, 1.0 / e.factor(below), below.currency ?? "USD")?
+        return .Some(Amount { base, dims, unit: .Some(unit), currencies })
+    }
+    if named_unit(dims, e.factor(top) / e.factor(below), top.currency ?? below.currency ?? "USD") is .Some(unit) {
+        return .Some(Amount { base, dims, unit: .Some(unit), currencies })
+    }
+    // A rate with no name of its own: "$$60/day", "operations/s".
+    let sign = if top.currency is .Some(_) { "" } else { top.plural ?? top.symbol }
+    let unit = Unit {
+        symbol: "$sign/${below.symbol}", name: "${top.name} per ${below.name}"
+        dims: dims.clone(), scale: top.scale / below.scale, currency: top.currency.clone()
+    }
+    .Some(Amount { base, dims, unit: .Some(unit), currencies })
+}
+
+/// The unit for a product or quotient: money in the currency it came in, a made-up unit by its
+/// name, or a unit from the table. None when Tally has no name for it.
+priv fn named_unit(dims: Dims, scale: f64, code: str) -> Option<Unit> {
+    if dims.is(.Money) { return .Some(Unit.money(code)) }
+    if dims.custom_name() is .Some(name) { return .Some(custom_unit(name)) }
+    Unit.shown(dims, scale)
+}
+
+fn Engine.raise(e: Engine, a: Amount, b: Amount) -> Option<Amount> {
+    if !b.is_bare() || a.form == Form.Multiplier || a.moment is .Some(_) { return .None }
+    if a.form == Form.Percent { return .Some(Amount.share(a.base.pow(b.base))) }
+    let .Some(unit) = a.unit else { return .Some(Amount.number(a.base.pow(b.base))) }
+    if b.base != b.base.round() || b.base.abs() > 4.0 || unit.is_temperature() || unit.is_money() { return .None }
+    let dims = a.dims.raised(b.base.to_i64())
+    let shown = Unit.shown(dims, e.factor(unit).pow(b.base))?
+    .Some(Amount { base: a.base.pow(b.base), dims, unit: .Some(shown) })
+}
+
+/// "10% of 200", "10% on 200", "10% off 200", "2/3 of 600".
+fn Engine.share(e: Engine, a: Amount, word: Keyword, b: Amount) -> Option<Amount> {
+    if b.form != Form.Plain || b.moment is .Some(_) { return .None }
+    if a.form != Form.Percent { return if word == Keyword.Of && a.fraction { .Some(e.scaled(b, a.base)) } else { .None } }
+    match word {
+        .Of => .Some(e.scaled(b, a.base))
+        .On => .Some(e.scaled(b, 1.0 + a.base))
+        .Off => .Some(e.scaled(b, 1.0 - a.base))
+        _ => .None
+    }
+}
+
+/// One amount over another of the same kind, or a plain number over an amount.
+fn Engine.ratio(e: Engine, a: Amount, b: Amount) -> Option<f64> {
+    if a.form != Form.Plain || b.form != Form.Plain { return .None }
+    let found = if a.dims == b.dims && (!a.dims.is_none() || a.is_bare() && b.is_bare()) { a.base / b.base }
+        else if a.is_bare() && b.unit is .Some(_) { a.base / e.shown(b) }
+        else if b.is_bare() && a.unit is .Some(_) { e.shown(a) / b.base }
+        else { return .None }
+    if found.is_finite() { .Some(found) } else { .None }
+}

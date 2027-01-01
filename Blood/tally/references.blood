@@ -1,0 +1,74 @@
+/// References: a line that uses the answer of a line above it. In the sheet's file a reference is
+/// written `{ref:<line id>}`; in the editor and in the engine it is one mark, and the ids of the
+/// lines stand beside the text in the same order.
+namespace tally
+
+@derive(Eq, Show)
+pub struct Referenced {
+    /// The line with one mark for each reference.
+    pub text: str
+    /// The lines the marks point at, as ids in capitals.
+    pub references: Vec<str>
+}
+
+priv const OPENING: str = "{ref:"
+
+/// A reference as it is stored.
+pub fn reference_text(id: str) -> str { "$OPENING${id.upper()}}" }
+
+/// Whether the text is an id: 32 hexadecimal digits in groups of 8, 4, 4, 4 and 12.
+priv fn is_id(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..36 {
+        let b = text.byte(i)
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        let low = b | 32u8
+        if dash != (b == 45u8) || !dash && !(b >= 48u8 && b <= 57u8 || low >= 97u8 && low <= 102u8) { return false }
+    }
+    true
+}
+
+/// Whether the character at a place only extends the one before it, as an accent does. Two people
+/// joined by a joiner are one picture, also with such a character between the first and the joiner.
+priv fn extended(text: str, at: u64) -> bool {
+    if at >= text.len() || text.byte(at) < 128u8 { return false }
+    let pair = "\u{1F469}${text[at..at + std.text.decode_char(text, at).len]}\u{200D}\u{1F469}"
+    std.text.next_grapheme(pair, 0) == pair.len()
+}
+
+/// The text without marks of its own. One that an accent has changed is no mark.
+priv fn without_marks(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while std.text.find_sub_in(text, at, text.len(), REFERENCE_MARK) is .Some(mark) {
+        let after = mark + REFERENCE_MARK.len()
+        let stays = extended(text, after)
+        out.push(text[at..if stays { after } else { mark }])
+        at = after
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// A stored line as the editor and the engine read it.
+pub fn split_references(given: str) -> Referenced {
+    // A mark is only ever a reference: one already in the text would take the place of one.
+    let stored = without_marks(given)
+    let out = Referenced { text: "", references: [] }
+    let at: u64 = 0
+    while std.text.find_sub_in(stored, at, stored.len(), OPENING) is .Some(open) {
+        let from = open + OPENING.len()
+        let close = from + 36
+        let whole = close < stored.len() && stored.is_char_boundary(close) && stored.byte(close) == 125u8 && is_id(stored[from..close])
+            && std.text.next_grapheme(stored, close) == close + 1
+        out.text.push(stored[at..if whole { open } else { from }])
+        at = from
+        if whole {
+            out.text.push(REFERENCE_MARK)
+            out.references.push(stored[from..close].upper())
+            at = close + 1
+        }
+    }
+    out.text.push(stored[at..stored.len()])
+    out
+}

@@ -1,0 +1,223 @@
+/// What can be done with the chosen row, with the page and with the launcher, and what an empty page
+/// says.
+namespace launcher
+
+/// What the actions depend on besides the row.
+pub struct Scene {
+    pub page: Option<Page> = .None
+    /// The name of the app in front.
+    pub front: Option<str> = .None
+    /// The name of the chosen AI model.
+    pub model: str = ""
+    /// The clipboard history is on.
+    pub history: bool = false
+    pub calendars: Access = .NotAsked
+    /// Perch may use Accessibility.
+    pub trusted: bool = false
+    /// Nothing is in the list.
+    pub empty: bool = false
+    /// The list is still being read.
+    pub loading: bool = false
+    pub no_notes: bool = false
+    pub no_sheets: bool = false
+}
+
+// The keys of the actions. Each is one of the keys on the keyboard, whatever it types.
+priv const KEY_F: u32 = 3
+priv const KEY_X: u32 = 7
+priv const KEY_C: u32 = 8
+priv const KEY_E: u32 = 14
+priv const KEY_R: u32 = 15
+priv const KEY_Y: u32 = 16
+priv const KEY_O: u32 = 31
+priv const KEY_P: u32 = 35
+pub const KEY_K: u32 = 40
+priv const KEY_COMMA: u32 = 43
+priv const KEY_N: u32 = 45
+priv const KEY_DOT: u32 = 47
+
+pub const ENTER: Combo = Combo { code: RETURN, mods: 0 }
+priv const COMMAND_ENTER: Combo = Combo { code: RETURN, mods: COMMAND }
+priv const COPY: Combo = Combo { code: KEY_C, mods: COMMAND | SHIFT }
+priv const REMOVE: Combo = Combo { code: KEY_X, mods: CONTROL }
+
+priv fn act(title: str, symbol: str, key: Option<Combo>, move deed: Deed) -> Action { Action { title: title.clone(), symbol: symbol.clone(), key, deed } }
+
+priv fn Action.destroying(move a: Action) -> Action {
+    a.destructive = true
+    a
+}
+
+priv fn command_key(code: u32) -> Option<Combo> { .Some(Combo.new(code, COMMAND)) }
+
+/// Everything that can be done now: with the chosen row, with the page, with the launcher.
+pub fn actions_now(row: Option<Row>, scene: Scene, pool: Pool, memory: Memory) -> Vec<Action> {
+    let out: Vec<Action> = []
+    if row is .Some(r) {
+        out.append_move(move row_actions(r, scene, pool))
+        out.append_move(move kept_actions(r, scene, pool, memory))
+    }
+    out.append_move(move page_actions(scene))
+    out.push(act("Launcher Settings", "gearshape", command_key(KEY_COMMA), .Settings))
+    out
+}
+
+/// The actions whose title holds what was typed in the list of actions.
+pub fn matching_actions(list: [Action], typed: str) -> Vec<Action> { [a.clone() for a in list if typed == "" || holds_any_case(a.title, typed)] }
+
+/// What Return does.
+pub fn return_action(list: [Action]) -> Option<Action> {
+    for a in list { if a.key is .Some(k) && k == ENTER { return .Some(a.clone()) } }
+    .None
+}
+
+/// The action a key press belongs to.
+pub fn pressed_action(list: [Action], code: u32, mods: u32) -> Option<Action> {
+    for a in list { if a.key is .Some(k) && k.matches(code, mods) { return .Some(a.clone()) } }
+    .None
+}
+
+/// True for text that may go into the filter of the list of actions: no control character, and none
+/// of the codes that stand for arrows and function keys.
+pub fn is_filter_text(typed: str) -> bool {
+    if typed == "" { return false }
+    for c in typed.chars() { if c < 32 || c == 127 || (c >= 0xF700 && c <= 0xF8FF) { return false } }
+    true
+}
+
+priv fn row_actions(row: Row, scene: Scene, pool: Pool) -> Vec<Action> {
+    match row.target {
+        .Open(path) => file_actions(path, row.title, pool.running.contains(path))
+        .Command(_) | .Tile(_) | .Feature(_) | .Action(_) => [act("Run Command", "play.fill", .Some(ENTER), .Perform)]
+        .Page(_) => [act("Open Command", "arrow.right.circle", .Some(ENTER), .Perform)]
+        .Quicklink(link, words) => {
+            let asks = holds(link.url, QUERY) && words is .None
+            [
+                act(if asks { "Type the Words" } else { "Open Quicklink" }, if asks { "character.cursor.ibeam" } else { "arrow.up.forward.app" }, .Some(ENTER), .Perform)
+                act("Copy Link", "doc.on.doc", .Some(COPY), .Copy(link.url.clone(), "Link copied"))
+                act("Edit Quicklink", "pencil", command_key(KEY_E), .EditLink(link.clone()))
+                act("Delete Quicklink", "trash", .Some(REMOVE), .DeleteLink(link.id.clone())).destroying()
+            ]
+        }
+        .Web(address) => [act("Open in Browser", "safari", .Some(ENTER), .Perform), act("Copy Link", "doc.on.doc", .Some(COPY), .Copy(address.clone(), "Link copied"))]
+        .Clip(clip) => clip_actions(clip, scene)
+        .Emoji(char, _) => [
+            act(paste_title(scene), "arrow.down.doc", .Some(ENTER), .Perform)
+            act("Copy to Clipboard", "doc.on.doc", .Some(COMMAND_ENTER), .CopyEmoji(char.clone()))
+        ]
+        .Answer(answer) => [
+            act("Copy Answer", "doc.on.doc", .Some(ENTER), .Perform)
+            act("Put Answer in Search Bar", "arrow.up.left", .Some(COMMAND_ENTER), .Search(answer.copy.clone()))
+        ]
+        .Ask(_) => [act("Ask ${scene.model}", "sparkles", .Some(ENTER), .Perform)]
+        .Ai(_) => [act("Run on Selected Text", "sparkles", .Some(ENTER), .Perform)]
+        .Event(event) => event_actions(event, starts(row.id, "next."))
+        .Menu(_) => [act("Choose Menu Command", "filemenu.and.selection", .Some(ENTER), .Perform)]
+        .Window(w) => [
+            act(if w.is_window { "Switch to Window" } else { "Switch to App" }, "macwindow", .Some(ENTER), .Perform)
+            act("Quit ${w.app}", "xmark.circle", .None, .QuitWindow(w.pid))
+        ]
+        .Note(id) => [
+            act("Open Note", "note.text", .Some(ENTER), .Perform)
+            act("Copy Text", "doc.on.doc", .Some(COPY), .CopyNote(id.clone()))
+            act("Delete Note", "trash", .Some(REMOVE), .DeleteNote(id.clone())).destroying()
+        ]
+    }
+}
+
+priv fn paste_title(scene: Scene) -> str { "Paste to ${scene.front ?? "the App in Front"}" }
+
+priv fn file_actions(path: str, title: str, running: bool) -> Vec<Action> {
+    let is_app = ends(path, ".app")
+    let out = [
+        act(if is_app { "Open Application" } else { "Open" }, "arrow.up.forward.app", .Some(ENTER), .Perform)
+        act("Show in Finder", "folder", .Some(COMMAND_ENTER), .Reveal(path.clone()))
+    ].to_vec()
+    if !is_app { out.push(act("Quick Look", "eye", command_key(KEY_Y), .Peek(path.clone()))) }
+    out.push(act("Copy Path", "doc.on.doc", .Some(COPY), .Copy(path.clone(), "Path copied")))
+    out.push(act("Copy Name", "textformat", .Some(Combo.new(KEY_DOT, COMMAND | SHIFT)), .Copy(title.clone(), "Name copied")))
+    if is_app && running { out.push(act("Quit Application", "xmark.circle", .None, .Quit(path.clone()))) }
+    if !is_app { out.push(act("Move to Trash", "trash", .Some(REMOVE), .Trash(path.clone())).destroying()) }
+    out
+}
+
+priv fn clip_actions(clip: Clip, scene: Scene) -> Vec<Action> {
+    let out = [
+        act(paste_title(scene), "arrow.down.doc", .Some(ENTER), .Perform)
+        act("Copy to Clipboard", "doc.on.doc", .Some(COMMAND_ENTER), .CopyClip(clip.id.clone()))
+    ].to_vec()
+    if clip.kind == .Link && clip.text is .Some(text) && (text.starts_with("https:") || text.starts_with("http:")) && web_address(text) is .Some(address) {
+        out.push(act("Open in Browser", "safari", command_key(KEY_O), .Browse(address)))
+    }
+    if scene.page != .Some(.Clipboard) { return out }
+    out.push(act(if clip.pinned { "Unpin" } else { "Pin" }, if clip.pinned { "pin.slash" } else { "pin" }, .Some(Combo.new(KEY_P, COMMAND | SHIFT)), .PinClip(clip.id.clone())))
+    out.push(act("Delete Entry", "trash", .Some(REMOVE), .DeleteClip(clip.id.clone())).destroying())
+    out.push(act("Delete All Entries…", "trash.slash", .Some(Combo.new(KEY_X, CONTROL | SHIFT)), .ClearClips).destroying())
+    out
+}
+
+/// A call about to start is joined with Return, and any other event opens in Calendar.
+priv fn event_actions(event: Event, is_next: bool) -> Vec<Action> {
+    let out: Vec<Action> = []
+    let show = act("Open in Calendar", "calendar", .Some(if is_next { COMMAND_ENTER } else { ENTER }), .ShowEvent(event.clone()))
+    if event.link is .Some(link) {
+        let join = act("Join Call", "video.fill", .Some(if is_next { ENTER } else { COMMAND_ENTER }), .Browse(link.clone()))
+        if is_next { out.push(join); out.push(show) } else { out.push(show); out.push(join) }
+    } else {
+        out.push(show)
+    }
+    out.push(act("Copy Title", "doc.on.doc", .Some(COPY), .Copy(event.title.clone(), "Title copied")))
+    out
+}
+
+/// Favorite, alias, hot key and the off switch, for the rows the search over everything finds.
+priv fn kept_actions(row: Row, scene: Scene, pool: Pool, memory: Memory) -> Vec<Action> {
+    let id = row.id.clone()
+    let is_app = starts(id, "app.")
+    if scene.page is .Some(_) || !(is_app || pool.entries.any({ e => e.id == id })) { return [] }
+    let star = memory.is_favorite(id)
+    let out = [
+        act(if star { "Remove from Favorites" } else { "Add to Favorites" }, if star { "star.slash" } else { "star" }, .Some(Combo.new(KEY_F, COMMAND | SHIFT)), .Star(id.clone()))
+        act(if memory.aliases.contains(id) { "Change Alias…" } else { "Add Alias…" }, "character.cursor.ibeam", .None, .Alias(id.clone()))
+        act(if memory.hotkeys.contains(id) { "Change Hot Key…" } else { "Record Hot Key…" }, "keyboard", .None, .RecordKey(id.clone()))
+    ].to_vec()
+    if memory.hotkeys.contains(id) { out.push(act("Remove Hot Key", "keyboard.badge.ellipsis", .None, .RemoveKey(id.clone()))) }
+    if !is_app && id != "act.settings" { out.push(act("Disable Command", "nosign", .None, .Disable(id.clone()))) }
+    out
+}
+
+/// The actions that stand for an empty page take Return.
+priv fn page_actions(scene: Scene) -> Vec<Action> {
+    let when_empty: Option<Combo> = if scene.empty { .Some(ENTER) } else { .None }
+    let .Some(page) = scene.page else { return [] }
+    match page {
+        .Clipboard => if scene.history { [act("Show Another Kind", "line.3.horizontal.decrease.circle", command_key(KEY_P), .NextFilter)] } else { [act("Turn On Clipboard History", "power", when_empty, .ClipsOn)] }
+        .Quicklinks => [act("Create Quicklink", "plus", command_key(KEY_N), .NewLink)]
+        .Notes => [act("Create Note", "plus", command_key(KEY_N), .NewNote)]
+        .Sheets => [act("New Sheet", "plus", command_key(KEY_N), .NewSheet)]
+        .Schedule => match scene.calendars {
+            .NotAsked => [act("Allow Calendar Access", "calendar.badge.plus", when_empty, .AskCalendar)]
+            .Denied => [act("Open Privacy Settings", "hand.raised", when_empty, .CalendarPrivacy)]
+            .Granted => [act("Read the Calendars Again", "arrow.clockwise", command_key(KEY_R), .ReadCalendar)]
+        }
+        .Menu => if scene.trusted { [] } else { [act("Allow Accessibility", "accessibility", when_empty, .AllowMenus)] }
+        _ => []
+    }
+}
+
+/// What the page says when its list is empty.
+pub fn empty_note(scene: Scene) -> Notice {
+    if scene.loading { return notice("hourglass", "Reading…", "") }
+    match scene.page {
+        .Some(.Clipboard) if !scene.history => notice("doc.on.clipboard", "The clipboard history is off", "Press Return to turn it on")
+        .Some(.Schedule) => match scene.calendars {
+            .NotAsked => notice("calendar", "Perch has not asked for your calendars yet", "Press Return to let macOS ask.")
+            .Denied => notice("calendar", "Perch may not read your calendars", "Press Return to open Privacy & Security, Calendars.")
+            .Granted => notice("calendar", "Nothing in the next two weeks", "")
+        }
+        .Some(.Menu) if !scene.trusted => notice("filemenu.and.selection", "Menus need the Accessibility permission", "Press Return to allow it.")
+        .Some(.Notes) if scene.no_notes => notice("note.text", "No notes yet", "Press ⌘N to start one.")
+        .Some(.Sheets) if scene.no_sheets => notice("plus.forwardslash.minus", "No sheets yet", "Press ⌘N to start one.")
+        _ => notice("magnifyingglass", "No Results", "")
+    }
+}

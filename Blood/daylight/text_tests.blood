@@ -1,0 +1,13 @@
+namespace daylight
+
+test "two names are the same whatever their case and the way their accents are written" {
+    for (a, b) in [("Workday", "WORKDAY"), ("Café", "CAFÉ"), ("Cafe\u{301}", "café"), ("Đi làm", "đi LÀM"), ("Straße", "STRASSE"), ("ﬁt", "FIT")] {
+        assert same_name(a, b)
+    }
+    for (a, b) in [("Work", "Workday"), ("Café", "Cafe"), ("İ", "i"), ("ı", "I"), ("Ａ", "A"), ("", " ")] { assert !same_name(a, b) }
+}
+
+test "blanks around a text go, line breaks stay" {
+    assert trim_blanks(" \t\u{a0}\u{3000}Gym\u{200b} ") == "Gym"
+    assert trim_blanks("\nGym\n") == "\nGym\n"
+}

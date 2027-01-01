@@ -1,0 +1,359 @@
+/// The XML form of a settings file, read the way the Mac reads it: loosely where it is loose (text
+/// after the last tag, a missing <plist>) and strictly where it is strict.
+namespace cleaner
+
+/// How deep lists in lists may go.
+const DEEPEST: u64 = 512
+
+fn Reader.gap(mut r: Reader) {
+    while !r.done() && (r.peek(0) == 32 || r.peek(0) == 9 || r.peek(0) == 10 || r.peek(0) == 13) { r.at += 1 }
+}
+
+fn xml_top(mut r: Reader) -> Plist fails { Unreadable } {
+    loop {
+        r.gap()
+        if r.at + 1 >= r.bytes.len() || r.peek(0) != 60 { fail Unreadable {} }
+        r.at += 1
+        if r.peek(0) == 33 {
+            r.at += 1
+            if r.at + 1 < r.bytes.len() && r.sees("--") {
+                r.at += 2
+                r.pass("-->")?
+            } else {
+                xml_doctype(mut r)?
+            }
+        } else if r.peek(0) == 63 {
+            r.at += 1
+            r.pass("?>")?
+        } else {
+            return xml_element(mut r, 0)?.value
+        }
+    }
+}
+
+/// Rules of its own inside the DOCTYPE are not read by the Mac either.
+priv fn xml_doctype(mut r: Reader) fails { Unreadable } {
+    if !r.sees("DOCTYPE") { fail Unreadable {} }
+    r.at += 7
+    while !r.done() && r.peek(0) != 91 {
+        r.at += 1
+        if r.bytes[r.at - 1] == 62 { return }
+    }
+    fail Unreadable {}
+}
+
+priv struct Element { is_key: bool, value: Plist }
+
+/// Reads from just after the < of a tag to the end of what the tag holds.
+priv fn xml_element(mut r: Reader, depth: u64) -> Element fails { Unreadable } {
+    if depth > DEEPEST { fail Unreadable {} }
+    let from = r.at
+    let named = std.u64.MAX
+    while !r.done() && r.peek(0) != 62 {
+        let b = r.peek(0)
+        if named == std.u64.MAX && (b == 32 || b == 9 || b == 10 || b == 13) { named = r.at }
+        r.at += 1
+    }
+    if r.done() { fail Unreadable {} }
+    let empty = r.at > from && r.bytes[r.at - 1] == 47
+    if named == std.u64.MAX { named = if empty { r.at - 1 } else { r.at } }
+    let tag = std.text.from_utf8_slice(r.bytes[from..named]) catch { _ => fail Unreadable {} }
+    r.at += 1
+    let value: Plist = match tag {
+        "plist" => {
+            if empty { fail Unreadable {} }
+            let inner = xml_next(mut r, depth)? ?? fail Unreadable {}
+            if xml_next(mut r, depth)? is .Some(_) { fail Unreadable {} }
+            r.close(tag)?
+            inner.value
+        }
+        "array" => .List(if empty { [] } else { xml_list(mut r, depth)? })
+        "dict" => .Table(if empty { [] } else { xml_table(mut r, depth)? })
+        "key" | "string" => {
+            if empty { .Text("") } else {
+                let s = xml_text(mut r)?
+                r.close(tag)?
+                .Text(s)
+            }
+        }
+        "true" | "false" => {
+            if !empty { r.close(tag)? }
+            .Flag(tag == "true")
+        }
+        "data" | "date" | "real" | "integer" => {
+            if empty { fail Unreadable {} }
+            let v = match tag {
+                "data" => xml_data(mut r)?
+                "date" => xml_date(mut r)?
+                "real" => .Real(real(xml_text(mut r)?)?)
+                _ => xml_whole(mut r)?
+            }
+            r.close(tag)?
+            v
+        }
+        _ => fail Unreadable {}
+    }
+    Element { is_key: tag == "key", value: value }
+}
+
+/// The next thing inside a tag, or nothing when the tag ends here.
+priv fn xml_next(mut r: Reader, depth: u64) -> Option<Element> fails { Unreadable } {
+    loop {
+        r.gap()
+        if r.at + 1 >= r.bytes.len() || r.peek(0) != 60 { fail Unreadable {} }
+        match r.peek(1) {
+            63 => {
+                r.at += 2
+                r.pass("?>")?
+            }
+            33 => {
+                if !r.sees("<!--") { fail Unreadable {} }
+                r.at += 4
+                r.pass("-->")?
+            }
+            47 => return .None
+            _ => {
+                r.at += 1
+                return .Some(xml_element(mut r, depth + 1)?)
+            }
+        }
+    }
+}
+
+priv fn Reader.close(mut r: Reader, tag: str) fails { Unreadable } {
+    if !r.sees("</$tag") { fail Unreadable {} }
+    r.at += tag.len() + 2
+    r.gap()
+    if r.peek(0) != 62 { fail Unreadable {} }
+    r.at += 1
+}
+
+priv fn xml_list(mut r: Reader, depth: u64) -> Vec<Plist> fails { Unreadable } {
+    let out: Vec<Plist> = []
+    while xml_next(mut r, depth)? is .Some(e) { out.push(e.value) }
+    r.close("array")?
+    out
+}
+
+priv fn xml_table(mut r: Reader, depth: u64) -> Vec<PlistRow> fails { Unreadable } {
+    let rows: Vec<PlistRow> = []
+    while xml_next(mut r, depth)? is .Some(e) {
+        let .Text(key) = e.value else { fail Unreadable {} }
+        if !e.is_key { fail Unreadable {} }
+        let value = xml_next(mut r, depth)? ?? fail Unreadable {}
+        put(mut rows, key.clone(), value.value.clone())
+    }
+    r.close("dict")?
+    rows
+}
+
+/// Text up to the next tag, with its & signs and its CDATA parts read.
+priv fn xml_text(mut r: Reader) -> str fails { Unreadable } {
+    let out: Vec<u8> = []
+    while !r.done() {
+        let b = r.peek(0)
+        if b == 60 {
+            if r.peek(1) != 33 { break }
+            if !r.sees("<![CDATA[") { fail Unreadable {} }
+            r.at += 9
+            let from = r.at
+            r.pass("]]>")?
+            for i in from..r.at - 3 { out.push(r.bytes[i]) }
+        } else if b == 38 {
+            r.at += 1
+            xml_sign(mut r, mut out)?
+        } else {
+            out.push(b)
+            r.at += 1
+        }
+    }
+    utf8(out) ?? fail Unreadable {}
+}
+
+priv fn xml_sign(mut r: Reader, mut out: Vec<u8>) fails { Unreadable } {
+    let (word, sign): (str, u8) = match r.peek(0) {
+        108 => ("lt;", 60)
+        103 => ("gt;", 62)
+        97 => if r.peek(1) == 109 { ("amp;", 38) } else { ("apos;", 39) }
+        113 => ("quot;", 34)
+        35 => return xml_number_sign(mut r, mut out)?
+        _ => fail Unreadable {}
+    }
+    if !r.sees(word) { fail Unreadable {} }
+    r.at += word.len()
+    out.push(sign)
+}
+
+priv fn xml_number_sign(mut r: Reader, mut out: Vec<u8>) fails { Unreadable } {
+    if r.bytes.len() - r.at < 4 { fail Unreadable {} }
+    r.at += 1
+    let hex = r.peek(0) == 120
+    if hex { r.at += 1 }
+    let n: u64 = 0
+    while !r.done() {
+        let b = r.peek(0)
+        r.at += 1
+        if b == 59 {
+            if !is_scalar(n.to_u32()) { fail Unreadable {} }
+            for x in std.bytes.of_str(std.text.from_scalar(n.to_u32())) { out.push(x) }
+            return
+        }
+        let d = digit(b) ?? fail Unreadable {}
+        if d > 9 && !hex { fail Unreadable {} }
+        n = n * if hex { 16 } else { 10 } + d
+        if n > 0x10ffff { fail Unreadable {} }
+    }
+    fail Unreadable {}
+}
+
+/// The value of a digit in any base up to sixteen.
+fn digit(b: u8) -> Option<u64> {
+    if b >= 48 && b <= 57 { return .Some((b - 48).to_u64()) }
+    if b >= 97 && b <= 102 { return .Some((b - 87).to_u64()) }
+    if b >= 65 && b <= 70 { return .Some((b - 55).to_u64()) }
+    .None
+}
+
+/// Base 64. What is no sign of it is passed over.
+priv fn xml_data(mut r: Reader) -> Plist fails { Unreadable } {
+    let out: Vec<u8> = []
+    let (kept, count, ends): (u32, u64, u64) = (0, 0, 0)
+    while !r.done() && r.peek(0) != 60 {
+        let b = r.peek(0)
+        r.at += 1
+        if b > 127 { fail Unreadable {} }
+        if b == 61 { ends += 1 } else if !(b == 32 || b >= 9 && b <= 13) { ends = 0 }
+        let v: u8 = match b {
+            x if x >= 65 && x <= 90 => b - 65
+            x if x >= 97 && x <= 122 => b - 71
+            x if x >= 48 && x <= 57 => b + 4
+            43 => 62
+            47 => 63
+            61 => 0
+            _ => continue
+        }
+        kept = (kept << 6 | v.to_u32()) & 0xffffff
+        count += 1
+        if count % 4 != 0 { continue }
+        out.push((kept >> 16 & 255).to_u8())
+        if ends < 2 { out.push((kept >> 8 & 255).to_u8()) }
+        if ends < 1 { out.push((kept & 255).to_u8()) }
+    }
+    .Data(out)
+}
+
+priv fn Reader.two(mut r: Reader, then: u8) -> i64 fails { Unreadable } {
+    let a = digit(r.peek(0)) ?? fail Unreadable {}
+    let b = digit(r.peek(1)) ?? fail Unreadable {}
+    if a > 9 || b > 9 || r.peek(2) != then { fail Unreadable {} }
+    r.at += 3
+    (a * 10 + b).to_i64()
+}
+
+priv fn xml_date(mut r: Reader) -> Plist fails { Unreadable } {
+    let before = r.peek(0) == 45
+    if before { r.at += 1 }
+    let year: i64 = 0
+    while digit(r.peek(0)) is .Some(d) {
+        if d > 9 { fail Unreadable {} }
+        year = (year * 10 + d.to_i64()) % 0x100000000
+        r.at += 1
+    }
+    if r.peek(0) != 45 { fail Unreadable {} }
+    r.at += 1
+    if year > 0x7fffffff { year -= 0x100000000 }
+    if before { year = -year }
+    let month = r.two(45)?
+    let day = r.two(84)?
+    let hour = r.two(58)?
+    let minute = r.two(58)?
+    let second = r.two(90)?
+    let days = days_to_year(year) + days_to_month(year, month) + day - 1
+    .Date(from_seconds((days * 86_400 + hour * 3600 + minute * 60 + second).to_f64()))
+}
+
+/// Days from the start of 1970 to the start of a year.
+priv fn days_to_year(year: i64) -> i64 {
+    let y = year - 1
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let in_era = y - era * 400
+    era * 146_097 + in_era * 365 + in_era / 4 - in_era / 100 - 719_162
+}
+
+/// Days from the start of a year to the start of a month. The Mac knows a thirteenth month and takes
+/// one past that for the first.
+priv fn days_to_month(year: i64, month: i64) -> i64 {
+    if month < 2 || month > 13 { return 0 }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    DAYS_BY_MONTH[(month - 2).to_u64()] + if leap && month > 2 { 1 } else { 0 }
+}
+
+priv const DAYS_BY_MONTH: [i64; 12] = [31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365]
+
+/// A time from seconds since 1970. One outside what a time can hold becomes the nearest it can.
+fn from_seconds(seconds: f64) -> std.time.Timestamp {
+    if !(seconds > -9.2e9) { return std.time.Timestamp { ns: -9_200_000_000_000_000_000 } }
+    if seconds > 9.2e9 { return std.time.Timestamp { ns: 9_200_000_000_000_000_000 } }
+    let whole = std.f64.floor(seconds)
+    std.time.Timestamp { ns: whole.to_i64() * 1_000_000_000 + ((seconds - whole) * 1e9).to_i64() }
+}
+
+/// What the Mac passes over in front of a number: signs without a picture, and spaces.
+priv fn is_blank(u: u32) -> bool {
+    u < 0x21 || u > 0x7e && u < 0xa1 || u >= 0x2000 && u <= 0x200b || u == 0x3000
+}
+
+priv fn real(s: str) -> f64 fails { Unreadable } {
+    match s.lower() {
+        "nan" => return std.f64.NAN
+        "inf" | "+inf" | "infinity" | "+infinity" => return std.f64.INFINITY
+        "-inf" | "-infinity" => return -std.f64.INFINITY
+        _ => {}
+    }
+    let from: u64 = 0
+    for c in s.chars() {
+        if !is_blank(c) { break }
+        from += std.text.scalar_len(s.byte(from))
+    }
+    for i in from..s.len() {
+        let b = s.byte(i)
+        if !(b >= 48 && b <= 57 || b == 43 || b == 45 || b == 46 || b == 101 || b == 69) { fail Unreadable {} }
+    }
+    if from < s.len() && s.byte(from) == 43 { from += 1 }
+    if from < s.len() && s.byte(from) == 43 { fail Unreadable {} }
+    std.num.parse_f64(s[from..s.len()]) catch { _ => fail Unreadable {} }
+}
+
+priv fn xml_whole(mut r: Reader) -> Plist fails { Unreadable } {
+    r.wide_gap()
+    let minus = r.peek(0) == 45
+    if minus || r.peek(0) == 43 { r.at += 1 }
+    r.wide_gap()
+    let hex = r.peek(0) == 48 && (r.peek(1) == 120 || r.peek(1) == 88)
+    if hex { r.at += 2 }
+    let any = false
+    let n: u64 = 0
+    while !r.done() && r.peek(0) != 60 {
+        let d = digit(r.peek(0)) ?? fail Unreadable {}
+        if d > 9 && !hex { fail Unreadable {} }
+        let base: u64 = if hex { 16 } else { 10 }
+        if n > (std.u64.MAX - d) / base { fail Unreadable {} }
+        n = n * base + d
+        any = true
+        r.at += 1
+    }
+    if !any || minus && n > 0x8000000000000000 { fail Unreadable {} }
+    if n == 0x8000000000000000 && minus { return .Whole(std.i64.MIN) }
+    if n > 0x7fffffffffffffff { return .Other }
+    .Whole(if minus { -n.to_i64() } else { n.to_i64() })
+}
+
+/// Goes past blanks byte by byte, as the Mac does in a whole number.
+priv fn Reader.wide_gap(mut r: Reader) {
+    while !r.done() {
+        let (a, b, c) = (r.peek(0), r.peek(1), r.peek(2))
+        let wide = a == 0xe2 && b == 0x80 && (c >= 80 && c <= 0x8b || c == 0xaf) || a == 0xe2 && b == 0x81 && c == 0x9f || a == 0xe3 && b == 0x80 && c == 0x80
+        if !(a < 0x21 || a > 0x7e && a < 0xa1 || wide) { break }
+        r.at += 1
+    }
+}

@@ -1,0 +1,53 @@
+/// One download: how large it may grow, and what its end means.
+namespace updates
+
+@derive(Eq, Show)
+pub enum Fetched {
+    Saved
+    /// The user stopped it.
+    Cancelled
+    Failed { text: str }
+}
+
+pub struct Download {
+    /// The most bytes it may hold.
+    pub limit: i64
+    priv stopped: bool = false
+    priv end: Option<Fetched> = Option.None
+}
+
+/// GitHub says the size of the file; a download that grows past it is not that file.
+pub fn limit(size: i64) -> i64 { if size > 0 { std.num.min(size, 0x7fff_ffff_ffff_ffff - 1_000_000) + 1_000_000 } else { LARGEST } }
+
+pub fn Download.new(release: Release) -> Download { Download { limit: limit(release.size) } }
+
+/// More bytes came. False when the download must stop here; otherwise the progress can be shown.
+pub fn Download.wrote(mut d: Download, received: i64, expected: i64) -> bool {
+    if received <= d.limit && expected <= d.limit { return true }
+    d.end = .Some(.Failed { text: "The download is far larger than Perch, so it was stopped." })
+    false
+}
+
+/// The whole file came. `status` is the answer of the server, if it was one that gives a number;
+/// `trouble` is why the file could not be moved to its place.
+pub fn Download.arrived(mut d: Download, status: Option<i64>, trouble: Option<str>) {
+    if d.end.is_some() { return }
+    if status is .Some(code) && code != 200 {
+        d.end = .Some(.Failed { text: "The download failed with error ${code}." })
+    } else if trouble is .Some(text) {
+        d.end = .Some(.Failed { text: "The download could not be saved. ${text}" })
+    } else {
+        d.end = .Some(.Saved)
+    }
+}
+
+/// The user stopped it, or closed the window.
+pub fn Download.cancel(mut d: Download) { d.stopped = true }
+
+/// What came of it, once nothing more can come. `trouble` is the error of the connection.
+pub fn Download.result(d: Download, trouble: Option<str>) -> Fetched {
+    if d.stopped { return .Cancelled }
+    if d.end is .Some(end) { return end.clone() }
+    if trouble is .Some(text) { return .Failed { text: "The download stopped. ${text}" } }
+    .Failed { text: "The download ended without a file." }
+}

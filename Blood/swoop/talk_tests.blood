@@ -1,0 +1,210 @@
+/// A conversation and its requests. Every message and every body here is the one of the Swift original.
+namespace swoop
+
+fn screen() -> Picture { Picture { jpeg: bytes("screen"), width: 1440, height: 900 } }
+
+/// A conversation that has begun with these words.
+fn begun(model: Model, asks: bool, aim: Aim, words: [str]) -> Talk {
+    let talk = Talk.new(model, asks, aim, 0.0)
+    talk.screen = .Some(screen())
+    talk.say(words, .Some(screen()), 1.0)
+    talk
+}
+
+fn about_hi(model: Model) -> Talk { begun(model, true, .Pixels, ["Hi"]) }
+
+/// What stands in the body under a name, as it was written there.
+fn sent(talk: Talk, name: str) -> Option<str> { field(name, bytes(talk.request().body)) }
+
+const PICTURE: str = r#"{"source":{"data":"c2NyZWVu","media_type":"image/jpeg","type":"base64"},"type":"image"}"#
+const SEEN: str = r#"{"detail":"original","image_url":"data:image/jpeg;base64,c2NyZWVu","type":"input_image"}"#
+
+const PLAIN: (str, str) = ("Content-Type", "application/json")
+
+fn digest(body: str) -> str { std.enc.hex_32(std.crypto.hkdf_sha256_extract(std.bytes.of_str("perch"), std.bytes.of_str(body))) }
+
+test "the first request of every model, letter for letter" {
+    // A sum over the whole body: what it is told, the tools, and the fields around them.
+    let same = [
+        (Model.Opus, true, Aim.Pixels, "33b0e2c3c9486c735f19345bf9b9b95988cee7867f66043ee1f3d654802d8132")
+        (.Opus, false, .Pixels, "63b4a6f6be008c8ec9adc1ccc44afc1b1bde52c1fa7ff59f38b029aba30a0b12")
+        (.Sonnet, true, .Pixels, "e7c855075a431b94663a85fcfe3f12b619e0aeddb199b0a52e70d5997c6223fe")
+        (.Sonnet, false, .Pixels, "c654a0af1f38dc89143c5b7dc4f493cf0b526ec5a7ed72534f2b153526f218bb")
+        (.Haiku, true, .Pixels, "761a49622b9f821676e828f919bf72dbedecc74419b18bfb662723dd55cd8c53")
+        (.Haiku, false, .Pixels, "21afae09d1820b40b5312e18ee3d7b184c388608f36fbdc1ae58fa8b9a0df341")
+        (.Sol, true, .Pixels, "be9230d1bfc72c9425f99f96458d88218a09fdc87b610e106ceda275aa8bd067")
+        (.Sol, false, .Pixels, "de3c2a55de232a36db61c0fd81d5d23ee460021dca73d5b617045654d13f2e4d")
+        (.Astra, true, .Pixels, "50266a310a6fdd0b436a1013a4716ae5250f744d3394e1977557859b92216d22")
+        (.Astra, false, .Pixels, "7ef9c15ae41d6e8003259596b3028b6dc8529d67638f8c4611f81bab7a7a5820")
+        (.Terra, true, .Pixels, "6c7cea42ecd8ee74104e8f16497c0b4fa150210b1a8794982f55d55058e041fb")
+        (.Terra, false, .Pixels, "cdfc0277278fe2367e1342caf4b866691b2f6a9cfbc6aee14d3827d0f2bd0bf5")
+        (.Luna, true, .Pixels, "328c64a3d860c083d074451d177e3c641a84c5e4105b8e6ca266fe05d5157e35")
+        (.Luna, false, .Pixels, "4b36003c1003dd522ab3e3a925b360f69c6b8fc17f4ffbb0fe96ecb2936a2dd5")
+        (.Flash, true, .Pixels, "9c618316f5ceadcc519200b0a57b15f968a51d58f4ce5809b28018405aef48e4")
+        (.Flash, false, .Pixels, "892f412097637633e5c88f6d103d48eac7981d2b8213f35156d0dafe962efc6f")
+        (.Flash, true, .Thousandths, "e7b04806940a4e5ccc16dfd1bab8c350bdf500da9acd91239054d8936ca560f5")
+        (.Flash, false, .Thousandths, "b7227634f045f891694fd862bde2f8d1be6959f5eb8d4b89074987f349a800ee")
+    ]
+    for (model, asks, aim, sum) in same { assert digest(begun(model, asks, aim, ["Hi", "In front: Notes"]).request().body) == sum }
+}
+
+test "where a request goes, and that the key is not in it" {
+    let key = std.Redacted.new<str>("test-key")
+    let betas = "message-threads-2026-08-12,thinking-display-updates-2026-08-18,server-side-fallback-2026-07-01"
+    for (model, url, headers) in [
+        (Model.Opus, "https://api.anthropic.com/v1/messages", [PLAIN, ("anthropic-version", "2026-10-21"), ("anthropic-beta", betas), ("x-api-key", "test-key")].to_vec())
+        (.Haiku, "https://api.anthropic.com/v1/messages", [PLAIN, ("anthropic-version", "2026-10-21"), ("anthropic-beta", "message-threads-2026-08-12"), ("x-api-key", "test-key")].to_vec())
+        (.Sol, "https://api.openai.com/v1/responses", [PLAIN, ("Authorization", "Bearer test-key")].to_vec())
+        (.Flash, "https://api.deepseek.com/anthropic/v1/messages", [PLAIN, ("x-api-key", "test-key")].to_vec())
+    ] {
+        let request = about_hi(model).request()
+        assert request.url == url
+        assert request.signed(key) == headers
+        assert !std.text.contains("$request", "test-key")
+    }
+    assert !std.text.contains("$key", "test-key")
+}
+
+test "a service that keeps the conversation gets only what is new" {
+    let talk = about_hi(.Opus)
+    assert sent(talk, "thread") == .Some(r#"{"type":"create"}"#)
+    assert sent(talk, "messages") == .Some("[{\"content\":[{\"text\":\"Hi\",\"type\":\"text\"},$PICTURE],\"role\":\"user\"}]")
+    let reply = came(CLICK_AND_TYPE, .Claude)
+    talk.heard(reply, 2.0)
+    assert talk.open.len() == 2
+    talk.result(reply.calls[0], Outcome { text: "Done." })
+    talk.result(reply.calls[1], Outcome { text: "No.", failed: true })
+    // The last call failed, and so no picture goes with it.
+    talk.attach(screen())
+    assert talk.pictures == 1
+    talk.say(["Wait"], .None, 3.0)
+    assert sent(talk, "thread") == .Some(r#"{"type":"continue","previous_message_id":"m1"}"#)
+    assert sent(talk, "system") == .None
+    assert sent(talk, "messages") == .Some(r#"[{"content":[{"content":[{"text":"Done.","type":"text"}],"tool_use_id":"t1","toolset_name":"computer","type":"tool_result"},{"content":[{"text":"No.","type":"text"}],"is_error":true,"tool_use_id":"t2","toolset_name":"computer","type":"tool_result"},{"text":"Wait","type":"text"}],"role":"user"}]"#)
+}
+
+test "a conversation the service let go of is sent whole, and then no longer kept there" {
+    let talk = about_hi(.Opus)
+    let reply = came(CLICK_AND_TYPE, .Claude)
+    talk.heard(reply, 2.0)
+    talk.say(["Wait"], .None, 3.0)
+    assert talk.refused("thread_not_found")
+    assert sent(talk, "thread") == .Some(r#"{"type":"create"}"#)
+    assert sent(talk, "system") is .Some(_)
+    assert sent(talk, "messages") == .Some("[${std.text.join(talk.messages, ",")}]")
+    talk.heard(reply, 4.0)
+    assert talk.refused("thread_not_found")
+    assert sent(talk, "thread") == .None
+    assert !talk.refused("thread_not_found")
+    assert !talk.refused("other")
+}
+
+test "what each refusal of a kept conversation comes to" {
+    for code in ["thread_unsupported_request", "thread_fingerprint_mismatch"] {
+        let talk = about_hi(.Opus)
+        assert talk.refused(code)
+        assert sent(talk, "thread") == .None
+    }
+    for code in ["thread_already_continued", "thread_continue_in_flight"] {
+        let talk = about_hi(.Opus)
+        // There is nothing to go on from yet.
+        assert !talk.refused(code)
+        talk.heard(came(CLICK_AND_TYPE, .Claude), 2.0)
+        assert talk.refused(code)
+        assert sent(talk, "thread") == .Some(r#"{"type":"create"}"#)
+    }
+    let whole = about_hi(.Sol)
+    assert !whole.refused("thread_not_found")
+}
+
+test "a model that declined is asked once more when others can take over" {
+    let talk = about_hi(.Sonnet)
+    assert talk.declined()
+    assert sent(talk, "thread") == .None
+    assert !talk.declined()
+    for model in [Model.Haiku, .Sol, .Flash] {
+        let other = about_hi(model)
+        assert !other.declined()
+    }
+}
+
+test "calls a stopped run left open get their results" {
+    let talk = about_hi(.Flash)
+    talk.heard(came(CLICK_AND_TYPE, .Deepseek), 2.0)
+    talk.say(["Again"], .Some(screen()), 3.0)
+    assert talk.open.is_empty()
+    assert talk.pictures == 2
+    assert talk.messages[2] == "{\"content\":[{\"content\":[{\"text\":\"Not done: the user stopped it.\",\"type\":\"text\"}],\"is_error\":true,\"tool_use_id\":\"t1\",\"toolset_name\":\"computer\",\"type\":\"tool_result\"},{\"content\":[{\"text\":\"Not done: the user stopped it.\",\"type\":\"text\"}],\"is_error\":true,\"tool_use_id\":\"t2\",\"toolset_name\":\"computer\",\"type\":\"tool_result\"},{\"text\":\"Again\",\"type\":\"text\"},$PICTURE],\"role\":\"user\"}"
+}
+
+test "a result belongs to its call however the service writes the accent in its number" {
+    let talk = about_hi(.Haiku)
+    talk.heard(came(r#"{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"\u00e9","name":"wait","input":{"duration":1}}]}"#, .Claude), 2.0)
+    talk.result(Call { id: "e\u{301}", name: "wait", input: std.json.object().finish() }, Outcome { text: "Done." })
+    assert talk.open.is_empty()
+}
+
+test "a batch is answered with a picture, and with what was looked at" {
+    let talk = about_hi(.Sol)
+    let reply = came(BATCH_AND_CALL, .Openai)
+    talk.heard(reply, 2.0)
+    // Nobody has said yes to it yet, and no answer could leave that out.
+    assert !talk.goes_on()
+    talk.result(reply.calls[0], Outcome {})
+    assert talk.goes_on()
+    assert talk.wants_picture()
+    talk.result(reply.calls[1], Outcome { text: "Opened." })
+    talk.attach(screen())
+    assert !talk.wants_picture()
+    talk.say([], .None, 3.0)
+    assert talk.messages.len() == 4
+    assert talk.messages[0] == "{\"content\":[{\"text\":\"Hi\",\"type\":\"input_text\"},$SEEN],\"role\":\"user\"}"
+    assert talk.messages[1] == reply.content
+    assert talk.messages[2] == r#"{"acknowledged_safety_checks":[{"code":"m","id":"s1","message":"Look."}],"call_id":"c1","output":{"detail":"original","image_url":"data:image/jpeg;base64,c2NyZWVu","type":"computer_screenshot"},"type":"computer_call_output"}"#
+    assert talk.messages[3] == r#"{"call_id":"c2","output":[{"text":"Opened.","type":"input_text"}],"type":"function_call_output"}"#
+}
+
+test "why a batch failed is said beside it" {
+    let talk = about_hi(.Sol)
+    let reply = came(BATCH_AND_CALL, .Openai)
+    talk.heard(reply, 2.0)
+    talk.result(reply.calls[0], Outcome { text: "The action was not done. x", failed: true })
+    talk.attach(screen())
+    talk.say(["Hm"], .None, 3.0)
+    assert talk.messages.len() == 6
+    assert talk.messages[3] == r#"{"call_id":"c2","output":[{"text":"Not done: the user stopped it.","type":"input_text"}],"type":"function_call_output"}"#
+    assert talk.messages[4] == r#"{"content":[{"text":"The action was not done. x","type":"input_text"}],"role":"developer"}"#
+    assert talk.messages[5] == r#"{"content":[{"text":"Hm","type":"input_text"}],"role":"user"}"#
+}
+
+test "when a conversation is full" {
+    let talk = about_hi(.Opus)
+    for _ in 1..94 { talk.say([], .Some(screen()), 1.0) }
+    assert talk.pictures == 94
+    assert !talk.is_full()
+    talk.say([], .Some(screen()), 1.0)
+    assert talk.is_full()
+    let long = Talk.new(.Sol, true, .Pixels, 0.0)
+    long.messages = [std.text.repeat("a", 27_000_000)]
+    assert !long.is_full()
+    long.messages.push("a")
+    assert long.is_full()
+}
+
+test "an answer that was cut off is no ground to go on from" {
+    let talk = about_hi(.Opus)
+    assert talk.goes_on()
+    talk.heard(came(r#"{"id":"m","stop_reason":"max_tokens","content":[]}"#, .Claude), 7.0)
+    assert !talk.goes_on()
+    assert talk.touched == 7.0
+}
+
+test "how a place is counted" {
+    assert about_hi(.Flash).measure() == " (It is 1440 pixels wide and 900 high.)"
+    assert about_hi(.Flash).grid() == .None
+    assert about_hi(.Opus).measure() == ""
+    let parts = begun(.Flash, true, .Thousandths, ["Hi"])
+    assert parts.measure() == ""
+    assert parts.grid() == .Some(Grid { width: 1440.0, height: 900.0 })
+    assert Talk.new(.Flash, true, .Thousandths, 0.0).grid() == .None
+}

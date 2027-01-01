@@ -1,0 +1,98 @@
+/// What the window says, on the made-up finds of its pictures.
+namespace cleaner
+
+fn in_lines(s: Summary) -> Vec<str> { ["${l.title} | ${l.count.clone() ?? "-"} | ${l.value}" for l in s.lines] }
+
+test "the two modules" {
+    assert WINDOW_TITLE == "Perch Cleaner"
+    assert ["${m.title()}: ${m.about()} (${m.symbol()})" for m in [Module.Cleanup, .Applications]] == [
+        "Cleanup: Caches, logs, leftovers of deleted apps and the Trash (trash)"
+        "Applications: Every app, its size and what it leaves behind (square.grid.2x2)"
+    ]
+    assert [t.title() for t in [AppsTab.Apps, .Leftovers, .Updates]] == ["Apps", "Leftovers", "Updates"]
+}
+
+test "the summary of a scan leaves purgeable space out of its number" {
+    let marks = Marks {}
+    let c = Cleanup { scan: demo_scan(TODAY) }
+    let s = c.summary(marks)
+    assert s.number == "7.96 GB" && s.unit == "found"
+    assert in_lines(s) == [
+        "App caches | 2 | 2.55 GB", "System caches | 1 | 31 MB", "Xcode | 2 | 3.15 GB", "Leftovers of deleted apps | 1 | 612 MB", "Developer caches | 1 | 912 MB", "Homebrew | 1 | 410 MB"
+        "iPhone and iPad backups | 1 | \u{2013}", "Trash | 1 | 296 MB", "Purgeable space | 1 | 18.6 GB"
+    ]
+    assert c.move_title(marks) == "Move 4.45 GB to the Trash\u{2026}" && Cleanup {}.move_title(marks) == "Move to Trash\u{2026}"
+    assert c.side(marks) == .Some("7.96 GB") && Cleanup {}.side(marks).is_none()
+    assert c.screen(false) == .Summary && c.screen(true) == .Lists && Cleanup {}.screen(true) == .First
+}
+
+test "the first screen of Cleanup says how far the scan is" {
+    let marks = Marks {}
+    let c = Cleanup {}
+    assert c.line(marks) == Module.Cleanup.about()
+    let work = c.begin().get()?
+    assert c.line(marks) == "Measuring 0 of 17" && c.screen(true) == .First
+    c.scan.take(.AppLogs, [found("/a", 1_250_000)], work.ticket)
+    assert c.line(marks) == "Measuring 1 of 17 \u{b7} 1.2 MB so far"
+    c.scan.cancel()
+    c.begin_move()
+    assert c.line(marks) == "Moving to the Trash" && c.screen(true) == .First
+}
+
+test "the summary of the apps" {
+    let marks = Marks {}
+    let c = demo_center(TODAY)
+    let s = c.summary(UpdatesSeen {}, TODAY, marks)
+    assert s.number == "10" && s.unit == "apps \u{b7} 11.02 GB"
+    assert in_lines(s) == [
+        "Not opened in 90 days | 4 | 9.2 GB", "Leftovers of removed apps | 3 | 2.25 GB", "Updates | - | Not checked", "Intel only | 1 | 418 MB", "From the App Store | 2 | 6.64 GB"
+        "From Homebrew | 3 | 2.52 GB", "From Setapp | 1 | 121 MB", "Largest: Final Cut Pro | - | 5.93 GB"
+    ]
+    for (seen, line) in [(UpdatesSeen { looking: true }, "Updates | - | \u{2026}"), (UpdatesSeen { looked: true }, "Updates | 0 | Up to date"), (UpdatesSeen { count: 2, looked: true }, "Updates | 2 | ")] {
+        assert in_lines(c.summary(seen, TODAY, marks))[2] == line
+    }
+    assert [c.tab_count(t, UpdatesSeen {}) for t in [AppsTab.Apps, .Leftovers, .Updates]] == ["10", "3", ""]
+    assert c.side() == .Some("10") && c.screen() == .Summary && Center {}.screen() == .First && Center {}.side().is_none()
+    assert Center { scanning: true }.line() == "Reading the app folders" && Center {}.line() == Module.Applications.about()
+    assert list_count(c.apps, marks) == "10 \u{b7} 11.02 GB"
+}
+
+test "the open app: its facts and its buttons" {
+    let marks = Marks {}
+    let c = demo_center(TODAY)
+    let steam = c.selected.clone().get()?
+    let now = Moment { at: TODAY, offset: 0 }
+    assert steam.subtitle() == "4.0 \u{b7} Direct" && AppEntry { version: "", ..steam.clone() }.subtitle() == "Direct"
+    assert ["$a: $b" for (a, b) in steam.facts(false, now, marks, { _ => 0 })] == ["Version: 4.0", "Size: 418 MB", "Source: Direct", "Last opened: 1 year ago", "Runs on: Intel", "State: Closed"]
+    assert c.parts_count() == "8 parts" && ticked_text(c.chosen_parts(false), marks) == "6 ticked \u{b7} 2.55 GB" && ticked_text([], marks) == "Nothing ticked"
+    assert c.buttons(steam, .Some("/b")) == Buttons { uninstall: true, reset: true, homebrew: true, has_homebrew: false, quit: false }
+    c.running = [steam.bundle_id.clone()]
+    assert c.buttons(AppEntry { cask: .Some("steam"), ..steam.clone() }, .Some("/b")) == Buttons { uninstall: false, reset: false, homebrew: false, has_homebrew: true, quit: true }
+    c.running = []
+    c.loading_parts = true
+    assert c.parts_count() == "Looking" && !c.buttons(steam, .None).uninstall
+}
+
+test "what stands beside a row, and its symbol" {
+    assert Item { locked: .Some("In use"), reason: .Some("x"), ..found("/a") }.note() == .Some((true, "In use"))
+    assert Item { chosen: false, reason: .Some("x"), ..found("/a") }.note() == .Some((false, "x"))
+    assert Item { reason: .Some("x"), ..found("/a") }.note().is_none() && Item { chosen: false, ..found("/a") }.note().is_none()
+    assert Item { chosen: false, reason: .Some("x"), action: .Some(.EmptyTrash), ..found("/a") }.note().is_none()
+    for (title, symbol) in [("Cache", "archivebox"), ("Settings", "slider.horizontal.3"), ("Cookies", "globe"), ("Shared data", "folder")] { assert part_symbol(Item { title: title.clone(), ..found("/a") }) == .Some(symbol.clone()) }
+    assert part_symbol(found("/Applications/A.app")).is_none()
+}
+
+test "leftovers in groups, one for each app that is gone" {
+    let groups = orphan_groups(demo_center(TODAY).orphans)
+    assert ["${g.name} ${g.rows.len()} ${g.bytes}" for g in groups] == ["Spotify 2 1211000000", "Slack 2 700000000", "Onenote 1 340000000"]
+    assert orphan_title(groups[0].rows[0]) == "Application Support"
+    let dated = [Item { date: .Some(LONG_AGO), ..found("/x/a") }, Item { date: .Some(TODAY), owner_id: .Some("a"), ..found("/y/b") }]
+    let one = orphan_groups(dated)
+    assert one.len() == 1 && one[0].id == "a" && one[0].changed == .Some(TODAY)
+}
+
+test "the disk in the sidebar" {
+    let marks = Marks {}
+    assert disk_meter(.Some(Space { available: 1, important: 250_000_000_000, total: 1_000_000_000_000, name: "Macintosh HD" }), marks) == DiskMeter { name: "Macintosh HD", text: .Some("250 GB free of 1 TB"), used: 0.75 }
+    assert disk_meter(.None, marks) == DiskMeter { name: "Startup disk", text: .None, used: 0.0 }
+}

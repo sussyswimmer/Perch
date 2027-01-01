@@ -1,0 +1,69 @@
+/// Everything made of dots: letters, text on a panel, grids and small pictures.
+namespace globe
+
+/// The lit dots as rows of "#" and ".".
+fn drawn(text: str) -> str {
+    std.text.join([std.text.join([if lit { "#" } else { "." } for lit in row], "") for row in dot_cells(text)], "\n")
+}
+
+test "letters stand one empty column apart" {
+    assert drawn("1:0") == "..#......###.\n.##.....#...#\n..#...#.#..##\n..#.....#.#.#\n..#...#.##..#\n..#.....#...#\n.###.....###."
+    assert drawn("I.") == "###..\n.#...\n.#...\n.#...\n.#...\n.#...\n###.#"
+}
+
+test "small letters are drawn as capitals" {
+    assert drawn("pm") == drawn("PM")
+    assert drawn("ß") == drawn("SS")
+    assert drawn("ﬁ") == drawn("FI")
+}
+
+test "characters without a letter of dots are left out" {
+    assert drawn("Aé1") == drawn("A1")
+    assert drawn("A\u{301}") == drawn("")
+    assert dot_cells("")[0].len() == 0
+    assert dot_cells("").len() == 7
+}
+
+test "text stands in the middle of a full panel" {
+    let d = dot_display("-", 50.0, 45.0)
+    // Nine rows of five points, and ten columns.
+    assert close(d.width, 3.6)
+    assert d.lit.len() == 3
+    assert d.lit.len() + d.unlit.len() == 90
+    assert close(d.lit[0].x, 15.7) && close(d.lit[0].y, 20.7)
+}
+
+test "a panel too small or with no text has no dots" {
+    for d in [dot_display("1", 4.0, 40.0), dot_display("1", 40.0, 4.0), dot_display("", 40.0, 40.0), dot_display("é", 40.0, 40.0)] {
+        assert d.lit.len() == 0 && d.unlit.len() == 0
+    }
+}
+
+test "a grid fills along its rows, and marks today" {
+    let d = DotField { columns: 7, rows: 5, filled: 10, total: 31, marked: .Some(10), by_column: false }.layout(70.0, 50.0)
+    assert close(d.width, 7.0)
+    assert (d.lit.len(), d.unlit.len()) == (10, 20)
+    let today = d.marked ?? Xy { x: 0.0, y: 0.0 }
+    assert close(today.x, 31.5) && close(today.y, 11.5)
+}
+
+test "a grid by columns fills a year week by week" {
+    let d = DotField { columns: 2, rows: 7, filled: 8, total: 14, marked: .None, by_column: true }.layout(20.0, 70.0)
+    assert d.lit.len() == 8
+    assert close(d.lit[7].x, 11.5) && close(d.lit[7].y, 1.5)
+    assert d.marked is .None
+}
+
+test "a grid with more days than cells stops at its last cell" {
+    let d = DotField { columns: 2, rows: 2, filled: 9, total: 9, marked: .None, by_column: false }.layout(20.0, 20.0)
+    assert d.lit.len() == 4
+    assert DotField { columns: 0, rows: 2, filled: 1, total: 1, marked: .None, by_column: false }.layout(20.0, 20.0).lit.len() == 0
+}
+
+test "the picture of the tile that opens all apps" {
+    let d = dot_glyph(GRID_GLYPH, 10.0, 10.0)
+    assert d.lit.len() == 16
+    assert close(d.width, 1.48)
+    assert close(d.lit[0].x, 0.26) && close(d.lit[0].y, 0.26)
+    assert dot_glyph([], 10.0, 10.0).lit.len() == 0
+}

@@ -1,0 +1,116 @@
+namespace daylight
+
+fn taken(text: str) -> str {
+    let .Some(link) = read_link(text) else { return "none" }
+    let parts: Vec<str> = [link.command.clone()]
+    for (k, v) in link.items.entries_cloned() { parts.push("${k}=${v}") }
+    std.text.join(parts, " ")
+}
+
+test "a link is taken apart into what to do and its values" {
+    assert taken("perch://daylight/off?range=Workday") == "off range=Workday"
+    assert taken("PERCH://Daylight/SET/?Range=%20Night%20shift%20&start=9:00&end=17:30") == "set end=17:30 range=Night shift start=9:00"
+    assert taken("perch://daylight") == ""
+    assert taken("perch://daylight/on?range&range=a&range=b#range=c") == "on range=b"
+}
+
+test "other links are not for Daylight" {
+    for text in ["perch://music/on", "perch:daylight/on", "perch:/daylight/on", "://daylight/on", "1perch://daylight/on", "perch://daylight.com/on", "", "perch://daylight:x/on"] {
+        assert read_link(text) is .None
+    }
+}
+
+test "a link with wide letters or a port still reaches Daylight" {
+    assert taken("perch://ＤＡＹＬＩＧＨＴ/on") == "on"
+    assert taken("perch://daylight:80/on") == "on"
+    assert taken("perch://day%6Cight/on") == "on"
+}
+
+test "a character a link may not hold makes its percent signs ordinary ones" {
+    assert taken("perch://daylight/on?range=Night%20shift") == "on range=Night shift"
+    assert taken("perch://daylight/on?range=Night%20shift a") == "on range=Night%20shift a"
+    assert taken("perch://daylight/on?range=%FF") == "on"
+}
+
+fn days_read(text: str) -> str { match read_days_list(text) { .Some(d) => std.text.join([x.code() for x in d], ","), .None => "none" } }
+
+test "days are read by their first three letters and put in the order of the week" {
+    assert days_read("all") == "sun,mon,tue,wed,thu,fri,sat"
+    assert days_read("wed,mon, TUESDAY ,mon") == "mon,tue,wed"
+    for wrong in ["", "mon,xyz", "all,mon", "mo", "mon, ,tue"] { assert days_read(wrong) == "none" }
+}
+
+/// What a link makes of a workday and an evening range, at 10:00 on Monday 2026-06-01 in New York.
+fn outcome(text: str, one_offs: [OneOff]) -> Outcome {
+    let z = zone(NEW_YORK)
+    let .Some(link) = read_link("perch://daylight/${text}") else { return .Nothing }
+    link.outcome([range("Workday", "09:00", "17:00"), mondays()], one_offs, "new", z, at(z, "2026-06-01 10:00"))
+}
+
+fn says(text: str) -> str { match outcome(text, []) { .Complaint { detail } => detail, _ => "no complaint" } }
+
+test "a link that cannot be followed says how to write it" {
+    assert says("pause") == "Use on, off, set or add"
+    assert says("on?range=Gym") == "No range is named Gym"
+    assert says("off") == "No range is named in the link"
+    assert says("set?range=Gym&start=9:00&end=17:00") == "No range is named Gym"
+    assert says("set?range=Workday&start=9&end=17:00") == "Give start and end as 09:00 and 17:30"
+    assert says("set?range=Workday&start=9:00&end=17:00&days=someday") == "Give days as mon,tue,wed or all"
+    assert says("add?start=19:00") == "Give start and end as 19:00 and 21:00"
+}
+
+fn ranges_after(text: str) -> Vec<Range> { match outcome(text, []) { .NewRanges { ranges } => ranges.clone(), _ => [] } }
+
+test "off and on switch the range of that name, whatever its case" {
+    assert !ranges_after("off?range=WORKDAY")[0].enabled
+    assert ranges_after("on?range=workday") == [range("Workday", "09:00", "17:00"), mondays()]
+}
+
+test "set gives every day the same hours" {
+    let after = ranges_after("set?range=Mondays&start=8:00&end=12:00")[1].clone()
+    assert after.same_every_day
+    assert after.every_day == hours("08:00", "12:00")
+    // The hours of each weekday wait for the day the switch is turned back.
+    assert after.per_day == mondays().per_day
+}
+
+test "set on some days leaves the other days as they were" {
+    let after = ranges_after("set?range=Workday&start=8:00&end=12:00&days=sat,sun")[0].clone()
+    assert !after.same_every_day
+    assert after.span(.Saturday) == .Some(hours("08:00", "12:00"))
+    assert after.span(.Monday) == .Some(hours("09:00", "17:00"))
+    let .Some(tuesday) = ranges_after("set?range=Mondays&start=8:00&end=12:00&days=tue")[1].span(.Tuesday) else { assert false; return }
+    assert tuesday == hours("08:00", "12:00")
+}
+
+fn added(text: str, one_offs: [OneOff]) -> Vec<str> {
+    let z = zone(NEW_YORK)
+    match outcome(text, one_offs) {
+        .NewOneOffs { list } => ["${o.id} ${o.name}: ${shown(z, o.start)} to ${shown(z, o.end)}" for o in list]
+        _ => []
+    }
+}
+
+test "add makes a range for today, or for tomorrow once today's is over" {
+    assert added("add?name=Dinner&start=19:00&end=21:00", []) == ["new Dinner: Mon 2026-06-01 19:00:00 to Mon 2026-06-01 21:00:00"]
+    assert added("add?start=8:00&end=9:30", []) == ["new Range: Tue 2026-06-02 08:00:00 to Tue 2026-06-02 09:30:00"]
+    assert added("add?start=9:00&end=11:00", []) == ["new Range: Mon 2026-06-01 09:00:00 to Mon 2026-06-01 11:00:00"]
+    assert added("add?start=22:00&end=1:00", []) == ["new Range: Mon 2026-06-01 22:00:00 to Tue 2026-06-02 01:00:00"]
+}
+
+test "add cuts a long name to 40 letters" {
+    let long = std.text.repeat("é", 50)
+    assert added("add?start=19:00&end=21:00&name=${long}", [])[0].starts_with("new ${std.text.repeat("é", 40)}: ")
+}
+
+test "add drops ranges that are over and keeps the newest twenty" {
+    let z = zone(NEW_YORK)
+    let t = at(z, "2026-06-01 10:00")
+    let over = OneOff { id: "over", name: "over", start: at_unix(unix(t) - 60), end: t }
+    let many = [OneOff { id: "n${i}", name: "n", start: t, end: at_unix(unix(t) + 60) } for i in 0..25]
+    many.push(over)
+    let after = added("add?start=19:00&end=21:00", many)
+    assert after.len() == 20
+    assert after[0].starts_with("n6 ")
+    assert after[19].starts_with("new ")
+}

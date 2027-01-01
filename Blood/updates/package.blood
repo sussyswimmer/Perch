@@ -1,0 +1,11 @@
+/// Reading the release feed, comparing versions and checking a download before it takes the place of this
+/// copy. Also the updates of other apps, and the pages about what is new. Nothing here uses the network or
+/// the disk by itself.
+Package {
+    name: "updates"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+    ]
+}

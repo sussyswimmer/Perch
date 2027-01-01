@@ -1,0 +1,187 @@
+/// What's New: the pages about what changed, one for each version. They come with the app, as
+/// WhatsNew/<version>/article.json and the pictures it names.
+namespace updates
+
+/// A part of the story. Each sets one of heading, text, image, images or list.
+@derive(Eq, Show)
+pub struct Block {
+    pub heading: Option<str> = Option.None
+    /// A paragraph, for `rich`.
+    pub text: Option<str> = Option.None
+    pub image: Option<str> = Option.None
+    /// Two or three pictures side by side.
+    pub images: Option<Vec<str>> = Option.None
+    /// What a picture shows, for VoiceOver.
+    pub alt: Option<str> = Option.None
+    pub caption: Option<str> = Option.None
+    /// Lines for `rich`.
+    pub list: Option<Vec<str>> = Option.None
+}
+
+@derive(Eq, Show)
+pub struct Article {
+    pub version: str
+    /// As written: yyyy-MM-dd.
+    pub date: Option<str> = Option.None
+    pub title: str
+    pub dek: Option<str> = Option.None
+    pub hero: Option<str> = Option.None
+    pub hero_alt: Option<str> = Option.None
+    pub blocks: Vec<Block> = []
+    /// The folder its pictures are in.
+    pub folder: str
+}
+
+/// A field that may be missing or null. The outer none says that it holds something else. The first of
+/// two fields with one name counts.
+priv fn words_at(value: std.json.Value, key: str) -> Option<Option<str>> {
+    let .Some(found) = value.get_first_view(key) else { return .Some(.None) }
+    if found is .Null { .Some(.None) } else { .Some(.Some(found.as_str()?)) }
+}
+
+priv fn list_at(value: std.json.Value, key: str) -> Option<Option<Vec<str>>> {
+    let .Some(found) = value.get_first_view(key) else { return .Some(.None) }
+    if found is .Null { return .Some(.None) }
+    let .List { items } = found else { return .None }
+    let out: Vec<str> = []
+    for item in items.view_of() { out.push(item.as_str()?) }
+    .Some(.Some(out))
+}
+
+priv fn read_block(value: std.json.Value) -> Option<Block> {
+    if !value.is_object() { return .None }
+    .Some(Block {
+        heading: words_at(value, "heading")?, text: words_at(value, "text")?, image: words_at(value, "image")?
+        images: list_at(value, "images")?, alt: words_at(value, "alt")?, caption: words_at(value, "caption")?
+        list: list_at(value, "list")?
+    })
+}
+
+/// The page in the article.json of `folder`. None when it is not whole, or when the folder does not carry
+/// the version in it as its name.
+pub fn read_article(data: [u8], folder: str) -> Option<Article> {
+    let json = read_json(data)?
+    if !json.is_object() { return .None }
+    let version = (words_at(json, "version")?)?
+    if !same_text(version, last_part(folder)) { return .None }
+    let .List { items } = json.get_first_view("blocks")? else { return .None }
+    let blocks: Vec<Block> = []
+    for item in items.view_of() { blocks.push(read_block(item)?) }
+    .Some(Article {
+        version, date: words_at(json, "date")?, title: (words_at(json, "title")?)?, dek: words_at(json, "dek")?
+        hero: words_at(json, "hero")?, hero_alt: words_at(json, "heroAlt")?, blocks, folder: folder.clone()
+    })
+}
+
+/// Newest first.
+pub fn sort_articles(mut all: Vec<Article>) {
+    all.sort_by({ a, b =>
+        if is_newer(a.version, b.version) { std.Ordering.Less } else if is_newer(b.version, a.version) { std.Ordering.Greater } else { std.Ordering.Equal }
+    })
+}
+
+/// The page that opens by itself, once, after an update to this version: the newest of `all` (sorted) that
+/// is not newer than this copy and newer than the last one shown. `seen` is "whatsNew.seen", which the
+/// caller then sets to this version, whatever comes of it. `updated`: an update opened this copy.
+pub fn page_to_open(all: [Article], current: str, seen: str, updated: bool, automatic: bool) -> Option<Article> {
+    // A copy without a record of a page shown is new on this Mac, unless an update opened it.
+    if !(if seen.is_empty() { updated } else { is_newer(current, seen) }) || !automatic { return .None }
+    for a in all {
+        if !is_newer(a.version, current) && (seen.is_empty() || is_newer(a.version, seen)) { return .Some(a.clone()) }
+    }
+    .None
+}
+
+/// The pages listed at the end of the page about `shown`.
+pub fn others(all: [Article], shown: str) -> Vec<Article> { [a.clone() for a in all if !same_text(a.version, shown)] }
+
+/// The heading of that list.
+pub fn others_title(others: [Article], shown: str) -> str { if others.any({ a => is_newer(a.version, shown) }) { "Other updates" } else { "Earlier updates" } }
+
+pub const WHATS_NEW: str = "What's New in Perch"
+
+/// The label at the top of a page.
+pub fn Article.label(a: Article) -> str { "${WHATS_NEW} ${a.version}" }
+
+/// What VoiceOver adds to a row of the list.
+pub fn Article.hint(a: Article) -> str { "Opens the page about Perch ${a.version}" }
+
+/// What VoiceOver says of a picture.
+pub fn Block.spoken(b: Block) -> str { (b.alt ?? b.caption ?? "").clone() }
+
+/// The day a page is from, or none when its date is none.
+pub fn Article.day(a: Article) -> Option<std.time.Date> { read_day(a.date?) }
+
+/// A number in digits of any script, from `at`, and where it ends.
+priv fn number_from(text: str, at: u64) -> Option<(i64, u64)> {
+    let value: i64 = 0
+    let to = at
+    while to < text.len() {
+        let next = std.text.decode_char(text, to)
+        let .Some(digit) = digit_of(next.c) else { break }
+        value = std.num.min(value * 10 + digit, 1_000_000_000)
+        to = to + next.len
+    }
+    if to == at { .None } else { .Some((value, to)) }
+}
+
+/// Where the characters that `skip` holds for end, from `at` on.
+priv fn past(text: str, at: u64, skip: |std.text.Char| -> bool) -> u64 {
+    let to = at
+    while to < text.len() {
+        let next = std.text.decode_char(text, to)
+        if !skip(next.c) { break }
+        to = to + next.len
+    }
+    to
+}
+
+/// True for a mark of writing direction that may stand before a hyphen.
+priv fn is_turn(c: std.text.Char) -> bool {
+    let code: u32 = c
+    code == 0x61c || code == 0x200e || code == 0x200f
+}
+
+/// True for what a number may have in front of it: blanks, line ends and every mark of writing direction.
+priv fn is_aside(c: std.text.Char) -> bool {
+    let code: u32 = c
+    code != 0x200b && is_gap(c) || is_turn(c) || code >= 0x202a && code <= 0x202e || code >= 0x2066 && code <= 0x2069
+}
+
+/// True for what can take the place of a hyphen: blanks, line ends, and , - . /
+priv fn is_divider(c: std.text.Char) -> bool {
+    let code: u32 = c
+    code >= 0x2c && code <= 0x2f || code != 0x200b && is_gap(c)
+}
+
+/// The last year that macOS can show.
+const LAST_YEAR: i64 = 144_683
+
+/// A day written as 2027-01-15. Shorter numbers, blanks around them, and blanks, slashes, dots or commas
+/// for the hyphen are read too.
+pub fn read_day(text: str) -> Option<std.time.Date> {
+    let numbers: [i64; 3] = [0, 0, 0]
+    let at: u64 = 0
+    for i in 0..3 {
+        let (value, end) = number_from(text, past(text, at, { c => is_aside(c) }))?
+        numbers[i] = value
+        if i == 2 {
+            at = past(text, end, { c => is_blank(c) })
+            break
+        }
+        let mark = past(text, end, { c => is_turn(c) })
+        at = mark + 1
+        if mark < text.len() && text.byte(mark) == '-' { continue }
+        if mark == past(text, mark, { c => is_divider(c) }) { return .None }
+        at = past(text, mark, { c => is_divider(c) || is_turn(c) })
+    }
+    if at < text.len() || numbers[0] < 1 || numbers[0] > LAST_YEAR || numbers[1] > 12 || numbers[2] > 31 { return .None }
+    let month = std.time.Month.check(numbers[1].to_u8())?
+    let day = std.time.Day.check(numbers[2].to_u8())?
+    try std.time.date(numbers[0].to_i32(), month, day)
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// A day in American English: "January 15, 2027". For another region the caller writes it.
+pub fn english_day(day: std.time.Date) -> str { "${MONTHS[day.month.to_u64() - 1]} ${day.day.to_i64()}, ${day.year}" }

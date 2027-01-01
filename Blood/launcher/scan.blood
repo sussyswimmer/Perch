@@ -1,0 +1,52 @@
+/// Reading typed questions piece by piece.
+namespace launcher
+
+/// A place in a text, moving from left to right.
+priv struct Scan { text: str, at: u64 = 0 }
+
+fn Scan.rest(s: Scan) -> str { s.text[s.at..].clone() }
+
+/// Steps over `word` when it comes next.
+fn Scan.takes(mut s: Scan, word: str) -> bool {
+    if !std.text.starts_with(s.text[s.at..], word) { return false }
+    s.at += word.len()
+    true
+}
+
+/// Steps over the first of `choices` that comes next and gives it.
+fn Scan.takes_any(mut s: Scan, choices: [str]) -> Option<str> {
+    for c in choices { if s.takes(c) { return .Some(c.clone()) } }
+    .None
+}
+
+/// Steps over digits of 0 to 9, at most `most` of them, and gives them as typed.
+fn Scan.digits(mut s: Scan, most: u64) -> str {
+    let from = s.at
+    while s.at < s.text.len() && s.at - from < most && std.text.is_ascii_digit(s.text.byte(s.at)) { s.at += 1 }
+    s.text[from..s.at].clone()
+}
+
+/// Steps over white space of any kind, new lines too, and gives how many characters it was.
+fn Scan.gap(mut s: Scan) -> u64 {
+    let count: u64 = 0
+    while s.at < s.text.len() {
+        let c = s.text.decode_char(s.at)
+        if !std.text.is_whitespace(c.c) { break }
+        s.at += c.len
+        count += 1
+    }
+    count
+}
+
+/// The rest of the text where it is one line of at least one character. A line end after it is let go.
+priv fn line(text: str) -> Option<str> {
+    let end: u64 = 0
+    while end < text.len() {
+        let c = text.decode_char(end)
+        if is_line_end(c.c) { break }
+        end += c.len
+    }
+    if end == 0 { return .None }
+    let after = text[end..].clone()
+    if after.is_empty() || after == "\r\n" || std.text.decode_char(after, 0).len == after.len() { .Some(text[..end].clone()) } else { .None }
+}

@@ -1,0 +1,43 @@
+/// Sizes of files in words: "84 MB".
+namespace updates
+
+/// Each unit, the bytes in it, and the bytes in the smallest step shown of it.
+const UNITS: [(str, i64, i64); 6] = [
+    ("EB", 1_000_000_000_000_000_000, 10_000_000_000_000_000)
+    ("PB", 1_000_000_000_000_000, 10_000_000_000_000)
+    ("TB", 1_000_000_000_000, 10_000_000_000)
+    ("GB", 1_000_000_000, 10_000_000)
+    ("MB", 1_000_000, 100_000)
+    ("KB", 1_000, 1_000)
+]
+
+/// A whole number with a comma after every third digit.
+priv fn grouped(n: i64) -> str {
+    let last = n % 1000
+    if n < 1000 { "${n}" } else { "${grouped(n / 1000)},${last / 100}${last / 10 % 10}${last % 10}" }
+}
+
+/// A size as the Finder writes it. Halfway between two steps it goes to the even one.
+pub fn size_text(count: i64) -> str {
+    if count == 0 { return "Zero KB" }
+    if count < 0 { return "-${size_text(-std.num.max(count, -0x7fff_ffff_ffff_ffff))}" }
+    if count == 1 { return "1 byte" }
+    for (name, unit, step) in UNITS {
+        // Foundation compares in floating point, where the last few bytes below an exabyte are lost.
+        if count.to_f64() < unit.to_f64() { continue }
+        let steps = count / step
+        let left = count % step
+        if left > step - left || left == step - left && steps % 2 == 1 { steps = steps + 1 }
+        let per = unit / step
+        let below = steps % per
+        let digits = if below == 0 {
+            ""
+        } else if per == 10 || below % 10 == 0 {
+            ".${if per == 10 { below } else { below / 10 }}"
+        } else {
+            ".${below / 10}${below % 10}"
+        }
+        return "${grouped(steps / per)}${digits} ${name}"
+    }
+    "${count} bytes"
+}

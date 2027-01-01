@@ -1,0 +1,154 @@
+/// Every app on the Mac, to tell data that belongs to an app from data whose app is gone.
+namespace cleaner
+
+/// An installed app as the leftover finder sees it.
+@derive(Eq, Show)
+pub struct AppRecord {
+    pub path: str
+    pub name: str
+    pub bundle_id: str
+    pub executable: Option<str> = Option.None
+    pub team: Option<str> = Option.None
+}
+
+/// Identifiers are kept in the form `key` gives.
+pub struct AppIndex {
+    /// The apps in the folders apps are installed in.
+    pub apps: Vec<AppRecord> = []
+    /// The bundle identifiers of every app, its helpers and extensions, and the system's apps.
+    pub owned: std.Set<str> = std.Set.new()
+    /// Each of those cut short at every dot, so a folder named com.example.app matches com.example.app.mac.
+    pub prefixes: std.Set<str> = std.Set.new()
+    /// The team identifiers of the installed apps.
+    pub teams: std.Set<str> = std.Set.new()
+    /// The maker's part of each app's identifier (com.example), with how many apps share it.
+    pub makers: std.Map<str, u64> = std.Map.new()
+    /// Also asks the Mac, which knows apps outside those folders. Only for the real home and disk.
+    pub look_up: bool = false
+}
+
+/// An index of these apps and the identifiers inside them.
+pub fn index_of(move apps: Vec<AppRecord>, inner: [str], look_up: bool) -> AppIndex {
+    let index = AppIndex { look_up: look_up }
+    for app in apps {
+        index.owned.insert(key(app.bundle_id))
+        if app.team is .Some(team) { index.teams.insert(same_form(team)) }
+        let maker = same_form(maker_of(app.bundle_id))
+        index.makers.insert(maker.clone(), (index.makers.get_cloned(maker) ?? 0) + 1)
+    }
+    for id in inner { index.owned.insert(key(id)) }
+    for id in index.owned.items() {
+        let parts = pieces(id, ".")
+        while parts.len() > 2 {
+            let _ = parts.pop() catch { _ => "" }
+            index.prefixes.insert(std.text.join(parts, "."))
+        }
+    }
+    index.apps = apps
+    index
+}
+
+/// Reads the folders apps are installed in. Nothing in them is changed.
+pub fn build_index(context: Context) -> AppIndex needs { std.sys.Fs, Mac, Stop } {
+    let apps: Vec<AppRecord> = []
+    let inner: Vec<str> = []
+    let seen: std.Set<str> = std.Set.new()
+    for folder in app_folders(context) {
+        for path in apps_in(folder) {
+            if !seen.insert(same_form(path)) { continue }
+            if Stop.asked() { break }
+            let record = app_record(path) ?? continue
+            apps.push(record)
+            for id in inner_ids(path) { inner.push(id.clone()) }
+        }
+    }
+    // The system's own apps own their data too, though none of it is ever offered.
+    for folder in ["System/Applications", "System/Applications/Utilities", "System/Library/CoreServices"] {
+        for path in apps_in(context.system(folder)) {
+            if bundle_id_of(path) is .Some(id) { inner.push(id) }
+        }
+    }
+    index_of(apps, inner, context.real())
+}
+
+/// True when an installed app has this identifier, or it is a part of one (com.example.app.helper).
+pub fn AppIndex.owns(index: AppIndex, id: str) -> bool needs { Mac } {
+    let low = key(id)
+    if index.owned.contains(low) || index.prefixes.contains(low) { return true }
+    let parts = pieces(low, ".")
+    while parts.len() > 2 {
+        let _ = parts.pop() catch { _ => "" }
+        if index.owned.contains(std.text.join(parts, ".")) { return true }
+    }
+    index.look_up && Mac.app_for(id).is_some()
+}
+
+pub fn AppIndex.app(index: AppIndex, id: str) -> Option<AppRecord> {
+    let low = key(id)
+    for app in index.apps { if key(app.bundle_id) == low { return .Some(app.clone()) } }
+    .None
+}
+
+/// The app a Library folder of that name belongs to: by bundle identifier, then by the app's name.
+pub fn AppIndex.owner_of_folder(index: AppIndex, name: str) -> Option<AppRecord> {
+    if index.app(name) is .Some(app) { return .Some(app) }
+    let low = lowered(name)
+    for app in index.apps { if begins(low, "${lowered(app.bundle_id)}.") { return .Some(app.clone()) } }
+    for app in index.apps { if same(lowered(app.name), low) { return .Some(app.clone()) } }
+    .None
+}
+
+/// The folders apps are installed in, and the folders right inside each. Utilities and Setapp come up
+/// inside Applications first, so what is in folders of their own is not looked at.
+pub fn app_folders(context: Context) -> Vec<str> needs { std.sys.Fs, Mac } {
+    let out: Vec<str> = []
+    for top in [context.system("Applications"), context.system("Applications/Utilities"), inside(context.home, "Applications"), context.system("Applications/Setapp")] {
+        if out.any({ f => same(f, top) }) { continue }
+        out.push(top.clone())
+        for path in children(top) {
+            if ending(path) != "app" && is_folder(path) && !out.any({ f => same(f, path) }) { out.push(path.clone()) }
+        }
+    }
+    out
+}
+
+pub fn apps_in(folder: str) -> Vec<str> needs { std.sys.Fs, Mac } { [p.clone() for p in children(folder) if ending(p) == "app"] }
+
+pub fn bundle_info(bundle: str) -> Option<Plist> needs { std.sys.Fs } { settings(inside(bundle, "Contents/Info.plist")) }
+
+pub fn bundle_id_of(bundle: str) -> Option<str> needs { std.sys.Fs } {
+    let info = bundle_info(bundle) ?? return .None
+    info.text("CFBundleIdentifier")
+}
+
+pub fn app_record(path: str) -> Option<AppRecord> needs { std.sys.Fs, Mac } {
+    let info = bundle_info(path) ?? return .None
+    let id = info.text("CFBundleIdentifier") ?? return .None
+    if id.is_empty() { return .None }
+    .Some(AppRecord { path: path.clone(), name: stem(path), bundle_id: id, executable: info.text("CFBundleExecutable"), team: team_of(Mac.signer(path)) })
+}
+
+/// The places inside an app that hold helpers and extensions with identifiers of their own.
+priv const INNER: [str; 7] = [
+    "Contents/PlugIns", "Contents/Library/LoginItems", "Contents/Library/LaunchServices", "Contents/Helpers",
+    "Contents/XPCServices", "Contents/Frameworks", "Contents/Library/SystemExtensions",
+]
+
+pub fn inner_ids(app: str) -> Vec<str> needs { std.sys.Fs, Mac } {
+    let out: Vec<str> = []
+    for place in INNER {
+        for path in children(inside(app, place)) { if bundle_id_of(path) is .Some(id) { out.push(id) } }
+    }
+    out
+}
+
+/// The team that signed the app. An app signed without one (ad hoc) can still name its team in its app
+/// groups, which macOS requires to start with the team identifier.
+pub fn team_of(signer: Signer) -> Option<str> {
+    if signer.team is .Some(team) { if !team.is_empty() { return .Some(team.clone()) } }
+    for group in signer.groups {
+        let parts = pieces(group, ".")
+        if !parts.is_empty() && is_team(parts[0]) { return .Some(parts[0].clone()) }
+    }
+    .None
+}

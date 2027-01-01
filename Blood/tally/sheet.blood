@@ -1,0 +1,332 @@
+/// A whole sheet, top to bottom. Each line can use the names given above it, a line that starts with
+/// an operator goes on from the answer above it, and subtotal and total lines add up the lines above.
+namespace tally
+
+/// The clock of another place, as the Launcher shows it.
+@derive(Eq, Show)
+pub struct PlaceTime {
+    pub text: str
+    pub copy: str
+}
+
+/// A subtotal or a total, where its lines start, and whether it gives a name its amount.
+@derive(Copy)
+priv struct Footing {
+    index: u64
+    from: u64
+    hands: bool
+}
+
+/// One pass down the sheet, and what each line was to the others.
+priv struct Pass {
+    out: Vec<LineResult> = []
+    /// Lines whose names or answers a later line uses.
+    used: Vec<bool>
+    /// Lines that go on from the one above.
+    continued: Vec<bool>
+    referenced: Vec<bool>
+    footings: Vec<Footing> = []
+}
+
+priv fn flags(count: u64) -> Vec<bool> { [false for _ in 0..count] }
+
+fn LineResult.hands_on(r: LineResult) -> bool { r.kind is .Calc | .Assignment | .Subtotal }
+
+/// The lines top to bottom. `clock` answers a question about the time in another place ("time in
+/// tokyo", in lower case), which the Launcher's table of places knows, or gives none.
+pub fn Engine.evaluate(e: Engine, lines: [LineInput], definitions: Definitions, clock: |str| -> Option<PlaceTime>) -> Vec<LineResult> {
+    let inputs = flags(lines.len())
+    let pass = e.run(lines, inputs.view_of(), definitions.names, clock)
+    // A name used further down is an input, not an entry: "rate = $$50" above "rate x 8 hours" is
+    // not added up beside the $$400.
+    let any = false
+    for i in 0..lines.len() {
+        if pass.used[i] && pass.out[i].counts is .Some(_) {
+            inputs[i] = true
+            pass.out[i].counts = .None
+            any = true
+        }
+    }
+    if !any { return pass.out }
+    // The sums that took an input in are added up again. The sheet is worked out again only when such
+    // a sum hands its amount on, to a name or to a line that goes on from it.
+    for footing in pass.footings.clone() {
+        let found = e.sum(counted(pass.out[footing.from..footing.index]).view_of())
+        let old = pass.out[footing.index].amount.clone()
+        if found is .Some(now) && old is .Some(was) && now.dims == was.dims && (now.base - was.base).abs() <= was.base.abs() * 1e-12 { continue }
+        if found is .None && old is .None { continue }
+        if footing.hands || footing.index + 1 < lines.len() && pass.continued[footing.index + 1] || pass.referenced[footing.index] {
+            let again = e.run(lines, inputs.view_of(), definitions.names, clock)
+            return again.out
+        }
+        if found is .Some(now) {
+            e.finish(mut pass.out[footing.index], now, true, lines[footing.index].decimals)
+        } else {
+            let was = pass.out[footing.index].clone()
+            pass.out[footing.index] = LineResult { id: was.id, kind: was.kind, tokens: was.tokens }
+        }
+    }
+    pass.out
+}
+
+/// What some lines add to a sum.
+priv fn counted(results: [LineResult]) -> Vec<Amount> {
+    let out: Vec<Amount> = []
+    for result in results { if result.counts is .Some(amount) { out.push(amount.clone()) } }
+    out
+}
+
+/// One pass down the sheet. The lines in `inputs` give their names an amount but add nothing. A line
+/// a reference points at is used like a name: an input, not an entry.
+fn Engine.run(e: Engine, lines: [LineInput], inputs: [bool], base: Names, clock: |str| -> Option<PlaceTime>) -> Pass {
+    let count = lines.len()
+    let pass = Pass { used: flags(count), continued: flags(count), referenced: flags(count) }
+    let rng = std.rand.seeded(e.seed)
+    let names = base.clone()
+    // What the lines of each tag add: "#food".
+    let tagged: Map<str, Vec<Amount>> = Map.new()
+    // Where the lines a subtotal adds up start, and where those of a total start.
+    let (block, section) = (0u64, 0u64)
+    // The lines worked out so far, by id: a reference can point only at a line above it.
+    let above: Map<str, u64> = Map.new()
+    for i in 0..count {
+        let line = lines[i]
+        let before: Option<Amount> = if i > 0 && pass.out[i - 1].hands_on() { pass.out[i - 1].amount.clone() } else { .None }
+        let targets = [above.lookup(id) for id in line.references]
+        let refs: Vec<Option<Amount>> = [if target is .Some(at) { pass.out[at].amount.clone() } else { .None } for target in targets]
+        let reading = e.reading(line, names, before, refs.view_of(), mut rng)
+        // "time in Tokyo", "3pm London in Tokyo": the clock of another place.
+        if place_question(line.text, reading.result) is .Some(question) && clock(question) is .Some(there) {
+            let was = std.mem.replace(mut reading.result, LineResult { id: "", kind: .Calc })
+            reading.result = LineResult { id: was.id, kind: .Calc, answer: .Some(there.text), copy: .Some(there.copy), tokens: was.tokens, worked: true }
+        }
+        above.insert(line.id.clone(), i)
+        for line in reading.uses { pass.used[line] = true }
+        if reading.result.amount is .Some(_) {
+            for order in reading.refs {
+                if order < targets.len() && targets[order] is .Some(at) {
+                    pass.used[at] = true
+                    pass.referenced[at] = true
+                }
+            }
+        }
+        if reading.from is .Some(_) { pass.continued[i] = true }
+        match reading.result.kind {
+            .Heading => block = i + 1
+            .Divider => {
+                block = i + 1
+                section = i + 1
+                if e.dividers_end_variables { names = base.clone() }
+            }
+            .Subtotal => {
+                if reading.tag_sum is .Some(wanted) {
+                    // "total of #food": the lines above with that tag, wherever they stand.
+                    let parts = tagged.get_cloned(wanted.tag) ?? []
+                    if e.aggregate(parts.view_of(), wanted.mode) is .Some(found) { e.finish(mut reading.result, found, true, .None) }
+                } else {
+                    let whole = reading.aggregate is .Some(.Total)
+                    let from = if whole { section } else { block }
+                    pass.footings.push(Footing { index: i, from, hands: reading.assignment is .Some(_) })
+                    if e.sum(counted(pass.out[from..i]).view_of()) is .Some(found) { e.finish(mut reading.result, found, true, .None) }
+                    block = i + 1
+                    if whole { section = i + 1 }
+                }
+            }
+            _ => {}
+        }
+        if reading.result.amount.clone() is .Some(amount) {
+            let counts = e.share_of(amount, reading.from)
+            if reading.assignment is .Some(assignment) {
+                if assignment.op is .Some(op) {
+                    // "items += 2": the line shows what the name holds now and adds only the change.
+                    let change = if op == Op.Minus { e.negate(amount) } else { amount.clone() }
+                    amount = change.clone()
+                    if names.value(assignment.words.view_of()) is .Some(old) && e.add(old, change, false) is .Some(now) { amount = now }
+                    counts = .Some(change)
+                    e.finish(mut reading.result, amount, true, .None)
+                }
+                names.set(assignment.words.view_of(), amount, .Some(i))
+            }
+            if counts is .Some(part) && reading.result.kind != LineKind.Subtotal && is_countable(part) {
+                for tag in reading.tags { tagged.push_entry(tag.clone(), part.clone()) }
+                if !inputs[i] { reading.result.counts = .Some(part.clone()) }
+            }
+        }
+        // Decimal places chosen for this line alone.
+        if line.decimals is .Some(_) && reading.result.answer is .Some(_) && reading.result.amount.clone() is .Some(amount) {
+            let counts = std.mem.take(mut reading.result.counts)
+            let worked = reading.result.worked
+            e.finish(mut reading.result, amount, worked, line.decimals)
+            reading.result.counts = counts
+        }
+        pass.out.push(reading.result)
+    }
+    pass
+}
+
+/// What a line adds to the sheet. One that goes on from the line above adds its change, or nothing
+/// when the two are not of one kind.
+fn Engine.share_of(e: Engine, amount: Amount, from: Option<Amount>) -> Option<Amount> {
+    let .Some(start) = from else { return .Some(amount.clone()) }
+    if amount.dims != start.dims || amount.unit is .None && start.unit is .Some(_) || amount.unit is .Some(_) && start.unit is .None { return .None }
+    e.add(amount, start, true)
+}
+
+priv fn is_countable(a: Amount) -> bool { a.form == Form.Plain && a.text is .None && a.moment is .None && a.base.is_finite() }
+
+/// The question about the time in another place a line asks, in lower case: only for a line that
+/// names the time or reads as a time of day.
+priv fn place_question(text: str, result: LineResult) -> Option<str> {
+    if result.kind != LineKind.Calc { return .None }
+    let timed = if result.amount is .Some(amount) { amount.moment is .Some(.Time) } else { false }
+    if !timed && !says_time(text) { return .None }
+    let question = without_blanks(lowered(text))
+    let size = std.text.grapheme_count(question)
+    if size < 4 || size >= 80 { return .None }
+    if timed && (holds(question, " in ") || holds(question, " to ")) { return .Some(question) }
+    let first = question.starts_with("time ") && std.text.next_grapheme(question, 4) == 5
+    let last = question.ends_with(" time") && std.text.prev_grapheme(question, question.len() - 4) == question.len() - 5
+    if first || last || holds(question, "the time ") { .Some(question) } else { .None }
+}
+
+/// Whether some words stand in the text, the last character of them without an accent on it.
+priv fn holds(text: str, words: str) -> bool {
+    let at: u64 = 0
+    while std.text.find_sub_in(text, at, text.len(), words) is .Some(start) {
+        at = start + words.len()
+        if !extended(text, at) { return true }
+    }
+    false
+}
+
+/// Whether the word "time" stands in the text, in any case. Read byte by byte: this runs for every
+/// line of a sheet.
+priv fn says_time(text: str) -> bool {
+    let step: u64 = 0
+    for i in 0..text.len() {
+        let low = text.byte(i) | 32u8
+        if low == 't' { step = 1; continue }
+        step = match step {
+            1 => if low == 'i' { 2 } else { 0 }
+            2 => if low == 'm' { 3 } else { 0 }
+            3 => if low == 'e' { return true } else { 0 }
+            _ => 0
+        }
+    }
+    false
+}
+
+// Sums.
+
+/// The amounts of the kind most of them share; on a tie, the kind of the latest. A plain number among
+/// amounts with units is a count ("nights = 4"), not one of them, and is left out.
+fn dominant(all: [Amount]) -> Vec<Amount> {
+    let mixed = all.any({ part => !part.is_bare() })
+    let parts = [part.clone() for part in all if !mixed || !part.is_bare()]
+    if parts.is_empty() || parts.all({ part => part.dims == parts[0].dims }) { return parts }
+    let (kind, most) = (0u64, 0u64)
+    for i in 0..parts.len() {
+        // Counted at the latest amount of each kind.
+        if parts[i + 1..parts.len()].any({ part => part.dims == parts[i].dims }) { continue }
+        let size = parts.count({ part => part.dims == parts[i].dims })
+        if size >= most { kind = i; most = size }
+    }
+    [part.clone() for part in parts if part.dims == parts[kind].dims]
+}
+
+/// Amounts added up, of the kind most of them share.
+pub fn Engine.sum(e: Engine, all: [Amount]) -> Option<Amount> {
+    let parts = dominant(all)
+    if parts.is_empty() || !e.rates_known(parts.view_of()) { return .None }
+    let total = parts[0].clone()
+    for i in 1..parts.len() { total = e.add(total, parts[i], false)? }
+    .Some(total)
+}
+
+/// Money in more than one currency adds up only once every rate is known. Without a rate a euro would
+/// count as a dollar, and the figure would be wrong where it should be missing.
+pub fn Engine.rates_known(e: Engine, parts: [Amount]) -> bool {
+    let codes = money_codes(parts)
+    codes.len() < 2 || codes.all({ code => e.rate(code) is .Some(_) })
+}
+
+/// The currencies among amounts of money. The ratio of two prices is a plain number that still
+/// carries their code, and it needs no rate.
+pub fn money_codes(parts: [Amount]) -> Vec<str> {
+    let codes: Vec<str> = []
+    for part in parts { if part.dims.has(.Money) { add_codes(mut codes, part.currencies.view_of()) } }
+    codes
+}
+
+/// The figure at the foot of a sheet: the lines that count, of the kind most of them share (money,
+/// say, when a length or two is among them). Count counts every line that counts.
+pub fn Engine.summary(e: Engine, results: [LineResult], mode: TotalMode) -> Option<Shown> {
+    let found = e.aggregate(counted(results).view_of(), mode)?
+    e.present(found, .None)
+}
+
+/// Some amounts added up, or their average, count or median, of the kind most of them share.
+pub fn Engine.aggregate(e: Engine, parts: [Amount], mode: TotalMode) -> Option<Amount> {
+    if parts.is_empty() { return .None }
+    if mode == TotalMode.Count { return .Some(Amount.number(parts.len().to_f64())) }
+    let chosen = dominant(parts)
+    if !e.rates_known(chosen.view_of()) { return .None }
+    let size = chosen.len()
+    if mode != TotalMode.Median {
+        let total = e.sum(chosen.view_of())?
+        return .Some(if mode == TotalMode.Average { e.scaled(total, 1.0 / size.to_f64()) } else { total })
+    }
+    chosen.sort_by({ a, b => if a.base < b.base { std.Ordering.Less } else if a.base > b.base { std.Ordering.Greater } else { std.Ordering.Equal } })
+    let middle = size / 2
+    if size % 2 == 1 { return .Some(chosen[middle].clone()) }
+    let both = e.add(chosen[middle - 1], chosen[middle], false)?
+    .Some(e.scaled(both, 0.5))
+}
+
+// The definition sheet.
+
+/// The units a definition sheet makes: "1 sprint = 2 weeks", "a dozen = 12".
+pub fn Engine.unit_definitions(e: Engine, lines: [LineInput]) -> Definitions {
+    let found = Definitions.none()
+    let rng = std.rand.seeded(e.seed)
+    for line in lines {
+        if e.unit_definition(line.text, found.names, mut rng) is .Some(unit) { found.names.set_unit(unit.name.clone(), unit) }
+    }
+    found
+}
+
+fn Engine.unit_definition(e: Engine, text: str, names: Names, mut rng: std.rand.Rng) -> Option<Unit> {
+    let marks = glyphs(text)
+    let equals = marks.find_index({ glyph => glyph.code == '=' })?
+    let low = lowered(text[0..marks[equals].at.to_u64()])
+    let left = [word.clone() for word in std.text.split(low, " ") if !word.is_empty()]
+    if left.len() != 2 { return .None }
+    match left[0] {
+        "1" | "one" | "a" | "an" => {}
+        _ => return .None
+    }
+    let name = left[1].clone()
+    let letters = glyphs(name)
+    let size = letters.len() - 1
+    if size < 2 || !letters[0..size].all({ glyph => glyph.is_letter() }) { return .None }
+    let right = text[marks[equals + 1].at.to_u64()..text.len()].clone()
+    let reading = e.reading(LineInput { id: "", text: right }, names, .None, [], mut rng)
+    let amount = reading.result.amount.clone()?
+    if !is_countable(amount) || amount.base <= 0.0 { return .None }
+    let plural = if name.ends_with("s") { name.clone() } else { "${name}s" }
+    .Some(Unit { symbol: name.clone(), plural: .Some(plural), name, dims: amount.dims, scale: amount.base })
+}
+
+/// The names and units a definition sheet gives every other sheet: "rate = $$50", "1 sprint = 2 weeks".
+pub fn Engine.definitions_from(e: Engine, lines: [LineInput], clock: |str| -> Option<PlaceTime>) -> Definitions {
+    let found = e.unit_definitions(lines)
+    let results = e.evaluate(lines, found, clock)
+    for i in 0..lines.len() {
+        if results[i].kind != LineKind.Assignment { continue }
+        let .Some(amount) = results[i].amount else { continue }
+        let reader = Reader.new(lines[i].text, e.format.locale)
+        let _ = reader.read(e, Names.none(), [])
+        if reader.assignment is .Some(assignment) { found.names.set(assignment.words.view_of(), amount.clone(), .None) }
+    }
+    found
+}

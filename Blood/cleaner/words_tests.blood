@@ -1,0 +1,80 @@
+/// Sizes, times and names as the user reads them.
+namespace cleaner
+
+test "sizes read as in the Finder" {
+    for (bytes, text) in [
+        (0i64, "Zero KB"), (1, "1 byte"), (2, "2 bytes"), (999, "999 bytes"), (1_000, "1 KB"), (1_500, "2 KB"), (2_500, "2 KB"), (999_499, "999 KB")
+        (999_500, "1,000 KB"), (999_949_999, "999.9 MB"), (999_950_000, "1,000 MB"), (1_250_000, "1.2 MB"), (1_350_000, "1.4 MB"), (2_140_000_000, "2.14 GB"), (-5, "-5 bytes")
+    ] { assert size_text(bytes, Marks {}) == text }
+    assert size_text(2_140_000_000, Marks { point: ",", group: "." }) == "2,14 GB" && size_text(999_500, Marks { point: ",", group: "." }) == "1.000 KB"
+    assert size_or_dash(0, Marks {}) == "\u{2013}" && size_or_dots(.None, Marks {}) == "\u{2026}" && size_or_dots(.Some(0), Marks {}) == "Zero KB"
+}
+
+test "Homebrew's sizes" {
+    for (line, bytes) in [("(12B)", 12i64), ("x 1.5KB", 1_536), ("1 MB then 2GB", 2_147_483_648), ("3 files, 1.0TB)", 1_099_511_627_776), ("10 B.", 10)] { assert brew_size(line) == .Some(bytes) }
+    for line in ["", "12", "12 KiB", "5 Bytes", "KB", "12kb", "1 PB"] { assert brew_size(line).is_none() }
+}
+
+fn moment(text: str, offset: i64 = 0) -> Moment { Moment { at: std.time.parse_rfc3339(text) catch { _ => LONG_AGO }, offset } }
+
+test "how long ago it was" {
+    let now = moment("2026-03-31T12:00:00Z")
+    for (then, text) in [
+        ("2026-03-31T11:59:59Z", "1 second ago"), ("2026-03-31T11:58:01Z", "1 minute ago"), ("2026-03-31T10:00:00Z", "2 hours ago"), ("2026-03-29T13:00:00Z", "1 day ago")
+        ("2026-03-24T12:00:00Z", "1 week ago"), ("2026-02-28T12:00:00Z", "1 month ago"), ("2025-04-01T00:00:00Z", "11 months ago"), ("2024-03-31T12:00:00Z", "2 years ago")
+        ("2026-04-02T12:00:00Z", "in 2 days"), ("2026-03-31T12:00:00Z", "in 0 seconds")
+    ] { assert ago(moment(then), now) == text }
+    assert opened(.None, now) == "Never" && opened(.Some(moment("2026-03-31T11:00:01Z")), now) == "Just now" && opened(.Some(moment("2026-03-31T11:00:00Z")), now) == "1 hour ago"
+    assert measured(moment("2026-03-31T11:59:01Z"), now) == "Measured just now" && measured(moment("2026-03-31T11:58:00Z"), now) == "Measured 2 minutes ago"
+    assert changed_text(moment("2026-03-31T12:00:00Z"), now) == "Changed just now" && changed_text(moment("2025-12-31T12:00:00Z"), now) == "Changed 3 months ago"
+    // A day with a change of clocks is still a day.
+    assert ago(moment("2026-03-28T12:00:00Z", 3_600), moment("2026-03-29T11:00:00Z", 7_200)) == "1 day ago"
+}
+
+test "a name for an app that is gone" {
+    for (id, name) in [
+        ("com.spotify.client", "Spotify"), ("us.zoom.xos", "Zoom"), ("com.tinyspeck.slackmacgap", "Slack"), ("org.departed.Gone", "Gone")
+        ("ABCDE12345.com.example.shared", "Shared"), ("group.com.example.notes", "Notes"), ("com.x.\u{df}a", "SSa"), ("", "")
+    ] { assert guess_name(id) == name }
+    assert capital("\u{fb01}") == "FI" && capital("\u{e9}") == "\u{c9}" && capital("1") == "1"
+}
+
+test "a name shaped like a bundle identifier, and its maker" {
+    for name in ["com.a.b", "io.x-y.z_1", "org.a.b.c", "company.a.b"] { assert is_bundle_like(name) }
+    for name in ["Plain", "com.a", "Com.a.b", "c.a.b", "com..b", "com.a b.c", "abcdefghijk.a.b", "com.a.b."] { assert !is_bundle_like(name) }
+    assert maker_of("com.Example.App") == "com.example" && maker_of("ABCDE12345.com.example.x") == "com.example" && maker_of("one") == "one" && maker_of("") == ""
+    assert is_team("ABCDE12345") && !is_team("ABCDE1234") && !is_team("abcde12345") && !is_team("ABCDE-2345")
+}
+
+test "a crash report belongs to a program only when a date or a mark follows its name" {
+    for name in ["Tool-2026-01-02-030405.ips", "Tool_2026-01-02-030405_Mac.crash"] { assert is_crash_report("/r/$name", "Tool") }
+    for name in ["Tool.ips", "ToolTwo-2026-01-02-030405.ips", "Tool-Helper-2026-01-02-030405.ips", "Tool-2026-01-02-030405.txt", "tool-2026-01-02-030405.ips"] { assert !is_crash_report("/r/$name", "Tool") }
+}
+
+test "names compare as the Mac compares them" {
+    assert same("\u{e9}", "e\u{301}") && !same("e", "e\u{301}") && begins("e\u{301}a", "\u{e9}") && !begins("e\u{301}", "e") && ends("a\u{e9}", "e\u{301}")
+    assert holds("abc", "") && holds("abc", "bc") && !holds("abc", "ac")
+    assert trimmed("\u{200b} \ta b\u{a0}\u{3000}") == "a b" && without_line_ends("\n\na\n b\n\n") == "a\n b"
+    assert pieces("/a//b/", "/") == ["a", "b"] && all_pieces("/a/", "/") == ["", "a", ""]
+}
+
+test "the buttons name their command, say what it deletes, and what came of it" {
+    let marks = Marks {}
+    for (action, title, label) in [
+        (Action.EmptyTrash, "Empty the Trash?", "Empty Trash"), (.BrewCleanup, "Run brew cleanup?", "brew cleanup")
+        (.DeleteSimulators, "Run xcrun simctl delete unavailable?", "xcrun simctl delete unavailable"), (.FreePurgeable, "Remove local Time Machine snapshots?", "tmutil thinlocalsnapshots")
+    ] {
+        let w = action.warning()
+        assert w.title == title && w.button == action.command() && w.button.starts_with(label)
+    }
+    assert Action.BrewCleanup.job(.None) == .Nothing { said: "Homebrew is not installed." }
+    assert Action.BrewCleanup.job(.Some("/b/brew")) == .Program { command: Command { program: "/b/brew", args: ["cleanup"] } }
+    assert Action.EmptyTrash.job(.None) == .Script { text: "tell application \"Finder\" to empty trash" }
+    for (action, status, output, text) in [
+        (Action.EmptyTrash, 0i64, "", "Emptied the Trash."), (.EmptyTrash, 1, "", "Could not empty the Trash. Allow Perch to control Finder in System Settings.")
+        (.BrewCleanup, 0, "a\n==> This operation has freed approximately 1.5KB of disk space.\n", "Homebrew freed 2 KB."), (.BrewCleanup, 0, "", "Homebrew has nothing more to remove."), (.BrewCleanup, 1, "", "brew cleanup stopped with an error.")
+        (.DeleteSimulators, 0, "", "Deleted the unavailable simulators."), (.DeleteSimulators, 2, "", "simctl stopped with an error.")
+        (.FreePurgeable, 0, "Thinned", "Removed the local snapshots. macOS shows the room as free in a minute or two.")
+        (.FreePurgeable, 0, "must be run as Root", "Needs an administrator to remove the snapshots."), (.FreePurgeable, 1, "", "Needs an administrator to remove the snapshots.")
+    ] { assert action.said(Ran { status, output: output.clone() }, marks) == text }
+}

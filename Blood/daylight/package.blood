@@ -1,0 +1,7 @@
+/// How much of a named range of the day is left, and the links that change the ranges. Pure: the caller
+/// gives the time and the zone.
+Package {
+    name: "daylight"
+    version: "0.1.0"
+    deps: [Dep { name: "time", source: .Blood, caps: [.Fs] }]
+}

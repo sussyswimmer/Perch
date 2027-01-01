@@ -1,0 +1,173 @@
+/// The commands, pages and quicklinks the search can find, and the part of Perch each belongs to.
+namespace launcher
+
+/// What the rest of Perch gives the launcher. Read it again each time the launcher opens.
+pub struct Kit {
+    /// The clipboard history may be searched from the launcher.
+    pub clipboard: bool = false
+    /// The clipboard history is on.
+    pub history: bool = false
+    pub notes: bool = false
+    pub sheets: bool = false
+    pub film: bool = false
+    /// The last changes an AI model made to files can be undone.
+    pub undo: bool = false
+    pub swoop: bool = false
+    /// The name of the chosen AI model, when AI answers are on.
+    pub model: Option<str> = .None
+    pub links: Vec<Shortcut> = []
+    pub commands: Vec<QuickCommand> = []
+    /// The places a window can go to.
+    pub places: Vec<Feature> = []
+    pub features: Vec<Feature> = []
+}
+
+/// What the search finds that is not an app or a file.
+pub struct Entry {
+    pub id: str
+    pub title: str
+    pub kind: str
+    pub icon: Icon
+    pub keywords: Vec<str>
+    pub target: Target
+}
+
+/// The id of the switch for the places a window can go to.
+pub const WINDOWS: str = "windows.manage"
+/// The id of the switch for what the model can do with selected text.
+pub const ASKING: str = "ai.commands"
+
+priv fn tile(symbol: str, color: str) -> Icon { .Tile(symbol.clone(), color.clone()) }
+
+/// One of the launcher's own, done by `.Action`.
+priv fn own(id: str, title: str, symbol: str, color: str, words: str) -> Entry {
+    Entry { id: "act.${id}", title: title.clone(), kind: "Command", icon: tile(symbol, color), keywords: std.text.split(words, " "), target: .Action(id.clone()) }
+}
+
+/// Every entry, those that are switched off too. `works` tells whether a quicklink has no fault.
+pub fn all_entries(kit: Kit, works: |Shortcut| -> bool) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for page in Page.values() {
+        if (page == .Clipboard && !kit.clipboard) || (page == .Notes && !kit.notes) || (page == .Sheets && !kit.sheets) { continue }
+        let info = page.info()
+        out.push(Entry { id: page.id(), title: info.title.clone(), kind: "Command", icon: tile(info.symbol, info.tint), keywords: info.keywords.clone(), target: .Page(page) })
+    }
+    if kit.notes {
+        out.push(own("notes.toggle", "Floating Notes", "note.text", AMBER, "notes note floating write"))
+        out.push(own("notes.new", "Create Note", "square.and.pencil", AMBER, "new note notes write"))
+    }
+    if kit.sheets {
+        out.push(own("tally.open", "Calculator", "plus.forwardslash.minus", TEAL, "tally calculator sheet sheets sums"))
+        out.push(own("tally.new", "New Sheet", "square.and.pencil", TEAL, "new sheet tally calculator"))
+    }
+    out.push(own("quicklink.new", "Create Quicklink", "link.badge.plus", BLUE, "new quicklink link bookmark"))
+    out.push(own("settings", "Launcher Settings", "gearshape.fill", QUIET, "settings preferences perch"))
+    if kit.film { out.push(own("film", "Play Perch Film", "play.rectangle.fill", QUIET, "perch film intro video opening")) }
+    if kit.undo { out.push(own("ai.undo", "Undo AI File Changes", "arrow.uturn.backward", PURPLE, "undo ai files restore put back")) }
+    if kit.model is .Some(model) {
+        let chat = own("chat", "AI Chat", "sparkles", PURPLE, "ai chat ask")
+        chat.keywords.push(lower(model))
+        out.push(chat)
+        for c in ask_commands() {
+            out.push(Entry { id: "ai.${c.id}", title: c.title.clone(), kind: "AI Command", icon: tile(c.symbol, PURPLE), keywords: ["ai", "selected", "text", "writing"], target: .Ai(c.clone()) })
+        }
+    }
+    if kit.swoop {
+        out.push(own("swoop.ask", "Ask Swoop", "cursorarrow.motionlines", ORANGE, "swoop agent computer do"))
+        out.push(own("swoop.stop", "Stop Swoop", "stop.fill", ORANGE, "swoop agent"))
+    }
+    for link in kit.links { if works(link) { out.push(link_entry(link)) } }
+    for c in kit.commands {
+        out.push(Entry { id: "cmd.${c.id}", title: c.title.clone(), kind: "System", icon: tile(c.symbol, QUIET), keywords: c.keywords.clone(), target: .Command(c.id.clone()) })
+    }
+    for t in tools() {
+        out.push(Entry { id: "act.util.${t.id}", title: t.title.clone(), kind: "Tool", icon: tile(t.symbol, TEAL), keywords: t.keywords.clone(), target: .Action("util.${t.id}") })
+    }
+    for p in kit.places {
+        out.push(Entry { id: "tile.${p.id}", title: p.title.clone(), kind: "Window", icon: tile(p.symbol, GREEN), keywords: ["window", "tile", "resize", "move"], target: .Tile(p.id.clone()) })
+    }
+    for f in kit.features {
+        out.push(Entry { id: "feature.${f.id}", title: f.title.clone(), kind: "Perch", icon: tile(f.symbol, INDIGO), keywords: f.keywords.clone(), target: .Feature(f.id.clone()) })
+    }
+    out
+}
+
+priv fn link_entry(link: Shortcut) -> Entry {
+    let search = holds(link.url, QUERY)
+    Entry {
+        id: "link.${link.id}", title: if search { "Search ${link.name}" } else { link.name.clone() }, kind: "Quicklink"
+        icon: link_icon(search), keywords: [w.clone() for w in [lower(link.keyword), lower(link.name)] if w != ""], target: .Quicklink(link.clone(), .None)
+    }
+}
+
+priv fn link_icon(search: bool) -> Icon { tile(if search { "magnifyingglass" } else { "link" }, BLUE) }
+
+/// The entries that are switched on.
+pub fn entries_on(all: [Entry], memory: Memory) -> Vec<Entry> { [e.clone() for e in all if e.is_on(memory)] }
+
+priv fn Entry.is_on(e: Entry, memory: Memory) -> bool {
+    if !memory.is_on(e.id) { return false }
+    match e.target {
+        .Tile(_) => memory.is_on(WINDOWS)
+        .Ai(_) => memory.is_on(ASKING)
+        .Action(id) => !id.starts_with("util.") || memory.is_on(UTILITIES)
+        _ => true
+    }
+}
+
+/// The name of a row by its id, for Settings and for the list of hot keys. `shown` gives the name
+/// Finder shows for a path.
+pub fn title_of(id: str, all: [Entry], shown: |str| -> str) -> str {
+    if starts(id, "app.") { return app_name(shown(after(id, 4))) }
+    for e in all { if e.id == id { return e.title.clone() } }
+    id.clone()
+}
+
+priv fn app_name(shown: str) -> str { if ends(shown, ".app") { first(shown, count(shown) - 4) } else { shown.clone() } }
+
+/// The part of Perch a command belongs to, shown gray after its name.
+pub fn source_of(id: str) -> str {
+    for (head, name) in [("tile.", "Window Management"), ("act.util.", "Utilities"), ("ai.", "AI")] { if starts(id, head) { return name.clone() } }
+    if id == "act.chat" || id == "act.ai.undo" { return "AI" }
+    if starts(id, "act.notes") || id == "page.notes" { return "Floating Notes" }
+    if starts(id, "act.swoop") { return "Swoop" }
+    // The Calculator row says Perch, so it reads apart from the Mac's own Calculator app.
+    if id == "act.tally.open" { return "Perch" }
+    if starts(id, "act.tally") || id == "page.sheets" { return "Calculator" }
+    if starts(id, "link.") || id == "act.quicklink.new" || id == "page.quicklinks" { return "Quicklinks" }
+    if starts(id, "cmd.") { return "System" }
+    match id {
+        "page.clipboard" => "Clipboard History"
+        "page.files" => "File Search"
+        "page.emoji" => "Emoji Picker"
+        "page.schedule" => "Calendar"
+        "page.menu" => "Menu Items"
+        "page.windows" => "Window Switcher"
+        _ => "Perch"
+    }
+}
+
+pub fn Entry.row(e: Entry, section: str) -> Row {
+    Row { id: e.id.clone(), section: section.clone(), title: e.title.clone(), detail: source_of(e.id), kind: e.kind.clone(), icon: e.icon.clone(), target: e.target.clone() }
+}
+
+/// An app on this Mac.
+@derive(Eq, Show)
+pub struct App { pub path: str, pub name: str }
+
+priv const APP_FOLDERS: [str; 4] = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities"]
+
+/// Every app in the usual folders. `names` gives the names of what is in a folder, nothing for one
+/// that is not there, and `shown` the name Finder shows for a path.
+pub fn find_apps(home: str, names: |str| -> Vec<str>, shown: |str| -> str) -> Vec<App> {
+    let folders = [f.clone() for f in APP_FOLDERS]
+    folders.push("${home}/Applications")
+    folders.push("/System/Library/CoreServices/Applications")
+    // One level down, for the folders some apps install into.
+    for name in names("/Applications") { if !ends(name, ".app") && !starts(name, ".") { folders.push("/Applications/${name}") } }
+    let paths: Vec<str> = []
+    for f in folders { for name in names(f) { if ends(name, ".app") { paths.push("${f}/${name}") } } }
+    paths.push("/System/Library/CoreServices/Finder.app")
+    let seen: std.Set<str> = std.Set.new()
+    [App { path: p.clone(), name: app_name(shown(p)) } for p in paths if seen.insert(p.clone())]
+}

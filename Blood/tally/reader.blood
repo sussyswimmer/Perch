@@ -1,0 +1,390 @@
+/// Reads a line into tokens and colours. Headings, dividers, comments, labels, quoted text, tags
+/// and parentheses with words in them are coloured and set aside before the sums.
+///
+/// Places in a line are counted in the characters people see while it is read. The colours, and
+/// everything else that leaves this package, count UTF-16 units, as the editor does.
+namespace tally
+
+/// How a stretch of a line is coloured.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum TokenKind { Number, Unit, Op, Variable, Word, Note, Label, Heading, Divider, Tag, Reference }
+
+/// A stretch of a line in one colour, in UTF-16 units.
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub at: u64
+    pub len: u64
+    pub kind: TokenKind
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum LineKind { Calc, Heading, Divider, Subtotal, Comment, Assignment, Empty }
+
+/// "monthly rent = $$1,900": the words of the name, and plus or minus for "+=" and "-=".
+@derive(Eq, Show)
+priv struct Assignment {
+    words: Vec<str>
+    op: Option<Op>
+}
+
+/// "total of #food", "average of #food": the line works out its tag's lines.
+@derive(Eq, Show)
+priv struct TagSum {
+    mode: TotalMode
+    tag: str
+}
+
+priv enum Piece {
+    Number(f64, Form)
+    Word
+    Sign(str)
+    Op(Op)
+    PercentSign
+    Other
+    Reference(Amount)
+    /// A date or a time read from the text: "June 20", "9:30am".
+    Moment(Amount)
+}
+
+/// A piece of a line, and where it stands.
+priv struct Raw {
+    piece: Piece
+    /// The word as typed, and in lower case. Empty for anything else.
+    text: str = ""
+    low: str = ""
+    from: u64
+    to: u64
+}
+
+/// A name the line uses, where it stands and what it stands for.
+priv struct NamedSpan {
+    at: u64
+    len: u64
+    amount: Amount
+}
+
+/// Where a word the parser reads stands, by the number of its token.
+@derive(Copy)
+priv struct KeywordSpan {
+    token: u64
+    from: u64
+    to: u64
+}
+
+priv struct Reader {
+    text: str
+    glyphs: Vec<Glyph>
+    /// Where the sum stops: the end of the line, or the start of a comment.
+    end: u64
+    decimal: u32
+    group: u32
+    raws: Vec<Raw> = []
+    colours: Vec<Span> = []
+    /// Set by read: the name the line gives an amount, and whether it is a subtotal or a total.
+    assignment: Option<Assignment> = .None
+    aggregate: Option<Sum> = .None
+    tag_sum: Option<TagSum> = .None
+    /// The lines that gave the names this line uses their amounts.
+    uses: Vec<u64> = []
+    /// A reference whose line is gone or not above.
+    broken: bool = false
+    /// The tags on the line, in lower case without the #.
+    tags: Vec<str> = []
+    named: Vec<NamedSpan> = []
+    /// Where comment words stand: before the token with this number.
+    remarks: Vec<u64> = []
+    keywords: Vec<KeywordSpan> = []
+    /// Where the line starts after its label or its name and "=".
+    body: u64 = 0
+    /// The references read as part of the sum, by order.
+    consumed: Vec<u64> = []
+    /// A count written on its x stands after an amount: "$$25 x3".
+    counted: bool = false
+}
+
+/// The character the editor puts where a reference is, one per reference.
+pub const REFERENCE_MARK: str = "\u{FFFC}"
+
+priv const MARK: u32 = 0xFFFC
+
+priv fn first_code(s: str, fallback: u32) -> u32 {
+    if s.is_empty() { return fallback }
+    plain_code(std.text.decode_char(s, 0).c)
+}
+
+fn Reader.new(text: str, locale: Locale) -> Reader {
+    let glyphs = glyphs(text)
+    let end = glyphs.len() - 1
+    Reader { text: text.clone(), glyphs, end, decimal: first_code(locale.decimal, '.'), group: first_code(locale.grouping, ',') }
+}
+
+// The characters of the line.
+
+fn Reader.code(r: Reader, i: u64) -> u32 { r.glyphs[i].code }
+
+fn Reader.is_letter(r: Reader, i: u64) -> bool { r.glyphs[i].is_letter() }
+
+fn Reader.is_digit(r: Reader, i: u64) -> bool { r.glyphs[i].is_digit() }
+
+fn Reader.is_space(r: Reader, i: u64) -> bool { r.glyphs[i].is_space() }
+
+/// The characters from one place to another as they were typed.
+fn Reader.typed(r: Reader, from: u64, to: u64) -> str { r.text[r.glyphs[from].at.to_u64()..r.glyphs[to].at.to_u64()].clone() }
+
+/// The characters from one place to another as text, accented letters written one way.
+fn Reader.slice(r: Reader, from: u64, to: u64) -> str {
+    let typed = r.typed(from, to)
+    canonical(typed)
+}
+
+/// Whether a character stands between two places.
+fn Reader.has(r: Reader, from: u64, to: u64, code: u32) -> bool { r.glyphs[from..to].any({ glyph => glyph.code == code }) }
+
+fn Reader.low_slice(r: Reader, from: u64, to: u64) -> str { lowered(r.slice(from, to)) }
+
+/// Where the letters from a place stop.
+fn Reader.letters_end(r: Reader, i: u64) -> u64 {
+    let j = i
+    while j < r.end && r.is_letter(j) { j += 1 }
+    j
+}
+
+fn Reader.digits_end(r: Reader, i: u64) -> u64 {
+    let j = i
+    while j < r.end && r.is_digit(j) { j += 1 }
+    j
+}
+
+/// The word at a place as names are written, with digits and an apostrophe in it: "q1", "mom's".
+fn Reader.name_word(r: Reader, i: u64) -> str {
+    let j = i
+    while j < r.end && (r.is_letter(j) || r.is_digit(j) || is_apostrophe(r.code(j))) { j += 1 }
+    r.low_slice(i, j)
+}
+
+fn Reader.after_spaces(r: Reader, i: u64) -> u64 {
+    let j = i
+    while j < r.end && r.code(j) == ' ' { j += 1 }
+    j
+}
+
+priv fn is_apostrophe(code: u32) -> bool { code == '\'' || code == '’' }
+
+priv fn is_money_sign(code: u32) -> bool {
+    match code {
+        '$' | '€' | '£' | '¥' | '₫' | '₹' | '₩' | '₽' | '₺' | '₱' | '฿' | '₪' | '₴' | '₦' => true
+        _ => false
+    }
+}
+
+priv fn is_times_sign(code: u32) -> bool { code == '*' || code == '×' || code == '·' }
+
+/// A space that `CharacterSet.whitespaces` holds: no line breaks.
+priv fn is_blank(code: u32) -> bool {
+    code == ' ' || code == 9 || code == 0xA0 || code == 0x1680 || code >= 0x2000 && code <= 0x200B || code == 0x202F || code == 0x205F || code == 0x3000
+}
+
+fn Reader.colour(mut r: Reader, from: u64, to: u64, kind: TokenKind) {
+    let at = r.glyphs[from].unit.to_u64()
+    r.colours.push(Span { at, len: r.glyphs[to].unit.to_u64() - at, kind })
+}
+
+fn Reader.add(mut r: Reader, move piece: Piece, from: u64, to: u64) { r.raws.push(Raw { piece, from, to }) }
+
+fn Reader.add_word(mut r: Reader, from: u64, to: u64) {
+    let text = r.slice(from, to)
+    r.raws.push(Raw { piece: .Word, low: lowered(text), text, from, to })
+}
+
+/// The kind of a line that is no sum whatever stands in it, and its colour. The line has no spaces
+/// around it.
+priv fn kind_of(marks: [Glyph]) -> Option<(LineKind, TokenKind)> {
+    let count = marks.len() - 1
+    let (lead, next) = (marks[0].code, marks[1].code)
+    if lead == '#' && (count == 1 || next == ' ' || next == '#') { return .Some((.Heading, .Heading)) }
+    if count >= 3 && (lead == '-' || lead == '_' || lead == '=') && marks[0..count].all({ glyph => glyph.code == lead }) { return .Some((.Divider, .Divider)) }
+    if lead == '/' && next == '/' { .Some((.Comment, .Note)) } else { .None }
+}
+
+/// Reads the whole line. The tokens are empty for a line that is no sum.
+fn Reader.read(mut r: Reader, e: Engine, names: Names, refs: [Option<Amount>]) -> (LineKind, Vec<Token>) {
+    let all = r.end
+    // A space with an accent on it loses only the space.
+    let inner = without_blanks(r.text)
+    if inner.is_empty() { return (.Empty, []) }
+    let plain = inner.len() == r.text.len()
+    let marks = if plain { Vec.new<Glyph>() } else { glyphs(inner) }
+    if kind_of(if plain { r.glyphs.view_of() } else { marks.view_of() }) is .Some(part) {
+        let (kind, colour) = part
+        r.colour(0, all, colour)
+        return (kind, [])
+    }
+
+    // "//" to the end of the line is a comment.
+    for i in 1..all {
+        if r.code(i) == '/' && r.code(i - 1) == '/' {
+            r.colour(i - 1, all, .Note)
+            r.end = i - 1
+            break
+        }
+    }
+    let i = r.read_name()
+    // "Cost of iPhone: $$999": text before a colon and a space is a label. A clock time has no space
+    // after its colon.
+    let label: Option<u64> = .None
+    if r.assignment is .None {
+        let lettered = false
+        for colon in 0..r.end {
+            if r.is_letter(colon) { lettered = true }
+            if r.code(colon) == ':' && (colon + 1 == r.end || r.code(colon + 1) == ' ') {
+                if lettered {
+                    r.colour(0, colon + 1, .Label)
+                    label = .Some(colon)
+                    i = colon + 1
+                }
+                break
+            }
+        }
+        if label is .None { i = r.past_list_mark(i) }
+    }
+    // "subtotal", "Food: total", "food = subtotal", and "Subtotal:" on its own.
+    let (from, to) = (i, r.end)
+    while from < to && r.is_space(from) { from += 1 }
+    while to > from && r.is_space(to - 1) { to -= 1 }
+    if from == to && label is .Some(colon) {
+        from = 0
+        while from < colon && r.is_space(from) { from += 1 }
+        to = colon
+    }
+    // "total of #food", "average #food": the lines with that tag.
+    if to - from >= 5 && r.read_tag_sum(from, to) is .Some(found) {
+        let size = std.text.grapheme_count(found.tag) + 1
+        let tag = std.num.max(from, if to > size { to - size } else { 0 })
+        r.tag_sum = .Some(found)
+        r.colour(from, tag, .Label)
+        r.colour(tag, to, .Tag)
+        return (.Subtotal, [])
+    }
+    if to - from >= 3 && to - from <= 11 && r.is_letter(from) && sum_word(r.low_slice(from, to)) is .Some(found) {
+        r.aggregate = .Some(found)
+        if label is .None || from > 0 { r.colour(from, to, .Label) }
+        return (.Subtotal, [])
+    }
+    r.body = i
+    while i < r.end { i = r.scan(e, names, refs, i) }
+    r.drop_wordy_parentheses()
+    let kind: LineKind = if r.assignment is .None { .Calc } else { .Assignment }
+    (kind, r.tokens(e, names))
+}
+
+/// "monthly rent = $$1,900", "items += 2": a name, then what it stands for. Gives where the amount starts.
+fn Reader.read_name(mut r: Reader) -> u64 {
+    let equals: u64 = 0
+    while equals < r.end && r.code(equals) != '=' { equals += 1 }
+    if equals == r.end || equals + 1 < r.end && r.code(equals + 1) == '=' { return 0 }
+    let stop = equals
+    let op: Option<Op> = .None
+    if stop > 0 {
+        match r.code(stop - 1) {
+            '+' => { op = .Some(.Plus); stop -= 1 }
+            '-' | '−' | '–' => { op = .Some(.Minus); stop -= 1 }
+            _ => {}
+        }
+    }
+    let .Some(words) = r.name_words(stop) else { return 0 }
+    let (from, to) = (0u64, stop)
+    while from < stop && r.is_space(from) { from += 1 }
+    while to > from && r.is_space(to - 1) { to -= 1 }
+    r.colour(from, to, .Variable)
+    r.colour(stop, equals + 1, .Op)
+    r.assignment = .Some(Assignment { words, op })
+    equals + 1
+}
+
+/// The words of a name before "=", or none when the text there is not one. A name is up to six
+/// words, each starting with a letter, and does not start with a word Tally reads itself ("per
+/// person" would take "per" from "$$60 per person").
+fn Reader.name_words(r: Reader, stop: u64) -> Option<Vec<str>> {
+    let name = without_blanks(r.typed(0, stop))
+    let marks = glyphs(name)
+    let end = marks.len() - 1
+    if end > 40 { return .None }
+    for i in 0..end {
+        let code = marks[i].code
+        if !(marks[i].is_letter() || marks[i].is_digit() || code == ' ' || code == '_' || is_apostrophe(code)) { return .None }
+    }
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while i < end {
+        if marks[i].code == ' ' || marks[i].code == '_' { i += 1; continue }
+        let j = i
+        while j < end && marks[j].code != ' ' && marks[j].code != '_' { j += 1 }
+        if !marks[i].is_letter() || words.len() == 6 { return .None }
+        let typed = name[marks[i].at.to_u64()..marks[j].at.to_u64()].clone()
+        let word = canonical(typed)
+        if words.is_empty() && is_known(word) { return .None }
+        words.push(lowered(word))
+        i = j
+    }
+    if words.is_empty() || words.len() == 1 && sum_word(words[0]) is .Some(_) { return .None }
+    .Some(words)
+}
+
+/// A list mark before words is not a minus or a times: "- eggs 12", "* milk 3", "• bread".
+fn Reader.past_list_mark(mut r: Reader, start: u64) -> u64 {
+    let mark: u64 = 0
+    while mark < r.end && r.is_space(mark) { mark += 1 }
+    if mark + 2 >= r.end || r.code(mark + 1) != ' ' { return start }
+    match r.code(mark) {
+        '-' | '*' | '•' | '–' => {}
+        _ => return start
+    }
+    let next = r.after_spaces(mark + 1)
+    if next >= r.end || !r.is_letter(next) { return start }
+    r.colour(mark, mark + 1, .Op)
+    mark + 1
+}
+
+/// "total of #food" read as a mode and a tag.
+fn Reader.read_tag_sum(r: Reader, from: u64, to: u64) -> Option<TagSum> {
+    if !r.has(from, to, '#') { return .None }
+    let low = r.low_slice(from, to)
+    let words = [word.clone() for word in std.text.split(low, " ") if !word.is_empty()]
+    let count = words.len()
+    if count != 2 && count != 3 || count == 3 && words[1] != "of" { return .None }
+    let mode = mode_word(words[0])?
+    let last = glyphs(words[count - 1])
+    if last[0].code != '#' || last.len() < 3 { return .None }
+    for i in 1..last.len() - 1 { if !(last[i].is_letter() || last[i].is_number() || last[i].code == '_') { return .None } }
+    .Some(TagSum { mode, tag: words[count - 1][1..words[count - 1].len()].clone() })
+}
+
+/// Whether a word means anything to the parser. Parentheses with such words only are sums.
+priv fn is_known(text: str) -> bool {
+    let low = lowered(text)
+    Unit.is_named(text) || KEYWORDS.contains(low) || op_word(low) is .Some(_) || scale_word(low) is .Some(_) || is_percent_word(low)
+        || in_op_phrase(low) || code_of_word(low) is .Some(_) || is_iso_code(text) || is_everyday_code(text)
+}
+
+/// "$$999 (for iPhone 16)": parentheses with a word in them are a comment.
+fn Reader.drop_wordy_parentheses(mut r: Reader) {
+    let open: Vec<u64> = []
+    let dropped: Vec<(u64, u64)> = []
+    for i in 0..r.raws.len() {
+        if r.raws[i].piece is .Op(.Open) { open.push(i) }
+        if r.raws[i].piece is .Op(.Close) && !open.is_empty() {
+            let start = open[open.len() - 1]
+            open.truncate(open.len() - 1)
+            if r.raws[start..i].any({ raw => raw.piece is .Word && !is_known(raw.text) }) { dropped.push((start, i)) }
+        }
+    }
+    if dropped.is_empty() { return }
+    for (start, stop) in dropped { r.colour(r.raws[start].from, r.raws[stop].to, .Note) }
+    let kept: Vec<Raw> = []
+    let i: u64 = 0
+    for raw in move std.mem.take(mut r.raws) {
+        if !dropped.any({ part => i >= part.0 && i <= part.1 }) { kept.push(raw) }
+        i += 1
+    }
+    r.raws = kept
+}

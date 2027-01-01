@@ -1,0 +1,63 @@
+/// The tokens of a line, once the words Tally cannot use have been set aside.
+namespace tally
+
+@derive(Eq, Show)
+priv enum Kind {
+    Number(f64)
+    /// A percentage, as a share: 10% is 0.1.
+    Percent(f64)
+    /// A multiplier written on a number: 10x.
+    Times(f64)
+    Unit(Unit)
+    /// A word used as a unit before "/": "operations" in "3 operations/second".
+    Custom(str)
+    Op(Op)
+    Word(Keyword)
+    /// A % or "percent" on its own: "as a %".
+    PercentSign
+    /// Something Tally does not work out yet (a clock time, "="). A run stops at it.
+    Other
+    /// An amount worked out already: a name the sheet gave it, or the answer above.
+    Value(Amount)
+}
+
+@derive(Eq, Show)
+priv struct Token {
+    kind: Kind
+    /// A times written as an "x", not as "×".
+    x: bool = false
+    /// Money that may stand before its number: "$$", "USD". Currency words ("dollars") come after.
+    lead: bool = false
+    /// Such money written as a sign, not as a code: "$$".
+    sign: bool = false
+    /// An operator as typed.
+    text: str = ""
+}
+
+fn Token.is_number(t: Token) -> bool { t.kind is .Number(_) | .Percent(_) | .Times(_) | .Value(_) }
+
+fn Token.is_unit(t: Token) -> bool { t.kind is .Unit(_) }
+
+/// The amount of a name or of a line.
+fn Token.is_value(t: Token) -> bool { t.kind is .Value(_) }
+
+/// The "$$" of "$$3", the "dollars" of "3 dollars".
+fn Token.is_price(t: Token) -> bool { if t.kind is .Unit(unit) { unit.is_money() } else { false } }
+
+fn Token.op(t: Token) -> Option<Op> { if t.kind is .Op(op) { .Some(op) } else { .None } }
+
+fn Token.word(t: Token) -> Option<Keyword> { if t.kind is .Word(word) { .Some(word) } else { .None } }
+
+fn Token.needs_left(t: Token) -> bool {
+    match t.op() {
+        .Some(op) => op == Op.Times || op == Op.Divide || op == Op.Power || op == Op.Mod || op == Op.Close
+        .None => false
+    }
+}
+
+fn Token.needs_right(t: Token) -> bool {
+    match t.op() {
+        .Some(op) => op != Op.Close && !(op == Op.Times && t.x)
+        .None => false
+    }
+}

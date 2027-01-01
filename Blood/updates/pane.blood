@@ -1,0 +1,120 @@
+/// What the update window says and offers in each phase.
+namespace updates
+
+@derive(Copy, Eq, Show)
+pub enum Weight { Quiet, Secondary, Primary }
+
+@derive(Copy, Eq, Show)
+pub enum Key { NoKey, Escape, Return }
+
+@derive(Eq, Show)
+pub enum Press {
+    Close
+    /// The user does not want this version: `Updater.skip`, then the window closes.
+    Skip
+    /// `Updater.begin_install`.
+    Install
+    /// Stops the download. The window stays.
+    Cancel
+    /// Opens the page in the browser, then the window closes.
+    OpenPage { url: str }
+}
+
+@derive(Eq, Show)
+pub struct Button { pub title: str, pub weight: Weight, pub key: Key = .NoKey, pub press: Press = .Close }
+
+/// How much of a download has come.
+@derive(Eq, Show)
+pub struct Amount {
+    /// The length of the white line, 0 to 1. None while the size is not known: then only the hairline shows.
+    pub part: Option<f64>
+    pub text: str
+}
+
+@derive(Eq, Show)
+pub struct Pane {
+    pub title: str
+    pub text: str = ""
+    /// The warning triangle in front of the text.
+    pub warning: bool = false
+    pub amount: Option<Amount> = Option.None
+    pub notes: str = ""
+    /// Buttons at the left end, then those at the right end.
+    pub left: Vec<Button> = []
+    pub right: Vec<Button> = []
+}
+
+/// What VoiceOver says of the line of a download: its name and its value.
+pub fn Amount.spoken(a: Amount) -> (str, str) {
+    let .Some(part) = a.part else { return ("Downloaded", "") }
+    ("Downloaded", "${std.num.clamp(part * 100.0, 0.0, 100.0).round().to_i64()}%")
+}
+
+priv fn Amount.of(received: i64, total: i64) -> Amount {
+    if total <= 0 { return Amount { part: .None, text: size_text(received) } }
+    Amount { part: .Some(std.num.min(received.to_f64() / total.to_f64(), 1.0)), text: "${size_text(received)} of ${size_text(total)}" }
+}
+
+pub fn Updater.pane(u: Updater) -> Pane {
+    match u.phase {
+        .Idle => checking()
+        .Checking => checking()
+        .UpToDate => Pane {
+            title: "Perch is up to date"
+            text: "Version ${u.current} is the newest."
+            right: [Button { title: "OK", weight: .Primary, key: .Return }]
+        }
+        .Available { release } => Pane {
+            title: "Perch ${release.version} is available"
+            text: "You have ${u.current}."
+            notes: notes_text(release.notes)
+            left: [Button { title: "Skip This Version", weight: .Quiet, press: .Skip }]
+            right: [
+                Button { title: "Later", weight: .Secondary, key: .Escape }
+                Button {
+                    title: if release.download.is_none() { "Open Download Page" } else { "Install and Relaunch" }
+                    weight: .Primary
+                    key: .Return
+                    press: .Install
+                }
+            ]
+        }
+        .Downloading { release, received, total } => Pane {
+            title: "Downloading Perch ${release.version}…"
+            amount: .Some(Amount.of(received, total))
+            right: [Button { title: "Cancel", weight: .Secondary, key: .Escape, press: .Cancel }]
+        }
+        .Installing { release } => Pane {
+            title: "Installing Perch ${release.version}…"
+            text: "Perch quits and opens again."
+        }
+        .Failed { text, release } => Pane {
+            title: if release is .Some(r) { "Perch ${r.version} was not installed" } else { "Perch could not check for updates" }
+            text: text.clone()
+            warning: true
+            right: [
+                Button { title: "Close", weight: .Secondary, key: .Escape }
+                Button {
+                    title: "Open Download Page"
+                    weight: .Primary
+                    key: .Return
+                    press: .OpenPage { url: if release is .Some(r) { r.page.clone() } else { PAGE } }
+                }
+            ]
+        }
+    }
+}
+
+priv fn checking() -> Pane {
+    Pane { title: "Checking for updates…", right: [Button { title: "Cancel", weight: .Secondary, key: .Escape }] }
+}
+
+/// The buttons of Settings > General > Updates, with whether each can be clicked. `pages`: there are
+/// pages about what is new.
+pub fn Updater.settings_buttons(u: Updater, pages: bool) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    if u.install_title() is .Some(title) { out.push((title, !u.busy())) }
+    out.push(("Check Now", !u.busy()))
+    if pages { out.push(("What's New", true)) }
+    out
+}

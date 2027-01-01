@@ -1,0 +1,139 @@
+/// Made-up finds for the pictures of the window. Nothing is read.
+namespace cleaner
+
+priv const DAY: i64 = 86_400_000_000_000
+
+priv fn days_before(now: std.time.Timestamp, tenths: i64) -> std.time.Timestamp { std.time.Timestamp { ns: now.ns - tenths * (DAY / 10) } }
+
+/// A path as the pictures show it: in the home folder of a user called you, or the whole path.
+priv fn place(path: str) -> (str, str) {
+    if path.starts_with("/") { (path.clone(), path.clone()) } else { ("/Users/you/$path", "~/$path") }
+}
+
+priv fn box(path: str, title: str, bytes: i64, category: Category, confidence: Confidence, more: Said) -> Item {
+    let (whole, detail) = place(path)
+    Item {
+        path: whole
+        title: title.clone()
+        detail
+        bytes
+        chosen: confidence == .Certain && more.locked.is_none()
+        confidence
+        category
+        reason: more.reason.clone()
+        locked: more.locked.clone()
+        empties: category == .AppCaches || category == .Xcode || category == .Developer
+        owner_path: if more.app is .Some(app) { .Some("/Applications/$app.app") } else { .None }
+    }
+}
+
+/// What is said about a row besides its size.
+priv struct Said { reason: Option<str> = Option.None, locked: Option<str> = Option.None, app: Option<str> = Option.None }
+
+priv fn button(path: str, title: str, detail: str, bytes: i64, category: Category, action: Action, locked: Option<str>) -> Item {
+    Item { path: path.clone(), title: title.clone(), detail: detail.clone(), bytes, chosen: false, confidence: .Likely, category, action: .Some(action), locked: locked.clone() }
+}
+
+/// A scan that has found something of most kinds.
+pub fn demo_scan(now: std.time.Timestamp) -> Scan {
+    let rows: Vec<Item> = [
+        box("Library/Caches/com.spotify.client", "Spotify", 2_140_000_000, .AppCaches, .Certain, Said { app: .Some("Spotify") })
+        box("Library/Caches/com.apple.Safari", "Safari", 412_000_000, .AppCaches, .Certain, Said { locked: .Some("Skipped while Safari is open"), app: .Some("Safari") })
+        box("/Library/Caches", "System caches", 31_000_000, .SystemCaches, .Admin, Said { locked: .Some(NEEDS_ADMINISTRATOR) })
+        box("Library/Developer/Xcode/DerivedData", "Xcode build files", 2_310_000_000, .Xcode, .Certain, Said {})
+        box("Library/Developer/Xcode/Archives", "Xcode archives", 840_000_000, .Xcode, .Unsure, Said { reason: .Some("Builds you archived") })
+        box("Library/Application Support/com.tinyspeck.slackmacgap", "Slack", 612_000_000, .Leftovers, .Likely, Said { reason: .Some("No installed app uses this") })
+        box(".npm/_cacache", "npm cache", 912_000_000, .Developer, .Likely, Said { reason: .Some("Downloaded again when a project needs it") })
+        button("/opt/homebrew", "Old downloads and versions", "14 files", 410_000_000, .Homebrew, .BrewCleanup, .None)
+        box("Library/Application Support/MobileSync/Backup", "iPhone and iPad backups", 0, .Backups, .Unsure, Said { locked: .Some(NEEDS_FULL_DISK_ACCESS) })
+        button("/Users/you/.Trash", "Trash", "~/.Trash", 296_000_000, .Trash, .EmptyTrash, .None)
+        button("/", "Purgeable space", "Startup disk", 18_600_000_000, .Purgeable, .FreePurgeable, .Some("No local snapshots"))
+    ]
+    Scan { finished: groups(rows), items: rows, scanned_at: .Some(now) }
+}
+
+priv fn demo_app(name: str, id: str, version: str, megabytes: i64, source: AppSource, last: std.time.Timestamp, kind: AppKind, cask: Option<str>) -> AppEntry {
+    AppEntry {
+        path: "/Applications/$name.app"
+        name: name.clone()
+        bundle_id: id.clone()
+        version: version.clone()
+        bytes: .Some(megabytes * 1_000_000)
+        source
+        cask: cask.clone()
+        last_opened: .Some(last)
+        kind
+        executable: .Some(name.clone())
+    }
+}
+
+priv fn demo_orphan(path: str, id: str, megabytes: i64, date: std.time.Timestamp) -> Item {
+    let name = guess_name(id)
+    let (whole, detail) = place("Library/$path")
+    Item {
+        path: whole
+        title: name.clone()
+        detail
+        bytes: megabytes * 1_000_000
+        chosen: false
+        confidence: .Likely
+        category: .Leftovers
+        reason: .Some("No installed app uses this")
+        owner_app: .Some(name)
+        owner_id: .Some(id.clone())
+        date: .Some(date)
+    }
+}
+
+priv fn demo_part(app: AppEntry, path: str, title: str, megabytes: i64, confidence: Confidence, more: Said) -> Item {
+    let (whole, detail) = place(if path.starts_with("/") { path.clone() } else { "Library/$path" })
+    Item {
+        path: whole
+        title: title.clone()
+        detail
+        bytes: megabytes * 1_000_000
+        chosen: confidence == .Certain && more.locked.is_none()
+        confidence
+        category: .Uninstall
+        reason: more.reason.clone()
+        owner_app: .Some(app.name.clone())
+        owner_id: .Some(app.bundle_id.clone())
+        owner_path: .Some(app.path.clone())
+        locked: more.locked.clone()
+    }
+}
+
+/// Applications with ten apps, leftovers of three that are gone, and Steam open in the list.
+pub fn demo_center(now: std.time.Timestamp) -> Center {
+    let apps: Vec<AppEntry> = [
+        demo_app("CleanShot X", "pl.maketheweb.cleanshotx", "4.7.6", 121, .Setapp, days_before(now, 40), .AppleSilicon, .None)
+        demo_app("Docker", "com.docker.docker", "4.40.0", 2_140, .Homebrew, days_before(now, 1_200), .AppleSilicon, .Some("docker"))
+        demo_app("Figma", "com.figma.Desktop", "124.6.5", 522, .Direct, days_before(now, 20), .Universal, .None)
+        demo_app("Final Cut Pro", "com.apple.FinalCut", "11.1", 5_930, .AppStore, days_before(now, 1_400), .AppleSilicon, .None)
+        demo_app("iTerm", "com.googlecode.iterm2", "3.5.10", 94, .Homebrew, days_before(now, 10), .AppleSilicon, .Some("iterm2"))
+        demo_app("Keynote", "com.apple.iWork.Keynote", "14.3", 712, .AppStore, days_before(now, 2_100), .AppleSilicon, .None)
+        demo_app("Notion", "notion.id", "4.6.2", 484, .Direct, days_before(now, 60), .Universal, .None)
+        demo_app("Raycast", "com.raycast.macos", "1.94.0", 311, .Direct, days_before(now, 1), .AppleSilicon, .None)
+        demo_app("Steam", "com.valvesoftware.steam", "4.0", 418, .Direct, days_before(now, 4_000), .Intel, .None)
+        demo_app("Zoom", "us.zoom.xos", "6.4.1", 287, .Homebrew, days_before(now, 350), .AppleSilicon, .Some("zoom"))
+    ]
+    let steam = apps[8].clone()
+    let orphans: Vec<Item> = [
+        demo_orphan("Application Support/com.tinyspeck.slackmacgap", "com.tinyspeck.slackmacgap", 612, days_before(now, 960))
+        demo_orphan("Caches/com.tinyspeck.slackmacgap", "com.tinyspeck.slackmacgap", 88, days_before(now, 960))
+        demo_orphan("Application Support/com.spotify.client", "com.spotify.client", 1_210, days_before(now, 2_400))
+        demo_orphan("Preferences/com.spotify.client.plist", "com.spotify.client", 1, days_before(now, 2_400))
+        demo_orphan("Containers/com.microsoft.onenote.mac", "com.microsoft.onenote.mac", 340, days_before(now, 4_000))
+    ]
+    let parts: Vec<Item> = [
+        demo_part(steam, "/Applications/Steam.app", "Steam.app", 418, .Certain, Said {})
+        demo_part(steam, "Application Support/Steam", "Its data", 1_920, .Certain, Said {})
+        demo_part(steam, "Caches/com.valvesoftware.steam", "Cache", 212, .Certain, Said {})
+        demo_part(steam, "Preferences/com.valvesoftware.steam.plist", "Settings", 1, .Certain, Said {})
+        demo_part(steam, "LaunchAgents/com.valvesoftware.steamclean.plist", "Starts at login", 1, .Certain, Said {})
+        demo_part(steam, "Saved Application State/com.valvesoftware.steam.savedState", "Window positions", 1, .Certain, Said {})
+        demo_part(steam, "Logs/Steam", "Logs", 6, .Unsure, Said { reason: .Some("Matched by name only") })
+        demo_part(steam, "/Library/PrivilegedHelperTools/com.valvesoftware.helper", "Helper", 2, .Admin, Said { locked: .Some(NEEDS_ADMINISTRATOR) })
+    ]
+    Center { apps, orphans, scanned_at: .Some(now), selected: .Some(steam), parts }
+}

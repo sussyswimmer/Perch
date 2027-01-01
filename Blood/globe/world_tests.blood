@@ -1,0 +1,131 @@
+/// Places on the globe: the land, time zones, cities by name and by place, and saved places. The
+/// expected values come from the Swift app's own code.
+namespace globe
+
+/// 1 January 2026 at midnight.
+const NEW_YEAR: i64 = 1767225600
+
+/// Zones with their seconds east of Greenwich in January and in July.
+const OFFSETS: [(str, i64, i64); 14] = [
+    ("Europe/London", 0, 3600), ("Europe/Moscow", 10800, 10800), ("Europe/Copenhagen", 3600, 7200), ("Europe/Warsaw", 3600, 7200),
+    ("Asia/Tokyo", 32400, 32400), ("Asia/Kolkata", 19800, 19800), ("Asia/Calcutta", 19800, 19800), ("Asia/Krasnoyarsk", 25200, 25200),
+    ("America/New_York", -18000, -14400), ("US/Eastern", -18000, -14400), ("America/Los_Angeles", -28800, -25200),
+    ("Atlantic/Reykjavik", 0, 0), ("Antarctica/Troll", 0, 7200), ("UTC", 0, 0),
+]
+
+fn offset_at(id: str, at: i64) -> Option<i64> {
+    for (name, winter, summer) in OFFSETS { if name == id { return .Some(if at == 1784116800 { summer } else { winter }) } }
+    fixed_offset(id)
+}
+
+fn open() -> World { World.open(offset_at) }
+
+fn names(found: [City]) -> str { std.text.join(["${f.name}/${f.zone}" for f in found], ";") }
+
+fn saved(w: World, label: str) -> str { globe.label(w.read_label(label, NEW_YEAR, 0, offset_at)) }
+
+test "the data is read whole" {
+    let w = open()
+    assert w.cities.len() == 1801
+    assert w.coarse.len() == 2069
+    assert w.fine.len() == 7015
+}
+
+test "land and sea" {
+    let w = open()
+    assert w.is_land(51.5, -0.12)
+    assert w.is_land(20.5, 78.5)
+    assert w.is_land(-90.0, -180.0)
+    assert !w.is_land(0.0, -30.0)
+    assert !w.is_land(90.0, 180.0)
+}
+
+test "a place on land has its country's zone, one at sea the zone of its longitude" {
+    let w = open()
+    assert w.zone(51.5, -0.12).zone == "Europe/London"
+    assert w.zone(35.5, 139.5).zone == "Asia/Tokyo"
+    assert !w.zone(20.5, 78.5).sea
+    assert w.zone(0.0, -30.0).zone == "GMT-0200"
+    assert w.zone(0.0, -30.0).sea
+    assert w.zone(90.0, 180.0).zone == "GMT-1200"
+    // A zone this Mac does not know is as good as none.
+    assert w.zone(-90.0, -180.0).zone == "GMT-1200"
+}
+
+test "a click finds the city near it, or names the spot" {
+    let w = open()
+    assert w.place(51.5, -0.2, 5.4).coded() == "Europe/London|London|51.50|-0.12"
+    assert w.place(40.7, -74.0, 0.5).coded() == "America/New_York|New York|40.75|-73.98"
+    assert w.place(35.6, 139.7, 1.5).coded() == "Asia/Tokyo|Tokyo|35.69|139.75"
+    assert w.place(0.0, -140.0, 5.4).coded() == "GMT-0900|At sea|0.00|-140.00"
+    assert w.place(64.0, 100.0, 0.5).coded() == "Asia/Krasnoyarsk|Krasnoyarsk time|64.00|100.00"
+    assert w.place(-80.0, 10.0, 5.4).coded() == "Antarctica/Troll|Troll time|-80.00|10.00"
+    assert w.place(-90.0, 0.0, 5.4).name == "Antarctica"
+}
+
+test "a zone is known by its city" {
+    assert zone_name("America/Argentina/Buenos_Aires") == "Buenos Aires"
+    assert zone_name("Asia/Saigon") == "Ho Chi Minh City"
+    assert zone_name("Asia/Calcutta") == "Mumbai"
+    assert zone_name("GMT") == "GMT"
+    assert zone_name("") == ""
+    assert zone_name("a//") == "a"
+}
+
+test "the city of a zone" {
+    let w = open()
+    assert w.city_in_zone("Asia/Tokyo", NEW_YEAR, 0, offset_at).coded() == "Asia/Tokyo|Tokyo|35.69|139.75"
+    assert w.city_in_zone("Asia/Calcutta", NEW_YEAR, 0, offset_at).coded() == "Asia/Calcutta|Mumbai|19.02|72.86"
+    // An old name is no city: one that keeps the same time stands for it.
+    assert w.city_in_zone("US/Eastern", NEW_YEAR, 0, offset_at).coded() == "US/Eastern|Eastern|40.75|-73.98"
+    assert w.city_in_zone("GMT+0900", NEW_YEAR, 0, offset_at).coded() == "GMT+0900|GMT+0900|35.69|139.75"
+}
+
+test "a search finds cities by the start of a word, then by country" {
+    let w = open()
+    assert names(w.search("york", 6)) == "New York/America/New_York"
+    assert names(w.search("st pet", 6)) == "St. Petersburg/Europe/Moscow;St. Petersburg/America/New_York"
+    assert names(w.search("iceland", 6)) == "Reykjavík/Atlantic/Reykjavik"
+    assert names(w.search("united k", 3)) == "London/Europe/London;Birmingham/Europe/London;Manchester/Europe/London"
+    assert names(w.search("københavn", 6)) == names(w.search("KOBENHAVN", 6))
+    assert w.search("zzz", 6).len() == 0
+    assert w.search("  ", 6).len() == 0
+}
+
+test "names are compared without case, accents and points" {
+    assert fold("São Paulo") == "sao paulo"
+    assert fold("  St.  Louis ") == "st louis"
+    assert fold("Łódź") == "lodz"
+    assert fold("KØBENHAVN") == "kobenhavn"
+}
+
+test "saved places come back as they were" {
+    let w = open()
+    let label = "Europe/London|London|51.50|-0.12,Asia/Tokyo|Kyoto|35.01|135.77"
+    assert saved(w, label) == label
+    // Labels from before the globe hold the zone alone.
+    assert saved(w, "Europe/London,Asia/Tokyo") == "Europe/London|London|51.50|-0.12,Asia/Tokyo|Tokyo|35.69|139.75"
+    // No name, a spot off the map, and no such zone.
+    assert saved(w, "America/New_York||1|2,Asia/Tokyo|X|91|0,Mars/Base") == "America/New_York|New York|40.75|-73.98,Asia/Tokyo|Tokyo|35.69|139.75"
+    assert saved(w, "Asia/Tokyo|Kyoto|5.|0") == "Asia/Tokyo|Kyoto|5.00|0.00"
+    assert saved(w, "Asia/Tokyo|Kyoto|nan|0") == saved(w, "Asia/Tokyo")
+    assert saved(w, "") == ""
+    assert saved(w, ",,") == ""
+}
+
+test "a name with a comma or a bar cannot break a saved label" {
+    let p = WorldPlace { zone: "Asia/Tokyo", name: "A,b|c", latitude: 1.0, longitude: -0.001 }
+    assert p.coded() == "Asia/Tokyo|A b c|1.00|-0.00"
+}
+
+test "a zone that is only an offset" {
+    let known: [(str, i64); 8] = [
+        ("GMT", 0), ("UTC", 0), ("GMT+0900", 32400), ("GMT-0330", -12600), ("UTC+9", 32400), ("GMT-09", -32400), ("GMT+9:30", 34200), ("GMT+18", 64800),
+    ]
+    for (zone, seconds) in known {
+        assert fixed_offset(zone) == Option.Some(seconds)
+    }
+    for zone in ["GMT+1801", "GMT+0960", "GMT+090", "GMT+", "gmt+1", "GMT0", "Z", "", "Asia/Tokyo", "GMT+0900x", "GMT+9:5"] {
+        assert fixed_offset(zone) is .None
+    }
+}

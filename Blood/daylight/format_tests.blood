@@ -1,0 +1,60 @@
+namespace daylight
+
+fn stretch_of(hours: i64, fraction: f64) -> Now {
+    let start = utc("2026-06-01 13:00:00")
+    Now { range: "a", name: "a", start, end: at_unix(unix(start) + hours * 3600), fraction }
+}
+
+test "10: 42 minutes read 42m, 192 minutes read 3h 12m, and in minutes 192m" {
+    let (one, four) = (stretch_of(1, 0.3), stretch_of(4, 0.2))
+    let texts = [one.readout(.Time, true), four.readout(.Time, true), four.readout(.Minutes, true), four.readout(.Percent, true), four.readout(.Time, false)]
+    assert texts == ["42m", "3h 12m", "192m", "80%", "48m"]
+    assert four.readout(.None, true) == ""
+}
+
+test "the hour is left out under an hour, and the minutes on the hour" {
+    assert [hours_text(m) for m in [-5i64, 0, 59, 60, 61, 120, 1440]] == ["0m", "0m", "59m", "1h", "1h 1m", "2h", "24h"]
+    assert [short_text(m) for m in [-5i64, 42, 60, 119, 180]] == ["0m", "42m", "1h", "1h", "3h"]
+    assert [minutes_text(m) for m in [-5i64, 192]] == ["0m", "192m"]
+}
+
+test "the last minute left reads 1m, and a minute counts as done once it is over" {
+    let now = stretch_of(1, 3_599.0 / 3_600.0)
+    assert now.whole_minutes(true) == 1
+    assert now.whole_minutes(false) == 59
+    assert stretch_of(1, 1.0).whole_minutes(true) == 0
+}
+
+test "the share shown is what is left or what is done" {
+    let now = stretch_of(1, 0.63)
+    assert now.readout(.Percent, false) == "63%"
+    assert now.readout(.Percent, true) == "37%"
+}
+
+test "a clock counts to 24 or to 12" {
+    let z = zone(NEW_YORK)
+    for (text, long, short) in [("00:05", "00:05", "12:05 AM"), ("09:00", "09:00", "9:00 AM"), ("12:00", "12:00", "12:00 PM"), ("17:30", "17:30", "5:30 PM")] {
+        let t = at(z, "2026-06-01 ${text}")
+        assert clock_text(z, t, true) == long
+        assert clock_text(z, t, false) == short
+    }
+    assert clock_parts(z, at(z, "2026-06-01 17:05"), false) == ClockParts { hour: "5", minute: "05", second: "00", meridiem: "PM" }
+}
+
+test "a clock time of a range shows where it falls today" {
+    let z = zone(NEW_YORK)
+    let half_past_two = ClockTime { hour: 2, minute: 30 }
+    assert half_past_two.text(z, at(z, "2026-06-01 12:00"), true) == "02:30"
+    // The spring change skips it that day.
+    assert half_past_two.text(z, at(z, "2026-03-08 12:00"), true) == "03:00"
+}
+
+test "VoiceOver hears hours and minutes in words" {
+    assert [spoken_text(m) for m in [-1i64, 0, 1, 42, 60, 61, 120, 192]] == [
+        "0 minutes", "0 minutes", "1 minute", "42 minutes", "1 hour", "1 hour, 1 minute", "2 hours", "3 hours, 12 minutes"
+    ]
+}
+
+test "a length reads as minutes and seconds" {
+    assert [length_text(s) for s in [-3.0f64, 0.0, 5.9, 65.0, 1500.0, 7200.0]] == ["0:00", "0:00", "0:05", "1:05", "25:00", "120:00"]
+}

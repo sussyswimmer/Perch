@@ -1,0 +1,31 @@
+/// What `--swoop-check` prints: what is there and what is missing, and one picture, which is neither kept nor
+/// sent. It clicks and types nothing.
+namespace swoop
+
+/// What macOS lets the app do.
+@derive(Copy)
+pub struct Allowed { pub accessibility: bool, pub screen_recording: bool, pub microphone: bool }
+
+priv fn yes_no(yes: bool) -> str { if yes { "yes" } else { "no" } }
+
+/// The lines before the picture. `keys` are the services whose key is kept.
+pub fn check_lines(allowed: Allowed, keys: [Service], model: Model, speech_model: bool) -> Vec<str> {
+    let held = ["${service.title()} ${yes_no(keys.any({ k => k == service }))}" for service in Service.values()]
+    [
+        "accessibility: ${yes_no(allowed.accessibility)}, screen recording: ${yes_no(allowed.screen_recording)}, microphone: ${yes_no(allowed.microphone)}"
+        "keys: ${std.text.join(held, ", ")}"
+        "model: ${model.id()}, speech model: ${yes_no(speech_model)}"
+    ]
+}
+
+/// Takes the picture, and says how that went and with what status the program ends.
+pub fn check_picture() -> (str, u8) needs { Hands } {
+    let started = Hands.now()
+    let picture = Hands.look(.None) catch {
+        Halt.No { text } | Halt.Network { text } | Halt.Odd { text } => return ("picture: $text", 1)
+        // Nothing stops this check, so nobody reads this.
+        Halt.Stopped => return ("picture: stopped", 1)
+    }
+    let took = ((Hands.now() - started) * 1000.0).to_i64()
+    ("picture: ${picture.width} by ${picture.height}, ${picture.jpeg.len() / 1024} KB in $took ms", 0)
+}

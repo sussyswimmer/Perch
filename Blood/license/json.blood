@@ -1,0 +1,80 @@
+/// Reading the fields of a receipt, of the kept file and of the server's answer. A malformed one counts
+/// for nothing.
+namespace license
+
+/// How deep lists and objects may sit inside each other.
+const DEEPEST: u64 = 256
+
+/// The object in `data`, or none when any of it is malformed. Only UTF-8 is read, with or without the mark
+/// that says so.
+priv fn read_object(data: [u8]) -> Option<std.json.Value> {
+    let marked = data.len() >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf
+    let text = if marked { data[3..data.len()] } else { data }
+    if !std.bytes.is_valid_utf8(text) || !halves_match(text) { return .None }
+    let value = std.json.decode_value_bytes(without_last_commas(text).view_of(), DEEPEST) catch { _ => return .None }
+    if value.is_object() { .Some(value) } else { .None }
+}
+
+/// True when every \u escape that is half a character has its other half behind it.
+priv fn halves_match(data: [u8]) -> bool {
+    let at: u64 = 0
+    while at < data.len() {
+        if data[at] != '\\' {
+            at = at + 1
+            continue
+        }
+        let .Some(next) = std.json.decode_escape_at(data, at, .Reject) else { return false }
+        at = next.next
+    }
+    true
+}
+
+/// `data` without the comma that may stand behind the last part of a list or an object. Foundation lets
+/// one pass there, and nowhere else.
+priv fn without_last_commas(data: [u8]) -> Vec<u8> {
+    let out = data.to_vec()
+    let comma: Option<u64> = .None
+    let inside = false
+    // What comes before a comma that may be left over: the end of a part.
+    let ended = false
+    let at: u64 = 0
+    while at < data.len() {
+        let b = data[at]
+        if inside {
+            if b == '\\' { at = at + 1 }
+            inside = b != '"'
+        } else if b == ',' {
+            comma = if ended { .Some(at) } else { .None }
+            ended = false
+        } else if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
+            if (b == ']' || b == '}') && comma is .Some(i) { out[i] = ' ' }
+            comma = .None
+            inside = b == '"'
+            ended = b != '[' && b != '{' && b != ':'
+        }
+        at = at + 1
+    }
+    out
+}
+
+/// A number with a size a Double can hold, neither too large nor so small that it would turn into 0.
+priv fn number(value: std.json.Value) -> Option<f64> {
+    let .Number { value: n } = value else { return .None }
+    let x = std.num.parse_f64(n.text) catch { _ => return .None }
+    if !x.is_finite() { return .None }
+    // "0e5" is 0. "1e-400" is a number that got lost.
+    let after = std.text.skip_bytes(n.text, 0, { b => b == '-' || b == '0' || b == '.' })
+    if x == 0.0 && after < n.text.len() && std.text.is_ascii_digit(n.text.byte(after)) { return .None }
+    .Some(x)
+}
+
+/// The text at `key`. The first of two fields with one name counts.
+priv fn text_field(o: std.json.Value, key: str) -> Option<str> { o.get_first_view(key)?.as_str() }
+
+priv fn number_field(o: std.json.Value, key: str) -> Option<f64> { number(o.get_first_view(key)?) }
+
+/// What is at `key`, or null. Here the last of two fields with one name counts.
+priv fn last(o: std.json.Value, key: str) -> std.json.Value { o.get(key) ?? .Null }
+
+/// True when `key` is missing or null.
+priv fn left_out(o: std.json.Value, key: str) -> bool { if o.get_first_view(key) is .Some(x) { x.is_null() } else { true } }

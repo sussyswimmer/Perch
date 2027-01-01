@@ -1,0 +1,181 @@
+/// The weather: addresses, answers, words, and when to ask again.
+namespace globe
+
+const PLACE: Spotted = Spotted { query: "Lisbon", name: "Lisbon", latitude: 38.7166, longitude: -9.1333 }
+
+/// An answer for a place one hour east of Greenwich, a quarter to ten on 31 January 2026 there.
+const ANSWER: str = r##"{"utc_offset_seconds": 3600,
+ "current": {"temperature_2m": 12.4, "apparent_temperature": 10.6, "weather_code": 61, "wind_speed_10m": 14.5, "wind_direction_10m": 250,
+  "relative_humidity_2m": 81, "is_day": 1},
+ "hourly": {"time": ["2026-01-31T08:00", "2026-01-31T09:00", "2026-01-31T10:00", "2026-01-31T11:00", "2026-01-31T12:00"],
+  "temperature_2m": [9, 10, 11, null, 13.5], "weather_code": [0, 1, 2, 3, 95], "is_day": [0, 1, 1, 1, 0],
+  "precipitation_probability": [5, 10, 40, 60, 80], "uv_index": [0, 0.1, 0.55, 1, 2]},
+ "daily": {"temperature_2m_max": [14.5, 15], "temperature_2m_min": [7.5, 8], "sunrise": ["2026-01-31T07:45", "2026-02-01T07:44"],
+  "sunset": ["2026-01-31T17:58", "2026-02-01T17:59"]}}"##
+const NOW: i64 = 1769849100
+
+fn read(answer: str) -> Report fails { Problem } { read_weather("Lisbon", false, std.bytes.of_str(answer), NOW, 0)? }
+
+/// The problem with an answer about the weather, in the tile's words.
+fn trouble(answer: str) -> str {
+    let _ = read(answer) catch { e => return words(e) }
+    "none"
+}
+
+fn words(p: Problem) -> str {
+    match p {
+        .Named(text) => text.clone()
+        .Unreadable => NO_CONNECTION
+    }
+}
+
+fn city(query: str, answer: str) -> str {
+    let found = read_city(query, std.bytes.of_str(answer)) catch { e => return words(e) }
+    "${found.query}/${found.name}/${found.latitude}/${found.longitude}"
+}
+
+test "the address of a city, with odd letters" {
+    assert city_address("New York") == "https://geocoding-api.open-meteo.com/v1/search?name=New%20York&count=1"
+    assert city_address("São&#") == "https://geocoding-api.open-meteo.com/v1/search?name=S%C3%A3o%26%23&count=1"
+    assert city_address("a+b/c'd") == "https://geocoding-api.open-meteo.com/v1/search?name=a+b/c'd&count=1"
+}
+
+test "the address of a forecast, in both units" {
+    let metric = "https://api.open-meteo.com/v1/forecast?latitude=38.717&longitude=-9.133&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,is_day&hourly=temperature_2m,weather_code,is_day,precipitation_probability,uv_index&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2&temperature_unit=celsius&wind_speed_unit=kmh"
+    assert weather_address(PLACE, false) == metric
+    assert weather_address(PLACE, true) == std.text.replace(std.text.replace(metric, "celsius", "fahrenheit"), "kmh", "mph")
+}
+
+test "the city in an answer" {
+    assert city("lisbon", r#"{"results": [{"name": "Lisbon", "latitude": 38.71667, "longitude": -9.13333}]}"#) == "lisbon/Lisbon/38.71667/-9.13333"
+    assert city("x", r#"{"results": [{"latitude": 1, "longitude": 2}]}"#) == "x/x/1.0/2.0"
+    for none in [r#"{"generationtime_ms": 0.5}"#, r#"{"results": []}"#, r#"{"results": [{"name": "A", "latitude": "1", "longitude": 2}]}"#] {
+        assert city("x", none) == "City not found"
+    }
+    assert city("x", "[]") == "No weather data"
+    assert city("x", "<html>") == "No connection"
+}
+
+test "a whole forecast" {
+    let r = read(ANSWER)?
+    assert [r.temp, r.feels, r.wind, r.high, r.low] == [12.4, 10.6, 14.5, 14.5, 7.5]
+    assert r.code == 61 && r.day && r.offset == 3600
+    assert r.sunrise == Option.Some(1769841900) && r.sunset == Option.Some(1769878680)
+    // The hours still to come, without the one that has no temperature.
+    assert r.hours == [Hour { time: 1769850000, temp: 11.0, code: 2, day: true }, Hour { time: 1769857200, temp: 13.5, code: 95, day: false }]
+    // Rain and the UV index are those of the hour that ends at ten.
+    assert r.rain == Option.Some(40.0) && r.uv == Option.Some(0.55)
+    assert r.humidity == Option.Some(81.0) && r.wind_from == Option.Some(250.0)
+}
+
+test "what a forecast leaves out is made up for" {
+    let r = read(r#"{"current": {"temperature_2m": 3}}"#)?
+    assert (r.feels, r.high, r.low, r.wind) == (3.0, 3.0, 3.0, 0.0)
+    assert r.code == 0 && r.day && r.offset == 0
+    assert r.sunrise is .None && r.hours.len() == 0 && r.rain is .None && r.humidity is .None
+    // Numbers that make no sense count as zero.
+    assert read(r#"{"current": {"temperature_2m": 3, "weather_code": 1e300}, "utc_offset_seconds": 9999999}"#)?.code == 0
+}
+
+test "answers that are no forecast" {
+    assert trouble(r#"{"current": {}}"#) == "No weather data"
+    assert trouble(r#"{"error": true}"#) == "No weather data"
+    assert trouble("[]") == "No weather data"
+    assert trouble("") == "No connection"
+    assert trouble("502 Bad Gateway") == "No connection"
+}
+
+test "at most seven hours" {
+    let times = std.text.join(["\"2026-01-31T${i}:00\"" for i in 11..23], ",")
+    let temps = std.text.join(["${i}" for i in 11..23], ",")
+    let r = read("{\"current\": {\"temperature_2m\": 1}, \"hourly\": {\"time\": [${times}], \"temperature_2m\": [${temps}]}}")?
+    assert r.hours.len() == 7
+    assert r.hours[6].temp == 17.0
+}
+
+test "dates as the service writes them" {
+    assert read_time("2026-01-31T07:45", 0) == Option.Some(1769845500)
+    assert read_time("2026-01-31T07:45", -12600) == Option.Some(1769858100)
+    assert read_time("2024-02-29T23:59", 0) is .Some(_)
+    for odd in ["2026-02-29T00:00", "2026-13-01T00:00", "2026-01-31T24:00", "2026-01-31T07:45:00", "2026-01-31T07:45Z", "2026-01-31", "tomorrow", ""] {
+        assert read_time(odd, 0) is .None
+    }
+}
+
+test "a code's name and symbol" {
+    let at: [(i64, bool, str); 12] = [(0, true, "Clear sun.max.fill"), (0, false, "Clear moon.stars.fill"), (2, false, "Partly cloudy cloud.moon.fill"), (3, true, "Cloudy cloud.fill"),
+        (45, true, "Fog cloud.fog.fill"), (55, true, "Drizzle cloud.drizzle.fill"), (67, true, "Rain cloud.rain.fill"), (71, true, "Snow cloud.snow.fill"),
+        (82, true, "Showers cloud.heavyrain.fill"), (86, true, "Snow showers cloud.snow.fill"), (99, true, "Thunder cloud.bolt.rain.fill"), (46, true, "Cloudy cloud.fill")]
+    for (code, day, want) in at {
+        let c = condition(code, day)
+        assert "${c.name} ${c.symbol}" == want
+    }
+}
+
+test "the words on the tiles" {
+    let r = read(ANSWER)?
+    assert degrees(12.5) == "13°"
+    assert degrees(-0.5) == "-1°"
+    assert degrees(-0.4) == "0°"
+    assert r.wind_text() == "15 km/h"
+    assert r.range_text() == "↑15° ↓8°"
+    assert r.feels_text() == "Rain · Feels 11°"
+    assert std.text.join([text.clone() for (text, _) in r.sentence()], "") == "12° now in Lisbon feels 11° Rain"
+    assert weather_help(.Some(r)) == "Lisbon: Rain"
+    assert weather_help(.None) == "Weather"
+}
+
+test "the sun goes over its path from rise to set" {
+    let p = sun_path(40.0, 19.0)
+    assert p == SunPath { middle: Xy { x: 20.0, y: 18.0 }, radius: 17.0 }
+    let r = read(ANSWER)?
+    let noon = p.sun(r, (1769841900.0 + 1769878680.0) / 2.0) ?? Xy { x: 0.0, y: 0.0 }
+    assert close(noon.x, 20.0) && close(noon.y, 1.0)
+    assert p.sun(r, 1769841900.0) is .None
+    assert p.sun(r, 1769878680.0) is .None
+}
+
+test "the city to show" {
+    assert city_query("  Oslo\t", "Asia/Tokyo") == "Oslo"
+    assert city_query(" ", "America/Argentina/Buenos_Aires") == "Buenos Aires"
+    assert city_query("", "GMT") == "GMT"
+}
+
+test "units" {
+    assert imperial("imperial", false)
+    assert !imperial("metric", true)
+    assert imperial("auto", true)
+    assert !imperial("auto", false)
+}
+
+test "a report is good for a quarter of an hour, for one place and unit" {
+    let w = Weather {}
+    let key = weather_key(.None, "Lisbon", false)
+    assert key == "Lisbon|m"
+    assert w.due(key, 0.0, false)
+    w.loading = true
+    assert !w.due(key, 0.0, true)
+    w.arrived(key, read(ANSWER)?, 1000.0)
+    assert !w.loading && w.report is .Some(_)
+    assert !w.due(key, 1900.0, false)
+    assert w.due(key, 1900.5, false)
+    assert w.due(key, 1000.0, true)
+    assert w.due(weather_key(.None, "Lisbon", true), 1000.0, false)
+}
+
+test "without a connection the old report stays, and the next look asks again" {
+    let w = Weather {}
+    w.arrived("Lisbon|m", read(ANSWER)?, 1000.0)
+    w.failed("Lisbon|m", .Unreadable)
+    assert w.report is .Some(_) && w.problem == Option.Some("No connection")
+    assert w.due("Lisbon|m", 1001.0, false)
+    w.failed("Nowhere|m", .Named(NOT_FOUND))
+    assert w.report is .None && w.problem == Option.Some("City not found")
+}
+
+test "the report in pictures of the app" {
+    let r = demo_report(.None, 1000000, 950400, 0)
+    assert r.city == "Lisbon" && r.hours.len() == 7
+    assert (r.hours[1].code, r.hours[2].code, r.hours[3].day) == (2, 61, false)
+    assert r.sunrise == Option.Some(950400 + 27120)
+}

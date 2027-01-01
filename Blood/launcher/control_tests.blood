@@ -1,0 +1,47 @@
+/// What an AI model may do through the launcher, and the made up rows.
+namespace launcher
+
+priv fn for_model() -> Vec<Entry> { model_entries(entries_on(all_entries(full_kit(), { _ => true }), Memory.new())) }
+
+test "a model cannot run Swoop, pages, tools or a link that needs words" {
+    let ids = [e.id.clone() for e in for_model()]
+    for id in ids { assert !starts(id, "act.swoop") && !starts(id, "page.") && !starts(id, "act.util.") && !starts(id, "ai.") }
+    for id in ["act.chat", "act.ai.undo", "act.film", "act.quicklink.new"] { assert !ids.contains(id) }
+    for id in ["cmd.sleep", "tile.left", "feature.tool.color", "act.settings", "act.notes.new", "act.tally.open"] { assert ids.contains(id) }
+    let links = [Shortcut { id: "1", keyword: "", name: "A", url: "https://a.com/{query}" }, Shortcut { id: "2", keyword: "", name: "B", url: "https://b.com" }]
+    assert [e.id.clone() for e in model_entries(all_entries(Kit { links: links.to_vec() }, { _ => true })) if starts(e.id, "link.")] == ["link.2"]
+}
+
+priv fn ran(name: str) -> str { match named_entry(for_model(), name) { .Run(e) => e.id.clone(), .Refused(o) => o.text.clone() } }
+
+test "a command runs by its name, or by one that is clearly it" {
+    assert ran(" SLEEP ") == "cmd.sleep"
+    assert ran("Left Half") == "tile.left"
+    assert ran("Empty") == "cmd.trash"
+    assert ran("zzz") == "No launcher command is named “zzz”."
+    assert ran("volume") == "No launcher command is named “volume”. The closest are: Turn Volume Up; Turn Volume Down; Set Volume to 0%; Set Volume to 25%; Set Volume to 50%."
+}
+
+test "what the model is told" {
+    let .Run(e) = named_entry(for_model(), "Sleep") else { assert false; return }
+    assert e.done() == Outcome { text: "Done: Sleep.", step: .Some("Sleep") }
+    assert e.declined() == Outcome { text: "The user was asked to confirm “Sleep” and said no. Nothing was done.", failed: true }
+    assert e.not_run().failed
+}
+
+priv fn opened(name: str) -> str {
+    match named_app(full_pool(Memory.new()).apps, name) { .Run(a) => a.opened().text.clone(), .Refused(o) => o.text.clone() }
+}
+
+test "an app is opened by its name" {
+    for name in ["Safari", "safari.app", " SAFARI ", "saf"] { assert opened(name) == "Opened Safari." }
+    assert opened("zzz") == "No app named “zzz” is installed."
+    let .Refused(o) = named_app([], "Safari") else { assert false; return }
+    assert o.text == "The list of apps is still being read. Try again in a moment."
+}
+
+test "of two apps that fit, the shorter name is meant" {
+    let apps = [App { path: "/1", name: "Notes Pro Max" }, App { path: "/2", name: "Notes Pro" }]
+    let .Run(a) = named_app(apps, "notes") else { assert false; return }
+    assert a.path == "/2"
+}

@@ -1,0 +1,55 @@
+/// Exchange rates. The first four cases are those of the Swift app's `--tally-check`.
+namespace launcher
+
+test "rates are not asked for twice within a minute" {
+    assert !rates_due(MONDAY, MONDAY - 30.0, NEVER, true)
+    assert !rates_due(MONDAY, MONDAY - 60.0, NEVER, true)
+    assert rates_due(MONDAY, MONDAY - 61.0, NEVER, true)
+}
+
+test "a clock set back does not hold the asking off" {
+    assert rates_due(MONDAY, MONDAY + 86400.0, NEVER, true)
+}
+
+test "rates in hand are kept twelve hours" {
+    assert !rates_due(MONDAY, NEVER, MONDAY - 3600.0, false)
+    assert rates_due(MONDAY, NEVER, MONDAY - 46800.0, false)
+}
+
+test "with no rates Perch asks" {
+    assert rates_due(MONDAY, NEVER, MONDAY, true)
+}
+
+test "an answer of the service is kept" {
+    let r = Rates.new()
+    r.refresh_if_old(MONDAY)
+    assert r.loading
+    assert r.take_request()
+    assert r.took(r#"{"result":"success","time_last_update_unix":1772900000,"rates":{"USD":1,"EUR":0.9,"BAD":0,"NEG":-1,"TXT":"2"}}"#, MONDAY)
+    assert !r.loading
+    assert r.time == 1772900000.0
+    assert r.fetched == MONDAY
+    assert r.values.len() == 2
+    assert r.values.get_cloned("EUR") == .Some(0.9)
+    r.refresh_if_old(MONDAY + 3600.0)
+    assert !r.take_request()
+    r.refresh_if_old(MONDAY + 50000.0)
+    assert r.take_request()
+}
+
+test "an answer that is none keeps the old rates" {
+    let r = Rates.new()
+    r.values.insert("EUR", 0.9)
+    r.fetched = 5.0
+    for bad in ["", "<html>", "{}", "[]", r#"{"rates":{}}"#, r#"{"rates":{"EUR":0}}"#, r#"{"rates":[1]}"#, r#"{"rates":{"EUR":1}"#] {
+        assert !r.took(bad, MONDAY)
+        assert r.values.get_cloned("EUR") == .Some(0.9)
+        assert r.fetched == 5.0
+    }
+}
+
+test "without a stamp the rates are from now" {
+    let r = Rates.new()
+    assert r.took(r#"{"rates":{"EUR":0.9}}"#, MONDAY)
+    assert r.time == MONDAY
+}

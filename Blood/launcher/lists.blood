@@ -1,0 +1,302 @@
+/// The lists of the pages, and the steps of the arrow keys through them.
+namespace launcher
+
+/// Which copies the clipboard page shows.
+@derive(Copy, Eq, Show)
+pub enum ClipFilter { Recent, Code, Text, Files, Screenshots, Images, Colors, Links }
+
+pub fn ClipFilter.title(f: ClipFilter) -> str {
+    match f {
+        .Recent => "Recent"
+        .Code => "Code"
+        .Text => "Text"
+        .Files => "Files"
+        .Screenshots => "Screenshots"
+        .Images => "Images"
+        .Colors => "Colors"
+        .Links => "Links"
+    }
+}
+
+/// The kind a filter keeps. None keeps every kind.
+priv fn ClipFilter.kind(f: ClipFilter) -> Option<ClipKind> {
+    match f {
+        .Recent => .None
+        .Code => .Some(.Code)
+        .Text => .Some(.Text)
+        .Files => .Some(.File)
+        .Screenshots => .Some(.Screenshot)
+        .Images => .Some(.Image)
+        .Colors => .Some(.Color)
+        .Links => .Some(.Link)
+    }
+}
+
+/// What ⌘P shows after this one.
+pub fn ClipFilter.next(f: ClipFilter) -> ClipFilter {
+    match f {
+        .Recent => .Text
+        .Text => .Code
+        .Code => .Links
+        .Links => .Images
+        .Images => .Screenshots
+        .Screenshots => .Files
+        .Files => .Colors
+        .Colors => .Recent
+    }
+}
+
+priv const LONGEST_CLIP_TITLE: u64 = 90
+priv const MOST_CLIP_ROWS: u64 = 300
+
+/// The copies that hold what was typed: the pinned ones, then the rest by day. The caller gives none
+/// while the history is off.
+pub fn clip_rows(clips: [Clip], filter: ClipFilter, typed: str, here: almanac.Here) -> Vec<Row> {
+    let text = trim(typed)
+    let pinned: Vec<Row> = []
+    let others: Vec<Row> = []
+    for c in clips {
+        if filter.kind() is .Some(kind) && c.kind != kind { continue }
+        if text != "" && !holds_any_case("${c.text ?? ""} ${c.title ?? ""} ${std.text.join(c.paths, " ")}", text) { continue }
+        if c.pinned { pinned.push(c.row("Pinned")) } else { others.push(c.row(if here.is_day(c.date, 0) { "Today" } else if here.is_day(c.date, -1) { "Yesterday" } else { "Earlier" })) }
+        if pinned.len() + others.len() >= MOST_CLIP_ROWS { break }
+    }
+    pinned.append_move(move others)
+    pinned
+}
+
+/// The name of the kind, shown at the right end of a row.
+fn ClipKind.title(k: ClipKind) -> str {
+    match k {
+        .Text => "Text"
+        .Code => "Code"
+        .Link => "Link"
+        .Color => "Color"
+        .File => "File"
+        .Image => "Image"
+        .Screenshot => "Screenshot"
+    }
+}
+
+fn Clip.row(c: Clip, section: str) -> Row {
+    let body = trim_lines(c.text ?? "")
+    let lines = words(body, { l => l == "\n" })
+    let title = first(if lines.len() > 0 { lines[0].clone() } else { body.clone() }, LONGEST_CLIP_TITLE)
+    let icon: Icon = .Symbol("text.alignleft")
+    match c.kind {
+        .Text => {}
+        .Code => icon = .Symbol("chevron.left.forwardslash.chevron.right")
+        .Link => {
+            icon = .Symbol("link")
+            if c.title is .Some(name) && name != "" { title = name.clone() }
+        }
+        .Color => icon = .Swatch(body.clone())
+        .Image | .Screenshot => {
+            title = c.kind.title()
+            if c.picture is .Some(file) {
+                icon = .Picture(file.clone())
+            } else if c.paths.len() > 0 {
+                title = file_name(c.paths[0])
+                icon = .File(c.paths[0].clone())
+            } else {
+                icon = .Symbol("photo")
+            }
+        }
+        .File => {
+            title = if c.paths.len() == 1 { file_name(c.paths[0]) } else { "${c.paths.len()} files" }
+            icon = if c.paths.len() > 0 { .File(c.paths[0].clone()) } else { .Symbol("doc") }
+        }
+    }
+    Row { id: "clip.${c.id}", section: section.clone(), title: if title == "" { "Empty" } else { title }, icon, target: .Clip(c.clone()) }
+}
+
+fn emoji_row(e: Emoji, section: str, kind: str) -> Row {
+    Row { id: "emoji.${e.char}", section: section.clone(), title: title_case(e.name), kind: kind.clone(), icon: .Glyph(e.char.clone()), target: .Emoji(e.char.clone(), e.name.clone()) }
+}
+
+priv const MOST_EMOJI_ROWS: u64 = 2400
+
+/// With nothing typed, the emoji used last come first.
+pub fn emoji_rows(all: [Emoji], recent: [str], typed: str) -> Vec<Row> {
+    let text = trim(typed)
+    let out: Vec<Row> = []
+    if text == "" {
+        for char in recent {
+            let name = ""
+            for e in all { if same(e.char, char) { name = e.name.clone(); break } }
+            out.push(Row { id: "recent.${char}", section: "Recent", title: title_case(name), icon: .Glyph(char.clone()), target: .Emoji(char.clone(), name) })
+        }
+    }
+    for e in find_emoji(all, text, MOST_EMOJI_ROWS) { out.push(emoji_row(e, "All", "")) }
+    out
+}
+
+pub fn event_rows(events: [Event], typed: str, here: almanac.Here) -> Vec<Row> {
+    let text = trim(typed)
+    [
+        Row {
+            id: "event.${e.id}", section: day_name(here, e.start), title: e.title.clone(), detail: if e.all_day { "All day" } else { here.clock(e.start, here.zone) }
+            kind: if e.link is .None { "" } else { "Call" }, icon: tile("calendar", e.color), target: .Event(e.clone())
+        } for e in events if text == "" || holds_any_case(e.title, text)
+    ]
+}
+
+priv const PATH_SCORE: i64 = 20
+priv const MOST_MENU_ROWS: u64 = 400
+priv const MOST_MENU_HITS: u64 = 60
+
+/// The menu commands of the app in front. `app` is the path of that app.
+pub fn menu_rows(menus: [MenuEntry], app: Option<str>, typed: str) -> Vec<Row> {
+    let query = lower(trim(typed))
+    let hits: Vec<(i64, MenuEntry)> = []
+    for m in menus {
+        if query == "" { hits.push((0, m.clone())); continue }
+        if score(query, m.title, [], .None) is .Some(n) { hits.push((n, m.clone())) } else if count(query) >= 2 && holds(lower(m.path), query) { hits.push((PATH_SCORE, m.clone())) }
+    }
+    if query != "" { hits.sort_by({ a, b => b.0.cmp(a.0) }) }
+    let most = if query == "" { MOST_MENU_ROWS } else { MOST_MENU_HITS }
+    [
+        Row {
+            id: "menu.${h.1.id}", section: if query == "" { std.text.split(h.1.path, " › ")[0].clone() } else { RESULTS.clone() }, title: h.1.title.clone(), detail: h.1.path.clone(), kind: h.1.keys.clone()
+            icon: if app is .Some(path) { .File(path.clone()) } else { .Symbol("filemenu.and.selection") }, target: .Menu(h.1.clone())
+        } for h in hits[0..std.num.min(most, hits.len())]
+    ]
+}
+
+pub fn window_rows(windows: [Window], typed: str) -> Vec<Row> {
+    let text = trim(typed)
+    [
+        Row {
+            id: "window.${w.id}", section: if w.is_window { "Windows" } else { "Open Apps Without a Window" }, title: w.label(), detail: if w.title == "" { "" } else { w.app.clone() }
+            kind: if w.is_window { "Window" } else { "Application" }, icon: .App(w.pid), target: .Window(w.clone())
+        } for w in windows if text == "" || holds_any_case(w.label(), text) || holds_any_case(w.app, text)
+    ]
+}
+
+pub fn note_rows(notes: [Note], typed: str, here: almanac.Here) -> Vec<Row> {
+    let text = trim(typed)
+    [Row { id: "note.${n.id}", section: "Notes", title: n.title.clone(), detail: almanac.date_text(n.date, here.zone, here.dates, here.dates.day), icon: tile("note.text", AMBER), target: .Note(n.id.clone()) } for n in notes if text == "" || holds_any_case(n.text, text)]
+}
+
+/// The sheets that hold what was typed, as the calculator found them.
+pub fn sheet_rows(sheets: [Sheet]) -> Vec<Row> {
+    [Row { id: "sheet.${s.id}", section: "Sheets", title: s.title.clone(), detail: s.detail.clone(), icon: tile("plus.forwardslash.minus", TEAL), target: .Action("tally.sheet.${s.id}") } for s in sheets]
+}
+
+pub fn link_rows(links: [Shortcut], typed: str) -> Vec<Row> {
+    let text = trim(typed)
+    [
+        Row { id: "link.${l.id}", section: "Quicklinks", title: if l.name == "" { l.url.clone() } else { l.name.clone() }, detail: l.url.clone(), kind: l.keyword.clone(), icon: link_icon(holds(l.url, QUERY)), target: .Quicklink(l.clone(), .None) }
+        for l in links if text == "" || holds_any_case(l.name, text) || holds_any_case(l.url, text) || holds_any_case(l.keyword, text)
+    ]
+}
+
+// Files
+
+/// Spotlight is asked for more files than are shown, for those left out here.
+priv const LOOKED_AT: u64 = 4
+pub const FILES_ON_PAGE: u64 = 40
+
+/// Rows for the paths Spotlight found, at most `limit`. `recent` is true for the files used in the
+/// last week, and `on_page` while the files page is open.
+pub fn file_rows(paths: [str], limit: u64, recent: bool, on_page: bool, home: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for path in paths[0..std.num.min(limit * LOOKED_AT, paths.len())] {
+        if out.len() == limit { break }
+        let name = file_name(path)
+        if holds(path, "/Library/") || starts(name, ".") { continue }
+        out.push(Row { id: "file.${path}", section: if recent { "Used This Week" } else { "Files" }, title: name, detail: place_in(path, home), kind: if on_page { "" } else { "File" }, icon: .File(path.clone()), target: .Open(path.clone()) })
+    }
+    out
+}
+
+/// The files found for the letters before that still match, so the list does not jump while new ones
+/// are looked for.
+pub fn kept_files(files: [Row], typed: str) -> Vec<Row> {
+    let text = trim(typed)
+    if text == "" { [] } else { [f.clone() for f in files if holds_any_case(f.title, text)] }
+}
+
+/// True when the search over everything looks for files too.
+pub fn asks_for_files(typed: str, memory: Memory) -> bool {
+    let text = trim(typed)
+    memory.is_on(Page.Files.id()) && count(text) >= 2 && !starts(text, "?") && !starts(text, ":")
+}
+
+priv fn without_end(path: str) -> str {
+    let to = path.len()
+    while to > 1 && path.byte(to - 1) == '/' { to -= 1 }
+    path[0..to].clone()
+}
+
+priv fn last_slash(path: str) -> Option<u64> {
+    for i in 1..path.len() + 1 { if path.byte(path.len() - i) == '/' { return .Some(path.len() - i) } }
+    .None
+}
+
+/// The name of a file by its path.
+pub fn file_name(path: str) -> str {
+    let clean = without_end(path)
+    if clean == "/" { return clean }
+    if last_slash(clean) is .Some(i) { clean[i + 1..clean.len()].clone() } else { clean }
+}
+
+priv fn folder_of(path: str) -> str {
+    let clean = without_end(path)
+    if last_slash(clean) is .Some(i) { without_end(clean[0..std.num.max(i, 1)].clone()) } else { "" }
+}
+
+/// The folder a result is in, with the home folder shortened.
+pub fn place_in(path: str, home: str) -> str {
+    let folder = folder_of(path)
+    if starts(folder, home) { "~${after(folder, count(home))}" } else { folder }
+}
+
+// The chosen row
+
+/// Squares in a row of the emoji page.
+pub const COLUMNS: u64 = 8
+
+/// The row after an arrow key. The list goes round at its ends, and the emoji page stops there.
+pub fn stepped(rows: u64, at: u64, back: bool, page: Option<Page>) -> u64 {
+    if rows == 0 { return at }
+    let last = rows - 1
+    let stops = page == .Some(.Emoji)
+    if back { return if at > 0 { at - 1 } else if stops { at } else { last } }
+    if at < last { at + 1 } else if stops { at } else { 0 }
+}
+
+/// Where a step up or down lands in the emoji grid. Each group starts a row of its own, so the step
+/// keeps the column and crosses into the next or last group at its edge.
+pub fn grid_step(rows: [Row], at: u64, down: bool) -> u64 {
+    if at >= rows.len() { return at }
+    let starts_at = [i for i in 0..rows.len() if i == 0 || rows[i - 1].section != rows[i].section]
+    let group: u64 = 0
+    for i in 0..starts_at.len() { if starts_at[i] <= at { group = i } }
+    let start = starts_at[group]
+    let end = if group + 1 < starts_at.len() { starts_at[group + 1] } else { rows.len() }
+    let offset = at - start
+    let column = offset % COLUMNS
+    if down {
+        if offset + COLUMNS < end - start { return at + COLUMNS }
+        // A shorter last row under this one: its last square.
+        if offset / COLUMNS < (end - start - 1) / COLUMNS { return end - 1 }
+        if group + 1 >= starts_at.len() { return at }
+        let after_it = if group + 2 < starts_at.len() { starts_at[group + 2] } else { rows.len() }
+        return std.num.min(end + column, after_it - 1)
+    }
+    if offset >= COLUMNS { return at - COLUMNS }
+    if group == 0 { return at }
+    let before = starts_at[group - 1]
+    std.num.min(before + (start - before - 1) / COLUMNS * COLUMNS + column, start - 1)
+}
+
+/// The chosen row in a list that was made again. Results that arrive late, such as files, make the
+/// list again, and the row that was picked stays picked.
+pub fn kept_choice(before: [Row], at: u64, rows: [Row]) -> u64 {
+    if at > 0 && at < before.len() {
+        let id = before[at].id.clone()
+        if rows.find_index({ r => r.id == id }) is .Some(i) { return i }
+    }
+    if at < rows.len() { at } else if rows.len() > 0 { rows.len() - 1 } else { 0 }
+}

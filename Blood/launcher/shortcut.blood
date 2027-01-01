@@ -1,0 +1,119 @@
+/// Quicklinks: web addresses and folders with a keyword, with typed or copied words put in.
+namespace launcher
+
+@derive(Eq, Show, std.Json)
+pub struct Shortcut {
+    pub id: str
+    pub keyword: str
+    pub name: str
+    /// A web address, with {query} where typed words go and {clipboard} for what was copied last, or
+    /// the path of a file or folder.
+    pub url: str
+}
+
+/// The files of this Mac.
+pub service Disk {
+    /// The path with the home folder in place of a tilde at its start.
+    fn expanded(path: str) -> str
+    fn is_there(path: str) -> bool
+}
+
+/// Where a quicklink leads: an address of the web, or a file or folder that is there.
+@derive(Eq, Show)
+pub enum Link { Web(str), File(str) }
+
+priv const STANDARD: [(str, str, str); 5] = [
+    ("g", "Google", "https://www.google.com/search?q={query}")
+    ("yt", "YouTube", "https://www.youtube.com/results?search_query={query}")
+    ("gh", "GitHub", "https://github.com/search?q={query}")
+    ("w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search={query}")
+    ("maps", "Google Maps", "https://www.google.com/maps/search/{query}")
+]
+
+pub fn standard_shortcuts() -> Vec<Shortcut> {
+    [Shortcut { id: key.clone(), keyword: key.clone(), name: name.clone(), url: url.clone() } for (key, name, url) in STANDARD]
+}
+
+/// The quicklinks saved as `launcher.web`, or the standard ones when none can be read.
+pub fn read_shortcuts(file: [u8]) -> Vec<Shortcut> {
+    read_links(file) ?? standard_shortcuts()
+}
+
+priv fn read_links(file: [u8]) -> Option<Vec<Shortcut>> {
+    let .List(saved) = read_saved(file)? else { return .None }
+    let out: Vec<Shortcut> = []
+    for s in saved {
+        let f = s.fields()?
+        out.push(Shortcut { id: f.text("id")?, keyword: f.text("keyword")?, name: f.text("name")?, url: f.text("url")? })
+    }
+    .Some(out)
+}
+
+pub const QUERY: str = "{query}"
+priv const CLIPBOARD: str = "{clipboard}"
+/// Letters of copied text that go into an address.
+priv const MOST_COPIED: u64 = 2000
+
+/// "g swift arrays" gives the Google shortcut and "swift arrays".
+pub fn find_shortcut(list: [Shortcut], typed: str) -> Option<(Shortcut, str)> {
+    let .Some((head, rest)) = halves(typed) else { return .None }
+    let keyword = lower(head)
+    let query = trim(rest)
+    if query == "" { return .None }
+    for s in list {
+        if s.keyword != "" && same(lower(s.keyword), keyword) && holds(s.url, QUERY) { return .Some((s.clone(), query)) }
+    }
+    .None
+}
+
+/// The first word, and all that comes after the space behind it.
+priv fn halves(typed: str) -> Option<(str, str)> {
+    let all = letters(typed)
+    let from = all.find_index({ c => c != " " }) ?? all.len()
+    let to = from
+    while to < all.len() && all[to] != " " { to += 1 }
+    if to + 1 >= all.len() { return .None }
+    .Some((std.text.join(all[from..to].to_vec(), ""), std.text.join(all[to + 1..all.len()].to_vec(), "")))
+}
+
+/// True for a link that is the path of a file or folder on this Mac.
+priv fn is_path(pattern: str) -> bool { starts(pattern, "/") || starts(pattern, "~") }
+
+/// Where the quicklink leads with `query` typed for it. `copied` gives the copied text, and is asked
+/// only when the link has a place for it. A pattern with any other scheme gives nothing.
+pub fn Shortcut.link(s: Shortcut, query: str, copied: || -> str) -> Option<Link> needs { Disk } {
+    let pattern = trim(s.url)
+    if is_path(pattern) {
+        // A path is opened as it is written. Nothing typed or copied is put into it.
+        if holds(pattern, "{") { return .None }
+        let path = Disk.expanded(pattern)
+        return if Disk.is_there(path) { .Some(.File(path)) } else { .None }
+    }
+    if web_link(pattern, query, copied) is .Some(address) { .Some(.Web(address)) } else { .None }
+}
+
+/// The address with the words put in. What was typed is escaped before the clipboard is, so a typed
+/// {clipboard} is never read as a place.
+priv fn web_link(pattern: str, query: str, copied: || -> str) -> Option<str> {
+    let text = swapped(pattern, QUERY, escape(query))
+    if holds(text, CLIPBOARD) { text = swapped(text, CLIPBOARD, escape(first(copied(), MOST_COPIED))) }
+    web_address(text)
+}
+
+/// True for a quicklink that works and takes typed words.
+pub fn Shortcut.is_search(s: Shortcut) -> bool {
+    let pattern = trim(s.url)
+    holds(s.url, QUERY) && !holds(trim(s.keyword), " ") && !is_path(pattern) && web_link(pattern, "test", { => "test" }) is .Some(_)
+}
+
+/// Why a link cannot be used, or nothing when it can. The clipboard is not read for this.
+pub fn Shortcut.problem(s: Shortcut) -> Option<str> needs { Disk } {
+    if holds(trim(s.keyword), " ") { return .Some("A keyword is one word.") }
+    let pattern = trim(s.url)
+    if is_path(pattern) {
+        if holds(pattern, "{") { return .Some("A path cannot take {query} or {clipboard}.") }
+        return if Disk.is_there(Disk.expanded(pattern)) { .None } else { .Some("Nothing is at that path.") }
+    }
+    if s.link("test", { => "test" }) is .None { return .Some("The link must start with https:// or http://, or be the path of a file or folder.") }
+    .None
+}

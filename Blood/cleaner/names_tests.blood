@@ -1,0 +1,11 @@
+namespace cleaner
+
+test "names compare the way the Mac compares them" {
+    assert same("Cafe\u{301}", "Caf\u{e9}")
+    assert !same("Cafe", "Caf\u{e9}")
+    assert begins("Caf\u{e9} Noir", "Cafe\u{301}")
+    assert !begins("Cafe\u{301}", "Cafe")
+    assert ends("Le Cafe\u{301}", "Caf\u{e9}")
+    assert !ends("Le Cafe\u{301}", "\u{301}")
+    assert lowered("\u{130}\u{3a3}\u{391}\u{3a3} \u{c0}") == "i\u{307}\u{3c3}\u{3b1}\u{3c3} \u{e0}"
+}

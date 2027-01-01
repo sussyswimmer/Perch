@@ -1,0 +1,39 @@
+/// The habits of a place that answers follow: the marks in numbers, the names of months and the
+/// clock. The app fills this in from the system's own settings.
+namespace tally
+
+@derive(Eq, Show)
+pub struct Locale {
+    /// Between whole numbers and decimals: "." or ",".
+    pub decimal: str
+    /// Between thousands: ",", "." or a space.
+    pub grouping: str
+    /// January first, as they stand beside a day.
+    pub months: [str; 12]
+    /// How a time of day is written: `h` and `hh` are the twelve hour clock, `H` and `HH` the one
+    /// of twenty four, `K` and `k` the same two from 0 and to 24, `mm` the minutes and `a` the half of
+    /// the day. Words stand in quotes: "H:mm 'hodź'.".
+    pub time: str
+    pub am: str
+    pub pm: str
+    /// The ten digits dates and times are written in, from zero. Other numbers keep to 0 to 9.
+    pub digits: str = "0123456789"
+}
+
+/// English in the United States.
+pub fn Locale.en_us() -> Locale {
+    Locale {
+        decimal: ".", grouping: ","
+        months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        time: "h:mm a", am: "AM", pm: "PM"
+    }
+}
+
+/// German in Germany: a comma for decimals and the clock of twenty four hours.
+pub fn Locale.de_de() -> Locale {
+    Locale {
+        decimal: ",", grouping: "."
+        months: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+        time: "HH:mm", am: "AM", pm: "PM"
+    }
+}

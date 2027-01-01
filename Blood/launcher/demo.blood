@@ -1,0 +1,56 @@
+/// Fixed rows for the pictures of the launcher that Perch takes of itself.
+namespace launcher
+
+priv fn demo_app(name: str, section: str) -> Row {
+    let path = "/System/Applications/${name}.app"
+    Row { id: "app.${path}", section: section.clone(), title: name.clone(), kind: "Application", icon: .File(path.clone()), target: .Open(path), running: name == "Notes" || name == "Music" }
+}
+
+priv fn demo_row(id: str, section: str, title: str, detail: str, kind: str, move icon: Icon, move target: Target) -> Row {
+    Row { id: id.clone(), section: section.clone(), title: title.clone(), detail: detail.clone(), kind: kind.clone(), icon, target }
+}
+
+priv fn demo_entries(all: [Entry], ids: [str]) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for id in ids { for e in all { if e.id == id { out.push(e.row(COMMANDS)); break } } }
+    out
+}
+
+/// The commands with a digit in `demo_home`.
+pub fn demo_quick(all: [Entry]) -> Vec<Row> { demo_entries(all, ["page.clipboard", "page.files", "page.emoji", "act.chat", "page.schedule", "act.notes.toggle"]) }
+
+/// Before anything is typed. `all` is every entry, those that are switched off too.
+pub fn demo_home(all: [Entry]) -> Vec<Row> {
+    let out: Vec<Row> = [demo_app("Notes", "Favorites"), demo_app("Calendar", "Favorites")]
+    out.push(demo_row("next.demo", "Up Next", "Robotics build review", "10:00 AM to 11:00 AM", "Join", tile("video.fill", GREEN), .Action("none")))
+    out.push(demo_app("Music", "Suggestions"))
+    out.push(demo_app("Maps", "Suggestions"))
+    out.append_move(move demo_quick(all))
+    out.append_move(move demo_entries(all, ["page.windows", "act.util.password", "act.quicklink.new"]))
+    out
+}
+
+/// With "no" typed.
+pub fn demo_results() -> Vec<Row> {
+    let uses = "Use “no” with…"
+    let files = Page.Files.info()
+    [
+        demo_app("Notes", RESULTS)
+        demo_row("act.notes.toggle", RESULTS, "Floating Notes", "", "Command", tile("note.text", AMBER), .Action("none"))
+        demo_row("act.notes.new", RESULTS, "Create Note", "", "Command", tile("square.and.pencil", AMBER), .Action("none"))
+        demo_row("page.notes", RESULTS, "Search Notes", "", "Command", tile("note.text", AMBER), .Action("none"))
+        demo_row("f1", "Files", "Notes on the build.txt", "~/Documents", "File", .File("/System/Applications/TextEdit.app"), .Open("/tmp"))
+        demo_row("f2", "Files", "Robotics notebook.pdf", "~/Documents/School", "File", .File("/System/Applications/Preview.app"), .Open("/tmp"))
+        demo_row("use.g", uses, "Search Google", "", "Quicklink", link_icon(true), .Action("none"))
+        demo_row("use.files", uses, "Search Files", "", "Command", tile(files.symbol, files.tint), .Action("none"))
+    ]
+}
+
+/// A quicklink that was typed.
+pub fn demo_form() -> Form {
+    let form = quicklink_form(.None, { => .None })
+    form.fields[0].value = "Wikipedia"
+    form.fields[1].value = "https://en.wikipedia.org/w/index.php?search={query}"
+    form.fields[2].value = "w"
+    form
+}

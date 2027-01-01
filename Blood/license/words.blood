@@ -1,0 +1,43 @@
+/// What the license window and Settings say.
+namespace license
+
+pub const WINDOW: str = "Perch License"
+pub const HEADING: str = "Enter your license key"
+pub const EXAMPLE: str = "PERCH-XXXXX-XXXXX-XXXXX-XXXXX"
+pub const FIELD: str = "License key"
+pub const PASTE: str = "Paste"
+pub const QUIT: str = "Quit Perch"
+pub const ACTIVATE: str = "Activate"
+/// What VoiceOver says of the wheel that turns while the server is asked.
+pub const ACTIVATING: str = "Activating"
+pub const WHAT_IS_SENT: str = "Sends the key, Mac model and an anonymous ID to maxwellolander.site. Checked daily."
+
+/// True when a click on Activate asks the server. `busy`: it is being asked.
+pub fn can_activate(entered: str, busy: bool) -> bool { !busy && !typed_key(entered).is_empty() }
+
+pub const SECTION: str = "License"
+pub const DEACTIVATE: str = "Deactivate on This Mac…"
+
+/// The question before this Mac gives its seat back.
+pub const CONFIRM_TITLE: str = "Deactivate Perch on this Mac?"
+pub const CONFIRM_TEXT: str = "Perch quits, the system Dock comes back, and Perch asks for a key the next time it opens. The key becomes free for another Mac."
+pub const CONFIRM_BUTTONS: [str; 2] = ["Deactivate", "Cancel"]
+
+priv const DAILY: str = "Perch checks the license once a day."
+
+/// The title of the row in Settings. `demo`: pictures may be published, so they never carry the name on
+/// the key.
+pub fn License.title(l: License, demo: bool) -> str {
+    if demo { return "Licensed to Perch Demo" }
+    if l.receipt is .Some(r) { "Licensed to ${r.name}" } else { "No license" }
+}
+
+/// The line under it. `day` writes the last day of the key for the user's region.
+pub fn License.caption(l: License, demo: bool, day: |std.time.Date| -> str) -> str {
+    if demo { return "No end date. ${DAILY}" }
+    let .Some(r) = l.receipt else { return DAILY }
+    if r.last_day() is .Some(last) { "Ends ${day(last)}. ${DAILY}" } else { "No end date. ${DAILY}" }
+}
+
+/// True when the button in Settings can be clicked.
+pub fn License.can_deactivate(l: License, demo: bool, busy: bool) -> bool { !busy && !demo && l.unlocked() }

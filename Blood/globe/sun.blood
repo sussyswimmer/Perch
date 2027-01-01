@@ -1,0 +1,25 @@
+/// Day and night.
+namespace globe
+
+/// The place where the sun stands overhead, near enough for shading the night side. `now` is in
+/// seconds since 1970. The seconds within a minute do not count.
+pub fn sun(now: i64) -> Point {
+    let second = ((now % 86400) + 86400) % 86400
+    let days = (now - second) / 86400
+    let minutes = second / 60
+    let date = std.time.civil_from_days(days)
+    let day = days - std.time.days_from_civil(std.time.Date { month: 1, day: 1, ..date }) + 1
+    let hours = (minutes / 60).to_f64() + (minutes % 60).to_f64() / 60.0
+    Point.at(
+        -23.44 * std.f64.cos(2.0 * std.f64.PI / 365.0 * (day.to_f64() + 10.0)),
+        wrap((12.0 - hours) * 15.0),
+    )
+}
+
+/// True when the sun is up at a place. The edge of day is a little past the horizon, as in life.
+pub fn is_day(latitude: f64, longitude: f64, now: i64) -> bool {
+    sun(now).dot(Point.at(latitude, longitude)) > -0.0145
+}
+
+/// Whether the sun is up at a place of the world clock.
+pub fn WorldPlace.is_day(p: WorldPlace, now: i64) -> bool { is_day(p.latitude, p.longitude, now) }

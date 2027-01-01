@@ -1,0 +1,72 @@
+/// Pictures of the screen: how large they are sent, and how a place in one is found on the screen again.
+namespace swoop
+
+/// A picture ready to send, as a JPEG. Its size is in pixels.
+@derive(Eq)
+pub struct Picture { pub jpeg: Vec<u8>, pub width: i64, pub height: i64 }
+
+/// The most a picture may hold: its longer side in pixels, and its tiles of 28 by 28 pixels.
+@derive(Copy, Eq, Show)
+pub struct Sight { pub longest: f64 = 1920.0, pub tiles: i64 = 3000 }
+
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: f64, pub y: f64 }
+
+@derive(Copy, Eq, Show)
+pub struct Area { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+/// Where a picture was taken.
+@derive(Copy, Eq, Show)
+pub struct Frame {
+    /// The display in points of the whole desktop, counted from the top left.
+    pub display: Area
+    /// The picture in pixels.
+    pub width: i64
+    pub height: i64
+}
+
+priv fn pixels_of(length: f64) -> i64 { std.num.max(std.f64.round(length).to_i64(), 1) }
+
+/// The size a picture is sent in: one pixel for each point, and never more than the service takes.
+pub fn fit(width: f64, height: f64, sight: Sight) -> (i64, i64) {
+    let wide = if width > 1.0 { width } else { 1.0 }
+    let high = if height > 1.0 { height } else { 1.0 }
+    let whole = sight.longest / (if high >= wide { high } else { wide })
+    loop (scale: f64 = if whole < 1.0 { whole } else { 1.0 }) {
+        let across = pixels_of(wide * scale)
+        let down = pixels_of(high * scale)
+        if ((across + 27) / 28) * ((down + 27) / 28) <= sight.tiles { break (across, down) }
+        continue(scale * 0.98)
+    }
+}
+
+pub fn Frame.of(display: Area, sight: Sight) -> Frame {
+    let (width, height) = fit(display.width, display.height, sight)
+    Frame { display, width, height }
+}
+
+/// The place on the desktop. None outside the picture.
+pub fn Frame.point(f: Frame, x: f64, y: f64) -> Option<Spot> {
+    let wide = f.width.to_f64()
+    let high = f.height.to_f64()
+    if !(x >= 0.0 && y >= 0.0 && x <= wide && y <= high) { return .None }
+    let across = std.f64.min(x / wide * f.display.width, f.display.width - 1.0)
+    let down = std.f64.min(y / high * f.display.height, f.display.height - 1.0)
+    .Some(Spot { x: f.display.x + across, y: f.display.y + down })
+}
+
+/// The other way round, for telling where the pointer is.
+pub fn Frame.pixel(f: Frame, at: Spot) -> (i64, i64) {
+    let x = std.f64.round((at.x - f.display.x) / f.display.width * f.width.to_f64()).to_i64()
+    let y = std.f64.round((at.y - f.display.y) / f.display.height * f.height.to_f64()).to_i64()
+    (std.num.clamp(x, 0, f.width), std.num.clamp(y, 0, f.height))
+}
+
+/// A part of the picture, `[x0, y0, x1, y1]`, as a part of the display, in points from the display's own corner.
+pub fn Frame.part(f: Frame, box: [f64]) -> Option<Area> {
+    if box.len() != 4 { return .None }
+    let a = f.point(box[0], box[1])?
+    let b = f.point(box[2], box[3])?
+    if !(b.x - a.x >= 1.0 && b.y - a.y >= 1.0) { return .None }
+    .Some(Area { x: a.x - f.display.x, y: a.y - f.display.y, width: b.x - a.x, height: b.y - a.y })
+}

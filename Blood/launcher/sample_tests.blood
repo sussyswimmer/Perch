@@ -1,0 +1,72 @@
+/// Zones and a place to ask from, for the tests. The zones follow the rules their real ones follow
+/// in 2026.
+namespace launcher
+
+/// 4:00 AM on Monday, March 9, 2026 in New York.
+const MONDAY: f64 = 1773043200.0
+
+priv const ZONES: [(str, str); 12] = [
+    ("America/New_York", "EST5EDT,M3.2.0,M11.1.0"), ("America/Los_Angeles", "PST8PDT,M3.2.0,M11.1.0"), ("Europe/London", "GMT0BST,M3.5.0/1,M10.5.0")
+    ("Europe/Paris", "CET-1CEST,M3.5.0,M10.5.0/3"), ("Asia/Tokyo", "JST-9"), ("Asia/Hong_Kong", "HKT-8"), ("Asia/Ho_Chi_Minh", "<+07>-7")
+    ("Asia/Kathmandu", "<+0545>-5:45"), ("Asia/Kolkata", "IST-5:30"), ("UTC", "UTC0"), ("GMT", "GMT0"), ("America/Argentina/Buenos_Aires", "<-03>3")
+]
+
+/// One part of a zone file, with a single kind of time in it.
+priv fn zone_block() -> Vec<u8> {
+    let block = Vec.zeroed_u8(44)
+    block.put_u32_be(0, 0x545a_6966)
+    block[4] = '2'
+    block.put_u32_be(36, 1)
+    block.put_u32_be(40, 2)
+    for _ in 0..6 { block.push(0) }
+    block.push_bytes(b"X\0")
+    block
+}
+
+fn zone_by_rule(rule: str) -> time.TimeZone {
+    let file = zone_block()
+    file.push_bytes(zone_block().view_of())
+    file.push_str("\n${rule}\n")
+    time.TimeZone.parse(file.view_of()) catch { _ => time.TimeZone.utc() }
+}
+
+/// Samoa, which had no December 30 in 2011: its clocks went from 10 hours behind to 14 ahead.
+fn samoa() -> time.TimeZone {
+    let block = Vec.zeroed_u8(44)
+    block.put_u32_be(0, 0x545a_6966)
+    block[4] = '2'
+    block.put_u32_be(32, 1)
+    block.put_u32_be(36, 2)
+    block.put_u32_be(40, 4)
+    push_be(mut block, 1325239200, 8)
+    block.push(1)
+    push_be(mut block, 4294967296 - 36000, 4)
+    push_be(mut block, 0, 2)
+    push_be(mut block, 50400, 4)
+    push_be(mut block, 0, 2)
+    block.push_bytes(b"+14\0")
+    let file = zone_block()
+    file.push_bytes(block.view_of())
+    file.push_str("\n<+14>-14\n")
+    time.TimeZone.parse(file.view_of()) catch { _ => time.TimeZone.utc() }
+}
+
+priv fn push_be(mut out: Vec<u8>, value: u64, size: u64) {
+    for i in 0..size { out.push(((value >> ((size - 1 - i) * 8)) & 255).to_u8()) }
+}
+
+fn sample_zone(id: str) -> Option<time.TimeZone> {
+    for (name, rule) in ZONES { if name == id { return .Some(zone_by_rule(rule)) } }
+    .None
+}
+
+fn sample_places() -> Places { Places.new([name.clone() for (name, _) in ZONES]) }
+
+fn here_at(now: f64, id: str) -> almanac.Here {
+    almanac.Here { now, zone: if id == "Pacific/Apia" { samoa() } else { sample_zone(id) ?? time.TimeZone.utc() }, zone_name: id.clone(), dates: almanac.DateStyle.en_us(), numbers: almanac.NumberStyle {} }
+}
+
+fn sample_here() -> almanac.Here { here_at(MONDAY, "America/New_York") }
+
+/// The narrow space of an English time reads as a plain one in the tests.
+fn plain(text: str) -> str { std.text.replace(text, "\u{202F}", " ") }

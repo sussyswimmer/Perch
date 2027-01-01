@@ -1,0 +1,72 @@
+/// Small text helpers that count and trim the way Foundation does.
+namespace daylight
+
+/// The blanks Foundation trims from a line: spaces of every width and tabs, but not line breaks.
+pub fn is_blank(c: u32) -> bool {
+    c == 0x09 || c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+/// A text without the blanks at its two ends.
+pub fn trim_blanks(text: str) -> str {
+    let first = text.len()
+    let last: u64 = 0
+    let at: u64 = 0
+    for c in text.chars() {
+        let size = std.text.from_scalar(c).len()
+        if !is_blank(c) {
+            if at < first { first = at }
+            last = at + size
+        }
+        at += size
+    }
+    if first >= last { "" } else { text[first..last].clone() }
+}
+
+/// True when two names are the same but for their case and for how their accents are typed.
+pub fn same_name(a: str, b: str) -> bool { folded(a) == folded(b) }
+
+/// Letters that stand for more than one: a sharp s and the joined letters of old type.
+const JOINED: [(u32, str); 10] = [
+    (0xDF, "ss")
+    (0x1E9E, "ss")
+    (0x149, "\u{2BC}n")
+    (0xFB00, "ff")
+    (0xFB01, "fi")
+    (0xFB02, "fl")
+    (0xFB03, "ffi")
+    (0xFB04, "ffl")
+    (0xFB05, "st")
+    (0xFB06, "st")
+]
+
+/// The letters of a name in small, with every accent on its own and the accents of a letter in one order.
+priv fn folded(text: str) -> str {
+    let out: Vec<std.text.Char> = []
+    for c in text.chars() {
+        if JOINED.find_index(|j| j.0 == c) is .Some(i) {
+            for letter in JOINED[i].1.chars() { out.push(letter) }
+        } else {
+            split(c, mut out)
+        }
+    }
+    let plain = ""
+    for letter in out { std.text.push_char(mut plain, letter) }
+    plain
+}
+
+/// Adds one letter, its accents after it.
+priv fn split(c: std.text.Char, mut out: Vec<std.text.Char>) {
+    match std.text.decompose(c) {
+        .Some(.Pair(a, b)) => { split(a, mut out); split(b, mut out) }
+        .Some(.Single(a)) => split(a, mut out)
+        .None => {
+            let class = std.text.combining_class(c)
+            out.push(std.text.fold_char(c))
+            let at = out.len() - 1
+            while class > 0 && at > 0 && std.text.combining_class(out[at - 1]) > class {
+                out.swap(at - 1, at)
+                at -= 1
+            }
+        }
+    }
+}

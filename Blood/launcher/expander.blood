@@ -1,0 +1,136 @@
+/// Watches what is typed for a trigger, then takes the trigger away and types the expansion. Only the
+/// last few letters are held, to compare with the triggers.
+namespace launcher
+
+priv struct Trigger { trigger: str, text: str, size: u64 }
+
+pub struct Expander {
+    priv table: Vec<Trigger> = []
+    /// The last letters typed, as many as the longest trigger.
+    priv recent: str = ""
+    priv longest: u64 = 0
+    /// Keys that completed a trigger and are still down.
+    priv swallowed: Vec<u32> = []
+}
+
+pub fn Expander.new() -> Expander { Expander {} }
+
+/// A trigger that was typed out.
+@derive(Eq, Show)
+pub struct Hit {
+    /// How many letters to take away again.
+    pub erase: u64
+    /// The expansion, with its places still to fill.
+    pub text: str
+}
+
+/// Takes the snippets that can expand, the longest trigger first.
+pub fn Expander.load(mut e: Expander, items: [Snippet]) {
+    e.table = [
+        Trigger { trigger: s.trigger.clone(), text: s.text.clone(), size: count(s.trigger) }
+        for s in items if count(s.trigger) >= 2 && s.text != "" && !has_gap(s.trigger)
+    ]
+    e.table.sort_by({ a, b => b.size.cmp(a.size) })
+    e.longest = if e.table.len() > 0 { e.table[0].size } else { 0 }
+    e.recent = ""
+}
+
+/// True when there is nothing to watch for.
+pub fn Expander.is_empty(e: Expander) -> bool { e.table.len() == 0 }
+
+/// Forgets what was typed: a click, or another app in front, means another place to type.
+pub fn Expander.forget(mut e: Expander) { e.recent = "" }
+
+/// Forgets the keys that are down too, for when the watch stops.
+pub fn Expander.reset(mut e: Expander) { e.recent = ""; e.swallowed = [] }
+
+/// Return, Enter, Tab, Escape, the arrows, Home, End, Page Up, Page Down and Forward Delete.
+priv const MOVING: [u32; 13] = [RETURN, KEYPAD_ENTER, TAB, ESCAPE, 123, 124, 125, 126, 115, 119, 116, 121, FORWARD_DELETE]
+
+/// A key went down. `mods` are the bits of a `Combo` and `typed` is what the key types. Gives the
+/// trigger that it completed, and then the key is kept from the app. Keys that Perch types itself do
+/// not belong here.
+pub fn Expander.key_down(mut e: Expander, code: u32, mods: u32, typed: str) -> Option<Hit> {
+    if mods & (COMMAND | CONTROL) != 0 { e.forget(); return .None }
+    if code == DELETE { e.recent = first(e.recent, std.num.max(count(e.recent), 1) - 1); return .None }
+    if MOVING.any({ k => k == code }) { e.forget(); return .None }
+    if typed == "" || e.longest == 0 { return .None }
+    e.recent.push(typed)
+    if count(e.recent) > e.longest { e.recent = last(e.recent, e.longest) }
+    for t in e.table {
+        if !ends(e.recent, t.trigger) { continue }
+        // The last letter of the trigger never reaches the app, so one less is erased.
+        let size = count(typed)
+        let hit = Hit { erase: if t.size > size { t.size - size } else { 0 }, text: t.text.clone() }
+        e.recent = ""
+        if !e.swallowed.contains(code) { e.swallowed.push(code) }
+        return .Some(hit)
+    }
+    .None
+}
+
+/// A key went up. True when its press was kept from the app, and then this is kept too.
+pub fn Expander.key_up(mut e: Expander, code: u32) -> bool {
+    if !e.swallowed.contains(code) { return false }
+    e.swallowed.retain({ k => k != code })
+    true
+}
+
+/// One thing to do to put a text where the cursor is.
+@derive(Eq, Show)
+pub enum Stroke {
+    /// Presses Delete.
+    Erase
+    /// Waits, in millionths of a second.
+    Wait(u64)
+    /// Types a few characters with one key press that has no modifiers.
+    Type(str)
+    /// Pastes the text and puts the clipboard back.
+    Paste(str)
+}
+
+/// Letters that are typed at most. A longer text is pasted.
+priv const LONGEST_TYPED: u64 = 160
+/// Units of 16 bits in one key press.
+priv const TYPED_AT_ONCE: u64 = 16
+
+/// With more than this on the clipboard, in bytes, it cannot be put back, so the text is typed.
+pub const LARGEST_KEPT: u64 = 30000000
+/// The app in front needs a moment to read the clipboard before the old content returns. Something
+/// copied in that moment stays.
+pub const PASTE_WAIT: u64 = 450000
+/// A snippet with a shortcut waits for the keys of the shortcut to be let go: as many times as this,
+/// each so long.
+pub const LET_GO_TRIES: u64 = 40
+pub const LET_GO_WAIT: u64 = 25000
+
+/// Takes `erase` letters away and puts an expanded text in their place.
+pub fn replacing(erase: u64, text: str) -> Vec<Stroke> {
+    let out: Vec<Stroke> = []
+    for _ in 0..erase { out.push(.Erase); out.push(.Wait(1500)) }
+    if text == "" { return out }
+    out.push(.Wait(12000))
+    out.append_move(move putting(text))
+    out
+}
+
+/// Puts a text where the cursor is: short text of one line is typed, so the clipboard is left alone,
+/// and other text is pasted.
+pub fn putting(text: str) -> Vec<Stroke> {
+    if count(text) <= LONGEST_TYPED && !letters(text).any({ l => is_line_end(l.decode_char(0).c) }) { typing(text) } else { [.Paste(text.clone())] }
+}
+
+/// Types a text, a few characters for each key press. A character is never split.
+pub fn typing(text: str) -> Vec<Stroke> {
+    let out: Vec<Stroke> = []
+    let piece = ""
+    let size: u64 = 0
+    for c in text.chars() {
+        let units: u64 = if c > 0xFFFF { 2 } else { 1 }
+        if size + units > TYPED_AT_ONCE { out.push(.Type(piece)); out.push(.Wait(2500)); piece = ""; size = 0 }
+        piece.push_char(c)
+        size += units
+    }
+    if size > 0 { out.push(.Type(piece)); out.push(.Wait(2500)) }
+    out
+}

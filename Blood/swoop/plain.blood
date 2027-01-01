@@ -1,0 +1,205 @@
+/// Text as the rules compare it: composed, in lower case, one space between words. A character here is
+/// what a reader takes for one, such as a letter with its marks or a flag.
+namespace swoop
+
+priv fn take_apart(mut out: Vec<u32>, c: u32) {
+    match std.text.decompose(std.text.Char(c)) {
+        .None => out.push(c)
+        .Some(.Single(a)) => take_apart(mut out, a)
+        .Some(.Pair(a, b)) => {
+            take_apart(mut out, a)
+            take_apart(mut out, b)
+        }
+    }
+}
+
+priv fn class_of(c: u32) -> u8 { std.text.combining_class(std.text.Char(c)) }
+
+/// Each letter and its marks in one scalar where there is one for them (NFC).
+fn composed(s: str) -> str {
+    if s.is_ascii() { return s.clone() }
+    let parts: Vec<u32> = []
+    for c: u32 in s.chars() { take_apart(mut parts, c) }
+    for i in 1..parts.len() {
+        let c = parts[i]
+        let class = class_of(c)
+        if class == 0 { continue }
+        let at = i
+        while at > 0 && class_of(parts[at - 1]) > class {
+            parts[at] = parts[at - 1]
+            at -= 1
+        }
+        parts[at] = c
+    }
+    let out: Vec<u32> = []
+    let letter: Option<u64> = .None
+    let last: u8 = 0
+    for c in parts {
+        let class = class_of(c)
+        if letter is .Some(at) && (last == 0 || last < class) {
+            if std.text.compose(std.text.Char(out[at]), std.text.Char(c)) is .Some(whole) {
+                let one: u32 = whole
+                out[at] = one
+                continue
+            }
+        }
+        if class == 0 { letter = .Some(out.len()) }
+        out.push(c)
+        last = class
+    }
+    from_scalars(out)
+}
+
+/// The Turkish capital İ keeps its dot, as a mark.
+fn lower(s: str) -> str { s.replace("\u{130}", "i\u{307}").lower() }
+
+/// Letters that become more than one in capitals: each first, and then what becomes of it.
+priv const WIDE: [str; 102] = [
+    "ßSS", "ŉʼN", "ǰJ\u{30c}", "ΐΙ\u{308}\u{301}", "ΰΥ\u{308}\u{301}", "ևԵՒ", "ẖH\u{331}", "ẗT\u{308}", "ẘW\u{30a}", "ẙY\u{30a}", "ẚAʾ"
+    "ὐΥ\u{313}", "ὒΥ\u{313}\u{300}", "ὔΥ\u{313}\u{301}", "ὖΥ\u{313}\u{342}", "ᾀἈΙ", "ᾁἉΙ", "ᾂἊΙ", "ᾃἋΙ", "ᾄἌΙ", "ᾅἍΙ", "ᾆἎΙ", "ᾇἏΙ", "ᾈἈΙ", "ᾉἉΙ"
+    "ᾊἊΙ", "ᾋἋΙ", "ᾌἌΙ", "ᾍἍΙ", "ᾎἎΙ", "ᾏἏΙ", "ᾐἨΙ", "ᾑἩΙ", "ᾒἪΙ", "ᾓἫΙ", "ᾔἬΙ", "ᾕἭΙ", "ᾖἮΙ", "ᾗἯΙ", "ᾘἨΙ", "ᾙἩΙ", "ᾚἪΙ", "ᾛἫΙ", "ᾜἬΙ", "ᾝἭΙ"
+    "ᾞἮΙ", "ᾟἯΙ", "ᾠὨΙ", "ᾡὩΙ", "ᾢὪΙ", "ᾣὫΙ", "ᾤὬΙ", "ᾥὭΙ", "ᾦὮΙ", "ᾧὯΙ", "ᾨὨΙ", "ᾩὩΙ", "ᾪὪΙ", "ᾫὫΙ", "ᾬὬΙ", "ᾭὭΙ", "ᾮὮΙ", "ᾯὯΙ", "ᾲᾺΙ", "ᾳΑΙ"
+    "ᾴΆΙ", "ᾶΑ\u{342}", "ᾷΑ\u{342}Ι", "ᾼΑΙ", "ῂῊΙ", "ῃΗΙ", "ῄΉΙ", "ῆΗ\u{342}", "ῇΗ\u{342}Ι", "ῌΗΙ", "ῒΙ\u{308}\u{300}", "ΐΙ\u{308}\u{301}"
+    "ῖΙ\u{342}", "ῗΙ\u{308}\u{342}", "ῢΥ\u{308}\u{300}", "ΰΥ\u{308}\u{301}", "ῤΡ\u{313}", "ῦΥ\u{342}", "ῧΥ\u{308}\u{342}", "ῲῺΙ", "ῳΩΙ", "ῴΏΙ"
+    "ῶΩ\u{342}", "ῷΩ\u{342}Ι", "ῼΩΙ", "\u{fb00}FF", "\u{fb01}FI", "\u{fb02}FL", "\u{fb03}FFI", "\u{fb04}FFL", "\u{fb05}ST", "\u{fb06}ST"
+    "\u{fb13}ՄՆ", "\u{fb14}ՄԵ", "\u{fb15}ՄԻ", "\u{fb16}ՎՆ", "\u{fb17}ՄԽ"
+]
+
+fn upper(s: str) -> str {
+    let out = ""
+    for c: u32 in s.chars() { push_upper(mut out, c) }
+    out
+}
+
+priv fn push_upper(mut out: str, c: u32) {
+    for w in WIDE {
+        let first = w.decode_char(0)
+        if first.c == c { out.push(w[first.len..w.len()]); return }
+    }
+    out.push_scalar(std.text.upper_char(std.text.Char(c)))
+}
+
+/// Whether the two are one character when they stand by themselves.
+priv fn is_one(a: u32, b: u32) -> bool {
+    let pair = from_scalars([a, b])
+    pair.next_grapheme(0) == pair.len()
+}
+
+/// A letter of an Indian script. The sign U+094D joins two of them.
+priv fn joins_letters(c: u32) -> bool { !is_one(0x61, c) && is_one(0x94D, c) }
+
+/// Where the character at `at` ends. `next_grapheme` goes on over an Indian letter behind a joining sign even
+/// when no such letter stands before the sign, and then there is nothing to join.
+fn next_char(s: str, at: u64) -> u64 {
+    let end = s.next_grapheme(at)
+    let first = s.decode_char(at)
+    if at + first.len == end || joins_letters(first.c) { return end }
+    loop (i: u64 = at + first.len, last: u32 = first.c) {
+        if i >= end { break end }
+        let now = s.decode_char(i)
+        if joins_letters(now.c) { break if is_one(last, 0x61) { end } else { i } }
+        continue(i + now.len, now.c)
+    }
+}
+
+/// Where the character that ends at `at` begins.
+fn prev_char(s: str, at: u64) -> u64 {
+    loop (from: u64 = s.prev_grapheme(at)) {
+        let next = next_char(s, from)
+        if next >= at { break from }
+        continue(next)
+    }
+}
+
+/// How many characters there are.
+fn char_count(s: str) -> u64 { loop (at: u64 = 0, n: u64 = 0) { if at >= s.len() { break n }; continue(next_char(s, at), n + 1) } }
+
+/// Whether a character begins or ends at `at`.
+fn is_break(s: str, at: u64) -> bool { at == 0 || at >= s.len() || next_char(s, prev_char(s, at)) == at }
+
+fn begins(s: str, start: str) -> bool { s.starts_with(start) && is_break(s, start.len()) }
+
+fn ends(s: str, end: str) -> bool { s.ends_with(end) && is_break(s, s.len() - end.len()) }
+
+/// Where `part` stands at or after `from`. Not where its last letter goes on with a mark or a tone.
+fn seek(s: str, part: str, from: u64) -> Option<u64> {
+    loop (start: u64 = from) {
+        let at = std.text.find_from(s, part, start) catch { std.NotFound => return .None }
+        let end = at + part.len()
+        if end == s.len() { return .Some(at) }
+        let next = s.scalar_at(end)
+        if !is_mark(next) && !(next >= 0x1F3FB && next <= 0x1F3FF) { return .Some(at) }
+        continue(at + s.decode_char(at).len)
+    }
+}
+
+/// The parts between the characters that `cut` names by their first scalar and their length in bytes,
+/// without the empty ones.
+fn parts(s: str, cut: |u32, u64| -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    loop (at: u64 = 0) {
+        if at >= s.len() { break }
+        let next = next_char(s, at)
+        if cut(s.scalar_at(at), next - at) {
+            if at > from { out.push(s[from..at].clone()) }
+            from = next
+        }
+        continue(next)
+    }
+    if from < s.len() { out.push(s[from..s.len()].clone()) }
+    out
+}
+
+/// The words of a text that is plain already.
+fn words_of(s: str) -> Vec<str> { parts(s) { c, len => c == 0x20 && len == 1 } }
+
+/// The first `n` characters.
+fn first_chars(s: str, n: u64) -> str {
+    let end = loop (at: u64 = 0, left: u64 = n) {
+        if left == 0 || at >= s.len() { break at }
+        continue(next_char(s, at), left - 1)
+    }
+    s[0..end].clone()
+}
+
+/// Without the scalars at both ends that `cut` names.
+fn trimmed(s: str, cut: |u32| -> bool) -> str {
+    let all = scalars(s)
+    let from = loop (i: u64 = 0) { if i >= all.len() || !cut(all[i]) { break i }; continue(i + 1) }
+    let to = loop (i: u64 = all.len()) { if i <= from || !cut(all[i - 1]) { break i }; continue(i - 1) }
+    from_scalars(all[from..to])
+}
+
+/// Blanks and line ends off both ends.
+fn stripped(s: str) -> str { trimmed(s) { c => is_space(c) || c == 0x200B } }
+
+/// Web pages put in line breaks and spaces that do not break.
+fn plain(s: str) -> str { std.text.join(parts(lower(composed(s))) { c, _ => is_space(c) }, " ") }
+
+/// Chinese has no spaces between words.
+priv fn is_chinese(phrase: str) -> bool { scalars(phrase).any { c => c >= 0x4E00 && c <= 0x9FFF } }
+
+/// Where the words stand in the text by themselves, not as part of another word. In Chinese a part is
+/// enough.
+fn find(text: str, phrase: str) -> Option<u64> {
+    let part = is_chinese(phrase)
+    loop (from: u64 = 0) {
+        let .Some(at) = seek(text, phrase, from) else { return .None }
+        if part { return .Some(at) }
+        // A sign that joins what follows it, such as an Arabic number sign, is one character with the word.
+        let start = if is_break(text, at) { at } else { prev_char(text, at) }
+        let free = start == 0 || !is_letter_or_number(text.scalar_at(prev_char(text, start)))
+        let end = at + phrase.len()
+        if free && (end == text.len() || !is_letter_or_number(text.scalar_at(end))) { return .Some(at) }
+        continue(next_char(text, start))
+    }
+}
+
+/// Whether the words stand in the text by themselves.
+pub fn holds(text: str, phrase: str) -> bool { find(text, phrase) != .None }
+
+fn among(word: str, list: [str]) -> bool { list.any { w => w == word } }
+
+/// Whether the text holds one of them.
+fn holds_any(text: str, list: [str]) -> bool { list.any { w => holds(text, w) } }

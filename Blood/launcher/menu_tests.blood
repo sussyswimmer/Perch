@@ -1,0 +1,78 @@
+namespace launcher
+
+/// The menus of a made up app. 1 is its bar, with the Apple menu, File, and an empty menu. The bar
+/// of process 0 is the sum of what was pressed.
+layer Menus.Probe: Menus {
+    let pressed: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn bar(pid: i32) -> Option<u64> { if pid == 7 { .Some(1) } else if pid == 8 { .Some(900) } else if pid == 0 { .Some(pressed.load(.Relaxed)) } else { .None } }
+    fn children(element: u64) -> Vec<u64> {
+        match element {
+            1 => [10, 20, 30]
+            10 => [11]
+            11 => [12]
+            20 => [21]
+            21 => [22, 23, 24, 25, 26]
+            25 => [27]
+            27 => [28, 29]
+            // A menu that holds itself.
+            900 => [900, 900]
+            _ => []
+        }
+    }
+    fn title(element: u64) -> str {
+        match element {
+            12 => "About This Mac"
+            20 => "File"
+            22 => " New Window "
+            23 => ""
+            24 => "Close"
+            25 => "Export"
+            28 => "PDF…"
+            29 => "Image"
+            30 => "Empty"
+            900 => "Loop"
+            _ => ""
+        }
+    }
+    fn enabled(element: u64) -> bool { element != 24 }
+    fn key(element: u64) -> str { match element { 22 => "n", 28 => "e", 29 => "\u{F704}", _ => "" } }
+    fn modifiers(element: u64) -> i64 { match element { 28 => 7, 29 => 8, _ => 0 } }
+    fn press(element: u64) { let _ = pressed.fetch_add(element, .Relaxed) }
+}
+
+priv fn said_by(m: MenuEntry) -> str { "${m.id} | ${m.path} | ${m.keys}" }
+
+test "the commands that can be chosen are read, without the Apple menu" {
+    let got: Vec<MenuEntry> = []
+    provide { Menus.Probe, std.sys.Clock.Test } { got = scan_menus(7) }
+    assert [said_by(m) for m in got] == ["0.New Window | File | ⌘N", "1.PDF… | File › Export | ⌃⌥⇧⌘E", "2.Image | File › Export | \u{F704}"]
+}
+
+test "menus without an end stop at their depth and number" {
+    let got: Vec<MenuEntry> = []
+    provide { Menus.Probe, std.sys.Clock.Test } { got = scan_menus(8) }
+    assert got.len() == 0
+    provide { Menus.Probe, std.sys.Clock.Test } { got = scan_menus(9) }
+    assert got.len() == 0
+}
+
+test "an app that does not answer is given up after two seconds" {
+    let got: Vec<MenuEntry> = []
+    provide { Menus.Probe, std.sys.Clock.Test } {
+        std.sys.Clock.Test.set_step(std.time.millis(1100))
+        got = scan_menus(7)
+    }
+    assert got.len() == 0
+}
+
+test "a command is pressed only while it has the name that was chosen" {
+    let entry = MenuEntry { id: "0.New Window", title: "New Window", path: "File", keys: "⌘N", element: 22 }
+    let other = MenuEntry { id: "1.Delete All", title: "Delete All", path: "File", keys: "", element: 28 }
+    let pressed: Option<u64> = .None
+    provide { Menus.Probe } {
+        press_menu(other)
+        press_menu(entry)
+        pressed = Menus.bar(0)
+    }
+    assert pressed == .Some(22)
+}

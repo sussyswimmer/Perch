@@ -1,0 +1,22 @@
+/// What lies under a click, or has the keyboard.
+namespace swoop
+
+@derive(Eq, Show)
+pub struct Thing {
+    /// As macOS calls it, such as "AXButton".
+    pub role: str = ""
+    /// The words on it.
+    pub label: str = ""
+    /// What an app calls a field without showing it.
+    pub hint: str = ""
+    /// The app it is in, by its bundle ID and by its name.
+    pub app: str = ""
+    pub app_name: str = ""
+    pub secure: bool = false
+}
+
+pub fn Thing.is_text(t: Thing) -> bool { t.role is "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox" }
+
+pub fn Thing.is_button(t: Thing) -> bool {
+    t.role is "AXButton" | "AXMenuItem" | "AXMenuBarItem" | "AXMenuButton" | "AXPopUpButton" | "AXDockItem"
+}

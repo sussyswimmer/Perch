@@ -1,0 +1,8 @@
+/// License keys and the signed receipt that says a key is good on this Mac. Nothing here uses the network
+/// or the disk: the app asks the server and keeps the file, and this package says what to ask and what
+/// the answer means.
+Package {
+    name: "license"
+    version: "0.1.0"
+    deps: [Dep { name: "crypto", source: .Blood }]
+}

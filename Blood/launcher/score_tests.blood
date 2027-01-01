@@ -1,0 +1,42 @@
+/// How the rows that answer a search are ranked.
+namespace launcher
+
+priv fn title_score(query: str, title: str) -> Option<i64> { score(query, title, [], .None) }
+
+test "an alias beats a name, and a whole match beats a beginning" {
+    assert score("vsc", "Visual Studio Code", [], .Some("vsc")) == .Some(200)
+    assert score("vs", "Visual Studio Code", [], .Some("vsc")) == .Some(140)
+    assert title_score("safari", "Safari") == .Some(120)
+    assert title_score("saf", "Safari") == .Some(100)
+    assert title_score("studio", "Visual Studio Code") == .Some(80)
+    assert title_score("vsc", "Visual Studio Code") == .Some(70)
+    assert score("browser", "Safari", ["browser", "web"], .None) == .Some(60)
+    assert title_score("far", "Safari") == .Some(50)
+    assert title_score("sfri", "Safari") == .Some(30)
+    assert title_score("zzz", "Safari") == .None
+}
+
+test "nothing typed matches nothing" {
+    assert title_score("", "Safari") == .None
+    assert score("", "", [""], .Some("")) == .None
+}
+
+test "one letter in the middle of a word is no match, and two in order are none" {
+    assert title_score("f", "Safari") == .None
+    assert title_score("sr", "Safari") == .None
+    assert title_score("fa", "Safari") == .Some(50)
+}
+
+test "a word begins after a space, a dash, a colon and a point" {
+    for name in ["x-ray", "x ray", "x:ray", "x.ray"] { assert title_score("ray", name) == .Some(80) }
+    assert title_score("ray", "x_ray") == .Some(50)
+}
+
+test "an empty alias is no alias, and an alias keeps its own case" {
+    assert score("saf", "Safari", [], .Some("")) == .Some(100)
+    assert score("s", "Safari", [], .Some("S")) == .Some(100)
+}
+
+test "keywords are compared as they are written" {
+    assert score("dns", "Empty Cache", ["DNS"], .None) == .None
+}

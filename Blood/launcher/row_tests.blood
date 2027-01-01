@@ -1,0 +1,88 @@
+/// The form for a quicklink, aliases, ports and the launcher's own keys.
+namespace launcher
+
+priv fn filled_form(name: str, url: str, keyword: str) -> Form {
+    let f = quicklink_form(.None, { => .None })
+    f.fields[0].value = name.clone()
+    f.fields[1].value = url.clone()
+    f.fields[2].value = keyword.clone()
+    f
+}
+
+test "a link that was just copied is put in the form" {
+    for (copied, url) in [
+        (" https://a.com/x\n", "https://a.com/x"), ("http://a.com", "http://a.com"), ("see https://a.com", ""), ("https://a.com b", ""), ("javascript:alert(1)", ""), ("file:///etc", "")
+        ("HTTPS://a.com", "")
+    ] { assert quicklink_form(.None, { => .Some(copied.clone()) }).value("url") == url }
+    assert quicklink_form(.None, { => .Some("https://a.com/${"x".repeat(500)}") }).value("url") == ""
+    let old = Shortcut { id: "1", keyword: "k", name: "N", url: "https://b.com" }
+    let f = quicklink_form(.Some(old), { => .Some("https://a.com") })
+    assert f.value("url") == "https://b.com"
+    assert f.submit == "Save Quicklink"
+    assert f.value("nope") == ""
+}
+
+test "a quicklink is kept, or what is wrong with it is said" {
+    let links: Vec<Shortcut> = [Shortcut { id: "1", keyword: "G", name: "Google", url: "https://google.com" }]
+    provide { Disk.Probe } {
+        assert save_quicklink(mut links, filled_form(" ", "https://a.com", ""), .None, { => "2" }) == .Some("Give it a name.")
+        assert save_quicklink(mut links, filled_form("A", "https://a.com", " g "), .None, { => "2" }) == .Some("Another quicklink has this keyword.")
+        assert save_quicklink(mut links, filled_form("A", "javascript:alert(1)", ""), .None, { => "2" }) is .Some(_)
+        assert save_quicklink(mut links, filled_form("A", "", ""), .None, { => "2" }) is .Some(_)
+        assert links.len() == 1
+        assert save_quicklink(mut links, filled_form(" A ", " https://a.com ", ""), .None, { => "2" }) == .None
+        assert links[1] == Shortcut { id: "2", keyword: "", name: "A", url: "https://a.com" }
+        // The one that is edited keeps its place, and may keep its keyword.
+        assert save_quicklink(mut links, filled_form("Search", "https://google.com", "g"), .Some(links[0].clone()), { => "3" }) == .None
+    }
+    assert links.len() == 2
+    assert links[0] == Shortcut { id: "1", keyword: "g", name: "Search", url: "https://google.com" }
+}
+
+test "what is said about an alias" {
+    assert alias_note("") == "Alias removed"
+    assert alias_note("ZZ") == "Alias “zz” set"
+    assert alias_prompt("Mail", .None).placeholder == "A short word. Leave empty to remove it."
+    assert alias_prompt("Mail", .Some("m")).title == "Alias for Mail"
+}
+
+test "only the process that still listens on the port is quit" {
+    let list = [Port { port: 3000, pid: 42, command: "node", address: "*" }]
+    let .Some(p) = find_port(list, "3000.42") else { assert false; return }
+    assert p.question().question == "Quit node on port 3000?"
+    assert p.question().detail == "Perch asks process 42 to quit, as Quit does. Unsaved work in it may be lost."
+    assert p.note() == "Asked node to quit"
+    for value in ["3000.43", "3001.42", "3000", "", "3000.42.1", "x.42", "99999999999999999999.42"] { assert find_port(list, value) is .None }
+}
+
+test "what is said about a timer" {
+    assert timer_note(300, false) == "5 Minute timer started"
+    assert timer_note(300, true) == "A focus session is running"
+}
+
+test "⌘Space opens the launcher once Spotlight has let go of it" {
+    assert launcher_key([SPOTLIGHT]) == Combo.new(SPACE, OPTION)
+    assert launcher_key([]) == SPOTLIGHT
+    assert launcher_key([Combo.new(SPACE, OPTION)]) == SPOTLIGHT
+}
+
+test "a row gets a hot key unless another has it" {
+    let m = Memory.new()
+    provide { Keys.Probe } {
+        let k = Hotkeys.new()
+        k.enabled = true
+        let free = Combo.new(38, COMMAND | OPTION)
+        let us = Keyboard.us()
+        assert change_hotkey(.Some(Combo.new(38, SHIFT)), "a", "A", true, [], us, mut m, mut k) == "A hot key needs ⌘, ⌥ or ⌃"
+        assert change_hotkey(.Some(free), "a", "A", true, [free], us, mut m, mut k) == "macOS uses ⌥⌘J. Choose another."
+        assert change_hotkey(.Some(free), "a", "A", true, [], us, mut m, mut k) == "Hot key ⌥⌘J set"
+        assert change_hotkey(.Some(free), "b", "B", true, [], us, mut m, mut k) == "⌥⌘J is the key of A"
+        // The system refuses ⌘K, so the old key comes back.
+        assert change_hotkey(.Some(Combo.new(40, COMMAND)), "a", "A", true, [], us, mut m, mut k) == "⌘K cannot be taken"
+        assert m.hotkeys.get_cloned("a") == .Some(free)
+        assert k.owner(free, .None) == .Some("A")
+        assert change_hotkey(.None, "a", "A", true, [], us, mut m, mut k) == "Hot key removed"
+        assert k.owner(free, .None) == .None
+    }
+    assert !m.hotkeys.contains("a")
+}

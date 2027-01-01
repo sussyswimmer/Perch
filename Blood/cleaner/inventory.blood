@@ -1,0 +1,219 @@
+/// Every installed app with its version, where it came from, when it was last opened and what it runs on.
+namespace cleaner
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum AppSource {
+    @std.Name(text: "appStore") AppStore
+    Homebrew
+    Setapp
+    Direct
+}
+
+pub fn AppSource.title(s: AppSource) -> str {
+    match s { .AppStore => "App Store", .Homebrew => "Homebrew", .Setapp => "Setapp", .Direct => "Direct" }
+}
+
+/// What an app's program runs on.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum AppKind {
+    @std.Name(text: "appleSilicon") AppleSilicon
+    Intel
+    Universal
+    Unknown
+}
+
+pub fn AppKind.title(k: AppKind) -> str {
+    match k { .AppleSilicon => "Apple silicon", .Intel => "Intel", .Universal => "Universal", .Unknown => "Unknown" }
+}
+
+@derive(Eq, Show)
+pub struct AppEntry {
+    /// Where it is, in the form `standard` gives, which also tells one app from another.
+    pub path: str
+    pub name: str
+    pub bundle_id: str
+    pub version: str = ""
+    /// None until it is measured.
+    pub bytes: Option<i64> = Option.None
+    pub source: AppSource = AppSource.Direct
+    /// The Homebrew cask that installed it.
+    pub cask: Option<str> = Option.None
+    pub last_opened: Option<std.time.Timestamp> = Option.None
+    pub kind: AppKind = AppKind.Unknown
+    pub team: Option<str> = Option.None
+    pub executable: Option<str> = Option.None
+}
+
+/// The app as the leftover finder takes it.
+pub fn AppEntry.record(app: AppEntry) -> AppRecord {
+    AppRecord { path: app.path.clone(), name: app.name.clone(), bundle_id: app.bundle_id.clone(), executable: app.executable.clone(), team: app.team.clone() }
+}
+
+/// Not opened in 90 days, or never as far as Spotlight knows.
+pub fn AppEntry.is_unused(app: AppEntry, now: std.time.Timestamp) -> bool {
+    if app.last_opened is .Some(at) { is_older(at, 90, now) } else { true }
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum AppFilter {
+    All
+    Unused
+    Largest
+    Intel
+    @std.Name(text: "appStore") AppStore
+    Homebrew
+    Setapp
+}
+
+pub fn AppFilter.title(f: AppFilter) -> str {
+    match f {
+        .All => "All Apps"
+        .Unused => "Not Opened in 90 Days"
+        .Largest => "Largest"
+        .Intel => "Intel Only"
+        .AppStore => "App Store"
+        .Homebrew => "Homebrew"
+        .Setapp => "Setapp"
+    }
+}
+
+pub fn AppFilter.keeps(f: AppFilter, app: AppEntry, now: std.time.Timestamp) -> bool {
+    match f {
+        .All | .Largest => true
+        .Unused => app.is_unused(now)
+        .Intel => app.kind == .Intel
+        .AppStore => app.source == .AppStore
+        .Homebrew => app.source == .Homebrew
+        .Setapp => app.source == .Setapp
+    }
+}
+
+/// Every app in the app folders, without sizes, by name. Apple's apps that come with macOS are left out;
+/// its App Store apps (Pages, Keynote) stay, since they can be removed. `casks` is what `casks` gave.
+pub fn list_apps(context: Context, casks: std.Map<str, str>) -> Vec<AppEntry> needs { std.sys.Fs, Mac, Stop } {
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<AppEntry> = []
+    for folder in app_folders(context) {
+        for path in apps_in(folder) {
+            if Stop.asked() { return out }
+            let real = same_form(standard(path))
+            if seen.contains(real) { continue }
+            let entry = app_entry(path, casks) ?? continue
+            seen.insert(real)
+            out.push(entry)
+        }
+    }
+    by_name(out)
+}
+
+/// The list in the order the user's language gives. Apps of one name keep their order.
+priv fn by_name(apps: [AppEntry]) -> Vec<AppEntry> needs { Mac } {
+    let out: Vec<AppEntry> = []
+    for app in apps {
+        let low: u64 = 0
+        let high = out.len()
+        while low < high {
+            let middle = (low + high) / 2
+            if Mac.order(app.name, out[middle].name) is .Less { high = middle } else { low = middle + 1 }
+        }
+        out.insert(low, app.clone()) catch { _ => () }
+    }
+    out
+}
+
+/// One app. None when it is not an app that can be read, or one that comes with macOS.
+pub fn app_entry(path: str, casks: std.Map<str, str>) -> Option<AppEntry> needs { std.sys.Fs, Mac } {
+    let info = bundle_info(path)?
+    let id = info.text("CFBundleIdentifier")?
+    if id.is_empty() { return .None }
+    let from_store = is_there(inside(path, "Contents/_MASReceipt/receipt"))
+    if begins(id, "com.apple.") && !from_store { return .None }
+    let cask = casks.get_cloned(same_form(last_part(path)))
+    let source: AppSource = if from_store { .AppStore } else if cask.is_some() { .Homebrew } else if path.contains("/Applications/Setapp/") { .Setapp } else { .Direct }
+    let executable = info.text("CFBundleExecutable")
+    .Some(AppEntry {
+        path: standard(path)
+        name: stem(path)
+        bundle_id: id
+        version: info.text("CFBundleShortVersionString") ?? info.text("CFBundleVersion") ?? ""
+        source
+        cask
+        last_opened: Mac.last_used(path)
+        kind: if executable is .Some(program) { kind_of(path, program) } else { AppKind.Unknown }
+        team: team_of(Mac.signer(path))
+        executable
+    })
+}
+
+/// The apps Homebrew installed, by the app's file name, with the name of the cask. Only asked on the real
+/// Mac, which is what brew knows.
+pub fn casks(context: Context) -> std.Map<str, str> needs { Mac } {
+    let none: std.Map<str, str> = std.Map.new()
+    if !context.real() { return none }
+    let brew = brew_path() ?? return none
+    let ran = Mac.run(brew, ["info", "--cask", "--json=v2", "--installed"])
+    if ran.status == 0 { casks_in(ran.output) } else { none }
+}
+
+const HEADER: u64 = 4096
+
+/// What the program in an app runs on.
+pub fn kind_of(app: str, program: str) -> AppKind needs { std.sys.Fs } {
+    read_kind(first_bytes(inside(app, "Contents/MacOS/$program"), HEADER) ?? return .Unknown)
+}
+
+priv fn first_bytes(path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return .None }
+    if !(st.kind is std.sys.FileKind.File) { return .None }
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let bytes = std.sys.Fs.read_exact_at(fd, 0, std.num.min(st.len, most)) catch { _ => return .None }
+    .Some(bytes)
+}
+
+/// Reads a Mach-O header: a universal file lists its architectures, a thin one names its own.
+pub fn read_kind(header: [u8]) -> AppKind {
+    let arm = false
+    let intel = false
+    let first = word(header, 0)
+    let types: Vec<u32> = []
+    if first == 0xcafebabe || first == 0xcafebabf {
+        // 0xCAFEBABE also starts a Java class file, which has a far larger number here.
+        let count = word(header, 4)
+        if count == 0 || count >= 16 { return .Unknown }
+        let size: u64 = if first == 0xcafebabf { 32 } else { 20 }
+        for i in 0u64..count.to_u64() { types.push(word(header, 8 + i * size)) }
+    } else if first == 0xcffaedfe || first == 0xcefaedfe {
+        if header.len() >= 8 { types.push(word([header[7], header[6], header[5], header[4]], 0)) }
+    }
+    for t in types {
+        if t == 0x0100000c { arm = true }
+        if t == 0x01000007 { intel = true }
+    }
+    if arm && intel { .Universal } else if arm { .AppleSilicon } else if intel { .Intel } else { .Unknown }
+}
+
+/// Four bytes as one number, the first the highest. 0 past the end.
+priv fn word(bytes: [u8], at: u64) -> u32 {
+    if at + 4 > bytes.len() { return 0 }
+    let n: u32 = 0
+    for i in at..at + 4 { n = n << 8 | bytes[i].to_u32() }
+    n
+}
+
+/// A symbol for a part an app left, by what it is. None for an app, which has an icon of its own.
+pub fn part_symbol(part: Item) -> Option<str> {
+    if ending(part.path) == "app" { return .None }
+    .Some(match part.title {
+        "Cache" => "archivebox"
+        "Settings" | "Settings for this Mac" => "slider.horizontal.3"
+        "Starts at login" | "Runs in the background" => "power"
+        "Crash reports" => "exclamationmark.triangle"
+        "Plug-in" => "puzzlepiece.extension"
+        "Helper" => "wrench.and.screwdriver"
+        "Cookies" | "Web storage" | "Web data" => "globe"
+        "Logs" => "doc.plaintext"
+        "Window positions" => "macwindow"
+        _ => "folder"
+    })
+}

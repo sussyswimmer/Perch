@@ -1,0 +1,115 @@
+/// The globe as it is seen: the projection, day and night, turning, coming nearer, and what is drawn.
+/// The expected values come from the Swift app's own code.
+namespace globe
+
+/// 21 June 2024, noon in Greenwich.
+const SOLSTICE: i64 = 1718971200
+
+fn close(a: f64, b: f64) -> bool { (a - b).abs() < 0.000000001 }
+fn cam(latitude: f64, longitude: f64) -> Camera { Camera { latitude, longitude } }
+fn spot_at(latitude: f64, longitude: f64) -> WorldPlace { WorldPlace { zone: "GMT", name: "x", latitude, longitude } }
+
+/// A world where every zone is known.
+fn whole_world() -> World { World.open({ _, _ => Option.Some(0) }) }
+
+test "the place in the middle of the view is in the middle of the disk" {
+    let middle = cam(20.0, 30.0).project(Point.at(20.0, 30.0)) ?? Xy { x: 9.0, y: 9.0 }
+    assert close(middle.x, 0.0) && close(middle.y, 0.0)
+    let right = cam(20.0, 30.0).project(Point.at(50.0, 60.0)) ?? Xy { x: 9.0, y: 9.0 }
+    assert close(right.x, 0.32139380484326974) && close(right.y, 0.529453820664377)
+    assert cam(0.0, 0.0).project(Point.at(0.0, 91.0)) is .None
+}
+
+test "a point of the disk is the place drawn there" {
+    let found = cam(20.0, 30.0).place(0.3, -0.4) ?? Spot { latitude: 99.0, longitude: 0.0 }
+    assert close(found.latitude, -4.570110038576858) && close(found.longitude, 47.51508389259419)
+    assert cam(0.0, 0.0).place(0.8, 0.8) is .None
+    let places: [(f64, f64); 4] = [(0.0, 0.0), (51.5, -0.12), (-33.9, 151.2), (80.0, 100.0)]
+    for (latitude, longitude) in places {
+        let c = cam(latitude * 0.7 + 8.0, longitude - 20.0)
+        let drawn = c.project(Point.at(latitude, longitude)) ?? Xy { x: 9.0, y: 9.0 }
+        let back = c.place(drawn.x, drawn.y) ?? Spot { latitude: 99.0, longitude: 0.0 }
+        assert close(back.latitude, latitude) && close(back.longitude, longitude)
+    }
+}
+
+test "distances and longitudes" {
+    assert close(Point.at(51.5, -0.12).distance(Point.at(40.7, -74.0)), 50.105620284031936)
+    assert wrap(540.0) == -180.0
+    assert wrap(-181.0) == 179.0
+    assert wrap(180.0) == -180.0
+}
+
+test "day and night" {
+    assert is_day(51.5, -0.12, SOLSTICE)
+    assert !is_day(51.5, -0.12, SOLSTICE - 43200)
+    // The north has light at every hour in June, the south at none.
+    for hour in 0..24 {
+        assert is_day(80.0, 0.0, SOLSTICE + hour.to_i64() * 3600)
+        assert !is_day(-75.0, 0.0, SOLSTICE + hour.to_i64() * 3600)
+    }
+    let overhead = sun(1718928000)
+    assert close(overhead.y, 0.39777460425482336) && close(overhead.z, -0.9174831683523784)
+}
+
+test "the globe opens a little above its place" {
+    assert close(Camera.on(spot_at(51.5, -0.12)).latitude, 44.05)
+    assert Camera.on(spot_at(89.0, 10.0)) == cam(60.0, 10.0)
+}
+
+test "a drag turns the globe with the land under the pointer" {
+    let c = Camera.dragged(cam(20.0, 30.0), 50.0, -20.0, 200.0, 1.0)
+    assert close(c.latitude, 8.540844097383536) && close(c.longitude, -0.4864475072514729)
+    assert Camera.dragged(cam(80.0, 0.0), 0.0, 900.0, 200.0, 1.0).latitude == 85.0
+    assert !is_drag(2.0, 2.0)
+    assert is_drag(3.0, 0.0)
+}
+
+test "the globe turns to a place the short way around" {
+    assert close(cam(0.0, 170.0).turned(spot_at(35.7, -170.0)).longitude, 190.0)
+    assert close(cam(0.0, -170.0).turned(spot_at(35.7, 170.0)).longitude, -190.0)
+}
+
+test "the wheel brings the globe nearer, up to six times" {
+    assert close(zoomed(1.0, 3.0), 1.295029)
+    assert zoomed(1.0, -3.0) == 1.0
+    assert zoomed(1.0, 99.0) == 6.0
+}
+
+test "the place under the pointer" {
+    let w = whole_world()
+    let middle = Xy { x: 100.0, y: 100.0 }
+    let london = w.pick(middle, 200.0, 1.0, cam(51.5, -0.12)) ?? spot_at(0.0, 0.0)
+    assert london.name == "London"
+    let sea = w.pick(middle, 200.0, 6.0, cam(0.0, -140.0)) ?? spot_at(0.0, 0.0)
+    assert sea.name == "At sea" && sea.zone == "GMT-0900"
+    assert w.pick(Xy { x: 1.0, y: 1.0 }, 200.0, 1.0, cam(51.5, -0.12)) is .None
+}
+
+test "the land is drawn by day and by night" {
+    let w = whole_world()
+    let noon = w.picture(Disk.fit(200.0, 200.0, 1.0), cam(20.0, 0.0), SOLSTICE)
+    assert (noon.day.len(), noon.night.len()) == (1264, 0)
+    assert noon.dot == 1.9
+    let other_side = w.picture(Disk.fit(200.0, 200.0, 1.0), cam(-20.0, 180.0), SOLSTICE)
+    assert other_side.day.len() == 0 && other_side.night.len() > 0
+    // Nearer, there are more dots and they are larger.
+    let near = w.picture(Disk.fit(200.0, 200.0, 3.0), cam(20.0, 0.0), SOLSTICE)
+    assert near.day.len() == 542
+    assert close(near.dot, 2.5542)
+}
+
+test "pins stand on their cities, and those on the far side are left out" {
+    let disk = Disk.fit(200.0, 100.0, 1.0)
+    let here = spot_at(20.0, 30.0)
+    let near = spot_at(30.0, 40.0)
+    let far = spot_at(20.0, -150.0)
+    let places = [near.clone(), far]
+    let drawn = pins(disk, cam(20.0, 30.0), here, places, .Some(near), .Some(here.clone()))
+    assert [p.pin for p in drawn] == [Pin.Home, Pin.Chosen, Pin.Pointed]
+    assert close(drawn[0].at.x, 100.0) && close(drawn[0].at.y, 50.0)
+    assert (drawn[0].width, drawn[0].gap, drawn[0].ring) == (6.0, 9.0, Option.None)
+    assert (drawn[1].width, drawn[1].gap, drawn[1].ring) == (7.0, 10.0, Option.Some(14.0))
+    assert (drawn[2].width, drawn[2].gap, drawn[2].ring) == (5.0, 8.0, Option.Some(11.0))
+    assert [p.pin for p in pins(disk, cam(20.0, 30.0), here, places, .None, .None)] == [Pin.Other, Pin.Home]
+}

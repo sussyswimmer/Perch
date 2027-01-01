@@ -1,0 +1,49 @@
+/// The places this version never offers to move, whatever found them. Every row and every file that is
+/// about to go passes through here.
+namespace cleaner
+
+/// Folders of the system that are never touched.
+priv const SYSTEM: [str; 6] = ["System", "usr", "bin", "sbin", "private/var/db", "Library/Apple"]
+
+/// The only Apple folders in the user's Library that a rule names on purpose.
+priv const NAMED: [str; 2] = ["Caches/com.apple.Safari", "Containers/com.apple.mail/Data/Library/Mail Downloads"]
+
+/// Folders in the user's Library that hold iCloud Drive, keys, mail, messages and photos.
+priv const PERSONAL: [str; 6] = ["Mobile Documents", "CloudStorage", "Keychains", "Mail", "Messages", "Photos"]
+
+/// The names of a path, one for each folder on the way. Only the slash itself parts them: an accent at the
+/// start of a name makes one letter with the slash, and must not hide the name or the folder before it.
+priv fn names_in(path: str) -> Vec<str> { [n.clone() for n in path.split("/") if !n.is_empty()] }
+
+pub fn forbidden(path: str, context: Context) -> bool needs { std.sys.Fs } {
+    let p = standard(path)
+    for top in [context.root.clone(), "/"] {
+        for place in SYSTEM { if is_in(p, inside(top, place)) { return true } }
+    }
+    for name in names_in(path) { if ends(lowered(name), ".photoslibrary") { return true } }
+    for home in [context.home.clone(), context.own_home.clone()] {
+        let library = "$home/Library"
+        if !is_in(p, library) || same(p, library) { continue }
+        let rest = below(p, "$library/")
+        let names = names_in(rest)
+        if !names.is_empty() && PERSONAL.any({ place => same(place, names[0]) }) { return true }
+        if lowered(rest).contains("com.apple") {
+            let meant = [place.clone() for place in NAMED if is_in(rest, place)]
+            if meant.is_empty() { return true }
+        }
+    }
+    false
+}
+
+/// False for what must never go, and for the folders that hold everything else: the home folder, the
+/// Library and the folders right inside it, Downloads, the Trash, the top of the disk. A rule empties
+/// such a folder; it never moves it.
+pub fn movable(path: str, context: Context) -> bool needs { std.sys.Fs } {
+    if forbidden(path, context) { return false }
+    let p = standard(path)
+    let home = context.home.clone()
+    for kept in [home.clone(), "$home/Library", "$home/Downloads", "$home/Applications", "$home/.Trash", context.root.clone(), "/private", context.system("Library"), context.system("Applications")] {
+        if same(p, kept) { return false }
+    }
+    !same(parent(p), "$home/Library")
+}

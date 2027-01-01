@@ -1,0 +1,156 @@
+/// The Time Converter: your time beside two or three other cities. Drag or scroll across it to see
+/// another time, click to come back to now. The places themselves and their saved form are in `globe`.
+namespace daylight
+
+/// Zones the tile fills up with when fewer than three cities are saved.
+pub const DEFAULT_ZONES: [str; 5] = ["Europe/London", "America/New_York", "Asia/Tokyo", "America/Los_Angeles", "Australia/Sydney"]
+
+/// The names of the menus that choose a city.
+pub const CITY_SLOTS: [str; 3] = ["First City", "Second City", "Third City"]
+
+/// The cities those menus offer, by zone.
+pub const CITIES: [(str, str); 21] = [
+    ("Pacific/Honolulu", "Honolulu")
+    ("America/Los_Angeles", "Los Angeles")
+    ("America/Denver", "Denver")
+    ("America/Chicago", "Chicago")
+    ("America/New_York", "New York")
+    ("America/Sao_Paulo", "São Paulo")
+    ("Europe/London", "London")
+    ("Europe/Paris", "Paris")
+    ("Europe/Berlin", "Berlin")
+    ("Africa/Johannesburg", "Johannesburg")
+    ("Asia/Dubai", "Dubai")
+    ("Asia/Kolkata", "Mumbai")
+    ("Asia/Bangkok", "Bangkok")
+    ("Asia/Ho_Chi_Minh", "Ho Chi Minh City")
+    ("Asia/Singapore", "Singapore")
+    ("Asia/Shanghai", "Shanghai")
+    ("Asia/Hong_Kong", "Hong Kong")
+    ("Asia/Seoul", "Seoul")
+    ("Asia/Tokyo", "Tokyo")
+    ("Australia/Sydney", "Sydney")
+    ("Pacific/Auckland", "Auckland")
+]
+
+/// Names too long for a line of the tile.
+const SHORT_NAMES: [(str, str); 4] = [
+    ("Ho Chi Minh City", "HCMC")
+    ("Ho Chi Minh", "HCMC")
+    ("Saigon", "HCMC")
+    ("Johannesburg", "Joburg")
+]
+
+pub const CONVERTER_HELP: str = "Drag or scroll across it to try another time. Click to go back to now."
+pub const BACK_TO_NOW: str = "Back to Now"
+
+/// The farthest the tile moves from now, in minutes either way: two days.
+pub const CONVERTER_REACH: i64 = 2_880
+
+/// How many cities beside your own a tile has room for.
+pub fn cities_shown(wide: bool) -> u64 { if wide { 3 } else { 2 } }
+
+/// The zones to add so that a tile has three cities: defaults that it does not show yet and that are
+/// not the zone you are in.
+pub fn zones_to_add(saved: [str], own: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for zone in DEFAULT_ZONES {
+        if saved.len() + out.len() >= 3 { break }
+        if zone != own && !saved.any(|z| z == zone) { out.push(zone.clone()) }
+    }
+    out
+}
+
+/// The line of the menu that is chosen for a place, or nothing when the place was chosen on the globe
+/// and is not one of the cities in the menu.
+pub fn chosen_city(zone: str, name: str) -> str {
+    for (id, city) in CITIES { if id == zone && city == name { return id.clone() } }
+    ""
+}
+
+/// A turn of the wheel or of two fingers.
+@derive(Copy, Eq, Show)
+pub struct Scroll {
+    pub x: f64
+    pub y: f64
+    /// True when the content follows the fingers.
+    pub natural: bool = false
+    /// True for a trackpad, which counts points. A wheel counts lines.
+    pub precise: bool = false
+}
+
+/// How far the tile is moved from now.
+@derive(Eq, Show)
+pub struct Converter {
+    /// Minutes away from now.
+    pub offset: i64 = 0
+    drag_start: Option<i64> = .None
+    /// Points scrolled that do not make a whole step yet.
+    carried: f64 = 0.0
+}
+
+/// Moves to so many minutes from now. True when that is a change, so the trackpad can tap.
+pub fn Converter.set(mut c: Converter, minutes: i64) -> bool {
+    let next = std.num.max(-CONVERTER_REACH, std.num.min(CONVERTER_REACH, minutes))
+    let moved = next != c.offset
+    c.offset = next
+    moved
+}
+
+/// Moves by quarter hours.
+pub fn Converter.move_by(mut c: Converter, steps: i64) -> bool { c.set(c.offset + steps * 15) }
+
+/// The pointer was dragged `width` points from where it went down, on a tile of scale `unit`.
+pub fn Converter.drag(mut c: Converter, width: f64, unit: f64) -> bool {
+    let start = c.drag_start ?? c.offset
+    c.drag_start = .Some(start)
+    c.set(start + (width / (5.0 * unit)).round().to_i64() * 15)
+}
+
+pub fn Converter.end_drag(mut c: Converter) { c.drag_start = .None }
+
+/// Scrolling. Fingers moving up or right move the time later.
+pub fn Converter.scroll(mut c: Converter, s: Scroll) -> bool {
+    let x = if s.natural { s.x } else { -s.x }
+    let y = if s.natural { -s.y } else { s.y }
+    c.carried += (x + y) * (if s.precise { 1.0 } else { 10.0 })
+    let steps = (c.carried / 8.0).to_i64()
+    if steps == 0 { return false }
+    c.carried -= steps.to_f64() * 8.0
+    c.move_by(steps)
+}
+
+/// The pointer left the tile.
+pub fn Converter.end_scroll(mut c: Converter) { c.carried = 0.0 }
+
+/// Back to now. True when it was somewhere else.
+pub fn Converter.back_to_now(mut c: Converter) -> bool { c.set(0) }
+
+/// Now, or the quarter hour the tile has been moved to.
+pub fn Converter.target(c: Converter, now: std.time.Timestamp) -> std.time.Timestamp {
+    if c.offset == 0 { return now }
+    at_unix(floor_div(unix(now) + c.offset * 60, 900) * 900)
+}
+
+/// The first line names your own zone, or how far it has moved from now.
+pub fn Converter.name(c: Converter, city: str, here: bool) -> str {
+    if here && c.offset != 0 { return offset_text(c.offset) }
+    for (long, short) in SHORT_NAMES { if long == city { return short.clone() } }
+    city.clone()
+}
+
+/// "+2H 30M", "−15M".
+pub fn offset_text(minutes: i64) -> str {
+    let sign = if minutes < 0 { "−" } else { "+" }
+    let hours = minutes.abs() / 60
+    let rest = minutes.abs() % 60
+    if hours == 0 { return "${sign}${rest}M" }
+    if rest == 0 { "${sign}${hours}H" } else { "${sign}${hours}H ${rest}M" }
+}
+
+/// The weekday in another zone when it is not today where you are, in capitals. `short_days` are the
+/// short names of a language, Sunday first.
+pub fn other_day(zone: time.TimeZone, t: std.time.Timestamp, own: time.TimeZone, now: std.time.Timestamp, short_days: [str]) -> Option<str> {
+    if day_key(zone, t) == day_key(own, now) { return .None }
+    .Some(weekday_at(zone, t).title(short_days).upper())
+}

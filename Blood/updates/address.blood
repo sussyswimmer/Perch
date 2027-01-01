@@ -1,0 +1,156 @@
+/// Web addresses as Foundation reads them: a space or another character that does not belong is written
+/// as %20 and the like, and an address whose server name or port makes no sense is none.
+namespace updates
+
+/// The characters an address may hold as they are, besides letters and digits.
+const PLAIN: str = "-._~!$&'()*+,;="
+
+@derive(Eq, Show)
+pub struct Address {
+    pub text: str
+    /// As written: "HTTPS" is not "https".
+    pub scheme: str
+    /// What stands behind the //, and everything after it.
+    priv place: Option<Place>
+    priv rest: str
+}
+
+/// The part between // and the path: a name and password with their @, the server, and a port with its
+/// colon. All but the server can be empty.
+@derive(Eq, Show)
+priv struct Place { who: str, server: str, port: str }
+
+priv fn is_plain(b: u8, extra: str) -> bool {
+    std.text.is_ascii_alnum(b) || std.text.find_byte_from(PLAIN, 0, { c => c == b }).is_some()
+        || std.text.find_byte_from(extra, 0, { c => c == b }).is_some()
+}
+
+/// True when `part` holds nothing but what belongs there, with every % followed by two hex digits.
+priv fn belongs(part: str, extra: str) -> bool {
+    let at: u64 = 0
+    while at < part.len() {
+        if part.byte(at) == '%' {
+            if at + 3 > part.len() || !std.text.is_ascii_hexdigit(part.byte(at + 1)) || !std.text.is_ascii_hexdigit(part.byte(at + 2)) { return false }
+            at = at + 3
+            continue
+        }
+        if !is_plain(part.byte(at), extra) { return false }
+        at = at + 1
+    }
+    true
+}
+
+/// `part` with every byte that is not plain written as %XX.
+priv fn escape(part: str, extra: str) -> str {
+    let out: str = ""
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if is_plain(b, extra) { out.push_byte(b) } else { out.push("%${std.enc.hex_str_in([b], .Upper)}") }
+    }
+    out
+}
+
+/// One misplaced character and the whole part is written anew, so a % in it becomes %25.
+priv fn mend(part: str, extra: str) -> str { if belongs(part, extra) { part.clone() } else { escape(part, extra) } }
+
+/// The server name as it goes over the wire, or none when it cannot be one.
+priv fn server(name: str) -> Option<str> {
+    if name.starts_with("[") {
+        let inside = std.text.strip_suffix(name[1..name.len()], "]") catch { _ => return .None }
+        // The name of a network card after the address ("%en0") is escaped.
+        let all = if belongs(inside, ":") { inside } else { std.text.replace(inside, "%", "%25") }
+        return if belongs(all, ":") { .Some("[${all}]") } else { .None }
+    }
+    let letters = if std.text.find_byte_from(name, 0, { b => b >= 128 }).is_some() {
+        std.url.domain_to_ascii(name) catch { _ => return .None }
+    } else {
+        name.clone()
+    }
+    if belongs(letters, "") { .Some(letters) } else { .None }
+}
+
+/// The path. A first part with a colon would read as a scheme, so it is escaped along with the rest.
+priv fn mend_path(path: str) -> str {
+    if belongs(path, ":@/") { return path.clone() }
+    let slash = path.find("/") ?? path.len()
+    "${escape(path[0..slash], "@")}${escape(path[slash..path.len()], ":@/")}"
+}
+
+priv fn read_place(text: str) -> Option<Place> {
+    let who: str = ""
+    let rest = text.clone()
+    if text.contains("@") {
+        let at = text.rfind("@") ?? 0
+        let front = text[0..at].clone()
+        let (user, secret) = cut(front, ":")
+        who = "${mend(user, "")}${if front.contains(":") { ":" } else { "" }}${mend(secret, ":")}@"
+        rest = text[at + 1..text.len()].clone()
+    }
+    let behind: u64 = if rest.starts_with("[") { rest.find("]") catch { _ => return .None } } else { 0 }
+    let colon = std.text.find_byte_from(rest, behind, { b => b == ':' }) ?? rest.len()
+    if std.text.skip_bytes(rest, std.num.min(colon + 1, rest.len()), { b => std.text.is_ascii_digit(b) }) < rest.len() { return .None }
+    let name = rest[0..colon].clone()
+    .Some(Place { who, server: server(name)?, port: rest[colon..rest.len()].clone() })
+}
+
+priv fn Place.show(p: Place) -> str { "//${p.who}${p.server}${p.port}" }
+
+/// A port as a plain number, or none when it is empty or longer than any number.
+priv fn plain_port(port: str) -> Option<str> { if port.is_empty() { .None } else { .Some(":${whole(port[1..port.len()])?}") } }
+
+/// A full address, or none. One without a scheme is none: nothing here can open it.
+pub fn Address.read(text: str) -> Option<Address> {
+    let colon = std.text.skip_bytes(text, 0, { b => std.text.is_ascii_alnum(b) || b == '+' || b == '-' || b == '.' })
+    if colon == 0 || colon == text.len() || text.byte(colon) != ':' || !std.text.is_ascii_alpha(text.byte(0)) { return .None }
+    let scheme = text[0..colon].clone()
+    let behind = text[colon + 1..text.len()].clone()
+    let (front, fragment) = cut(behind, "#")
+    let (path, query) = cut(front, "?")
+    let place: Option<Place> = .None
+    if path.starts_with("//") {
+        let end = std.text.find_byte_from(path, 2, { b => b == '/' }) ?? path.len()
+        let shown = path[2..end].clone()
+        place = .Some(read_place(shown)?)
+        path = path[end..path.len()].clone()
+    }
+    let rest = mend_path(path)
+    if front.contains("?") { rest.push("?${mend(query, ":@/?")}") }
+    if behind.contains("#") { rest.push("#${mend(fragment, ":@/?")}") }
+    let whole_text = "${scheme}:${if place is .Some(p) { p.show() } else { "" }}${rest}"
+    if place is .Some(p) && whole_text != text {
+        // An address that was mended anywhere is put together again, its port as a plain number.
+        place = .Some(Place { who: p.who.clone(), server: p.server.clone(), port: plain_port(p.port) ?? "" })
+        whole_text = "${scheme}:${if place is .Some(q) { q.show() } else { "" }}${rest}"
+    }
+    .Some(Address { text: whole_text, scheme, place, rest })
+}
+
+/// The same address over https. Escapes in the server's name are resolved on the way; none when that
+/// leaves no name a server can have.
+pub fn Address.over_https(a: Address) -> Option<str> {
+    let .Some(p) = a.place else { return .Some("https:${a.rest}") }
+    let name = p.server.clone()
+    if name.contains("%") && !name.starts_with("[") {
+        let text: str = ""
+        std.url.decode_component(p.server, mut text) catch { _ => return .None }
+        name = server(text)?
+        if name.contains("%") { return .None }
+    }
+    let port = plain_port(p.port) ?? (if p.port == ":" && !name.starts_with("[") { "" } else { p.port.clone() })
+    .Some("https://${p.who}${name}${port}${a.rest}")
+}
+
+/// An address on the web that nobody on the way can change.
+pub fn Address.is_secure(a: Address) -> bool { a.scheme == "https" }
+
+/// A file on this Mac.
+pub fn Address.is_file(a: Address) -> bool { a.scheme.lower() == "file" }
+
+/// A name and its value in the part of an address after the "?".
+priv fn push_query(mut out: str, name: str, value: str) {
+    out.push("${if out.contains("?") { "&" } else { "?" }}${name}=")
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b != '&' && b != '=' && is_plain(b, ":@/?") { out.push_byte(b) } else { out.push("%${std.enc.hex_str_in([b], .Upper)}") }
+    }
+}

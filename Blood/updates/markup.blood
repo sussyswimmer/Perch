@@ -1,0 +1,104 @@
+/// Reading XML: the tags and the text of a file in order, when the whole file is well formed.
+namespace updates
+
+@derive(Eq, Show)
+priv enum Markup {
+    Open { name: str, attributes: Vec<(str, str)> }
+    Close { name: str }
+    Text { text: str }
+}
+
+/// The character that `&name;` or `&#65;` stands for, given without the `&` and the `;`.
+priv fn referred(name: str) -> Option<u32> {
+    match name {
+        "lt" => return .Some('<')
+        "gt" => return .Some('>')
+        "amp" => return .Some('&')
+        "quot" => return .Some('"')
+        "apos" => return .Some('\'')
+        _ => {}
+    }
+    if !name.starts_with("#") { return .None }
+    let hex = name.starts_with("#x")
+    let code: u32 = 0
+    let digits = name[if hex { 2 } else { 1 }..name.len()]
+    if digits.is_empty() { return .None }
+    for b in std.bytes.of_str(digits) {
+        let digit = std.enc.hex_nibble(b)?.to_u32()
+        if !hex && digit > 9 { return .None }
+        code = std.num.min(code * (if hex { 16 } else { 10 }) + digit, 0x11_0000)
+    }
+    let allowed = code >= 0x20 && code < 0xd800 || code == 0x09 || code == 0x0a || code == 0x0d || code >= 0xe000 && code < 0xfffe
+        || code >= 0x1_0000 && code < 0x11_0000
+    if allowed { .Some(code) } else { .None }
+}
+
+/// Text with its references replaced. None when one of them stands for nothing.
+priv fn resolved(raw: str) -> Option<str> {
+    let pieces = raw.split("&")
+    let out = pieces[0].clone()
+    for piece in pieces[1..pieces.len()] {
+        let end = try { piece.find(";")? } catch { _ => return .None }
+        std.text.push_scalar(mut out, referred(piece[0..end].clone())?)
+        out.push(piece[end + 1..piece.len()])
+    }
+    .Some(out)
+}
+
+/// Text with every end of a line as one line feed.
+priv fn lines_of(raw: str) -> str { raw.replace("\r\n", "\n").replace("\r", "\n") }
+
+/// The parts of an XML file, or none when it is cut short, its tags do not match or it breaks any other
+/// rule. A list of rules inside the document type is refused: nothing here would follow them.
+priv fn read_markup(data: [u8]) -> Option<Vec<Markup>> {
+    let text = std.bytes.of_str(xml_text(data)?)
+    let scanner = xml.Scanner.new()
+    scanner.push(text.view_of())
+    scanner.finish()
+    let out: Vec<Markup> = []
+    let open: Vec<str> = []
+    let begun = false
+    let typed = false
+    while true {
+        let step = try { scanner.next()? } catch { _ => return .None }
+        let .Token { token } = step else { break }
+        let buf = scanner.buffer()
+        let name = from_utf8(token.qualified(buf))?
+        match token.kind {
+            .StartTag | .EmptyTag => {
+                if open.is_empty() && begun { return .None }
+                begun = true
+                let attributes: Vec<(str, str)> = []
+                let all = token.attrs(buf)
+                while all.next(buf) is .Some(a) {
+                    let raw = lines_of(from_utf8(a.raw_value(buf))?)
+                    if raw.contains("<") { return .None }
+                    attributes.push((from_utf8(a.qualified(buf))?, resolved(raw.replace("\n", " ").replace("\t", " "))?))
+                }
+                out.push(.Open { name: name.clone(), attributes })
+                if token.kind is .EmptyTag { out.push(.Close { name }) } else { open.push(name) }
+            }
+            .EndTag => {
+                if (open.pop() ?? "") != name { return .None }
+                out.push(.Close { name })
+            }
+            .Text | .Cdata => {
+                let raw = lines_of(from_utf8(token.content(buf))?)
+                let plain = token.kind is .Cdata
+                if open.is_empty() {
+                    if plain || !std.text.trim(raw).is_empty() { return .None }
+                    continue
+                }
+                out.push(.Text { text: if plain { raw } else { resolved(raw)? } })
+            }
+            .Declaration => {
+                let rules = from_utf8(token.content(buf))?
+                if begun || typed || name != "DOCTYPE" || rules.contains("[") { return .None }
+                typed = true
+            }
+            .Pi => if std.text.eq_ignore_ascii_case(name, "xml") && (token.start > 0 || name != "xml") { return .None }
+            .Comment => {}
+        }
+    }
+    if begun && open.is_empty() { .Some(out) } else { .None }
+}

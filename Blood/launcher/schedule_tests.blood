@@ -1,0 +1,124 @@
+/// Events of the calendar. An address to call is only taken from the services Perch knows, whatever
+/// the one who sent the event wrote.
+namespace launcher
+
+priv fn call(text: str) -> str { call_link([text.clone()]) ?? "none" }
+
+test "the address of a call is found in the text of an event" {
+    for address in ["https://zoom.us/j/123?pwd=a", "https://us02web.zoom.us/j/1", "https://meet.google.com/abc-defg-hij", "https://teams.microsoft.com/l/1", "https://whereby.com/room"] {
+        assert call("Join: ${address} now") == address
+        assert call("<a href=\"${address}\">Join</a>") == address
+        assert call("<${address}>") == address
+    }
+    assert call("'https://webex.com/x'") == "https://webex.com/x"
+    assert call("https://meet.jit.si/Room\u{A0}x") == "https://meet.jit.si/Room"
+    assert call("https://zoom.us/é") == "https://zoom.us/%C3%A9"
+}
+
+test "a host that only looks like one of them is not called" {
+    for text in [
+        "https://notzoom.us/j/1", "https://zoom.us.evil.com/j/1", "https://zoom.us@evil.com/j/1", "https://evil.com/?u=https://zoom.us/j/1", "https://evil.com/#zoom.us"
+        "https://evil.com\\.zoom.us/", "http://zoom.us/j/1", "https://", "https://zoom.us./j", "https://https://zoom.us/j", "javascript:alert(1)//zoom.us", "zoom.us/j/1"
+    ] { assert call(text) == "none" }
+}
+
+test "the first known address wins, and only 40 are looked at" {
+    assert call_link(["https://evil.com https://zoom.us/j/1", "https://zoom.us/j/2"]) == .Some("https://zoom.us/j/1")
+    assert call("${"https://a.com/ ".repeat(39)}https://zoom.us/j/1") == "https://zoom.us/j/1"
+    assert call("${"https://a.com/ ".repeat(41)}https://zoom.us/j/1") == "none"
+}
+
+priv fn event(title: str, start: f64, end: f64) -> Event { 
+    Event { id: title.clone(), event_id: title.clone(), title: title.clone(), start, end, all_day: false, calendar: "Home", color: "", place: "", notes: "", link: .None }
+ }
+
+test "when an event is" {
+    let here = sample_here()
+    assert plain(when(here, event("a", 1773064800.0, 1773068400.0))) == "10:00 AM to 11:00 AM"
+    let day = event("a", 1773028800.0, 1773115200.0)
+    day.all_day = true
+    assert when(here, day) == "All day"
+    assert day_name(here, 1773064800.0) == "Today"
+    assert day_name(here, 1773151200.0) == "Tomorrow"
+    assert day_name(here, 1773237600.0) == "Wednesday, March 11"
+    assert day_name(here, 1772950000.0) == "Sunday, March 8"
+}
+
+test "the day after a skipped one is tomorrow" {
+    assert day_name(here_at(1325152800.0, "Pacific/Apia"), 1325239200.0) == "Tomorrow"
+}
+
+priv fn found(title: str, start: f64, end: f64) -> CalendarEvent {
+    CalendarEvent { id: .Some(title.clone()), title: .Some(title.clone()), start, end, url: "https://zoom.us/j/1" }
+}
+
+test "the calendars are read once a minute, or when asked, and never without access" {
+    let s = Schedule.new()
+    assert !s.load(.Denied, true, MONDAY)
+    assert !s.load(.NotAsked, true, MONDAY)
+    assert s.load(.Granted, false, MONDAY)
+    // Not again while the first is being read.
+    assert !s.load(.Granted, true, MONDAY)
+    s.took([found("a", MONDAY + 60.0, MONDAY + 120.0)], MONDAY, { => "ID" })
+    assert s.events.len() == 1
+    assert !s.load(.Granted, false, MONDAY + 60.0)
+    assert s.load(.Granted, true, MONDAY + 10.0)
+    s.took([], MONDAY, { => "ID" })
+    assert s.load(.Granted, false, MONDAY + 71.0)
+    s.took([found("a", MONDAY + 60.0, MONDAY + 120.0)], MONDAY, { => "ID" })
+    // Access taken away empties the list.
+    assert !s.load(.Denied, false, MONDAY)
+    assert s.events.len() == 0
+}
+
+test "what is kept is in order, without the events that are over" {
+    let s = Schedule.new()
+    let long = found("long", MONDAY + 5.0, MONDAY + 90.0)
+    long.notes = "é".repeat(3000)
+    s.took([found("late", MONDAY + 50.0, MONDAY + 60.0), found("over", MONDAY - 60.0, MONDAY), long, CalendarEvent { start: MONDAY + 9.0, end: MONDAY + 10.0 }], MONDAY, { => "NEW" })
+    assert [e.title.clone() for e in s.events] == ["long", "Untitled", "late"]
+    assert count(s.events[0].notes) == 2000
+    assert s.events[0].link == .Some("https://zoom.us/j/1")
+    assert s.events[1].id == "NEW1773043209.0"
+    assert s.events[1].event_id == ""
+    let many = [found("x", MONDAY + 1.0, MONDAY + 2.0) for _ in 0..250]
+    s.took(many, MONDAY, { => "NEW" })
+    assert s.events.len() == 200
+}
+
+test "a call counts as next from 15 minutes before it until its end" {
+    let s = Schedule.new()
+    s.took([found("a", MONDAY + 900.0, MONDAY + 1800.0)], MONDAY, { => "" })
+    assert s.up_next(MONDAY) is .None
+    assert s.up_next(MONDAY + 1.0) is .Some(_)
+    assert s.up_next(MONDAY + 1799.0) is .Some(_)
+    assert s.up_next(MONDAY + 1800.0) is .None
+    let plain_event = found("a", MONDAY, MONDAY + 1800.0)
+    plain_event.url = ""
+    let day = found("day", MONDAY, MONDAY + 1800.0)
+    day.all_day = true
+    s.took([plain_event, day], MONDAY, { => "" })
+    assert s.up_next(MONDAY) is .None
+}
+
+test "the calendars are read for two weeks, over a change of the clocks" {
+    // March 9 is after the change. On March 1 at noon two weeks are an hour short.
+    assert schedule_span(sample_here()) == (MONDAY - 3600.0, MONDAY - 3600.0 + 1209600.0)
+    let before = here_at(1772384400.0, "America/New_York")
+    assert schedule_span(before) == (1772380800.0, 1772380800.0 + 1209600.0 - 3600.0)
+}
+
+test "the id of an event cannot add to the address that opens it" {
+    let e = event("x/../y?method=delete&a#b", 0.0, 1.0)
+    assert e.calendar_address() == "ical://ekevent/x%2F..%2Fy%3Fmethod%3Ddelete%26a%23b?method=show&options=more"
+}
+
+test "the made up calendar stays when the real one is read" {
+    let s = Schedule.new()
+    s.show_demo(sample_here())
+    assert [e.title.clone() for e in s.events] == ["Robotics build review", "Mandarin oral practice", "Swim training", "Debate prep", "Site review with the team"]
+    assert plain(when(sample_here(), s.events[1])) == "1:00 PM to 1:45 PM"
+    assert !s.load(.Granted, true, MONDAY)
+    s.took([], MONDAY, { => "" })
+    assert s.events.len() == 5
+}

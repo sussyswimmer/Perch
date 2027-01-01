@@ -1,0 +1,72 @@
+/// The functions of a sheet, behind their phrases: "larger of 100 and 200", "gcd of 20 and 30",
+/// "25 combination 3", "clamp 26 between 5 and 25".
+namespace tally
+
+/// Whether two amounts can be set side by side: both finite numbers of one kind.
+priv fn comparable(a: Amount, b: Amount) -> bool {
+    a.form == b.form && a.text is .None && b.text is .None && (a.moment is .None) == (b.moment is .None)
+        && a.dims == b.dims && a.base.is_finite() && b.base.is_finite()
+}
+
+/// The larger or the smaller of two amounts, as it was written.
+priv fn pick(a: Amount, b: Amount, larger: bool) -> Option<Amount> {
+    if !comparable(a, b) { return .None }
+    .Some(if (a.base >= b.base) == larger { a.clone() } else { b.clone() })
+}
+
+/// An amount kept between two others.
+priv fn clamp(a: Amount, low: Amount, high: Amount) -> Option<Amount> {
+    if !comparable(a, low) || !comparable(a, high) { return .None }
+    let least = low.base.min(high.base)
+    let most = low.base.max(high.base)
+    let turned = low.base > high.base
+    .Some(
+        if a.base < least { if turned { high.clone() } else { low.clone() } }
+        else if a.base > most { if turned { low.clone() } else { high.clone() } }
+        else { a.clone() }
+    )
+}
+
+priv fn whole(a: Amount) -> Option<i64> {
+    if a.is_bare() && a.text is .None && a.base == a.base.round() && a.base.abs() < 9e15 { .Some(a.base.to_i64()) } else { .None }
+}
+
+/// A whole number between two whole numbers, both included.
+priv fn random_between(a: Amount, b: Amount, mut rng: std.rand.Rng) -> Option<Amount> {
+    let x = whole(a)?
+    let y = whole(b)?
+    .Some(Amount.number(rng.range_i64(std.num.min(x, y), std.num.max(x, y) + 1).to_f64()))
+}
+
+/// The greatest common divisor of two whole numbers, or their least common multiple.
+priv fn divisor(a: Amount, b: Amount, multiple: bool) -> Option<Amount> {
+    let first = whole(a)?.abs()
+    let second = whole(b)?.abs()
+    let x = first
+    let y = second
+    while y != 0 {
+        let rest = x % y
+        x = y
+        y = rest
+    }
+    if !multiple { return .Some(Amount.number(x.to_f64())) }
+    if x == 0 { return .Some(Amount.number(0.0)) }
+    let rest = first / x
+    if rest != 0 && second > i64.MAX / rest { return .None }
+    .Some(Amount.number((rest * second).to_f64()))
+}
+
+/// The ways to pick some of a number of things: in order (permutations) or not (combinations).
+priv fn arrangements(a: Amount, b: Amount, ordered: bool) -> Option<Amount> {
+    let n = whole(a)?
+    let r = whole(b)?
+    if r < 0 || n < r || n > 10_000 { return .None }
+    let found: f64 = 1.0
+    if ordered {
+        for k in 0..r { found *= (n - k).to_f64() }
+    } else {
+        for k in 0..std.num.min(r, n - r) { found = found * (n - k).to_f64() / (k + 1).to_f64() }
+        found = found.round()
+    }
+    if found.is_finite() { .Some(Amount.number(found)) } else { .None }
+}

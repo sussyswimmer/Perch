@@ -1,0 +1,114 @@
+/// The tools as they are told to a model. The names and fields are those `act` reads.
+namespace swoop
+
+/// One tool.
+struct Tool {
+    name: str
+    about: str
+    fields: std.json.Value
+    needed: Vec<str>
+}
+
+priv fn names(list_of: [str]) -> std.json.Value { list([words_as(name) for name in list_of]) }
+
+/// How a tool is written. `schema` is what the service calls the description of the fields.
+fn Tool.form(t: Tool, schema: str) -> Vec<(str, std.json.Value)> {
+    [
+        ("name", words_as(t.name)), ("description", words_as(t.about))
+        (schema.clone(), record([("type", words_as("object")), ("properties", t.fields.clone()), ("required", names(t.needed))]))
+    ]
+}
+
+priv fn plain_text() -> std.json.Value { record([("type", words_as("string"))]) }
+
+priv fn told_field(kind: str, about: str) -> std.json.Value { record([("type", words_as(kind)), ("description", words_as(about))]) }
+
+priv fn choice(of: [str]) -> std.json.Value { record([("type", words_as("string")), ("enum", names(of))]) }
+
+priv fn numbers(count_of: i64, about: str) -> std.json.Value {
+    record([
+        ("type", words_as("array")), ("items", record([("type", words_as("integer"))])), ("minItems", std.json.Value.from_i64(count_of))
+        ("maxItems", std.json.Value.from_i64(count_of)), ("description", words_as(about))
+    ])
+}
+
+priv fn tool(name: str, about: str, fields: [(str, std.json.Value)], needed: [str]) -> Tool {
+    Tool { name: name.clone(), about: about.clone(), fields: record(fields), needed: [n.clone() for n in needed] }
+}
+
+/// What every model gets beside the screen.
+fn own_tools() -> Vec<Tool> {
+    [
+        tool("open_app", "Opens an app on this Mac, or brings it to the front. Give the name it has in the Applications folder, such as “Safari”.", [("name", plain_text())], ["name"])
+        tool("open_url", "Opens a web page in the user's browser. Give the whole address. For a web search, give the search engine's address with the words in it.", [("url", plain_text())], ["url"])
+        tool("ask_user", "Asks the user something and waits for the answer. Kind “confirm” shows the question with a yes and a no: use it before a step that cannot be undone. Kind “answer” lets them write or say something: use it when you cannot go on without knowing it, or when they have to do a part themselves.", [
+            ("question", told_field("string", "One or two short sentences")), ("kind", choice(["confirm", "answer"]))
+        ], ["question", "kind"])
+    ]
+}
+
+priv fn unit(aim: Aim) -> str {
+    match aim {
+        .Pixels => "in pixels of the last whole picture of the screen, from its top left corner"
+        .Thousandths => "in thousandths of the last whole picture of the screen: x from 0 at its left edge to 1000 at its right edge, y from 0 at its top edge to 1000 at its bottom edge"
+    }
+}
+
+fn zoom_tool(aim: Aim) -> Tool {
+    tool("zoom", "Shows a part of the screen up close, for small text. Places you name afterwards are still places in the whole picture.", [
+        ("region", numbers(4, "[x0, y0, x1, y1], its top left and bottom right corners, ${unit(aim)}"))
+    ], ["region"])
+}
+
+/// The screen, for a model that was given no tool of its own for it.
+fn hand_tools(aim: Aim) -> Vec<Tool> {
+    let place = numbers(2, "[x, y], ${unit(aim)}")
+    let held = told_field("string", "Keys to hold meanwhile, such as shift or super. Leave it out for none.")
+    let clicks = [
+        ("left_click", "Clicks once."), ("double_click", "Clicks twice."), ("triple_click", "Clicks three times, which selects a line or paragraph.")
+        ("right_click", "Clicks with the right button, which opens a menu.")
+    ]
+    let out = [tool("screenshot", "Takes a picture of the whole screen.", [], []), zoom_tool(aim)].to_vec()
+    for (name, about) in clicks { out.push(tool(name, about, [("coordinate", place.clone()), ("text", held.clone())], ["coordinate"])) }
+    out.push(tool("mouse_move", "Moves the pointer without a click.", [("coordinate", place.clone())], ["coordinate"]))
+    out.push(tool("left_click_drag", "Presses at one place, moves to another, and lets go there.", [
+        ("start_coordinate", place.clone()), ("coordinate", place.clone()), ("text", held.clone())
+    ], ["start_coordinate", "coordinate"]))
+    out.push(tool("scroll", "Turns the wheel at a place.", [
+        ("coordinate", place.clone()), ("scroll_direction", choice(["up", "down", "left", "right"]))
+        ("scroll_amount", told_field("integer", "Notches of the wheel, 3 for a little, 10 for about a page"))
+    ], ["coordinate", "scroll_direction", "scroll_amount"]))
+    out.push(tool("type", "Types text where the keyboard is.", [("text", plain_text())], ["text"]))
+    out.push(tool("key", "Presses a key or a shortcut, such as Return, Escape, Page_Down or super+c.", [
+        ("text", plain_text()), ("repeat", told_field("integer", "How many times, 1 when left out"))
+    ], ["text"]))
+    out.push(tool("wait", "Waits, for something that is still loading.", [("duration", told_field("number", "Seconds, 30 at the most"))], ["duration"]))
+    out
+}
+
+/// The tools for a model as JSON, in the form its service wants them.
+fn tools_json(service: Service, aim: Aim) -> str {
+    let out: Vec<std.json.Value> = []
+    match service {
+        .Claude => {
+            out.push(record([("type", words_as("computer_toolset_20260801"))]))
+            for one in own_tools() { out.push(record(one.form("input_schema"))) }
+        }
+        .Openai => {
+            out.push(record([("type", words_as("computer"))]))
+            let all = [zoom_tool(.Pixels)].to_vec()
+            all.append_move(move own_tools())
+            for one in all {
+                let form = one.form("parameters")
+                form.push(("type", words_as("function")))
+                form.push(("strict", .Bool { value: false }))
+                out.push(record(form))
+            }
+        }
+        .Deepseek => {
+            for one in hand_tools(aim) { out.push(record(one.form("input_schema"))) }
+            for one in own_tools() { out.push(record(one.form("input_schema"))) }
+        }
+    }
+    write_json(list(out))
+}

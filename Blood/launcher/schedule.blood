@@ -1,0 +1,183 @@
+/// The next two weeks of the calendars, and the address of the call in an event.
+namespace launcher
+
+/// An event as the calendars of this Mac give it.
+pub struct CalendarEvent {
+    pub id: Option<str> = .None
+    pub title: Option<str> = .None
+    /// Seconds since 1970.
+    pub start: f64
+    pub end: f64
+    pub all_day: bool = false
+    pub calendar: str = ""
+    /// The color of its calendar, such as "#3E63DD". Empty for an event without one, which is gray.
+    pub color: str = ""
+    pub place: str = ""
+    pub notes: str = ""
+    pub url: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Event {
+    pub id: str
+    /// The name the calendars have for the event, for opening it in Calendar. Empty when it has none.
+    pub event_id: str
+    pub title: str
+    pub start: f64
+    pub end: f64
+    pub all_day: bool
+    pub calendar: str
+    pub color: str
+    pub place: str
+    pub notes: str
+    /// The address of the call, when the event has one.
+    pub link: Option<str>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Access { NotAsked, Granted, Denied }
+
+pub struct Schedule {
+    pub events: Vec<Event> = []
+    pub access: Access = .NotAsked
+    priv loaded: f64 = NEVER
+    priv reading: bool = false
+    priv demo: bool = false
+}
+
+pub fn Schedule.new() -> Schedule { Schedule {} }
+
+priv const MOST_EVENTS: u64 = 200
+priv const LONGEST_NOTES: u64 = 2000
+priv const HOUR: f64 = 3600.0
+
+/// True when the calendars have to be read now. What was found goes to `took`. Without access the
+/// list is empty, and nothing here asks for it.
+pub fn Schedule.load(mut s: Schedule, access: Access, force: bool, now: f64) -> bool {
+    s.access = access
+    if access != Access.Granted { s.events = []; return false }
+    if s.reading || s.demo || !(force || now - s.loaded > 60.0) { return false }
+    s.loaded = now
+    s.reading = true
+    true
+}
+
+/// The time to read the calendars for: from an hour ago to two weeks on.
+pub fn schedule_span(here: almanac.Here) -> (f64, f64) {
+    let from = here.now - HOUR
+    (from, almanac.moved(here.zone, from, .Days, 14))
+}
+
+/// Keeps what was read. `new_id` makes an id for an event that has none.
+pub fn Schedule.took(mut s: Schedule, found: [CalendarEvent], now: f64, new_id: || -> str) {
+    s.reading = false
+    if s.demo { return }
+    let coming = [e.clone() for e in found if e.end > now]
+    coming.sort_by({ a, b => if a.start < b.start { Ordering.Less } else if a.start > b.start { Ordering.Greater } else { Ordering.Equal } })
+    coming.truncate(MOST_EVENTS)
+    s.events = [e.event(new_id) for e in coming]
+}
+
+priv fn CalendarEvent.event(e: CalendarEvent, new_id: || -> str) -> Event {
+    let id = e.id.clone() ?? new_id()
+    std.text.push_f64_shortest(mut id, e.start)
+    Event {
+        id, event_id: e.id.clone() ?? "", title: e.title.clone() ?? "Untitled", start: e.start, end: e.end, all_day: e.all_day
+        calendar: e.calendar.clone(), color: e.color.clone(), place: e.place.clone(), notes: first(e.notes, LONGEST_NOTES)
+        link: call_link([e.url.clone(), e.place.clone(), e.notes.clone()])
+    }
+}
+
+/// The event with a call that starts within a quarter of an hour, or is running now.
+pub fn Schedule.up_next(s: Schedule, now: f64) -> Option<Event> {
+    for e in s.events {
+        if !e.all_day && e.link is .Some(_) && e.start - now < 900.0 && e.end > now { return .Some(e.clone()) }
+    }
+    .None
+}
+
+priv const SERVICES: [str; 8] = ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com", "whereby.com", "facetime.apple.com", "meet.jit.si"]
+priv const MOST_LINKS: u64 = 40
+priv const HTTPS: str = "https://"
+
+/// The first address of a video call in the texts of an event. Only https addresses of the known
+/// services count; anything else in the notes of an invitation is left alone.
+pub fn call_link(texts: [str]) -> Option<str> {
+    for text in texts {
+        let at: u64 = 0
+        for _ in 0..MOST_LINKS {
+            let .Some((from, to)) = next_link(text, at) else { break }
+            if web_address(text[from..to].clone()) is .Some(address) && is_call(address) { return .Some(address) }
+            at = to
+        }
+    }
+    .None
+}
+
+/// The place of the next https address from `from` on. It ends at white space, a quote, a bracket of
+/// a tag or a closing bracket.
+priv fn next_link(text: str, from: u64) -> Option<(u64, u64)> {
+    let at = from
+    loop {
+        let start = std.text.find_sub_in(text, at, text.len(), HTTPS)?
+        let end = start + HTTPS.len()
+        while end < text.len() {
+            let c = text.decode_char(end)
+            if std.text.is_whitespace(c.c) || (c.c < 128 && is_one_of(text.byte(end), "<>\"')")) { break }
+            end += c.len
+        }
+        if end > start + HTTPS.len() { return .Some((start, end)) }
+        at = end
+    }
+}
+
+/// True when the host is a service itself or a name under one. A name that only ends in the same
+/// letters, such as notzoom.us, is neither, and an address with a person's name in it is never one.
+priv fn is_call(address: str) -> bool {
+    let end = place_of(address, "/?#", HTTPS.len())
+    let server = address[HTTPS.len()..end].clone()
+    if holds(server, "@") { return false }
+    let host = lower(unescape(server[0..place_of(server, ":", 0)].clone()) ?? "")
+    for s in SERVICES { if host == s || ends(host, ".${s}") { return true } }
+    false
+}
+
+/// "10:00 AM to 11:00 AM", or "All day".
+pub fn when(here: almanac.Here, e: Event) -> str {
+    if e.all_day { return "All day" }
+    "${here.clock(e.start, here.zone)} to ${here.clock(e.end, here.zone)}"
+}
+
+/// "Today", "Tomorrow" or "Friday, January 9".
+pub fn day_name(here: almanac.Here, at: f64) -> str {
+    if here.is_day(at, 0) { return "Today" }
+    if here.is_day(at, 1) { return "Tomorrow" }
+    almanac.date_text(at, here.zone, here.dates, here.dates.named)
+}
+
+/// The address that shows an event in Calendar.
+pub fn Event.calendar_address(e: Event) -> str { "ical://ekevent/${escape(e.event_id)}?method=show&options=more" }
+
+/// Title, hours after ten, length in hours, color, place and whether it has a call.
+priv const DEMO: [(str, f64, f64, str, str, bool); 5] = [
+    ("Robotics build review", 0.0, 1.0, INDIGO, "Workshop", true)
+    ("Mandarin oral practice", 3.0, 0.75, RED, "Room 204", false)
+    ("Swim training", 6.5, 1.5, GREEN, "Pool", false)
+    ("Debate prep", 24.0, 1.0, AMBER, "Library", true)
+    ("Site review with the team", 27.0, 0.5, PURPLE, "", false)
+]
+
+/// A made up calendar, for pictures of the app.
+pub fn Schedule.show_demo(mut s: Schedule, here: almanac.Here) {
+    let ten = almanac.start_of_day(here.zone, here.now) + 10.0 * HOUR
+    s.demo = true
+    s.access = .Granted
+    s.events = []
+    for (title, hours, length, color, place, call) in DEMO {
+        s.events.push(Event {
+            id: "demo${s.events.len() + 1}", event_id: "", title: title.clone(), start: ten + hours * HOUR, end: ten + (hours + length) * HOUR
+            all_day: false, calendar: "School", color: color.clone(), place: place.clone(), notes: "Bring the drive base notes."
+            link: if call { .Some("https://meet.google.com/abc-defg-hij") } else { .None }
+        })
+    }
+}

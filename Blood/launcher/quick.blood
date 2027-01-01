@@ -1,0 +1,219 @@
+/// Quick commands: what the system can do that normally takes a trip through menus or System
+/// Settings.
+namespace launcher
+
+/// Asked before a command that cannot be taken back. "Cancel" is the other button. Return alone does
+/// not confirm, and Esc cancels.
+@derive(Eq, Show)
+pub struct Question {
+    pub question: str
+    pub detail: str
+    pub button: str
+}
+
+/// How a command is done. What it takes from outside is named at each.
+@derive(Eq, Show)
+pub enum Doing {
+    /// An AppleScript, and what `script_failed` says when it fails.
+    Script(str, str)
+    /// A program and its arguments.
+    Process(str, Vec<str>)
+    /// Opens an app.
+    Open(str)
+    /// `SACLockScreenImmediate` of the login framework. Without it ⌃⌘Q, which needs Accessibility,
+    /// and else the notice of `lock_failed`.
+    Lock
+    WiFi
+    Bluetooth
+    /// Ejects every volume that `Volume.can_eject`.
+    Eject
+    HiddenFiles
+    KeepAwake
+    /// Asks every app to quit that `can_quit`.
+    QuitAll
+    HideOthers
+    Unhide
+    /// The Dock's notice `SHOW_DESKTOP`.
+    Desktop
+    /// A command of another part of Perch, known by its id.
+    Other
+}
+
+pub struct QuickCommand {
+    pub id: str
+    pub title: str
+    pub symbol: str
+    pub keywords: Vec<str>
+    pub confirm: Option<Question> = .None
+    pub doing: Doing = .Other
+}
+
+/// A notice: a symbol, a title and a line under it.
+@derive(Eq, Show)
+pub struct Notice {
+    pub symbol: str
+    pub title: str
+    pub detail: str = ""
+}
+
+priv fn notice(symbol: str, title: str, detail: str) -> Notice { Notice { symbol: symbol.clone(), title: title.clone(), detail: detail.clone() } }
+
+/// Seconds that the notice of a quick command stays.
+pub const NOTICE_TIME: f64 = 3.5
+/// The Dock has the call the Show Desktop gesture makes, `CoreDockSendNotification`, with this name.
+pub const SHOW_DESKTOP: str = "com.apple.showdesktop.awake"
+priv const WARNING: str = "exclamationmark.triangle.fill"
+priv const UNSAVED: str = "Apps are asked to quit. Unsaved changes may be lost."
+
+priv fn command(id: str, title: str, symbol: str, words: str, move doing: Doing) -> QuickCommand {
+    QuickCommand { id: id.clone(), title: title.clone(), symbol: symbol.clone(), keywords: std.text.split(words, " "), doing }
+}
+
+priv fn script(source: str, failure: str) -> Doing { .Script(source.clone(), failure.clone()) }
+
+priv fn QuickCommand.asking(move c: QuickCommand, question: str, detail: str, button: str) -> QuickCommand {
+    c.confirm = .Some(Question { question: question.clone(), detail: detail.clone(), button: button.clone() })
+    c
+}
+
+/// Every command in the order of the lists, with `more` from other parts of Perch at the end.
+pub fn quick_commands(more: [QuickCommand]) -> Vec<QuickCommand> {
+    let volume = "Could not change the volume"
+    let out = [
+        command("sleep", "Sleep", "moon.zzz.fill", "sleep suspend", .Process("/usr/bin/pmset", ["sleepnow"]))
+        command("lock", "Lock Screen", "lock.fill", "lock", .Lock)
+        command("restart", "Restart", "restart", "restart reboot", script("tell application \"System Events\" to restart", "Could not restart"))
+            .asking("Restart this Mac?", UNSAVED, "Restart")
+        command("trash", "Empty Trash", "trash.fill", "empty trash bin", script("tell application \"Finder\" to empty trash", "Could not empty the Trash"))
+            .asking("Empty the Trash?", "Items in the Trash are deleted permanently.", "Empty Trash")
+        command("wifi", "Toggle Wi-Fi", "wifi", "wifi wi-fi wireless network", .WiFi)
+        command("bluetooth", "Toggle Bluetooth", "dot.radiowaves.right", "bluetooth bt", .Bluetooth)
+        command("eject", "Eject All Drives", "eject.fill", "eject unmount drives disks", .Eject)
+        command("dark", "Toggle Dark Mode", "circle.lefthalf.filled", "dark light appearance mode", script("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode", "Could not change the appearance"))
+        command("hidden", "Show or Hide Hidden Files", "eye.fill", "hidden files dotfiles show hide", .HiddenFiles)
+        command("awake", "Keep Awake", "cup.and.saucer.fill", "awake caffeinate coffee sleep", .KeepAwake)
+        command("shutdown", "Shut Down", "power", "shutdown shut power off", script("tell application \"System Events\" to shut down", "Could not shut down"))
+            .asking("Shut down this Mac?", UNSAVED, "Shut Down")
+        command("logout", "Log Out", "rectangle.portrait.and.arrow.right", "logout log out sign", script("tell application \"System Events\" to log out", "Could not log out"))
+            .asking("Log out now?", UNSAVED, "Log Out")
+        command("displaysleep", "Sleep Displays", "display", "display displays screen sleep off", .Process("/usr/bin/pmset", ["displaysleepnow"]))
+        command("screensaver", "Start Screen Saver", "sparkles.tv", "screensaver screen saver", .Open("/System/Library/CoreServices/ScreenSaverEngine.app"))
+        command("quitall", "Quit All Applications", "xmark.square.fill", "quit all apps applications close", .QuitAll)
+            .asking("Quit every open app?", "Each app is asked to quit, and may ask about unsaved changes. Finder and Perch stay open.", "Quit All")
+        command("hideothers", "Hide All Apps Except Frontmost", "eye.slash.fill", "hide others apps except", .HideOthers)
+        command("unhide", "Unhide All Hidden Apps", "eye.fill", "unhide show apps hidden", .Unhide)
+        command("desktop", "Show Desktop", "menubar.dock.rectangle", "desktop show reveal", .Desktop)
+        command("mute", "Toggle Mute", "speaker.slash.fill", "mute unmute sound volume silence", script("set volume output muted (not (output muted of (get volume settings)))", "Could not change the sound"))
+        command("volumeup", "Turn Volume Up", "speaker.plus.fill", "volume up louder sound", script("set volume output volume ((output volume of (get volume settings)) + 6)", volume))
+        command("volumedown", "Turn Volume Down", "speaker.minus.fill", "volume down quieter sound", script("set volume output volume ((output volume of (get volume settings)) - 6)", volume))
+    ]
+    for level in [0i64, 25, 50, 75, 100] {
+        let symbol = if level == 0 { "speaker.fill" } else if level < 60 { "speaker.wave.1.fill" } else { "speaker.wave.3.fill" }
+        // The amount is not a keyword: a lone digit typed in the launcher must not find these.
+        out.push(command("volume${level}", "Set Volume to ${level}%", symbol, "volume sound", set_volume(level)))
+    }
+    for c in more { out.push(c.clone()) }
+    out
+}
+
+/// Sets the sound volume, 0 to 100.
+pub fn set_volume(level: i64) -> Doing {
+    .Script("set volume output volume ${std.num.clamp(level, 0, 100)}", "Could not change the volume")
+}
+
+pub fn find_command(all: [QuickCommand], id: str) -> Option<QuickCommand> {
+    for c in all { if c.id == id { return .Some(c.clone()) } }
+    .None
+}
+
+/// The commands a typed word asks for: the start of a word of the name, or of a keyword.
+pub fn matching_commands(all: [QuickCommand], typed: str) -> Vec<QuickCommand> {
+    let query = lower(typed)
+    if query == "" { return [] }
+    let inside = count(query) >= 3
+    [c.clone() for c in all if c.is_asked(query, inside)]
+}
+
+priv fn QuickCommand.is_asked(c: QuickCommand, query: str, inside: bool) -> bool {
+    let title = lower(c.title)
+    words(title, { l => l == " " }).any({ w => starts(w, query) }) || c.keywords.any({ k => starts(k, query) }) || (inside && holds(title, query))
+}
+
+/// The apps in front when a command is asked for: the active one and the one whose menus show,
+/// without Perch. Read this before the question, which brings Perch to the front.
+pub fn in_front(active: Option<i32>, menus: Option<i32>, perch: i32) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for app in [active, menus] { if app is .Some(pid) && pid != perch && !out.contains(pid) { out.push(pid) } }
+    out
+}
+
+/// True for an app that "Quit All" asks to quit. `keep` are the ids of the apps that stay open.
+pub fn can_quit(bundle: Option<str>, keep: [str]) -> bool {
+    let id = bundle ?? ""
+    id != "com.apple.finder" && !keep.any({ k => k == id })
+}
+
+/// What the system says of a volume that is not hidden. None where it does not say.
+pub struct Volume {
+    pub name: str
+    pub root: Option<bool> = .None
+    pub ejectable: Option<bool> = .None
+    pub removable: Option<bool> = .None
+    pub internal: Option<bool> = .None
+}
+
+pub fn Volume.can_eject(v: Volume) -> bool {
+    (v.root ?? false) == false && ((v.ejectable ?? false) || (v.removable ?? false) || v.internal == .Some(false))
+}
+
+/// The notice after drives were ejected. `failed` are the names of those still in use.
+pub fn ejected(drives: u64, failed: [str]) -> Notice {
+    if drives == 0 { return notice("eject.fill", "Nothing to eject", "") }
+    if failed.len() > 0 { return notice(WARNING, "Still in use: ${std.text.join(failed.to_vec(), ", ")}", "Quit the apps that use it, then try again") }
+    notice("eject.fill", "Ejected ${drives}${if drives == 1 { " drive" } else { " drives" }}", "")
+}
+
+pub fn script_failed(failure: str) -> Notice { notice(WARNING, failure, "Allow Perch under Privacy & Security, Automation") }
+
+pub fn lock_failed() -> Notice { notice("lock.fill", "Could not lock the screen", "Press ⌃⌘Q") }
+
+pub fn desktop_failed() -> Notice { notice("menubar.dock.rectangle", "Could not show the desktop", "This macOS does not let apps do it") }
+
+pub fn awake_changed(on: bool) -> Notice {
+    let symbol = "cup.and.saucer.fill"
+    if on { notice(symbol, "Keeping the Mac awake", "Run the command again to stop") } else { notice(symbol, "The Mac may sleep again", "") }
+}
+
+/// None stands for a Mac without Wi-Fi.
+pub fn wifi_changed(on: Option<bool>) -> Notice {
+    match on {
+        .Some(true) => notice("wifi", "Wi-Fi is on", "")
+        .Some(false) => notice("wifi.slash", "Wi-Fi is off", "")
+        .None => notice("wifi.slash", "No Wi-Fi on this Mac", "")
+    }
+}
+
+/// The program that switches Wi-Fi when the system's own call is refused. `port` is the name of the
+/// network port, `en0` when it has none.
+pub fn wifi_fallback(port: str, on: bool) -> Doing { .Process("/usr/sbin/networksetup", ["-setairportpower", port.clone(), if on { "on" } else { "off" }]) }
+
+/// None stands for a macOS that does not let apps do it.
+pub fn bluetooth_changed(on: Option<bool>) -> Notice {
+    match on {
+        .Some(on) => notice("dot.radiowaves.right", if on { "Bluetooth is on" } else { "Bluetooth is off" }, "")
+        .None => notice(WARNING, "Bluetooth cannot be switched here", "This macOS does not let apps do it")
+    }
+}
+
+/// The programs that show hidden files in Finder, or hide them, one after the other.
+pub fn hidden_files(showing: bool) -> Vec<Doing> {
+    [
+        .Process("/usr/bin/defaults", ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", if showing { "false" } else { "true" }])
+        .Process("/usr/bin/killall", ["Finder"])
+    ]
+}
+
+/// `showing` is how it was before.
+pub fn hidden_files_changed(showing: bool) -> Notice {
+    if showing { notice("eye.slash.fill", "Hidden files are hidden", "") } else { notice("eye.fill", "Hidden files are showing", "") }
+}

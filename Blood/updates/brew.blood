@@ -1,0 +1,46 @@
+/// Homebrew's answer about what is out of date.
+namespace updates
+
+/// Where Homebrew is, the first that is there and can be run.
+pub const BREW_PATHS: [str; 2] = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+
+@derive(Eq, Show)
+pub struct BrewPackage {
+    pub name: str
+    pub installed: str
+    pub latest: str
+    /// An app, not a tool for the command line.
+    pub cask: bool
+}
+
+/// What to run for `outdated`: every package, or only the apps.
+pub fn outdated_command(casks_only: bool) -> Vec<str> { if casks_only { ["outdated", "--cask", "--json=v2"] } else { ["outdated", "--json=v2"] } }
+
+/// The installed version: the last of a list, or the one given alone.
+priv fn installed_version(entry: std.json.Value) -> str {
+    let value = member(entry, "installed_versions") ?? std.json.Value.Null
+    if value is .List { items } {
+        let last = ""
+        for v in items.view_of() {
+            let .Some(text) = v.as_str() else { return "" }
+            last = text
+        }
+        return last
+    }
+    value.as_str() ?? ""
+}
+
+/// The packages in the answer of `brew outdated --json=v2`. Warnings can come before the JSON, so it
+/// starts at the first brace.
+pub fn outdated(output: str) -> Vec<BrewPackage> {
+    let at = output.find("{") ?? output.len()
+    let .Some(root) = read_json(std.bytes.of_str(output[at..output.len()]).view_of()) else { return [] }
+    let out: Vec<BrewPackage> = []
+    for (key, cask) in [("formulae", false), ("casks", true)] {
+        for entry in objects_at(root, key) {
+            let .Some(name) = text_at(entry, "name") else { continue }
+            out.push(BrewPackage { name, installed: installed_version(entry), latest: text_at(entry, "current_version") ?? "", cask })
+        }
+    }
+    out
+}

@@ -1,0 +1,161 @@
+/// The dot-matrix font and the layout of everything made of dots: text on a panel, grids of days and
+/// small pictures. Dots are drawn in the ink only, and never glow.
+namespace globe
+
+/// How tall a letter is, in dots.
+pub const DOT_ROWS: u64 = 7
+
+/// Glyphs seven dots tall and up to five wide, row by row.
+priv const GLYPHS: [(str, str); 49] = [
+    ("0", "01110/10001/10011/10101/11001/10001/01110"), ("1", "00100/01100/00100/00100/00100/00100/01110"), ("2", "01110/10001/00001/00010/00100/01000/11111"),
+    ("3", "11111/00010/00100/00010/00001/10001/01110"), ("4", "00010/00110/01010/10010/11111/00010/00010"), ("5", "11111/10000/11110/00001/00001/10001/01110"),
+    ("6", "00110/01000/10000/11110/10001/10001/01110"), ("7", "11111/00001/00010/00100/01000/01000/01000"), ("8", "01110/10001/10001/01110/10001/10001/01110"),
+    ("9", "01110/10001/10001/01111/00001/00010/01100"), ("A", "01110/10001/10001/10001/11111/10001/10001"), ("B", "11110/10001/10001/11110/10001/10001/11110"),
+    ("C", "01110/10001/10000/10000/10000/10001/01110"), ("D", "11100/10010/10001/10001/10001/10010/11100"), ("E", "11111/10000/10000/11110/10000/10000/11111"),
+    ("F", "11111/10000/10000/11110/10000/10000/10000"), ("G", "01110/10001/10000/10111/10001/10001/01111"), ("H", "10001/10001/10001/11111/10001/10001/10001"),
+    ("I", "111/010/010/010/010/010/111"), ("J", "00111/00010/00010/00010/00010/10010/01100"), ("K", "10001/10010/10100/11000/10100/10010/10001"),
+    ("L", "10000/10000/10000/10000/10000/10000/11111"), ("M", "10001/11011/10101/10101/10001/10001/10001"), ("N", "10001/10001/11001/10101/10011/10001/10001"),
+    ("O", "01110/10001/10001/10001/10001/10001/01110"), ("P", "11110/10001/10001/11110/10000/10000/10000"), ("Q", "01110/10001/10001/10001/10101/10010/01101"),
+    ("R", "11110/10001/10001/11110/10100/10010/10001"), ("S", "01111/10000/10000/01110/00001/00001/11110"), ("T", "11111/00100/00100/00100/00100/00100/00100"),
+    ("U", "10001/10001/10001/10001/10001/10001/01110"), ("V", "10001/10001/10001/10001/10001/01010/00100"), ("W", "10001/10001/10001/10101/10101/10101/01010"),
+    ("X", "10001/10001/01010/00100/01010/10001/10001"), ("Y", "10001/10001/10001/01010/00100/00100/00100"), ("Z", "11111/00001/00010/00100/01000/10000/11111"),
+    (":", "0/0/1/0/1/0/0"), (".", "0/0/0/0/0/0/1"), ("-", "000/000/000/111/000/000/000"),
+    ("+", "000/000/010/111/010/000/000"), ("/", "00001/00010/00010/00100/01000/01000/10000"), ("%", "11000/11001/00010/00100/01000/10011/00011"),
+    ("°", "010/101/010/000/000/000/000"), ("!", "1/1/1/1/1/0/1"), ("?", "01110/10001/00001/00010/00100/00000/00100"),
+    (",", "00/00/00/00/00/01/10"), ("'", "1/1/0/0/0/0/0"), ("&", "01100/10010/10100/01000/10101/10010/01101"),
+    (" ", "00/00/00/00/00/00/00"),
+]
+
+/// Letters that are more than one capital, as those capitals.
+priv const SPELLED: [(str, str); 10] = [
+    ("\u{DF}", "SS"), ("\u{149}", "\u{2BC}N"), ("\u{1E9A}", "A\u{2BE}"), ("\u{FB00}", "FF"), ("\u{FB01}", "FI"),
+    ("\u{FB02}", "FL"), ("\u{FB03}", "FFI"), ("\u{FB04}", "FFL"), ("\u{FB05}", "ST"), ("\u{FB06}", "ST"),
+]
+
+priv fn glyph(character: str) -> Option<str> {
+    for (name, rows) in GLYPHS { if name == character { return .Some(rows.clone()) } }
+    // The Kelvin sign is the letter K by another number.
+    if character == "\u{212A}" { glyph("K") } else { .None }
+}
+
+/// The lit dots of a line of text: seven rows, one empty column between letters. Characters without
+/// a glyph are left out.
+pub fn dot_cells(text: str) -> Vec<Vec<bool>> {
+    let out: Vec<Vec<bool>> = [[] for _ in 0..DOT_ROWS]
+    let upper = text.upper()
+    for (letter, capitals) in SPELLED { upper = std.text.replace(upper, letter, capitals) }
+    let first = true
+    let at: u64 = 0
+    loop {
+        if at >= upper.len() { break }
+        let end = std.text.next_grapheme(upper, at)
+        let character = upper[at..end].clone()
+        at = end
+        let .Some(rows) = glyph(character) else { continue }
+        let lines = std.text.split(rows, "/")
+        for r in 0..DOT_ROWS {
+            if !first { out[r].push(false) }
+            for dot in lines[r].chars() { out[r].push(dot == 0x31) }
+        }
+        first = false
+    }
+    out
+}
+
+/// Round dots of one width, each by the top left corner of its square.
+pub struct Dots {
+    pub width: f64
+    pub lit: Vec<Xy>
+    pub unlit: Vec<Xy>
+    /// The dot in the highlight color (today), if there is one.
+    pub marked: Option<Xy>
+}
+
+/// A grid of cells in the middle of a view.
+priv struct Lattice {
+    left: f64
+    top: f64
+    pitch: f64
+    dot: f64
+}
+
+/// `fill` is the width of a dot against its cell.
+priv fn Lattice.centered(width: f64, height: f64, columns: u64, rows: u64, pitch: f64, fill: f64) -> Lattice {
+    Lattice { left: (width - columns.to_f64() * pitch) / 2.0, top: (height - rows.to_f64() * pitch) / 2.0, pitch, dot: pitch * fill }
+}
+
+priv fn Lattice.at(l: Lattice, column: u64, row: u64) -> Xy {
+    let inset = (l.pitch - l.dot) / 2.0
+    Xy { x: l.left + column.to_f64() * l.pitch + inset, y: l.top + row.to_f64() * l.pitch + inset }
+}
+
+priv fn Dots.none() -> Dots { Dots { width: 0.0, lit: [], unlit: [], marked: .None } }
+
+/// Text on a full field of dots: the unlit ones stay faintly visible, like a real panel.
+pub fn dot_display(text: str, width: f64, height: f64) -> Dots {
+    let cells = dot_cells(text)
+    let columns = cells[0].len()
+    if columns == 0 || !(width > 4.0) || !(height > 4.0) { return Dots.none() }
+    // The pitch that fits the text with a one-dot margin in both directions.
+    let pitch = (height / (DOT_ROWS + 2).to_f64()).min(width / (columns + 2).to_f64())
+    let all_columns = std.num.max(columns, (width / pitch).to_u64())
+    let all_rows = std.num.max(DOT_ROWS, (height / pitch).to_u64())
+    let l = Lattice.centered(width, height, all_columns, all_rows, pitch, 0.72)
+    let first_column = (all_columns - columns) / 2
+    let first_row = (all_rows - DOT_ROWS) / 2
+    let out = Dots { width: l.dot, ..Dots.none() }
+    for row in 0..all_rows {
+        for column in 0..all_columns {
+            let inside = row >= first_row && row < first_row + DOT_ROWS && column >= first_column && column < first_column + columns
+            if inside && cells[row - first_row][column - first_column] { out.lit.push(l.at(column, row)) } else { out.unlit.push(l.at(column, row)) }
+        }
+    }
+    out
+}
+
+/// A grid of dots where the first ones are filled: days gone by, sessions done.
+@derive(Copy, Eq, Show)
+pub struct DotField {
+    pub columns: u64
+    pub rows: u64
+    /// Dots filled, counting along rows from the top left.
+    pub filled: u64
+    /// Dots that exist. Cells past this stay empty, so a short last row is possible.
+    pub total: u64
+    pub marked: Option<u64>
+    /// True fills column by column, for a year laid out in weeks.
+    pub by_column: bool
+}
+
+pub fn DotField.layout(f: DotField, width: f64, height: f64) -> Dots {
+    if f.columns == 0 || f.rows == 0 { return Dots.none() }
+    let pitch = (width / f.columns.to_f64()).min(height / f.rows.to_f64())
+    let l = Lattice.centered(width, height, f.columns, f.rows, pitch, 0.7)
+    let out = Dots { width: l.dot, ..Dots.none() }
+    for index in 0..std.num.min(f.total, f.columns * f.rows) {
+        let at = if f.by_column { l.at(index / f.rows, index % f.rows) } else { l.at(index % f.columns, index / f.columns) }
+        if f.marked == .Some(index) { out.marked = .Some(at) } else if index < f.filled { out.lit.push(at) } else { out.unlit.push(at) }
+    }
+    out
+}
+
+/// A small picture made of dots, from rows of "1" and "0".
+pub fn dot_glyph(rows: [str], width: f64, height: f64) -> Dots {
+    let columns: u64 = 0
+    for line in rows { columns = std.num.max(columns, std.text.grapheme_count(line)) }
+    if columns == 0 { return Dots.none() }
+    let pitch = (width / columns.to_f64()).min(height / rows.len().to_f64())
+    let l = Lattice.centered(width, height, columns, rows.len(), pitch, 0.74)
+    let out = Dots { width: l.dot, ..Dots.none() }
+    for row in 0..rows.len() {
+        let column: u64 = 0
+        for cell in rows[row].chars() {
+            if cell == 0x31 { out.lit.push(l.at(column, row)) }
+            column += 1
+        }
+    }
+    out
+}
+
+/// The picture of the tile that opens all apps.
+pub const GRID_GLYPH: [str; 5] = ["11011", "11011", "00000", "11011", "11011"]

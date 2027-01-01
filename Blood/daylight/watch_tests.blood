@@ -1,0 +1,225 @@
+namespace daylight
+
+/// A workday with a shortcut at its end, then the gym.
+fn two_ranges() -> Settings {
+    Settings { ranges: [Range { shortcut_at_end: "Log off", ..range("Workday", "09:00", "17:00") }, range("Gym", "18:30", "19:30")], notice_at_end: true }
+}
+
+/// A clock in New York on Monday 2026-06-01, or on the day in `text`.
+fn clock(text: str) -> Clock {
+    let z = zone(NEW_YORK)
+    let t = at(z, if text.len() == 5 { "2026-06-01 ${text}" } else { text })
+    Clock { t, zone: z, twenty_four: true }
+}
+
+/// What was asked for, one line each.
+fn told(out: [Ask]) -> Vec<str> {
+    [match a {
+        .SaveSettings { .. } => "save settings"
+        .SaveOneOffs { json } => "save one-offs ${read_one_offs(json).len()}"
+        .SaveLastEnded { key } => "ended ${std.text.split(key, "@")[0]}"
+        .TellEnded { name, id } => "tell ${name} ${id}"
+        .Notice { title, detail } => "notice ${title}: ${detail}"
+        .RunShortcut { name } => "run ${name}"
+        .WriteFile { .. } => "file"
+        .DrawMenuBar => "menu bar"
+    } for a in out]
+}
+
+fn rings(w: Watch) -> Vec<str> {
+    let z = zone(NEW_YORK)
+    let out: Vec<str> = []
+    for a in [w.alarm, w.end_alarm] {
+        if a is .Some(x) { out.push("${x.ring} ${shown(z, x.at)[15..]} every ${x.every}") }
+    }
+    out
+}
+
+fn started(settings: Settings, text: str) -> Watch {
+    let w = Watch.open(settings, [], "", clock(text), mut [])
+    w.start(clock(text), mut [])
+    w
+}
+
+test "before launch is over nothing is timed, written or drawn" {
+    let out: Vec<Ask> = []
+    let w = Watch.open(two_ranges(), [], "", clock("10:00"), mut out)
+    assert w.now is .Some(_)
+    assert w.next_name == .Some("Gym")
+    assert out.len() == 0
+    assert rings(w).len() == 0
+    w.start(clock("10:00"), mut out)
+    assert told(out) == ["file", "menu bar"]
+    w.start(clock("10:00"), mut out)
+    assert out.len() == 2
+}
+
+test "while nothing is going one alarm waits for the next start" {
+    let w = started(two_ranges(), "08:00")
+    assert w.now is .None
+    assert rings(w) == ["Ring.Start 09:00:00 every 0"]
+    w.ring(.Start, clock("09:00"), true, mut [])
+    assert w.now is .Some(now) && now.name == "Workday"
+}
+
+test "while a range goes on it rings each minute, and at the very end" {
+    let w = started(two_ranges(), "16:58")
+    assert rings(w) == ["Ring.Minute 16:59:00 every 60"]
+    w.ring(.Minute, clock("16:59"), true, mut [])
+    assert rings(w) == ["Ring.Minute 17:00:00 every 60", "Ring.End 17:00:00 every 0"]
+    // The end may not be late, the minutes may.
+    assert w.end_alarm is .Some(a) && a.tolerance == 0
+}
+
+test "an end is saved, told, shown and runs its shortcut, once" {
+    let w = started(two_ranges(), "16:59")
+    let out: Vec<Ask> = []
+    w.ring(.End, clock("17:00"), true, mut out)
+    assert told(out) == ["ended Workday", "tell Workday Workday", "notice Workday is over: Next: Gym 18:30", "run Log off", "file", "menu bar"]
+    assert out[0] == .SaveLastEnded { key: "Workday@${unix(clock("17:00").t)}" }
+    let again: Vec<Ask> = []
+    w.apply(clock("17:00"), mut again)
+    assert told(again) == ["menu bar"]
+}
+
+test "an end is not announced again after a restart" {
+    let out: Vec<Ask> = []
+    let key = "Workday@${unix(clock("17:00").t)}"
+    let back = Watch.open(two_ranges(), [], key, clock("16:59"), mut out)
+    back.start(clock("16:59"), mut [])
+    back.ring(.End, clock("17:00"), true, mut out)
+    assert told(out) == ["file", "menu bar"]
+}
+
+test "an end the Mac slept through for a quarter of an hour is only saved" {
+    let w = started(two_ranges(), "16:00")
+    let out: Vec<Ask> = []
+    w.apply(clock("17:15"), mut out)
+    assert told(out) == ["ended Workday", "file", "menu bar"]
+    let soon = started(two_ranges(), "16:00")
+    let told_soon: Vec<Ask> = []
+    soon.apply(clock("17:14"), mut told_soon)
+    assert told(told_soon).len() == 6
+}
+
+test "the notice names what has begun, what comes later today, or nothing more" {
+    let s = Settings { ranges: [range("a", "09:00", "12:00"), range("b", "12:00", "13:00")], notice_at_end: true }
+    let w = started(s, "11:59")
+    let out: Vec<Ask> = []
+    w.ring(.End, clock("12:00"), true, mut out)
+    assert out.contains(.Notice { title: "a is over", detail: "Now: b" })
+    out = []
+    w.ring(.End, clock("13:00"), true, mut out)
+    assert out.contains(.Notice { title: "b is over", detail: "Nothing more today" })
+}
+
+test "a range switched off while it goes on has not ended" {
+    let w = started(two_ranges(), "10:00")
+    let s = two_ranges()
+    s.ranges[0].enabled = false
+    let out: Vec<Ask> = []
+    w.change(s, clock("10:00"), mut out)
+    assert told(out) == ["save settings", "file", "menu bar"]
+    assert w.now is .None
+    w.change(s, clock("10:01"), mut out)
+    assert out.len() == 3
+}
+
+test "with Daylight off there is nothing to show and nothing to wait for" {
+    let w = started(Settings { enabled: false, ..two_ranges() }, "10:00")
+    assert w.now is .None
+    assert w.next is .None
+    assert rings(w).len() == 0
+    assert w.state(.None, clock("10:00")) == State { off: true }
+}
+
+test "while nobody can see it the minutes pass unread, but the end is still on time" {
+    let w = started(two_ranges(), "16:57")
+    let out: Vec<Ask> = []
+    w.ring(.Minute, clock("16:58"), false, mut out)
+    assert out.len() == 0
+    assert rings(w) == ["Ring.Minute 16:59:00 every 60"]
+    w.ring(.Minute, clock("16:59"), false, mut out)
+    assert rings(w) == ["Ring.Minute 17:00:00 every 60", "Ring.End 17:00:00 every 0"]
+}
+
+test "a one-off that is over leaves the list" {
+    let z = zone(NEW_YORK)
+    let call = OneOff { id: "call", name: "Call", start: at(z, "2026-06-01 10:00"), end: at(z, "2026-06-01 10:30") }
+    let w = started(two_ranges(), "10:00")
+    let out: Vec<Ask> = []
+    w.change_one_offs([call], clock("10:00"), mut out)
+    assert told(out) == ["save one-offs 1", "file", "menu bar"]
+    assert w.now is .Some(now) && now.name == "Call"
+    out = []
+    w.apply(clock("10:30"), mut out)
+    assert told(out) == ["save one-offs 0", "ended call", "tell Call call", "notice Call is over: Now: Workday", "file", "menu bar"]
+    assert w.one_offs.len() == 0
+}
+
+test "a link changes the ranges and saves them, or says what is wrong" {
+    let w = started(two_ranges(), "10:00")
+    let out: Vec<Ask> = []
+    let .Some(off) = read_link("perch://daylight/off?range=gym") else { assert false; return }
+    w.follow(off, "new", clock("10:00"), mut out)
+    assert told(out) == ["save settings", "file", "menu bar"]
+    assert w.next_name == .Some("Workday")
+    out = []
+    let .Some(wrong) = read_link("perch://daylight/off?range=pool") else { assert false; return }
+    w.follow(wrong, "new", clock("10:00"), mut out)
+    assert out == [.Notice { title: "Daylight did not follow the link", detail: "No range is named pool" }]
+}
+
+/// The one file that was written.
+fn file(out: [Ask]) -> str {
+    for a in out { if a is .WriteFile { json } { return json.clone() } }
+    "no file"
+}
+
+test "the file tells a shortcut how the day stands, in UTC" {
+    let s = two_ranges()
+    s.ranges[1].name = "Gym / pool"
+    let w = Watch.open(s, [], "", clock("10:30"), mut [])
+    let out: Vec<Ask> = []
+    w.start(clock("10:30"), mut out)
+    assert file(out) == "{\"active\":true,\"end\":\"2026-06-01T21:00:00Z\",\"fraction\":0.19,\"leftMinutes\":390,\"name\":\"Workday\",\"next\":\"2026-06-01T22:30:00Z\",\"nextName\":\"Gym \\/ pool\",\"start\":\"2026-06-01T13:00:00Z\"}"
+    out = []
+    w.apply(clock("09:00"), mut out)
+    assert file(out).contains("\"fraction\":0,")
+    out = []
+    w.change(Settings { ranges: [], ..two_ranges() }, clock("10:30"), mut out)
+    assert file(out) == "{\"active\":false}"
+}
+
+test "a tile pinned to one range shows that range alone" {
+    let w = started(two_ranges(), "10:00")
+    let all = w.state(.None, clock("10:00"))
+    assert all.now is .Some(now) && now.name == "Workday"
+    assert all.next_name == .Some("Gym")
+    assert all.next_end is .None
+    let gym = w.state(.Some("Gym"), clock("10:00"))
+    assert gym.now is .None
+    assert gym.next == .Some(clock("18:30").t)
+    assert gym.next_end == .Some(clock("19:30").t)
+    assert w.state(.Some("gone"), clock("10:00")) == all
+}
+
+test "a pinned range that never comes keeps its name" {
+    let s = two_ranges()
+    s.ranges[1].enabled = false
+    let pinned = started(s, "10:00").state(.Some("Gym"), clock("10:00"))
+    assert pinned == State { next_name: .Some("Gym") }
+}
+
+test "the day for snapshots stays as it is and saves nothing" {
+    let w = Watch.open(two_ranges(), [], "", clock("10:00"), mut [])
+    w.show_demo(clock("10:00"))
+    let out: Vec<Ask> = []
+    w.start(clock("10:00"), mut out)
+    w.apply(clock("20:00"), mut out)
+    w.change(Settings { ranges: [] }, clock("20:00"), mut out)
+    assert out.len() == 0
+    assert w.now is .Some(now) && now.name == "Workday" && now.fraction == 0.63 && now.end == clock("17:30").t
+    assert w.next == .Some(clock("18:30").t)
+    assert w.next_name == .Some("Gym")
+}

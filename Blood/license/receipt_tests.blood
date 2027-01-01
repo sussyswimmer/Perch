@@ -1,0 +1,134 @@
+/// A throwaway key pair signs the receipts here. The server's key is never used.
+namespace license.receipt_tests
+
+const MAC: str = "0123456789abcdef0123456789abcdef"
+const NOW: f64 = 1_800_000_000.0
+
+pub fn seed(n: u8) -> [u8; 32] { [n; 32] }
+
+pub fn signer(n: u8) -> str needs { crypto.Crypto } {
+    let public = crypto.Crypto.ed25519_public_key(seed(n)) catch { _ => return "" }
+    std.enc.base64_str(public[0..32], .Standard)
+}
+
+pub fn base64url(data: [u8]) -> str {
+    let text = std.text.replace(std.text.replace(std.enc.base64_str(data, .Standard), "+", "-"), "/", "_")
+    std.text.replace(text, "=", "")
+}
+
+/// A receipt with these facts, signed with the throwaway key `n`.
+pub fn sealed(payload: str, n: u8) -> str needs { crypto.Crypto } {
+    let data = std.bytes.of_str(payload)
+    let signature = crypto.Crypto.ed25519_sign(seed(n), data.view_of()) catch { _ => return "" }
+    "${base64url(data.view_of())}.${base64url(signature[0..64])}"
+}
+
+pub fn facts(iat: i64, until: i64, exp: str) -> str {
+    "{\"v\":1,\"lic\":\"PERCH-7K2M4\",\"name\":\"Zoë Test\",\"dev\":\"${MAC}\",\"iat\":${iat},\"until\":${until},\"exp\":${exp}}"
+}
+
+priv fn good() -> str { facts(1_800_000_000, 1_802_592_000, "null") }
+
+priv fn read(text: str) -> Option<license.Receipt> needs { crypto.Crypto } { license.Receipt.read(text, MAC, signer(1)) }
+
+priv fn halves(text: str) -> (str, str) {
+    let dot = text.find(".") ?? 0
+    (text[0..dot].clone(), text[dot + 1..text.len()].clone())
+}
+
+test "a receipt of the signer for this Mac is read" {
+    provide { crypto.Unaudited } {
+        let want = license.Receipt { lic: "PERCH-7K2M4", name: "Zoë Test", dev: MAC, iat: 1_800_000_000.0, until: 1_802_592_000.0 }
+        let text = sealed(good(), 1)
+        assert read(text) == Option.Some(want.clone())
+        want.exp = .Some(1_810_000_000.5)
+        assert read(sealed(facts(1_800_000_000, 1_802_592_000, "1810000000.5"), 1)) == Option.Some(want.clone())
+        // Padding and empty parts change nothing.
+        let (front, back) = halves(text)
+        assert read(".${front}==..${back}==.").is_some()
+    }
+}
+
+test "a receipt that is missing, cut short or changed is refused" {
+    provide { crypto.Unaudited } {
+        let text = sealed(good(), 1)
+        for bad in ["", ".", "..", "a.b", "=.=", "null", "{}", good(), "${text}.x", "${text}\n", " ${text}", "${text}A"] { assert read(bad).is_none() }
+        let (front, back) = halves(text)
+        for bad in [front.clone(), back.clone(), "${back}.${front}", "${front}.${front}", "${front}:${back}"] { assert read(bad).is_none() }
+        for end in 0..text.len() { assert read(text[0..end].clone()).is_none() }
+        // Every letter of it, changed.
+        for i in 0..text.len() {
+            let other = if text.byte(i) == 'A' { "B" } else { "A" }
+            let changed = "${text[0..i]}${other}${text[i + 1..text.len()]}"
+            // The last letter of each half holds bits that count for nothing.
+            if i == front.len() - 1 || i == text.len() - 1 { continue }
+            assert read(changed).is_none()
+        }
+    }
+}
+
+test "a receipt someone else signed is refused" {
+    provide { crypto.Unaudited } {
+        assert read(sealed(good(), 2)).is_none()
+        // The facts of one receipt with the signature of another.
+        let (front, _) = halves(sealed(facts(1_800_000_000, 1_999_000_000, "null"), 1))
+        let (_, back) = halves(sealed(good(), 1))
+        assert read("${front}.${back}").is_none()
+        // Nobody can sign for the real server with a key of their own.
+        assert license.Receipt.read(sealed(good(), 1), MAC, license.SIGNER).is_none()
+        for bad in ["", "AAAA", "not base64", "${signer(1)}AAAA"] { assert license.Receipt.read(sealed(good(), 1), MAC, bad).is_none() }
+    }
+}
+
+test "without an Ed25519 to check with, every receipt is refused" {
+    let text = ""
+    let key = ""
+    provide { crypto.Unaudited } {
+        text = sealed(good(), 1)
+        key = signer(1)
+        assert license.Receipt.read(text, MAC, key).is_some()
+    }
+    provide { crypto.Disabled } { assert license.Receipt.read(text, MAC, key).is_none() }
+}
+
+test "a receipt for another Mac or of another form is refused" {
+    provide { crypto.Unaudited } {
+        let text = sealed(good(), 1)
+        for mac in ["", "0123456789abcdef0123456789abcdee", "0123456789ABCDEF0123456789ABCDEF"] { assert license.Receipt.read(text, mac, signer(1)).is_none() }
+        for (from, to) in [
+            ("\"v\":1", "\"v\":2"), ("\"v\":1", "\"v\":true"), ("\"v\":1", "\"v\":\"1\""), ("\"v\":1,", ""), ("\"v\":1", "\"v\":1.5"), ("\"v\":1", "\"v\":null")
+            ("\"lic\":\"PERCH-7K2M4\",", ""), ("\"PERCH-7K2M4\"", "7"), ("\"name\":\"Zoë Test\",", ""), ("\"Zoë Test\"", "null")
+            ("\"iat\":1800000000", "\"iat\":\"1800000000\""), ("\"iat\":1800000000,", ""), ("\"iat\":1800000000", "\"iat\":null"), ("\"iat\":1800000000", "\"iat\":1e999")
+            ("\"until\":1802592000", "\"until\":true"), ("\"until\":1802592000", "\"until\":1e-999"), ("\"until\":1802592000,", "")
+            ("\"exp\":null", "\"exp\":\"never\""), ("\"exp\":null", "\"exp\":false"), ("\"exp\":null", "\"exp\":"), ("}", ""), ("}", "}}"), ("{", "[{")
+            ("Zoë", "\\ud800"), ("Zoë", "\n")
+        ] {
+            assert read(sealed(std.text.replace(good(), from, to), 1)).is_none()
+        }
+        for (from, to) in [("\"v\":1", "\"v\":1.0"), (",\"exp\":null", ""), ("\"v\":1", " \"v\" : 10e-1 , \"more\":[{}]"), ("\"v\":1", "\"v\":1,\"v\":2")] {
+            assert read(sealed(std.text.replace(good(), from, to), 1)).is_some()
+        }
+    }
+}
+
+test "a receipt holds from a day before it was written until it runs out" {
+    let r = license.Receipt { lic: "", name: "", dev: "", iat: NOW, until: NOW + 2_592_000.0 }
+    for (now, holds) in [
+        (NOW, true), (NOW - 86_399.0, true), (NOW - 86_400.0, false), (NOW + 2_591_999.9, true), (NOW + 2_592_000.0, false)
+        (0.0, false), (1e300, false)
+    ] {
+        assert r.holds(now) == holds
+    }
+}
+
+test "the last day of a key is the same everywhere" {
+    let r = license.Receipt { lic: "", name: "", dev: "", iat: 0.0, until: 0.0 }
+    assert r.last_day().is_none()
+    // The end of 15 January 2027 and twelve hours.
+    r.exp = .Some(1_800_057_600.0 + 43_200.0 - 1.0)
+    assert license.english_day(r.last_day() ?? license.day_at(0.0, 0)) == "Jan 15, 2027"
+    r.exp = .Some(1_800_057_600.0 + 43_200.0)
+    assert license.english_day(r.last_day() ?? license.day_at(0.0, 0)) == "Jan 16, 2027"
+    assert license.english_day(license.day_at(-1.0, 0)) == "Dec 31, 1969" && license.english_day(license.day_at(-1.0, 3600)) == "Jan 1, 1970"
+    assert license.english_day(license.day_at(1e300, 0)) == "Dec 31, 9999" && license.english_day(license.day_at(-1e300, 0)) == "Jan 1, 1"
+}

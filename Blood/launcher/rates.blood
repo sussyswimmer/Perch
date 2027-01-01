@@ -1,0 +1,77 @@
+/// Exchange rates against the US dollar, from a free service, kept for twelve hours.
+namespace launcher
+
+/// Where the rates come from. Nothing is sent but the request, and it waits at most ten seconds.
+pub const RATES_ADDRESS: str = "https://open.er-api.com/v6/latest/USD"
+pub const RATES_WAIT: u64 = 10
+
+/// Long before any clock Perch runs by.
+priv const NEVER: f64 = -62135769600.0
+
+pub struct Rates {
+    /// Units of each currency for one dollar.
+    pub values: std.Map<str, f64>
+    /// The service's own stamp, which can be a day old, so it cannot say when to ask again.
+    pub time: f64 = 0.0
+    /// When Perch last got rates.
+    pub fetched: f64 = 0.0
+    pub loading: bool = false
+    asked: f64 = NEVER
+    unsent: bool = false
+}
+
+pub fn Rates.new() -> Rates { Rates { values: std.Map.new() } }
+
+/// Whether to ask now: never twice within a minute, and with rates in hand only once they were
+/// fetched more than twelve hours ago.
+pub fn rates_due(now: f64, asked: f64, fetched: f64, empty: bool) -> bool {
+    if (now - asked).abs() <= 60.0 { return false }
+    empty || (now - fetched).abs() > 43200.0
+}
+
+/// Marks that new rates are wanted when it is time for them.
+pub fn Rates.refresh_if_old(mut r: Rates, now: f64) {
+    if r.loading || !rates_due(now, r.asked, r.fetched, r.values.is_empty()) { return }
+    r.loading = true
+    r.asked = now
+    r.unsent = true
+}
+
+/// True once for each request to send. Its answer goes to `took`, or `failed` when there is none.
+pub fn Rates.take_request(mut r: Rates) -> bool {
+    let wanted = r.unsent
+    r.unsent = false
+    wanted
+}
+
+pub fn Rates.failed(mut r: Rates) { r.loading = false }
+
+/// Reads what the service sent. True when there are new rates to keep for the next start.
+pub fn Rates.took(mut r: Rates, answer: str, now: f64) -> bool {
+    r.loading = false
+    let .Some(.Table(root)) = read_json(answer) else { return false }
+    let found: std.Map<str, f64> = std.Map.new()
+    let stamp: Option<f64> = .None
+    for f in root {
+        if f.name == "time_last_update_unix" { stamp = f.value.amount() }
+        if f.name != "rates" { continue }
+        let .Table(rates) = f.value else { return false }
+        for one in rates {
+            if one.value.amount() is .Some(x) && x > 0.0 { found.insert(one.name.clone(), x) }
+        }
+    }
+    if found.is_empty() { return false }
+    r.values = found
+    r.time = stamp ?? now
+    r.fetched = now
+    true
+}
+
+/// A number, with true as 1 the way the system reads it.
+priv fn Json.amount(j: Json) -> Option<f64> {
+    match j {
+        .Number(n) => .Some(std.num.parse_f64(n) catch { _ => return .None })
+        .Bool(b) => .Some(if b { 1.0 } else { 0.0 })
+        _ => .None
+    }
+}

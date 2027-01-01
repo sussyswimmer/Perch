@@ -1,0 +1,157 @@
+/// Perch's mark: the bar of tiles, which is the product, with a small bird sitting on its right end.
+/// Built from circles, one ellipse and straight edges on a 100-unit box (y up), so every curve is
+/// exact: no hand-placed control points. The app icon, the menu bar icon, the film and Settings all
+/// draw the same mark.
+namespace globe
+
+/// One drawing of the mark: the bar, the gap above it and the bird. There are two: the full mark, and
+/// a small one for 32 pixels and below, where the bird is larger against the bar, the bar is thicker
+/// and the eye is left out.
+@derive(Copy, Eq, Show)
+pub struct Drawing {
+    /// Left and right end of the bar.
+    pub bar_from: f64
+    pub bar_to: f64
+    pub bar_bottom: f64
+    pub bar_height: f64
+    /// Space between the top of the bar and the bird's belly.
+    pub gap: f64
+    /// Size of the bird against its own 24-unit drawing.
+    pub bird_scale: f64
+    /// Where the bird's belly sits, measured from the right end of the bar.
+    pub bird_inset: f64
+    pub eye: bool
+}
+
+pub const FULL: Drawing = Drawing { bar_from: 6.0, bar_to: 94.0, bar_bottom: 32.0, bar_height: 12.0, gap: 2.4, bird_scale: 1.36, bird_inset: 22.0, eye: true }
+pub const SMALL: Drawing = Drawing { bar_from: 4.0, bar_to: 96.0, bar_bottom: 26.0, bar_height: 17.0, gap: 5.0, bird_scale: 1.72, bird_inset: 24.0, eye: false }
+
+/// The bird on a box of its own: belly at the origin, facing right, about 24 units tall.
+priv fn bird_shape(eye: bool) -> Outline {
+    // Body: one ellipse, tipped up toward the head.
+    let tilt = 0.34
+    let (sin, cos) = (std.f64.sin(tilt), std.f64.cos(tilt))
+    let body = ellipse(Box { x: -12.6, y: -7.4, width: 25.2, height: 14.8 })
+        .each({ p => Xy { x: p.x * cos - p.y * sin, y: p.x * sin + p.y * cos + 7.4 } })
+    // Head: a circle up and forward.
+    let head = ellipse(Box { x: 9.4 - 5.9, y: 16.4 - 5.9, width: 11.8, height: 11.8 })
+    // Beak: a short wedge out of the front of the head.
+    let beak = polygon([Xy { x: 13.6, y: 18.9 }, Xy { x: 20.2, y: 16.6 }, Xy { x: 14.0, y: 14.2 }])
+    // Tail: a straight-edged wedge out of the back, lifted a little.
+    let tail = polygon([Xy { x: -7.0, y: 9.4 }, Xy { x: -22.0, y: 13.6 }, Xy { x: -19.6, y: 9.2 }, Xy { x: -9.6, y: 2.0 }])
+    let bird = join([body, head, beak, tail])
+    if !eye { return bird }
+    // The eye is well inside the head, so it is a hole of its own.
+    bird.with(ellipse(Box { x: 10.9 - 1.4, y: 17.6 - 1.4, width: 2.8, height: 2.8 }).reversed())
+}
+
+/// The bar the bird sits on: the dock itself.
+pub fn Drawing.bar(d: Drawing) -> Outline {
+    pill(Box { x: d.bar_from, y: d.bar_bottom, width: d.bar_to - d.bar_from, height: d.bar_height })
+}
+
+/// The bird as one outline, with its eye as a hole in the full drawing.
+pub fn Drawing.bird(d: Drawing) -> Outline {
+    bird_shape(d.eye).moved(Shift {
+        across: d.bird_scale, up: d.bird_scale, right: d.bar_to - d.bird_inset, rise: d.bar_bottom + d.bar_height + d.gap
+    })
+}
+
+/// Bar and bird together, for one color. They do not touch.
+pub fn Drawing.whole(d: Drawing) -> Outline { d.bird().with(d.bar()) }
+
+/// Puts `box` in the middle of `area`, as large as `fill` of it allows. With `flipped`, y runs down,
+/// as it does on a screen. Parts of the mark keep their places against each other when they share the
+/// box of the whole mark.
+pub fn fit(box: Box, area: Box, fill: f64, flipped: bool) -> Shift {
+    let scale = (area.width / box.width).min(area.height / box.height) * fill
+    let up = if flipped { -scale } else { scale }
+    let from = box.middle()
+    let to = area.middle()
+    Shift { across: scale, up, right: to.x - from.x * scale, rise: to.y - from.y * up }
+}
+
+/// An outline moved into an area by its own bounds.
+pub fn Outline.fitted(o: Outline, area: Box, fill: f64, flipped: bool) -> Outline { o.moved(fit(o.bounds(), area, fill, flipped)) }
+
+/// The plate: one off-black, no gradient.
+pub const PLATE: str = "#161719"
+/// The mark: one warm white.
+pub const MARK_INK: str = "#F4F3EF"
+
+/// One corner of a rounded square with continuous corners, as offsets in units of the radius from the
+/// corner itself: along the edge the line arrives on, then along the edge it leaves on. Three points
+/// make a curve.
+priv const CORNER: [(f64, f64); 9] = [
+    (-1.08849323, 0.0), (-0.86840689, 0.0), (-0.66993427, 0.06549600),
+    (-0.36745999, 0.17605311), (-0.17605311, 0.36745999), (-0.06549600, 0.66993427),
+    (0.0, 0.86840689), (0.0, 1.08849323), (0.0, 1.52866471),
+]
+
+/// A rounded square with continuous corners, the shape of a macOS app icon: the curve starts further
+/// along each edge than a plain rounded rectangle's and eases into the corner. Clockwise from the top
+/// right, y up.
+pub fn squircle(b: Box, radius: f64) -> Outline {
+    let right = b.x + b.width
+    let top = b.y + b.height
+    let steps: Vec<Step> = []
+    push_corner(mut steps, Xy { x: right, y: top }, Xy { x: radius, y: 0.0 }, Xy { x: 0.0, y: -radius })
+    push_corner(mut steps, Xy { x: right, y: b.y }, Xy { x: 0.0, y: -radius }, Xy { x: -radius, y: 0.0 })
+    push_corner(mut steps, Xy { x: b.x, y: b.y }, Xy { x: -radius, y: 0.0 }, Xy { x: 0.0, y: radius })
+    push_corner(mut steps, Xy { x: b.x, y: top }, Xy { x: 0.0, y: radius }, Xy { x: radius, y: 0.0 })
+    steps.push(.Close)
+    Outline { steps }
+}
+
+/// `arrive` and `leave` are the ways the line comes to the corner and goes on, one radius long.
+priv fn push_corner(mut steps: Vec<Step>, corner: Xy, arrive: Xy, leave: Xy) {
+    let start = corner_point(corner, arrive, leave, (-1.52866471, 0.0))
+    steps.push(if steps.len() == 0 { Step.Move(start) } else { Step.Line(start) })
+    for i in 0..3 {
+        steps.push(.Curve(
+            corner_point(corner, arrive, leave, CORNER[3 * i]),
+            corner_point(corner, arrive, leave, CORNER[3 * i + 1]),
+            corner_point(corner, arrive, leave, CORNER[3 * i + 2]),
+        ))
+    }
+}
+
+priv fn corner_point(corner: Xy, arrive: Xy, leave: Xy, offset: (f64, f64)) -> Xy {
+    Xy { x: corner.x + offset.0 * arrive.x + offset.1 * leave.x, y: corner.y + offset.0 * arrive.y + offset.1 * leave.y }
+}
+
+/// The shadow every icon in the Dock has: black, in pixels of the picture's own 1024, whatever size it
+/// is drawn at.
+@derive(Copy, Eq, Show)
+pub struct Shadow {
+    pub down: f64 = 10.0
+    pub blur: f64 = 24.0
+    pub opacity: f64 = 0.3
+}
+
+/// The app icon, y up: the mark in `MARK_INK` on a plate in `PLATE`.
+pub struct Icon {
+    pub plate: Outline
+    pub mark: Outline
+    /// Under the plate.
+    pub shadow: Option<Shadow>
+}
+
+/// The icon drawn into `area`. `rounded` draws the plate on Apple's icon grid (824 of 1024,
+/// continuous corners) with a shadow; without it the plate fills the square, for places that round
+/// the corners themselves. `scale` is how many pixels make a unit of `area`: at 40 pixels and below
+/// the small drawing is used.
+pub fn icon(area: Box, rounded: bool, scale: f64) -> Icon {
+    let d = if area.width.max(area.height) * scale.abs() <= 40.0 { SMALL } else { FULL }
+    let plate = if rounded { Box { x: 100.0, y: 100.0, width: 824.0, height: 824.0 } } else { Box { x: 0.0, y: 0.0, width: 1024.0, height: 1024.0 } }
+    // The mark sits on the plate's middle, a touch above it, as the eye expects.
+    let width = plate.width * (if d.eye { 0.64 } else { 0.78 })
+    let middle = plate.middle()
+    let room = Box { x: middle.x - width / 2.0, y: middle.y - width / 2.0 + plate.height * 0.015, width, height: width }
+    let onto = Shift { across: area.width / 1024.0, up: area.height / 1024.0, right: area.x, rise: area.y }
+    Icon {
+        plate: (if rounded { squircle(plate, 185.4) } else { rectangle(plate) }).moved(onto)
+        mark: d.whole().fitted(room, 1.0, false).moved(onto)
+        shadow: if rounded { Option.Some(Shadow {}) } else { Option.None }
+    }
+}

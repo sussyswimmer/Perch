@@ -1,0 +1,334 @@
+/// Outlines made of straight lines and cubic curves: moving them, their bounds, and joining shapes
+/// into one outline. y runs up, as in the drawings they come from.
+namespace globe
+
+/// One step of an outline. A curve has two control points and its end.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    Move(Xy)
+    Line(Xy)
+    Curve(Xy, Xy, Xy)
+    Close
+}
+
+/// Closed shapes, filled by the non-zero rule: what runs counterclockwise is solid, and a hole runs
+/// clockwise.
+@derive(Eq, Show)
+pub struct Outline {
+    pub steps: Vec<Step>
+}
+
+/// How far the control points of a quarter circle stand out.
+priv const QUARTER: f64 = 0.5522847498307936
+
+/// The point a part of the way from one to another.
+priv fn between(a: Xy, b: Xy, t: f64) -> Xy { Xy { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } }
+
+priv fn apart(a: Xy, b: Xy) -> f64 { std.f64.hypot(a.x - b.x, a.y - b.y) }
+
+/// Scales, then moves, then nothing else: `x * across + right`, `y * up + rise`.
+@derive(Copy, Eq, Show)
+pub struct Shift {
+    pub across: f64 = 1.0
+    pub up: f64 = 1.0
+    pub right: f64 = 0.0
+    pub rise: f64 = 0.0
+}
+
+pub fn Shift.on(s: Shift, p: Xy) -> Xy { Xy { x: p.x * s.across + s.right, y: p.y * s.up + s.rise } }
+
+pub fn Outline.moved(o: Outline, s: Shift) -> Outline { o.each({ p => s.on(p) }) }
+
+fn Outline.each(o: Outline, to: |Xy| -> Xy) -> Outline {
+    Outline { steps: [match step {
+        .Move(p) => Step.Move(to(p))
+        .Line(p) => Step.Line(to(p))
+        .Curve(a, b, p) => Step.Curve(to(a), to(b), to(p))
+        .Close => Step.Close
+    } for step in o.steps] }
+}
+
+/// Both outlines, side by side. They must not overlap: see `join` for shapes that do.
+pub fn Outline.with(o: Outline, other: Outline) -> Outline {
+    let steps = o.steps.clone()
+    for step in other.steps { steps.push(step) }
+    Outline { steps }
+}
+
+pub fn rectangle(b: Box) -> Outline {
+    let right = b.x + b.width
+    let top = b.y + b.height
+    polygon([Xy { x: b.x, y: b.y }, Xy { x: right, y: b.y }, Xy { x: right, y: top }, Xy { x: b.x, y: top }])
+}
+
+priv fn polygon(points: [Xy]) -> Outline {
+    let steps = [if i == 0 { Step.Move(points[i]) } else { Step.Line(points[i]) } for i in 0..points.len()]
+    steps.push(.Close)
+    Outline { steps }
+}
+
+/// An ellipse that fills a box, counterclockwise from its right end.
+pub fn ellipse(b: Box) -> Outline {
+    Outline { steps: [
+        .Move(b.part(1.0, 0.0)),
+        .Curve(b.part(1.0, QUARTER), b.part(QUARTER, 1.0), b.part(0.0, 1.0)),
+        .Curve(b.part(-QUARTER, 1.0), b.part(-1.0, QUARTER), b.part(-1.0, 0.0)),
+        .Curve(b.part(-1.0, -QUARTER), b.part(-QUARTER, -1.0), b.part(0.0, -1.0)),
+        .Curve(b.part(QUARTER, -1.0), b.part(1.0, -QUARTER), b.part(1.0, 0.0)),
+        .Close,
+    ] }
+}
+
+/// A point of a box counted from its middle, where 1 is the right or the upper edge.
+priv fn Box.part(b: Box, across: f64, up: f64) -> Xy {
+    Xy { x: b.x + b.width / 2.0 + across * (b.width / 2.0), y: b.y + b.height / 2.0 + up * (b.height / 2.0) }
+}
+
+/// A box with round ends, `b.height` tall: counterclockwise from the bottom left.
+pub fn pill(b: Box) -> Outline {
+    let r = b.height / 2.0
+    let left = b.x + r
+    let right = b.x + b.width - r
+    let top = b.y + b.height
+    let middle = b.y + r
+    let k = r * QUARTER
+    Outline { steps: [
+        .Move(Xy { x: left, y: b.y }),
+        .Line(Xy { x: right, y: b.y }),
+        .Curve(Xy { x: right + k, y: b.y }, Xy { x: right + r, y: middle - k }, Xy { x: right + r, y: middle }),
+        .Curve(Xy { x: right + r, y: middle + k }, Xy { x: right + k, y: top }, Xy { x: right, y: top }),
+        .Line(Xy { x: left, y: top }),
+        .Curve(Xy { x: left - k, y: top }, Xy { x: left - r, y: middle + k }, Xy { x: left - r, y: middle }),
+        .Curve(Xy { x: left - r, y: middle - k }, Xy { x: left - k, y: b.y }, Xy { x: left, y: b.y }),
+        .Close,
+    ] }
+}
+
+/// One side of a shape. A straight side keeps its control points on the line.
+@derive(Copy, Eq, Show)
+priv struct Side {
+    a: Xy
+    b: Xy
+    c: Xy
+    d: Xy
+    straight: bool
+}
+
+priv fn straight(a: Xy, d: Xy) -> Side { Side { a, b: between(a, d, 1.0 / 3.0), c: between(a, d, 2.0 / 3.0), d, straight: true } }
+
+/// The sides of every shape of an outline, each closed by a straight one where it needs it.
+priv fn Outline.sides(o: Outline) -> Vec<Side> {
+    let out: Vec<Side> = []
+    let start = Xy { x: 0.0, y: 0.0 }
+    let at = start
+    for step in o.steps {
+        match step {
+            .Move(p) => { start = p; at = p }
+            .Line(p) => { out.push(straight(at, p)); at = p }
+            .Curve(b, c, d) => { out.push(Side { a: at, b, c, d, straight: false }); at = d }
+            .Close => { if at != start { out.push(straight(at, start)) }; at = start }
+        }
+    }
+    out
+}
+
+/// The point at `t`, from 0 to 1 along a side.
+priv fn Side.at(s: Side, t: f64) -> Xy { s.cut(t).0.d }
+
+/// The side as two, cut at `t`.
+priv fn Side.cut(s: Side, t: f64) -> (Side, Side) {
+    let ab = between(s.a, s.b, t)
+    let bc = between(s.b, s.c, t)
+    let cd = between(s.c, s.d, t)
+    let abc = between(ab, bc, t)
+    let bcd = between(bc, cd, t)
+    let middle = between(abc, bcd, t)
+    (Side { a: s.a, b: ab, c: abc, d: middle, ..s }, Side { a: middle, b: bcd, c: cd, d: s.d, ..s })
+}
+
+priv fn Side.reversed(s: Side) -> Side { Side { a: s.d, b: s.c, c: s.b, d: s.a, ..s } }
+
+/// A box around points.
+priv fn around(points: [Xy]) -> Box {
+    let low = points[0]
+    let high = points[0]
+    for p in points {
+        low = Xy { x: low.x.min(p.x), y: low.y.min(p.y) }
+        high = Xy { x: high.x.max(p.x), y: high.y.max(p.y) }
+    }
+    Box { x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y }
+}
+
+/// Where a curve along one axis turns back, between 0 and 1.
+priv fn turns(a: f64, b: f64, c: f64, d: f64) -> Vec<f64> {
+    // The slope is p t t + q t + r, times three.
+    let p = d - 3.0 * c + 3.0 * b - a
+    let q = 2.0 * (a - 2.0 * b + c)
+    let r = b - a
+    let inner = q * q - 4.0 * p * r
+    let found: Vec<f64> = []
+    if p.abs() < 0.000000000001 {
+        if q != 0.0 { found.push(-r / q) }
+    } else if inner >= 0.0 {
+        found.push((-q + inner.sqrt()) / (2.0 * p))
+        found.push((-q - inner.sqrt()) / (2.0 * p))
+    }
+    [t for t in found if t > 0.0 && t < 1.0]
+}
+
+/// The smallest box the outline fits in.
+pub fn Outline.bounds(o: Outline) -> Box {
+    let points: Vec<Xy> = []
+    for s in o.sides() {
+        points.push(s.a)
+        points.push(s.d)
+        if s.straight { continue }
+        for t in turns(s.a.x, s.b.x, s.c.x, s.d.x) { points.push(s.at(t)) }
+        for t in turns(s.a.y, s.b.y, s.c.y, s.d.y) { points.push(s.at(t)) }
+    }
+    if points.len() == 0 { return Box { x: 0.0, y: 0.0, width: 0.0, height: 0.0 } }
+    around(points)
+}
+
+/// A place where two sides meet, as how far along each of them.
+@derive(Copy, Eq, Show)
+priv struct Meet {
+    at: f64
+    other: f64
+}
+
+priv fn meet(s: Side, other: Side) -> Vec<Meet> {
+    let out: Vec<Meet> = []
+    push_meets(mut out, s, 0.0, 1.0, other, 0.0, 1.0)
+    out
+}
+
+/// Halves the longer side as long as the boxes around both overlap, until they are next to nothing.
+priv fn push_meets(mut out: Vec<Meet>, s: Side, from: f64, to: f64, other: Side, other_from: f64, other_to: f64) {
+    let a = around([s.a, s.b, s.c, s.d])
+    let b = around([other.a, other.b, other.c, other.d])
+    if a.x > b.x + b.width || b.x > a.x + a.width || a.y > b.y + b.height || b.y > a.y + a.height { return }
+    let size = std.f64.hypot(a.width, a.height)
+    let other_size = std.f64.hypot(b.width, b.height)
+    if size < 0.0000000001 && other_size < 0.0000000001 {
+        let t = (from + to) / 2.0
+        let u = (other_from + other_to) / 2.0
+        // The same meeting is found from every small box that touches it.
+        if !out.any({ m => (m.at - t).abs() < 0.0000001 && (m.other - u).abs() < 0.0000001 }) { out.push(Meet { at: t, other: u }) }
+        return
+    }
+    if size >= other_size {
+        let (first, second) = s.cut(0.5)
+        let half = (from + to) / 2.0
+        push_meets(mut out, first, from, half, other, other_from, other_to)
+        push_meets(mut out, second, half, to, other, other_from, other_to)
+    } else {
+        let (first, second) = other.cut(0.5)
+        let half = (other_from + other_to) / 2.0
+        push_meets(mut out, s, from, to, first, other_from, half)
+        push_meets(mut out, s, from, to, second, half, other_to)
+    }
+}
+
+/// True when a shape goes around a point. Counted in small straight steps along its sides, so the
+/// point must not be right at the edge.
+priv fn holds(shape: [Side], p: Xy) -> bool {
+    let turned = 0.0
+    for s in shape {
+        let steps: u64 = if s.straight { 1 } else { 64 }
+        let last = s.a
+        for i in 1..=steps {
+            let next = s.at(i.to_f64() / steps.to_f64())
+            let cross = (last.x - p.x) * (next.y - p.y) - (last.y - p.y) * (next.x - p.x)
+            let along = (last.x - p.x) * (next.x - p.x) + (last.y - p.y) * (next.y - p.y)
+            turned += std.f64.atan2(cross, along)
+            last = next
+        }
+    }
+    turned.abs() > std.f64.PI
+}
+
+/// Twice the area, above 0 for a shape that runs counterclockwise.
+priv fn area(shape: [Side]) -> f64 {
+    let sum = 0.0
+    for s in shape { sum += s.a.x * s.d.y - s.d.x * s.a.y }
+    sum
+}
+
+/// Single shapes as one outline around all of them, without the lines inside. Every shape must
+/// overlap the ones it touches by more than an edge.
+pub fn join(shapes: [Outline]) -> Outline {
+    let solid: Vec<Vec<Side>> = []
+    for shape in shapes {
+        let sides = shape.sides()
+        solid.push(if area(sides) >= 0.0 { sides } else { [sides[sides.len() - 1 - i].reversed() for i in 0..sides.len()] })
+    }
+    let kept: Vec<Side> = []
+    for i in 0..solid.len() {
+        for side in solid[i] {
+            for piece in side.pieces(i, solid) {
+                let middle = piece.at(0.5)
+                let hidden = false
+                for j in 0..solid.len() { hidden = hidden || (j != i && holds(solid[j], middle)) }
+                if !hidden { kept.push(piece) }
+            }
+        }
+    }
+    chain(move kept)
+}
+
+/// A side of shape `own`, cut wherever it meets a side of another shape.
+priv fn Side.pieces(s: Side, own: u64, shapes: [Vec<Side>]) -> Vec<Side> {
+    let cuts: Vec<f64> = []
+    for j in 0..shapes.len() {
+        if j == own { continue }
+        for other in shapes[j] { for m in meet(s, other) { cuts.push(m.at) } }
+    }
+    cuts.sort_by({ a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } })
+    let out: Vec<Side> = []
+    let rest = s
+    let done = 0.0
+    for t in cuts {
+        if t - done < 0.0000001 || t > 0.9999999 { continue }
+        let (piece, after) = rest.cut((t - done) / (1.0 - done))
+        out.push(piece)
+        rest = after
+        done = t
+    }
+    out.push(rest)
+    out
+}
+
+/// Sides put in order, each next one starting where the last one ended.
+priv fn chain(move sides: Vec<Side>) -> Outline {
+    let steps: Vec<Step> = []
+    loop {
+        let first = sides.pop() catch { _ => break }
+        steps.push(.Move(first.a))
+        let side = first
+        loop {
+            let home = apart(side.d, first.a) < 0.000001
+            steps.push(side.step(if home { first.a } else { side.d }))
+            if home { break }
+            let .Some(next) = sides.find_index({ s => apart(s.a, side.d) < 0.000001 }) else { break }
+            side = sides.swap_remove(next) catch { _ => break }
+        }
+        steps.push(.Close)
+    }
+    Outline { steps }
+}
+
+/// The side as a step that ends at `to`.
+priv fn Side.step(s: Side, to: Xy) -> Step { if s.straight { Step.Line(to) } else { Step.Curve(s.b, s.c, to) } }
+
+/// The outline running the other way around, to be a hole.
+fn Outline.reversed(o: Outline) -> Outline {
+    let sides = o.sides()
+    let steps: Vec<Step> = [.Move(sides[sides.len() - 1].d)]
+    for i in 0..sides.len() {
+        let s = sides[sides.len() - 1 - i].reversed()
+        steps.push(s.step(s.d))
+    }
+    steps.push(.Close)
+    Outline { steps }
+}

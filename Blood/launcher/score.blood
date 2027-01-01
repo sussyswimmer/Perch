@@ -1,0 +1,30 @@
+/// How well the name of a row answers what was typed.
+namespace launcher
+
+/// A higher number is a better match, and nothing means no match. `query` is in lower case already.
+pub fn score(query: str, title: str, keywords: [str], alias: Option<str>) -> Option<i64> {
+    if query == "" { return .None }
+    if alias is .Some(a) && a != "" {
+        if same(a, query) { return .Some(200) }
+        if starts(a, query) { return .Some(140) }
+    }
+    let name = lower(title)
+    if same(name, query) { return .Some(120) }
+    if starts(name, query) { return .Some(100) }
+    let parts = words(name, { c => c == " " || c == "-" || c == ":" || c == "." })
+    if parts.any({ w => starts(w, query) }) { return .Some(80) }
+    let length = count(query)
+    // "vsc" for Visual Studio Code.
+    if length >= 2 && starts(std.text.join([first(w, 1) for w in parts], ""), query) { return .Some(70) }
+    if keywords.any({ k => starts(k, query) }) { return .Some(60) }
+    if length >= 2 && holds(name, query) { return .Some(50) }
+    // The letters in order with others between them: "sfri" for Safari.
+    if length >= 3 && in_order(query, name) { .Some(30) } else { .None }
+}
+
+priv fn in_order(query: str, name: str) -> bool {
+    let wanted = letters(query)
+    let found: u64 = 0
+    for c in letters(name) { if found < wanted.len() && same(c, wanted[found]) { found += 1 } }
+    found == wanted.len()
+}

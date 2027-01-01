@@ -1,0 +1,124 @@
+/// What one app left, and how sure that is.
+namespace cleaner
+
+const TOOL: str = "/Applications/Tool.app"
+
+/// Tool and what the system knows about it.
+fn tool_mac() -> Answers {
+    let a = said("/usr/bin/systemextensionsctl list", "2 extension(s)\n*\t*\tABCDE12345\tcom.maker.tool.net (1.0/1)\tTool Network\t[activated enabled]\n*\t*\tZZZZZ99999\tcom.other.ext (1/1)\tOther\t[x]\n")
+    a.signers.insert(TOOL.clone(), Signer { team: .Some("ABCDE12345") })
+    a
+}
+
+fn left_by_tool(c: Context) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let apps = build_index(c)
+    if find_app("COM.maker.TOOL", c, apps) is .Some(app) { leftovers_of(app, c, apps) } else { [] }
+}
+
+/// The parts of an app in short: + when ticked, the title and the path, and why it is not ticked.
+fn parts_in_short(rows: [Item]) -> Vec<str> { ["${if r.chosen { "+" } else { "-" }} ${r.title}: ${r.detail}${if r.note() is .Some((_, why)) { " ($why)" } else { "" }}" for r in rows] }
+
+test "an app's parts: what carries its identifier is ticked, the rest says why not" {
+    provide { std.sys.MemFs, Mac.Test(tool_mac()), Stop.Never } {
+        app_at(TOOL, "com.maker.Tool", "Tool")?
+        let L = "$HOME/Library"
+        make("$L/Application Support/com.maker.Tool/x")?
+        make("$L/Application Support/Tool/x")?
+        make("$L/Application Support/com.maker.ToolX/x")?
+        for name in ["com.maker.Tool.shared", "group.com.maker.tool", "ABCDE12345.any", "ABCDE12346.any", "x.com.maker.tool", "xcom.maker.tool"] { std.sys.Fs.make_dir_all("$L/Group Containers/$name")? }
+        agent("$L/LaunchAgents/by-label.plist", "com.maker.Tool.agent", "/opt/x")?
+        agent("$L/LaunchAgents/by-program.plist", "other", "$TOOL/Contents/MacOS/Tool")?
+        agent("$L/LaunchAgents/not.plist", "com.maker.Toolbox", "/Applications/Tool.app2/x")?
+        make("/Library/PrivilegedHelperTools/com.maker.helper")?
+        make("/Library/PrivilegedHelperTools/com.makers.helper")?
+        let rows = left_by_tool(at_home([]))
+        assert rows[0].path == TOOL
+        // A folder gives its names in any order.
+        assert sorted(parts_in_short(rows)) == sorted([
+            "+ Tool.app: /Applications/Tool.app"
+            "+ Its data: ~/Library/Application Support/com.maker.Tool"
+            "+ Shared data: ~/Library/Group Containers/ABCDE12345.any"
+            "+ Shared data: ~/Library/Group Containers/com.maker.Tool.shared"
+            "+ Shared data: ~/Library/Group Containers/group.com.maker.tool"
+            "+ Shared data: ~/Library/Group Containers/x.com.maker.tool"
+            "+ Starts at login: ~/Library/LaunchAgents/by-label.plist"
+            "+ Starts at login: ~/Library/LaunchAgents/by-program.plist"
+            "- Its data: ~/Library/Application Support/Tool (Matched by name only)"
+            "- Helper: /Library/PrivilegedHelperTools/com.maker.helper (Needs an administrator)"
+            "- Tool Network: com.maker.tool.net (Remove it in System Settings > General > Login Items & Extensions)"
+        ])
+        // What the user skips is not listed.
+        assert !left_by_tool(at_home(["$L/Group Containers"])).any({ r => r.title == "Shared data" })
+    }
+}
+
+test "an identifier that is a way to another folder names nothing" {
+    for id in ["../../Documents", "../../Documents/", "x/../../../Documents", "../../Library/../Documents", "com.maker.Tool/../../../Documents"] {
+        provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+            app_at(TOOL, id, "Tool")?
+            make("$HOME/Documents/letter")?
+            make("$HOME/Documents.savedState/letter")?
+            for folder in ["Application Support/x", "Application Support/com.maker.Tool", "Caches", "Containers", "HTTPStorages", "WebKit", "Logs", "Application Scripts", "Saved Application State", "Preferences", "Cookies"] { std.sys.Fs.make_dir_all("$HOME/Library/$folder")? }
+            let c = at_home([])
+            let apps = build_index(c)
+            let rows = leftovers_of(find_app(id, c, apps).get()?, c, apps)
+            assert paths_of(rows) == [TOOL]
+        }
+    }
+}
+
+test "another app of the maker keeps what both may use" {
+    provide { std.sys.MemFs, Mac.Test(tool_mac()), Stop.Never } {
+        app_at(TOOL, "com.maker.Tool", "Tool")?
+        app_at("/Applications/Second.app", "com.maker.Second", "Second")?
+        make("/Library/PrivilegedHelperTools/com.maker.helper")?
+        make("/Library/PrivilegedHelperTools/com.maker.tool.helper")?
+        assert parts_in_short(left_by_tool(at_home([]))) == [
+            "+ Tool.app: /Applications/Tool.app"
+            "- Helper: /Library/PrivilegedHelperTools/com.maker.tool.helper (Needs an administrator)"
+            "- Tool Network: com.maker.tool.net (Remove it in System Settings > General > Login Items & Extensions)"
+        ]
+    }
+}
+
+test "a copy the Mac knows of elsewhere leaves only the app ticked, unless it is in the Trash or gone" {
+    let a = tool_mac()
+    a.apps = [("com.maker.Tool", TOOL), ("com.maker.tool", "$HOME/.Trash/Tool.app"), ("com.maker.Tool", "/gone/Tool.app"), ("com.maker.Tool", "/Applications/Link.app")]
+    provide { std.sys.MemFs, Mac.Test(a), Stop.Never } {
+        app_at(TOOL, "com.maker.Tool", "Tool")?
+        app_at("$HOME/.Trash/Tool.app", "com.maker.Tool", "Tool")?
+        std.sys.Fs.symlink(TOOL, "/Applications/Link.app")?
+        make("$HOME/Library/Caches/com.maker.Tool/x")?
+        let c = at_home([])
+        let apps = build_index(c)
+        let app = find_app("com.maker.Tool", c, apps).get()?
+        assert copies_of(app, c, apps) == []
+        a.apps.push(("com.maker.Tool", "$HOME/Downloads/Tool.app"))
+        app_at("$HOME/Downloads/Tool.app", "com.maker.Tool", "Tool")?
+        provide { Mac.Test(a) } {
+            assert copies_of(app, c, apps) == ["$HOME/Downloads/Tool.app"]
+            let rows = leftovers_of(app, c, apps)
+            assert parts_in_short(rows[0..2]) == ["+ Tool.app: /Applications/Tool.app", "- Cache: ~/Library/Caches/com.maker.Tool (Used by the other copy too: ~/Downloads/Tool.app)"]
+        }
+    }
+}
+
+test "an app outside the app folders is found only on the real Mac" {
+    provide { std.sys.MemFs, Mac.Test(Answers { apps: [("com.maker.Tool", "/Users/you/Tool.app")] }), Stop.Never } {
+        app_at("$HOME/Tool.app", "com.maker.Tool", "Tool")?
+        let none = index_of([], [], false)
+        assert (find_app("com.maker.Tool", at_home([]), none).get()?).path == "$HOME/Tool.app"
+        assert find_app("com.maker.Tool", fake_context("/fx", .None, TODAY), none).is_none() && find_app("com.maker.None", at_home([]), none).is_none()
+    }
+}
+
+test "other apps' containers are not looked into without Full Disk Access" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        for folder in ["Containers", "Caches"] { make("$HOME/Library/$folder/com.gone.Thing/x")? }
+        make("$HOME/Library/Safari/x")?
+        provide { Shut(["$HOME/Library/Safari"]) } {
+            let rows = rows_of(.Leftovers, at_home([]))
+            assert notes_of(rows) == ["Thing | ~/Library/Caches/com.gone.Thing | 4096 | -", "Thing | ~/Library/Containers/com.gone.Thing | 0 | Needs Full Disk Access"]
+        }
+    }
+}

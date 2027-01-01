@@ -1,0 +1,305 @@
+/// Daylight as it runs: what shows now, when to look again, and what to do when a range ends. It sets
+/// no timer and writes no file itself. Every change adds what it wants done to a list of asks, and the
+/// two alarms say when to call `ring`.
+namespace daylight
+
+/// The clock of the Mac at one moment.
+pub struct Clock {
+    pub t: std.time.Timestamp
+    pub zone: time.TimeZone
+    /// True when the clock counts to 24.
+    pub twenty_four: bool = false
+}
+
+/// What an alarm is for.
+@derive(Copy, Eq, Show)
+pub enum Ring {
+    /// The next whole minute while a range is going, then once a minute.
+    Minute
+    /// The next start, while none is going.
+    Start
+    /// The exact end, once less than a minute is left.
+    End
+}
+
+@derive(Copy, Eq, Show)
+pub struct Alarm {
+    pub ring: Ring
+    pub at: std.time.Timestamp
+    /// Seconds until it rings again. 0 is once.
+    pub every: i64 = 0
+    /// Seconds it may be late, to save power.
+    pub tolerance: i64 = 1
+}
+
+/// What Daylight wants done.
+@derive(Eq, Show)
+pub enum Ask {
+    /// Save under `SETTINGS_KEY`.
+    SaveSettings { json: str }
+    /// Save under `ONE_OFFS_KEY`.
+    SaveOneOffs { json: str }
+    /// Save under `LAST_ENDED_KEY`.
+    SaveLastEnded { key: str }
+    /// Post `ENDED_NAME` to every app, with the name and the id of the range.
+    TellEnded { name: str, id: str }
+    /// Show a notice with `NOTICE_SYMBOL` for `NOTICE_SECONDS`.
+    Notice { title: str, detail: str }
+    /// Run a shortcut of the Shortcuts app.
+    RunShortcut { name: str }
+    /// Write `FILE_NAME` in the folder of Perch, for a shortcut to read.
+    WriteFile { json: str }
+    /// Draw the menu bar item again, or take it away.
+    DrawMenuBar
+}
+
+pub const SETTINGS_KEY: str = "daylight.settings"
+pub const ONE_OFFS_KEY: str = "daylight.oneOffs"
+pub const LAST_ENDED_KEY: str = "daylight.lastEnded"
+pub const ENDED_NAME: str = "dev.perch.Perch.daylightEnded"
+pub const FILE_NAME: str = "daylight.json"
+pub const NOTICE_SYMBOL: str = "sun.horizon.fill"
+pub const NOTICE_SECONDS: i64 = 4
+
+/// An end the Mac slept through longer ago than this is noted, not announced.
+const LATEST_NEWS: f64 = 900.0
+
+/// An alarm rings a hair after its moment, so the clock already reads the new minute or the end.
+const HAIR_NS: i64 = 50_000_000
+
+@derive(Eq, Show)
+pub struct Watch {
+    pub settings: Settings
+    pub one_offs: Vec<OneOff>
+    pub now: Option<Now> = .None
+    /// When the next range starts, and its name.
+    pub next: Option<std.time.Timestamp> = .None
+    pub next_name: Option<str> = .None
+    /// The minute tick, or the one alarm for the next start.
+    pub alarm: Option<Alarm> = .None
+    pub end_alarm: Option<Alarm> = .None
+    /// True once `start` has run. The alarms, the menu bar item and the file exist only then, so a
+    /// snapshot run never touches them.
+    pub running: bool = false
+    /// True while it shows a made up day. Nothing is saved then.
+    pub demo: bool = false
+    /// The last end that was announced, so a wake from sleep does not announce it again.
+    last_ended: str
+    last_file: str = ""
+}
+
+/// What a view shows: the range in progress, or what comes next, or that Daylight is off.
+@derive(Eq, Show)
+pub struct State {
+    pub off: bool = false
+    pub now: Option<Now> = .None
+    pub next_name: Option<str> = .None
+    pub next: Option<std.time.Timestamp> = .None
+    /// The end of the next range, when it is known, so an idle tile can size its dots.
+    pub next_end: Option<std.time.Timestamp> = .None
+}
+
+/// Takes up what was saved. Nothing runs until `start`.
+pub fn Watch.open(settings: Settings, one_offs: [OneOff], last_ended: str, clock: Clock, mut out: Vec<Ask>) -> Watch {
+    let w = Watch { settings: settings.clone(), one_offs: one_offs.to_vec(), last_ended: last_ended.clone() }
+    w.apply(clock, mut out)
+    w
+}
+
+/// Starts keeping the numbers up to date. Called once at launch.
+pub fn Watch.start(mut w: Watch, clock: Clock, mut out: Vec<Ask>) {
+    if w.running || w.demo { return }
+    w.running = true
+    w.apply(clock, mut out)
+}
+
+/// Works out the range in progress and the next start again, and sets the alarms for what comes next.
+/// Called when the clock, the zone or the day changes, and when the Mac wakes or is unlocked, as an
+/// alarm does not count the time the Mac sleeps.
+pub fn Watch.apply(mut w: Watch, clock: Clock, mut out: Vec<Ask>) {
+    w.alarm = .None
+    w.end_alarm = .None
+    if w.demo { return }
+    // One-off ranges that are over are dropped.
+    let live = [o.clone() for o in w.one_offs if o.end.ns > clock.t.ns]
+    if live.len() != w.one_offs.len() {
+        w.one_offs = live
+        out.push(.SaveOneOffs { json: write_one_offs(w.one_offs) })
+    }
+    if w.settings.enabled {
+        w.refresh(clock, mut out)
+        if w.running { w.schedule(clock) }
+    } else {
+        w.now = .None
+        w.next = .None
+        w.next_name = .None
+    }
+    if w.running {
+        w.write_file(mut out)
+        out.push(.DrawMenuBar)
+    }
+}
+
+/// An alarm rang. `awake` is false while nobody can see the numbers.
+pub fn Watch.ring(mut w: Watch, ring: Ring, clock: Clock, awake: bool, mut out: Vec<Ask>) {
+    match ring {
+        .Start => w.apply(clock, mut out)
+        .End => {
+            w.end_alarm = .None
+            w.apply(clock, mut out)
+        }
+        .Minute => {
+            if awake { w.apply(clock, mut out); return }
+            if w.alarm is .Some(a) && a.every > 0 {
+                let missed = std.num.max(0, (clock.t.ns - a.at.ns) / 1_000_000_000 / a.every)
+                w.alarm = .Some(Alarm { at: std.time.Timestamp { ns: a.at.ns + (missed + 1) * a.every * 1_000_000_000 }, ..a })
+            }
+            // Nobody sees the numbers, but the end still has to be on time.
+            if w.now is .Some(now) && seconds_between(clock.t, now.end) < 61.0 { w.arm_end(now.end) }
+        }
+    }
+}
+
+/// Takes new settings, saves them and works everything out again.
+pub fn Watch.change(mut w: Watch, settings: Settings, clock: Clock, mut out: Vec<Ask>) {
+    if settings == w.settings { return }
+    w.settings = settings.clone()
+    if w.demo { return }
+    out.push(.SaveSettings { json: write_settings(settings) })
+    w.apply(clock, mut out)
+}
+
+/// Takes a new list of one-off ranges.
+pub fn Watch.change_one_offs(mut w: Watch, list: [OneOff], clock: Clock, mut out: Vec<Ask>) {
+    if list == w.one_offs { return }
+    w.one_offs = list.to_vec()
+    if w.demo { return }
+    out.push(.SaveOneOffs { json: write_one_offs(list) })
+    w.apply(clock, mut out)
+}
+
+/// Does what a `perch://daylight` link asks. `id` names the range an `add` makes.
+pub fn Watch.follow(mut w: Watch, link: Link, id: str, clock: Clock, mut out: Vec<Ask>) {
+    if w.demo { return }
+    match link.outcome(w.settings.ranges, w.one_offs, id, clock.zone, clock.t) {
+        .NewRanges { ranges } => w.change(Settings { ranges, ..w.settings.clone() }, clock, mut out)
+        .NewOneOffs { list } => w.change_one_offs(list, clock, mut out)
+        .Complaint { detail } => out.push(.Notice { title: "Daylight did not follow the link", detail })
+        .Nothing => {}
+    }
+}
+
+priv fn Watch.refresh(mut w: Watch, clock: Clock, mut out: Vec<Ask>) {
+    let found = current(clock.zone, clock.t, w.settings.ranges, w.one_offs)
+    // The range shown before has reached its end. One the user switched off never gets here: its end
+    // is still ahead.
+    if w.now is .Some(old) && clock.t.ns >= old.end.ns {
+        let goes_on = match found { .Some(f) => f.range == old.range && f.end.ns == old.end.ns, .None => false }
+        if !goes_on { w.finished(old, clock, mut out) }
+    }
+    w.now = found
+    let coming = upcoming(clock.zone, clock.t, w.settings.ranges, w.one_offs)
+    w.next = match coming { .Some(o) => .Some(o.start), .None => .None }
+    w.next_name = match coming { .Some(o) => .Some(o.name.clone()), .None => .None }
+}
+
+priv fn Watch.schedule(mut w: Watch, clock: Clock) {
+    if w.now is .Some(now) {
+        w.alarm = .Some(Alarm { ring: .Minute, at: hair_after(next_minute(clock.zone, clock.t)), every: 60 })
+        if seconds_between(clock.t, now.end) < 61.0 { w.arm_end(now.end) }
+    } else if w.next is .Some(next) {
+        w.alarm = .Some(Alarm { ring: .Start, at: hair_after(next) })
+    }
+}
+
+priv fn Watch.arm_end(mut w: Watch, end: std.time.Timestamp) {
+    if w.end_alarm is .None { w.end_alarm = .Some(Alarm { ring: .End, at: hair_after(end), tolerance: 0 }) }
+}
+
+priv fn hair_after(t: std.time.Timestamp) -> std.time.Timestamp { std.time.Timestamp { ns: t.ns + HAIR_NS } }
+
+priv fn Watch.finished(mut w: Watch, old: Now, clock: Clock, mut out: Vec<Ask>) {
+    let key = "${old.range}@${unix(old.end)}"
+    if key == w.last_ended { return }
+    w.last_ended = key.clone()
+    out.push(.SaveLastEnded { key })
+    if seconds_between(old.end, clock.t) >= LATEST_NEWS { return }
+    out.push(.TellEnded { name: old.name.clone(), id: old.range.clone() })
+    if w.settings.notice_at_end { out.push(.Notice { title: "${old.name} is over", detail: w.after_line(clock) }) }
+    if w.settings.ranges.find(|r| r.id == old.range) is .Some(range) && range.shortcut_at_end != "" {
+        out.push(.RunShortcut { name: range.shortcut_at_end.clone() })
+    }
+}
+
+/// What follows an end, for the notice: the range that has begun, or the next one today.
+priv fn Watch.after_line(w: Watch, clock: Clock) -> str {
+    if current(clock.zone, clock.t, w.settings.ranges, w.one_offs) is .Some(going) { return "Now: ${going.name}" }
+    if upcoming(clock.zone, clock.t, w.settings.ranges, w.one_offs) is .Some(coming) && same_day(clock.zone, coming.start, clock.t) {
+        return "Next: ${coming.name} ${clock_text(clock.zone, coming.start, clock.twenty_four)}"
+    }
+    "Nothing more today"
+}
+
+/// The progress as a shortcut reads it: Get File, then Get Dictionary.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Progress {
+    active: bool
+    @std.Json(omit_empty) end: Option<str>
+    /// As the number is written: 0 and 1 without a point.
+    @std.Json(raw: true, omit_empty: true) fraction: str
+    @std.Json(omit_empty) left_minutes: Option<i64>
+    @std.Json(omit_empty) name: Option<str>
+    @std.Json(omit_empty) next: Option<str>
+    @std.Json(omit_empty) next_name: Option<str>
+    @std.Json(omit_empty) start: Option<str>
+}
+
+priv fn Watch.write_file(mut w: Watch, mut out: Vec<Ask>) {
+    let p = Progress { active: false, end: .None, fraction: "", left_minutes: .None, name: .None, next: .None, next_name: .None, start: .None }
+    if w.now is .Some(now) {
+        p.active = true
+        p.name = .Some(now.name.clone())
+        let percent = (now.fraction * 100.0).round()
+        p.fraction = if percent == 0.0 || percent == 100.0 { "${(percent / 100.0).to_i64()}" } else { "${percent / 100.0}" }
+        p.left_minutes = .Some(now.whole_minutes(true))
+        p.start = .Some(whole_second(now.start))
+        p.end = .Some(whole_second(now.end))
+    }
+    if w.next is .Some(next) && w.next_name is .Some(name) {
+        p.next = .Some(whole_second(next))
+        p.next_name = .Some(name.clone())
+    }
+    // A slash is written the way Foundation writes it.
+    let json = std.text.replace(std.json.encode(p), "/", "\\/")
+    if json == w.last_file { return }
+    w.last_file = json.clone()
+    out.push(.WriteFile { json })
+}
+
+/// An instant as "2026-06-01T13:00:00Z".
+priv fn whole_second(t: std.time.Timestamp) -> str { std.time.format_rfc3339(at_unix(unix(t))) }
+
+/// What a view shows: the range in progress, or one range alone when a tile is pinned to it.
+pub fn Watch.state(w: Watch, pinned: Option<str>, clock: Clock) -> State {
+    if !w.settings.enabled { return State { off: true } }
+    let range: Option<Range> = .None
+    if pinned is .Some(id) && !w.demo { range = w.settings.ranges.find(|r| r.id == id) }
+    let .Some(one) = range else { return State { now: w.now.clone(), next_name: w.next_name.clone(), next: w.next } }
+    let alone = [one.clone()]
+    let now = current(clock.zone, clock.t, alone, [])
+    match upcoming(clock.zone, clock.t, alone, []) {
+        .Some(o) => State { now, next_name: .Some(o.name.clone()), next: .Some(o.start), next_end: .Some(o.end) }
+        .None => State { now, next_name: .Some(one.name.clone()) }
+    }
+}
+
+/// A fixed workday at 63 percent with a gym session next, for snapshots. Nothing is saved.
+pub fn Watch.show_demo(mut w: Watch, clock: Clock) {
+    w.demo = true
+    let today = start_of_day(clock.zone, clock.t)
+    let start = at_clock(clock.zone, today, 9, 0) ?? today
+    let end = at_clock(clock.zone, today, 17, 30) ?? today
+    w.now = .Some(Now { range: "demo", name: "Workday", start, end, fraction: 0.63 })
+    w.next = at_clock(clock.zone, today, 18, 30)
+    w.next_name = .Some("Gym")
+}

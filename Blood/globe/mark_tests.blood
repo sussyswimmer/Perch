@@ -1,0 +1,83 @@
+/// The logo: its parts, their sizes, and the shapes they are joined from.
+namespace globe
+
+/// True when two boxes are the same to a hundred millionth.
+fn same(a: Box, b: Box) -> bool {
+    let d = (a.x - b.x).abs() + (a.y - b.y).abs() + (a.width - b.width).abs() + (a.height - b.height).abs()
+    d < 0.00000002
+}
+
+fn box(x: f64, y: f64, width: f64, height: f64) -> Box { Box { x, y, width, height } }
+
+/// How many separate outlines there are.
+fn loops(o: Outline) -> u64 {
+    let n: u64 = 0
+    for step in o.steps { if step is .Move(_) { n += 1 } }
+    n
+}
+
+test "the mark has the size it was drawn at" {
+    assert same(FULL.bar().bounds(), box(6.0, 32.0, 88.0, 12.0))
+    assert same(FULL.bird().bounds(), box(42.08, 45.386380139, 57.392, 31.341619861))
+    assert same(SMALL.bird().bounds(), box(34.16, 46.718069, 72.584, 39.637931))
+    assert same(FULL.whole().bounds(), box(6.0, 32.0, 93.472, 44.728))
+    assert same(SMALL.whole().bounds(), box(4.0, 26.0, 102.744, 60.356))
+}
+
+test "the bird is one outline, with an eye in the full drawing" {
+    assert loops(FULL.bird()) == 2
+    assert loops(SMALL.bird()) == 1
+    assert loops(FULL.whole()) == 3
+}
+
+test "shapes that overlap become one outline" {
+    let cross = join([rectangle(box(0.0, 1.0, 3.0, 1.0)), rectangle(box(1.0, 0.0, 1.0, 3.0))])
+    assert loops(cross) == 1
+    assert same(cross.bounds(), box(0.0, 0.0, 3.0, 3.0))
+    // Twelve sides, and the step that starts and the one that closes them.
+    assert cross.steps.len() == 14
+}
+
+test "shapes apart stay apart" {
+    let two = join([rectangle(box(0.0, 0.0, 1.0, 1.0)), ellipse(box(5.0, 0.0, 2.0, 2.0))])
+    assert loops(two) == 2
+    assert same(two.bounds(), box(0.0, 0.0, 7.0, 2.0))
+}
+
+test "the bounds of a curve are those of the line and not of its control points" {
+    assert same(ellipse(box(-1.0, 2.0, 6.0, 3.0)).bounds(), box(-1.0, 2.0, 6.0, 3.0))
+    let hump = Outline { steps: [.Move(Xy { x: 0.0, y: 0.0 }), .Curve(Xy { x: 0.0, y: 4.0 }, Xy { x: 4.0, y: 4.0 }, Xy { x: 4.0, y: 0.0 }), .Close] }
+    assert same(hump.bounds(), box(0.0, 0.0, 4.0, 3.0))
+}
+
+test "the mark is put in the middle of a view" {
+    let o = FULL.whole().fitted(box(0.0, 0.0, 50.0, 40.0), 1.0, true)
+    let b = o.bounds()
+    assert (b.width - 50.0).abs() < 0.000001
+    assert (b.middle().x - 25.0).abs() < 0.000001 && (b.middle().y - 20.0).abs() < 0.000001
+    // The bar is at the bottom of a view whose y runs down.
+    let bar = FULL.bar().moved(fit(FULL.whole().bounds(), box(0.0, 0.0, 50.0, 40.0), 1.0, true)).bounds()
+    assert bar.middle().y > 20.0
+}
+
+test "the icon leaves room around its plate, and small icons use the small drawing" {
+    let large = icon(box(0.0, 0.0, 1024.0, 1024.0), true, 1.0)
+    assert same(large.plate.bounds(), box(100.0, 100.0, 824.0, 824.0))
+    assert same(large.mark.bounds(), box(248.32, 398.184471071, 527.36, 252.351057857))
+    assert loops(large.mark) == 3
+    assert large.shadow is .Some(_)
+    let small = icon(box(3.0, 4.0, 40.0, 40.0), false, 1.0)
+    assert same(small.plate.bounds(), box(3.0, 4.0, 40.0, 40.0))
+    assert loops(small.mark) == 2
+    assert small.shadow is .None
+    // The same 40 points on a Retina screen are 80 pixels.
+    assert loops(icon(box(0.0, 0.0, 40.0, 40.0), false, 2.0).mark) == 3
+}
+
+test "the corners of the plate are continuous" {
+    let o = squircle(box(0.0, 0.0, 100.0, 100.0), 20.0)
+    assert same(o.bounds(), box(0.0, 0.0, 100.0, 100.0))
+    assert o.steps.len() == 17
+    let .Move(first) = o.steps[0] else { assert false; return }
+    assert (first.x - 69.4267058).abs() < 0.0000001 && first.y == 100.0
+}
