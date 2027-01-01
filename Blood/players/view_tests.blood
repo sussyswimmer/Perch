@@ -1,0 +1,155 @@
+/// What the windows, the tab and the pane draw, and what a hand on them asks for.
+namespace players
+
+priv struct Seen { t: Play, now: tracks.Now, lyrics: bool = false, heard: Vec<Msg> = [] }
+
+priv fn seen(loaded: bool = true) -> Seen {
+    let t = play()
+    t.s = State.demo(t.w)
+    Seen { t, now: if loaded { tracks.Now { queue: true, ..tracks.demo_now(1_000.0, .None) } } else { tracks.Now {} } }
+}
+
+priv fn draws(win: Win, s: Seen, mut v: ui.View<Msg>) {
+    draw(win, s.t.s, s.t.p, s.t.w, Playing { now: s.now.clone(), lyrics: s.lyrics }, film.Pictures {}, mut v, { move m => m }, { mut v, _room => film.words(mut v, "x", "queue", 12.0, film.RAISED) }, { _last, mut v, _room => film.words(mut v, "x", "week", 12.0, film.RAISED) })
+}
+priv fn big(s: Seen, mut v: ui.View<Msg>) { draws(.Player, s, mut v) }
+priv fn small(s: Seen, mut v: ui.View<Msg>) { draws(.Float, s, mut v) }
+priv fn locked(s: Seen, mut v: ui.View<Msg>) { draws(.Lock, s, mut v) }
+priv fn sounds(s: Seen, mut v: ui.View<Msg>) { tab(TAB, s.t.s, s.t.p, s.t.w, film.Pictures {}, mut v, { move m => m }, { _id, _on => Msg.Look }, { _pane => Msg.Close }) }
+
+priv fn hears(mut s: Seen, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { s.heard.push(move m); c }
+
+/// The tips of what is drawn, in the order of its parts.
+priv fn tips(s: Seen, draw: |Seen, mut ui.View<Msg>| -> ()) -> str {
+    let w = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, mut v) })
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    std.text.join(out, ", ")
+}
+
+test "the sizes of the middle follow the display" {
+    assert (stage_of(.Vinyl, 1440.0, 900.0).art - 486.0).abs() < 0.01
+    // A narrow display counts by its width.
+    assert (stage_of(.Vinyl, 1000.0, 900.0).art - 360.0).abs() < 0.01
+    let s = stage_of(.Glow, 1000.0, 900.0)
+    assert (s.disc - 331.2).abs() < 0.01 && (s.out - 129.6).abs() < 0.01 && (s.back - 43.2).abs() < 0.01
+    assert stage_of(.Particles, 1000.0, 900.0).disc == 0.0
+    assert stage_of(.FullArt, 1000.0, 900.0).art == 0.0
+}
+
+test "a dot is where the Swift app has it" {
+    // Worked out apart from this code, by the formula of the Swift app.
+    let cases: [(u64, f64, Dot); 4] = [
+        (0, 0.0, Dot { x: 849.456, y: 423.0, across: 1.5, alpha: 0.0 })
+        (0, 1234.5, Dot { x: 891.1924804383182, y: 278.57738509520016, across: 1.5, alpha: 0.21233882285070263 })
+        (7, 1234.5, Dot { x: 1161.2947959761784, y: 470.5194736738527, across: 4.285147267364664, alpha: 0.8682395717294459 })
+        (169, 1234.5, Dot { x: 169.69049155068672, y: 345.0926681514354, across: 2.8714603050320875, alpha: 0.47320735234826183 })
+    ]
+    for (i, t, want) in cases {
+        let d = dot(i, t, 1440.0, 900.0)
+        assert (d.x - want.x).abs() < 0.001 && (d.y - want.y).abs() < 0.001
+        assert (d.across - want.across).abs() < 0.0001 && (d.alpha - want.alpha).abs() < 0.0001
+    }
+}
+
+priv fn names(s: Seen) -> str { std.text.join([want.name.clone() for want in pictures(.Player, s.t.s, s.t.p, s.t.w, s.now.media)], " ") }
+
+test "each style asks for the pictures it shows" {
+    let s = seen()
+    s.now.media.cover = .Some(world.Held { number: 1, serial: 1 })
+    s.t.w.media = s.now.media.clone()
+    assert names(s) == "player.art player.label player.small"
+    s.t.p.apply(prefs.word(prefs.MUSIC_PLAYER_STYLE, "fullArt"))
+    assert names(s) == "player.back player.small"
+    s.t.p.apply(prefs.word(prefs.MUSIC_PLAYER_STYLE, "particles"))
+    assert names(s) == "player.art player.small"
+    s.now = tracks.Now {}
+    assert names(s) == "player.lines"
+    assert pictures(.Float, s.t.s, s.t.p, s.t.w, s.now.media)[0].name == "float.lines"
+    assert pictures(.Lock, s.t.s, s.t.p, s.t.w, s.now.media).is_empty()
+}
+
+test "the bar has every button, and only those that do something" {
+    let s = seen()
+    assert tips(s, big) == "Previous Track, Pause, Next Track, Show Lyrics, Style, Sound output, Sleep timer, Up Next, This week's listening, Use the Artwork as the Wallpaper, Close (Esc)"
+    s.t.p.apply(prefs.word(WALLPAPER, "/Users/me/old.heic"))
+    s.now.queue = false
+    assert tips(s, big) == "Previous Track, Pause, Next Track, Show Lyrics, Style, Sound output, Sleep timer, This week's listening, Use the Artwork as the Wallpaper, Put Back the Earlier Wallpaper, Close (Esc)"
+    assert tips(seen(false), big) == "Style, Sound output, Sleep timer, This week's listening, Use the Artwork as the Wallpaper, Close (Esc)"
+}
+
+test "the card on the lock screen offers nothing that needs the person who owns the Mac" {
+    let s = seen()
+    let shown = tips(s, locked)
+    assert !shown.contains("Favorites") && !shown.contains("Up Next")
+    assert shown.contains("Pause") && shown.contains("Next Track")
+    // Without music it is a blank in the preview, and nothing at all on the lock screen.
+    let idle = seen(false)
+    assert tips(idle, locked) == ""
+}
+
+test "the keys of the full screen player" {
+    let s = seen()
+    let w = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, big)
+    let keys: [ui.KeyIn; 4] = [.Escape, .Left, .Right, .Space]
+    for key in keys { w.input_with(mut s, .Key { key }, big, hears) }
+    assert s.heard == [
+        Msg.Close, Msg.Act { at: .Player, act: .Player(.Back) }, Msg.Act { at: .Player, act: .Player(.Next) }
+        Msg.Act { at: .Player, act: .Player(.Toggle) }
+    ]
+}
+
+test "the floating player is carried by its ground, and its buttons stay buttons" {
+    let s = seen()
+    let w = ui.Scene.open<Msg>(1024, 240.0, 368.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, small)
+    w.input_with(mut s, .Down { x: 120.0, y: 190.0 }, small, hears)
+    w.input_with(mut s, .Move { x: 140.0, y: 190.0 }, small, hears)
+    w.input_with(mut s, .Up { x: 140.0, y: 190.0 }, small, hears)
+    assert s.heard == [Msg.Carry]
+    s.heard = []
+    // The middle of its buttons plays and pauses.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, small)
+    w.input_with(mut s, .Down { x: 120.0, y: 317.0 }, small, hears)
+    w.input_with(mut s, .Up { x: 120.0, y: 317.0 }, small, hears)
+    assert s.heard == [Msg.Act { at: .Float, act: .Player(.Toggle) }]
+}
+
+test "what moves by itself stops when nobody can see it, or nobody wants it" {
+    let s = seen()
+    s.t.w.media = s.now.media.clone()
+    assert !drifts(s.t.p, s.t.w)
+    s.t.p.apply(prefs.word(prefs.MUSIC_PLAYER_STYLE, "particles"))
+    assert drifts(s.t.p, s.t.w)
+    s.t.w.still = true
+    assert !drifts(s.t.p, s.t.w)
+    s.t.w.still = false
+    s.t.w.locked = true
+    assert !drifts(s.t.p, s.t.w)
+    s.t.w.locked = false
+    s.t.w.media.playing = false
+    assert !drifts(s.t.p, s.t.w)
+}
+
+test "the tab shows the mixer only where it is switched on" {
+    let s = seen()
+    s.t.s.mix.muted = ["/System/Applications/Music.app"]
+    assert !tips(s, sounds).contains("Back to 100%")
+    s.t.p.set_flag(prefs.SOUND_MIXER, true)
+    let shown = tips(s, sounds)
+    assert shown.contains("Back to 100%") && shown.contains("Unmute") && shown.contains("Mute")
+    s.t.s.mix.voices = []
+    s.t.s.mix.levels = []
+    s.t.s.mix.pinned = []
+    assert !tips(s, sounds).contains("Back to 100%")
+}

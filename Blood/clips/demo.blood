@@ -1,0 +1,54 @@
+/// Made-up content, for pictures of the app.
+namespace clips
+
+/// The two drawn screenshots: name, width and height in pixels. The Mac half draws them into `/tmp`.
+pub const DEMO_PICTURES: [(str, u64, u64); 2] = [("perch-demo-wide.png", 1600, 1000), ("perch-demo-tall.png", 390, 844)]
+
+const DEMO_CODE: str = "func perch(on branch: Branch) -> Bird {\n    let bird = Bird(name: \"wren\")\n    return bird.land(branch) // steady\n}"
+
+priv fn demo_shot(id: str, name: str, date: f64) -> Clip { Clip { id: id.clone(), kind: .Screenshot, paths: .Some(["/tmp/${name}"]), date } }
+
+priv fn demo_clip(id: str, kind: launcher.ClipKind, text: str, date: f64) -> Clip { Clip { id: id.clone(), kind, text: .Some(text.clone()), date } }
+
+pub fn demo(w: world.World) -> State {
+    let now = w.now()
+    State {
+        on: true, loaded: true, over: "tall", folders: ["Robotics"], snippets_loaded: true, trusted: .Some(true), dressed: true
+        clips: [
+            demo_shot("wide", DEMO_PICTURES[0].0, now - 20.0)
+            demo_shot("tall", DEMO_PICTURES[1].0, now - 25.0)
+            demo_clip("text", .Text, "Pick up the swim bag before practice, and ask about the relay order.", now - 40.0)
+            demo_clip("code", .Code, DEMO_CODE, now - 300.0)
+            Clip { pinned: true, ..demo_clip("cyan", .Color, "#5EE6FF", now - 900.0) }
+            Clip { title: .Some("Weather Forecast API"), ..demo_clip("link", .Link, "https://open-meteo.com/en/docs", now - 4000.0) }
+            demo_clip("amber", .Color, "#FF9F2E", now - 9000.0)
+            Clip { id: "file", kind: .File, paths: .Some(["/System/Applications/Notes.app"]), date: now - 90000.0 }
+        ]
+    }
+}
+
+const BLUES: [(f64, f64); 3] = [(0.16, 0.36), (0.2, 0.62), (0.3, 0.86)]
+
+/// A drawn page: six light bars on a blue that gets lighter towards the top. Four bytes for a pixel.
+pub fn demo_pixels(wide: u64, high: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(wide * high * 4)
+    let bar = std.num.max(high / 40, 4)
+    for y in 0..high {
+        // Counted from the bottom, as the bars are.
+        let up = high - 1 - y
+        let t = up.to_f64() / high.to_f64()
+        let row: Option<u64> = .None
+        for n in 0..6u64 { let from = high * (n + 2) / 10; if up >= from && up < from + bar { row = .Some(n) } }
+        let long = if row is .Some(n) { wide * (if n % 2 == 0 { 6 } else { 4 }) / 10 } else { 0 }
+        for x in 0..wide {
+            let lit = long > 0 && x >= wide / 10 && x < wide / 10 + long
+            for c in 0..3u64 {
+                let (low, top) = BLUES[c]
+                let base = low + (top - low) * t
+                out.push(((if lit { base * 0.15 + 0.85 } else { base }) * 255.0).round().to_u8())
+            }
+            out.push(255)
+        }
+    }
+    out
+}

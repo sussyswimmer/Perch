@@ -1,0 +1,28 @@
+/// The clipboard history, the snippets and reading text from the screen, on a Mac.
+Package {
+    name: "clips_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "clips", caps: [.Fs] }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "NSCursor", "crosshairCursor", "push", "pop", "NSEvent", "mouseLocation", "NSBundle", "mainBundle", "bundlePath",
+            "NSApplication", "sharedApplication", "postEvent:atStart:",
+        ]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}

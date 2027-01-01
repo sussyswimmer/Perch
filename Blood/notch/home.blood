@@ -1,0 +1,127 @@
+/// The tab with the tiles: a row that scrolls sideways, and the knobs on the tiles while they are arranged.
+namespace notch
+
+/// With no tiles yet the row is an empty state: the film's lines, still, in the right half, clear of the
+/// add button.
+const EMPTY_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.5, x: 0.68, y: 0.62, lines: 5 }
+
+const KNOB: f32 = 22.0
+/// A knob can be hit this far outside its disc.
+const KNOB_ROOM: f32 = 3.0
+
+fn State.home<M: std.Storable>(s: State, room: f64, on: film.Ground, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |layout.Tile, film.Tile, mut ui.View<M>| -> ()) {
+    let t = face()
+    let high = TILE.to_f32()
+    if s.tiles.is_empty() { let _ = film.picture(mut v, "lines", pics, "notch lines") }
+    v.stack("window", ui.Box { w: .Fill, h: .Fixed { pt: high }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let wide = row_width(s.tiles)
+        let slid = s.slid.clamp(0.0, slack(s.tiles, room))
+        v.stack("row", fixed(wide, TILE)) { mut v =>
+            let x: f64 = 0.0
+            let held: Option<(u64, f64)> = .None
+            for i in 0..s.tiles.len() {
+                // The tile on the pointer goes over the others.
+                if s.drag is .Some(d) && d.id == s.tiles[i].id { held = .Some((i, x + d.pulled - d.moved)) }
+                else { s.piece(s.tiles[i], x, false, t, on, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }) }
+                x += s.tiles[i].width(TILE) + SPACING
+            }
+            v.col("add", at(x.to_f32(), 0.0)) { mut v => s.add_button(on, mut v, { move m => wrap(move m) }) }
+            if held is .Some((i, x)) { s.piece(s.tiles[i], x, true, t, on, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }) }
+        }
+        v.margin_x(-slid.to_f32(), 0.0)
+        if overflows(s.tiles, room) {
+            // A tile cut by the right edge fades out there, so it reads as "more this way".
+            let fade = ui.Gradient { from: film.paint(on.color, 0.0), to: on.fill(), vertical: false }
+            v.col("end", at((room - FADE).to_f32(), 0.0)) { mut v => v.rect("fade", ui.Box { style: v.style(ui.Style { gradient: .Some(fade) }), ..fixed(FADE, TILE) }) }
+            v.decorative()
+        }
+    }
+    if overflows(s.tiles, room) {
+        v.on_input_masked(ui.InputMask.of(.Wheel), { move ev =>
+            match ev.kind {
+                // A wheel that only turns up and down moves the row too.
+                .Wheel { dx, dy, precise } => .Send(wrap(.Slide { by: (if dx == 0.0 && !precise { dy } else { dx }).to_f64() }))
+                _ => .Pass
+            }
+        })
+    }
+}
+
+/// One tile with its edge, and while the tiles are arranged with its knobs instead of its own clicks.
+priv fn State.piece<M: std.Storable>(
+    s: State, one: layout.Tile, x: f64, held: bool, t: film.Tile, on: film.Ground, mut v: ui.View<M>, wrap: |move Msg| -> M
+    tile: |layout.Tile, film.Tile, mut ui.View<M>| -> ()
+) {
+    let wide = one.width(TILE)
+    let id = one.id
+    v.col(id, at(x.to_f32(), 0.0)) { mut v =>
+        let slide: ui.Transition = if held { .Snap } else { .Curve(motion.Spring { duration: 0.3, bounce: 0.1 }) }
+        v.stack("piece", ui.Box { style: v.style(ui.Style { animate: true, transition: slide }), ..fixed(wide, TILE) }) { mut v =>
+            v.col("tile", fixed(wide, TILE)) { mut v => tile(one, t, mut v) }
+            v.on_right_click(wrap(.TileMenu { id: id.clone() }))
+            // Every tile, whatever draws it, gets the same hairline edge.
+            let line = if !s.editing { on.white(film.HAIRLINE) } else if held { film.paint(film.INK) } else { on.white(film.STRONG) }
+            let edge = v.style(ui.Style { radius: t.radius(), squircle: true, border_w: 1.0, border: .Some(line) })
+            if s.editing {
+                v.rect("cover", ui.Box { style: edge, ..fixed(wide, TILE) })
+                v.on_drag({ ev => .Some(wrap(match ev.kind {
+                    .Start => .Grab { id: id.clone() }
+                    .Move => .Pull { id: id.clone(), by: ev.dx.to_f64() }
+                    _ => .Drop
+                })) })
+                v.on_right_click(wrap(.TileMenu { id: id.clone() }))
+                v.describe_label(one.kind.info().title)
+                knobs(one, mut v, { move m => wrap(move m) })
+            } else {
+                v.rect("edge", ui.Box { style: edge, ..fixed(wide, TILE) })
+                v.decorative()
+            }
+        }
+    }
+}
+
+priv fn knobs<M: std.Storable>(one: layout.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let info = one.kind.info()
+    let pad = 6.0 - KNOB_ROOM
+    v.col("knobs", ui.Box { w: .Fixed { pt: one.width(TILE).to_f32() }, h: .Fixed { pt: KNOB + KNOB_ROOM * 2.0 + pad }, pad: ui.Insets { left: pad, top: pad, right: pad, specified: true } }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            knob(mut v, "remove", "minus", "", "Remove ${info.title}", wrap(.Remove { id: one.id.clone() }))
+            v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+            if info.sizes.len() > 1 { knob(mut v, "size", "", one.size.short(), "Size: ${one.size.title()}. Click for the next size.", wrap(.Grow { id: one.id.clone() })) }
+            knob(mut v, "swap", "arrow.triangle.2.circlepath", "", "Swap for another widget", wrap(.SwapMenu { id: one.id.clone() }))
+        }
+    }
+}
+
+priv fn knob<M: std.Storable>(mut v: ui.View<M>, key: str, symbol: str, text: str, name: str, move msg: M) {
+    let room = KNOB + KNOB_ROOM * 2.0
+    // The discs stand 5 points apart, so the rooms around them overlap by one.
+    v.row(key, ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: room }, align: .Center, justify: .Center }) { mut v =>
+        let disc = ui.Style { bg: .Some(film.paint(film.INK)), corners: .Circle, pressed_opacity: .Some(0.8), fade_enter: true }
+        v.row("disc", ui.Box { w: .Fixed { pt: KNOB }, h: .Fixed { pt: KNOB }, align: .Center, justify: .Center, style: v.style(disc) }) { mut v =>
+            let ink = v.style(ui.Style { color: .Some(film.paint(film.ON_INK)), font: film.type_centered(11.0, .Bold) })
+            if symbol.is_empty() { v.text("text", text, ink) } else { v.icon_styled("symbol", symbol, ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 3u8, pt_size: 10.0 }, ink) }
+        }
+    }
+    v.on_click(move msg)
+    film.tip(mut v, name)
+    if key == "swap" { v.margin_x(-1.0, 0.0) }
+}
+
+/// The button for a new tile, wide and with words while there is none.
+priv fn State.add_button<M: std.Storable>(s: State, on: film.Ground, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let alone = s.tiles.is_empty()
+    let up = film.RAISED
+    let look = ui.Style {
+        bg: .Some(up.fill()), hover_bg: .Some(up.white(film.HOVER)), radius: face().radius(), squircle: true, transition: film.ease()
+        border_w: 1.0, border: .Some(on.white(film.HAIRLINE)), hover_border: .Some(on.white(film.STRONG))
+    }
+    v.col("button", ui.Box { gap: 5.0, align: .Center, justify: .Center, style: v.style(look), ..fixed(if alone { ADD_ALONE } else { ADD }, TILE) }) { mut v =>
+        let ink = v.style(ui.Style { color: .Some(on.white(film.SECONDARY)), hover_color: .Some(film.paint(film.INK)), font: film.type_centered(11.0, .Semibold), inherit_hover: true, transition: film.ease() })
+        v.icon_styled("plus", "plus", ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec { weight: 2u8, pt_size: 15.0 }, ink)
+        if alone { v.text("text", "Add a widget", ink) }
+    }
+    v.on_click(wrap(.AddMenu))
+    film.tip(mut v, "Add a widget to the panel")
+    v.describe_label("Add a widget")
+}

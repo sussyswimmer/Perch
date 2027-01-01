@@ -1,0 +1,34 @@
+/// The timers of this part, and its one window: the sheet on which text is grabbed.
+namespace clips
+
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if w.demo { return }
+    if s.grab is .Some(g) {
+        let d = g.display.frame
+        let kind = runner.WindowKind.OverlayHud {
+            size: ui.Size { w: d.w.to_f32(), h: d.h.to_f32() }, origin: .Some(runner.Point.new(d.x.to_f32(), d.y.to_f32())), visible: s.dressed
+        }
+        sh.window_with(win(.Grab), "Perch", runner.WindowSpec { kind, theme: .Dark, capacity: 64 })
+        sh.on_close(wrap(.Cancel))
+    }
+    // The clipboard tells nobody when it changes, so its count is read twice a second while the history
+    // is on. Nobody copies on a Mac that sleeps or is locked.
+    if s.on && s.loaded && !w.asleep && !w.locked { sh.every("clips-look", std.time.millis(500), wrap(.Tick)) }
+    // macOS tells nobody either when it gives Perch the keys.
+    if s.sight.snippets { sh.every("clips-trust", std.time.millis(2000), wrap(.Tick)) }
+    if s.next_at() is .Some(at) { sh.every("clips-due ${at}", std.time.millis(std.num.max(((at - w.now()) * 1000.0).ceil().to_i64(), 1)), wrap(.Tick)) }
+}
+
+/// What the windows of this part show besides words and symbols.
+pub fn pictures(_win: Win, _s: State, _w: world.World) -> Vec<film.Want> { [] }
+
+/// What an item of the launcher or of a menu of tools means here.
+pub fn run_id(id: str) -> Option<Msg> {
+    match id {
+        "grab" => .Some(grab_text())
+        _ => .None
+    }
+}
+
+/// The box that reads text and copies it.
+pub fn grab_text() -> Msg { .Grab { tag: "", hint: launcher.GRAB_HINT.clone(), codes: false } }

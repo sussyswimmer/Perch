@@ -1,0 +1,63 @@
+/// The pages of the settings that are the panel's own: "notch" and "notices".
+namespace notch
+
+/// One page with its margins. `taken` says that macOS holds the key of the panel for itself. `keys` draws
+/// the field that records the key, and `claude` the cards about the sessions of Claude Code.
+pub fn pane<M: std.Storable>(id: str, p: prefs.Table, taken: bool, mut v: ui.View<M>, wrap: |move Msg| -> M, keys: |mut ui.View<M>| -> (), claude: |mut ui.View<M>| -> ()) {
+    match id {
+        "notch" => film.form(mut v, "form") { mut v =>
+            film.card(mut v, "main", "", { mut v =>
+                flag(mut v, prefs.NOTCH_ENABLED, "Show the panel", p, { move m => wrap(move m) })
+                flag(mut v, prefs.NOTCH_ALL_SCREENS, "On every display", p, { move m => wrap(move m) })
+                flag(mut v, prefs.NOTCH_OPEN_ON_HOVER, "Open when the pointer rests on it", p, { move m => wrap(move m) })
+                if p.flag(prefs.NOTCH_OPEN_ON_HOVER) {
+                    let delay = p.number(prefs.NOTCH_OPEN_DELAY)
+                    film.slider_row(mut v, "delay", "After the pointer rests for", "", delay, "${std.text.fmt_f64_fixed_ties_even(delay, 2)} s", film.Scale { max: 0.5 }, { x => wrap(.Set(prefs.number(prefs.NOTCH_OPEN_DELAY, x))) })
+                }
+                film.row(mut v, "key", "Open and close with the keyboard", "", { mut v => keys(mut v) })
+                if taken {
+                    film.plain_row(mut v, "taken", { mut v => v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        film.symbol(mut v, "symbol", "exclamationmark.triangle.fill", 12.0, film.RAISED)
+                        film.words(mut v, "text", KEY_TAKEN, 12.0, film.RAISED)
+                    } })
+                }
+            })
+            film.card(mut v, "pill", "Pill", { mut v =>
+                points_row(mut v, prefs.NOTCH_ISLAND_WIDTH, "Width", 120.0, 320.0, p, { move m => wrap(move m) })
+                points_row(mut v, prefs.NOTCH_ISLAND_HEIGHT, "Height", 20.0, 38.0, p, { move m => wrap(move m) })
+            })
+            film.card(mut v, "look", "Look", { mut v => flag(mut v, prefs.NOTCH_DIM, "Dim the screen behind the open panel", p, { move m => wrap(move m) }) })
+            let on = p.flag(prefs.NOTCH_ENABLED)
+            film.card(mut v, "tabs", "Tabs", { mut v =>
+                for t in Tab.values() {
+                    let can = on && !t.is_locked(p)
+                    film.toggle_row(mut v, t.id(), "${t.title()} tab", "", t.is_on(p), wrap(.Turn { tab: t, on: !t.is_on(p) }), can)
+                }
+            })
+            film.card(mut v, "live", "Live activities", { mut v =>
+                flag(mut v, prefs.NOTCH_SHOW_MUSIC, "Music", p, { move m => wrap(move m) })
+                flag(mut v, prefs.NOTCH_SHOW_TIMER, "Timer and Pomodoro", p, { move m => wrap(move m) })
+                flag(mut v, prefs.NOTCH_SHOW_DAYLIGHT, "Daylight", p, { move m => wrap(move m) })
+                flag(mut v, prefs.NOTCH_SHOW_CLAUDE, "Claude Code sessions", p, { move m => wrap(move m) }, on)
+            })
+            v.col("claude", ui.Box { w: .Fill, h: .Hug, gap: 26.0 }) { mut v => claude(mut v) }
+        }
+        "notices" => film.form(mut v, "form") { mut v =>
+            film.card(mut v, "main", "", { mut v =>
+                flag(mut v, prefs.NOTCH_NOTICE_POWER, "Power", p, { move m => wrap(move m) })
+                flag(mut v, prefs.NOTCH_NOTICE_AUDIO, "Bluetooth headphones", p, { move m => wrap(move m) })
+                flag(mut v, prefs.NOTCH_NOTICE_DOWNLOADS, "Finished downloads", p, { move m => wrap(move m) })
+            })
+        }
+        _ => {}
+    }
+}
+
+priv fn flag<M: std.Storable>(mut v: ui.View<M>, one: prefs.Flag, title: str, p: prefs.Table, wrap: |move Msg| -> M, can: bool = true) {
+    film.toggle_row(mut v, one.key, title, "", p.flag(one), wrap(.Set(p.turned(one))), can)
+}
+
+priv fn points_row<M: std.Storable>(mut v: ui.View<M>, one: prefs.Number, title: str, min: f64, max: f64, p: prefs.Table, wrap: |move Msg| -> M) {
+    let value = p.number(one)
+    film.slider_row(mut v, one.key, title, "", value, "${value.round().to_i64()} pt", film.Scale { min, max }, { x => wrap(.Set(prefs.number(one, x))) })
+}

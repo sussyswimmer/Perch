@@ -1,0 +1,138 @@
+/// What is known of the AI answers and of the assistants that were let in, what can happen, and what is
+/// asked for.
+namespace assistant
+
+pub struct State {
+    pub chat: Chat = Chat {}
+    /// The files an AI model moved or put in the Trash, so that it can be undone.
+    pub changed: Record = Record {}
+    /// Whose keys are in the Keychain, as far as it was looked up. The keys themselves are never here.
+    pub keys: Vec<(Provider, bool)> = []
+    /// What came of the last key that was typed in.
+    pub key_note: str = ""
+    pub links: Links = Links {}
+    /// Icons that are being taken back. The assistant is told once that is done, or too late.
+    resets: Vec<Resetting> = []
+}
+
+/// Knocking gets its answer when the icon is gone or this moment has come.
+struct Resetting { asked: str, path: str, keys: Vec<str>, reply: str, until: f64 }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+
+    // The conversation in the launcher. `commands` are the titles of the commands a model may run.
+    /// The launcher is on the screen, with nothing said yet.
+    Opened
+    /// It is gone. An answer being written ends then, unless the model is at work on this Mac.
+    Closed
+    /// A question that begins a conversation.
+    Ask { text: str, commands: Vec<str> }
+    /// A question that goes on with the one there is when the person chose so.
+    Send { text: str, commands: Vec<str> }
+    /// An AI command on text from another app. The model gets no tools for it, nor after it.
+    AskAbout { text: str, commands: Vec<str> }
+    Continue
+    Stop
+    Forget
+    Undo
+    /// A change of the preferences, made in the settings.
+    Set(prefs.Change)
+    OpenSettings
+    /// A link in an answer.
+    OpenLink(str)
+
+    // What comes back. `id` is the question it belongs to.
+    Heard { id: u64, piece: Piece }
+    Replied { id: u64, answer: Answer }
+    Broke { id: u64, why: str }
+    /// Which of the files for the Trash are there.
+    Found { id: u64, names: Option<Vec<str>> }
+    /// What the person said to a question.
+    Said { id: u64, yes: bool }
+    Did { id: u64, outcome: launcher.Outcome, record: Record }
+    Undone(str)
+    /// macOS did not let Perch change the volume. The model is told nothing of it.
+    VolumeFailed
+
+    // The settings
+    AnswersShown
+    PickProvider
+    Choose(Provider)
+    AddKey
+    RemoveKey
+    HasKey { provider: Provider, saved: bool }
+    /// A key was typed in; whether the Keychain took it.
+    KeyGiven { provider: Provider, saved: bool }
+    OpenKeyPage
+    LinksShown
+    Connect { client: Client, on: bool }
+    CopyCommand(str)
+    /// The program inside this copy of Perch.
+    Program(str)
+    Connected(Vec<Client>)
+    /// An assistant was told. `place` is where Claude Code keeps its settings, when it said so.
+    Linked { client: Client, on: bool, note: str, known: bool, place: Option<str> }
+
+    // The door
+    Knock { asked: str }
+    Around { asked: str, around: Around }
+    Dealt { asked: str, deal: Deal }
+
+    Tick
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// Brings the end of the conversation into sight, see `chat_id`.
+    ScrollToEnd
+    Menu(Vec<film.Entry<Msg>>)
+    /// Sends a question, with the person's key, and tells of the answer as it comes.
+    Send { id: u64, provider: Provider, request: Request }
+    /// Nobody waits for that answer any more.
+    Halt { id: u64 }
+    /// Looks which of the names are in a folder.
+    Look { id: u64, at: Place, names: Vec<str> }
+    /// Asks the person, above the launcher.
+    Confirm { id: u64, question: Question }
+    Do { id: u64, deed: Deed }
+    /// Asks apps to quit.
+    Quit(Vec<i32>)
+    /// For the launcher: `.Did` comes back with what it says. With `asks`, commands that cannot be
+    /// undone ask the person first.
+    OpenApp { id: u64, name: str }
+    RunCommand { id: u64, name: str, asks: bool }
+    PutBack(Record)
+    LookForKey(Provider)
+    /// Lets the person type a key in and puts it in the Keychain.
+    TakeKey(Provider)
+    DropKey(Provider)
+    LookAtLinks
+    Link { client: Client, on: bool }
+    /// For the core: what the dock shows now. `.Around` comes back.
+    Around { asked: str }
+    Answer { asked: str, around: Around }
+    /// What the assistant that knocked is told.
+    Reply { asked: str, reply: str }
+    /// For the library of icons.
+    Adopt { path: str, file: str, moves: bool, trimmed: bool }
+    ResetIcon { path: str }
+}
+
+pub fn answers_on(p: prefs.Table) -> bool { p.flag(prefs.AI_ENABLED) }
+
+pub fn State.can_undo(s: State) -> bool { !s.changed.changes.is_empty() }
+
+/// Whether `.Tick` is wanted: "Copied" goes again, and an assistant waits to hear that an icon is gone.
+pub fn State.is_ticking(s: State) -> bool { s.links.copied_until != 0.0 || !s.resets.is_empty() }
+
+pub fn State.has_key(s: State, v: Provider) -> bool { s.keys.any({ one => one.0 == v && one.1 }) }
+
+pub fn State.demo() -> State {
+    State {
+        chat: Chat.demo(), keys: [(Provider.Claude, true)]
+        links: Links { program: "/Applications/Perch.app/Contents/MacOS/Perch", connected: [Client.ClaudeCode] }
+    }
+}

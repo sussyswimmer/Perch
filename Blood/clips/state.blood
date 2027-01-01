@@ -1,0 +1,308 @@
+/// What the clipboard history, the snippets and the text from the screen know, what can happen to
+/// them, and what they ask for.
+namespace clips
+
+/// The box that is drawn over the screen. It is the only window of this part.
+@derive(Copy, Eq, Show)
+pub enum Win { Grab }
+
+/// What a copy of a clip ends with.
+@derive(Copy, Eq, Show)
+pub enum Then {
+    Nothing
+    /// The card says "Copied" for a moment.
+    Card
+    /// A notice says it.
+    Say
+    /// The clip goes into the app in front.
+    Paste
+}
+
+/// An app of the list of those left out, as the settings show it. None: it is not on this Mac.
+@derive(Eq, Show)
+pub struct Named { pub id: str, pub app: Option<(str, str)> = .None }
+
+/// A screenshot that was just saved. `key` is the same however the way to it was written.
+@derive(Eq, Show)
+pub struct Shot { pub path: str, pub key: str }
+
+/// The watch over new screenshots.
+@derive(Eq, Show)
+pub struct Shots {
+    /// Why there are none, in words for the settings.
+    pub problem: Option<str> = .None
+    /// Those already handled and when: two watchers can tell of the same one.
+    pub seen: Vec<(str, f64)> = []
+    /// When to look into the folder, and when to look once more. 0 when nothing waits.
+    pub look_at: f64 = 0.0
+    pub again_at: f64 = 0.0
+}
+
+/// A box that is being drawn, in points from the top left of its display.
+@derive(Eq, Show)
+pub struct Grab {
+    /// Whom the result is for. Empty: the text is copied.
+    pub tag: str = ""
+    pub hint: str
+    /// Codes are read in the box, not text.
+    pub codes: bool = false
+    pub display: place.Display = place.Display {}
+    /// Where the button went down, and where the box begins once the pointer has moved.
+    pub start: Option<place.Point> = .None
+    pub from: Option<place.Point> = .None
+    pub to: place.Point = place.Point {}
+}
+
+/// What of this part can be seen now, for what is read only then.
+@derive(Copy, Eq, Show)
+pub struct Sight { pub clipboard: bool = false, pub snippets: bool = false }
+
+pub struct State {
+    /// The history is kept.
+    pub on: bool = false
+    /// The index was read. Nothing is written before.
+    pub loaded: bool = false
+    /// It was asked for.
+    pub reading: bool = false
+    pub waiting: Vec<Msg> = []
+    pub clips: Vec<Clip> = []
+    pub folders: Vec<str> = []
+    pub filter: Filter = .Of(.Recent)
+    /// The clipboard's count at the last look. What was there before the start is no history.
+    pub last: Option<i64> = .None
+    pub looking: bool = false
+    /// The Mac slept or was locked since the last look. What was copied meanwhile is no history.
+    pub away: bool = false
+    /// Perch's own identifier and where it is.
+    pub me: str = ""
+    pub path: str = ""
+    /// Copies of Perch's own that are on their way.
+    pub own: u32 = 0
+    /// An app of the list is in front, and when one was last.
+    pub out_front: bool = false
+    pub out_seen: f64 = 0.0
+    /// When the index, or the scratch file of a look at a text, is due. 0 when nothing waits.
+    pub save_at: f64 = 0.0
+    pub scratch_at: f64 = 0.0
+    /// How far the row of cards and the row of filters are scrolled to the left.
+    pub slid: f64 = 0.0
+    pub chips: f64 = 0.0
+    /// The card under the pointer was pulled out already in this press.
+    pub pulled: bool = false
+    /// The card that made-up content shows as if the pointer were over it.
+    pub over: str = ""
+    /// The card that says "Copied", and until when.
+    pub copied: Option<(str, f64)> = .None
+    /// The clip whose details the launcher shows, and the picture of its file with the file's path.
+    pub chosen: Option<str> = .None
+    pub glance: Option<(str, world.Held)> = .None
+    pub shots: Shots = Shots {}
+    pub sight: Sight = Sight {}
+    pub apps: Vec<Named> = []
+    /// The apps that are not on this Mac are unfolded.
+    pub more_apps: bool = false
+    pub snippets: Vec<launcher.Snippet> = []
+    pub snippets_loaded: bool = false
+    /// What came of the last import or export.
+    pub note: Option<str> = .None
+    /// Perch may see the keys and type. None until somebody looked.
+    pub trusted: Option<bool> = .None
+    /// A box that waits for macOS to say whether Perch may see the screen, and the one being drawn.
+    pub wanted: Option<Grab> = .None
+    pub grab: Option<Grab> = .None
+    /// The box's window has its level, and the pointer is a cross.
+    pub dressed: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// The history starts now: the clipboard's count at this moment, and who Perch itself is.
+    Began { count: i64, me: str, path: str }
+    Loaded(Stored)
+    Tick
+    Looked(Look)
+    /// The file of a long text with the same rest, if there is one.
+    Compared { clip: Clip, same: Option<str> }
+    TurnOn
+    Filter(Filter)
+    Copy { id: str, then: Then }
+    /// The clip is on the clipboard with this count; or the rest of it is gone.
+    Copied { id: str, then: Then, count: Option<i64> }
+    /// The clip is on the clipboard, and the person has to paste it: Perch may not type.
+    NotPasted
+    Star { id: str }
+    Delete { id: str }
+    Put { id: str, folder: Option<str> }
+    /// The menu of a card and the one of a folder.
+    Menu { id: str }
+    FolderMenu { name: str }
+    NewFolder
+    AddFolder { name: str }
+    DeleteFolder { name: str }
+    Clear
+    /// Asks first. The launcher does, the panel and the settings do not.
+    AskClear
+    /// The launcher shows the details of this clip, or of none.
+    Chosen(Option<str>)
+    /// The picture of a file is ready.
+    Glanced { path: str, held: world.Held }
+    /// A page behind a link was read: its title, and the bytes of its picture.
+    Previewed { id: str, address: str, title: Option<str>, picture: Option<Vec<u8>> }
+    PictureKept { id: str, name: str }
+    /// Shows a clip in Quick Look.
+    Look { id: str }
+    /// A text was written to the scratch file for that.
+    Scratch
+    /// Copies the text in the picture of a clip, or in pictures on the disk.
+    ReadPicture { id: str }
+    ReadFiles { paths: Vec<str> }
+    /// The lines found in a picture. `own`: the history leaves them out.
+    Lines { lines: Vec<str>, own: bool }
+    /// The button went down on a card, and the card is pulled out of its row.
+    Press
+    Drag { id: str }
+    /// A row was scrolled: the cards, or the filters above them. `most` is as far as it goes.
+    Slide { cards: bool, by: f64, most: f64 }
+    /// A text for the clipboard. Of Perch's own, or as if the person had copied it.
+    CopyText { text: str, own: bool }
+    /// Perch put something on the clipboard. Every copy that was asked for is answered, also one that
+    /// macOS did not take: until then the history does not look.
+    OwnCopy { count: Option<i64> }
+    /// Whether the folder of the screenshots can be watched: its name when it cannot.
+    ShotFolder { closed: Option<str> }
+    ShotsMoved
+    Scanned { shots: Vec<Shot>, unmarked: bool }
+    Shots(Vec<Shot>)
+    /// A screenshot of Perch's own lies in the folder of the clips under this name.
+    Shot { name: str }
+    /// None: it is a film or cannot be read, and the clipboard is as it was.
+    ShotCopied { count: Option<i64> }
+    Sight(Sight)
+    AppsNamed(Vec<Named>)
+    MoreApps
+    PickApp
+    AddApp { id: str }
+    RemoveApp { id: str }
+    RestoreApps
+    SnippetsLoaded(Vec<launcher.Snippet>)
+    Trusted(bool)
+    /// Lets macOS ask for the Accessibility permission.
+    Allow
+    AddSnippet
+    Trigger { id: str, text: str }
+    Text { id: str, text: str }
+    RemoveSnippet { id: str }
+    Import
+    Imported { bytes: Vec<u8> }
+    Export
+    Exported { count: u64, problem: Option<str> }
+    /// Puts a text where the person types, its places filled: what a snippet does.
+    Insert { text: str, snippet: bool }
+    /// The same for the snippet with this trigger.
+    Expand { trigger: str }
+    /// Perch may not type: the text is on the clipboard instead.
+    NotInserted { count: i64, snippet: bool }
+    /// A box over the screen. With a tag what is in it goes back to whoever asked.
+    Grab { tag: str, hint: str, codes: bool }
+    /// Where the pointer is, in AppKit's system. None: Perch may not see the screen.
+    GrabOn { at: Option<place.Point> }
+    Taken { tag: str, lines: Vec<str> }
+    Dressed
+    From { x: f64, y: f64 }
+    To { x: f64, y: f64 }
+    Drawn
+    Cancel
+    /// The picture could not be taken. Without `screen` not even the screen was there.
+    NoPicture { screen: bool }
+    Ask(world.Ask)
+    /// A switch of the settings that explains a permission first.
+    Turn { id: str, on: bool }
+    Nothing
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// A list of choices at the pointer.
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    /// Closes the panel of the notch: a notice does not show while it is open.
+    CloseNotch
+    /// Turns a switch of the settings, which explains the permission it needs.
+    Turn { id: str, on: bool }
+    /// The snippets as they are now, for the keys of the settings.
+    Snippets(Vec<launcher.Snippet>)
+    /// Notes the clipboard's count, and reads the index when `read` says so.
+    Begin { read: bool }
+    Save { json: str }
+    /// A picture of what is in a file, 420 by 260 points at two pixels to a point, told by `Glanced`.
+    Glance { path: str }
+    LetGo(world.Held)
+    Look(Rule)
+    Compare { clip: Clip, files: Vec<str> }
+    Remove(Vec<str>)
+    Copy { clip: Clip, then: Then }
+    CopyText { text: str, own: bool }
+    /// Reads the page at the address, and the picture it names.
+    Preview { id: str, address: str }
+    KeepPicture { id: str, name: str, bytes: Vec<u8> }
+    /// Shows a file in Quick Look, or a text by way of the scratch file.
+    LookAt { clip: Clip }
+    RemoveScratch
+    ReadPictures { paths: Vec<str> }
+    Drag { clip: Clip }
+    /// Asks for the name of a new folder.
+    NameFolder
+    /// Looks into the folder of the screenshots. `again`: one more look may follow.
+    Scan { again: bool }
+    CopyShot { path: str }
+    /// Finds the names and icons of apps.
+    NameApps(Vec<str>)
+    PickApp
+    /// Looks whether Perch may see the keys and type.
+    LookTrust
+    Allow
+    ReadSnippets
+    SaveSnippets { json: str }
+    Import
+    Export { json: str, count: u64 }
+    Insert { text: str, snippet: bool }
+    /// May Perch see the screen? Asks macOS for it when not.
+    MayGrab
+    /// Takes the picture of a part of a display, and reads what is in it.
+    Shoot { display: u32, area: place.Rect, scale: f64, tag: str, codes: bool }
+    /// What was in the box, for whoever asked with this tag.
+    Grabbed { tag: str, lines: Vec<str> }
+}
+
+/// Whether the history is kept. It is a part of the notch and goes with it.
+pub fn is_on(p: prefs.Table) -> bool { p.flag(prefs.NOTCH_ENABLED) && p.flag(prefs.CLIPS_ENABLED) }
+
+/// Whether new screenshots are looked for: for the history, for the clipboard, or for both.
+pub fn wants_shots(p: prefs.Table, w: world.World) -> bool {
+    !w.demo && ((is_on(p) && p.flag(prefs.CLIPS_SCREENSHOTS)) || p.flag(prefs.CLIPS_COPY_SCREENSHOTS))
+}
+
+/// The triggers to watch for now, or none while nobody wants them.
+pub fn State.watched(s: State, p: prefs.Table, w: world.World) -> Vec<launcher.Snippet> {
+    if w.demo || !p.flag(prefs.SNIPPETS_ENABLED) { return [] }
+    [n.clone() for n in s.snippets if launcher.count(n.trigger) >= 2 && n.text != "" && !has_blank(n.trigger)]
+}
+
+/// The keys this part listens for: an id for `run_id`, and the combination.
+pub fn keys(p: prefs.Table) -> Vec<(str, launcher.Combo)> { if p.flag(prefs.TEXT_GRAB_KEY) { [("grab", launcher.GRAB_KEY)] } else { [] } }
+
+pub fn State.clip(s: State, id: str) -> Option<Clip> { s.clips.find({ c => c.id == id }) }
+
+/// The clips as the launcher lists them.
+pub fn State.listed(s: State, w: world.World) -> Vec<launcher.Clip> { let dir = clips_dir(w.dir); [c.listed(dir) for c in s.clips] }
+
+/// When something of this part is due that no other message brings.
+pub fn State.next_at(s: State) -> Option<f64> {
+    let out: Option<f64> = .None
+    for at in [s.save_at, s.scratch_at, s.shots.look_at, s.shots.again_at, if s.copied is .Some(c) { c.1 } else { 0.0 }] {
+        if at != 0.0 && (if out is .Some(o) { at < o } else { true }) { out = .Some(at) }
+    }
+    out
+}

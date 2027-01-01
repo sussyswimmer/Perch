@@ -1,0 +1,138 @@
+/// The talk with an assistant, one line at a time.
+namespace assistant
+
+priv fn use(name: str, _given: std.json.Value) -> Reply {
+    Reply { text: name.clone(), picture: if name == "get_app_icon" { [1, 2, 3] } else { [] }, failed: name == "reset_app_icon" }
+}
+
+fn said(line: str) -> std.json.Value {
+    let .Some(out) = answer(line, "1", { name, given => use(name, given) }) else { return .Null }
+    assert !out.contains("\n")
+    read(out) ?? .Null
+}
+
+fn given(line: str) -> std.json.Value { table_in(said(line), "result") }
+
+fn code(line: str) -> i64 { whole_in(table_in(said(line), "error"), "code") ?? 0 }
+
+const META: str = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}"
+
+fn asked(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"${method}\",\"params\":{${params}}}" }
+
+test "a client that opens with initialize gets the version it asked for, or the newest" {
+    assert text_in(given(asked("initialize", "\"protocolVersion\":\"2025-06-18\"")), "protocolVersion") == .Some("2025-06-18")
+    assert text_in(given(asked("initialize", "\"protocolVersion\":\"2099-01-01\"")), "protocolVersion") == .Some("2025-11-25")
+    assert text_in(table_in(given(asked("initialize", "")), "serverInfo"), "version") == .Some("1")
+}
+
+test "a notification has no answer" {
+    assert answer("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", "1", { n, g => use(n, g) }) is .None
+}
+
+test "the four tools are listed in both ways of speaking" {
+    assert list_in(given(asked("tools/list", "")), "tools").len() == 4
+    assert list_in(given(asked("tools/list", META)), "tools").len() == 4
+    assert text_in(given(asked("tools/list", META)), "resultType") == .Some("complete")
+    assert [text_in(t, "name") ?? "" for t in tools()] == ["list_apps", "get_app_icon", "set_app_icon", "reset_app_icon"]
+}
+
+test "server/discover needs the version of the request" {
+    let all = list_in(given(asked("server/discover", META)), "supportedVersions")
+    assert all.len() == 1 && all[0].as_str() == .Some(MODERN)
+    assert code(asked("server/discover", "")) == -32602
+}
+
+test "a version from the future is refused, with the ones Perch speaks" {
+    let line = asked("tools/list", "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2099-01-01\"}")
+    assert code(line) == -32022
+    let data = table_in(table_in(said(line), "error"), "data")
+    assert list_in(data, "supported").len() == 5
+    assert text_in(data, "requested") == .Some("2099-01-01")
+}
+
+test "a request that does not say what the client can do is refused" {
+    assert code(asked("tools/list", "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}")) == -32602
+}
+
+test "a tool answers with text and a picture" {
+    let content = list_in(given(asked("tools/call", "\"name\":\"get_app_icon\",\"arguments\":{\"app\":\"Safari\"}")), "content")
+    assert content.len() == 2
+    assert text_in(content[1], "data") == .Some("AQID")
+    let out = given(asked("tools/call", "\"name\":\"reset_app_icon\",${META}"))
+    assert list_in(out, "content").len() == 1
+    assert is_true(out, "isError")
+    assert text_in(out, "resultType") == .Some("complete")
+}
+
+test "what is not known or not a request is refused" {
+    assert code(asked("tools/call", "\"name\":\"other\"")) == -32602
+    assert code(asked("other", "")) == -32601
+    assert code(asked("other", META)) == -32601
+    assert code("other") == -32700
+    assert code("5") == -32700
+    assert code("{\"id\":1}") == -32600
+    assert code("{\"id\":null,\"method\":\"ping\"}") == -32600
+    assert code("[]") == -32600
+}
+
+test "a batch is answered in one line, without its notifications" {
+    let out = said("[{\"id\":1,\"method\":\"ping\"},{\"method\":\"notifications/initialized\"},{\"id\":\"b\",\"method\":\"ping\"}]")
+    assert out.len() == 2
+    assert answer("[{\"method\":\"x\"}]", "1", { n, g => use(n, g) }) is .None
+}
+
+fn apps() -> Vec<Named> {
+    [
+        Named { name: "Safari", path: "/Applications/Safari.app" }
+        Named { name: "Google Chrome", path: "/Applications/Google Chrome.app" }
+        Named { name: "Google Drive", path: "/Applications/Google Drive.app" }
+        Named { name: "Xcode", path: "/Applications/Xcode.app" }
+        Named { name: "Visual Studio Code", path: "/Applications/Visual Studio Code.app" }
+        Named { name: "Ghi chú", path: "/System/Applications/Notes.app" }
+        Named { name: "Archive Utility", path: "/System/Library/CoreServices/Applications/Archive Utility.app" }
+    ]
+}
+
+test "an app is found by its name, its file, its path or a whole word of its name" {
+    let all = apps()
+    for (asked, at) in [("safari", 0u64), ("Safari.app", 0), ("/Applications/Xcode.app/", 3), ("chrome", 1), ("code", 4), ("notes", 5), ("ghi chu", 5), (" Safari\n", 0)] {
+        assert find(asked, all, "/Users/me") == .Found(all[at].clone())
+    }
+}
+
+test "a name that fits several, or only the start of a word, is not guessed" {
+    let all = apps()
+    assert find("google", all, "/Users/me") == .Unclear([all[1].clone(), all[2].clone()])
+    assert find("Arc", all, "/Users/me") == .Unclear([all[6].clone()])
+    assert find("nothing", all, "/Users/me") == .Unclear([])
+    assert find("~/Safari", all, "/Users/me") == .Unclear([])
+    assert find("/Applications/../Applications/Safari.app", all, "/Users/me") == .Unclear([])
+    assert find("  ", all, "/Users/me") == .Unclear([])
+}
+
+const PROGRAM: str = "/Applications/Perch.app/Contents/MacOS/Perch"
+const MINE: str = "model = \"a\"\n\n[mcp_servers.other]\ncommand = \"x\"\n"
+
+test "Perch goes into config.toml after the rest, once, and comes out again" {
+    let both = codex_adding(PROGRAM, MINE) ?? ""
+    assert both.starts_with(MINE)
+    assert codex_command(both) == .Some(PROGRAM)
+    assert codex_command(MINE) is .None
+    assert codex_adding(PROGRAM, both) == .Some(both.clone())
+    assert launcher.trim_lines(codex_removing(both)) == launcher.trim_lines(MINE)
+    assert codex_adding("/a \"b\"\\c", "") == .Some("[mcp_servers.perch]\ncommand = \"/a \\\"b\\\"\\\\c\"\nargs = [\"--mcp\"]\n")
+    assert codex_command(codex_adding("/a \"b\"\\c", "") ?? "") == .Some("/a \"b\"\\c")
+}
+
+test "the comment of the next table stays" {
+    let middle = "[mcp_servers.perch]\ncommand = '/old'\nargs = [\n  \"--mcp\",\n]\n[mcp_servers.perch.env]\nA = \"1\"\n\n# mine\n[tui]\n"
+    assert codex_command(middle) == .Some("/old")
+    assert codex_removing(middle) == "\n# mine\n[tui]\n"
+}
+
+test "a file that lists its servers in another way is left alone" {
+    for text in ["mcp_servers = { }\n", "[mcp_servers]\nperch = { command = \"x\" }\n", "[mcp_servers]\nperch.command = \"x\"\n", "\"mcp_servers\" = { }"] {
+        assert codex_adding(PROGRAM, text) is .None
+    }
+    assert codex_adding(PROGRAM, "[mcp_servers]\nother = { command = \"x\" }\n") is .Some(_)
+}

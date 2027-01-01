@@ -1,0 +1,94 @@
+namespace assistant
+
+test "the commands for Terminal" {
+    assert Client.ChatGpt.command(PROGRAM) == "codex mcp add perch -- \"${PROGRAM}\" --mcp"
+    assert Client.ClaudeCode.command(PROGRAM) == "claude mcp add --scope user perch -- \"${PROGRAM}\" --mcp"
+    assert is_away("/private/var/folders/x/AppTranslocation/1/d/Perch.app/Contents/MacOS/Perch") && !is_away(PROGRAM)
+}
+
+test "the script for Claude Code" {
+    let on = claude_script(true)
+    assert on.starts_with("path=(~/.local/bin ~/.claude/local $$path /opt/homebrew/bin ") && index(on, "whence -p claude >/dev/null || exit 127; claude mcp remove --scope user perch >/dev/null 2>&1; ") is .Some(_)
+    assert on.ends_with("claude mcp add --scope user --transport stdio perch -- \"$$0\" --mcp >/dev/null 2>&1; print -r -- \"$${CLAUDE_CONFIG_DIR:-$$HOME}/.claude.json\" > \"$$1\"")
+    assert index(claude_script(false), "mcp add") is .None
+    assert told_place("/Users/a/.claude.json\n") == .Some("/Users/a/.claude.json") && told_place("nonsense") is .None && told_place("") is .None
+}
+
+test "how it went with Claude Code" {
+    assert claude_note(true, 0, true) == "Connected. New sessions only." && claude_note(false, 0, false) == "Disconnected"
+    assert claude_note(true, 127, false) == "Perch did not find the claude command. Copy the command and run it in Terminal."
+    assert claude_note(true, 1, false) == "Claude Code did not take the change. Copy the command and run it in Terminal."
+    assert claude_note(false, 1, true) == "Claude Code did not take the change"
+}
+
+test "Perch goes into the settings of Codex and out again" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("30", { home => {
+        assert write_codex(true, PROGRAM, home) == "Open ChatGPT or Codex once, then connect it"
+        new_folder("${home}/.codex")
+        new_folder("${home}/dotfiles")
+        let before = "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"o\"\n"
+        put("${home}/dotfiles/config.toml", before)
+        link("${home}/dotfiles/config.toml", "${home}/.codex/config.toml")
+        assert known_to(.ChatGpt, home, "") is .None
+        assert write_codex(true, PROGRAM, home) == "Connected. Open ChatGPT or Codex again to use it."
+        // The link stays a link, and the file it leads to is the one that changed.
+        assert known_to(.ChatGpt, home, "") == .Some(PROGRAM) && codex_command(held("${home}/dotfiles/config.toml")) == .Some(PROGRAM)
+        assert held("${home}/dotfiles/config.toml.before-perch") == before
+        // A later change keeps the copy of the file without Perch.
+        assert write_codex(true, "/other", home).starts_with("Connected") && held("${home}/dotfiles/config.toml.before-perch") == before
+        assert write_codex(false, PROGRAM, home) == "Disconnected" && known_to(.ChatGpt, home, "") is .None
+        assert index(held("${home}/dotfiles/config.toml"), "[mcp_servers.other]") is .Some(_)
+    } }) }
+}
+
+test "the file that can hold keys stays closed to others" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("31", { home => {
+        new_folder("${home}/.codex")
+        let _ = write_codex(true, PROGRAM, home)
+        let it = std.sys.Fs.stat(std.sys.Fs.resolve("${home}/.codex/config.toml") catch { _ => "" }) catch { _ => { assert false; return } }
+        assert it.mode.to_u32() & 0o777u32 == 0o600u32
+    } }) }
+}
+
+test "a file Perch cannot change stays as it is" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("32", { home => {
+        new_folder("${home}/.codex")
+        let odd = "mcp_servers = { other = { command = \"o\" } }\n"
+        put("${home}/.codex/config.toml", odd)
+        assert write_codex(true, PROGRAM, home) == "Your ~/.codex/config.toml lists its servers in a way Perch cannot change. Copy the command and run it in Terminal."
+        assert held("${home}/.codex/config.toml") == odd
+    } }) }
+}
+
+test "whether Claude Code knows Perch" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("33", { home => {
+        let p = prefs.Table.new()
+        assert claude_settings(p, home) == "${home}/.claude.json" && known_to(.ClaudeCode, home, claude_settings(p, home)) is .None
+        put("${home}/.claude.json", "{\"mcpServers\":{\"perch\":{\"command\":\"${PROGRAM}\",\"args\":[\"--mcp\"]}}}")
+        assert known_to(.ClaudeCode, home, claude_settings(p, home)) == .Some(PROGRAM)
+        p.set_word(CLAUDE_SETTINGS, "/elsewhere.json")
+        assert claude_settings(p, home) == "/elsewhere.json"
+    } }) }
+}
+
+test "connecting lets the assistant in, and only once it is connected" {
+    let b = bench()
+    assert b.tell(.Connect { client: .ClaudeCode, on: true }).is_empty()
+    let _ = b.tell(.Program(PROGRAM))
+    assert b.tell(.Connect { client: .ClaudeCode, on: true }) == [Ask.Link { client: .ClaudeCode, on: true }]
+    // A second click while it is at work does nothing.
+    assert b.tell(.Connect { client: .ClaudeCode, on: true }).is_empty() && b.s.links.busy == [Client.ClaudeCode]
+    let missed = b.tell(.Linked { client: .ClaudeCode, on: true, note: "No.", known: false, place: .None })
+    assert missed == [Ask.LookAtLinks] && b.s.links.stuck == [Client.ClaudeCode] && b.s.links.note(.ClaudeCode) == .Some("No.") && b.s.links.busy.is_empty()
+    let done = b.tell(.Linked { client: .ClaudeCode, on: true, note: "Yes.", known: true, place: .Some("/c.json") })
+    assert done == [Ask.Shared(.Set(prefs.word(CLAUDE_SETTINGS, "/c.json"))), .Shared(.Set(prefs.turn(ASSISTANTS, true))), .LookAtLinks] && b.s.links.stuck.is_empty()
+    let out = b.tell(.Linked { client: .ClaudeCode, on: false, note: "Disconnected", known: false, place: .None })
+    assert out == [Ask.LookAtLinks] && b.s.links.stuck.is_empty()
+}
+
+test "a Perch that is not in place yet is not connected" {
+    let b = bench()
+    let _ = b.tell(.Program("/x/AppTranslocation/Perch"))
+    assert b.tell(.Connect { client: .ChatGpt, on: true }).is_empty() && b.s.links.note(.ChatGpt) == .Some(MOVE_FIRST)
+    assert b.tell(.LinksShown) == [Ask.LookAtLinks] && b.s.links.note(.ChatGpt) is .None
+}

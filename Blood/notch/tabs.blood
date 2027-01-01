@@ -1,0 +1,70 @@
+/// The tabs of the open panel, and which of them the person took out.
+namespace notch
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Tab { Home, Live, Calendar, Shelf, Clips, Timer }
+
+/// The name other features know it by, and the one in the settings: "home", "live", "calendar", "shelf",
+/// "clips" or "timer".
+pub fn Tab.id(t: Tab) -> str {
+    match t {
+        .Home => "home"
+        .Live => "live"
+        .Calendar => "calendar"
+        .Shelf => "shelf"
+        .Clips => "clips"
+        .Timer => "timer"
+    }
+}
+
+pub fn Tab.title(t: Tab) -> str {
+    match t {
+        .Home => "Widgets"
+        .Live => "Now"
+        .Calendar => "Calendar"
+        .Shelf => "Shelf"
+        .Clips => "Clipboard"
+        .Timer => "Timer"
+    }
+}
+
+pub fn Tab.symbol(t: Tab) -> str {
+    match t {
+        .Home => "house.fill"
+        .Live => "dot.radiowaves.left.and.right"
+        .Calendar => "calendar"
+        .Shelf => "tray.fill"
+        .Clips => "doc.on.clipboard.fill"
+        .Timer => "timer"
+    }
+}
+
+pub fn tab_of(id: str) -> Option<Tab> { Tab.values().find({ t => t.id() == id }) }
+
+/// Whether the panel has this tab.
+pub fn Tab.is_on(t: Tab, p: prefs.Table) -> bool {
+    let out = prefs.split_list(p.word(prefs.NOTCH_HIDDEN_TABS))
+    !out.contains(t.id())
+}
+
+/// The tabs of the panel, in their order. Never empty: with all of them out the widgets stay.
+pub fn tabs(p: prefs.Table) -> Vec<Tab> {
+    let all = [t for t in Tab.values() if t.is_on(p)]
+    if all.is_empty() { [Tab.Home] } else { all }
+}
+
+/// The tab to show when `t` is asked for: itself, or the first one left when it is taken out.
+pub fn Tab.or_first(t: Tab, p: prefs.Table) -> Tab {
+    let all = tabs(p)
+    if all.contains(t) { t } else { all[0] }
+}
+
+/// Takes a tab out of the panel or puts it back. The last tab cannot be taken out.
+pub fn Tab.turned(t: Tab, on: bool, p: prefs.Table) -> Option<prefs.Change> {
+    let out = [one for one in Tab.values() if if one == t { !on } else { !one.is_on(p) }]
+    if out.len() == Tab.values().len() { return .None }
+    .Some(prefs.word(prefs.NOTCH_HIDDEN_TABS, std.text.join([one.id() for one in out], ",")))
+}
+
+/// The last tab there is stays on.
+pub fn Tab.is_locked(t: Tab, p: prefs.Table) -> bool { t.is_on(p) && tabs(p).len() == 1 }

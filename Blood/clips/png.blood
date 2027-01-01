@@ -1,0 +1,34 @@
+/// What a PNG file says about its own size.
+namespace clips
+
+priv const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+/// The chunk with the pixels to a metre.
+priv const DENSITY: str = "pHYs"
+priv const PIXELS: str = "IDAT"
+priv const METRES_TO_POINT: f64 = 0.0254 / 72.0
+
+/// How many pixels make a point, so that a picture copied from a fine display is pasted as large as it
+/// was there. 1 when the file says nothing, or something no display has.
+pub fn png_scale(file: [u8]) -> f64 {
+    if file.len() < 8 || file[0..8] != SIGNATURE { return 1.0 }
+    let at = 8u64
+    while at + 12 <= file.len() {
+        let size = number_at(file, at)
+        let name = file[at + 4..at + 8]
+        if name == std.bytes.of_str(PIXELS) { return 1.0 }
+        if name == std.bytes.of_str(DENSITY) {
+            // The ninth byte is 1 when the unit is the metre.
+            if size != 9 || at + 17 > file.len() || file[at + 16] != 1u8 { return 1.0 }
+            let scale = std.f64.round(number_at(file, at + 8).to_f64() * METRES_TO_POINT * 100.0) / 100.0
+            return if scale >= 0.25 && scale <= 8.0 { scale } else { 1.0 }
+        }
+        at += size + 12
+    }
+    1.0
+}
+
+priv fn number_at(file: [u8], at: u64) -> u64 {
+    let n = 0u64
+    for i in 0..4 { n = n << 8 | file[at + i].to_u64() }
+    n
+}

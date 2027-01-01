@@ -1,0 +1,182 @@
+/// What an assistant sees of Perch: four tools for the icons in the dock.
+///
+/// Claude Code, Codex or the ChatGPT app starts `Perch --mcp` as a child of its own and talks to it
+/// over standard input and output, one line of JSON at a time (modelcontextprotocol.io). This file is
+/// the talk alone: what is asked, what is answered, and the text the assistant reads.
+namespace assistant
+
+/// What one use of a tool gives back.
+@derive(Eq, Show)
+pub struct Reply {
+    pub text: str
+    /// A PNG for the assistant to look at.
+    pub picture: Vec<u8> = []
+    pub failed: bool = false
+}
+
+pub fn failure(text: str) -> Reply { Reply { text: text.clone(), failed: true } }
+
+/// Since this revision each request says which version it speaks and there is no handshake.
+pub const MODERN: str = "2026-07-28"
+/// The revisions that open with `initialize`, newest first. Many clients still speak them.
+pub const LEGACY: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+priv const ASKED_VERSION: str = "io.modelcontextprotocol/protocolVersion"
+priv const ASKED_ABILITIES: str = "io.modelcontextprotocol/clientCapabilities"
+
+/// The answer to one line of input, without its line end, or nothing when it wants no answer.
+/// `use` runs a tool of the list with the arguments it was given.
+pub fn answer(line: str, version: str, use: |str, std.json.Value| -> Reply) -> Option<str> {
+    let .Some(message) = read_message(line) else { return .Some(wrong(.Null, -32700, "That line is not JSON.").encode()) }
+    let .List { items } = message else { return .Some(respond(message, version, { name, given => use(name, given) })?.encode()) }
+    // Only revision 2025-03-26 sends several messages in one line.
+    if items.len() == 0 { return .Some(wrong(.Null, -32600, "The batch is empty.").encode()) }
+    let replies: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        if respond(items[i], version, { name, given => use(name, given) }) is .Some(reply) { replies.push(reply) }
+    }
+    if replies.is_empty() { .None } else { .Some(list(replies).encode()) }
+}
+
+priv fn respond(message: std.json.Value, version: str, use: |str, std.json.Value| -> Reply) -> Option<std.json.Value> {
+    let .Some(method) = text_in(message, "method") else { return .Some(wrong(.Null, -32600, "That is not a request.")) }
+    // Without an id it is a notification, and nothing answers those.
+    let id = field(message, "id")?
+    if !(id.is_str() || id.is_number() || id.is_bool()) { return .Some(wrong(.Null, -32600, "The id of a request is a string or a number.")) }
+    let params = table_in(message, "params")
+    let meta = table_in(params, "_meta")
+    let Option.Some(asked) = field(meta, ASKED_VERSION) else { return .Some(by_handshake(id, method, params, version, { name, given => use(name, given) })) }
+    .Some(at_once(id, method, params, asked, version, { name, given => use(name, given) }))
+}
+
+/// A request that says itself which version it speaks.
+priv fn at_once(id: std.json.Value, method: str, params: std.json.Value, asked: std.json.Value, version: str, use: |str, std.json.Value| -> Reply) -> std.json.Value {
+    if asked.as_str() != .Some(MODERN) {
+        let all: Vec<str> = [MODERN]
+        for one in LEGACY { all.push(one.clone()) }
+        let data = table([("supported", texts(all)), ("requested", asked.clone())])
+        let error = table([("code", whole(-32022)), ("message", text("Unsupported protocol version")), ("data", data)])
+        return table([("jsonrpc", text("2.0")), ("id", id.clone()), ("error", error)])
+    }
+    let able = field(table_in(params, "_meta"), ASKED_ABILITIES)
+    if !(able is .Some(t) && t.is_object()) {
+        return wrong(id, -32602, "The request does not say what the client can do (${ASKED_ABILITIES}).")
+    }
+    let complete = ("resultType", text("complete"))
+    match method {
+        "server/discover" => right(id, table([
+            complete.clone()
+            ("supportedVersions", texts([MODERN]))
+            ("capabilities", table([("tools", table([]))]))
+            ("_meta", table([("io.modelcontextprotocol/serverInfo", server_info(version))]))
+            ("instructions", text(instructions()))
+            ("ttlMs", whole(3_600_000))
+            ("cacheScope", text("public"))
+        ]))
+        "tools/list" => right(id, table([complete.clone(), ("tools", list(tools())), ("ttlMs", whole(3_600_000)), ("cacheScope", text("public"))]))
+        "tools/call" => call(id, params, [complete.clone()], { name, given => use(name, given) })
+        _ => wrong(id, -32601, "Perch has no method ${method}.")
+    }
+}
+
+/// A request of a client that opens with `initialize`.
+priv fn by_handshake(id: std.json.Value, method: str, params: std.json.Value, version: str, use: |str, std.json.Value| -> Reply) -> std.json.Value {
+    match method {
+        "initialize" => {
+            let asked = text_in(params, "protocolVersion") ?? ""
+            right(id, table([
+                ("protocolVersion", text(if LEGACY.any({ v => v == asked }) { asked } else { LEGACY[0].clone() }))
+                ("capabilities", table([("tools", table([]))]))
+                ("serverInfo", server_info(version))
+                ("instructions", text(instructions()))
+            ]))
+        }
+        "ping" => right(id, table([]))
+        "tools/list" => right(id, table([("tools", list(tools()))]))
+        "tools/call" => call(id, params, [], { name, given => use(name, given) })
+        "server/discover" => wrong(id, -32602, "The request does not say which version it speaks (${ASKED_VERSION}).")
+        _ => wrong(id, -32601, "Perch has no method ${method}.")
+    }
+}
+
+priv fn server_info(version: str) -> std.json.Value { table([("name", text("perch")), ("title", text("Perch")), ("version", text(version))]) }
+
+priv fn call(id: std.json.Value, params: std.json.Value, more: [(str, std.json.Value)], use: |str, std.json.Value| -> Reply) -> std.json.Value {
+    let name = text_in(params, "name") ?? "without a name"
+    if !tools().any({ t => text_in(t, "name") == .Some(name.clone()) }) { return wrong(id, -32602, "Perch has no tool ${name}.") }
+    let reply = use(name, table_in(params, "arguments"))
+    let content: Vec<std.json.Value> = [table([("type", text("text")), ("text", text(reply.text))])]
+    if !reply.picture.is_empty() {
+        content.push(table([("type", text("image")), ("data", text(std.enc.base64_str(reply.picture, .Standard))), ("mimeType", text("image/png"))]))
+    }
+    right(id, joined(table(more), [("content", list(content)), ("isError", yes(reply.failed))]))
+}
+
+priv fn right(id: std.json.Value, result: std.json.Value) -> std.json.Value {
+    table([("jsonrpc", text("2.0")), ("id", id.clone()), ("result", result.clone())])
+}
+
+priv fn wrong(id: std.json.Value, code: i64, why: str) -> std.json.Value {
+    table([("jsonrpc", text("2.0")), ("id", id.clone()), ("error", table([("code", whole(code)), ("message", text(why))]))])
+}
+
+// --- What the assistant reads -------------------------------------------------------------------
+
+fn instructions() -> str {
+    """
+    Perch is a dock for the Mac. These tools change the icon an app or a folder shows in Perch's dock. An icon can move: it rests on its first frame, plays once when the pointer comes to it, and rests again. Nothing outside Perch changes, and reset_app_icon puts the original back.
+
+    To make an icon: look at the current one with get_app_icon unless the person wants something unrelated to it, draw the new one with code, look at your frames, then call set_app_icon. It answers with a strip of the frames as Perch shows them, so look at that too and correct what is off.
+
+    How to draw it:
+    - A square of 512 by 512 pixels, filled to its edges. Perch cuts the rounded corners and adds the margin of a Mac icon, so draw neither. For a shape without a tile behind it, use a transparent background (PNG frames), and it is shown as it is.
+    - It is seen at about 48 points. One clear subject, large shapes, strong contrast, no text.
+    - About 3 seconds at 30 frames a second. 6 seconds and 120 frames are the most it plays.
+    - The first frame is what the dock shows nearly all the time, so it must be a finished icon by itself. The last frame must lead back to it, or the icon jumps when it comes to rest.
+
+    The simplest file to hand over is a folder that holds nothing but the numbered PNG frames (frame-001.png and so on), with fps. Every picture in the folder is played, so keep previews somewhere else. A GIF, an animated PNG or WebP, an MP4, MOV or M4V, or one still picture works too. To change many apps, take their names from list_apps and call set_app_icon once for each. Change only the apps the person asked for.
+    """
+}
+
+priv fn app_argument() -> (str, std.json.Value) {
+    ("app", table([("type", text("string")), ("description", text("The name of the app, such as Safari, or the full path of an app or a folder."))]))
+}
+
+/// The table that says which arguments a tool takes, and that it takes no others.
+pub fn arguments(properties: [(str, std.json.Value)], required: [str]) -> std.json.Value {
+    let out = table([("type", text("object")), ("properties", table(properties))])
+    if required.len() > 0 { out = joined(out, [("required", texts(required))]) }
+    joined(out, [("additionalProperties", yes(false))])
+}
+
+priv fn tool(name: str, title: str, description: str, takes: std.json.Value, reads: bool) -> std.json.Value {
+    let hints = if reads {
+        table([("readOnlyHint", yes(true)), ("openWorldHint", yes(false))])
+    } else {
+        table([("readOnlyHint", yes(false)), ("destructiveHint", yes(true)), ("idempotentHint", yes(true)), ("openWorldHint", yes(false))])
+    }
+    table([("name", text(name)), ("title", text(title)), ("description", text(description)), ("inputSchema", takes.clone()), ("annotations", hints)])
+}
+
+pub fn tools() -> Vec<std.json.Value> {
+    let file = table([
+        ("type", text("string"))
+        ("description", text("The full path of a PNG, JPEG, GIF, animated PNG or WebP, MP4, MOV or M4V, or of a folder with nothing in it but numbered pictures. Perch keeps its own copy."))
+    ])
+    let fps = table([
+        ("type", text("number"))
+        ("minimum", whole(1))
+        ("maximum", whole(120))
+        ("description", text("How many pictures of a folder play in a second. 30 when left out. Not for films and GIFs, which carry their own times."))
+    ])
+    let cut = table([
+        ("type", text("boolean"))
+        ("description", text("Cuts the subject out of a still picture. Not for icons that move: draw those on a transparent background."))
+    ])
+    [
+        tool("list_apps", "List the apps", "The apps and folders in Perch's dock, with the icon each of them shows now (its own, a new still one or an animated one), and the names of the other apps on this Mac, marked when their icon was changed.", arguments([], []), true)
+        tool("get_app_icon", "Look at an icon", "The icon an app or a folder shows in Perch now, as a picture. For an animated icon: some of its frames side by side.", arguments([app_argument()], ["app"]), true)
+        tool("set_app_icon", "Change an icon", "Gives one app or folder a new icon in Perch's dock, from a file on this Mac. A film, a GIF or a folder of numbered pictures becomes an icon that plays once when the pointer comes to it. Answers with the frames as Perch shows them. An icon the person chose in Perch before is replaced and not kept.", arguments([app_argument(), ("file", file), ("fps", fps), ("remove_background", cut)], ["app", "file"]), false)
+        tool("reset_app_icon", "Put an icon back", "Gives an app or a folder its own icon back in Perch's dock. The new icon is deleted from Perch.", arguments([app_argument()], ["app"]), false)
+    ]
+}

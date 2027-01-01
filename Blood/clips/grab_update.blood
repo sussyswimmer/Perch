@@ -1,0 +1,55 @@
+/// The box over the screen: whoever drags one gets what is in it, and nothing else of the screen is
+/// looked at.
+namespace clips
+
+fn is_grab(m: Msg) -> bool {
+    match m {
+        .Grab { .. } | .GrabOn { .. } | .Dressed | .From { .. } | .To { .. } | .Drawn | .Cancel | .NoPicture { .. } | .Taken { .. } => true
+        _ => false
+    }
+}
+
+/// The box as it stands, in points from the top left of its display.
+pub fn Grab.box(g: Grab) -> Option<place.Rect> {
+    let .Some(a) = g.from else { return .None }
+    let b = g.to
+    .Some(place.Rect { x: a.x.min(b.x), y: a.y.min(b.y), w: (a.x - b.x).abs(), h: (a.y - b.y).abs() })
+}
+
+fn State.grabs(mut s: State, move msg: Msg, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .Grab { tag, hint, codes } => if s.grab is .None && !w.demo {
+            // The panel closes first: a notice does not show while it is open.
+            out.push(.CloseNotch)
+            s.wanted = .Some(Grab { tag: move tag, hint: move hint, codes })
+            out.push(.MayGrab)
+        }
+        .GrabOn { at } => {
+            let .Some(g) = std.mem.replace(mut s.wanted, .None) else { return }
+            if at is .Some(p) {
+                s.grab = .Some(Grab { display: place.display_at(w.displays, p.x, p.y) ?? w.first_display(), ..g })
+            } else {
+                say(launcher.needs_recording(), 7.0, mut out)
+                out.push(.Shared(.OpenAddress(launcher.SCREEN_PRIVACY)))
+            }
+        }
+        .Dressed => s.dressed = s.grab is .Some(_)
+        // A click alone draws nothing: the box begins once the pointer has gone two points.
+        .From { x, y } => if s.grab.clone() is .Some(g) { s.grab = .Some(Grab { start: .Some(place.Point { x, y }), from: .None, ..g }) }
+        .To { x, y } => if s.grab.clone() is .Some(g) && g.start is .Some(a) {
+            let far = (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y) >= 4.0
+            s.grab = .Some(Grab { from: if g.from is .None && !far { .None } else { .Some(a) }, to: place.Point { x, y }, ..g })
+        }
+        .Drawn => if s.grab.clone() is .Some(g) {
+            let .Some(area) = g.box() else { s.grab = .Some(Grab { start: .None, ..g }); return }
+            if launcher.is_box(area.w, area.h) { out.push(.Shoot { display: g.display.id, area, scale: g.display.scale, tag: g.tag.clone(), codes: g.codes }) }
+            s.drop_grab()
+        }
+        .Cancel => s.drop_grab()
+        .NoPicture { screen } => if screen { say(launcher.no_picture(), 3.0, mut out) } else { say(launcher.no_screen(), 6.0, mut out) }
+        .Taken { tag, lines } => out.push(.Grabbed { tag: move tag, lines: move lines })
+        _ => {}
+    }
+}
+
+priv fn State.drop_grab(mut s: State) { s.grab = .None; s.dressed = false }

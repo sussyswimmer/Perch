@@ -1,0 +1,135 @@
+/// Telling an assistant on this Mac where to find Perch's tools, and taking that back.
+namespace assistant
+
+@derive(Copy, Eq, Show)
+pub enum Client { ChatGpt, ClaudeCode }
+
+pub fn clients() -> Vec<Client> { [Client.ChatGpt, .ClaudeCode] }
+
+pub fn Client.title(c: Client) -> str { match c { .ChatGpt => "ChatGPT and Codex", .ClaudeCode => "Claude Code" } }
+
+/// What starts Perch's tools. `program` is the one inside this copy of Perch.
+pub fn start_command(program: str) -> str { "\"${program}\" --mcp" }
+
+/// What connects an assistant from Terminal, for when Perch cannot.
+pub fn Client.command(c: Client, program: str) -> str {
+    "${match c { .ChatGpt => "codex mcp add perch -- ", .ClaudeCode => "claude mcp add --scope user perch -- " }}${start_command(program)}"
+}
+
+/// macOS runs an app it has not cleared from a place that is gone after a restart.
+pub fn is_away(program: str) -> bool { index(program, "/AppTranslocation/") is .Some(_) }
+
+pub const MOVE_FIRST: str = "Move Perch to the Applications folder first"
+priv const IN_TERMINAL: str = "Copy the command and run it in Terminal."
+
+/// Claude Code keeps its servers in the home folder, or in the folder CLAUDE_CONFIG_DIR names. An app
+/// does not see that variable, so the place is noted here when `claude` was run.
+pub const CLAUDE_SETTINGS: prefs.Word = prefs.Word { key: "icons.claudeSettings", fallback: "" }
+
+pub fn claude_settings(p: prefs.Table, home: str) -> str {
+    let noted = p.word(CLAUDE_SETTINGS)
+    if noted == "" { "${home}/.claude.json" } else { noted }
+}
+
+/// What the settings show of the assistants.
+@derive(Eq, Show)
+pub struct Links {
+    /// The program an assistant starts. Nothing is known before the app said so.
+    pub program: str = ""
+    pub connected: Vec<Client> = []
+    pub busy: Vec<Client> = []
+    pub notes: Vec<(Client, str)> = []
+    /// Those Perch could not connect by itself. Their command is offered then.
+    pub stuck: Vec<Client> = []
+    /// The command that was copied just now, and until when the button says so.
+    pub copied: str = ""
+    pub copied_until: f64 = 0.0
+}
+
+pub fn Links.note(l: Links, c: Client) -> Option<str> {
+    for (one, note) in l.notes { if one == c { return .Some(note.clone()) } }
+    .None
+}
+
+fn Links.say(mut l: Links, c: Client, note: Option<str>) {
+    l.notes.retain({ one => one.0 != c })
+    if note is .Some(text) { l.notes.push((c, text.clone())) }
+}
+
+/// The program an assistant would start for Perch now.
+pub fn known_to(c: Client, home: str, claude: str) -> Option<str> needs { std.sys.Fs } {
+    match c {
+        .ChatGpt => codex_command(std.sys.Fs.read_text(codex_settings(home)) catch { _ => return .None })
+        .ClaudeCode => {
+            let all = read(std.sys.Fs.read_text(claude) catch { _ => return .None })?
+            text_in(table_in(table_in(all, "mcpServers"), "perch"), "command")
+        }
+    }
+}
+
+/// The file itself when ~/.codex/config.toml is a link to it.
+priv fn codex_settings(home: str) -> str needs { std.sys.Fs } { real("${home}/.codex/config.toml") }
+
+/// Adds Perch to the settings ChatGPT and Codex share, or takes it out. The rest of the file stays; a
+/// copy of it as it was is kept beside it. Says how it went.
+pub fn write_codex(on: bool, program: str, home: str) -> str needs { std.sys.Fs } {
+    let file = codex_settings(home)
+    let folder = parent(file)
+    if !is_folder(folder) { return "Open ChatGPT or Codex once, then connect it" }
+    let trouble = "Perch could not change ~/.codex/config.toml: "
+    let text = ""
+    // The mode stays too: this file can hold keys.
+    let mode: u32 = 0o600
+    if there(file) {
+        text = std.sys.Fs.read_text(file) catch {
+            std.sys.IoError { .. } => return "${trouble}it cannot be read."
+            std.Malformed { .. } => return "${trouble}it is not plain text."
+        }
+        let known = (std.sys.Fs.stat(file) catch { e => return "${trouble}${e}" }).mode.to_u32() & 0o7777u32
+        if known != 0 { mode = known }
+        // The copy is of the file without Perch in it, so a later change does not replace it.
+        if codex_removing(text) == text {
+            if put_file("${folder}/config.toml.before-perch", text, mode) is .Some(why) { return "${trouble}${why}" }
+        }
+    }
+    let changed = if on { codex_adding(program, text) } else { Option.Some(codex_removing(text)) }
+    let Option.Some(all) = changed else { return "Your ~/.codex/config.toml lists its servers in a way Perch cannot change. ${IN_TERMINAL}" }
+    if put_file(file, all, mode) is .Some(why) { return "${trouble}${why}" }
+    if on { "Connected. Open ChatGPT or Codex again to use it." } else { "Disconnected" }
+}
+
+/// Writes a file whole or not at all. Says what went wrong.
+priv fn put_file(path: str, text: str, mode: u32) -> Option<str> needs { std.sys.Fs } {
+    let file = std.sys.AtomicFile.create(path, mode) catch { e => return .Some("${e}") }
+    file.write_all(std.bytes.of_str(text)) catch { e => { std.sys.AtomicFile.abort(move file); return .Some("${e}") } }
+    std.sys.AtomicFile.commit(move file) catch { e => return .Some("${e}") }
+    .None
+}
+
+/// Claude Code writes its own settings all the time, so its own command changes them. This is for
+/// `zsh -lc`, with the program and a file as its arguments; where the settings are goes into the file.
+/// A file and not a pipe: a login file of the person can start something that keeps a pipe open.
+pub fn claude_script(on: bool) -> str {
+    // Perch is not started from a terminal, so the usual places of `claude` are added to the path.
+    let find = "path=(~/.local/bin ~/.claude/local $$path /opt/homebrew/bin /usr/local/bin ~/.npm-global/bin ~/.bun/bin ~/.nvm/versions/node/*/bin(N)); whence -p claude >/dev/null || exit 127; "
+    let remove = "claude mcp remove --scope user perch"
+    let add = "claude mcp add --scope user --transport stdio perch -- \"$$0\" --mcp"
+    let place = "print -r -- \"$${CLAUDE_CONFIG_DIR:-$$HOME}/.claude.json\" > \"$$1\""
+    "${find}${std.text.join(if on { [remove, add, place] } else { [remove, place] }, " >/dev/null 2>&1; ")}"
+}
+
+/// Seconds the command may take.
+pub const CLAUDE_TIME: f64 = 30.0
+
+/// How it went: the status of the script, and whether Claude Code knows this Perch now.
+pub fn claude_note(on: bool, status: i64, known: bool) -> str {
+    if status == 127 { return "Perch did not find the claude command. ${IN_TERMINAL}" }
+    if known != on { return if on { "Claude Code did not take the change. ${IN_TERMINAL}" } else { "Claude Code did not take the change" } }
+    if on { "Connected. New sessions only." } else { "Disconnected" }
+}
+
+/// Where Claude Code says its settings are, from the file the script wrote.
+pub fn told_place(told: str) -> Option<str> {
+    let place = launcher.trim_lines(told)
+    if place.starts_with("/") { .Some(place) } else { .None }
+}

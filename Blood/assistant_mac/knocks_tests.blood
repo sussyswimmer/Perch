@@ -1,0 +1,77 @@
+namespace assistant_mac
+
+priv fn hall() -> Hall { Hall { box: mac.Inbox { reader: 0, writer: 0 }, tag: 1 } }
+
+test "a knock is told once, waits, and gets its reply once" {
+    let h = hall()
+    assert h.hear("a", 10.0) == .New(1)
+    assert h.hear("a", 10.1) == .Soon
+    assert h.asked(1) == .Some("a")
+    h.settle("a", "yes")
+    assert h.hear("a", 10.2) == .Said("yes")
+    // The same question later is a new one.
+    assert h.hear("a", 10.3) == .New(2)
+}
+
+test "a reply goes to the one who asked" {
+    let h = hall()
+    let _ = h.hear("a", 1.0)
+    let _ = h.hear("b", 1.0)
+    h.settle("b", "two")
+    h.settle("c", "three")
+    assert h.hear("a", 1.1) == .Soon
+    assert h.hear("b", 1.1) == .Said("two")
+    assert h.asked(9) is .None
+}
+
+test "a knock nobody came back for is forgotten" {
+    let h = hall()
+    let _ = h.hear("a", 1.0)
+    h.settle("a", "late")
+    assert h.hear("b", 32.0) == .New(2)
+    assert h.hear("a", 32.0) == .New(3)
+}
+
+test "a clock that was set back does not keep a knock for ever" {
+    let h = hall()
+    let _ = h.hear("a", 1000.0)
+    assert h.hear("a", 5.0) == .New(2)
+}
+
+test "a flood of knocks waits until there is room" {
+    let h = hall()
+    for i in 0u64..16u64 { assert h.hear("n${i}", 1.0) is .New(_) }
+    assert h.hear("more", 1.0) == .Soon
+    assert h.asked(17) is .None
+    h.forget(1)
+    assert h.hear("more", 1.0) == .New(17)
+}
+
+test "two who ask the same are two knocks, and the request stays what it was" {
+    assert with_ticket("{\"do\":\"apps\"}", "T1") == "{\"ticket\":\"T1\",\"do\":\"apps\"}"
+    assert with_ticket("{}", "T1") == "{}"
+}
+
+test "only a plain name is taken away from the icons folder" {
+    for bad in ["", ".", "..", "../x.png", "/etc/x", "a/b.png"] { assert !is_plain_name(bad) }
+    assert is_plain_name("A-1.png") && film_beside("A-1.png") == "A-1.film.png"
+}
+
+test "a thing in a folder is told of as Finder names it" {
+    assert as_item("Work", true, "Folder", .Some("1 KB"), .Some("2026-10-31")) == assistant.Item { name: "Work", folder: true, kind: "folder", day: .Some("2026-10-31") }
+    assert as_item("a.png", false, "PNG image", .Some("2 MB"), .None) == assistant.Item { name: "a.png", kind: "PNG image", size: .Some("2 MB") }
+    assert as_item("a.zzz", false, "", .None, .None).kind == "zzz"
+    assert as_item("a", false, "", .None, .None).kind == "file"
+}
+
+test "why a program did not start stands in for its words" {
+    assert told_by(mac_system.Ran { why: "no such file" }) == (false, "no such file")
+    assert told_by(mac_system.Ran { status: 0, out: "fine" }) == (true, "fine")
+    assert told_by(mac_system.Ran { status: 2, out: "bad", why: "" }) == (false, "bad")
+}
+
+test "a long refusal is cut before it is read" {
+    let long = [120u8 for _ in 0u64..30_000u64]
+    assert first_text(long).len() == 20_000
+    assert first_text([104, 105]) == "hi"
+}

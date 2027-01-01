@@ -1,0 +1,82 @@
+namespace assistant
+
+priv struct Screen { s: State, p: prefs.Table, w: world.World, pane: str = "", heard: Vec<Msg> = [] }
+
+priv fn screen() -> Screen { Screen { s: State {}, p: prefs.Table.new(), w: world.World.new(100.0) } }
+
+priv fn show(d: Screen, mut v: ui.View<Msg>) {
+    if d.pane == "" { draw_chat(d.s, 400.0, 50.0, film.Pictures {}, mut v, { move m => m }); return }
+    film.form(mut v, "form") { mut v => pane(d.pane, d.s, d.p, d.w, mut v, { move m => m }) }
+}
+
+priv fn hear_press(mut d: Screen, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { d.heard.push(move msg); move cmds }
+
+/// Every place of a grid is pressed once.
+priv fn press_all(mut d: Screen) -> Vec<Msg> {
+    let scene = ui.Scene.open<Msg>(1024, 400.0, 400.0)
+    let shell = ui.FakeShell {}
+    for row in 0..20 {
+        for col in 0..10 {
+            let (x, y) = (20.0 + 40.0 * col.to_f32(), 10.0 + 20.0 * row.to_f32())
+            for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {
+                let _ = scene.step_with(d, mut shell, ui.OutlineText {}, show)
+                let _ = scene.input_with(mut d, ev, show, hear_press)
+            }
+        }
+    }
+    [m.clone() for m in d.heard]
+}
+
+test "a link to a page can be pressed, and one to a file is only a word" {
+    let d = screen()
+    d.s.chat.turns = [Turn { id: 1, question: "q", answer: "[page and more of it](https://example.com/a) and [a file to be opened](file:///etc/passwd)", provider: .Claude, model: "", stage: .Done }]
+    let heard = press_all(mut d)
+    assert !heard.is_empty() && heard.all({ m => m == .OpenLink("https://example.com/a") })
+}
+
+test "only a failure that has to do with the settings offers them" {
+    for (why, offered) in [("Add a key in Settings first.", true), ("The answer stopped.", false)] {
+        let d = screen()
+        d.s.chat.turns = [Turn { id: 1, question: "q", provider: .Claude, model: "", stage: .Failed(why.clone()) }]
+        assert press_all(mut d).contains(.OpenSettings) == offered
+    }
+}
+
+test "the cards ask for what their buttons say, and nothing while they are off" {
+    let d = screen()
+    d.pane = "launcher.answers"
+    assert press_all(mut d).is_empty()
+    d.p.set_flag(prefs.LAUNCHER_ENABLED, true)
+    let heard = press_all(mut d)
+    assert heard.contains(.PickProvider) && heard.contains(.AddKey) && heard.contains(.OpenKeyPage) && !heard.contains(.RemoveKey)
+    let c = screen()
+    c.pane = "icons.assistants"
+    c.s.links.program = "/Applications/Perch.app/Contents/MacOS/Perch"
+    assert press_all(mut c).contains(.Connect { client: .ChatGpt, on: true })
+    c.heard = []
+    c.p.set_flag(prefs.ICONS_ENABLED, false)
+    assert press_all(mut c).is_empty()
+}
+
+test "a copy of Perch that is away has no command to copy" {
+    let d = screen()
+    d.pane = "icons.assistants"
+    d.s.links.program = "/private/var/folders/AppTranslocation/x/Perch.app/Contents/MacOS/Perch"
+    d.s.links.connected = [Client.ClaudeCode]
+    let heard = press_all(mut d)
+    // The command of a copy that is away would soon lead nowhere.
+    assert heard.contains(.Connect { client: .ClaudeCode, on: false }) && !heard.any({ m => m is .CopyCommand(_) })
+}
+
+test "the end of a long conversation can be scrolled to" {
+    let d = screen()
+    d.s.chat.turns = [Turn { id: i, question: "q", answer: "one line of the answer", provider: .Claude, model: "", stage: .Done } for i in 0u64..20]
+    let scene = ui.Scene.open<Msg>(1024, 400.0, 400.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(d, mut shell, ui.OutlineText {}, show)
+    assert scene.set_host_scroll(chat_id(ui.Id.root()), 1000000.0, .Settled, 0)
+    let _ = scene.step_with(d, mut shell, ui.OutlineText {}, show)
+    // Only the place of a real list is held to where that list ends.
+    let at = scene.scroll_of(chat_id(ui.Id.root()))
+    assert at > 100.0 && at < 100000.0
+}

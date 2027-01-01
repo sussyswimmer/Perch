@@ -1,0 +1,81 @@
+/// Where the windows go. All in the desktop's own coordinates: y grows upwards.
+namespace players
+
+/// The floating player.
+pub const FLOAT_W: f64 = 240.0
+pub const FLOAT_H: f64 = 368.0
+
+/// Where the floating player opens. `kept` is where it was the last time. Another build may have had
+/// another height: then its top left corner stays.
+pub fn float_frame(spot: Spot, kept: Option<place.Rect>, main: place.Display, all: [place.Display]) -> place.Rect {
+    if spot is .At(p) {
+        let area = (place.display_at(all, p.x, p.y) ?? main).visible
+        return place.Rect {
+            x: (p.x - FLOAT_W / 2.0).max(area.x + 8.0).min(area.right() - FLOAT_W - 8.0)
+            y: (p.y - FLOAT_H / 2.0).max(area.y + 8.0).min(area.far() - FLOAT_H - 8.0), w: FLOAT_W, h: FLOAT_H
+        }
+    }
+    let here = match kept {
+        .Some(old) => place.Rect { x: old.x, y: old.far() - FLOAT_H, w: FLOAT_W, h: FLOAT_H }
+        .None => place.Rect { x: main.visible.right() - FLOAT_W - 24.0, y: main.visible.far() - FLOAT_H - 24.0, w: FLOAT_W, h: FLOAT_H }
+    }
+    in_sight(here, main, all)
+}
+
+/// The frame as it is when any of it is on a display, or else in the middle of the main one.
+pub fn in_sight(frame: place.Rect, main: place.Display, all: [place.Display]) -> place.Rect {
+    if all.any({ d => d.visible.shared(frame) > 0.0 }) { return frame }
+    let area = main.visible
+    place.Rect { x: area.x + (area.w - frame.w) / 2.0, y: area.y + (area.h - frame.h) / 2.0, w: frame.w, h: frame.h }
+}
+
+/// How large the card on the lock screen is.
+@derive(Copy, Eq, Show)
+pub enum Shape { Wide, Tall }
+
+pub const SHAPES: [Shape; 2] = [Shape.Wide, Shape.Tall]
+
+pub fn Shape.name(s: Shape) -> str { match s { .Wide => "wide", .Tall => "tall" } }
+pub fn Shape.title(s: Shape) -> str { match s { .Wide => "Wide", .Tall => "Tall" } }
+pub fn Shape.size(s: Shape) -> (f64, f64) { match s { .Wide => (460.0, 136.0), .Tall => (240.0, 368.0) } }
+
+pub fn shape_of(p: prefs.Table) -> Shape {
+    let name = p.word(prefs.LOCK_SCREEN_SHAPE)
+    SHAPES.find({ one => one.name() == name }) ?? .Wide
+}
+
+/// Where on the lock screen the card is.
+@derive(Copy, Eq, Show)
+pub enum Corner { Clock, TopLeft, TopRight, BottomLeft, BottomRight }
+
+pub const CORNERS: [Corner; 5] = [Corner.Clock, Corner.TopLeft, Corner.TopRight, Corner.BottomLeft, Corner.BottomRight]
+
+pub fn Corner.name(c: Corner) -> str {
+    match c { .Clock => "clock", .TopLeft => "topLeft", .TopRight => "topRight", .BottomLeft => "bottomLeft", .BottomRight => "bottomRight" }
+}
+pub fn Corner.title(c: Corner) -> str {
+    match c { .Clock => "Below the Clock", .TopLeft => "Top Left", .TopRight => "Top Right", .BottomLeft => "Bottom Left", .BottomRight => "Bottom Right" }
+}
+
+pub fn corner_of(p: prefs.Table) -> Corner {
+    let name = p.word(prefs.LOCK_SCREEN_PLACE)
+    CORNERS.find({ one => one.name() == name }) ?? .Clock
+}
+
+/// The card's place on a screen: clear of the clock at the top and of the picture of the user below it.
+pub fn lock_frame(screen: place.Rect, shape: Shape, corner: Corner) -> place.Rect {
+    let margin = 48.0
+    let (w, h) = shape.size()
+    let top = screen.far() - 72.0
+    let left = screen.x + margin
+    let right = screen.right() - margin - w
+    let low = screen.y + margin
+    let (x, y) = match corner {
+        .Clock => (screen.x + (screen.w - w) / 2.0, screen.far() - screen.h * 0.3 - h)
+        .TopLeft => (left, top - h)
+        .TopRight => (right, top - h)
+        .BottomLeft => (left, low)
+        .BottomRight => (right, low)
+    }
+    place.Rect { x: x.round(), y: y.round(), w, h }
+}

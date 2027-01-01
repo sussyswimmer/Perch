@@ -1,0 +1,36 @@
+/// What the core draws of this package.
+namespace trays
+
+/// A tab of the open notch: "live", "shelf" or "timer", 112 high. `beside_it` draws the card that
+/// another feature puts into the tab: of the focus session, `FOCUS_CARD` wide, in "live", and of the
+/// Pomodoro, `POMODORO_CARD` wide, in "timer". The shelf has none.
+pub fn tab<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, beside_it: |mut ui.View<M>| -> (), wide: f32 = 756.0) {
+    match name {
+        "live" => v.row("live", ui.Box { w: pt(wide), h: pt(TAB.h), gap: 10.0 }) { mut v =>
+            v.col("focus place", ui.Box { w: pt(FOCUS_CARD), h: .Fill }) { mut v => beside_it(mut v) }
+            s.sessions_pane(p, w, wide - FOCUS_CARD - CAPTURE - 20.0, mut v, { move m => wrap(move m) })
+            s.capture_pane(mut v, { move m => wrap(move m) })
+        }
+        "shelf" => s.shelf_tab(p, wide, pics, mut v, { move m => wrap(move m) })
+        "timer" => v.row("timers", ui.Box { w: pt(wide), h: pt(TAB.h), gap: 10.0 }) { mut v =>
+            s.timer_pane(p, w, wide - POMODORO_CARD - 10.0, mut v, { move m => wrap(move m) })
+            v.col("pomodoro place", ui.Box { w: pt(POMODORO_CARD), h: .Fill }) { mut v => beside_it(mut v) }
+        }
+        _ => {}
+    }
+}
+
+/// The room the card of the Pomodoro takes.
+pub const POMODORO_CARD: f32 = 260.0
+
+/// The pictures a tab wants.
+pub fn tab_pictures(name: str, s: State, p: prefs.Table, wide: f32 = 756.0) -> Vec<film.Want> { if name == "shelf" { s.shelf_pictures(p, wide) } else { [] } }
+
+/// The part of the notch's settings about Claude Code: "claude".
+pub fn pane<M: std.Storable>(id: str, s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if id != "claude" { return }
+    let on = s.hooks.on
+    film.card(mut v, "claude", "Claude Code", { mut v =>
+        film.action_row(mut v, "hooks", "Sessions beside the notch", s.hooks.note ?? "", if on { "Remove the Hooks" } else { "Add the Hooks" }, wrap(.SetHooks(!on)))
+    }, "Writes hooks to ~/.claude/settings.json (backup kept).")
+}

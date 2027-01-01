@@ -1,0 +1,52 @@
+/// The row above the tiles: the tabs at the left, the launcher and the window buttons at the right.
+namespace notch
+
+/// Draws the row. `housing` is the width of a camera housing the row stands beside.
+fn State.toolbar<M: std.Storable>(s: State, win: Win, housing: Option<f64>, high: f64, on: film.Ground, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    // The band beside the housing is as low as the menu bar, so the buttons are smaller there.
+    let side: f32 = if housing is .Some(_) { 22.0 } else { 26.0 }
+    let now = s.tab.or_first(p)
+    v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: high.to_f32() }, align: .Center }) { mut v =>
+        let half: ui.Sizing = if housing is .Some(_) { .Fill } else { .Hug }
+        v.row("tabs", ui.Box { w: half, h: .Fill, gap: if housing is .Some(_) { 4.0 } else { 6.0 }, align: .Center }) { mut v =>
+            // The open tab shows its name beside its symbol, so the row of symbols is labeled.
+            for one in tabs(p) { key(mut v, one.id(), one.symbol(), one.title(), side, one == now, one == now, on, wrap(.Show(one))) }
+            // This one belongs to the tab with the tiles. It stands with the tabs, so nothing else moves
+            // when it comes and goes.
+            if now == .Home {
+                v.row("arrange", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 6.0, specified: true } }) { mut v =>
+                    key(mut v, "edit", "slider.horizontal.3", if s.editing { "Done rearranging" } else { "Rearrange, resize, swap or remove widgets" }, side, s.editing, false, on, wrap(.Edit))
+                }
+            }
+        }
+        v.spacer("between", if housing is .Some(wide) { .Fixed { pt: (wide + WING_GAP * 2.0).to_f32() } } else { .Fill }, .Fixed { pt: 1.0 })
+        v.row("tools", ui.Box { w: half, h: .Fill, gap: if housing is .Some(_) { 5.0 } else { 6.0 }, align: .Center, justify: .End }) { mut v =>
+            key(mut v, "search", "magnifyingglass", "Launcher", side, false, false, on, wrap(.Search))
+            if win == .Loose { key(mut v, "close", "xmark", "Close this window", side, false, false, on, wrap(.Attach)) }
+            else { key(mut v, "detach", "macwindow.on.rectangle", "Open as a window", side, false, false, on, wrap(.Detach)) }
+            key(mut v, "settings", "gearshape.fill", "Settings", side, false, false, on, wrap(.Settings))
+        }
+    }
+}
+
+/// A key of the toolbar. A plain symbol at rest, a faint rounded fill under the pointer, and a stronger
+/// one with full ink for the open tab.
+priv fn key<M: std.Storable>(mut v: ui.View<M>, id: str, symbol: str, name: str, side: f32, active: bool, named: bool, on: film.Ground, move msg: M) {
+    let ink = film.paint(film.INK)
+    let rest = if active { ink } else { on.white(film.SECONDARY) }
+    let font = film.type_of(11.0, .Semibold)
+    let look = ui.Style {
+        radius: if side < 26.0 { film.RADIUS_S } else { film.RADIUS_M }, squircle: true, transition: film.ease()
+        bg: .Some(if active { on.white(film.SELECTED) } else { ui.Color.clear() }), hover_bg: .Some(on.white(if active { film.SELECTED } else { film.HOVER })), pressed_bg: .Some(on.white(film.SELECTED))
+    }
+    let type = v.style(ui.Style { color: .Some(rest), hover_color: .Some(ink), font, inherit_hover: true, transition: film.ease() })
+    let least = (side * 1.18).round()
+    let pad = if named { 9.0 } else { 0.0 }
+    let w: ui.Sizing = if named { .Hug } else { .Fixed { pt: least } }
+    v.row(id, ui.Box { w, h: .Fixed { pt: side }, gap: 5.0, align: .Center, justify: .Center, pad: ui.Insets { left: pad, right: pad, specified: true }, style: v.style(look) }) { mut v =>
+        v.icon_styled("symbol", symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 }, type)
+        if named { v.text("name", name, type) }
+    }
+    v.on_click(move msg)
+    film.tip(mut v, name)
+}

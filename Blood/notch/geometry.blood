@@ -1,0 +1,183 @@
+/// The sizes of the panel's shape: closed with what runs beside it, as a notice, and open.
+///
+/// Everything here is in points. A shape hangs from the top edge of its display, in the middle.
+namespace notch
+
+/// How a shape shows itself on its display.
+@derive(Copy, Eq, Show)
+pub enum Showing {
+    /// The pill, with live activities beside it.
+    Closed
+    /// The pill grown into a short notice. `slim` holds a meter, `tall` more than one line.
+    Notice { slim: bool }
+    Open
+}
+
+/// The widest the open panel gets.
+pub const WIDEST: f64 = 780.0
+/// The margin between the open panel and its content.
+pub const INSET: f64 = 12.0
+/// The height of the tiles and the tabs in the open panel.
+pub const TILE: f64 = 112.0
+/// The row with the tabs on a display without a camera housing.
+pub const TOOLBAR: f64 = 36.0
+/// Between the toolbar and what is under it.
+pub const BAR_GAP: f64 = 4.0
+/// Between the pill and what stands beside it, and between those.
+pub const WING_GAP: f64 = 8.0
+pub const WING_SPACING: f64 = 6.0
+/// The cover stands this far from the end of the shape, everything else a little further in.
+pub const ART_EDGE: f64 = 6.0
+pub const EDGE: f64 = 10.0
+/// The clicks a closed shape takes reach this far around it: at its sides, and above and below.
+pub const REACH: (f64, f64) = (1.0, 3.0)
+/// The pointer leaves the open panel only this far outside it.
+pub const SLACK: f64 = 14.0
+/// Room around the open panel in its window, for the shadow and for what it grows into.
+pub const ROOM: (f64, f64) = (60.0, 190.0)
+/// How far the shoulders of a notice reach out under a camera housing.
+pub const EAR: f64 = 12.0
+
+/// Where the shape sits on one display.
+@derive(Copy, Eq, Show)
+pub struct Geometry {
+    /// The display has a camera housing, and the pill covers it.
+    pub housing: bool = false
+    /// The size of the pill, or of the housing.
+    pub pill_w: f64 = 180.0
+    pub pill_h: f64 = 26.0
+    /// How far the shape hangs below the top edge.
+    pub gap: f64 = 4.0
+    pub screen_w: f64 = 1440.0
+}
+
+/// What runs beside the pill: widths of the pieces that are on.
+@derive(Copy, Eq, Show)
+pub struct Activity {
+    pub music: bool = false
+    pub timer: bool = false
+    /// The timer shows hours and needs more room.
+    pub long: bool = false
+    /// The widths of everything else, with the space after each.
+    pub left: f64 = 0.0
+    pub right: f64 = 0.0
+}
+
+/// A width on each side of the pill.
+@derive(Copy, Eq, Show)
+pub struct Sides { pub left: f64, pub right: f64 }
+
+/// The shape of the panel on `d`. `width` and `height` are the pill's size where there is no housing.
+pub fn Geometry.of(d: place.Display, width: f64, height: f64) -> Geometry {
+    if d.notch() is .Some((w, h)) {
+        return Geometry { housing: true, pill_w: w.max(120.0), pill_h: h, gap: 0.0, screen_w: d.frame.w }
+    }
+    // In the middle of the menu bar where there is one, and a little off the edge where there is none.
+    let bar = d.bar_height()
+    let gap = if bar > height { ((bar - height) / 2.0).round() } else { 4.0 }
+    Geometry { housing: false, pill_w: width, pill_h: height, gap, screen_w: d.frame.w }
+}
+
+/// The space above the toolbar in the open panel.
+pub fn Geometry.top(g: Geometry) -> f64 { if g.housing { 0.0 } else { 8.0 } }
+
+/// The height of the toolbar. Beside a housing it is at least as high as the housing.
+pub fn Geometry.bar(g: Geometry) -> f64 { if g.housing { g.pill_h.max(30.0) } else { TOOLBAR } }
+
+/// The size of the open panel.
+pub fn Geometry.open(g: Geometry) -> (f64, f64) {
+    ((g.screen_w - 40.0).min(WIDEST), g.top() + g.bar() + BAR_GAP + TILE + INSET)
+}
+
+/// The size of the window. It never changes while the shape does.
+pub fn Geometry.canvas(g: Geometry) -> (f64, f64) {
+    let (w, h) = g.open()
+    (g.screen_w.max(w + ROOM.0), h + g.gap + ROOM.1)
+}
+
+/// The side of the cover beside the pill.
+pub fn Geometry.art(g: Geometry) -> f64 { (g.pill_h - 8.0).max(12.0) }
+
+pub fn Activity.is_empty(a: Activity) -> bool { !a.music && !a.timer && a.left == 0.0 && a.right == 0.0 }
+
+/// What the pieces of a pill without a housing need on each side.
+pub fn Activity.sides(a: Activity) -> Sides {
+    Sides {
+        left: (if a.music { 26.0 } else { 0.0 }) + (if a.timer { 24.0 } else { 0.0 }) + a.left
+        right: (if a.music { 26.0 } else { 0.0 }) + (if a.timer { 90.0 } else { 0.0 }) + a.right
+    }
+}
+
+/// How far the shape reaches out on each side of a camera housing. A side with nothing on it adds nothing.
+pub fn Activity.wings(a: Activity, g: Geometry) -> Sides {
+    let ring = (g.pill_h - 10.0).max(12.0) + WING_SPACING
+    let left = a.left + (if a.music { g.art() + WING_SPACING } else { 0.0 }) + (if a.timer { ring } else { 0.0 })
+    let right = a.right + (if a.music { 24.0 } else { 0.0 }) + (if a.timer { if a.long { 99.0 } else { 90.0 } } else { 0.0 })
+    let edge = a.left_edge()
+    Sides {
+        left: if left > 0.0 { left - WING_SPACING + WING_GAP + edge } else { 0.0 }
+        right: if right > 0.0 { right + WING_SPACING * 2.0 } else { 0.0 }
+    }
+}
+
+/// The space between the left end of the shape and the first thing in it.
+pub fn Activity.left_edge(a: Activity) -> f64 { if a.music && a.left == 0.0 { ART_EDGE } else { EDGE } }
+
+/// How far the shape sits off the middle, because the sides of the housing differ in width.
+pub fn Geometry.shift(g: Geometry, showing: Showing, a: Activity) -> f64 {
+    if showing != .Closed || !g.housing { return 0.0 }
+    let w = a.wings(g)
+    (w.right - w.left) / 2.0
+}
+
+/// The size of the shape.
+pub fn Geometry.size(g: Geometry, showing: Showing, a: Activity) -> (f64, f64) {
+    match showing {
+        .Open => g.open(),
+        .Notice { slim } => {
+            let least: f64 = if slim { 280.0 } else { 320.0 }
+            let w = least.max(g.pill_w + 80.0)
+            (w, if g.housing { g.pill_h + 58.0 } else { 58.0 })
+        }
+        .Closed => if g.housing {
+            let w = a.wings(g)
+            (g.pill_w + w.left + w.right, g.pill_h)
+        } else {
+            let s = a.sides()
+            (g.pill_w.max(if a.is_empty() { 0.0 } else { s.left + s.right + 40.0 }), g.pill_h)
+        }
+    }
+}
+
+/// The corner radius at the bottom of a shape `h` points high. Without a housing all four corners have it.
+pub fn Geometry.radius(g: Geometry, showing: Showing, h: f64) -> f64 {
+    match showing {
+        .Closed => if g.housing { (h / 2.0).min(10.0) } else { h / 2.0 },
+        .Notice { .. } => if g.housing { 26.0 } else { h / 2.0 },
+        .Open => 24.0,
+    }
+}
+
+pub fn Geometry.ear(g: Geometry, showing: Showing) -> f64 {
+    if g.housing && showing is .Notice { .. } { EAR } else { 0.0 }
+}
+
+/// The shape on its display. Places count upwards from the lower left corner.
+pub fn Geometry.shape(g: Geometry, screen: place.Rect, showing: Showing, a: Activity) -> place.Rect {
+    let (w, h) = g.size(showing, a)
+    place.Rect { x: screen.x + (screen.w - w) / 2.0 + g.shift(showing, a), y: screen.far() - g.gap - h, w, h }
+}
+
+/// Where the pointer opens the panel, or keeps it open.
+pub fn Geometry.zone(g: Geometry, screen: place.Rect, showing: Showing, a: Activity) -> place.Rect {
+    let r = g.shape(screen, showing, a)
+    if showing == .Open { return r.grown(SLACK) }
+    // A closed shape also takes the strip up to the edge, where a pointer pushed upwards stops.
+    place.Rect { x: r.x, y: r.y, w: r.w, h: r.h + g.gap + 2.0 }
+}
+
+/// The window of the panel on a display: at the top edge, in the middle.
+pub fn Geometry.window(g: Geometry, screen: place.Rect) -> place.Rect {
+    let (w, h) = g.canvas()
+    place.Rect { x: screen.x + (screen.w - w) / 2.0, y: screen.far() - h, w, h }
+}

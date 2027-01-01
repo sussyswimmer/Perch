@@ -1,0 +1,197 @@
+/// What takes time: reading and writing files, making pictures, and macOS's own programs. On a worker.
+namespace trays_mac
+
+pub layer Work = {
+    mac_screen.Work, mac_system.Watching, mac_system.Moving, mac_sound.Camera, mac_sound.Hal, mac_sound.Process
+    mac.Apps, mac.Class, mac.Queue, mac.Pipe, mac.Workspace, std.sys.Process, std.sys.Env, std.sys.Fs
+}
+
+priv const DITTO: str = "/usr/bin/ditto"
+/// Pictures are cut out at their own size.
+priv const WHOLE: u64 = 0
+
+/// `mark` is in the hidden names of files that are still being made, and no two jobs have the same.
+pub enum Job {
+    /// The first look at the sessions' folder, and the watch over it.
+    Begin { home: str, dir: str, now: f64 }
+    ReadSessions { dir: str, now: f64 }
+    SetHooks { home: str, dir: str, on: bool }
+    LookAtInputs
+    Mute(bool)
+    /// Keeps the small picture a note brought.
+    Keep { number: u32, note: mac.Note }
+    Work { tool: trays.Tool, files: Vec<str>, to: Option<trays.Format>, folder: str, mark: str }
+    MakeSmaller { path: str, quality: trays.Quality, mark: str }
+    /// A film is written. The note says how that went.
+    EndFilm { note: mac.Note, path: str, made: str }
+}
+
+pub fn work(job: Job, door: mac.Door, tell: |move trays.Msg|) needs { Work } {
+    match job {
+        .Begin { home, dir, now } => {
+            tell(.Hooks(trays.Hooked { on: trays.hooks_installed(home) }))
+            let folder = trays.sessions_folder(dir)
+            std.sys.Fs.make_dir_all(folder) catch { _ => {} }
+            if mac_system.watch_tree([folder], door.box, door.tag(CHANGED)) is .Some(one) {
+                let held = match std.hot.try_box_new_shared<mac_system.TreeWatch>(one) { .Ok(n) => n, .Err(_) => 0u64 }
+                if held == 0 { one.end() } else if !door.knock(WATCHED, 0, held.to_i64()) { end_watch(held) }
+            }
+            tell(.Sessions(trays.read_sessions(dir, now)))
+        }
+        .ReadSessions { dir, now } => {
+            tell(.Sessions(trays.read_sessions(dir, now)))
+            let _ = door.knock(READ)
+        }
+        .SetHooks { home, dir, on } => tell(.Hooks(trays.set_hooks(home, dir, on)))
+        .LookAtInputs => {
+            let mic = mac_sound.mic_in_use()
+            let listeners: Vec<str> = if mic { mac_sound.mic_app_names() } else { [] }
+            tell(.Inputs { camera: mac_sound.camera_in_use(), mic, muted: mac_sound.mic_muted(), listeners })
+        }
+        // A microphone without a mute of its own says so in the look that comes next.
+        .Mute(on) => { let _ = mac_sound.set_mic_muted(on) }
+        .Keep { number, note } => if mac_screen.glance_of(note) is .Some(picture) { hand_box(door, number, boxed(move picture)) }
+        .Work { tool, files, to, folder, mark } => tell(.Made { tool, files: made_from(tool, files, to, folder, mark) })
+        .MakeSmaller { path, quality, mark } => make_smaller(path, quality, mark, door, tell)
+        .EndFilm { note, path, made } => {
+            let why = mac_screen.exported(note)
+            if why is .Some(problem) {
+                trays.drop_file(made)
+                tell(.Smaller(trays.not_smaller(path, if problem == "" { FILM_FAILED } else { problem })))
+                return
+            }
+            tell(.Smaller(trays.smaller_made(path, made, FILM, FILM_FAILED)))
+        }
+    }
+}
+
+/// The results of an action, which lie in Perch's own folder. What did not work is not among them.
+fn made_from(tool: trays.Tool, files: [str], to: Option<trays.Format>, folder: str, mark: str) -> Vec<str> needs { Work } {
+    std.sys.Fs.make_dir_all(folder) catch { _ => return [] }
+    let out: Vec<str> = []
+    if tool is .Archive {
+        if archive(files, folder, mark) is .Some(path) { out.push(path) }
+        return out
+    }
+    for i in 0..files.len() {
+        let one: Option<str> = match tool {
+            .RemoveBackground => cut_out(files[i], folder, "$mark-$i")
+            .Convert => converted(files[i], to ?? .Png, folder, "$mark-$i")
+            _ => .None
+        }
+        if one is .Some(path) { out.push(path) }
+    }
+    out
+}
+
+/// What stands in front of a picture, without its background, at the size of the whole picture.
+fn cut_out(path: str, folder: str, mark: str) -> Option<str> needs { Work } {
+    let whole = mac_screen.read_picture(path, WHOLE)?
+    let front = mac_screen.without_background(whole, false)?
+    let made = trays.hidden_name(folder, mark, "png")
+    let done = mac_screen.save_picture(front, made, mac_screen.Writing {})
+    kept(done, made, folder, "${trays.stem_of(path)} cutout", "png")
+}
+
+/// Only the rotation is carried over. Where and with what a picture was taken stays behind.
+fn converted(path: str, to: trays.Format, folder: str, mark: str) -> Option<str> needs { Work } {
+    let made = trays.hidden_name(folder, mark, to.ending())
+    let format: mac_screen.Format = match to { .Png => .Png, .Jpeg => .Jpeg, .Heic => .Heic, .Tiff => .Tiff }
+    let done = mac_screen.convert_picture(path, made, format)
+    kept(done, made, folder, trays.stem_of(path), to.ending())
+}
+
+/// One archive of the files. Several are copied together first, which fails as a whole when two of them
+/// have the same name.
+fn archive(files: [str], folder: str, mark: str) -> Option<str> needs { Work } {
+    if files.is_empty() { return .None }
+    let made = trays.hidden_name(folder, mark, "zip")
+    if files.len() == 1 {
+        let ran = mac_system.run(DITTO, ["-c", "-k", "--sequesterRsrc", "--keepParent", files[0].clone(), made.clone()])
+        return kept(ran.status == 0, made, folder, trays.stem_of(files[0]), "zip")
+    }
+    let together = "${temporary_folder()}/perch-archive-$mark"
+    std.sys.Fs.create_dir(together) catch { _ => return .None }
+    defer { std.sys.Fs.remove_tree(together) catch { _ => {} } }
+    for path in files { if mac_system.copy_item(path, "$together/${trays.last_of(path)}") is .Some(_) { return .None } }
+    let ran = mac_system.run(DITTO, ["-c", "-k", "--sequesterRsrc", together.clone(), made.clone()])
+    kept(ran.status == 0, made, folder, "Archive", "zip")
+}
+
+/// Gives a finished file its name, or removes what there is of it.
+priv fn kept(done: bool, made: str, folder: str, stem: str, ending: str) -> Option<str> needs { std.sys.Fs } {
+    let path = if done { trays.settle(made, folder, stem, ending) } else { .None }
+    if path is .None { trays.drop_file(made) }
+    path
+}
+
+/// The person's own folder for what nobody needs later, without the line at its end.
+priv fn temporary_folder() -> str needs { std.sys.Env } {
+    let all = std.sys.Env.var("TMPDIR") ?? ""
+    let place = if all.ends_with("/") { all[..all.len() - 1].clone() } else { all }
+    if place == "" { "/tmp" } else { place }
+}
+
+priv const FILM: str = "mp4"
+priv const FILM_FAILED: str = "The video could not be written."
+priv const NO_PICTURE: str = "It could not be read as a picture."
+priv const NO_FOLDER: str = "The folder cannot be written to."
+
+/// A smaller copy of a picture or a film. That of a film is only got ready here: the loop starts it.
+fn make_smaller(path: str, quality: trays.Quality, mark: str, door: mac.Door, tell: |move trays.Msg|) needs { Work } {
+    if is_film(path) {
+        let size: mac_screen.MovieSize = match quality { .Small => .Small, .Medium => .Medium, .High => .Large }
+        let .Some(film) = mac_screen.smaller_movie(path, film_name(path, mark), size) else {
+            tell(.Smaller(trays.not_smaller(path, "This kind of video cannot be made smaller here.")))
+            return
+        }
+        let held = match std.hot.try_box_new_shared<mac_screen.Export>(film) { .Ok(n) => n, .Err(_) => 0u64 }
+        if held != 0 && door.knock(READY, 0, held.to_i64()) { return }
+        film.drop()
+        if held != 0 { let _ = std.hot.try_box_drop<mac_screen.Export>(held) }
+        tell(.Smaller(trays.not_smaller(path, FILM_FAILED)))
+        return
+    }
+    let folder = trays.folder_of(path)
+    let (png, jpeg) = (trays.hidden_name(folder, mark, "png"), trays.hidden_name(folder, mark, "jpg"))
+    let made = mac_screen.make_smaller(path, png, jpeg, quality.longest(), quality.jpeg())
+    tell(.Smaller(match made {
+        .Png => trays.smaller_made(path, png, "png", NO_FOLDER)
+        .Jpeg => trays.smaller_made(path, jpeg, "jpg", NO_FOLDER)
+        .NotAPicture => trays.not_smaller(path, NO_PICTURE)
+        .CannotWrite => trays.not_smaller(path, NO_FOLDER)
+        .Failed => trays.not_smaller(path, "The smaller picture could not be written.")
+    }))
+    // Nothing is left behind, whatever went wrong.
+    trays.drop_file(png)
+    trays.drop_file(jpeg)
+}
+
+/// Sound counts as well, as in the Swift app, where macOS then says that it cannot be made smaller.
+fn is_film(path: str) -> bool needs { mac_screen.Work } { mac_screen.kind_by_name(path) is .Movie | .Sound }
+
+/// Where a film is written until it is whole.
+fn film_name(path: str, mark: str) -> str { trays.hidden_name(trays.folder_of(path), mark, FILM) }
+
+/// Puts a picture where the window library can read it. Gives the number of its box, or 0.
+priv fn boxed(move p: mac_screen.Picture) -> u64 { match std.hot.try_box_new_shared<mac_screen.Picture>(move p) { .Ok(n) => n, .Err(_) => 0 } }
+
+priv fn hand_box(door: mac.Door, number: u32, box: u64) needs { mac.Pipe } {
+    if box != 0 && !door.knock(PICTURE, number.to_i64(), box.to_i64()) { free(box) }
+}
+
+fn free(box: u64) { if box != 0 { let _ = std.hot.try_box_drop<mac_screen.Picture>(box) } }
+
+/// Ends the watch in this box.
+fn end_watch(box: u64) needs { mac_system.Watching } {
+    if box == 0 { return }
+    if std.hot.try_with_box<mac_system.TreeWatch, mac_system.TreeWatch>(box, { one => one }) is .Some(one) { one.end() }
+    let _ = std.hot.try_box_drop<mac_system.TreeWatch>(box)
+}
+
+/// Takes the film out of its box.
+fn film_in(box: u64) -> Option<mac_screen.Export> {
+    let film = std.hot.try_with_box<mac_screen.Export, mac_screen.Export>(box, { one => one })
+    let _ = std.hot.try_box_drop<mac_screen.Export>(box)
+    film
+}

@@ -1,0 +1,53 @@
+/// The artwork as a desktop picture. Perch keeps the pictures it makes in a folder of its own, and
+/// remembers the picture from before the first one, so that it can be put back.
+namespace players
+
+/// How many of the older pictures stay beside the one in use.
+const OLDER: u64 = 3
+
+pub fn wall_folder(w: world.World) -> str { "${w.dir}/Wallpapers" }
+
+/// A new name each time: macOS does not read a picture again whose path has not changed.
+fn wall_file(w: world.World) -> str { "${wall_folder(w)}/perch-${w.now().to_i64()}.png" }
+
+/// Which of the files in Perch's folder can go. Nothing but what Perch made itself, and never the one in
+/// use.
+pub fn old_walls(names: [str], current: str) -> Vec<str> {
+    let ours = [n.clone() for n in names if n.starts_with("perch-") && n != current]
+    ours.sort_by({ a, b => b.cmp(a) })
+    [n.clone() for n in ours[std.num.min(OLDER, ours.len())..]]
+}
+
+/// Starts to draw the artwork for the display the player fills.
+fn State.wallpaper(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let .Some(b) = s.big.clone() else { return }
+    let .Some(held) = w.media.cover else { s.say("This track has no artwork", w); return }
+    s.say("Drawing the wallpaper…", w)
+    let scale = if place.display_with(w.displays, b.display) is .Some(d) { d.scale } else { 1.0 }
+    out.push(.DrawWallpaper { display: b.display, cover: held, w: b.frame.w * scale, h: b.frame.h * scale, file: wall_file(w) })
+}
+
+/// The picture lies on the disk. What the desktop shows now is written down before anything changes.
+fn State.drawn(mut s: State, display: u32, file: Option<str>, now: Option<str>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(path) = file else { s.say("Perch could not draw the wallpaper", w); return }
+    if !has_wallpaper(p) && now is .Some(old) && !old.starts_with(wall_folder(w)) { out.push(.Shared(.Set(prefs.word(WALLPAPER, old)))) }
+    // Also when the player was closed meanwhile.
+    out.push(.SetWallpaper { display, file: path.clone() })
+    s.say("Wallpaper set. The arrow in the bar puts the earlier one back.", w)
+}
+
+fn State.put_back(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !has_wallpaper(p) { s.say("There is no earlier wallpaper", w); return }
+    out.push(.RestoreWallpaper { file: p.word(WALLPAPER) })
+}
+
+fn State.went_back(mut s: State, file: str, found: bool, w: world.World, mut out: Vec<Ask>) {
+    // While the picture is gone the way back stays: its disk may only be unplugged.
+    if !found { s.say("The earlier picture is no longer at ${file}", w); return }
+    out.push(.Shared(.Set(prefs.forget(WALLPAPER.key))))
+    s.say("The earlier wallpaper is back.", w)
+}
+
+fn State.say(mut s: State, text: str, w: world.World) {
+    if s.big is .Some(b) { s.big = .Some(Big { note: text.clone(), note_at: w.now(), ..b.clone() }) }
+}

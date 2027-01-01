@@ -1,0 +1,29 @@
+/// The person's own snippets: `snippets.json` in Perch's folder, and the changes the settings make.
+namespace clips
+
+/// A file that cannot be read is set aside before anything is written in its place.
+const UNREADABLE: str = "snippets-unreadable-"
+
+pub fn load_snippets(perch: str, now: f64) -> Vec<launcher.Snippet> needs { std.sys.Fs } {
+    let path = "${perch}/${launcher.SNIPPETS_FILE}"
+    let there = std.sys.Fs.exists(path) catch { _ => false }
+    if !there { return [] }
+    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+    if launcher.read_snippets(std.bytes.of_str(text)) is .Some(list) { return list.clone() }
+    std.sys.Fs.rename(path, "${perch}/${UNREADABLE}${now.to_i64()}.json") catch { _ => {} }
+    []
+}
+
+/// The snippets as the file has them. Only this person may read it.
+pub fn save_snippets(perch: str, json: str) -> bool needs { std.sys.Fs } { keep_file(perch, launcher.SNIPPETS_FILE, std.bytes.of_str(json)) }
+
+/// What the expansion looks for while the person types: a trigger of two characters or more without a
+/// blank, and something to put in its place.
+pub fn triggers(items: [launcher.Snippet]) -> Vec<str> {
+    [n.trigger.clone() for n in items if launcher.count(n.trigger) >= 2 && n.text != "" && !has_blank(n.trigger)]
+}
+
+/// The snippet behind a trigger.
+pub fn text_for(items: [launcher.Snippet], trigger: str) -> Option<str> {
+    if items.find({ n => n.trigger == trigger }) is .Some(n) { .Some(n.text.clone()) } else { .None }
+}

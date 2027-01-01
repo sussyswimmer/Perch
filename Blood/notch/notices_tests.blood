@@ -1,0 +1,189 @@
+namespace notch
+
+priv fn heard(mut s: State, move m: Msg, now: f64, p: prefs.Table = prefs.Table.new()) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    let w = world.World.new(now)
+    update(mut s, move m, p, w, mut out)
+    [a.clone() for a in out if a != .Shared(.Redraw)]
+}
+
+priv fn said(s: State) -> Said { match s.notice { .Some(n) => n.said.clone(), .None => .Done { title: "nothing" } } }
+
+test "a notice takes another second line from the feature that told it, and stays no longer" {
+    provide { Counted } {
+        let s = State {}
+        let _ = heard(mut s, .Retell { source: "focus", detail: "1" }, 99.0)
+        assert s.notice is .None
+        let _ = heard(mut s, .Tell { source: "focus", symbol: "target", title: "Focus", detail: "2 left", seconds: 3.0 }, 100.0)
+        let _ = heard(mut s, .Retell { source: "awake", detail: "0" }, 101.0)
+        let _ = heard(mut s, .Retell { source: "focus", detail: "1 left" }, 101.0)
+        assert s.notice == .Some(Notice { said: .Info { symbol: "target", title: "Focus", detail: "1 left" }, until: 103.0, number: 1, source: "focus" })
+        // A blocked app counts by itself.
+        let _ = heard(mut s, .Tell { source: "focus", symbol: "lock.fill", title: "Mail is blocked", detail: "0:09 of focus left", seconds: 3.0 }, 102.0)
+        let _ = heard(mut s, .Retell { source: "focus", detail: "0:08 of focus left" }, 103.0)
+        assert s.notice is .Some(n) && n.said == .Blocked { name: "Mail", until: 111.0 }
+    }
+}
+
+test "a notice stays for its time, and a later one takes its place" {
+    provide { Counted } {
+        let s = State {}
+        let _ = heard(mut s, .Tell { source: "awake", symbol: "cup", title: "One", detail: "", seconds: 3.0 }, 100.0)
+        assert s.notice == .Some(Notice { said: .Info { symbol: "cup", title: "One", detail: "" }, until: 103.0, number: 1, source: "awake" })
+        let _ = heard(mut s, .Tell { source: "dock", symbol: "cup", title: "Two", detail: "", seconds: 3.0 }, 102.0)
+        assert s.notice is .Some(n) && n.number == 2 && n.until == 105.0
+        // The end of the first says nothing about the second.
+        let _ = heard(mut s, .Due, 103.0)
+        assert s.notice is .Some(_)
+        let _ = heard(mut s, .Due, 104.99)
+        assert s.notice is .Some(_)
+        let _ = heard(mut s, .Due, 105.0)
+        assert s.notice == .None && s.alarm.at == 0.0
+    }
+}
+
+test "a meter that changes keeps its place, another meter does not" {
+    provide { Counted } {
+        let s = State {}
+        let _ = heard(mut s, .Tell { source: "volume", symbol: "", title: "", detail: "0.35", seconds: 1.6 }, 10.0)
+        assert said(s) == .Volume { level: 0.35 }
+        assert s.showing(1) == .Notice { slim: true }
+        let _ = heard(mut s, .Tell { source: "volume", symbol: "", title: "", detail: "1.4", seconds: 1.6 }, 11.0)
+        assert s.notice == .Some(Notice { said: .Volume { level: 1.0 }, until: 11.0 + 1.6, number: 1, source: "volume" })
+        let _ = heard(mut s, .Tell { source: "keyboard", symbol: "", title: "", detail: "0.5", seconds: 1.6 }, 11.5)
+        assert s.notice is .Some(n) && n.number == 2
+        let _ = heard(mut s, .Tell { source: "x", symbol: "cup", title: "One", detail: "", seconds: 3.0 }, 12.0)
+        assert s.showing(1) == .Notice { slim: false }
+    }
+}
+
+test "the end of a timer and a blocked app have a look of their own" {
+    assert Said.of("timer", "bell.fill", "Timer", "Time is up", 0.0) == .Done { title: "Timer" }
+    assert Said.of("focus", "lock.fill", "Mail is blocked", "24:59 of focus left", 1000.0) == .Blocked { name: "Mail", until: 1000.0 + 1499.0 }
+    assert Said.of("focus", "lock.fill", "Mail is blocked", "1:02:03 of focus left", 0.0) == .Blocked { name: "Mail", until: 3723.0 }
+    assert Said.of("focus", "lock.fill", "Mail is blocked", "a while", 0.0) is .Info { .. }
+    assert Said.of("volume", "speaker.wave.2.fill", "Desk", "Sound output", 0.0) is .Info { .. }
+    assert clock(1499.0) == "24:59"
+    assert clock(1498.2) == "24:59"
+    assert clock(5.0) == "0:05"
+    assert clock(3723.0) == "1:02:03"
+    assert clock(-3.0) == "0:00"
+}
+
+test "power is told once as it comes, and a low battery once until it is charged" {
+    let p = Power {}
+    // What the first reading says is no news.
+    assert p.hear(50, true) == .None
+    assert p.hear(50, false) == .None
+    assert p.hear(50, true) == .Some((Said.Charging { percent: 50 }, 3.0))
+    assert p.hear(51, true) == .None
+    assert p.hear(21, false) == .None
+    assert p.hear(20, false) == .Some((Said.Low { percent: 20 }, 5.0))
+    assert p.hear(19, false) == .None
+    // Above the line or on the cable the warning is ready again.
+    assert p.hear(21, false) == .None
+    assert p.hear(20, false) is .Some(_)
+    assert p.hear(20, true) is .Some((.Charging { .. }, _))
+    assert p.hear(20, false) is .Some((.Low { .. }, _))
+}
+
+test "with the power notices off nothing is said" {
+    provide { Counted } {
+        let (s, p) = (State {}, prefs.Table.new())
+        p.set_flag(prefs.NOTCH_NOTICE_POWER, false)
+        let _ = heard(mut s, .Power { percent: 50, plugged: false }, 1.0, p)
+        let _ = heard(mut s, .Power { percent: 50, plugged: true }, 2.0, p)
+        assert s.notice == .None
+    }
+}
+
+test "the charge of headphones comes into the notice that is still there" {
+    provide { Counted } {
+        let s = State {}
+        let _ = heard(mut s, .Headphones { name: "Buds" }, 1.0)
+        let _ = heard(mut s, .Charge { name: "Other", level: 0.5 }, 1.5)
+        assert said(s) == .Device { name: "Buds", level: .None }
+        let _ = heard(mut s, .Charge { name: "Buds", level: 0.8 }, 2.0)
+        assert s.notice == .Some(Notice { said: .Device { name: "Buds", level: .Some(0.8) }, until: 4.0, number: 1 })
+        let _ = heard(mut s, .Due, 4.0)
+        let _ = heard(mut s, .Charge { name: "Buds", level: 0.8 }, 5.0)
+        assert s.notice == .None
+    }
+}
+
+test "a click on a notice closes it and goes where it points" {
+    provide { Counted } {
+        let s = State {}
+        let _ = heard(mut s, .Tell { source: "alerts", symbol: "internaldrive.fill", title: "Disk", detail: "", seconds: 6.0 }, 1.0)
+        assert heard(mut s, .Answer, 2.0) == [Ask.Shared(.Cleaner { page: "cleanup" })]
+        assert s.notice == .None
+        let _ = heard(mut s, .Tell { source: "updates", symbol: "arrow.down.app.fill", title: "New", detail: "", seconds: 6.0 }, 3.0)
+        assert heard(mut s, .Answer, 4.0) == [Ask.Shared(.Cleaner { page: "updates" })]
+        let _ = heard(mut s, .Download { path: "/d/a.zip", size: "2 MB" }, 5.0)
+        assert s.notice is .Some(n) && n.until == 9.0
+        assert heard(mut s, .Answer, 6.0) == [Ask.Shared(.Reveal(["/d/a.zip"]))]
+        let _ = heard(mut s, .Power { percent: 12, plugged: false }, 7.0)
+        // Low Power Mode is only asked for by a click.
+        assert heard(mut s, .Due, 8.0).is_empty()
+        assert heard(mut s, .Answer, 9.0) == [Ask.LowPower]
+        assert heard(mut s, .Answer, 9.5).is_empty()
+        let _ = heard(mut s, .Tell { source: "dock", symbol: "cup", title: "One", detail: "", seconds: 3.0 }, 10.0)
+        assert heard(mut s, .Answer, 11.0).is_empty() && s.notice == .None
+    }
+}
+
+test "a file counts as arrived when it is new and complete" {
+    let before: Vec<str> = ["old.pdf"]
+    assert arrived(before, ["old.pdf"]) == .None
+    assert arrived(before, ["old.pdf", ".hidden", "film.mp4.crdownload", "x.Part", "y.opdownload", "z.download", "q.partial", "r.tmp"]) == .None
+    assert arrived(before, ["old.pdf", "film.mp4.crdownload", "film.mp4"]) == .Some("film.mp4")
+    // A name without an ending, and one that only looks like an ending.
+    assert arrived(before, ["part"]) == .Some("part")
+}
+
+test "the open panel hides a notice, and the other displays show it" {
+    let s = State { open: .Some(1u32), notice: .Some(Notice { said: .Done { title: "Timer" }, until: 9.0 }) }
+    assert s.showing(1) == .Open
+    assert s.showing(2) == .Notice { slim: false }
+}
+
+test "what was true before Perch listened to the battery is no news" {
+    provide { Counted } {
+        let s = State {}
+        let _ = heard(mut s, .Plugged { plugged: false }, 1.0)
+        assert s.notice == .None
+        let _ = heard(mut s, .Power { percent: 60, plugged: true }, 2.0)
+        assert said(s) == .Charging { percent: 60 }
+        let t = State {}
+        let _ = heard(mut t, .Plugged { plugged: true }, 1.0)
+        let _ = heard(mut t, .Power { percent: 60, plugged: true }, 2.0)
+        assert t.notice == .None
+    }
+}
+
+test "a new file in Downloads is measured, and the files of the first look are not new" {
+    provide { Counted } {
+        let (s, p) = (State {}, prefs.Table.new())
+        p.set_flag(prefs.NOTCH_NOTICE_DOWNLOADS, true)
+        assert heard(mut s, .Downloads { folder: "/d", names: ["old.pdf"] }, 1.0, p).is_empty()
+        assert heard(mut s, .Downloads { folder: "/d", names: ["old.pdf", "a.zip.part"] }, 2.0, p).is_empty()
+        assert heard(mut s, .Downloads { folder: "/d", names: ["old.pdf", "a.zip"] }, 3.0, p) == [Ask.Measure { path: "/d/a.zip" }]
+        assert heard(mut s, .Downloads { folder: "/d", names: ["old.pdf", "a.zip"] }, 4.0, p).is_empty()
+        // Off and on again: what came in between is not told later.
+        p.set_flag(prefs.NOTCH_NOTICE_DOWNLOADS, false)
+        let _ = heard(mut s, .News(.Settings), 5.0, p)
+        p.set_flag(prefs.NOTCH_NOTICE_DOWNLOADS, true)
+        assert heard(mut s, .Downloads { folder: "/d", names: ["old.pdf", "b.zip"] }, 6.0, p).is_empty()
+    }
+}
+
+test "nothing is listened to while the panel or the notice is off, or in the demo" {
+    let (p, w) = (prefs.Table.new(), world.World.new(1.0))
+    assert hears(p, w) == Hears { power: true, audio: true, downloads: false }
+    assert hears(p, world.World { demo: true, ..w.clone() }) == Hears {}
+    p.set_flag(prefs.NOTCH_NOTICE_DOWNLOADS, true)
+    p.set_flag(prefs.NOTCH_NOTICE_AUDIO, false)
+    assert hears(p, w) == Hears { power: true, audio: false, downloads: true }
+    p.set_flag(prefs.NOTCH_ENABLED, false)
+    assert hears(p, w) == Hears {}
+}

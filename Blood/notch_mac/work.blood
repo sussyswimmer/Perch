@@ -1,0 +1,76 @@
+/// What takes time: the file of the tiles, the folder of the downloads, and the battery of headphones.
+/// On a worker.
+namespace notch_mac
+
+pub layer Work = { mac_system.FileReading, mac_system.Watching, mac.Queue, mac.Pipe, std.sys.Fs, std.sys.Process }
+
+/// A `number` comes back in the note that says the job is over.
+pub enum Job {
+    Load { dir: str }
+    Save { dir: str, text: str, before: str }
+    /// Begins to watch the folder, and tells what is in it.
+    Watch { number: u32, folder: str }
+    List { folder: str }
+    /// `point` stands between whole numbers and decimals.
+    Measure { path: str, point: str }
+    /// Asks macOS how full the headphones with this name are.
+    Headphones { name: str }
+}
+
+pub fn work(job: Job, door: mac.Door, tell: |move notch.Msg|) needs { Work } {
+    match job {
+        .Load { dir } => tell(notch.load(dir, { name => is_zone(name) }))
+        .Save { dir, text, before } => { let _ = notch.save(dir, text, before) }
+        .Watch { number, folder } => {
+            let one = mac_system.watch_folder(folder, door.box, door.tag(CHANGED))
+            let held = boxed(one)
+            if !door.knock(WATCHED, number.to_i64(), held.to_i64()) { end_watch(held) }
+            // Without the watch nothing will be told of this folder, so nobody needs to know what is in it.
+            if held != 0 && names_in(folder) is .Some(names) { tell(.Downloads { folder: folder.clone(), names: move names }) }
+        }
+        .List { folder } => {
+            if names_in(folder) is .Some(names) { tell(.Downloads { folder: folder.clone(), names: move names }) }
+            let _ = door.knock(LISTED)
+        }
+        .Measure { path, point } => {
+            let size = if mac_system.about_file(path) is .Some(f) { f.size ?? 0i64 } else { 0i64 }
+            tell(.Download { path: path.clone(), size: size_text(size, point) })
+        }
+        .Headphones { name } => if mac_sound.headphone_battery(name) is .Some(level) { tell(.Charge { name: name.clone(), level }) }
+    }
+}
+
+/// A size as the Finder writes it here.
+fn size_text(bytes: i64, point: str) -> str { updates.size_text(bytes).replace(".", point) }
+
+/// Every name in a folder, hidden ones too. None when macOS does not let Perch read it.
+priv fn names_in(folder: str) -> Option<Vec<str>> needs { mac_system.FileReading } {
+    .Some([name_of(path) for path in mac_system.folder_paths(folder, true)?])
+}
+
+fn name_of(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// True for the name of a time zone, as macOS lists them.
+fn is_zone(name: str) -> bool needs { std.sys.Fs } {
+    if name == "" || name.contains("..") || name.starts_with("/") { return false }
+    std.sys.Fs.exists("/usr/share/zoneinfo/$name") catch { _ => false }
+}
+
+/// Puts a watch where the loop can find it, and gives the number of its box, or 0.
+priv fn boxed(watch: Option<mac_system.FolderWatch>) -> u64 needs { mac_system.Watching } {
+    let .Some(one) = watch else { return 0 }
+    match std.hot.try_box_new_shared<mac_system.FolderWatch>(one) {
+        .Ok(n) => n
+        .Err(_) => { one.end(); 0 }
+    }
+}
+
+/// Ends the watch in this box.
+fn end_watch(box: u64) needs { mac_system.Watching } {
+    if box == 0 { return }
+    if std.hot.try_with_box<mac_system.FolderWatch, mac_system.FolderWatch>(box, { one => one }) is .Some(one) { one.end() }
+    let _ = std.hot.try_box_drop<mac_system.FolderWatch>(box)
+}

@@ -1,0 +1,239 @@
+/// What the loop keeps in mind and what the worker may still do. The tests for macOS itself run only there.
+namespace players_mac
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+priv layer Both = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Work, mac_screen.Desk, KeyCalls, NoWindows, std.sys.SystemFs }
+
+priv fn door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 20 } }
+
+priv fn nobody(_win: players.Win) -> u64 { 0 }
+
+/// Every job that reads or changes the sound of this Mac.
+priv fn sound_jobs(taken: u64) -> Vec<Job> {
+    [
+        Job.Read { taken, voices: true }, .Use { taken, output: true, id: 7 }, .Use { taken, output: false, id: 8 }, .Mic { taken }
+        .Steps { taken, steps: [players.Step.Close { path: "/a" }, .Gain { path: "/a", gain: 0.5 }, .Open { path: "/a", objects: [1u32], gain: 0.5 }] }
+    ]
+}
+
+test "what Perch holds of the sound is given back once, and nothing is taken after that" {
+    provide { mac_input.Threads } {
+        let taken = new_box()
+        assert taken != 0
+        assert with_taken(taken, { mut t => t.mic = "Mic" }) is .Some(_)
+        assert give_back(taken, { mut _r => assert false }) == .Some("Mic")
+        // A job that was still waiting when Perch ended finds nothing open.
+        let late = with_taken(taken) { mut t => t.routes.len() }
+        assert late is .None
+        assert give_back(taken, { mut _r => assert false }) is .None
+    }
+}
+
+test "a worker that never lets go does not keep Perch from ending" {
+    provide { mac_input.Threads } {
+        let taken = new_box()
+        assert std.hot.try_box_claim<Taken>(taken) is .Claimed { value: _ }
+        assert give_back(taken, { mut _r => assert false }) is .None
+        let _ = std.hot.try_box_put<Taken>(taken, Taken {})
+        assert give_back(taken, { mut _r => assert false }) == .Some("")
+        assert give_back(0, { mut _r => assert false }) is .None
+    }
+}
+
+test "the demo touches neither the sound nor another app" {
+    for ask in [players.Ask.Read { voices: true }, .Steps([players.Step.Close { path: "/a" }]), .Use { output: true, id: 7 }, .Mic, .ShutMusic { pid: 12 }] {
+        assert job_of(ask, 5, true) is .None
+        assert job_of(ask, 5, false) is .Some(_)
+    }
+    // Without the box nothing could be given back, so nothing is taken.
+    for ask in [players.Ask.Read { voices: true }, .Steps([players.Step.Close { path: "/a" }]), .Use { output: true, id: 7 }, .Mic] { assert job_of(ask, 0, false) is .None }
+}
+
+test "each wish becomes its job" {
+    assert job_of(.Read { voices: false }, 5, false) is .Some(.Read { taken, voices }) && taken == 5 && !voices
+    assert job_of(.Steps([players.Step.Close { path: "/a" }]), 5, false) is .Some(.Steps { steps, .. }) && steps == [players.Step.Close { path: "/a" }]
+    assert job_of(.Use { output: false, id: 7 }, 5, false) is .Some(.Use { output, id, .. }) && !output && id == 7
+    assert job_of(.Mic, 5, false) is .Some(.Mic { .. })
+    assert job_of(.ShutMusic { pid: 12 }, 0, false) is .Some(.ShutMusic { pid }) && pid == 12
+    // The app's own.
+    assert job_of(.LoadQueue, 5, false) is .None && job_of(.Watch { who: "player", on: true }, 5, false) is .None
+}
+
+test "only notes of our own count" {
+    let (w, s, h) = (world.World.new(1000.0), players.State.new(), Hands {})
+    let (here, other) = (door(), mac.Door { area: 21, ..door() })
+    let out = mac.Out.new<players.Msg, Job>()
+    for n in [
+        mac.Note { kind: .Job, tag: here.tag(KEY) }, mac.Note { kind: .Job, tag: other.tag(KEY) }, mac.Note { kind: .Picked, tag: here.tag(KEY) }
+        mac.Note { kind: .Job, tag: here.tag(FADED) }, mac.Note { kind: .Job, tag: here.tag(DEVICES), a: mac_sound.DEVICES.to_i64() }
+        mac.Note { kind: .Job, tag: here.tag(DEVICES), a: mac_sound.DEFAULT_OUTPUT.to_i64() }
+    ] { note(mut h, n, s, w, here, mut out) }
+    assert out.heard == [players.Msg.MediaKey, .Devices { list: true }, .Devices { list: false }]
+}
+
+test "the screen saver and the other user are told apart" {
+    assert told(.Some(.SaverStarted)) == .Some(players.Msg.Saver(true)) && told(.Some(.SaverStopped)) == .Some(players.Msg.Saver(false))
+    assert told(.Some(.SessionLeft)) == .Some(players.Msg.Session(false)) && told(.Some(.SessionBack)) == .Some(players.Msg.Session(true))
+    assert told(.Some(.SpaceChanged)) is .None && told(.None) is .None
+}
+
+priv fn key(code: i64, down: bool, repeated: bool) -> bool { counts(mac_sound.SystemKey { code, down, repeated }) }
+
+test "a press of play, next or previous counts, its end and its repeats do not" {
+    for code in [mac_sound.PLAY_KEY, mac_sound.NEXT_KEY, mac_sound.PREVIOUS_KEY] { assert key(code, true, false) && !key(code, false, false) && !key(code, true, true) }
+    // The volume keys open nothing.
+    assert !key(0, true, false) && !key(1, true, false) && !key(7, true, false)
+}
+
+test "a callback finds the way to the loop in one number" {
+    let (box, tag) = unpacked(packed(mac.Inbox { reader: 3, writer: 41 }, mac.Door { box: mac.Inbox { reader: 3, writer: 41 }, area: 200 }.tag(KEY)))
+    assert box.writer == 41 && tag == (200u32 << 24) | KEY
+}
+
+test "what the sound system says becomes what the players read" {
+    let all = [
+        mac_sound.Device { id: 1, uid: "out", name: "Speakers", transport: 0, output: true, input: false, alive: true }
+        mac_sound.Device { id: 2, uid: "in", name: "Microphone", transport: 0, output: false, input: true, alive: true }
+        mac_sound.Device { id: 3, uid: "both", name: "Headset", transport: 0, output: true, input: true, alive: true }
+        mac_sound.Device { id: 4, uid: "gone", name: "Gone", transport: 0, output: true, input: true, alive: false }
+    ]
+    assert those(all, true) == [players.Device { id: 1, uid: "out", name: "Speakers" }, players.Device { id: 3, uid: "both", name: "Headset" }]
+    assert those(all, false) == [players.Device { id: 2, uid: "in", name: "Microphone" }, players.Device { id: 3, uid: "both", name: "Headset" }]
+    let v = voice(mac_sound.SoundApp { path: "/A.app", name: "A", objects: [9, 3, 5], playing: true })
+    assert v == players.Voice { path: "/A.app", name: "A", objects: [3, 5, 9], playing: true }
+}
+
+test "older pictures of Perch go, and nothing else in the folder does" {
+    provide { std.sys.SystemFs } {
+        let folder = "/tmp/perch-players-walls"
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+        std.sys.Fs.make_dir_all("${folder}/perch-0.png") catch { _ => assert false }
+        for name in ["perch-1.png", "perch-2.png", "perch-3.png", "perch-4.png", "perch-5.png", "mine.png"] { std.sys.Fs.write("${folder}/${name}", [1]) catch { _ => assert false } }
+        prune(folder, "${folder}/perch-1.png")
+        for name in ["perch-0.png", "perch-1.png", "perch-3.png", "perch-4.png", "perch-5.png", "mine.png"] { assert std.sys.Fs.exists("${folder}/${name}") catch { _ => false } }
+        assert !(std.sys.Fs.exists("${folder}/perch-2.png") catch { _ => true })
+        prune("/nowhere/at/all", "/nowhere/at/all/perch-1.png")
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}
+
+test "a size that no display has is not drawn" {
+    assert can_be_drawn(2880.0, 1800.0) && can_be_drawn(1.0, 1.0)
+    assert !can_be_drawn(0.0, 1800.0) && !can_be_drawn(2880.0, -1.0) && !can_be_drawn(std.f64.NAN, 1800.0) && !can_be_drawn(1.0e9, 1800.0)
+}
+
+@target(os: "macos")
+test "a window that is wanted but not there yet is asked for again" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(1000.0), players.State.new())
+    // Nothing is to listen for the screen saver here.
+    p.set_flag(prefs.LOCK_SCREEN_MUSIC, false)
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let h = Hands {}
+        let idle = mac.Out.new<players.Msg, Job>()
+        keep(mut h, s, p, w, door(), nobody, mut idle)
+        assert !idle.again
+        s.float = .Some(players.Float {})
+        let small = mac.Out.new<players.Msg, Job>()
+        keep(mut h, s, p, w, door(), nobody, mut small)
+        assert small.again && small.heard.is_empty()
+        s.float = .None
+        s.big = .Some(players.Big {})
+        let big = mac.Out.new<players.Msg, Job>()
+        keep(mut h, s, p, w, door(), nobody, mut big)
+        assert big.again
+        // On its way out nobody waits for it.
+        s.big = .Some(players.Big { gone_at: 1000.2 })
+        let gone = mac.Out.new<players.Msg, Job>()
+        keep(mut h, s, p, w, door(), nobody, mut gone)
+        assert !gone.again && gone.heard.is_empty()
+    }
+}
+
+priv fn same(_win: players.Win) -> u64 { 7 }
+
+@target(os: "macos")
+test "a window that was made ready is told of until the players know it, also when it opens again" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(1000.0), players.State.new())
+    // Nothing is to listen for the screen saver here.
+    p.set_flag(prefs.LOCK_SCREEN_MUSIC, false)
+    w.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 860.0 } }]
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let h = Hands {}
+        let asks: Vec<players.Ask> = []
+        players.update(mut s, .Open, p, w, mut asks)
+        players.update(mut s, .Float, p, w, mut asks)
+        for _ in 0..2 {
+            let out = mac.Out.new<players.Msg, Job>()
+            keep(mut h, s, p, w, door(), same, mut out)
+            assert out.heard == [players.Msg.Dressed(.Player), .Dressed(.Float)]
+            for m in out.heard { players.update(mut s, m.clone(), p, w, mut asks) }
+            let quiet = mac.Out.new<players.Msg, Job>()
+            keep(mut h, s, p, w, door(), same, mut quiet)
+            assert quiet.heard.is_empty()
+            // Closed and opened again before its window went.
+            players.update(mut s, .Close, p, w, mut asks)
+            players.update(mut s, .Open, p, w, mut asks)
+            players.update(mut s, .Away, p, w, mut asks)
+            players.update(mut s, .Float, p, w, mut asks)
+        }
+    }
+}
+
+@target(os: "macos")
+test "the demo watches nothing and leaves the desktop alone" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(1000.0), players.State.new())
+    w.demo = true
+    p.set_flag(prefs.LOCK_SCREEN_MUSIC, true)
+    p.set_flag(prefs.SOUND_MUSIC_BLOCK, true)
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let out = mac.Out.new<players.Msg, Job>()
+        let h = start(p, w, door(), mut out)
+        keep(mut h, s, p, w, door(), nobody, mut out)
+        for ask in [players.Ask.SetWallpaper { display: 1, file: "/a.png" }, .RestoreWallpaper { file: "/a.png" }, .Carry] { take(mut h, ask, s, p, w, door(), nobody, mut out) }
+        assert out.jobs.is_empty() && out.long.is_empty() && out.heard.is_empty() && !out.again
+        assert h.devices.is_empty() && h.sessions is .None && h.keys is .None && h.taken == 0 && !h.small.carried
+        end(mut h, s)
+    }
+}
+
+test "a picture that is gone is not set" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(1000.0), players.State.new())
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let out = mac.Out.new<players.Msg, Job>()
+        let h = Hands {}
+        take(mut h, .RestoreWallpaper { file: "/nowhere/gone.png" }, s, p, w, door(), nobody, mut out)
+        assert out.heard == [players.Msg.WentBack { file: "/nowhere/gone.png", found: false }]
+    }
+}
+
+/// Only reads the sound, and writes one picture into a folder of its own.
+@target(os: "macos")
+test "a Mac tells its sound and draws a cover as large as its display" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let taken = new_box()
+        let told: Vec<players.Msg> = []
+        work(.Read { taken, voices: true }, door(), { move m => told.push(move m) })
+        assert told[0] is .Heard(r) && r.voices is .Some(_) && r.heard.is_empty() && (r.output == 0 || r.outputs.any({ d => d.id == r.output }))
+        let art = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture { width: 2, height: 2, rgba: [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255] }) catch { _ => 0u64 }
+        let file = "/tmp/perch-players-draw/perch-7.png"
+        work(.Draw { display: 1, cover: world.Held { number: art, serial: 1 }, w: 320.0, h: 200.0, file: file.clone(), now: .Some("/old.png") }, door(), { move m => told.push(move m) })
+        assert told[1] == players.Msg.Drawn { display: 1, file: .Some(file), now: .Some("/old.png") }
+        std.sys.Fs.remove_tree("/tmp/perch-players-draw") catch { _ => {} }
+        assert !drew(0, 320.0, 200.0, "/tmp/perch-players-none.png")
+        // After the end no job changes the sound of this Mac any more.
+        assert give_back(taken, { mut r => mac_sound.close_route(mut r) }) == .Some("")
+        for job in sound_jobs(taken) { work(job, door(), { move m => told.push(move m) }) }
+        assert told.len() == 2
+        restore(players.Undo {})
+    }
+}

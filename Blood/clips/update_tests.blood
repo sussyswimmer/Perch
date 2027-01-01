@@ -1,0 +1,367 @@
+/// What the timers, the news and the clicks lead to. No clipboard is needed for this.
+namespace clips
+
+layer Counted: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "id-${count.fetch_add(1, .SeqCst)}" }
+}
+
+const T0: f64 = 1767961800.0
+
+struct Desk { s: State, p: prefs.Table, w: world.World }
+
+fn desk() -> Desk {
+    let w = world.World.new(T0)
+    w.dir = "/perch"
+    w.apps = [
+        world.App { pid: 7, name: "Pages", bundle_id: "a.pages", path: "/Applications/Pages.app" }
+        world.App { pid: 8, name: "Keys", bundle_id: "com.apple.keychainaccess", path: "/Applications/Keys.app" }
+        world.App { pid: 9, name: "Perch", bundle_id: "me", path: "/Applications/Perch.app" }
+    ]
+    w.front = 7
+    Desk { s: State {}, p: prefs.Table.new(), w }
+}
+
+/// The settings and the facts are written down as the app does it.
+fn Desk.hear(mut d: Desk, move msg: Msg) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    update(mut d.s, move msg, d.p, d.w, mut out)
+    for ask in out {
+        if ask is .Shared(.Set(change)) { d.p.apply(change.clone()) }
+        if ask is .Shared(.Publish(fact)) { let _ = d.w.learn(fact) }
+    }
+    out
+}
+
+priv fn Desk.wait(mut d: Desk, seconds: f64) { d.w.here.now = d.w.here.now + seconds }
+
+/// The history is on, was read, and the clipboard stands at 10.
+fn running() -> Desk needs { layout.Ids } {
+    let d = desk()
+    d.p.set_flag(prefs.CLIPS_ENABLED, true)
+    let _ = d.hear(.News(.Started))
+    let _ = d.hear(.Began { count: 10, me: "me", path: "/Applications/Perch.app" })
+    let _ = d.hear(.Loaded(Stored {}))
+    d
+}
+
+priv fn looked_by(asks: [Ask]) -> Option<Rule> {
+    for ask in asks { if ask is .Look(r) { return .Some(r.clone()) } }
+    .None
+}
+
+priv fn words_clip(id: str, words: str) -> Clip { Clip { id: id.clone(), kind: .Text, text: .Some(words.clone()), date: T0 } }
+
+priv fn Desk.copied(mut d: Desk, count: i64, clip: Clip) -> Vec<Ask> needs { layout.Ids } {
+    let _ = d.hear(.Tick)
+    d.hear(.Looked(Look { count, clip: .Some(clip.clone()) }))
+}
+
+priv fn link_clip(id: str, to: str) -> Clip { Clip { kind: .Link, ..words_clip(id, to) } }
+
+priv fn asks_page(all: [Ask]) -> bool { all.any({ a => a is .Preview { .. } }) }
+
+priv fn names(s: State) -> Vec<str> { [c.id.clone() for c in s.clips] }
+
+priv fn removed(asks: [Ask]) -> Vec<str> {
+    for ask in asks { if ask is .Remove(all) { return all.clone() } }
+    []
+}
+
+fn said(asks: [Ask]) -> Option<(str, str)> {
+    for ask in asks { if ask is .Shared(.Tell { title, detail, .. }) { return .Some((title.clone(), detail.clone())) } }
+    .None
+}
+
+test "the history is off until the person turns it on" {
+    provide { Counted } {
+        let d = desk()
+        assert d.hear(.News(.Started)) == [Ask.ReadSnippets]
+        d.wait(1.0)
+        assert d.hear(.Tick) == [] && d.s.next_at() is .None && !d.s.on
+        assert d.hear(.TurnOn) == [Ask.Shared(.Set(prefs.turn(prefs.CLIPS_ENABLED, true)))]
+        assert d.hear(.News(.Settings)) == [Ask.RemoveScratch, Ask.Begin { read: true }]
+        // It belongs to the notch and ends with it.
+        d.p.set_flag(prefs.NOTCH_ENABLED, false)
+        let _ = d.hear(.News(.Settings))
+        assert !d.s.on
+    }
+}
+
+test "what was on the clipboard before the start is no history" {
+    provide { Counted } {
+        let d = desk()
+        d.p.set_flag(prefs.CLIPS_ENABLED, true)
+        let _ = d.hear(.News(.Started))
+        // Nothing is looked at before the count is known and the index was read.
+        assert d.hear(.Tick) == []
+        let _ = d.hear(.Began { count: 10, me: "me", path: "" })
+        assert d.hear(.Tick) == []
+        let _ = d.hear(.Loaded(Stored {}))
+        assert (looked_by(d.hear(.Tick)) ?? Rule { last: 0, now: 0.0, id: "", file: "", dir: "" }).last == 10
+        // Off and on again: what was copied meanwhile stays out.
+        let _ = d.hear(.Looked(Look { count: 10 }))
+        d.p.set_flag(prefs.CLIPS_ENABLED, false)
+        let _ = d.hear(.News(.Settings))
+        d.p.set_flag(prefs.CLIPS_ENABLED, true)
+        assert d.hear(.News(.Settings)) == [Ask.RemoveScratch, Ask.Begin { read: false }]
+        assert d.hear(.Tick) == []
+        let _ = d.hear(.Began { count: 14, me: "me", path: "" })
+        assert (looked_by(d.hear(.Tick)) ?? Rule { last: 0, now: 0.0, id: "", file: "", dir: "" }).last == 14
+    }
+}
+
+test "an app of the list keeps its copies out, and for a moment after it was left" {
+    provide { Counted } {
+        let d = running()
+        d.w.front = 8
+        let _ = d.hear(.News(.Front))
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.left_out
+        let _ = d.hear(.Looked(Look { count: 10 }))
+        d.wait(60.0)
+        d.w.front = 7
+        let _ = d.hear(.News(.Front))
+        d.wait(1.4)
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.left_out
+        let _ = d.hear(.Looked(Look { count: 10 }))
+        d.wait(0.2)
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && !r.left_out && r.app == .Some("/Applications/Pages.app")
+    }
+}
+
+test "Perch in front, a Mac nobody sits at and a copy of Perch's own are told to the look" {
+    provide { Counted } {
+        let d = running()
+        d.w.front = 9
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.own
+        let _ = d.hear(.Looked(Look { count: 10 }))
+        d.w.front = 7
+        d.w.locked = true
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && !r.awake
+        let _ = d.hear(.Looked(Look { count: 10 }))
+        // Nothing ticks while the Mac is locked, so the first look after it still counts as away.
+        let _ = d.hear(.News(.Locked))
+        d.w.locked = false
+        let _ = d.hear(.News(.Unlocked))
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && !r.awake
+        let _ = d.hear(.Looked(Look { count: 10 }))
+        // Another part of Perch put an answer on the clipboard.
+        let _ = d.w.learn(.OwnCopy(12))
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 12
+        // It did so while a look was under way: the clip is thrown away, with its file.
+        let _ = d.w.learn(.OwnCopy(13))
+        assert removed(d.hear(.Looked(Look { count: 13, clip: .Some(Clip { id: "x", kind: .Image, image: .Some("x.png"), date: T0 }) }))) == ["x.png"]
+        assert d.s.clips.is_empty() && d.s.last == .Some(13)
+    }
+}
+
+test "one look at a time, and none while a copy of Perch's own is on its way" {
+    provide { Counted } {
+        let d = running()
+        assert looked_by(d.hear(.Tick)) is .Some(_)
+        assert looked_by(d.hear(.Tick)) is .None
+        let _ = d.hear(.Looked(Look { count: 11, clip: .Some(words_clip("a", "one")) }))
+        let _ = d.hear(.Looked(Look { count: 12, clip: .Some(words_clip("b", "two")) }))
+        assert d.hear(.Copy { id: "a", then: .Card }) == [Ask.Copy { clip: words_clip("a", "one"), then: .Card }]
+        assert looked_by(d.hear(.Tick)) is .None
+        d.wait(5.0)
+        let asks = d.hear(.Copied { id: "a", then: .Card, count: .Some(13) })
+        assert asks == [Ask.Shared(.Publish(.OwnCopy(13)))] && d.w.own_copy == 13
+        // It went to the front with a new date, and its card says so for a moment.
+        assert names(d.s) == ["a", "b"] && d.s.clips[0].date == T0 + 5.0 && (d.s.copied is .Some(c)) && c.0 == "a"
+        d.wait(0.9)
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 13 && d.s.copied is .None
+    }
+}
+
+test "the index is written a moment after a change, at quitting at once, and never before it was read" {
+    provide { Counted } {
+        let d = desk()
+        d.p.set_flag(prefs.CLIPS_ENABLED, true)
+        let _ = d.hear(.News(.Started))
+        assert d.hear(.News(.Quitting)) == []
+        // A star for a clip that is not read yet waits.
+        assert d.hear(.Star { id: "a" }) == []
+        let _ = d.hear(.Began { count: 1, me: "me", path: "" })
+        let _ = d.hear(.Loaded(Stored { clips: [words_clip("a", "one")] }))
+        assert d.s.clips[0].pinned && d.s.next_at() == .Some(T0 + 0.5)
+        let _ = d.hear(.Tick)
+        d.wait(0.5)
+        assert d.hear(.Tick) == [Ask.Save { json: index_text(d.s.clips, []) }]
+        let _ = d.hear(.Star { id: "a" })
+        assert d.hear(.News(.Quitting)) == [Ask.Save { json: index_text(d.s.clips, []) }]
+    }
+}
+
+test "clearing reads the index first, and keeps what has a star or a folder" {
+    provide { Counted } {
+        // The history is off, and its old index is still on the disk.
+        let d = desk()
+        assert d.hear(.Clear) == [Ask.Begin { read: true }]
+        let all: Vec<Clip> = [Clip { full: .Some("a.txt"), ..words_clip("a", "1") }, Clip { pinned: true, full: .Some("b.txt"), ..words_clip("b", "2") }, Clip { folder: .Some("Work"), ..words_clip("c", "3") }, words_clip("d", "4")]
+        assert removed(d.hear(.Loaded(Stored { clips: all, folders: ["Work"] }))) == ["a.txt"]
+        assert names(d.s) == ["b", "c"]
+        // The launcher asks first, and only its answer deletes.
+        let asks = d.hear(.AskClear)
+        assert asks.len() == 1 && names(d.s) == ["b", "c"] && (asks[0] is .Question(q)) && q.title == "Delete the whole clipboard history?" && q.answers[1].msg is .None
+    }
+}
+
+test "a clip is deleted with its files, and a folder without its clips" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.copied(11, Clip { image: .Some("p.png"), kind: .Image, text: .None, ..words_clip("a", "") })
+        let _ = d.copied(12, words_clip("b", "two"))
+        let _ = d.hear(.AddFolder { name: "  Robotics " })
+        let _ = d.hear(.AddFolder { name: "Robotics" })
+        let _ = d.hear(.AddFolder { name: "   " })
+        assert d.s.folders == ["Robotics"]
+        let _ = d.hear(.Put { id: "b", folder: .Some("Robotics") })
+        let _ = d.hear(.Filter(.Folder("Robotics")))
+        assert [c.id.clone() for c in shown(d.s.clips, d.s.filter)] == ["b"]
+        let _ = d.hear(.DeleteFolder { name: "Robotics" })
+        assert d.s.folders == [] && d.s.clips[0].folder is .None && d.s.filter == .Of(.Recent) && names(d.s) == ["b", "a"]
+        assert removed(d.hear(.Delete { id: "a" })) == ["p.png"] && names(d.s) == ["b"]
+    }
+}
+
+test "a text whose rest is gone is not copied, and the person hears why" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.copied(11, Clip { full: .Some("a.txt"), ..words_clip("a", "start") })
+        let _ = d.hear(.Copy { id: "a", then: .Card })
+        assert said(d.hear(.Copied { id: "a", then: .Card, count: .None })) == .Some(("Could not copy", "The rest of this text is gone"))
+        assert d.s.copied is .None && d.s.own == 0
+    }
+}
+
+test "a page is asked for only when that is switched on, and only for a plain address" {
+    provide { Counted } {
+        let d = running()
+        assert !asks_page(d.copied(11, link_clip("a", "https://example.org/one")))
+        d.p.set_flag(prefs.CLIPS_LINK_PREVIEWS, true)
+        assert asks_page(d.copied(12, link_clip("b", "https://example.org/two")))
+        assert !asks_page(d.copied(13, link_clip("c", "https://example.org/two?token=1")))
+        assert !asks_page(d.copied(14, link_clip("d", "https://example.org/two#part")))
+        assert !asks_page(d.copied(15, link_clip("e", "http://example.org/two")))
+        // The title comes, and then the same link again: it is known.
+        let kept = d.hear(.Previewed { id: "b", address: "https://example.org/two", title: .None, picture: .Some([1]) })
+        assert kept == [Ask.KeepPicture { id: "b", name: "id-10.preview", bytes: [1] }] && (d.s.clip("b") is .Some(c)) && c.title == .Some("example.org")
+        assert !asks_page(d.copied(16, link_clip("f", "https://example.org/two")))
+        // Deleted while its page was read: nothing is written, and a picture that was goes again.
+        let _ = d.hear(.Delete { id: "f" })
+        assert d.hear(.Previewed { id: "f", address: "https://example.org/two", title: .Some("Two"), picture: .Some([1]) }) == []
+        assert d.hear(.PictureKept { id: "f", name: "x.preview" }) == [Ask.Remove(["x.preview"])]
+    }
+}
+
+test "a new screenshot counts once, whoever tells of it" {
+    provide { Counted } {
+        let d = running()
+        let one = Shot { path: "/Users/a/Desktop/One.png", key: "/Users/a/Desktop/One.png" }
+        // Nobody asked for screenshots.
+        assert d.hear(.Shots([one.clone()])) == [] && d.s.clips.is_empty()
+        d.p.set_flag(prefs.CLIPS_SCREENSHOTS, true)
+        let _ = d.hear(.Shots([one.clone()]))
+        let _ = d.hear(.Scanned { shots: [one.clone()], unmarked: false })
+        assert d.s.clips.len() == 1 && d.s.clips[0].paths == .Some([one.path.clone()]) && d.s.clips[0].app is .None
+        // On the clipboard too, and then the look leaves that copy out.
+        d.p.set_flag(prefs.CLIPS_COPY_SCREENSHOTS, true)
+        let asks = d.hear(.Shots([Shot { path: "/two.png", key: "/two.png" }]))
+        assert asks == [Ask.CopyShot { path: "/two.png" }] && looked_by(d.hear(.Tick)) is .None
+        assert said(d.hear(.ShotCopied { count: .Some(15) })) == .Some(("Screenshot copied", "Paste it anywhere."))
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 15
+        // A film of the screen is not copied, says nothing, and does not hold up the history.
+        let _ = d.hear(.Shots([Shot { path: "/film.mov", key: "/film.mov" }]))
+        assert looked_by(d.hear(.Looked(Look { count: 15 }))) is .None && looked_by(d.hear(.Tick)) is .None
+        assert d.hear(.ShotCopied { count: .None }) == [] && d.s.own == 0
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 15
+        // Without the history the copy alone is made.
+        d.p.set_flag(prefs.CLIPS_ENABLED, false)
+        let _ = d.hear(.News(.Settings))
+        let _ = d.hear(.Shots([Shot { path: "/three.png", key: "/three.png" }]))
+        assert d.s.clips.len() == 3
+    }
+}
+
+test "the folder of the screenshots is looked into a moment later, and once more for a file without its mark" {
+    provide { Counted } {
+        let d = running()
+        d.p.set_flag(prefs.CLIPS_SCREENSHOTS, true)
+        let _ = d.hear(.ShotsMoved)
+        assert d.s.next_at() == .Some(T0 + 0.4)
+        d.wait(0.4)
+        assert d.hear(.Tick).any({ a => a == Ask.Scan { again: true } })
+        let _ = d.hear(.Scanned { shots: [], unmarked: true })
+        d.wait(1.5)
+        assert d.hear(.Tick).any({ a => a == Ask.Scan { again: false } }) && d.s.shots.again_at == 0.0
+        let _ = d.hear(.ShotFolder { closed: .Some("Desktop") })
+        assert d.s.shots.problem == .Some(shot_problem("Desktop"))
+        d.p.set_flag(prefs.CLIPS_SCREENSHOTS, false)
+        let _ = d.hear(.News(.Settings))
+        assert d.s.shots.problem is .None
+    }
+}
+
+test "a screenshot of Perch's own goes in with its file, and only with the history on" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.hear(.Shot { name: "shot-1.png" })
+        let c = d.s.clips[0].clone()
+        assert c.kind == .Screenshot && c.image == .Some("shot-1.png") && c.paths == .Some(["/perch/Clips/shot-1.png"]) && c.app == .Some("/Applications/Perch.app")
+        d.p.set_flag(prefs.CLIPS_ENABLED, false)
+        let _ = d.hear(.Shot { name: "shot-2.png" })
+        assert d.s.clips.len() == 1
+    }
+}
+
+test "the list of apps that are left out is the person's" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.hear(.AddApp { id: "a.pages" })
+        let _ = d.hear(.AddApp { id: "a.pages" })
+        let _ = d.hear(.AddApp { id: "" })
+        assert left_out(d.p).len() == LEFT_OUT.len() + 1
+        // It works from the next moment on.
+        let _ = d.hear(.News(.Front))
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.left_out
+        let _ = d.hear(.RemoveApp { id: "a.pages" })
+        let _ = d.hear(.RemoveApp { id: LEFT_OUT[0].clone() })
+        assert left_out(d.p).len() == LEFT_OUT.len() - 1
+        let _ = d.hear(.RestoreApps)
+        assert left_out(d.p) == [a.clone() for a in LEFT_OUT]
+    }
+}
+
+test "the text of a look does not stay behind" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.hear(.Scratch)
+        d.wait(120.0)
+        assert d.hear(.Tick).any({ a => a == Ask.RemoveScratch })
+        let _ = d.hear(.Scratch)
+        assert d.hear(.News(.Quitting)) == [Ask.RemoveScratch]
+    }
+}
+
+test "the text of a picture is copied, and nothing when there is none" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.copied(11, Clip { kind: .Image, text: .None, image: .Some("p.png"), ..words_clip("a", "") })
+        assert d.hear(.ReadPicture { id: "a" }) == [Ask.ReadPictures { paths: ["/perch/Clips/p.png"] }]
+        let asks = d.hear(.Lines { lines: ["one", "two"], own: false })
+        assert asks[0] == .CloseNotch && asks[1] == .CopyText { text: "one\ntwo", own: false } && said(asks) == .Some(("Copied 2 lines", "one"))
+        let none = d.hear(.Lines { lines: [], own: true })
+        assert none.len() == 2 && said(none) == .Some(("No text found", "Nothing was copied"))
+    }
+}
+
+test "the demo asks for nothing" {
+    provide { Counted } {
+        let d = desk()
+        d.w.demo = true
+        d.p.set_flag(prefs.CLIPS_ENABLED, true)
+        d.p.set_flag(prefs.CLIPS_SCREENSHOTS, true)
+        assert d.hear(.News(.Started)) == [] && d.hear(.Tick) == [] && d.hear(.Clear) == [] && d.hear(.News(.Quitting)) == []
+    }
+}

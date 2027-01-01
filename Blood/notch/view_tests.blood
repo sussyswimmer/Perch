@@ -1,0 +1,165 @@
+namespace notch
+
+/// A window of the panel as a person sees it, and what came of their clicks.
+struct Seen { s: State, p: prefs.Table = prefs.Table.new(), w: world.World, win: Win = .Panel(1), page: str = "", asked: Vec<Ask> = [], tiles: Vec<str> = [] }
+
+const WIDE: f32 = 1440.0
+const HIGH: f32 = 348.0
+
+priv fn desk(move s: State) -> Seen { Seen { s: move s, w: world.World { demo: true, ..mac() } } }
+
+priv fn shown(t: Seen, mut v: ui.View<Msg>) {
+    if t.page != "" {
+        pane(t.page, t.p, true, mut v, { move m => move m }, { mut v => v.text("recorder", "keys", v.style(ui.Style {})) }, { mut v => v.text("sessions", "claude", v.style(ui.Style {})) })
+        return
+    }
+    draw(t.win, t.s, t.p, t.w, film.Pictures {}, mut v, { move m => move m }
+        { one, _f, mut v => v.rect("one", ui.Box { w: .Fill, h: .Fill }); v.on_click(.Show(if one.kind == .Weather { .Calendar } else { .Timer })) }
+        { name, mut v => v.text("tab", "tab $name", v.style(ui.Style {})) }
+        { name, left, mut v => v.text("live", "$name $left", v.style(ui.Style {})) })
+}
+
+priv fn took(mut t: Seen, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let out: Vec<Ask> = []
+    provide { Counted } { update(mut t.s, move m, t.p, t.w, mut out) }
+    for a in out { if a != .Shared(.Redraw) && !(a is .Shared(.Publish(_))) { t.asked.push(a.clone()) } }
+    c
+}
+
+/// Where the part with this tool tip lies.
+priv fn tip_place(w: ui.Scene<Msg>, text: str) -> Option<ui.Rect> {
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL || mark.value_len == 0 { continue }
+        let from = mark.value_at.to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[from..from + mark.value_len.to_u64()])
+        if (std.text.from_utf8(letters) ?? "") == text { return .Some(ui.engine.a11y_node_rect(w.slab.v.decl, w.slab.shown, mark.node.to_u64())) }
+    }
+    .None
+}
+
+/// A picture of the window to click in.
+struct Screen { w: ui.Scene<Msg>, sh: ui.FakeShell }
+
+priv fn screen_of(t: Seen) -> Screen {
+    let c = Screen { w: ui.Scene.open<Msg>(4096, if t.win == .Loose { LOOSE.w } else { WIDE }, if t.win == .Loose { LOOSE.h } else { HIGH }), sh: ui.FakeShell {} }
+    let _ = c.w.step_with(t, mut c.sh, ui.OutlineText {}, shown)
+    c
+}
+
+priv fn Screen.click(mut c: Screen, mut t: Seen, x: f32, y: f32) {
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { c.w.input_with(mut t, ev, shown, took) }
+    c.w.invalidate()
+    let _ = c.w.step_with(t, mut c.sh, ui.OutlineText {}, shown)
+}
+
+priv fn click_tip(mut t: Seen, text: str) -> bool {
+    let c = screen_of(t)
+    let .Some(r) = tip_place(c.w, text) else { return false }
+    c.click(mut t, r.x + r.w / 2.0, r.y + r.h / 2.0)
+    true
+}
+
+priv fn has(t: Seen, text: str) -> bool { tip_place(screen_of(t).w, text) is .Some(_) }
+
+priv fn open_with(tiles: [layout.Kind]) -> State {
+    provide { Counted } { State { open: .Some(1u32), loaded: true, tiles: [layout.Tile.new(k) for k in tiles] } }
+}
+
+test "a click on the pill opens the panel, beside it nothing happens" {
+    let t = desk(State {})
+    let c = screen_of(t)
+    c.click(mut t, 300.0, 15.0)
+    assert t.s.open == .None
+    c.click(mut t, WIDE / 2.0, 15.0)
+    assert t.s.open == .Some(1u32)
+}
+
+test "a click on a notice answers it" {
+    let t = desk(State { notice: .Some(Notice { said: .Low { percent: 10 }, until: 2000.0 }) })
+    let c = screen_of(t)
+    c.click(mut t, WIDE / 2.0, 30.0)
+    assert t.asked.contains(.LowPower)
+    assert t.s.notice == .None && t.s.open == .None
+}
+
+test "the tools at the top" {
+    let t = desk(open_with([.Weather]))
+    assert click_tip(mut t, "Settings") && t.asked.any({ a => a is .Shared(.Settings { .. }) })
+    let t = desk(open_with([.Weather]))
+    assert has(t, "Rearrange, resize, swap or remove widgets")
+    assert click_tip(mut t, "Clipboard") && t.s.tab == .Clips
+    assert !has(t, "Rearrange, resize, swap or remove widgets")
+    t.p.set_word(prefs.NOTCH_HIDDEN_TABS, "clips")
+    assert !has(t, "Clipboard")
+}
+
+test "while the tiles are arranged their own clicks are off and the knobs work" {
+    let t = desk(open_with([.Weather, .DotClock]))
+    let c = screen_of(t)
+    c.click(mut t, 1440.0 / 2.0 - 390.0 + 60.0, 4.0 + 50.0 + 60.0)
+    assert t.s.tab == .Calendar
+    let t = desk(open_with([.Weather, .DotClock]))
+    t.s.editing = true
+    let c = screen_of(t)
+    c.click(mut t, 1440.0 / 2.0 - 390.0 + 60.0, 4.0 + 50.0 + 60.0)
+    assert t.s.tab == .Home && t.s.tiles.len() == 2
+    assert click_tip(mut t, "Remove Weather")
+    assert t.s.tiles.len() == 1 && t.s.tiles[0].kind == .DotClock
+    assert t.asked.any({ a => a is .Save { .. } })
+    assert !has(t, "Remove Weather")
+}
+
+test "the button for a new tile asks for the list" {
+    let t = desk(open_with([]))
+    assert click_tip(mut t, "Add a widget to the panel")
+    assert t.asked.any({ a => a is .Menu(_) })
+}
+
+test "the floating panel can be closed by its cross, and its tiles work" {
+    let t = desk(open_with([.Weather]))
+    t.s.open = .None
+    t.s.detached = true
+    t.win = .Loose
+    let c = screen_of(t)
+    c.click(mut t, 60.0, 100.0)
+    assert t.s.tab == .Calendar && t.s.detached
+    assert click_tip(mut t, "Close this window") && !t.s.detached
+}
+
+test "the last tab that is on cannot be turned off" {
+    let t = desk(State {})
+    t.page = "notch"
+    t.p.set_word(prefs.NOTCH_HIDDEN_TABS, "live,calendar,shelf,clips")
+    let now = [x for x in Tab.values() if x.is_on(t.p)]
+    assert now.len() == 2 && !Tab.Home.is_locked(t.p)
+    t.p.set_word(prefs.NOTCH_HIDDEN_TABS, "live,calendar,shelf,clips,timer")
+    assert Tab.Home.is_locked(t.p)
+    let _ = screen_of(t)
+    t.page = "notices"
+    let _ = screen_of(t)
+}
+
+test "a new key is saved as the Swift app reads it, and asked for" {
+    provide { Counted } {
+        let (s, w, p) = (State {}, mac(), prefs.Table.new())
+        assert send(mut s, .News(.Started), w, p).contains(.HotKey { combo: .Some(USUAL_KEY) })
+        assert send(mut s, .News(.Settings), w, p) == []
+        for a in send(mut s, .NewKeys { combo: .Some(launcher.Combo.new(4, launcher.COMMAND | launcher.SHIFT)) }, w, p) { if a is .Shared(.Set(c)) { p.apply(c.clone()) } }
+        assert p.json("notch.key") == .Some("{\"code\":4,\"mods\":768}")
+        assert saved_key(p) == .Some(launcher.Combo { code: 4, mods: 768 })
+        assert send(mut s, .News(.Settings), w, p) == [.HotKey { combo: .Some(launcher.Combo { code: 4, mods: 768 }) }]
+        for a in send(mut s, .NewKeys { combo: .None }, w, p) { if a is .Shared(.Set(c)) { p.apply(c.clone()) } }
+        assert saved_key(p) == .None
+        assert send(mut s, .News(.Settings), w, p) == [.HotKey { combo: .None }]
+    }
+}
+
+test "with the panel off the key goes back to every app" {
+    provide { Counted } {
+        let (s, w, p) = (State {}, mac(), prefs.Table.new())
+        let _ = send(mut s, .News(.Started), w, p)
+        p.set_flag(prefs.NOTCH_ENABLED, false)
+        assert send(mut s, .News(.Settings), w, p).contains(.HotKey { combo: .None })
+    }
+}

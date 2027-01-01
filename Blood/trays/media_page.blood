@@ -1,0 +1,74 @@
+/// The page "media" of the panel in the menu bar: how small, what to take, and what came of it.
+namespace trays
+
+/// What the page has across: the panel's 360 less 12 on each side.
+pub const MEDIA_PAGE: f32 = 336.0
+
+/// The parts stand 12 apart and are as high as they need. The panel scrolls them.
+pub fn media_page<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, wide: f32 = 336.0) {
+    let on = film.GROUND
+    v.col("media", ui.Box { w: pt(wide), h: .Hug, gap: 12.0 }) { mut v =>
+        section(mut v, "how", "How small") { mut v =>
+            v.row("choices", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for q in QUALITIES {
+                    let chosen = q == s.media.quality
+                    v.row("choice-${q.title()}", ui.Box { w: .Fill, h: pt(30.0), align: .Center, justify: .Center, style: v.style(button_look(chosen, film.RADIUS_M)) }) { mut v => film.words(mut v, "title", q.title(), 11.0, film.RAISED, 1.0, .Medium) }
+                    v.on_click(wrap(.Quality(q)))
+                    v.describe_label(if chosen { "${q.title()}, selected" } else { q.title() })
+                }
+            }
+        }
+        let busy = s.media.working is .Some(_)
+        let look = film.ButtonSpec { kind: .Primary, height: 34.0, enabled: !busy }.style(on)
+        v.row("choose", ui.Box { w: .Fill, h: pt(34.0), gap: 6.0, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            if busy { ui.kit.spinner(mut v, "busy", 14.0, film.paint(film.ON_INK)) } else { dark_symbol(mut v, "symbol", "plus", 11.0, 3u8) }
+            let title = match s.media.working { .Some(path) => "Working on ${last_of(path)}\u{2026}", .None => "Choose pictures or videos" }
+            let font = film.type_of(12.0, .Semibold)
+            typed(mut v, "title", cut_middle(mut v, title, font, wide - 44.0), film.paint(film.ON_INK), font)
+        }
+        if !busy { v.on_click(wrap(.ChooseMedia)) }
+        v.describe_label("Choose pictures or videos")
+        if !s.media.results.is_empty() {
+            section(mut v, "done", "Done") { mut v =>
+                v.col("list", ui.Box { w: .Fill, h: .Hug, gap: 9.0, style: v.style(film.pane_style(film.RAISED, film.RADIUS_L, ui.Insets.all(10.0))) }) { mut v =>
+                    for i in 0..s.media.results.len() { result_row(s.media.results[i], i, w, wide - 20.0, mut v, { move m => wrap(move m) }) }
+                }
+            }
+        }
+    }
+}
+
+/// A rounded box that is lighter under the pointer, lighter still when pressed, and edged when chosen.
+priv fn button_look(chosen: bool, radius: f32) -> ui.Style {
+    let on = film.RAISED
+    ui.Style {
+        bg: .Some(if chosen { on.white(film.SELECTED) } else { on.fill() }), hover_bg: .Some(on.white(if chosen { film.SELECTED } else { film.HOVER })), pressed_bg: .Some(on.white(film.SELECTED))
+        border_w: 1.0, border: .Some(on.white(if chosen { film.STRONG } else { film.HAIRLINE })), hover_border: .Some(on.white(film.STRONG)), radius, squircle: true, transition: film.ease()
+    }
+}
+
+priv fn section<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => film.label(mut v, "label", title, film.GROUND) }
+        body(mut v)
+    }
+}
+
+priv fn result_row<M: std.Storable>(one: Smaller, i: u64, w: world.World, wide: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let on = film.RAISED
+    let font = film.type_of(13.0, .Medium)
+    let room = if one.path is .Some(_) { wide - 62.0 } else { wide - 12.0 }
+    v.row("result-$i", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            typed(mut v, "name", cut_middle(mut v, one.name, font, room), film.paint(film.INK), font)
+            if one.problem != "" {
+                v.text_box("problem", one.problem, .Fill, .Hug, v.style(ui.Style { color: .Some(on.white(0.86)), font: film.type_of(11.0, .Regular) }))
+            } else { film.words(mut v, "sizes", one.summary(w.here.numbers), 11.0, on, film.SECONDARY) }
+        }
+        if one.path is .Some(path) {
+            v.row("show", ui.Box { w: .Hug, h: pt(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(button_look(false, film.RADIUS_S)) }) { mut v => film.words(mut v, "title", "Show", 11.0, on, 1.0, .Medium) }
+            v.on_click(wrap(.ShowSmaller { path: path.clone() }))
+            v.describe_label("Show ${one.name} in Finder")
+        }
+    }
+}

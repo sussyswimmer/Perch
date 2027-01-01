@@ -1,0 +1,109 @@
+/// The questions that come before anything that cannot simply be taken back, and what the model is told
+/// afterwards. "Do everything without asking" is the only thing that leaves them out.
+namespace assistant
+
+/// A question above the launcher, with Cancel beside the button. Return alone does not say yes.
+@derive(Eq, Show)
+pub struct Question {
+    pub title: str
+    pub detail: str
+    pub button: str
+    /// A text too long for the question, shown whole in a box that scrolls.
+    pub script: Option<str> = .None
+}
+
+priv const LONG_SCRIPT: u64 = 1400
+priv const MANY_LINES: u64 = 20
+priv const MOST_SHORTCUTS: u64 = 80
+
+/// The question before this is done, or nothing for what needs none. For the Trash, `names` are the
+/// ones that are there.
+pub fn Deed.question(d: Deed) -> Option<Question> {
+    match d {
+        .TrashFiles { at, names } => .Some(trash_question(at, names))
+        .RunShortcut { name } => .Some(Question { title: "Run the shortcut “${name}”?", detail: "The AI model asked to run it.", button: "Run Shortcut" })
+        .RunScript { script, why } => .Some(script_question(script, why))
+        _ => .None
+    }
+}
+
+/// What the model is told when the person said no.
+pub fn Deed.declined(d: Deed) -> launcher.Outcome {
+    match d {
+        .TrashFiles { .. } => failed("The user said no. Nothing was moved to the Trash.")
+        .RunShortcut { .. } => failed("The user said no. The shortcut did not run.")
+        _ => failed("The user said no. The script did not run.")
+    }
+}
+
+priv fn trash_question(at: Place, names: [str]) -> Question {
+    let shown = together(names[0..std.num.min(MOST_ASKED, names.len())], "\n")
+    if names.len() > MOST_ASKED { shown = "${shown}\n…and ${names.len() - MOST_ASKED} more" }
+    Question {
+        title: "Move ${counted(names.len())} from ${at.label()} to the Trash?"
+        detail: "${shown}\n\nYou can put them back with Undo AI File Changes in the launcher, or from the Trash."
+        button: "Move to Trash"
+    }
+}
+
+priv fn script_question(script: str, why: str) -> Question {
+    // A yes counts for all of the script, so all of it can be read.
+    let long = launcher.count(script) > LONG_SCRIPT || line_ends(script) > MANY_LINES
+    Question {
+        title: if is_risky(script) { "This AppleScript may delete something or stop the Mac. Run it?" } else { "Run this AppleScript?" }
+        detail: if long { why.clone() } else { "${why}\n\n${script}" }
+        button: "Run Script"
+        script: if long { .Some(script.clone()) } else { .None }
+    }
+}
+
+priv fn line_ends(s: str) -> u64 {
+    let n: u64 = 0
+    let before: std.text.Char = 0
+    for c in s.chars() {
+        // A return and a new line together are one end.
+        if launcher.is_line_end(c) && !(c == 10 && before == 13) { n += 1 }
+        before = c
+    }
+    n
+}
+
+pub fn none_present(at: Place) -> launcher.Outcome { failed("None of those are in ${at.label()}.") }
+
+/// What came of a program: its status, 0 when all went well, and what it wrote.
+pub fn shortcut_ran(name: str, said: str) -> launcher.Outcome {
+    let output = launcher.trim_lines(said)
+    did("The shortcut ran.${if output == "" { "" } else { " Output: ${launcher.first(output, 2000)}" }}", "Ran ${name}")
+}
+
+/// `all` is the list of the person's shortcuts, one in each line.
+pub fn shortcut_failed(said: str, all: str) -> launcher.Outcome {
+    let names = [one.clone() for one in all.split("\n") if one != ""]
+    failed("The shortcut failed: ${launcher.first(said, 500)} The user's shortcuts are: ${together(names[0..std.num.min(MOST_SHORTCUTS, names.len())], "; ")}")
+}
+
+pub fn script_ran(why: str, said: str) -> launcher.Outcome {
+    let output = launcher.trim_lines(said)
+    did("The script ran.${if output == "" { "" } else { " It returned: ${launcher.first(output, 3000)}" }}", launcher.first(why, 80))
+}
+
+pub fn script_failed(said: str) -> launcher.Outcome { failed("The script failed: ${launcher.first(launcher.trim_lines(said), 1000)}") }
+
+pub fn page_opened(host: str) -> launcher.Outcome { did("Opened ${host} in the browser.", "Opened ${host}") }
+pub fn folder_opened(name: str) -> launcher.Outcome { did("Opened the ${name} folder.", "Opened ${launcher.title_case(name)}") }
+pub fn volume_set(percent: i64) -> launcher.Outcome { did("The volume is set to ${percent}%.", "Volume set to ${percent}%") }
+
+/// Which open apps are asked to quit for a name, and what the model is told.
+pub fn quit_choice(name: str, open: [world.App], own: str) -> (Vec<i32>, launcher.Outcome) {
+    let wanted = launcher.lower(name)
+    let others = [a.clone() for a in open if a.bundle_id != own]
+    let found = [a.clone() for a in others if launcher.lower(a.name) == wanted]
+    if found.is_empty() {
+        found = [a.clone() for a in others if launcher.lower(a.name).starts_with(wanted)]
+        if found.len() > 1 { return ([], failed("More than one open app starts with “${name}”: ${std.text.join([a.name.clone() for a in found], ", ")}. Ask the user which one.")) }
+    }
+    if found.is_empty() { return ([], failed("No open app is named “${name}”.")) }
+    if found[0].bundle_id == "com.apple.finder" { return ([], failed("Finder cannot be quit.")) }
+    let title = found[0].name.clone()
+    ([a.pid for a in found], did("${title} was asked to quit. It may ask the user about unsaved changes first.", "Asked ${title} to quit"))
+}

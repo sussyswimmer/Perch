@@ -1,0 +1,43 @@
+/// White dots that drift slowly outward while something plays.
+namespace players
+
+const DOTS: u64 = 170
+
+@derive(Copy, Eq, Show)
+struct Dot { x: f64, y: f64, across: f64, alpha: f64 }
+
+/// A number from 0 to 1 that looks like chance and is the same each time.
+priv fn noise(value: f64) -> f64 {
+    let x = value.sin() * 43758.5453
+    x - x.floor()
+}
+
+/// The dot `i` at `t` seconds, in a field of this size.
+fn dot(i: u64, t: f64, w: f64, h: f64) -> Dot {
+    let seed = i.to_f64() * 12.9898
+    let angle = noise(seed) * 6.283185307179586 + t * 0.04
+    let speed = 0.035 + noise(seed * 1.7) * 0.09
+    let way = t * speed + noise(seed * 2.3)
+    let life = way - way.floor()
+    let radius = (0.16 + life * 0.84) * w.min(h) * 0.62
+    Dot {
+        x: w * 0.5 + angle.cos() * radius * 1.45, y: h * 0.47 + angle.sin() * radius
+        across: 1.5 + noise(seed * 3.1) * 4.0, alpha: (life * 3.141592653589793).sin() * (0.35 + noise(seed * 4.7) * 0.6)
+    }
+}
+
+/// The field. Where it is moving, the window draws every frame, and the dots follow the clock.
+/// Otherwise they stand where they were the last time, as what is drawn then is kept.
+fn dots<M: std.Storable + std.Clone>(mut v: ui.View<M>, key: str, w: f32, h: f32, moving: bool) {
+    let Option.Some(kept) = v.begin_memo(key, if moving { v.now_ns } else { 0u64 }) else { return }
+    v.canvas("dots", ui.Size { w, h }) { mut c, t =>
+        let now = (t.ns / 1_000_000u64 % 3_600_000u64).to_f64() / 1000.0
+        for i in 0..DOTS {
+            let d = dot(i, now, w.to_f64(), h.to_f64())
+            let (x, y) = (d.x.to_f32(), d.y.to_f32())
+            c.line(ui.canvas.Pt.new(x - 0.01, y), ui.canvas.Pt.new(x + 0.01, y), ui.canvas.StrokeStyle { width: d.across.to_f32(), ink: film.GROUND.ink(film.WHITE, d.alpha), caps: ui.CAP_ROUND })
+        }
+    }
+    v.decorative()
+    v.end_memo(move kept)
+}

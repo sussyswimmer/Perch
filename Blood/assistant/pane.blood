@@ -1,0 +1,90 @@
+/// Settings: the AI answers of the launcher, and the assistants that may change icons.
+namespace assistant
+
+const REQUEST: str = "Make an animated icon for Finder and put it in my Perch dock."
+
+/// Cards of the pages that show them, without a page of their own: "launcher.answers" stands on the
+/// page of the launcher, "icons.assistants" on that of the icons.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match id {
+        "launcher.answers" => if p.flag(prefs.LAUNCHER_ENABLED) || w.demo { v.scope("answers", { move m => wrap(move m) }, { mut v => s.answers_card(p, w, mut v) }) }
+        "icons.assistants" => v.scope("assistants", { move m => wrap(move m) }, { mut v => s.assistants_card(p, mut v) })
+        _ => {}
+    }
+}
+
+priv fn State.answers_card(s: State, p: prefs.Table, w: world.World, mut v: ui.View<Msg>) {
+    let on = answers_on(p)
+    let who = chosen(p)
+    film.card(mut v, "answers", "AI Answers", { mut v =>
+        film.toggle_row(mut v, "on", "AI answers", "", on, .Set(prefs.turn(prefs.AI_ENABLED, !on)), p.flag(prefs.LAUNCHER_ENABLED))
+        if on || w.demo {
+            film.choice_row(mut v, "who", "Ask", "", who.title(), .PickProvider)
+            if s.has_key(who) {
+                film.plain_row(mut v, "key", { mut v =>
+                    film.symbol(mut v, "symbol", "key.fill", 12.0, film.RAISED)
+                    v.col("label", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        film.words(mut v, "text", "A key for ${who.title()} is in the Keychain", 12.0, film.RAISED)
+                        if s.key_note != "" { film.words(mut v, "note", s.key_note, 11.5, film.RAISED, film.SECONDARY); v.describe_live_polite() }
+                    }
+                    film.button(mut v, "remove", "Remove", film.RAISED, film.ButtonSpec {}, .RemoveKey)
+                })
+            } else {
+                film.row(mut v, "key", "${who.title()} API key", s.key_note, { mut v =>
+                    film.button(mut v, "get", "Get a key from ${who.company()}…", film.RAISED, film.ButtonSpec { kind: .Quiet, height: 22.0 }, .OpenKeyPage)
+                    film.button(mut v, "add", "Add Key…", film.RAISED, film.ButtonSpec {}, .AddKey)
+                })
+            }
+            film.row(mut v, "model", "Model", "", { mut v => model_field(who, p, mut v) })
+        }
+    })
+}
+
+/// The name of the model. An empty field shows the one that is asked then.
+priv fn model_field(who: Provider, p: prefs.Table, mut v: ui.View<Msg>) {
+    let word = who.model_word()
+    let text = p.word(word)
+    let look = ui.Style {
+        radius: film.control_radius(24.0), squircle: true, pad: ui.Insets.xy(7.0, 0.0), font: ui.Font.sized(12.0, ui.FACE_MONO), caret_ink: .Some(film.paint(film.INK))
+        color: .Some(if text == "" { film.WELL.white(film.LABEL) } else { film.paint(film.INK) }), bg: .Some(film.WELL.fill())
+        border_w: 1.0, border: .Some(film.WELL.white(film.HAIRLINE)), hover_border: .Some(film.WELL.white(film.STRONG)), transition: film.ease()
+    }
+    v.field("field", who.usual_model(), text, ui.FieldSpec { w: .Fixed { pt: 210.0 }, h: .Fixed { pt: 24.0 }, style: v.style(look) }, { move typed => .Set(prefs.word(word, typed)) })
+    v.describe_label("Model name")
+}
+
+priv fn State.assistants_card(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    let can = p.flag(prefs.ICONS_ENABLED)
+    let on = p.flag(ASSISTANTS)
+    let all = clients()
+    let away = is_away(s.links.program)
+    let note = "A connected assistant draws an icon, still or animated, and hands it to Perch. Through Perch it sees the names, places and icons of the apps on this Mac, of the folders in your dock and of any other folder whose icon you changed or that it names, and changes icons, nothing else. Ask it, for example: ${REQUEST}"
+    film.card(mut v, "assistants", "Assistants", { mut v =>
+        film.toggle_row(mut v, "on", "Let assistants change icons", "", on, .Set(prefs.turn(ASSISTANTS, !on)), can)
+        for i in 0..all.len() { s.client_row(all[i], can, mut v) }
+        let g = film.open_row(mut v, "other")
+        film.row_label(mut v, "label", "Another assistant", if away { MOVE_FIRST } else { "Anything that can start a local MCP server" }, can)
+        s.copy_button(start_command(s.links.program), can && !away && s.links.program != "", mut v)
+        v.end(move g)
+    }, note)
+}
+
+priv fn State.client_row(s: State, c: Client, can: bool, mut v: ui.View<Msg>) {
+    let on = s.links.connected.contains(c)
+    let busy = s.links.busy.contains(c)
+    let caption = s.links.note(c) ?? (if on { "Connected" } else { "" })
+    let g = film.open_row(mut v, c.title())
+    film.row_label(mut v, "label", c.title(), caption, can)
+    v.row("controls", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        if busy { ui.kit.spinner(mut v, "wait", 14.0, film.RAISED.white(film.SECONDARY)) }
+        if !on && s.links.stuck.contains(c) { s.copy_button(c.command(s.links.program), can, mut v) }
+        let title = if on { "Disconnect" } else { "Connect" }
+        film.button(mut v, "button", title, film.RAISED, film.ButtonSpec { enabled: can && !busy }, .Connect { client: c, on: !on })
+        v.describe_label("$title ${c.title()}")
+    }
+    v.end(move g)
+}
+
+priv fn State.copy_button(s: State, command: str, can: bool, mut v: ui.View<Msg>) {
+    film.button(mut v, "copy", if s.links.copied == command { "Copied" } else { "Copy Command" }, film.RAISED, film.ButtonSpec { enabled: can }, .CopyCommand(command.clone()))
+}

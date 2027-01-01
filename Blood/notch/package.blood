@@ -1,0 +1,16 @@
+/// The notch panel: a pill at the top of every display that opens into a panel of tabs.
+Package {
+    name: "notch"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "film" }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

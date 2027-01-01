@@ -1,0 +1,73 @@
+/// Knocks that wait for the dock's answer.
+///
+/// The port wants its reply at once, but the dock needs a turn of its loop and a worker for it. So a
+/// knock is told "soon", and the other side asks the same again until the reply is there. Nothing
+/// waits inside the callback, and the dock goes on drawing.
+namespace assistant_mac
+
+/// Says "soon" to this Perch's own `--mcp`. An older one, still running after an update, reads "wait"
+/// in it and knocks again too.
+pub const THINKING: str = "{\"soon\":true,\"wait\":true}"
+
+/// So many knocks are kept, for so many seconds. The other side gives up before that.
+priv const MOST_KNOCKS: u64 = 16
+priv const KEPT: f64 = 30.0
+
+@derive(Eq, Show)
+struct Waiting { number: i64, asked: str, at: f64, reply: Option<str> = .None }
+
+@derive(Eq, Show)
+enum Turn {
+    /// Not heard before: the loop has to be told of this number.
+    New(i64)
+    Soon
+    Said(str)
+}
+
+struct Hall {
+    box: mac.Inbox
+    tag: u32
+    next: i64 = 1
+    all: Vec<Waiting> = []
+}
+
+fn Hall.hear(mut h: Hall, asked: str, now: f64) -> Turn {
+    h.all = [one.clone() for one in h.all if now - one.at < KEPT && now >= one.at]
+    for i in 0..h.all.len() {
+        if h.all[i].asked != asked { continue }
+        let Option.Some(reply) = h.all[i].reply.clone() else { return .Soon }
+        let number = h.all[i].number
+        h.forget(number)
+        return .Said(reply)
+    }
+    // It asks again, and by then there may be room.
+    if h.all.len() >= MOST_KNOCKS { return .Soon }
+    let number = h.next
+    h.next += 1
+    h.all.push(Waiting { number, asked: asked.clone(), at: now })
+    .New(number)
+}
+
+/// Takes a knock back that the loop could not be told of.
+fn Hall.forget(mut h: Hall, number: i64) { h.all = [one.clone() for one in h.all if one.number != number] }
+
+fn Hall.asked(h: Hall, number: i64) -> Option<str> {
+    for one in h.all { if one.number == number { return .Some(one.asked.clone()) } }
+    .None
+}
+
+fn Hall.settle(mut h: Hall, asked: str, reply: str) {
+    for i in 0..h.all.len() { if h.all[i].asked == asked { h.all[i].reply = .Some(reply.clone()) } }
+}
+
+/// The request with a ticket of its own, so that two assistants who ask the same are two knocks.
+fn with_ticket(asked: str, ticket: str) -> str {
+    if !asked.starts_with("{\"") { return asked.clone() }
+    "{\"ticket\":\"${ticket}\",${asked[1..]}"
+}
+
+/// The name of a file in the icons folder, and never a way out of it.
+fn is_plain_name(name: str) -> bool { !name.is_empty() && !name.contains("/") && name != "." && name != ".." }
+
+/// The film beside a still picture.
+fn film_beside(file: str) -> str { "${(file.strip_suffix(".png") ?? file)}.film.png" }

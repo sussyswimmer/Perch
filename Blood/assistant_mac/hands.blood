@@ -1,0 +1,112 @@
+/// What AI answers and the door for assistants do through macOS. `Hands` is kept by the loop.
+namespace assistant_mac
+
+pub layer Loop = {
+    mac_menus.All, mac_screen.Work
+    mac_system.Keychain, mac_system.Memory, layout.Ids
+    Ports, Secrets, Program, std.Unsafe
+}
+
+/// The mark of the notes of the port. `a` is the number of the knock.
+const KNOCK: u32 = 1
+
+/// The size of the box that shows a long script.
+priv const SCRIPT_W: f64 = 460.0
+priv const SCRIPT_H: f64 = 240.0
+
+pub struct Hands {
+    /// The answer that is being written, and what stops it.
+    line: Option<(u64, mac.Halt)> = Option.None
+    port: Option<Port> = Option.None
+    /// macOS did not give the port. It is asked again once the switches have been turned.
+    refused: bool = false
+}
+
+/// Perch's own program, which an assistant starts with `--mcp`.
+pub extern service Program { @objc("executablePath") fn program(bundle: mac.Obj) -> Option<mac.Obj> }
+
+priv fn own_program() -> str needs { Loop } {
+    let path = mac.str_of(Program.program(mac.Apps.main_bundle(mac.Apps.bundle_cls())))
+    if path == "" { "/Applications/Perch.app/Contents/MacOS/Perch" } else { path }
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut out: mac.Out<assistant.Msg, Job>) -> Hands needs { Loop } {
+    out.heard.push(.Program(mac.pooled({ => own_program() })))
+    Hands {}
+}
+
+/// Opens the door when both switches are on, and shuts it when one is turned off.
+pub fn keep(mut h: Hands, _s: assistant.State, p: prefs.Table, w: world.World, door: mac.Door, mut _out: mac.Out<assistant.Msg, Job>) needs { Loop } {
+    let wanted = assistant.lets_in(p) && !w.demo
+    if !wanted {
+        h.shut()
+        h.refused = false
+        return
+    }
+    if h.port is .Some(_) || h.refused { return }
+    h.port = mac.pooled({ => open_port(door.box, door.tag(KNOCK)) })
+    h.refused = h.port is .None
+}
+
+priv fn Hands.shut(mut h: Hands) needs { Loop } {
+    if h.port is .Some(port) { port.close() }
+    h.port = .None
+}
+
+/// The shared wishes, `.ScrollToEnd`, `.Menu`, `.OpenApp`, `.RunCommand`, `.Around`, `.Adopt` and
+/// `.ResetIcon` are the app's to pass on.
+pub fn take(mut h: Hands, ask: assistant.Ask, s: assistant.State, p: prefs.Table, w: world.World, _door: mac.Door, mut out: mac.Out<assistant.Msg, Job>) needs { Loop } {
+    let home = w.home.clone()
+    match ask {
+        .Shared(_) | .ScrollToEnd | .Menu(_) | .OpenApp { .. } | .RunCommand { .. } | .Around { .. } | .Adopt { .. } | .ResetIcon { .. } => {}
+        .Send { id, provider, request } => {
+            h.hang_up()
+            let stop = mac.Halt.new()
+            h.line = .Some((id, stop))
+            out.long.push(.Send { id, provider, request: request.clone(), stop })
+        }
+        .Halt { id } => if h.line is .Some((one, _)) && one == id { h.hang_up() }
+        .Look { id, at, names } => out.jobs.push(.Look { id, at: at.clone(), names: names.clone(), home })
+        .Confirm { id, question } => out.heard.push(.Said { id, yes: confirm(question) })
+        .Do { id, deed } => {
+            let job = Job.Do { id, deed: deed.clone(), home }
+            // A shortcut or a script can run for minutes, and nothing else may wait for it.
+            if deed is .RunShortcut { .. } || deed is .RunScript { .. } || deed is .SetVolume { .. } { out.long.push(move job) } else { out.jobs.push(move job) }
+        }
+        .Quit(pids) => out.jobs.push(.Quit(pids.clone()))
+        .PutBack(record) => out.jobs.push(.PutBack(record.clone()))
+        .LookForKey(provider) => out.jobs.push(.LookForKey(provider))
+        .TakeKey(provider) => if take_key(provider) is .Some(saved) { out.heard.push(.KeyGiven { provider, saved }) }
+        .DropKey(provider) => out.jobs.push(.DropKey(provider))
+        .LookAtLinks => out.jobs.push(.LookAtLinks { claude: assistant.claude_settings(p, home), home, program: s.links.program.clone() })
+        .Link { client, on } => out.long.push(.Link { client, on, claude: assistant.claude_settings(p, home), home, program: s.links.program.clone(), fresh: layout.Ids.next() })
+        .Answer { asked, around } => out.jobs.push(.Answer { asked: asked.clone(), around: around.clone(), icons: assistant.Icons.of(p, w) })
+        .Reply { asked, reply } => if h.port is .Some(port) { port.settle(asked, reply) }
+    }
+}
+
+/// Nobody reads what still comes of the answer that is being written.
+priv fn Hands.hang_up(mut h: Hands) {
+    if h.line is .Some((_, stop)) { stop.raise() }
+    h.line = .None
+}
+
+/// Asks the person, over the launcher, and waits for the answer. The return key stands for no.
+priv fn confirm(q: assistant.Question) -> bool needs { Loop } {
+    let script: Option<mac_menus.Script> = match q.script { .Some(text) => .Some(mac_menus.Script { text: text.clone(), width: SCRIPT_W, height: SCRIPT_H }), .None => .None }
+    mac_menus.ask(mac_menus.Question {
+        title: q.title.clone(), detail: q.detail.clone(), script, above: true
+        buttons: [mac_menus.Button { title: q.button.clone(), quiet: true }, mac_menus.button("Cancel")]
+    }).yes()
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: assistant.State, _w: world.World, _door: mac.Door, mut out: mac.Out<assistant.Msg, Job>) needs { Loop } {
+    if n.mark() != KNOCK { return }
+    let .Some(port) = h.port else { return }
+    if port.asked(n.a) is .Some(asked) { out.heard.push(.Knock { asked }) }
+}
+
+pub fn end(mut h: Hands, _s: assistant.State) needs { Loop } {
+    h.hang_up()
+    h.shut()
+}

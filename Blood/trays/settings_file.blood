@@ -1,0 +1,109 @@
+/// Claude Code's settings on disk, and the script its hooks run.
+namespace trays
+
+/// What the script says: it reads what Claude Code hands it and writes the state of that session.
+const HOOK_SOURCE: str = r#"#!/bin/sh
+# Written by Perch. Records the state of a Claude Code session for Perch's notch panel.
+state="$1"
+input=$(cat)
+id=$(printf '%s' "$input" | /usr/bin/plutil -extract session_id raw -o - - 2>/dev/null) || exit 0
+case "$id" in ""|*[!A-Za-z0-9_-]*) exit 0 ;; esac
+cwd=$(printf '%s' "$input" | /usr/bin/plutil -extract cwd raw -o - - 2>/dev/null)
+if [ "$state" = "notify" ]; then
+  message=$(printf '%s' "$input" | /usr/bin/plutil -extract message raw -o - - 2>/dev/null)
+  case "$message" in *ermission*) state=permission ;; *) state=done ;; esac
+fi
+dir="$HOME/Library/Application Support/Perch/Claude"
+mkdir -p "$dir"
+safe=$(printf '%s' "$cwd" | tr -d '\n\r' | sed 's/\\/\\\\/g; s/"/\\"/g')
+term=$(printf '%s' "$TERM_PROGRAM" | tr -cd 'A-Za-z0-9._-')
+printf '{"state":"%s","cwd":"%s","time":%s,"terminal":"%s"}\n' "$state" "$safe" "$(date +%s)" "$term" > "$dir/$id.json.tmp" && mv "$dir/$id.json.tmp" "$dir/$id.json"
+exit 0
+"#
+
+/// How the hooks stand, and what there is to say about the last change.
+@derive(Eq, Show)
+pub struct Hooked { pub on: bool = false, pub note: Option<str> = Option.None }
+
+/// The settings of Claude Code for everything this person does.
+fn settings_path(home: str) -> str { "${home}/.claude/settings.json" }
+
+/// The copy made before each change.
+fn backup_path(home: str) -> str { "${settings_path(home)}.before-perch" }
+
+/// No settings are longer than this.
+priv const LONGEST: u64 = 8_000_000
+
+enum Found { Missing, Unreadable, Text(str) }
+
+fn find_text(path: str) -> Found needs { std.sys.Fs } {
+    let there = std.sys.Fs.exists(path) catch { _ => return .Unreadable }
+    if !there { return .Missing }
+    // A link stands for the file it leads to, as with settings kept in a folder of their own.
+    let real = std.sys.Fs.resolve(path) catch { _ => return .Unreadable }
+    let bytes = std.sys.Fs.read_regular_bounded(real, LONGEST) catch { _ => return .Unreadable }
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch { _ => return .Unreadable }
+    .Text(text.clone())
+}
+
+pub fn hooks_installed(home: str) -> bool needs { std.sys.Fs } { match find_text(settings_path(home)) { .Text(text) => has_hooks(text), _ => false } }
+
+/// Adds Perch's hooks to the settings, or takes them out. Settings that cannot be read stay as they
+/// are, and nothing is changed before a copy of them is written.
+pub fn set_hooks(home: str, dir: str, on: bool) -> Hooked needs { std.sys.Fs } {
+    // Somebody else may write the file at the same moment. Then what they wrote is read again.
+    for _ in 0..3 {
+        match change(home, dir, on) {
+            .Done(note) => return Hooked { on: hooks_installed(home), note: .Some(note) }
+            .Again => {}
+        }
+    }
+    Hooked { on: hooks_installed(home), note: .Some("${NOT_WRITTEN}another app is writing them.") }
+}
+
+priv const NOT_WRITTEN: str = "Perch could not write the settings: "
+
+enum Step { Done(str), Again }
+
+priv fn change(home: str, dir: str, on: bool) -> Step needs { std.sys.Fs } {
+    let path = settings_path(home)
+    let done = if on { "Hooks added. New sessions only." } else { "Hooks removed" }
+    let found = find_text(path)
+    let text = match found { .Text(text) => text.clone(), .Missing => "", .Unreadable => return .Done(NOT_JSON) }
+    let next = ""
+    if found is .Missing {
+        if !on { return .Done(done) }
+        next = first_settings(dir)
+    } else {
+        let before: Option<str> = match find_text(backup_path(home)) { .Text(old) => .Some(old.clone()), _ => .None }
+        match hooked(text, before, dir, on) { .Ok(more) => next = more, .Err(why) => return .Done(why) }
+    }
+    if on && write_file("${dir}/${HOOK_SCRIPT}", HOOK_SOURCE, 0o755) is .Some(why) { return .Done("${NOT_WRITTEN}${why}") }
+    if next == text { return .Done(done) }
+    let real = path.clone()
+    let mode: u32 = 0o644
+    if found is .Text(_) {
+        real = std.sys.Fs.resolve(path) catch { _ => return .Done(NOT_JSON) }
+        let facts = std.sys.Fs.stat(real) catch { _ => return .Done(NOT_JSON) }
+        if facts.mode != 0 { mode = facts.mode.to_u32() & 0o777 }
+        if write_file(backup_path(home), text, mode) is .Some(why) { return .Done("${NOT_WRITTEN}${why}") }
+    }
+    let same = match find_text(path) { .Text(now) => found is .Text(_) && now == text, .Missing => found is .Missing, .Unreadable => false }
+    if !same { return .Again }
+    match write_file(real, next, mode) { .Some(why) => .Done("${NOT_WRITTEN}${why}"), .None => .Done(done) }
+}
+
+/// Writes a file in one step, so that nobody ever reads half of it. Gives back what went wrong.
+fn write_file(path: str, text: str, mode: u32) -> Option<str> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(folder_of(path)) catch { e => return .Some(why_not(e)) }
+    let file = std.sys.AtomicFile.create(path, mode) catch { e => return .Some(why_not(e)) }
+    file.write_all(std.bytes.of_str(text)) catch { e => { std.sys.AtomicFile.abort(move file); return .Some(why_not(e)) } }
+    std.sys.AtomicFile.commit(move file) catch { e => return .Some(why_not(e)) }
+    .None
+}
+
+fn why_not(e: std.sys.IoError) -> str { "${std.sys.IoKind.message(e.kind)}." }
+
+/// The folder a path is in, and its last part.
+pub fn folder_of(path: str) -> str { let at = std.text.rfind(path, "/") catch { _ => return "" }; path[..at].clone() }
+pub fn last_of(path: str) -> str { let at = std.text.rfind(path, "/") catch { _ => return path.clone() }; path[at + 1..].clone() }

@@ -1,0 +1,58 @@
+/// What only a Mac can show. Nothing here opens a window or asks the person anything.
+namespace notch_mac
+
+priv layer Desk = {
+    mac_system.Urls, mac_system.Dates, mac_system.Files, mac_system.Batteries, mac_system.Memory, mac_system.Watching
+    mac_sound.Hal, mac_sound.Ear, mac.Value, mac.Text, mac.Pool, mac.Loader, mac.Queue, mac.Pipe, std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live
+}
+
+@target(os: "macos")
+test "a folder is watched and read, and a new file is told of" {
+    provide { Desk } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-notch")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        std.sys.Fs.write("$dir/old.zip", std.bytes.of_str("one"))?
+        let heard: Vec<notch.Msg> = []
+        let box = mac.Inbox.open()?
+        let door = mac.Door { box, area: 3 }
+        work(.Watch { number: 5, folder: dir.clone() }, door, { move m => heard.push(move m) })
+        assert heard.len() == 1 && heard[0] is .Downloads { folder, names } && folder == dir && names == ["old.zip"]
+        let held: u64 = 0
+        // The watch may already have told of the file that was there first.
+        while box.take() is .Some(n) { if n.mark() == WATCHED { assert n.a == 5; held = n.b.to_u64() } }
+        assert held != 0
+        std.sys.Fs.write("$dir/new.zip", std.bytes.of_str("three"))?
+        let told = false
+        for _ in 0..50 {
+            std.time.sleep(std.time.millis(100))
+            while box.take() is .Some(n) { if n.mark() == CHANGED { told = true } }
+            if told { break }
+        }
+        assert told
+        heard = []
+        work(.List { folder: dir.clone() }, door, { move m => heard.push(move m) })
+        assert heard[0] is .Downloads { names, .. } && names.len() == 2
+        heard = []
+        work(.Measure { path: "$dir/new.zip", point: "." }, door, { move m => heard.push(move m) })
+        assert heard == [notch.Msg.Download { path: "$dir/new.zip", size: "5 bytes" }]
+        end_watch(held)
+        box.close()
+    }
+}
+
+@target(os: "macos")
+test "power and sound are heard without a question, and let go again" {
+    provide { Desk } {
+        let box = mac.Inbox.open()?
+        let (h, w, out) = (Hands {}, world.World.new(1.0), mac.Out.new<notch.Msg, Job>())
+        let door = mac.Door { box, area: 3 }
+        h.keep_sources(notch.Hears { power: true, audio: true }, w, door, mut out)
+        assert h.hears.power && h.sound is .Some(_)
+        // A Mac without a battery has nothing to say of power.
+        assert out.heard.len() <= 1 && out.long.is_empty()
+        h.stop_sources(notch.Hears {})
+        assert !h.hears.power && h.sound is .None && h.power is .None
+        box.close()
+    }
+}

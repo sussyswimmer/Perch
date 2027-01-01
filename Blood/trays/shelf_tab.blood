@@ -1,0 +1,154 @@
+/// The tab "shelf": six actions, and the files that were laid aside.
+namespace trays
+
+/// An action is a little wider than it is high. Two rows of three stand in the height of the tab.
+const TOOL_HIGH: f32 = 52.0
+const TOOL_WIDE: f32 = 66.0
+const TOOL_GAP: f32 = 8.0
+/// The side of a file, and the space between two and around them.
+const FILE: f32 = 58.0
+const FILE_GAP: f32 = 6.0
+const FILE_PAD: f32 = 8.0
+/// The room the actions take, with the space after them.
+const TOOLS_WIDE: f32 = 224.0
+
+/// A press that slips less than this is still a click. What leaves it takes the file along.
+priv const SLIP: f64 = 3.0
+
+/// Where the parts of the tab are, for what is dropped on them: x, y, width and height in points from
+/// its upper left corner. Files go on the shelf where no action is.
+pub fn spots(wide: f32 = 756.0) -> Vec<(Spot, place.Rect)> {
+    let out: Vec<(Spot, place.Rect)> = []
+    for i in 0..TOOLS.len() {
+        let x = (i % 3).to_f32() * (TOOL_WIDE + TOOL_GAP)
+        let y = (i / 3).to_f32() * (TOOL_HIGH + TOOL_GAP)
+        out.push((.Tool(TOOLS[i]), place.Rect { x: x.to_f64(), y: y.to_f64(), w: TOOL_WIDE.to_f64(), h: TOOL_HIGH.to_f64() }))
+    }
+    out.push((.Files, place.Rect { x: TOOLS_WIDE.to_f64(), y: 0.0, w: (wide - TOOLS_WIDE).to_f64(), h: TAB.h.to_f64() }))
+    out
+}
+
+/// What stands at a point of the tab.
+pub fn spot_at(x: f64, y: f64, wide: f32 = 756.0) -> Option<Spot> {
+    for (spot, r) in spots(wide) { if r.holds(x, y) { return .Some(spot) } }
+    .None
+}
+
+/// How far the files can go to the left, two in each column.
+fn held_slide(x: f64, files: u64, room: f64) -> f64 {
+    let columns = ((files + 1) / 2).to_f64()
+    let wide = columns * (FILE + FILE_GAP).to_f64() - FILE_GAP.to_f64() + 2.0 * FILE_PAD.to_f64()
+    x.min(wide - room).max(0.0)
+}
+
+/// The picture of a file, as the tab wants it, and the lines of the empty shelf.
+fn State.shelf_pictures(s: State, p: prefs.Table, wide: f32) -> Vec<film.Want> {
+    let all = shelf_files(p)
+    if all.is_empty() { return [film.lines_wanted("shelf lines", film.Lines { shape: .Level, size: 0.6, y: 0.86, lines: 4, gap: 14.0, rest: 0.18, on: ON }, (wide - TOOLS_WIDE).to_f64(), 40.0)] }
+    [film.Want { name: thumb_name(one.path), source: .Held { number: one.number, serial: one.serial }, w: FILE.to_f64(), h: FILE.to_f64() } for one in s.shelf.thumbs if all.any({ path => path == one.path })]
+}
+
+priv fn thumb_name(path: str) -> str { "shelf $path" }
+
+fn State.shelf_tab<M: std.Storable>(s: State, p: prefs.Table, wide: f32, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.row("shelf", ui.Box { w: pt(wide), h: pt(TAB.h), gap: 10.0 }) { mut v =>
+        v.col("tools", ui.Box { w: .Hug, h: .Fill, gap: TOOL_GAP }) { mut v =>
+            for line in 0..2u64 {
+                v.row("line-$line", ui.Box { w: .Hug, h: .Hug, gap: TOOL_GAP }) { mut v =>
+                    for i in line * 3..line * 3 + 3 { s.tool_tile(TOOLS[i], mut v, wrap(.Use(TOOLS[i]))) }
+                }
+            }
+        }
+        s.files_pane(p, wide - TOOLS_WIDE, pics, mut v, wrap)
+    }
+}
+
+priv fn State.tool_tile<M: std.Storable>(s: State, tool: Tool, mut v: ui.View<M>, move msg: M) {
+    let ink = film.paint(film.INK)
+    let held = s.shelf.over == .Some(.Tool(tool))
+    let edge = ON.white(film.HAIRLINE)
+    let look = ui.Style {
+        bg: .Some(ON.fill()), hover_bg: .Some(ON.white(film.HOVER)), radius: film.RADIUS_L, squircle: true, border_w: 1.0
+        border: .Some(if held { ink } else { edge }), hover_border: .Some(if held { ink } else { ON.white(film.STRONG) }), pressed_opacity: .Some(0.6), transition: film.ease()
+    }
+    v.col("tool-${tool.title()}", ui.Box { w: pt(TOOL_WIDE), h: pt(TOOL_HIGH), gap: 4.0, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        v.row("symbol place", ui.Box { w: .Hug, h: pt(20.0), align: .Center }) { mut v =>
+            if s.shelf.busy == .Some(tool) { ui.kit.spinner(mut v, "busy", 16.0, ON.white(film.SECONDARY)) } else { film.symbol(mut v, "symbol", tool.symbol(), 17.0, ON, 1.0, 2u8) }
+        }
+        film.words(mut v, "title", tool.title(), 10.0, ON, 1.0, .Semibold)
+    }
+    v.on_click(move msg)
+    v.describe_label(tool.title())
+    film.tip(mut v, tool.title())
+}
+
+priv fn State.files_pane<M: std.Storable>(s: State, p: prefs.Table, room: f32, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let all = shelf_files(p)
+    let edge = if s.shelf.over == .Some(.Files) { film.paint(film.INK) } else { ON.white(film.HAIRLINE) }
+    let look = ui.Style { border: .Some(edge), transition: film.ease(), ..film.pane_style(ON, card_corner()) }
+    let g = v.open_stack("files", ui.Box { w: pt(room), h: .Fill, style: v.style(look) })
+    if all.is_empty() {
+        // The words stand below the lines, on the plain fill.
+        v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            if !film.picture(mut v, "lines", pics, "shelf lines") { v.spacer("lines", pt(room), pt(40.0)) }
+            v.row("words", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                film.symbol(mut v, "symbol", "tray.and.arrow.down", 13.0, ON, film.SECONDARY)
+                film.words(mut v, "text", "Drop files here", 12.0, ON, 1.0, .Semibold)
+            }
+        }
+    } else {
+        s.files_on(all, room, pics, mut v, { move m => wrap(move m) })
+    }
+    if s.shelf.said != "" {
+        v.col("said place", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
+            let chip = ui.Style { border: .Some(film.LIFTED.white(film.STRONG)), ..film.pane_style(film.LIFTED, film.RADIUS_S, ui.Insets.xy(9.0, 0.0)) }
+            v.row("said", ui.Box { w: .Hug, h: pt(22.0), align: .Center, style: v.style(chip) }) { mut v => film.words(mut v, "text", s.shelf.said, 11.0, film.LIFTED, 1.0, .Semibold) }
+        }
+    }
+    v.end(move g)
+    v.on_right_click(wrap(.PaneMenu))
+    v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+        // A wheel that only turns up and down moves the files too.
+        .Wheel { dx, dy, precise: _ } => { let by = if dx != 0.0 { dx } else { dy }; if by == 0.0 { .Pass } else { .Send(wrap(.Slide { by: by.to_f64(), room: room.to_f64() })) } }
+        _ => .Pass
+    } })
+}
+
+/// The files in columns of two, the first ones at the left.
+priv fn State.files_on<M: std.Storable>(s: State, all: [str], room: f32, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let slid = held_slide(s.shelf.slid, all.len(), room.to_f64()).to_f32()
+    for i in 0..all.len() {
+        let x = FILE_PAD + (i / 2).to_f32() * (FILE + FILE_GAP) - slid
+        if x > room || x < 0.0 - FILE { continue }
+        let g = v.open_row("place-${all[i]}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: FILE_PAD + (i % 2).to_f32() * (FILE + FILE_GAP) } })
+        s.shelf_file(all[i], pics, mut v, { move m => wrap(move m) })
+        v.margin_x(x, 0.0)
+        v.end(move g)
+    }
+}
+
+/// A file: a click takes it for the actions, two open it, a pull takes it along.
+priv fn State.shelf_file<M: std.Storable>(s: State, path: str, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let chosen = s.shelf.chosen.any({ c => c == path })
+    let g = v.open_stack("file", ui.Box { w: pt(FILE), h: pt(FILE), style: v.style(ui.Style { radius: film.RADIUS_M, squircle: true, clip_children: true }) })
+    if !film.picture(mut v, "picture", pics, thumb_name(path)) {
+        v.icon_styled("icon", path, ui.Size { w: FILE, h: FILE }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+    }
+    let (edge, over) = if chosen { (film.paint(film.INK), film.paint(film.INK)) } else { (ON.white(film.HAIRLINE), ON.white(film.STRONG)) }
+    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: film.RADIUS_M, squircle: true, border_w: if chosen { 2.0 } else { 1.0 }, border: .Some(edge), hover_border: .Some(over), transition: film.ease() }) })
+    v.decorative()
+    v.end(move g)
+    v.on_click(wrap(.Choose { path: path.clone() }))
+    v.on_drag({ ev =>
+        let far = (ev.dx * ev.dx + ev.dy * ev.dy).sqrt().to_f64()
+        match ev.kind {
+            .Start => .Some(wrap(.Press))
+            .Move => if far > SLIP { .Some(wrap(.Pull { path: path.clone() })) } else { .None }
+            .End => if far <= SLIP { .Some(wrap(.Click { path: path.clone() })) } else { .None }
+            .Cancel => .None
+        }
+    })
+    v.on_right_click(wrap(.FileMenu { path: path.clone() }))
+    v.describe_label(last_of(path))
+    film.tip(mut v, last_of(path))
+}

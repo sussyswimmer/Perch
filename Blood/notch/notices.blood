@@ -1,0 +1,133 @@
+/// Short notices: the closed pill grows, says something, and goes back.
+namespace notch
+
+/// How long a notice stays, in seconds: most of them, a low battery, and a finished download.
+pub const HOLD: f64 = 3.0
+pub const HOLD_LOW: f64 = 5.0
+pub const HOLD_FILE: f64 = 4.0
+/// At and below this charge the battery is low.
+pub const LOW: i64 = 20
+
+@derive(Eq, Show)
+pub enum Said {
+    Charging { percent: i64 }
+    Low { percent: i64 }
+    /// A file that arrived in Downloads. `size` is as people read it.
+    Download { path: str, size: str }
+    /// Headphones, and how full their battery is when macOS says: 0 to 1.
+    Device { name: str, level: Option<f64> }
+    /// How loud the sound is, or how bright the keyboard: 0 to 1.
+    Volume { level: f64 }
+    Keyboard { level: f64 }
+    Done { title: str }
+    Info { symbol: str, title: str, detail: str }
+    /// A focus session keeps this app or site away until then.
+    Blocked { name: str, until: f64 }
+}
+
+@derive(Eq, Show)
+pub struct Notice {
+    pub said: Said
+    pub until: f64
+    /// Each notice has its own. A meter that only changes keeps its number, and its place.
+    pub number: u64 = 0
+    /// The feature that told it, or empty for what the panel notices itself.
+    pub source: str = ""
+}
+
+/// A meter is only a symbol and a bar, and has no words.
+pub fn Said.is_meter(x: Said) -> bool { x is .Volume { .. } || x is .Keyboard { .. } }
+
+priv fn Said.same_meter(a: Said, b: Said) -> bool {
+    (a is .Volume { .. } && b is .Volume { .. }) || (a is .Keyboard { .. } && b is .Keyboard { .. })
+}
+
+/// What another feature told. The end of a timer and a blocked app have a look of their own. A meter is
+/// told as "volume" or "keyboard", with the level from 0 to 1 as the detail.
+pub fn Said.of(source: str, symbol: str, title: str, detail: str, now: f64) -> Said {
+    if symbol == "bell.fill" && detail == "Time is up" { return .Done { title: title.clone() } }
+    if (source == "volume" || source == "keyboard") && title == "" && number(detail) is .Some(level) {
+        let level = level.clamp(0.0, 1.0)
+        return if source == "volume" { .Volume { level } } else { .Keyboard { level } }
+    }
+    if symbol == "lock.fill" && without(title, " is blocked") is .Some(name) && without(detail, " of focus left") is .Some(left) && seconds(left) is .Some(n) {
+        return .Blocked { name, until: now + n.to_f64() }
+    }
+    .Info { symbol: symbol.clone(), title: title.clone(), detail: detail.clone() }
+}
+
+priv fn number(text: str) -> Option<f64> { .Some(std.num.parse_f64(text) catch { _ => return .None }) }
+
+priv fn without(text: str, end: str) -> Option<str> { .Some(std.text.strip_suffix(text, end) catch { _ => return .None }) }
+
+/// The seconds of a clock such as "24:59" or "1:02:03".
+fn seconds(clock: str) -> Option<i64> {
+    let total = 0i64
+    let parts = std.text.split(clock, ":")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    for part in parts { total = total * 60 + (std.num.parse_i64(part) catch { _ => return .None }) }
+    .Some(total)
+}
+
+/// A clock with what is left: "24:59", and with hours "1:02:03".
+pub fn clock(left: f64) -> str {
+    let n = left.max(0.0).ceil().to_i64()
+    let two: fn(i64) -> str = { x => if x < 10 { "0${x}" } else { "${x}" } }
+    if n >= 3600 { "${n / 3600}:${two(n / 60 % 60)}:${two(n % 60)}" } else { "${n / 60}:${two(n % 60)}" }
+}
+
+/// Shows a notice in the place of the one that is there.
+fn State.say(mut s: State, move said: Said, hold: f64, now: f64, source: str = "") {
+    let number = if s.notice is .Some(one) && one.said.same_meter(said) { one.number } else { s.notices += 1; s.notices }
+    s.notice = .Some(Notice { said: move said, until: now + hold, number, source: source.clone() })
+}
+
+/// Another second line for the notice of this feature, while it shows. It stays no longer for it. A notice
+/// that counts down does so by itself.
+fn State.retell(mut s: State, source: str, detail: str) {
+    let .Some(one) = s.notice else { return }
+    if source == "" || one.source != source { return }
+    if one.said is .Info { symbol, title, .. } {
+        s.notice = .Some(Notice { said: .Info { symbol: symbol.clone(), title: title.clone(), detail: detail.clone() }, ..one.clone() })
+    }
+}
+
+/// What a click on the notice does besides closing it.
+fn Said.click(x: Said) -> Option<Ask> {
+    match x {
+        .Low { .. } => .Some(.LowPower)
+        .Download { path, .. } => .Some(.Shared(.Reveal([path.clone()])))
+        .Info { symbol, .. } => match symbol {
+            // A full disk opens Perch Cleaner on Cleanup, a new version on Updates.
+            "internaldrive.fill" => .Some(.Shared(.Cleaner { page: "cleanup" }))
+            "arrow.down.app.fill" => .Some(.Shared(.Cleaner { page: "updates" }))
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+/// What the battery tells: one notice as the power comes, one when the charge first gets low without it.
+@derive(Copy, Eq, Show)
+pub struct Power { pub plugged: Option<bool> = Option.None, pub warned: bool = false }
+
+pub fn Power.hear(mut p: Power, percent: i64, plugged: bool) -> Option<(Said, f64)> {
+    let out: Option<(Said, f64)> = .None
+    if plugged && p.plugged == .Some(false) { out = .Some((.Charging { percent }, HOLD)) }
+    if plugged || percent > LOW { p.warned = false }
+    else if !p.warned { p.warned = true; out = .Some((.Low { percent }, HOLD_LOW)) }
+    p.plugged = .Some(plugged)
+    out
+}
+
+/// Endings a browser gives a file that is still arriving.
+const PARTIAL: [str; 6] = ["crdownload", "download", "part", "partial", "tmp", "opdownload"]
+
+/// The first file in Downloads that was not there before and is complete.
+pub fn arrived(before: [str], now: [str]) -> Option<str> {
+    for name in now {
+        if before.any({ old => old == name }) || name.starts_with(".") { continue }
+        if !PARTIAL.any({ end => name.lower().ends_with(".${end}") }) { return .Some(name.clone()) }
+    }
+    .None
+}

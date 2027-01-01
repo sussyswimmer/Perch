@@ -1,0 +1,86 @@
+/// A look at the clipboard after something was copied. It runs away from the loop: an app may take its
+/// time to hand over what it promised.
+namespace clips
+
+/// The clipboard as far as the history needs it, and its folder.
+pub service Board {
+    /// Goes up with every copy.
+    fn count() -> i64
+    fn types() -> Vec<str>
+    fn files() -> Vec<str>
+    fn text() -> Option<str>
+    /// The copied picture as a PNG, when its own bytes are fewer than `most`.
+    fn png(most: u64) -> Option<Vec<u8>>
+    /// Writes a file that only this person may read.
+    fn keep(path: str, bytes: [u8]) -> bool
+}
+
+/// What is known before anything is read.
+@derive(Eq, Show)
+pub struct Rule {
+    /// The count at the last look.
+    pub last: i64
+    /// The Mac is awake and somebody is there.
+    pub awake: bool = true
+    /// An app of the list is in front, or was a moment ago.
+    pub left_out: bool = false
+    /// Perch itself is in front: what it copies is in the history already.
+    pub own: bool = false
+    /// The app in front, by its path.
+    pub app: Option<str> = .None
+    pub now: f64
+    /// For the clip and for a file it may need.
+    pub id: str
+    pub file: str
+    pub dir: str
+}
+
+@derive(Eq, Show)
+pub struct Look { pub count: i64, pub clip: Option<Clip> = .None }
+
+/// Looks once. Nothing is read of a copy that is marked as a secret or was made in an app of the list;
+/// a text that looks like a key is thrown away here and never leaves this function.
+pub fn look(r: Rule) -> Look needs { Board } {
+    let count = Board.count()
+    let none = Look { count }
+    if count == r.last || !r.awake { return none }
+    if is_marked_secret(Board.types()) || r.left_out || r.own { return none }
+    let found = read(r)
+    // Something else was copied while this was read, and its marks were not seen: that counts as not
+    // read, and the next look sees the new copy from the start.
+    if Board.count() != count { return none }
+    let .Some((clip, file)) = found else { return none }
+    if file is .Some(f) && !Board.keep("${r.dir}/${f.name}", f.bytes) { return none }
+    Look { count, clip: .Some(clip) }
+}
+
+priv struct File { name: str, bytes: Vec<u8> }
+
+priv fn read(r: Rule) -> Option<(Clip, Option<File>)> needs { Board } {
+    let paths = Board.files()
+    if !paths.is_empty() { return .Some((Clip { paths: .Some(paths), ..r.clip(.File) }, .None)) }
+    let text = Board.text() ?? ""
+    if text.len() >= BYTE_LIMIT { return .None }
+    let bare = launcher.trim_lines(text)
+    if bare == "" {
+        let .Some(bytes) = Board.png(BYTE_LIMIT) else { return .None }
+        let name = "${r.file}.png"
+        return .Some((Clip { image: .Some(name.clone()), ..r.clip(.Image) }, .Some(File { name, bytes })))
+    }
+    if looks_secret(bare) { return .None }
+    // The beginning and the end of a long text say whether it is code. An address of that length is a
+    // text like any other.
+    let long = bare.len() > TEXT_LIMIT
+    let kind = classify(if long { "${launcher.first(bare, TEXT_LIMIT)}${launcher.last(bare, 200)}" } else { bare })
+    if long && kind != .Code { kind = .Text }
+    if kind != .Text && kind != .Code {
+        let clean = if kind == .Color { hex_of(bare) ?? bare } else { bare }
+        return .Some((Clip { text: .Some(clean), ..r.clip(kind) }, .None))
+    }
+    let start = launcher.first(text, TEXT_LIMIT)
+    if start.len() == text.len() { return .Some((Clip { text: .Some(text), ..r.clip(kind) }, .None)) }
+    let name = "${r.file}.txt"
+    .Some((Clip { text: .Some(start), full: .Some(name.clone()), ..r.clip(kind) }, .Some(File { name, bytes: std.bytes.of_str(text).clone() })))
+}
+
+priv fn Rule.clip(r: Rule, kind: launcher.ClipKind) -> Clip { Clip { id: r.id.clone(), kind, app: r.app.clone(), date: r.now } }

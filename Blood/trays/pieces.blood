@@ -1,0 +1,68 @@
+/// The places of the parts of a JSON text. With them one part can be changed while every other byte
+/// of the file stays as the person wrote it.
+namespace trays
+
+/// A member of an object, or an item of a list.
+struct Piece {
+    /// Where it begins: at the quote of its name, or at the value of an item.
+    from: u64
+    /// Where its value begins, and where it ends.
+    value: u64
+    to: u64
+    /// The name as it reads, empty for an item.
+    name: str = ""
+}
+
+/// The place where the outermost object begins, or nothing when the text is not one whole JSON object.
+fn root_of(text: str) -> Option<u64> {
+    let bytes = std.bytes.of_str(text)
+    let at = skip_space(bytes, if text.starts_with(BOM) { BOM.len() } else { 0 })
+    if at >= bytes.len() || bytes[at] != '{' { return .None }
+    let end = at
+    std.json.skip_value(bytes, mut end) catch { _ => return .None }
+    if skip_space(bytes, end) != bytes.len() { return .None }
+    .Some(at)
+}
+
+/// The mark some editors put before the first letter.
+const BOM: str = "\u{FEFF}"
+
+fn skip_space(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len() && (bytes[at] == ' ' || bytes[at] == '\n' || bytes[at] == '\r' || bytes[at] == '\t') { at += 1 }
+    at
+}
+
+/// The parts of the object or list that begins at `at`, in a text `root_of` has found whole. Empty for
+/// any other value.
+fn pieces_of(text: str, at: u64) -> Vec<Piece> {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<Piece> = []
+    if at >= bytes.len() || !(bytes[at] == '{' || bytes[at] == '[') { return out }
+    let named = bytes[at] == '{'
+    let here = skip_space(bytes, at + 1)
+    while here < bytes.len() && bytes[here] != '}' && bytes[here] != ']' {
+        let from = here
+        let name = ""
+        if named {
+            std.json.skip_value(bytes, mut here) catch { _ => return out }
+            name = std.json.decode<str>(text[from..here]) catch { _ => "" }
+            here = skip_space(bytes, skip_space(bytes, here) + 1)
+        }
+        let value = here
+        std.json.skip_value(bytes, mut here) catch { _ => return out }
+        out.push(Piece { from, value, to: here, name })
+        here = skip_space(bytes, here)
+        if here < bytes.len() && bytes[here] == ',' { here = skip_space(bytes, here + 1) }
+    }
+    out
+}
+
+fn is_object(text: str, at: u64) -> bool { at < text.len() && text.byte(at) == '{' }
+fn is_list(text: str, at: u64) -> bool { at < text.len() && text.byte(at) == '[' }
+
+/// The text without the part `index` of these, and without the comma that joined it to the others.
+fn without_piece(text: str, at: u64, all: [Piece], index: u64) -> str {
+    let (from, to) = if index > 0 { (all[index - 1].to, all[index].to) } else if all.len() > 1 { (all[0].from, all[1].from) } else { (at + 1, all[0].to) }
+    "${text[..from]}${text[to..]}"
+}

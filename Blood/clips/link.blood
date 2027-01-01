@@ -1,0 +1,140 @@
+/// The title and the picture of a copied address: when a page may be asked at all, and what is read
+/// from it.
+namespace clips
+
+/// A page is cut there; a picture that is longer is not taken.
+pub const PAGE_LIMIT: i64 = 300_000
+pub const PICTURE_LIMIT: i64 = 3_000_000
+/// So many seconds without a word from the server end the question.
+pub const PAGE_PATIENCE: f64 = 8.0
+
+/// The address to ask for a page's title and picture, or nothing when none may be asked. Only plain
+/// secure addresses are: one with a query or a fragment may carry a token (a link to sign in, a signed
+/// download), and asking for it could use the token up.
+pub fn page_to_ask(address: str) -> Option<str> {
+    let clean = launcher.web_address(address) ?? ""
+    if !clean.lower().starts_with("https://") || clean.contains("?") || clean.contains("#") || server_of(clean).contains("@") { return .None }
+    .Some(clean)
+}
+
+/// What stands between "https://" and the next slash.
+priv fn server_of(address: str) -> str {
+    let .Some(at) = next(address, "://", 0) else { return "" }
+    let rest = address[at + 3..address.len()]
+    let end = rest.len()
+    for mark in ["/", "?", "#"] { if next(rest, mark, 0) is .Some(i) && i < end { end = i } }
+    rest[0..end].clone()
+}
+
+/// The name of the server, without a user or a port.
+pub fn host_of(address: str) -> str {
+    let server = server_of(address)
+    if next(server, "@", 0) is .Some(i) { server = server[i + 1..server.len()].clone() }
+    if !server.starts_with("[") && next(server, ":", 0) is .Some(i) { server = server[0..i].clone() }
+    server
+}
+
+/// Where `part` begins in `low` at or after `from`. `low` is a page in small letters.
+priv fn next(low: str, part: str, from: u64) -> Option<u64> {
+    if from > low.len() { return .None }
+    let at = std.text.find_from(low, part, from) catch { _ => return .None }
+    .Some(at)
+}
+
+/// A page in small letters, of the same length: only the letters of ASCII change.
+priv fn lowered(page: str) -> str { std.text.ascii_lower_str(page) }
+
+/// The title of a page, of at most two hundred characters.
+pub fn page_title(page: str) -> Option<str> {
+    let low = lowered(page)
+    let from = 0u64
+    while next(low, "<title", from) is .Some(at) {
+        from = at + 6
+        let .Some(open) = next(low, ">", from) else { return .None }
+        let .Some(end) = next(low, "<", open + 1) else { return .None }
+        let text = page[open + 1..end]
+        let n = launcher.count(text)
+        if n >= 1 && n <= 200 && low[end..low.len()].starts_with("</title>") { return .Some(launcher.trim_lines(text)) }
+    }
+    .None
+}
+
+/// What stands in quotes after `name` in a tag, and where the quote ends. The tag ends at `close`.
+priv fn quoted(page: str, low: str, name: str, from: u64, close: u64) -> Option<(str, u64, u64)> {
+    let found: Option<(str, u64, u64)> = .None
+    let at = from
+    while next(low, "${name}=", at) is .Some(i) && i < close {
+        at = i + name.len() + 1
+        let start = at + 1
+        if at >= low.len() || !(low[at..at + 1] == "\"" || low[at..at + 1] == "'") { continue }
+        let end = start
+        let bytes = std.bytes.of_str(low)
+        while end < bytes.len() && bytes[end] != 34 && bytes[end] != 39 { end += 1 }
+        // The last one that fits counts.
+        if end < bytes.len() && end > start { found = .Some((page[start..end].clone(), i, end + 1)) }
+    }
+    found
+}
+
+/// The address of the picture that stands for a page, as the page writes it.
+pub fn page_picture(page: str) -> Option<str> {
+    let low = lowered(page)
+    let from = 0u64
+    while next(low, "<meta", from) is .Some(at) {
+        from = at + 5
+        let close = next(low, ">", from) ?? low.len()
+        // The name of the field may stand before its value or after it.
+        for mark in ["property=\"og:image\"", "property='og:image'", "property=\"og:image'", "property='og:image\""] {
+            let .Some(i) = next(low, mark, from + 1) else { continue }
+            if i >= close { continue }
+            if quoted(page, low, "content", i + mark.len() + 1, close) is .Some((value, _, _)) { return .Some(value) }
+            if quoted(page, low, "content", from + 1, i) is .Some((value, _, end)) && end < i { return .Some(value) }
+        }
+    }
+    .None
+}
+
+/// An address on a page as a whole address. Only a secure one is asked.
+pub fn picture_to_ask(page: str, written: str) -> Option<str> {
+    let found = launcher.trim(written)
+    let server = server_of(page)
+    let whole = if found.starts_with("//") { "https:${found}" }
+        else if has_scheme(found) { found }
+        else if found.starts_with("/") { "https://${server}${found}" }
+        else { "https://${server}${folder_of(page)}${found}" }
+    let clean = launcher.web_address(whole) ?? return .None
+    if clean.lower().starts_with("https://") { .Some(without_dots(clean)) } else { .None }
+}
+
+/// Whether a text begins with a word of letters and a colon, such as "http:" or "data:".
+priv fn has_scheme(text: str) -> bool {
+    let .Some(at) = next(text, ":", 0) else { return false }
+    at > 0 && std.bytes.of_str(text[0..at]).all({ b => (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46 })
+}
+
+/// The path of a page up to its last slash.
+priv fn folder_of(page: str) -> str {
+    let server = server_of(page)
+    let path = page[8 + server.len()..page.len()]
+    let .Some(at) = std.bytes.rfind_byte(std.bytes.of_str(path), 47) else { return "/" }
+    path[0..at + 1].clone()
+}
+
+/// The steps "." and ".." of a path are taken.
+priv fn without_dots(address: str) -> str {
+    let head = 8 + server_of(address).len()
+    let end = address.len()
+    for mark in ["?", "#"] { if next(address, mark, 0) is .Some(i) && i < end { end = i } }
+    let path = address[head..end].clone()
+    if !path.contains("/.") { return address.clone() }
+    let steps: Vec<str> = []
+    let all = std.text.split(path, "/")
+    for i in 1..all.len() {
+        let one = all[i]
+        let last = i + 1 == all.len()
+        if one == ".." { let _ = steps.pop() catch { _ => "" }; if last { steps.push("") } }
+        else if one == "." { if last { steps.push("") } }
+        else { steps.push(one.clone()) }
+    }
+    "${address[0..head]}/${std.text.join(steps, "/")}${address[end..address.len()]}"
+}

@@ -1,0 +1,51 @@
+/// The rules of the snippets. What is typed never comes here: only which trigger was completed is
+/// known, and that to the Mac half alone.
+namespace clips
+
+fn is_snippets(m: Msg) -> bool {
+    match m {
+        .SnippetsLoaded(_) | .Trusted(_) | .AddSnippet | .Trigger { .. } | .Text { .. } | .RemoveSnippet { .. } | .Import | .Imported { .. } | .Export | .Exported { .. } | .Insert { .. } | .Expand { .. } | .NotInserted { .. } => true
+        _ => false
+    }
+}
+
+fn State.snippet(mut s: State, move msg: Msg, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    match move msg {
+        .SnippetsLoaded(list) => if !s.snippets_loaded {
+            s.snippets_loaded = true
+            s.snippets = list.clone()
+            out.push(.Snippets(move list))
+        }
+        .Trusted(yes) => s.trusted = .Some(yes)
+        .Insert { text, snippet } => out.push(.Insert { text: move text, snippet })
+        .Expand { trigger } => if text_for(s.snippets, trigger) is .Some(text) { out.push(.Insert { text: text.clone(), snippet: true }) } else {
+            out.push(.Shared(world.tell(SNIPPETS, "text.badge.xmark", "No snippet ${trigger}", "It was removed or renamed")))
+        }
+        .NotInserted { count, snippet } => {
+            s.skip_copy(count, mut out)
+            if snippet { out.push(.Shared(world.tell(SNIPPETS, "doc.on.clipboard", "Copied the snippet", "Press ⌘V. Typing it needs Accessibility"))) }
+            else { say(launcher.paste_notice(), 3.0, mut out) }
+        }
+        // Nothing may be written before the file was read, or what it holds would be lost.
+        other => if s.snippets_loaded && !w.demo { s.edit(move other, mut out) }
+    }
+}
+
+/// The source of their notices.
+const SNIPPETS: str = "snippets"
+
+priv fn State.edit(mut s: State, move msg: Msg, mut out: Vec<Ask>) needs { layout.Ids } {
+    match move msg {
+        .AddSnippet => s.snippets.push(launcher.Snippet { id: layout.Ids.next(), text: "", trigger: "" })
+        .Trigger { id, text } => if s.snippets.find_index({ n => n.id == id }) is .Some(i) && s.snippets[i].trigger != text { s.snippets[i].trigger = text.clone() } else { return }
+        .Text { id, text } => if s.snippets.find_index({ n => n.id == id }) is .Some(i) && s.snippets[i].text != text { s.snippets[i].text = text.clone() } else { return }
+        .RemoveSnippet { id } => s.snippets.retain({ n => n.id != id })
+        .Import => { out.push(.Import); return }
+        .Imported { bytes } => s.note = .Some(launcher.import_snippets(mut s.snippets, bytes, { || layout.Ids.next() }))
+        .Export => { if !s.snippets.is_empty() { out.push(.Export { json: launcher.snippets_text(s.snippets), count: s.snippets.len() }) }; return }
+        .Exported { count, problem } => { s.note = .Some(if problem is .Some(why) { launcher.not_exported_note(why) } else { launcher.exported_note(count) }); return }
+        _ => return
+    }
+    out.push(.SaveSnippets { json: launcher.snippets_text(s.snippets) })
+    out.push(.Snippets(s.snippets.clone()))
+}

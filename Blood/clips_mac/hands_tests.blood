@@ -1,0 +1,90 @@
+/// What the loop's half keeps in mind. The tests for macOS itself run only there.
+namespace clips_mac
+
+priv fn hands() -> Hands { Hands.new(mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 }) }
+
+priv fn none_out() -> mac.Out<clips.Msg, Job> { mac.Out.new<clips.Msg, Job>() }
+
+priv fn here() -> almanac.Here { world.World.new(1767961800.5).here }
+
+priv fn typed_text(j: Job) -> str { match j { .Insert { text, .. } => text.clone(), _ => "" } }
+
+test "one text at a time goes into the app in front, in the order they were asked for" {
+    let h = hands()
+    let out = none_out()
+    for text in ["one", "two", "three"] { h.queue(.Insert { text: text.clone(), snippet: false, here: here(), key: 9 }, mut out) }
+    assert [typed_text(j) for j in out.long] == ["one"] && h.texts.len() == 2
+    h.typed(mut out)
+    assert [typed_text(j) for j in out.long] == ["one", "two"]
+    h.typed(mut out)
+    h.typed(mut out)
+    assert [typed_text(j) for j in out.long] == ["one", "two", "three"] && !h.typing && h.texts.is_empty()
+    h.queue(.Insert { text: "four", snippet: false, here: here(), key: 9 }, mut out)
+    assert out.long.len() == 4 && h.typing
+}
+
+test "a trigger that was typed before the list changed puts nothing in" {
+    let h = hands()
+    h.watched = [launcher.Snippet { id: "a", trigger: ";one", text: "first" }, launcher.Snippet { id: "b", trigger: ";two", text: "second" }]
+    h.edition = 4
+    assert h.hit(1, 4) is .Some(n) && n.text == "second"
+    assert h.hit(1, 3) is .None
+    assert h.hit(2, 4) is .None && h.hit(-1, 4) is .None
+}
+
+fn lies_there(box: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(box, { _p => true }) ?? false }
+
+test "the picture of a file is kept until the clips give it back, and one nobody waits for is thrown away" {
+    let h = hands()
+    h.asked = [Asked { number: 7, path: "/a/one.png" }]
+    let out = none_out()
+    let box = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    let late = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    assert box != 0 && late != 0
+    h.hold(7, box, mut out)
+    assert out.heard == [clips.Msg.Glanced { path: "/a/one.png", held: world.Held { number: box, serial: 7 } }]
+    h.hold(7, late, mut out)
+    assert out.heard.len() == 1 && !lies_there(late) && lies_there(box)
+    // Only a box that is ours is given back, and only once.
+    h.let_go(box + 1)
+    assert lies_there(box)
+    h.let_go(box)
+    h.let_go(box)
+    assert !lies_there(box) && h.pictures.is_empty()
+}
+
+test "a cancelled panel does nothing, and a closed one does what it was opened for" {
+    let h = hands()
+    let out = none_out()
+    h.choosing = .Some(.Export { json: "[]", count: 2 })
+    h.chose([], mut out)
+    assert out.jobs.is_empty() && h.choosing is .None
+    h.chose(["/a/b.json"], mut out)
+    assert out.jobs.is_empty()
+    h.choosing = .Some(.Export { json: "[]", count: 2 })
+    h.chose(["/a/b.json"], mut out)
+    assert out.jobs.len() == 1 && out.jobs[0] is .WriteExport { path, json, count } && path == "/a/b.json" && json == "[]" && count == 2
+    h.choosing = .Some(.Import)
+    h.chose(["/a/c.json"], mut out)
+    assert out.jobs.len() == 2 && out.jobs[1] is .ReadImport(path) && path == "/a/c.json"
+    h.choosing = .Some(.Apps)
+    h.chose(["/Applications/Notes.app"], mut out)
+    assert out.jobs.len() == 3 && out.jobs[2] is .AddApp(path) && path == "/Applications/Notes.app"
+}
+
+test "numbers stay within their marks" {
+    let h = hands()
+    h.last = ROUND - 1
+    assert PICTURES + h.number() < LISTS && h.number() == 1
+    assert LISTS + ROUND < SHOTS && SHOTS + ROUND <= 0xFF_FFFF
+}
+
+test "a box is pictured at the pixels of its display" {
+    let one = Wanted { number: 1, display: 5, area: place.Rect { x: 10.0, y: 20.0, w: 300.0, h: 41.5 }, scale: 2.0, tag: "", codes: false }
+    assert one.size() == mac_screen.Size { width: 600, height: 83 }
+    let h = hands()
+    let out = none_out()
+    h.wanted = [one]
+    h.missed(1, true, mut out)
+    assert h.wanted.is_empty() && out.heard == [clips.Msg.NoPicture { screen: true }]
+}

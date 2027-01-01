@@ -1,0 +1,68 @@
+/// What the loop's half keeps in mind. What macOS itself does can only be seen there.
+namespace notch_mac
+
+priv fn heard() -> mac.Out<notch.Msg, Job> { mac.Out.new<notch.Msg, Job>() }
+
+priv fn drag(phase: mac_menus.Phase) -> mac_menus.Drag { mac_menus.Drag { phase, x: 1.0, y: 1.0 } }
+
+test "files that come over a closed panel open it once, and their leaving is told once" {
+    let (h, s, out) = (Hands { panes: [Pane { display: 7, host: 1, number: 2 }] }, notch.State {}, heard())
+    h.dragged(9, drag(.Entered), s, mut out)
+    assert out.heard.is_empty()
+    for phase in [mac_menus.Phase.Entered, .Moved, .Moved] { h.dragged(2, drag(phase), s, mut out) }
+    assert out.heard == [notch.Msg.Over { display: 7 }, .Files(true)]
+    h.dragged(2, drag(.Left), s, mut out)
+    h.dragged(2, drag(.Dropped), s, mut out)
+    assert out.heard.len() == 3 && out.heard[2] == .Files(false)
+}
+
+test "files over the open panel change nothing about its place" {
+    let (h, s, out) = (Hands { panes: [Pane { display: 7, host: 1, number: 2 }] }, notch.State { open: .Some(7u32) }, heard())
+    h.dragged(2, drag(.Entered), s, mut out)
+    assert out.heard == [notch.Msg.Files(true)]
+}
+
+test "each app that was chosen becomes a tile, and Cancel only lets the panel close again" {
+    let (h, out) = (Hands { choosing: true }, heard())
+    h.chose(.App, ["/Applications/A.app", "/Applications/B.app"], mut out)
+    assert !h.choosing && out.heard.len() == 3
+    assert out.heard[0] == .Hold { by: "choosing", on: false }
+    assert out.heard[2] == .AddPlace { kind: .App, path: "/Applications/B.app", label: .None }
+    let none = heard()
+    h.chose(.Folder, [], mut none)
+    assert none.heard.len() == 1
+}
+
+test "a folder that changes while it is read is read once more, and not once for each change" {
+    let (h, w, out) = (Hands {}, world.World { home: "/Users/ada", ..world.World.new(1.0) }, heard())
+    for _ in 0..4 { h.list(w, mut out) }
+    assert out.jobs.len() == 1 && out.jobs[0] is .List { folder } && folder == "/Users/ada/Downloads"
+    assert h.downloads.listing && h.downloads.again
+}
+
+test "the file of the tiles is asked for at the start, and never in the demo" {
+    let (w, out) = (world.World.new(1.0), heard())
+    let door = mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 }
+    let _ = start(prefs.Table.new(), w, door, mut out)
+    assert out.jobs.len() == 1 && out.jobs[0] is .Load { .. }
+    let none = heard()
+    let _ = start(prefs.Table.new(), world.World { demo: true, ..w.clone() }, door, mut none)
+    assert none.jobs.is_empty()
+}
+
+test "the solid part of a window takes files as well as clicks" {
+    let one = shape(place.Rect { x: 629.0, y: 0.0, w: 182.0, h: 33.0 })
+    assert one.solid == [mac_menus.Area { x: 629.0, y: 0.0, width: 182.0, height: 33.0 }]
+    assert one.drops == ["public.file-url"]
+}
+
+test "sizes, names and time zones" {
+    assert size_text(2_140_000_000, ",") == "2,14 GB"
+    assert size_text(0, ".") == "Zero KB"
+    assert name_of("/Users/ada/Downloads/a b.zip") == "a b.zip"
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live } {
+        std.sys.Fs.make_dir_all("/usr/share/zoneinfo/Asia")?
+        std.sys.Fs.write("/usr/share/zoneinfo/Asia/Tokyo", std.bytes.of_str("x"))?
+        assert is_zone("Asia/Tokyo") && !is_zone("Asia/Nowhere") && !is_zone("") && !is_zone("../zoneinfo/Asia/Tokyo")
+    }
+}

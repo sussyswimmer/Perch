@@ -1,0 +1,87 @@
+/// The worker's half with files and a clipboard of the test's own. What needs macOS runs only there.
+namespace clips_mac
+
+priv const FOLDER: str = "/tmp/perch-clips-mac-test"
+priv const TEST_BOARD: str = "perch.clips.test"
+
+test "a path has a folder and a name, and a name has an ending" {
+    assert parted("/a/b/c.txt") == ("/a/b", "c.txt")
+    assert parted("c.txt") == ("", "c.txt")
+    assert ending_of("/a.b/Shot 1.PNG") == "png" && ending_of("/a.b/Shot") == "" && ending_of("/a/x.tar.gz") == "gz"
+}
+
+test "only a file that came after the watch began, and not long ago, is a new screenshot" {
+    assert is_fresh(.Some(101.0), 100.0, 110.0)
+    assert !is_fresh(.Some(100.0), 100.0, 110.0)
+    assert !is_fresh(.Some(101.0), 100.0, 221.0)
+    assert !is_fresh(.None, 100.0, 110.0)
+}
+
+test "a file that is too long counts as one that cannot be read" {
+    provide { std.sys.SystemFs } {
+        std.sys.Fs.make_dir_all(FOLDER) catch { _ => assert false }
+        let path = "${FOLDER}/list.json"
+        std.sys.Fs.write(path, std.bytes.of_str("[1, 2]")) catch { _ => assert false }
+        assert file_bytes(path, 6).len() == 6 && file_bytes(path, 5).is_empty() && file_bytes("${FOLDER}/none.json", 9).is_empty()
+        std.sys.Fs.remove(path) catch { _ => {} }
+    }
+}
+
+test "the file of a text that was shown is taken away, and nothing else" {
+    provide { std.sys.SystemFs } {
+        std.sys.Fs.make_dir_all(FOLDER) catch { _ => assert false }
+        let h = Hands.new(mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 })
+        h.remove_scratch("")
+        h.scratch = "${FOLDER}/Perch clip.txt"
+        std.sys.Fs.write(h.scratch, std.bytes.of_str("text")) catch { _ => assert false }
+        std.sys.Fs.write("${FOLDER}/other.txt", std.bytes.of_str("text")) catch { _ => assert false }
+        h.remove_scratch(h.scratch.clone())
+        assert h.scratch == "" && !(std.sys.Fs.exists("${FOLDER}/Perch clip.txt") catch { _ => true })
+        assert std.sys.Fs.exists("${FOLDER}/other.txt") catch { _ => false }
+        std.sys.Fs.remove("${FOLDER}/other.txt") catch { _ => {} }
+    }
+}
+
+priv fn rule(last: i64) -> clips.Rule { clips.Rule { last, now: 5.0, id: "ID", file: "FILE", dir: FOLDER.clone() } }
+
+@target(os: "macos")
+test "nothing is read of a copy with one of the marks, whatever app made it" {
+    provide { mac_screen.Work, std.sys.SystemFs, OnBoard(.Named(TEST_BOARD)) } {
+        for mark in clips.SECRET_MARKS {
+            let _ = mac_screen.put_text(.Named(TEST_BOARD), "a plain word", mac_screen.Putting { marks: [mark.clone()] })
+            let found = clips.look(rule(-1))
+            assert found.clip is .None && found.count == mac_screen.board_count(.Named(TEST_BOARD))
+        }
+        let _ = mac_screen.put_text(.Named(TEST_BOARD), "a plain word", mac_screen.Putting { marks: [] })
+        assert clips.look(rule(-1)).clip is .Some(c) && c.text == .Some("a plain word") && c.kind == .Text
+    }
+}
+
+@target(os: "macos")
+test "a copied picture is kept and goes back as large as it was" {
+    provide { mac_screen.Work, std.sys.SystemFs, OnBoard(.Named(TEST_BOARD)) } {
+        let drawn = mac_screen.Picture { width: 64, height: 40, rgba: clips.demo_pixels(64, 40) }
+        let png = mac_screen.encode(drawn, mac_screen.Writing { scale: 2.0 })
+        assert clips.png_scale(png) == 2.0
+        let _ = mac_screen.put_forms(.Named(TEST_BOARD), [mac_screen.Form { kind: PNG, bytes: png.clone() }], mac_screen.Putting { marks: [] })
+        let .Some(clip) = clips.look(rule(-1)).clip else { assert false; return }
+        assert clip.kind == .Image && clip.image == .Some("FILE.png") && file_bytes("${FOLDER}/FILE.png", 1_000_000) == png
+        assert put_clip(.Named(TEST_BOARD), FOLDER, clip) is .Some(_)
+        assert mac_screen.board_picture(.Named(TEST_BOARD), 0, 30_000_000) is .Some(p) && p.width == 64 && p.height == 40
+        clips.remove(FOLDER, ["FILE.png"])
+        // Without the file the board is empty, and without the rest of a text it stays as it is.
+        assert put_clip(.Named(TEST_BOARD), FOLDER, clip) is .Some(_) && mac_screen.board_types(.Named(TEST_BOARD)).is_empty()
+        let cut = clips.Clip { id: "b", kind: .Text, text: .Some("begin"), full: .Some("GONE.txt"), date: 1.0 }
+        let before = mac_screen.board_count(.Named(TEST_BOARD))
+        assert put_clip(.Named(TEST_BOARD), FOLDER, cut) is .None && mac_screen.board_count(.Named(TEST_BOARD)) == before
+    }
+}
+
+@target(os: "macos")
+test "Perch knows where it is, and where the pointer is" {
+    provide { Pointer, mac.Apps, mac.Text, mac.Pool } {
+        assert own_path().starts_with("/")
+        let at = pointer_now()
+        assert at.x.abs() < 100000.0 && at.y.abs() < 100000.0
+    }
+}

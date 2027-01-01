@@ -1,0 +1,176 @@
+namespace trays
+
+test "a recording from start to end" {
+    let d = desk()
+    let path = "/Users/ada/Movies/Perch Recording 2026-01-09T12.30.00.mov"
+    assert d.hear(.Record) == [.CloseNotch, .StartRecording { path: path.clone() }]
+    // Asked again before macOS has answered.
+    assert d.hear(.Record).is_empty()
+    let _ = d.hear(.Recorded(.Began))
+    assert d.w.live == [world.Live { source: "recording", right: 84.0 }] && (d.s.next_look(d.p, d.w) ?? 0.0) == T0 + 1.0
+    let _ = d.wait(75.0)
+    assert clock(d.s.film.time(d.w.now())) == "1:15"
+    assert d.hear(.Record) == [.StopRecording] && d.s.film.running
+    let told = d.hear(.Recorded(.Ended { path: path.clone() }))
+    assert notice(told) == "record.circle|Recording saved|Perch Recording 2026-01-09T12.30.00.mov|4" && told[1] == .Shared(.Reveal([path]))
+    assert d.s.film == Recorder {} && d.w.live.is_empty()
+}
+
+test "a recording that does not begin says why" {
+    let d = desk()
+    d.w.system = 14
+    assert d.hear(.Record).is_empty() && d.s.film.note == "Recording needs macOS 15 or later."
+    d.w.system = 15
+    let _ = d.hear(.Record)
+    assert d.s.film.note == ""
+    let _ = d.hear(.Recorded(.Refused("Allow Screen Recording for Perch, then restart Perch.")))
+    assert d.s.film == Recorder { note: "Allow Screen Recording for Perch, then restart Perch." } && d.w.live.is_empty()
+    // Quitting ends one that runs, so that its file can be played.
+    assert d.hear(.News(.Quitting)).is_empty()
+    let _ = d.hear(.Record)
+    let _ = d.hear(.Recorded(.Began))
+    assert d.hear(.News(.Quitting)) == [.StopRecording]
+}
+
+fn Desk.holds(mut d: Desk, files: [str]) { d.p.apply(prefs.words(SHELF, files)) }
+
+test "an action works on what is chosen, or else on all of it" {
+    let d = desk()
+    d.holds(["/a/One.png", "/a/Two.txt", "/a/Three.JPG"])
+    assert d.hear(.Use(.Archive)) == [.Work { tool: .Archive, files: ["/a/One.png", "/a/Two.txt", "/a/Three.JPG"], to: .None }]
+    // One at a time.
+    assert d.hear(.Use(.Archive)).is_empty() && d.hear(.Use(.RemoveBackground)).is_empty()
+    let _ = d.hear(.Made { tool: .Archive, files: ["/o/Archive.zip"] })
+    assert d.s.shelf.said == "Archive: 1 on the shelf" && d.s.shelf.busy is .None
+    let _ = d.hear(.Choose { path: "/a/Two.txt" })
+    let _ = d.hear(.Choose { path: "/a/Three.JPG" })
+    assert d.hear(.Use(.RemoveBackground)) == [.Work { tool: .RemoveBackground, files: ["/a/Three.JPG"], to: .None }]
+    assert d.hear(.Made { tool: .RemoveBackground, files: [] }).is_empty() && d.s.shelf.said == "Remove BG did not work for these files"
+    assert d.hear(.Use(.CopyText)) == [.ReadText(["/a/Three.JPG"])] && d.hear(.Use(.AirDrop)) == [.AirDrop(["/a/Two.txt", "/a/Three.JPG"])]
+    let _ = d.hear(.Choose { path: "/a/Three.JPG" })
+    assert d.s.shelf.chosen == ["/a/Two.txt"]
+    // A chosen file that has left the shelf no longer counts.
+    d.holds(["/a/One.png"])
+    assert d.hear(.Use(.AirDrop)) == [.AirDrop(["/a/One.png"])]
+}
+
+test "an action without a file that fits says so" {
+    let d = desk()
+    assert d.answer(.Use(.Archive)) == "Drop files on Archive" && d.answer(.Use(.AirDrop)) == "Drop files on AirDrop"
+    d.holds(["/a/Two.txt", "/a/png"])
+    assert d.answer(.Use(.RemoveBackground)) == "Drop a picture on Remove BG" && d.answer(.Use(.Convert)) == "Drop a picture on Convert"
+    assert d.answer(.Drop { at: .Tool(.CopyText), files: ["/b/film.mov"] }) == "Drop a picture on Copy Text" && d.answer(.NoAirDrop) == "AirDrop is not available"
+    let _ = d.wait(2.5)
+    assert d.s.shelf.said != ""
+    let _ = d.wait(0.2)
+    assert d.s.shelf.said == "" && d.s.next_look(d.p, d.w) is .None
+    assert d.hear(.Use(.GrabText)) == [.Shared(.Capture { what: "text" })]
+}
+
+test "converting asks for the form first" {
+    let d = desk()
+    let asks = d.hear(.Drop { at: .Tool(.Convert), files: ["/a/One.png", "/a/Two.txt"] })
+    assert asks.len() == 1
+    let list = if asks[0] is .Menu(m) { m.clone() } else { [] }
+    assert titles(list) == ["Convert to PNG", "Convert to JPEG", "Convert to HEIC", "Convert to TIFF"]
+    assert d.s.shelf.busy is .None
+    assert d.hear(.Convert { files: ["/a/One.png"], to: .Heic }) == [.Work { tool: .Convert, files: ["/a/One.png"], to: .Some(.Heic) }]
+}
+
+test "files come onto the shelf and leave it" {
+    let d = desk()
+    d.holds(["/a/One.png", "/a/Two.txt"])
+    let _ = d.hear(.Over(.Some(.Files)))
+    assert d.hear(.Drop { at: .Files, files: ["/b/Three"] }) == [.Shared(.Shelve { files: ["/b/Three"] })] && d.s.shelf.over is .None
+    let _ = d.hear(.Choose { path: "/a/One.png" })
+    assert d.hear(.Remove { path: "/a/One.png" }).is_empty() && shelf_files(d.p) == ["/a/Two.txt"] && d.s.shelf.chosen.is_empty()
+    let _ = d.hear(.Choose { path: "/a/Two.txt" })
+    assert d.hear(.Clear).is_empty() && shelf_files(d.p).is_empty() && d.s.shelf.chosen.is_empty()
+    let results = "/Users/ada/Library/Application Support/Perch/Shelf Output"
+    assert d.hear(.ShowResults) == [.MakeFolder(results.clone()), .Shared(.OpenPath(results))]
+}
+
+test "pictures of the files are held only while the tab is open" {
+    let d = desk()
+    d.holds(["/a/One.png"])
+    assert d.hear(.News(.Facts)).is_empty()
+    d.w.tab = .Some("shelf")
+    assert d.hear(.News(.Facts)) == [.Draw { paths: ["/a/One.png"] }]
+    let _ = d.hear(.Thumb(Thumb { path: "/a/One.png", number: 1, serial: 2 }))
+    d.w.tab = .None
+    assert d.hear(.News(.Facts)) == [.Draw { paths: [] }] && d.s.shelf.thumbs.is_empty() && d.hear(.News(.Facts)).is_empty()
+}
+
+test "media are made smaller one after the other" {
+    let d = desk()
+    let _ = d.hear(.Quality(.Small))
+    assert d.hear(.Compress(["/a/1.mov", "/a/2.png"])) == [.MakeSmaller { path: "/a/1.mov", quality: .Small }]
+    assert d.hear(.Compress(["/a/3.png"])).is_empty()
+    assert d.hear(.Smaller(Smaller { name: "1.mov", before: 184_000_000, after: 21_400_000, path: .Some("/a/1 small.mp4") })) == [.MakeSmaller { path: "/a/2.png", quality: .Small }]
+    let style = almanac.NumberStyle {}
+    assert d.s.media.results[0].summary(style) == "184 MB → 21.4 MB, 88% smaller"
+    assert d.hear(.Smaller(Smaller { name: "2.png", problem: "It could not be read as a picture." })) == [.MakeSmaller { path: "/a/3.png", quality: .Small }]
+    assert d.s.media.results[0].summary(style) == "It could not be read as a picture." && d.s.media.results.len() == 2
+    for i in 0..20 { let _ = d.hear(.Smaller(Smaller { name: "$i" })) }
+    assert d.s.media.results.len() == 12 && d.s.media.results[0].name == "19" && d.s.media.working is .None
+}
+
+test "sizes, times and names" {
+    let style = almanac.NumberStyle {}
+    assert [size_text(n, style) for n in [0i64, 1, 999, 1000, 940_000, 999_500, 8_200_000, 2_140_000_000, 2_100_000_000, 2_005_000_000, 999_960_000]] == ["Zero KB", "1 byte", "999 bytes", "1 KB", "940 KB", "1,000 KB", "8.2 MB", "2.14 GB", "2.1 GB", "2 GB", "1,000 MB"].to_vec()
+    assert size_text(21_400_000, almanac.NumberStyle { decimal: "," }) == "21,4 MB"
+    assert clock(0.0) == "0:00" && clock(61.9) == "1:01" && clock(7200.0) == "120:00" && clock_left(59.2) == "1:00"
+    assert stem_of("/a/b.c/Plan.final.pdf") == "Plan.final" && stem_of("/a/.zshrc") == ".zshrc" && stem_of("/a/Plan") == "Plan" && ending_of("/a.b/Plan") == "" && ending_of("x/Y.JPeG") == "jpeg"
+    assert is_picture("/a/One.HEIC") && !is_picture("/a/png") && !is_picture("/a/One.mov")
+}
+
+fn put_text(path: str, text: str) needs { std.sys.Fs } { let _ = write_file(path, text, 0o644) }
+
+test "a file that is there is never written over" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        put_text("$dir/Plan.zip", "theirs")
+        put_text("$dir/Plan 3.zip", "theirs too")
+        std.sys.Fs.symlink("$dir/nowhere", "$dir/Plan 4.zip")?
+        assert free_name(dir, "Plan", "zip") == "$dir/Plan 2.zip" && free_name(dir, "Else", "zip") == "$dir/Else.zip"
+        for (text, want) in [("one", "Plan 2.zip"), ("two", "Plan 5.zip"), ("three", "Plan 6.zip")] {
+            let made = hidden_name(dir, "7", "zip")
+            put_text("$dir/.perch-7.zip", text)
+            assert settle(made, dir, "Plan", "zip") == .Some("$dir/$want") && said("$dir/$want") == text && !there(made)
+        }
+        assert said("$dir/Plan.zip") == "theirs" && said("$dir/Plan 3.zip") == "theirs too"
+        // Without a file to move no name is taken.
+        assert settle("$dir/none", dir, "Plan", "zip") is .None && !there("$dir/Plan 7.zip")
+        assert settle("$dir/Plan.zip", "$dir/no folder", "Plan", "zip") is .None && there("$dir/Plan.zip")
+    }
+}
+
+test "a smaller copy goes beside the original, and one that is no smaller goes away" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        let (from, made) = ("$dir/Trip.png", "$dir/.perch-1.jpg")
+        put_text(from, "ten bytes.")
+        put_text("$dir/Trip small.jpg", "someone's")
+        put_text(made, "small")
+        assert smaller_made(from, made, "jpg", "no") == Smaller { name: "Trip.png", before: 10, after: 5, path: .Some("$dir/Trip small 2.jpg") }
+        assert !there(made) && said("$dir/Trip small.jpg") == "someone's" && said("$dir/Trip small 2.jpg") == "small" && said(from) == "ten bytes."
+        put_text(made, "ten bytes!")
+        assert smaller_made(from, made, "jpg", "no") == Smaller { name: "Trip.png", before: 10, after: 10, problem: "It is already as small as this setting makes it." }
+        assert !there(made) && !there("$dir/Trip small 3.jpg") && said(from) == "ten bytes."
+        assert smaller_made(from, "$dir/none", "jpg", "no") == Smaller { name: "Trip.png", before: 10, problem: "no" }
+        assert !there("$dir/Trip small 3.jpg")
+        assert free_path("$dir/Trip small.jpg") == "$dir/Trip small 3.jpg" && free_path("$dir/New.mov") == "$dir/New.mov"
+    }
+}
+
+test "a picture that comes after the tab was closed is let go" {
+    let d = desk()
+    d.w.tab = .Some("shelf")
+    assert d.hear(.Thumb(Thumb { path: "/a", number: 4, serial: 1 })).is_empty() && d.s.shelf.thumbs.len() == 1
+    d.w.tab = .Some("live")
+    assert d.hear(.Thumb(Thumb { path: "/b", number: 5, serial: 1 })) == [.Draw { paths: [] }] && d.s.shelf.thumbs.len() == 1
+}

@@ -1,0 +1,387 @@
+/// What the panel does through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+///
+/// The window of a display is as wide as the display and mostly clear. The one that follows the pointer
+/// for the whole app lets clicks through there; it is told here which part is solid.
+namespace notch_mac
+
+pub layer Loop = {
+    mac_menus.All, mac_input.All, mac_system.Batteries, mac_system.Memory, mac_system.Watching, mac_sound.Hal, mac_sound.Ear
+}
+
+/// What the sources of the notices use.
+layer Sources = {
+    mac_system.Batteries, mac_system.Memory, mac_system.Watching, mac_sound.Hal, mac_sound.Ear, mac.Value, mac.Text, mac.Pool, mac.Loader, mac.Queue
+}
+
+/// The marks of the notes.
+const CHANGED: u32 = 1
+const WATCHED: u32 = 2
+const LISTED: u32 = 3
+priv const POWER: u32 = 4
+priv const OUTPUT: u32 = 5
+priv const FOLDER: u32 = 6
+priv const APPS: u32 = 7
+/// From here on a mark is the number of a window that files are dragged over.
+priv const DROPS: u32 = 0x1000
+
+/// In front of the menu bar, and of the clock and the signs in it.
+priv const LEVEL: i64 = mac_menus.LEVEL_MAIN_MENU + 3
+/// The name the place of the floating panel is kept under, as in the Swift app.
+priv const FRAME: str = "PerchDetachedNotch"
+/// What holds the panel open while the person looks for a folder or an app.
+priv const CHOOSING: str = "choosing"
+/// A new panel fades in over this long, from next to nothing: a window that is clear altogether would be
+/// passed over by files.
+priv const FADE_IN: f64 = 0.25
+priv const FAINT: f64 = 0.01
+/// The open panel has closed after this long. A question stops everything that moves in Perch.
+priv const CLOSED_AFTER: f64 = 0.4
+
+/// The window of a display that has its level and its look.
+struct Pane {
+    display: u32, host: u64
+    /// Its own number, for the notes of the files dragged over it.
+    number: u32
+    frame: place.Rect = place.Rect {}
+    solid: place.Rect = place.Rect {}
+    drops: Option<mac_menus.DropSpot> = Option.None
+    /// It still has to fade in.
+    fades: bool = false
+}
+
+/// The folder of the downloads. `box` holds the watch, and is 0 until it has begun.
+struct Watched { number: u32 = 0, on: bool = false, box: u64 = 0, listing: bool = false, again: bool = false }
+
+pub struct Hands {
+    panes: Vec<Pane> = []
+    /// The displays whose panel has faded in once. It comes back at once after a film, for instance.
+    met: Vec<u32> = []
+    last: u32 = 0
+    /// The window of the floating panel, or 0. Its shadow is drawn anew once it can be seen.
+    loose: u64 = 0
+    shades: bool = false
+    /// The panel of this display wants the keys as soon as it can be seen.
+    wants_keys: Option<u32> = Option.None
+    /// Hears Escape in the open panel, and the window it hears it for.
+    escape: Option<mac_input.Monitor> = Option.None
+    escape_in: u64 = 0
+    /// Files are held over a panel.
+    files: bool = false
+    choosing: bool = false
+    /// When to ask for the address of a link, or 0.
+    link_at: f64 = 0.0
+    power: Option<mac_system.PowerWatch> = Option.None
+    hears: notch.Hears = notch.Hears {}
+    /// The device the Mac plays on.
+    output: u32 = 0
+    sound: Option<mac_sound.Watch> = Option.None
+    downloads: Watched = Watched {}
+}
+
+pub fn start(_p: prefs.Table, w: world.World, _door: mac.Door, mut out: mac.Out<notch.Msg, Job>) -> Hands {
+    if !w.demo { out.jobs.push(.Load { dir: w.dir.clone() }) }
+    Hands {}
+}
+
+/// Brings what macOS shows in line with what the panel says. It does nothing when nothing changed.
+/// `passage` is the one that follows the pointer for every window of the app.
+pub fn keep(
+    mut h: Hands, s: notch.State, p: prefs.Table, w: world.World, door: mac.Door, host: |notch.Win| -> u64, passage: Option<mac_menus.Passage>
+    mut out: mac.Out<notch.Msg, Job>
+) needs { Loop } {
+    h.keep_sources(notch.hears(p, w), w, door, mut out)
+    h.keep_panels(s, p, w, door, { win => host(win) }, passage, mut out)
+    h.keep_loose(s, w, if s.detached { host(.Loose) } else { 0 }, mut out)
+    h.keep_escape(s, door, mut out)
+    h.give_keys(s, mut out)
+    if h.link_at != 0.0 { if w.now() >= h.link_at { h.link_at = 0.0; ask_link(mut out) } else { out.again = true } }
+}
+
+pub fn take(mut h: Hands, ask: notch.Ask, _s: notch.State, _p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    match ask {
+        .Save { text, before } => if !w.demo { out.jobs.push(.Save { dir: w.dir.clone(), text: text.clone(), before: before.clone() }) }
+        .Measure { path } => out.jobs.push(.Measure { path: path.clone(), point: w.here.numbers.decimal.clone() })
+        .Choose { kind } => match kind {
+            .Folder => h.choose(mac_menus.Opening { files: false, folders: true, prompt: "Add Folder" }, FOLDER, door, mut out)
+            .App => {
+                let what = mac_menus.Opening { many: true, kinds: [mac_menus.KIND_APP], start: "/Applications", prompt: "Add", message: "Choose one or more apps" }
+                h.choose(what, APPS, door, mut out)
+            }
+            .Link => h.link_at = w.now() + CLOSED_AFTER
+            _ => {}
+        }
+        .TakeKeys { display } => h.wants_keys = .Some(display)
+        .LeaveKeys => h.leave_keys()
+        .Carry => { let _ = mac_menus.carry_window(h.loose) }
+        // The app does these.
+        .Shared(_) | .Menu(_) | .TileMenu { .. } | .Question(_) | .LowPower | .HotKey { .. } => {}
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, s: notch.State, w: world.World, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    if mac_input.heard(n) is .Some(.Watched { what, .. }) {
+        if what.code != mac_input.KEY_ESCAPE || what.again { return }
+        if h.panes.find({ one => one.host == h.escape_in }) is .Some(one) && mac_menus.window_number(one.host) == .Some(what.window) { out.heard.push(.Escape { display: one.display }) }
+        return
+    }
+    if n.kind != .Job { return }
+    match n.mark() {
+        POWER => if h.hears.power && mac_system.read_power() is .Some(now) { out.heard.push(.Power { percent: now.percent(), plugged: now.plugged }) }
+        OUTPUT => if h.hears.audio { h.other_output(mut out) }
+        CHANGED => if h.downloads.on { h.list(w, mut out) }
+        LISTED => {
+            h.downloads.listing = false
+            if h.downloads.again { h.downloads.again = false; if h.downloads.on { h.list(w, mut out) } }
+        }
+        WATCHED => if h.downloads.on && n.a == h.downloads.number.to_i64() { h.downloads.box = n.b.to_u64() } else { end_watch(n.b.to_u64()) }
+        FOLDER => h.chose(.Folder, mac_menus.chosen(n), mut out)
+        APPS => h.chose(.App, mac_menus.chosen(n), mut out)
+        mark => if mark >= DROPS { h.dragged(mark - DROPS, mac_menus.drag_of(n), s, mut out) }
+    }
+}
+
+/// Ends everything that listens. Nothing outside Perch was changed, and what is left to save was asked
+/// for before.
+pub fn end(mut h: Hands, _s: notch.State) needs { Loop } {
+    for one in h.panes { if one.drops is .Some(spot) { spot.remove() } }
+    h.panes = []
+    if h.escape is .Some(m) { m.stop() }
+    h.escape = .None
+    h.escape_in = 0
+    h.stop_sources(notch.Hears {})
+}
+
+// --- The windows -----------------------------------------------------------------------------------
+
+/// The part of a display's window that takes clicks and files, for the one that follows the pointer.
+pub fn shape(solid: place.Rect) -> mac_menus.Shape {
+    mac_menus.Shape { solid: [mac_menus.Area { x: solid.x, y: solid.y, width: solid.w, height: solid.h }], drops: mac_menus.Takes {}.kinds() }
+}
+
+priv fn Hands.keep_panels(
+    mut h: Hands, s: notch.State, p: prefs.Table, w: world.World, door: mac.Door, host: |notch.Win| -> u64, passage: Option<mac_menus.Passage>
+    mut out: mac.Out<notch.Msg, Job>
+) needs { Loop } {
+    let wanted = if s.hidden { [] } else { notch.panels(p, w) }
+    let gone = [one.clone() for one in h.panes if !wanted.any({ d => d.id == one.display && host(.Panel(d.id)) == one.host })]
+    for one in gone {
+        if one.drops is .Some(spot) { spot.remove() }
+        if passage is .Some(net) { net.drop(one.host) }
+        h.panes.retain({ other => other.host != one.host })
+        if h.files { h.files = false; out.heard.push(.Files(false)) }
+    }
+    if !s.hidden { h.met.retain({ id => wanted.any({ d => d.id == id }) }) }
+    for d in wanted {
+        if !h.panes.any({ one => one.display == d.id }) {
+            let now = host(.Panel(d.id))
+            if now == 0 { out.again = true; continue }
+            h.dress(d.id, now, door)
+        }
+        if !s.dressed.contains(d.id) { out.heard.push(.Dressed { display: d.id }) }
+        let .Some(i) = h.panes.find_index({ one => one.display == d.id }) else { continue }
+        let frame = notch.geometry(d, p).window(d.frame)
+        if frame != h.panes[i].frame && mac_menus.set_frame(h.panes[i].host, area(frame)) {
+            h.panes[i].frame = frame
+            // What lies under the solid part has to follow.
+            h.panes[i].solid = place.Rect {}
+        }
+        let solid = s.solid(d, p, w)
+        if solid != h.panes[i].solid && passage is .Some(net) && net.set(h.panes[i].host, shape(solid)) { h.panes[i].solid = solid }
+        if !h.panes[i].fades { continue }
+        if !mac_menus.is_showing(h.panes[i].host) { out.again = true; continue }
+        h.panes[i].fades = false
+        if !mac_menus.glide(h.panes[i].host, mac_menus.Glide { alpha: .Some(1.0), seconds: FADE_IN }, 0, door.box) { let _ = mac_menus.set_alpha(h.panes[i].host, 1.0) }
+    }
+}
+
+/// Gives the window of a display its place among the others. It can be seen only after this.
+priv fn Hands.dress(mut h: Hands, display: u32, host: u64, door: mac.Door) needs { Loop } {
+    let _ = mac_menus.set_level(host, LEVEL)
+    let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.WITH_FULL_SCREEN | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE)
+    quiet(host)
+    // The menu bar lies under it. Clicks count from the moment the solid part is known.
+    let _ = mac_menus.set_click_through(host, true)
+    let _ = mac_menus.set_shadow(host, false)
+    let _ = mac_menus.set_movable(host, false, false)
+    let fades = !h.met.contains(display)
+    if fades { h.met.push(display) }
+    let _ = mac_menus.set_alpha(host, if fades { FAINT } else { 1.0 })
+    h.last = h.last % 0xFFFF + 1
+    let drops = mac_menus.take_drops(host, mac_menus.Takes {}, door.tag(DROPS + h.last), door.box)
+    // The closed panel opens for files, but takes none itself.
+    if drops is .Some(spot) { spot.allow(false) }
+    h.panes.push(Pane { display, host, number: h.last, drops, fades })
+}
+
+/// A panel that leaves the app in front where it is, and takes the keys only for a text field.
+priv fn quiet(host: u64) needs { Loop } {
+    let _ = mac_menus.set_non_activating(host, true)
+    let _ = mac_menus.set_takes_keys(host, true)
+    let _ = mac_menus.set_keys_if_needed(host, true)
+    let _ = mac_menus.set_hides_when_inactive(host, false)
+}
+
+priv fn Hands.keep_loose(mut h: Hands, s: notch.State, w: world.World, now: u64, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    if now != h.loose {
+        h.loose = now
+        h.shades = now != 0
+        if now != 0 { dress_loose(now, w) }
+    }
+    if !s.detached { return }
+    if now == 0 { out.again = true; return }
+    if !s.loose_dressed { out.heard.push(.LooseDressed) }
+    if !h.shades { return }
+    if !s.loose_dressed || !mac_menus.is_showing(now) { out.again = true; return }
+    h.shades = false
+    let _ = mac_menus.redo_shadow(now)
+}
+
+priv fn dress_loose(host: u64, w: world.World) needs { Loop } {
+    let _ = mac_menus.set_level(host, mac_menus.LEVEL_FLOATING)
+    quiet(host)
+    let _ = mac_menus.set_click_through(host, false)
+    let _ = mac_menus.set_shadow(host, true)
+    let _ = mac_menus.center_window(host)
+    let _ = mac_menus.recall_frame(host, FRAME)
+    if mac_menus.frame_of(host) is .Some(f) {
+        // The remembered size can be from an older, wider layout: the place counts.
+        let to = mac_menus.Area { x: f.x, y: f.y + f.height - notch.LOOSE.h.to_f64(), width: notch.LOOSE.w.to_f64(), height: notch.LOOSE.h.to_f64() }
+        if to != f { let _ = mac_menus.set_frame(host, to) }
+        // Its display can be gone.
+        let here = place.Rect { x: to.x, y: to.y, w: to.width, h: to.height }
+        if !w.displays.any({ d => d.visible.shared(here) > 0.0 }) { let _ = mac_menus.center_window(host) }
+    }
+    let _ = mac_menus.remember_frame(host, FRAME)
+}
+
+fn area(r: place.Rect) -> mac_menus.Area { mac_menus.Area { x: r.x, y: r.y, width: r.w, height: r.h } }
+
+// --- The keys --------------------------------------------------------------------------------------
+
+/// Hears Escape while it closes the open panel, and only then: everywhere else the key goes its way.
+priv fn Hands.keep_escape(mut h: Hands, s: notch.State, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    let wanted = if h.panes.find({ one => s.takes_escape(one.display) }) is .Some(one) { one.host } else { 0 }
+    if wanted == h.escape_in { return }
+    if h.escape is .Some(m) { m.stop() }
+    h.escape = .None
+    h.escape_in = 0
+    if wanted == 0 { return }
+    let .Some(number) = mac_menus.window_number(wanted) else { out.again = true; return }
+    h.escape = mac_input.watch_own([mac.KEY_DOWN], door.area.to_u8(), door.box, mac_input.Rule { keep: mac_input.some_keys([mac_input.KEY_ESCAPE]), window: number })
+    h.escape_in = wanted
+}
+
+/// Gives the keys to a panel that was opened with a key, so that Escape works without a click.
+priv fn Hands.give_keys(mut h: Hands, s: notch.State, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    let .Some(id) = h.wants_keys else { return }
+    if s.open != .Some(id) { h.wants_keys = .None; return }
+    let .Some(one) = h.panes.find({ one => one.display == id }) else { out.again = true; return }
+    if !mac_menus.is_showing(one.host) { out.again = true; return }
+    h.wants_keys = .None
+    let _ = mac_menus.front_with_keys(one.host)
+}
+
+/// A panel that closed has no use for the keys. macOS gives them back to the app in front once the
+/// window is off the screen, and a window that is brought back at once does not take them again.
+priv fn Hands.leave_keys(mut h: Hands) needs { Loop } {
+    h.wants_keys = .None
+    for one in h.panes { if mac_menus.has_keys(one.host) { let _ = mac_menus.take_out(one.host); let _ = mac_menus.bring_front(one.host) } }
+}
+
+// --- Files over the panel, and new tiles -----------------------------------------------------------
+
+fn Hands.dragged(mut h: Hands, number: u32, drag: mac_menus.Drag, s: notch.State, mut out: mac.Out<notch.Msg, Job>) {
+    let .Some(one) = h.panes.find({ one => one.number == number }) else { return }
+    let over = drag.phase is .Entered | .Moved
+    if over == h.files { return }
+    h.files = over
+    if over && s.open != .Some(one.display) { out.heard.push(.Over { display: one.display }) }
+    out.heard.push(.Files(over))
+}
+
+priv fn Hands.choose(mut h: Hands, what: mac_menus.Opening, mark: u32, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    if h.choosing { return }
+    h.choosing = true
+    out.heard.push(.Hold { by: CHOOSING, on: true })
+    mac_menus.choose_files_later(0, what, door.tag(mark), door.box)
+}
+
+fn Hands.chose(mut h: Hands, kind: layout.Kind, paths: [str], mut out: mac.Out<notch.Msg, Job>) {
+    h.choosing = false
+    out.heard.push(.Hold { by: CHOOSING, on: false })
+    for path in paths { out.heard.push(.AddPlace { kind, path: path.clone(), label: .None }) }
+}
+
+priv fn ask_link(mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    let said = mac_menus.ask(mac_menus.Question {
+        title: "New link"
+        detail: "The address opens in your browser, or in the app it belongs to, with one click. The name is optional."
+        buttons: [mac_menus.button("Save"), mac_menus.button("Cancel")]
+        fields: [mac_menus.Field { hint: "example.com/page" }, mac_menus.Field { hint: "Name" }]
+    })
+    if !said.yes() || said.texts.len() != 2 { return }
+    let (address, name) = (said.texts[0].trim().clone(), said.texts[1].trim().clone())
+    if address != "" { out.heard.push(.AddPlace { kind: .Link, path: move address, label: if name == "" { .None } else { .Some(name) } }) }
+}
+
+// --- What macOS tells for the notices --------------------------------------------------------------
+
+/// Starts and ends each source as the settings say.
+fn Hands.keep_sources(mut h: Hands, now: notch.Hears, w: world.World, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Sources } {
+    if now == h.hears { return }
+    let before = h.hears
+    h.stop_sources(now)
+    h.hears = now
+    if now.power && !before.power {
+        if mac_system.read_power() is .Some(one) { out.heard.push(.Plugged { plugged: one.plugged }) }
+        h.power = mac_system.watch_power(door.box, door.tag(POWER))
+    }
+    if now.audio && !before.audio {
+        h.output = mac_sound.default_output()
+        h.sound = mac_sound.watch(mac_sound.SYSTEM, mac_sound.DEFAULT_OUTPUT, mac_sound.EVERYWHERE, door.box, door.tag(OUTPUT))
+    }
+    if now.downloads && !before.downloads {
+        h.downloads = Watched { number: h.downloads.number + 1, on: true }
+        // macOS may ask first whether Perch may look into the folder.
+        out.long.push(.Watch { number: h.downloads.number, folder: folder_of(w) })
+    }
+}
+
+/// Ends what `now` no longer wants.
+fn Hands.stop_sources(mut h: Hands, now: notch.Hears) needs { Sources } {
+    if !now.power {
+        if h.power is .Some(one) { mac_system.end_power_watch(one) }
+        h.power = .None
+    }
+    if !now.audio {
+        if h.sound is .Some(one) { mac_sound.unwatch(one) }
+        h.sound = .None
+    }
+    if !now.downloads {
+        end_watch(h.downloads.box)
+        h.downloads.box = 0
+        h.downloads.on = false
+    }
+    h.hears = now
+}
+
+priv fn folder_of(w: world.World) -> str { "${w.home}/Downloads" }
+
+/// Reads the folder once more. A folder that changes meanwhile is read once more after that, not once
+/// for each change.
+fn Hands.list(mut h: Hands, w: world.World, mut out: mac.Out<notch.Msg, Job>) {
+    if h.downloads.listing { h.downloads.again = true; return }
+    h.downloads.listing = true
+    out.jobs.push(.List { folder: folder_of(w) })
+}
+
+/// The Mac plays on another device. Headphones without a wire are named, and their battery a moment later.
+priv fn Hands.other_output(mut h: Hands, mut out: mac.Out<notch.Msg, Job>) needs { Sources } {
+    let now = mac_sound.default_output()
+    if now == h.output || now == 0 { return }
+    h.output = now
+    if !mac_sound.is_wireless(mac_sound.transport_of(now)) { return }
+    let name = mac_sound.device_name(now) ?? "Headphones"
+    out.heard.push(.Headphones { name: name.clone() })
+    out.long.push(.Headphones { name: move name })
+}

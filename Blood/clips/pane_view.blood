@@ -1,0 +1,162 @@
+/// The settings of the clipboard, and the part about snippets in those of the launcher.
+namespace clips
+
+const FILES_AND_FOLDERS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
+
+/// "clipboard" is a page of the settings. "snippets" is a part of the launcher's page: one card.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match id {
+        "clipboard" => film.form(mut v, "form") { mut v =>
+            s.switches(p, mut v, { move m => wrap(move m) })
+            s.left_out_card(mut v, { move m => wrap(move m) })
+            film.card(mut v, "history", "History", { mut v => film.action_row(mut v, "clear", "${s.clips.len()} clips kept", "", "Clear History", wrap(.Clear)) })
+            film.card(mut v, "screen text", "Text from the screen", { mut v =>
+                turn_row(mut v, "clips.grabKey", "Text from the screen on \u{2303}\u{2325}\u{2318}T", p.flag(prefs.TEXT_GRAB_KEY), true, { move m => wrap(move m) })
+            })
+        }
+        "snippets" => s.snippets_card(p, mut v, { move m => wrap(move m) })
+        _ => {}
+    }
+}
+
+priv fn turn_row<M: std.Storable>(mut v: ui.View<M>, id: str, title: str, on: bool, enabled: bool, wrap: |move Msg| -> M) {
+    film.toggle_row(mut v, id, title, "", on, wrap(.Turn { id: id.clone(), on: !on }), enabled)
+}
+
+priv fn State.switches<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let on = p.flag(prefs.CLIPS_ENABLED)
+    film.card(mut v, "switches", "", { mut v =>
+        turn_row(mut v, "clips", "Keep clipboard history", on, true, { move m => wrap(move m) })
+        turn_row(mut v, "clips.screenshots", "Collect new screenshots", p.flag(prefs.CLIPS_SCREENSHOTS), on, { move m => wrap(move m) })
+        turn_row(mut v, "clips.copyScreenshots", "Copy new screenshots", p.flag(prefs.CLIPS_COPY_SCREENSHOTS), true, { move m => wrap(move m) })
+        if s.shots.problem is .Some(problem) { problem_row(problem, mut v, { move m => wrap(move m) }) }
+        turn_row(mut v, "clips.links", "Load a title and picture for copied links", p.flag(prefs.CLIPS_LINK_PREVIEWS), on, { move m => wrap(move m) })
+    })
+}
+
+priv fn problem_row<M: std.Storable>(problem: str, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let g = film.open_row(mut v, "problem")
+    film.status_line(mut v, "text", "exclamationmark.circle", problem)
+    film.button(mut v, "open", "Open Files and Folders\u{2026}", ON, film.ButtonSpec {}, wrap(.Ask(.OpenAddress(FILES_AND_FOLDERS))))
+    v.end(move g)
+}
+
+/// The apps whose copies are never kept. Those that are not on this Mac fold away under one row.
+priv fn State.left_out_card<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.card(mut v, "left out", "Apps left out", { mut v =>
+        let gone = [a.clone() for a in s.apps if a.app is .None]
+        for a in s.apps { if a.app is .Some(_) { app_row(a, mut v, { move m => wrap(move m) }) } }
+        if !gone.is_empty() {
+            let g = film.open_row(mut v, "more")
+            v.row("words", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                film.symbol(mut v, "arrow", if s.more_apps { "chevron.down" } else { "chevron.right" }, 10.0, ON, film.SECONDARY, 2u8)
+                film.words(mut v, "text", "${gone.len()} more that are not on this Mac", 13.5, ON)
+            }
+            v.end(move g)
+            v.on_click(wrap(.MoreApps))
+            v.describe(if s.more_apps { ui.EXPANDED } else { 0u8 }, "")
+            if s.more_apps { for a in gone { app_row(a, mut v, { move m => wrap(move m) }) } }
+        }
+        film.plain_row(mut v, "buttons") { mut v =>
+            v.row("row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                film.button(mut v, "add", "Add App\u{2026}", ON, film.ButtonSpec {}, wrap(.PickApp))
+                film.button(mut v, "restore", "Restore the List", ON, film.ButtonSpec {}, wrap(.RestoreApps))
+            }
+        }
+    })
+}
+
+priv fn app_row<M: std.Storable>(a: Named, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.plain_row(mut v, "app ${a.id}") { mut v =>
+        v.row("app", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let name = a.id.clone()
+            if a.app is .Some(app) {
+                name = app.0.clone()
+                v.icon_styled("icon", app.1, ui.Size { w: 20.0, h: 20.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+                v.decorative()
+            } else {
+                v.row("icon", ui.Box { align: .Center, justify: .Center, ..sized(20.0, 20.0) }) { mut v => film.symbol(mut v, "symbol", "app.dashed", 13.0, ON, film.SECONDARY) }
+            }
+            film.words(mut v, "name", cut_line(mut v, name, film.type_of(13.5), 420.0, true), 13.5, ON, if a.app is .Some(_) { 1.0 } else { film.SECONDARY })
+            v.spacer("between", .Fill, pt(1.0))
+            minus(mut v, "remove", "Remove ${name} from the list", wrap(.RemoveApp { id: a.id.clone() }))
+            film.tip(mut v, "Remove ${name} from the list")
+        }
+    }
+}
+
+priv fn minus<M: std.Storable>(mut v: ui.View<M>, key: str, name: str, move msg: M) {
+    let look = ui.Style { radius: film.RADIUS_XS, hover_bg: .Some(ON.white(film.HOVER)), transition: film.ease() }
+    let g = v.open_row(key, ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(22.0, 22.0) })
+    film.symbol(mut v, "symbol", "minus", 12.0, ON, film.SECONDARY)
+    v.end(move g)
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+/// A line that explains something, or one that warns.
+priv fn note_line<M: std.Storable>(mut v: ui.View<M>, key: str, text: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        film.symbol(mut v, "symbol", "exclamationmark.triangle.fill", 10.5, ON)
+        film.words(mut v, "text", text, 11.5, ON, film.SECONDARY)
+    }
+}
+
+priv fn State.snippets_card<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let on = p.flag(prefs.SNIPPETS_ENABLED)
+    film.card(mut v, "snippets", "Snippets", { mut v =>
+        turn_row(mut v, "snippets", "Expand snippets as I type", on, true, { move m => wrap(move m) })
+        if on && s.trusted == .Some(false) {
+            film.plain_row(mut v, "trust") { mut v =>
+                note_line(mut v, "need", "Snippets cannot expand without the Accessibility permission.")
+                film.button(mut v, "allow", "Allow Accessibility\u{2026}", ON, film.ButtonSpec {}, wrap(.Allow))
+            }
+        }
+        for n in s.snippets { snippet_row(n, s.snippets, mut v, { move m => wrap(move m) }) }
+        film.plain_row(mut v, "buttons") { mut v =>
+            v.row("row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                film.button(mut v, "add", "Add a Snippet", ON, film.ButtonSpec { enabled: s.snippets_loaded }, wrap(.AddSnippet))
+                film.button(mut v, "import", "Import\u{2026}", ON, film.ButtonSpec { enabled: s.snippets_loaded }, wrap(.Import))
+                film.button(mut v, "export", "Export\u{2026}", ON, film.ButtonSpec { enabled: !s.snippets.is_empty() }, wrap(.Export))
+            }
+        }
+        if s.note is .Some(note) { film.plain_row(mut v, "note") { mut v => film.words(mut v, "text", note, 11.5, ON, film.SECONDARY) } }
+    })
+}
+
+/// What stands for a line break in the field, which has one line: a sign that the text does not hold.
+fn break_sign(text: str) -> str { for sign in ["\u{23CE}", "\u{21B5}"] { if !text.contains(sign) { return sign.clone() } }; "\u{2424}" }
+
+fn in_field(text: str) -> str { text.replace("\n", break_sign(text)) }
+
+/// The text that was meant by what stands in the field now, `before` the change.
+fn from_field(typed: str, before: str) -> str { typed.replace(break_sign(before), "\n") }
+
+priv fn snippet_row<M: std.Storable>(n: launcher.Snippet, all: [launcher.Snippet], mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.plain_row(mut v, "snippet ${n.id}") { mut v =>
+        v.col("all", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            v.row("fields", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                let id = n.id.clone()
+                trigger_field(mut v, n.trigger, { move t => wrap(.Trigger { id: id.clone(), text: move t }) })
+                let before = n.text.clone()
+                film.field(mut v, "text", "Text for ${n.trigger}", "Text it becomes", in_field(before), film.FieldSpec {}, { move t => wrap(.Text { id: id.clone(), text: from_field(t, before) }) })
+                v.col("remove place", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 1.0, specified: true } }) { mut v =>
+                    minus(mut v, "remove", "Remove ${if n.trigger == "" { "this snippet" } else { n.trigger }}", wrap(.RemoveSnippet { id: id.clone() }))
+                }
+            }
+            if n.trigger != "" && n.problem(all) is .Some(problem) { note_line(mut v, "problem", problem) }
+        }
+    }
+}
+
+/// The trigger is written in letters of one width, as it is typed.
+priv fn trigger_field<M: std.Storable>(mut v: ui.View<M>, value: str, send: |move str| -> M) {
+    let well = film.WELL
+    let style = v.style(ui.Style {
+        radius: film.RADIUS_S, squircle: true, pad: ui.Insets.xy(7.0, 0.0), font: mono(12.0), caret_ink: .Some(film.paint(film.INK)), bg: .Some(well.fill())
+        color: .Some(if value == "" { well.white(film.LABEL) } else { film.paint(film.INK) }), border_w: 1.0, border: .Some(well.white(film.HAIRLINE))
+        hover_border: .Some(well.white(film.STRONG)), transition: film.ease()
+    })
+    v.field("trigger", ";trigger", value, ui.FieldSpec { w: pt(84.0), h: pt(24.0), style }, { move t => send(move t) })
+    v.describe_label("Trigger")
+}

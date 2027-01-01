@@ -1,0 +1,347 @@
+/// The rules of the clipboard history. What is private is decided in `look.blood`, before anything is read.
+namespace clips
+
+/// A place in a row that goes as far as `most`.
+pub fn slid(x: f64, most: f64) -> f64 { x.clamp(0.0, std.num.max(most, 0.0)) }
+
+/// So long after the last change the index is written.
+const SAVE_AFTER: f64 = 0.5
+/// How long a card says "Copied", and how long the scratch file of a look at a text stays.
+pub const COPIED_TIME: f64 = 0.8
+pub const SCRATCH_TIME: f64 = 120.0
+const SYMBOL: str = "doc.on.clipboard"
+/// The source of the notices of this part.
+pub const SOURCE: str = "clips"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    s.see_front(p, w)
+    if w.asleep || w.locked { s.away = true }
+    if is_snippets(msg) { s.snippet(move msg, w, mut out); return }
+    if is_grab(msg) { s.grabs(move msg, w, mut out); return }
+    // What changes the list waits for the index, or the next save would put a shorter one in its place.
+    if !s.loaded && needs_index(msg) {
+        if w.demo { return }
+        s.waiting.push(move msg)
+        if !s.reading { s.reading = true; out.push(.Begin { read: true }) }
+        return
+    }
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Began { count, me, path } => {
+            s.last = .Some(count)
+            s.me = move me
+            s.path = move path
+        }
+        .Loaded(stored) => if !s.loaded { s.take(stored, p, w, mut out) }
+        .Tick => s.tick(p, w, mut out)
+        .Looked(look) => s.looked(look, p, w, mut out)
+        .Compared { clip, same } => s.put(clip, same, p, w, mut out)
+        .TurnOn => out.push(.Shared(.Set(prefs.turn(prefs.CLIPS_ENABLED, true))))
+        .Filter(f) => s.filter = f.clone()
+        .Copy { id, then } => if s.clip(id) is .Some(c) { s.own += 1; out.push(.Copy { clip: c.clone(), then }) }
+        .Copied { id, then, count } => s.was_copied(id, then, count, w, mut out)
+        .NotPasted => say(launcher.paste_notice(), 3.0, mut out)
+        .Star { id } => if s.at(id) is .Some(i) { s.clips[i].pinned = !s.clips[i].pinned; s.changed(w) }
+        .Delete { id } => if s.at(id) is .Some(i) {
+            out.push(.Remove(s.clips[i].files()))
+            s.clips.retain({ c => c.id != id })
+            s.changed(w)
+        }
+        .Put { id, folder } => if s.at(id) is .Some(i) { s.clips[i].folder = folder.clone(); s.changed(w) }
+        .Menu { id } => if s.clip(id) is .Some(c) { out.push(.Menu(card_menu(c, s.folders))) }
+        .FolderMenu { name } => out.push(.Menu([film.item("Delete the Folder “${name}”", .DeleteFolder { name: name.clone() })]))
+        .NewFolder => out.push(.NameFolder)
+        .AddFolder { name } => {
+            let clean = launcher.trim(name)
+            if clean != "" && !s.folders.any({ f => f == clean }) { s.folders.push(clean); s.changed(w) }
+        }
+        .DeleteFolder { name } => {
+            s.folders.retain({ f => f != name })
+            for i in 0..s.clips.len() { if s.clips[i].folder is .Some(f) && f == name { s.clips[i].folder = .None } }
+            if s.filter == Filter.Folder(name.clone()) { s.filter = .Of(.Recent) }
+            let gone = trim(mut s.clips, w.now())
+            if !gone.is_empty() { out.push(.Remove(move gone)) }
+            s.changed(w)
+        }
+        .Clear => s.clear(w, mut out)
+        .AskClear => {
+            let q = launcher.clear_clips_question()
+            out.push(.Question(film.Question { title: q.question.clone(), detail: q.detail.clone(), answers: [film.Answer { title: q.button.clone(), msg: .Some(Msg.Clear), danger: true }, film.Answer { title: "Cancel" }] }))
+        }
+        .Chosen(id) => if s.chosen != id {
+            s.let_go(mut out)
+            s.chosen = move id
+            if s.glanced_file() is .Some(path) && !w.demo { out.push(.Glance { path }) }
+        }
+        .Glanced { path, held } => if s.glanced_file() is .Some(wanted) && wanted == path {
+            s.let_go(mut out)
+            s.glance = .Some((move path, held))
+        } else {
+            out.push(.LetGo(held))
+        }
+        .Previewed { id, address, title, picture } => if s.at(id) is .Some(i) {
+            // The clip may have been deleted while the page loaded: then nothing is written.
+            s.clips[i].title = .Some(title.clone() ?? host_of(address))
+            if move picture is .Some(bytes) { out.push(.KeepPicture { id: id.clone(), name: "${layout.Ids.next()}.preview", bytes: move bytes }) }
+            s.changed(w)
+        }
+        .PictureKept { id, name } => if s.at(id) is .Some(i) { s.clips[i].preview = .Some(name.clone()); s.changed(w) } else { out.push(.Remove([name.clone()])) }
+        .Look { id } => if s.clip(id) is .Some(c) { out.push(.LookAt { clip: c.clone() }) }
+        .Scratch => s.scratch_at = w.now() + SCRATCH_TIME
+        .ReadPicture { id } => if s.clip(id) is .Some(c) && c.file(clips_dir(w.dir)) is .Some(path) { out.push(.ReadPictures { paths: [path.clone()] }) }
+        .ReadFiles { paths } => if !paths.is_empty() { out.push(.ReadPictures { paths: move paths }) }
+        .Lines { lines, own } => {
+            out.push(.CloseNotch)
+            let (text, word) = launcher.read_lines(lines)
+            if text is .Some(t) { out.push(.CopyText { text: t.clone(), own }) }
+            say(word, 3.0, mut out)
+        }
+        .Allow => out.push(.Allow)
+        .Press => s.pulled = false
+        .Drag { id } => if !s.pulled && s.clip(id) is .Some(c) { s.pulled = true; out.push(.Drag { clip: c.clone() }) }
+        .Slide { cards, by, most } => if cards { s.slid = slid(s.slid + by, most) } else { s.chips = slid(s.chips + by, most) }
+        .CopyText { text, own } => { if own { s.own += 1 }; out.push(.CopyText { text: move text, own }) }
+        .OwnCopy { count } => if count is .Some(n) { s.own_copy(n, mut out) } else { s.own_done() }
+        .ShotFolder { closed } => s.shots.problem = if closed is .Some(name) { .Some(shot_problem(name)) } else { .None }
+        // macOS writes a screenshot in steps, so the look waits a moment.
+        .ShotsMoved => if wants_shots(p, w) { s.shots.look_at = w.now() + 0.4 }
+        .Scanned { shots, unmarked } => {
+            for one in shots { s.take_shot(one, p, w, mut out) }
+            // The mark of a screenshot can come a moment after the file, and is no change of the folder.
+            if unmarked { s.shots.again_at = w.now() + 1.5 }
+        }
+        .Shots(shots) => for one in shots { s.take_shot(one, p, w, mut out) }
+        .Shot { name } => if p.flag(prefs.CLIPS_ENABLED) && !w.demo {
+            let path = "${clips_dir(w.dir)}/${name}"
+            s.put(Clip { id: layout.Ids.next(), kind: .Screenshot, paths: .Some([path]), image: .Some(name.clone()), app: .Some(s.path.clone()), date: w.now() }, .None, p, w, mut out)
+        }
+        .ShotCopied { count } => {
+            let .Some(n) = count else { s.own_done(); return }
+            s.own_copy(n, mut out)
+            out.push(.Shared(.Tell { source: SOURCE, symbol: SYMBOL, title: "Screenshot copied", detail: "Paste it anywhere.", seconds: 2.0 }))
+        }
+        .Sight(now) => {
+            if now.clipboard && !s.sight.clipboard { out.push(.NameApps(left_out(p))) }
+            if now.snippets && !s.sight.snippets { out.push(.LookTrust) }
+            s.sight = now
+        }
+        .AppsNamed(apps) => s.apps = apps.clone()
+        .MoreApps => s.more_apps = !s.more_apps
+        .PickApp => out.push(.PickApp)
+        .AddApp { id } => {
+            let all = left_out(p)
+            if id != "" && !all.any({ a => a == id }) { all.push(id.clone()); leave_out(all, mut out) }
+        }
+        .RemoveApp { id } => leave_out([a.clone() for a in left_out(p) if a != id], mut out)
+        .RestoreApps => leave_out([a.clone() for a in LEFT_OUT], mut out)
+        .Ask(wish) => out.push(.Shared(move wish))
+        .Turn { id, on } => out.push(.Turn { id: move id, on })
+        _ => {}
+    }
+}
+
+/// What only makes sense once the index was read.
+fn needs_index(m: Msg) -> bool {
+    match m {
+        .Compared { .. } | .Star { .. } | .Delete { .. } | .Put { .. } | .AddFolder { .. } | .DeleteFolder { .. } | .Clear | .Shot { .. } | .Shots(_) | .Scanned { .. } => true
+        _ => false
+    }
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started => {
+            if !w.demo { out.push(.ReadSnippets) }
+            s.follow(p, w, mut out)
+        }
+        .Settings => s.follow(p, w, mut out)
+        // What was copied while nobody was there is no history. The timer stood still meanwhile.
+        .Wake | .ScreensOn | .Unlocked => if s.on { out.push(.Begin { read: false }) }
+        .Quitting => {
+            if s.save_at != 0.0 { s.save(w, mut out) }
+            if s.scratch_at != 0.0 { s.scratch_at = 0.0; out.push(.RemoveScratch) }
+        }
+        _ => {}
+    }
+}
+
+/// Starts or ends the history as the settings say.
+priv fn State.follow(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.demo { return }
+    let on = is_on(p)
+    if on && !s.on {
+        s.on = true
+        s.last = .None
+        // A text that a look left behind when Perch did not quit in order.
+        out.push(.RemoveScratch)
+        out.push(.Begin { read: !s.loaded && !s.reading })
+        if !s.loaded { s.reading = true }
+    } else if !on && s.on {
+        s.on = false
+        s.looking = false
+        if s.save_at != 0.0 { s.save(w, mut out) }
+    }
+    if !wants_shots(p, w) { s.shots.problem = .None; s.shots.look_at = 0.0; s.shots.again_at = 0.0 }
+    if s.sight.clipboard && (s.apps.len() != left_out(p).len() || [a.id.clone() for a in s.apps] != left_out(p)) { out.push(.NameApps(left_out(p))) }
+}
+
+/// An app of the list counts for a moment after it has left the front, so that going to another one
+/// right after a copy does not let that copy in.
+priv fn State.see_front(mut s: State, p: prefs.Table, w: world.World) {
+    if !s.on { return }
+    let here = if w.front_app() is .Some(a) { a.bundle_id != "" && left_out(p).any({ id => id == a.bundle_id }) } else { false }
+    if here || s.out_front { s.out_seen = w.now() }
+    s.out_front = here
+}
+
+priv fn State.take(mut s: State, stored: Stored, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    s.loaded = true
+    s.reading = false
+    s.clips = stored.clips.clone()
+    s.folders = stored.folders.clone()
+    if stored.changed { s.changed(w) }
+    for one in std.mem.replace(mut s.waiting, []) { update(mut s, one.clone(), p, w, mut out) }
+}
+
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let now = w.now()
+    if s.save_at != 0.0 && now >= s.save_at { s.save(w, mut out) }
+    if s.scratch_at != 0.0 && now >= s.scratch_at { s.scratch_at = 0.0; out.push(.RemoveScratch) }
+    if s.copied is .Some(c) && now >= c.1 { s.copied = .None }
+    if s.shots.look_at != 0.0 && now >= s.shots.look_at { s.shots.look_at = 0.0; out.push(.Scan { again: true }) }
+    if s.shots.again_at != 0.0 && now >= s.shots.again_at { s.shots.again_at = 0.0; out.push(.Scan { again: false }) }
+    if s.sight.snippets { out.push(.LookTrust) }
+    let .Some(last) = s.last else { return }
+    if !s.on || !s.loaded || s.looking || s.own > 0 { return }
+    s.looking = true
+    let front = w.front_app()
+    out.push(.Look(Rule {
+        last: std.num.max(last, if w.own_copy > last { w.own_copy } else { last }), awake: !s.away
+        left_out: now - s.out_seen <= AFTER_LEFT_OUT, own: if front is .Some(a) { s.me != "" && a.bundle_id == s.me } else { false }
+        app: if front is .Some(a) && a.path != "" { .Some(a.path.clone()) } else { .None }
+        now, id: layout.Ids.next(), file: layout.Ids.next(), dir: clips_dir(w.dir)
+    }))
+    s.away = w.asleep || w.locked
+}
+
+priv fn State.looked(mut s: State, look: Look, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.looking = false
+    if s.last is .Some(last) && look.count != last { s.last = .Some(look.count) }
+    let .Some(new) = look.clip else { return }
+    // The history was ended while this was read, or Perch itself had put it there.
+    if !s.on || look.count == w.own_copy { out.push(.Remove(new.files())); return }
+    let others = to_compare(s.clips, new)
+    if others.is_empty() { s.put(new, .None, p, w, mut out) } else { out.push(.Compare { clip: new.clone(), files: move others }) }
+}
+
+priv fn State.put(mut s: State, new: Clip, same: Option<str>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let gone = add(mut s.clips, new.clone(), same, w.now())
+    if !gone.is_empty() { out.push(.Remove(move gone)) }
+    s.changed(w)
+    if new.kind != .Link || !p.flag(prefs.CLIPS_LINK_PREVIEWS) || s.clips.is_empty() { return }
+    // The same link copied again has its title already.
+    let first = s.clips[0].clone()
+    if first.title is .Some(_) { return }
+    if page_to_ask(first.text.clone() ?? "") is .Some(address) { out.push(.Preview { id: first.id.clone(), address: address.clone() }) }
+}
+
+priv fn State.was_copied(mut s: State, id: str, then: Then, count: Option<i64>, w: world.World, mut out: Vec<Ask>) {
+    let .Some(n) = count else {
+        s.own_done()
+        out.push(.Shared(.Tell { source: SOURCE, symbol: SYMBOL, title: "Could not copy", detail: "The rest of this text is gone", seconds: 3.5 }))
+        return
+    }
+    s.own_copy(n, mut out)
+    if s.at(id) is .Some(i) && i > 0 {
+        let moved = s.clips.remove(i) catch { _ => return }
+        moved.date = w.now()
+        s.clips.insert(0, moved) catch { _ => return }
+        s.changed(w)
+    }
+    match then {
+        .Card => s.copied = .Some((id.clone(), w.now() + COPIED_TIME))
+        .Say => say(launcher.clip_notice(), 3.0, mut out)
+        .Nothing | .Paste => {}
+    }
+}
+
+/// A copy of Perch's own that was on its way is over.
+priv fn State.own_done(mut s: State) { s.own = std.num.max(s.own, 1) - 1 }
+
+fn State.own_copy(mut s: State, count: i64, mut out: Vec<Ask>) {
+    s.own_done()
+    s.skip_copy(count, mut out)
+}
+
+/// Perch put something on the clipboard: nobody copied that.
+fn State.skip_copy(mut s: State, count: i64, mut out: Vec<Ask>) {
+    if s.last is .Some(_) { s.last = .Some(count) }
+    out.push(.Shared(.Publish(.OwnCopy(count))))
+}
+
+priv fn State.clear(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.scratch_at != 0.0 { s.scratch_at = 0.0; out.push(.RemoveScratch) }
+    let gone: Vec<str> = []
+    for c in s.clips { if !c.stays() { gone.append_move(c.files()) } }
+    s.clips.retain({ c => c.stays() })
+    if !gone.is_empty() { out.push(.Remove(move gone)) }
+    s.changed(w)
+}
+
+/// A new screenshot goes into the history, onto the clipboard, or both.
+priv fn State.take_shot(mut s: State, one: Shot, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    if !wants_shots(p, w) || s.shots.seen.any({ k => k.0 == one.key }) { return }
+    let now = w.now()
+    s.shots.seen.push((one.key.clone(), now))
+    // Only a picture of the last two minutes counts as new, so older entries can go.
+    if s.shots.seen.len() > 200 { s.shots.seen.retain({ k => now - k.1 < 600.0 }) }
+    if is_on(p) && p.flag(prefs.CLIPS_SCREENSHOTS) { s.put(Clip { id: layout.Ids.next(), kind: .Screenshot, paths: .Some([one.path.clone()]), date: now }, .None, p, w, mut out) }
+    if p.flag(prefs.CLIPS_COPY_SCREENSHOTS) { s.own += 1; out.push(.CopyShot { path: one.path.clone() }) }
+}
+
+/// The index of a clip in the list.
+priv fn State.at(s: State, id: str) -> Option<u64> { s.clips.find_index({ c => c.id == id }) }
+
+priv fn State.changed(mut s: State, w: world.World) { if !w.demo && s.save_at == 0.0 { s.save_at = w.now() + SAVE_AFTER } }
+
+priv fn State.save(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.save_at = 0.0
+    // A history that was never read must not be replaced by an empty one.
+    if s.loaded && !w.demo { out.push(.Save { json: index_text(s.clips, s.folders) }) }
+}
+
+fn say(word: launcher.Notice, seconds: f64, mut out: Vec<Ask>) {
+    out.push(.Shared(.Tell { source: SOURCE, symbol: word.symbol.clone(), title: word.title.clone(), detail: word.detail.clone(), seconds }))
+}
+
+priv fn leave_out(ids: [str], mut out: Vec<Ask>) { out.push(.Shared(.Set(prefs.words(EXCLUDED, ids)))) }
+
+pub fn shot_problem(folder: str) -> str {
+    "Perch may not look into “${folder}”, the folder macOS saves screenshots to. Allow that folder for Perch in System Settings, then turn this off and on."
+}
+
+/// The menu of a card.
+pub fn card_menu(c: Clip, folders: [str]) -> Vec<film.Entry<Msg>> {
+    let into: Vec<film.Entry<Msg>> = [film.item("None", .Put { id: c.id.clone(), folder: .None })]
+    for f in folders { into.push(film.item(f, .Put { id: c.id.clone(), folder: .Some(f.clone()) })) }
+    [
+        film.item("Copy", .Copy { id: c.id.clone(), then: .Card })
+        film.item(if c.pinned { "Remove the Star" } else { "Star" }, .Star { id: c.id.clone() })
+        .Sub { title: "Put in Folder", items: into }
+        .Line
+        film.item("Delete", .Delete { id: c.id.clone() })
+    ]
+}
+
+/// The file whose picture the details need: pictures themselves are read as they are.
+fn State.glanced_file(s: State) -> Option<str> {
+    let .Some(id) = s.chosen.clone() else { return .None }
+    let .Some(c) = s.clip(id) else { return .None }
+    let paths = c.paths.clone() ?? []
+    if c.kind == .File && !paths.is_empty() { .Some(paths[0].clone()) } else { .None }
+}
+
+priv fn State.let_go(mut s: State, mut out: Vec<Ask>) {
+    if s.glance.clone() is .Some(old) { out.push(.LetGo(old.1)) }
+    s.glance = .None
+}

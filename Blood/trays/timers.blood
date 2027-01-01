@@ -1,0 +1,164 @@
+/// The countdown, and the sleep timer that pauses the music.
+namespace trays
+
+/// How long a countdown takes that was never set. It is all of a countdown that outlives the app.
+pub const COUNTDOWN_MINUTES: prefs.Number = prefs.Number { key: "countdown.minutes", fallback: 25.0 }
+
+/// The ruler ends here.
+const LONGEST_TIMER: f64 = 120.0
+
+@derive(Eq, Show)
+pub struct Countdown {
+    /// From the start until the time is up or it is cancelled, pauses included.
+    pub active: bool = false
+    pub running: bool = false
+    /// In seconds.
+    pub length: f64 = 0.0
+    /// What is left while it stands still.
+    pub rest: f64 = 0.0
+    pub ends_at: f64 = 0.0
+}
+
+/// What is left, in seconds. Before a start that is the time that is set.
+pub fn Countdown.left(c: Countdown, p: prefs.Table, now: f64) -> f64 {
+    if !c.active { p.number(COUNTDOWN_MINUTES) * 60.0 } else if c.running { (c.ends_at - now).max(0.0) } else { c.rest }
+}
+
+/// The share of the time that is over.
+pub fn Countdown.share(c: Countdown, now: f64) -> f64 {
+    let left = if c.running { (c.ends_at - now).max(0.0) } else { c.rest }
+    if c.active && c.length > 0.0 { 1.0 - left / c.length } else { 0.0 }
+}
+
+/// Goes on, or starts over with `seconds` when none is going.
+fn Countdown.start(mut c: Countdown, seconds: f64, now: f64) {
+    if !c.active {
+        if seconds <= 0.0 { return }
+        c.length = seconds
+        c.rest = seconds
+        c.active = true
+    }
+    if c.running || c.rest <= 0.0 { return }
+    c.running = true
+    c.ends_at = now + c.rest
+}
+
+fn Countdown.pause(mut c: Countdown, now: f64) {
+    if !c.running { return }
+    c.rest = (c.ends_at - now).max(0.0)
+    c.running = false
+}
+
+/// A focus session holds all other timers.
+pub fn focus_runs(w: world.World) -> bool { w.live.any({ l => l.source == "focus" }) }
+
+fn State.start_stop(mut s: State, p: prefs.Table, w: world.World) {
+    if s.countdown.running { s.countdown.pause(w.now()); return }
+    if focus_runs(w) { return }
+    s.countdown.start(p.number(COUNTDOWN_MINUTES) * 60.0, w.now())
+}
+
+fn State.start_for(mut s: State, seconds: f64, spoken: str, w: world.World, mut out: Vec<Ask>) {
+    let said = "A focus session is running"
+    if !focus_runs(w) {
+        s.countdown = Countdown {}
+        s.countdown.start(seconds, w.now())
+        out.push(.Shared(.Set(prefs.number(COUNTDOWN_MINUTES, seconds / 60.0))))
+        said = "$spoken timer started"
+    }
+    out.push(.Shared(.Tell { source: "timer", symbol: "timer", title: said, detail: "", seconds: 2.0 }))
+}
+
+/// The bell, once the time is up.
+fn State.ring(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if !s.countdown.running || s.countdown.ends_at > w.now() { return }
+    s.countdown = Countdown {}
+    out.push(.Chime)
+    out.push(.Shared(.Tell { source: "timer", symbol: "bell.fill", title: "Timer", detail: "Time is up", seconds: 4.0 }))
+}
+
+// --- Sleep timer ------------------------------------------------------------------------------------
+
+@derive(Eq, Show)
+pub struct Sleep {
+    pub active: bool = false
+    /// It ends with the track that played when it was set.
+    pub with_track: bool = false
+    pub track: str = ""
+    pub ends_at: f64 = 0.0
+}
+
+/// The music goes quieter step by step, is paused, and gets its loudness back.
+@derive(Eq, Show)
+pub struct Fade {
+    /// As loud as it was.
+    pub from: f64
+    pub seconds: i64
+    /// What comes next: one step for each second, then the pause, then the loudness of before.
+    pub step: i64 = 0
+    pub at: f64
+}
+
+/// How long the music takes to go quiet.
+const FADE: i64 = 10
+
+const SLEEP_CHOICES: [i64; 4] = [15, 30, 45, 60]
+
+/// Which track plays, told apart from the next one.
+fn track_key(m: world.Media) -> str { if m.loaded { "${m.app}\t${m.title}\t${m.artist}" } else { "" } }
+
+/// What the chip beside the notch says: the time left, or that it waits for the track.
+pub fn Sleep.label(t: Sleep, now: f64) -> str { if t.with_track { "track" } else { clock_left(t.ends_at - now) } }
+
+fn State.sleep_menu(s: State, w: world.World) -> Vec<film.Entry<Msg>> {
+    let list: Vec<film.Entry<Msg>> = [film.item("$minutes minutes", Msg.Sleep(.Some(minutes))) for minutes in SLEEP_CHOICES]
+    list.push(film.item("End of this track", Msg.Sleep(.None)))
+    if s.sleep.active { list.push(film.item("Turn Off (${s.sleep.label(w.now())} left)", Msg.SleepOff)) }
+    list
+}
+
+fn State.sleep_in(mut s: State, minutes: Option<i64>, w: world.World, mut out: Vec<Ask>) {
+    s.sleep = Sleep { active: true, with_track: minutes is .None, track: track_key(w.media), ends_at: w.now() + (minutes ?? 0).to_f64() * 60.0 }
+    out.push(.Watch(true))
+}
+
+fn State.sleep_off(mut s: State, mut out: Vec<Ask>) {
+    if s.sleep.active { out.push(.Watch(false)) }
+    s.sleep = Sleep {}
+}
+
+/// Whether it is time. How loud the player is has to be asked before it is turned down.
+fn State.fall_asleep(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if !s.sleep.active { return }
+    let over = if s.sleep.with_track { track_key(w.media) != s.sleep.track } else { s.sleep.ends_at <= w.now() }
+    if !over { return }
+    let fade = if s.sleep.with_track { 0 } else { FADE }
+    s.sleep_off(mut out)
+    if w.media.loaded && w.media.playing { out.push(.ReadVolume { fade }) }
+}
+
+/// Does what is due of a fade. It goes on though the sleep timer was set again or turned off.
+fn State.fade_on(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    while s.fade is .Some(f) && f.at <= w.now() {
+        let next = f.clone()
+        if next.step < next.seconds {
+            out.push(.Shared(.Media(.Volume(next.from * (next.seconds - next.step - 1).to_f64() / next.seconds.to_f64()))))
+            next.at += if next.step + 1 == next.seconds { 1.2 } else { 1.0 }
+        } else if next.step == next.seconds {
+            if w.media.playing { out.push(.Shared(.Media(.Toggle))) }
+            next.at = w.now() + 1.0
+        } else {
+            out.push(.Shared(.Media(.Volume(next.from))))
+            s.fade = .None
+            return
+        }
+        next.step += 1
+        s.fade = .Some(next)
+    }
+}
+
+/// The steps of a fade begin at once, and the pause comes a moment after the last one.
+fn State.begin_fade(mut s: State, from: f64, seconds: i64, w: world.World, mut out: Vec<Ask>) {
+    s.fade = .Some(Fade { from, seconds, at: if seconds == 0 { w.now() + 0.2 } else { w.now() } })
+    s.fade_on(w, mut out)
+}

@@ -1,0 +1,173 @@
+namespace assistant
+
+priv fn knocked(asked: str, a: Around, i: Icons) -> Deal needs { std.sys.Fs } { hear_knock(asked, a, i, { path => there(path) }) }
+
+priv fn told_json(d: Deal) -> std.json.Value { match d { .Say(reply) => read(reply) ?? .Null, _ => .Null } }
+
+priv fn setting(file: str) -> str { "{\"do\":\"set\",\"app\":\"Safari\",\"made\":\"${file}\"}" }
+
+priv const MADE: str = "01234567-89AB-CDEF-0123-456789ABCDEF.png"
+
+/// A home with two apps and a link to one of them, and what Perch has saved about icons.
+priv fn with_apps(name: str, work: |str, mut Around, mut Icons| -> ()) needs { std.sys.Fs } {
+    at_home(name, { home => {
+        for one in ["Apps/Safari.app", "Apps/Notes.app", "icons", "Desktop/Work"] { new_folder("${home}/${one}") }
+        link("${home}/Apps/Safari.app", "${home}/Dock Safari.app")
+        let around = Around {
+            dock: [Named { name: "Safari", path: "${home}/Dock Safari.app" }]
+            apps: [Named { name: "Safari", path: "${home}/Apps/Safari.app" }, Named { name: "Notes", path: "${home}/Apps/Notes.app" }]
+        }
+        let icons = Icons { home: home.clone(), folder: "${home}/icons" }
+        work(home, mut around, mut icons)
+    } })
+}
+
+test "the door is only open when both switches are on" {
+    let p = prefs.Table.new()
+    assert !lets_in(p)
+    p.set_flag(ASSISTANTS, true)
+    p.set_flag(prefs.ICONS_ENABLED, true)
+    assert lets_in(p)
+    p.set_flag(prefs.ICONS_ENABLED, false)
+    assert !lets_in(p)
+}
+
+test "a closed door answers nobody and changes nothing" {
+    let b = bench()
+    assert b.tell(.Knock { asked: "{\"do\":\"apps\"}" }).is_empty() && b.tell(.Around { asked: "{}", around: Around {} }).is_empty()
+    assert b.tell(.Dealt { asked: "{}", deal: .Adopt { path: "/a", file: MADE, moves: false, trimmed: false, reply: "{}" } }).is_empty()
+    assert b.tell(.Dealt { asked: "{}", deal: .Reset { path: "/a", keys: [], reply: "{}" } }).is_empty()
+}
+
+test "the other side waits while the apps are read" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("20", { home, mut around, mut icons => {
+        assert is_true(told_json(knocked("{\"do\":\"apps\"}", Around {}, icons)), "wait")
+        around.loading = true
+        assert is_true(told_json(knocked("{\"do\":\"set\",\"app\":\"Safari\"}", around, icons)), "wait")
+    } }) }
+}
+
+test "the list names the dock, the other apps and changed icons out of sight" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("21", { home, mut around, mut icons => {
+        icons.own = [("${home}/Apps/Notes.app", "n.png"), ("${home}/Desktop/Work", "w.png"), ("${home}/gone", "g.png")]
+        put("${home}/icons/n.film.png", "x")
+        let reply = told_json(knocked("{\"do\":\"apps\"}", around, icons))
+        let dock = list_in(reply, "dock")
+        assert dock.len() == 1 && text_in(dock[0], "name") == .Some("Safari") && text_in(dock[0], "icon") == .Some("its own")
+        // Safari is in the dock by another path and is not told of twice.
+        assert [one.as_str() ?? "" for one in list_in(reply, "others")] == ["Notes (icon: new, animated)", "${home}/Desktop/Work (icon: new, still)"]
+    } }) }
+}
+
+test "the path of the dock wins for an app known by two" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("22", { home, mut around, mut icons => {
+        let reply = told_json(knocked("{\"do\":\"find\",\"app\":\"${home}/Apps/Safari.app\"}", around, icons))
+        assert text_in(reply, "path") == .Some("${home}/Dock Safari.app")
+        // An icon saved under the other path is this app's too.
+        icons.own = [("${home}/Apps/Safari.app", "s.png")]
+        assert text_in(told_json(knocked("{\"do\":\"find\",\"app\":\"safari\"}", around, icons)), "icon") == .Some("new, still")
+    } }) }
+}
+
+test "a name that fits nothing changes nothing" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("23", { home, mut around, mut icons => {
+        for act in ["find", "set", "reset", "icon"] {
+            let why = text_in(told_json(knocked("{\"do\":\"${act}\",\"app\":\"Zzz\"}", around, icons)), "error") ?? ""
+            assert why == "Perch found no app called \"Zzz\". list_apps has the names."
+        }
+        assert text_in(told_json(knocked("{\"do\":\"find\",\"app\":\"${home}/nowhere\"}", around, icons)), "error") is .Some(_)
+        assert text_in(told_json(knocked("{\"do\":\"find\",\"app\":\"~/Desktop/Work\"}", around, icons)), "path") == .Some("${home}/Desktop/Work")
+        assert text_in(told_json(knocked("{\"do\":\"dance\",\"app\":\"Safari\"}", around, icons)), "error") == .Some("Perch does not know how to do that.")
+        assert text_in(told_json(knocked("not json", around, icons)), "error") is .Some(_)
+    } }) }
+}
+
+test "only a picture Perch made, lying in its folder, becomes an icon" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("24", { home, mut around, mut icons => {
+        put("${home}/icons/${MADE}", "x")
+        put("${home}/icons/mine.png", "x")
+        put("${home}/secret.png", "x")
+        for bad in ["", "mine.png", "../secret.png", "${home}/secret.png", "01234567-89AB-CDEF-0123-456789ABCDE0.png", "01234567/89AB-CDEF-0123-456789ABCDEF.png"] {
+            assert text_in(told_json(knocked(setting(bad), around, icons)), "error") == .Some("Perch cannot find the icon that was made.")
+        }
+        let .Adopt { path, file, moves, trimmed, reply } = knocked(setting(MADE), around, icons) else { assert false; return }
+        assert path == "${home}/Dock Safari.app" && file == MADE && !moves && !trimmed
+        assert is_true(read(reply) ?? .Null, "inDock") && !is_true(read(reply) ?? .Null, "inGroup") && field(read(reply) ?? .Null, "still") is .None
+    } }) }
+}
+
+test "an icon another app has already is not given again" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("25", { home, mut around, mut icons => {
+        put("${home}/icons/${MADE}", "x")
+        icons.own = [("${home}/Apps/Notes.app", MADE)]
+        assert text_in(told_json(knocked("{\"do\":\"set\",\"app\":\"Safari\",\"made\":\"${MADE}\"}", around, icons)), "error") is .Some(_)
+    } }) }
+}
+
+test "the assistant hears why a moving icon rests" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("26", { home, mut around, mut icons => {
+        put("${home}/icons/${MADE}", "x")
+        put("${home}/icons/${film_of(MADE)}", "x")
+        around.grouped = ["${home}/Dock Safari.app"]
+        icons.still = true
+        let asked = "{\"do\":\"set\",\"app\":\"Safari\",\"made\":\"${MADE}\",\"trimmed\":true}"
+        let .Adopt { moves, trimmed, reply, .. } = knocked(asked, around, icons) else { assert false; return }
+        assert moves && trimmed && is_true(read(reply) ?? .Null, "inGroup")
+        assert text_in(read(reply) ?? .Null, "still") == .Some("Reduce Motion is on in System Settings, Accessibility")
+        icons.plays = false
+        let .Adopt { reply: second, .. } = knocked(asked, around, icons) else { assert false; return }
+        assert text_in(read(second) ?? .Null, "still") == .Some("\"Play animated icons under the pointer\" is off in Perch, Settings, Icons")
+    } }) }
+}
+
+test "the icon comes as a film, or as a picture to be put in" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("27", { home, mut around, mut icons => {
+        let .Picture { name, own, reply, .. } = knocked("{\"do\":\"icon\",\"app\":\"Notes\"}", around, icons) else { assert false; return }
+        assert own is .None
+        assert name == "Notes" && text_in(read(with_picture(reply, [1, 2, 3])) ?? .Null, "png") == .Some("AQID")
+        assert text_in(read(no_picture(name)) ?? .Null, "error") == .Some("The icon of Notes cannot be read.")
+        icons.own = [("${home}/Apps/Notes.app", "n.png")]
+        put("${home}/icons/n.film.png", "x")
+        assert text_in(told_json(knocked("{\"do\":\"icon\",\"app\":\"Notes\"}", around, icons)), "film") == .Some("${home}/icons/n.film.png")
+    } }) }
+}
+
+test "the assistant is told once the icon is gone, or that it stays" {
+    let b = bench()
+    b.p.set_flag(ASSISTANTS, true)
+    b.p.set_flag(prefs.ICONS_ENABLED, true)
+    b.p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [("/A.app", "a.png")] })
+    let deal = Deal.Reset { path: "/A.app", keys: ["/A.app"], reply: "{\"name\":\"A\",\"changed\":true}" }
+    assert b.tell(.Dealt { asked: "q", deal: deal.clone() }) == [Ask.ResetIcon { path: "/A.app" }]
+    assert b.tell(.Tick).is_empty() && b.tell(.News(.Settings)).is_empty()
+    b.p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [] })
+    let .Reply { asked, reply } = b.tell(.News(.Settings))[0].clone() else { assert false; return }
+    assert asked == "q" && !is_true(read(reply) ?? .Null, "stays") && is_true(read(reply) ?? .Null, "changed")
+    // One an earlier Perch changed in the Finder, where macOS does not let it be changed back.
+    b.p.put(prefs.ICONS_IN_FINDER, .Words { texts: ["/A.app"] })
+    let _ = b.tell(.Dealt { asked: "q", deal })
+    b.w.here.now += 4.0
+    let .Reply { reply: late, .. } = b.tell(.Tick)[0].clone() else { assert false; return }
+    assert is_true(read(late) ?? .Null, "stays") && b.tell(.Tick).is_empty()
+}
+
+test "what the dock shows, and what only rests on a tile of several" {
+    let tiles: Vec<layout.Tile> = [
+        layout.Tile { id: "1", size: .Compact, kind: .App, path: .Some("/A.app") }
+        layout.Tile { id: "2", size: .Compact, kind: .AppGroup, paths: .Some(["/A.app", "/B.app"]) }
+        layout.Tile { id: "3", size: .Compact, kind: .Folder, path: .Some("/F") }
+        layout.Tile { id: "4", size: .Compact, kind: .Downloads }
+    ]
+    let a = Around.of(tiles, [], ["/C.app"], false, "/Users/a", { path => "n${path}" })
+    assert [one.path.clone() for one in a.dock] == ["/A.app", "/B.app", "/F", "/Users/a/Downloads"] && a.grouped == ["/B.app"] && a.dock[0].name == "n/A.app"
+    assert Around.of(tiles, [], ["/C.app"], true, "/Users/a", { path => path.clone() }).dock.len() == 5
+}
+
+
+test "the picture an app has in Perch is the one that is shown" {
+    provide { std.sys.Fs = std.sys.SystemFs } { with_apps("29", { home, mut around, mut icons => {
+        icons.own = [("${home}/Apps/Notes.app", "n.png")]
+        let .Picture { own, .. } = knocked("{\"do\":\"icon\",\"app\":\"Notes\"}", around, icons) else { assert false; return }
+        assert own == .Some("${home}/icons/n.png")
+    } }) }
+}

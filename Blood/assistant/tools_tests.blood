@@ -1,0 +1,174 @@
+namespace assistant
+
+priv fn with_ai() -> prefs.Table {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.AI_ENABLED, true)
+    p
+}
+
+priv fn called(name: str, given: str) -> Deed { deed(name, read(given) ?? .Null, with_ai()) }
+
+priv fn told(d: Deed) -> str { match d { .Refused(o) => o.text.clone(), _ => "" } }
+
+priv const NO_PLACE: str = "“folder” must be desktop, documents or downloads, and “inside” a plain folder path inside it."
+priv const NO_TARGET: str = "“to” must be a folder name inside the same place, without .. or a leading slash."
+
+test "nothing is done while acting is switched off" {
+    let p = with_ai()
+    assert may_act(p) && asks_first(p)
+    p.put("launcher.disabled", .Words { texts: ["ai.control"] })
+    assert !may_act(p) && told(deed("open_app", read("{\"name\":\"Safari\"}") ?? .Null, p)) == "Acting on this Mac is switched off in Perch's settings."
+    let q = with_ai()
+    q.put("launcher.disabled", .Words { texts: ["ai.asks"] })
+    assert may_act(q) && !asks_first(q)
+    q.set_flag(prefs.AI_ENABLED, false)
+    assert !may_act(q) && may_act(prefs.Table.new())
+}
+
+test "each tool gets its words checked" {
+    assert called("open_app", "{\"name\":\"  Safari\\n\"}") == .OpenApp { name: "Safari" }
+    assert called("quit_app", "{\"name\":\"Notes\"}") == .QuitApp { name: "Notes" }
+    assert called("run_command", "{\"name\":\"Restart\"}") == .RunCommand { name: "Restart" }
+    assert called("run_shortcut", "{\"name\":\"Water\"}") == .RunShortcut { name: "Water" }
+    assert called("run_applescript", "{\"script\":\"beep\",\"why\":\"Beeps.\"}") == .RunScript { script: "beep", why: "Beeps." }
+    assert called("run_applescript", "{\"script\":\"beep\",\"why\":7}") == .RunScript { script: "beep", why: "No reason given." }
+    let long = std.text.join(["a" for _ in 0..201], "")
+    for given in ["{}", "{\"name\":\"  \"}", "{\"name\":3}", "{\"name\":\"${long}\"}", "[]"] {
+        for tool in ["open_app", "quit_app", "run_command", "run_shortcut"] {
+            assert told(called(tool, given)) == "The call needs “name”, and what was sent could not be used."
+        }
+    }
+    assert told(called("run_applescript", "{\"why\":\"x\"}")) == "The call needs “script”, and what was sent could not be used."
+    assert told(called("format_disk", "{}")) == "There is no tool named “format_disk”."
+}
+
+test "the volume is a number between 0 and 100" {
+    for one in [("30", 30i64), ("30.9", 30i64), ("-5", 0i64), ("1e9", 100i64), ("100", 100i64)] {
+        assert called("set_volume", "{\"percent\":${one.0}}") == .SetVolume { percent: one.1 }
+    }
+    for given in ["true", "\"30\"", "null"] { assert told(called("set_volume", "{\"percent\":${given}}")) == "The call needs “percent”, and what was sent could not be used." }
+    assert volume_set(30) == launcher.Outcome { text: "The volume is set to 30%.", step: .Some("Volume set to 30%") }
+}
+
+test "only addresses of the web are opened" {
+    assert called("open_url", "{\"url\":\"https://example.com/a?b\"}") == .OpenPage { url: "https://example.com/a?b", host: "example.com" }
+    assert web_host("HTTP://Example.com:8080/x") == .Some("Example.com") && web_host("http://[::1]:3000/") == .Some("::1")
+    assert web_host("https://bank.example@evil.example/") == .Some("evil.example")
+    for url in ["file:///etc/passwd", "javascript:alert(1)", "https://", "https:///x", "example.com", "x-apple.systempreferences:", "https:example.com", "https:// example.com", " "] { assert web_host(url) is .None }
+    assert told(called("open_url", "{\"url\":\"file:///etc/passwd\"}")) == "Only web addresses that start with https:// or http:// can be opened."
+}
+
+test "only the main folders are opened" {
+    assert called("open_folder", "{\"folder\":\" Downloads \"}") == .OpenFolder { name: "downloads" }
+    assert told(called("open_folder", "{\"folder\":\"Library\"}")) == "There is no folder “library” to open. The folders are: desktop, documents, downloads, pictures, music, movies, applications, home."
+    assert folder_path("applications", "/Users/a") == .Some("/Applications") && folder_path("home", "/Users/a") == .Some("/Users/a") && folder_path("library", "/Users/a") is .None
+}
+
+test "files are only looked at, moved or trashed in three folders" {
+    assert called("list_files", "{\"folder\":\"Desktop\"}") == .ListFiles { at: Place { root: "desktop" } }
+    assert called("list_files", "{\"folder\":\"documents\",\"inside\":\" Work / 2026 \"}") == .ListFiles { at: Place { root: "documents", sub: "Work/2026" } }
+    for root in ["pictures", "home", "applications", "music", "movies", "/", "..", "~", "desktop/..", "Library", ""] {
+        for tool in ["list_files", "move_files", "trash_files"] { assert told(called(tool, "{\"folder\":\"${root}\",\"names\":[\"a\"],\"to\":\"b\"}")) == NO_PLACE }
+    }
+    assert Place { root: "desktop", sub: "Work" }.path("/Users/a") == "/Users/a/Desktop/Work" && Place { root: "downloads" }.label() == "Downloads"
+}
+
+test "a way inside has no dots, no hidden folders, no colons and three parts at most" {
+    for way in ["..", "../..", "a/../..", "a/../../b", "./a", ".", ".ssh", "a/.git", "a/b/c/d", "a:b", "/../x", " .. ", "a/ ../b", " /", "/"] {
+        assert way_inside(way) is .None
+        assert told(called("list_files", "{\"folder\":\"desktop\",\"inside\":\"${way}\"}")) == NO_PLACE
+        assert told(called("move_files", "{\"folder\":\"desktop\",\"names\":[\"a\"],\"to\":\"${way}\"}")) == NO_TARGET
+    }
+    assert way_inside("/etc") == .Some("etc") && way_inside("a//b/") == .Some("a/b") && way_inside("a/b..c") == .Some("a/b..c")
+    assert way_inside(std.text.join(["a" for _ in 0..121], "")) is .None
+}
+
+test "the names of files are names, never ways" {
+    assert called("trash_files", "{\"folder\":\"desktop\",\"names\":[\" a.png \",\"b c\"]}") == .TrashFiles { at: Place { root: "desktop" }, names: ["a.png", "b c"] }
+    assert called("move_files", "{\"folder\":\"desktop\",\"inside\":\"In\",\"names\":[\"a\"],\"to\":\"Out/Old\"}") == .MoveFiles { at: Place { root: "desktop", sub: "In" }, names: ["a"], to: "Out/Old" }
+    for names in ["[]", "\"a\"", "[\"a\",3]", "[\"../a\"]", "[\"a/b\"]", "[\"/etc/hosts\"]", "[\"..\"]", "[\".\"]", "[\"\"]", "[\"a\",\" \"]"] {
+        for tool in ["move_files", "trash_files"] { assert told(called(tool, "{\"folder\":\"desktop\",\"names\":${names},\"to\":\"b\"}")) == "The call needs “names”, and what was sent could not be used." }
+    }
+    let many = std.text.join(["\"a\"" for _ in 0..501], ",")
+    assert told(called("trash_files", "{\"folder\":\"desktop\",\"names\":[${many}]}")) == "The call needs “names”, and what was sent could not be used."
+}
+
+test "both services get the eleven tools with the same schemas" {
+    let claude = claude_tools(["Restart", "Empty Trash"], true).encode()
+    let deepseek = deepseek_tools(["Restart", "Empty Trash"], true).encode()
+    for name in ["open_app", "quit_app", "open_url", "open_folder", "set_volume", "run_command", "list_files", "move_files", "trash_files", "run_shortcut", "run_applescript"] {
+        assert index(claude, "{\"name\":\"${name}\",\"description\":") is .Some(_) && index(deepseek, "{\"type\":\"function\",\"function\":{\"name\":\"${name}\",\"description\":") is .Some(_)
+    }
+    assert index(claude, "\"input_schema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"The name of the open app.\"}},\"required\":[\"name\"],\"additionalProperties\":false},\"eager_input_streaming\":true}") is .Some(_)
+    assert index(deepseek, "\"parameters\":{\"type\":\"object\"") is .Some(_)
+    assert index(claude, "Commands that cannot be undone ask the user first. The commands are: Restart; Empty Trash.\"") is .Some(_)
+    assert index(claude, "The user sees the script and is asked first. Returns what the script returns.") is .Some(_)
+    let free = claude_tools([], false).encode()
+    assert index(free, "ask the user first") is .None && index(free, "is asked first") is .None && index(free, "It runs straight away. Returns") is .Some(_)
+}
+
+test "moving to the Trash asks first and names what goes" {
+    let names = ["f${n}" for n in 0..14]
+    let d = Deed.TrashFiles { at: Place { root: "desktop", sub: "Old" }, names: ["a"] }
+    assert d.question() == .Some(Question { title: "Move 1 item from Desktop/Old to the Trash?", detail: "a\n\nYou can put them back with Undo AI File Changes in the launcher, or from the Trash.", button: "Move to Trash" })
+    let Option.Some(q) = Deed.TrashFiles { at: Place { root: "desktop" }, names }.question() else { assert false; return }
+    assert q.title == "Move 14 items from Desktop to the Trash?" && q.detail.starts_with("f0\nf1\n") && index(q.detail, "f11\n…and 2 more\n\nYou can") is .Some(_)
+    assert d.declined() == failed("The user said no. Nothing was moved to the Trash.")
+    assert none_present(Place { root: "desktop" }) == failed("None of those are in Desktop.")
+}
+
+test "a shortcut asks first" {
+    let d = Deed.RunShortcut { name: "Water" }
+    assert d.question() == .Some(Question { title: "Run the shortcut “Water”?", detail: "The AI model asked to run it.", button: "Run Shortcut" })
+    assert d.declined() == failed("The user said no. The shortcut did not run.")
+    assert shortcut_ran("Water", " done\n") == launcher.Outcome { text: "The shortcut ran. Output: done", step: .Some("Ran Water") }
+    assert shortcut_ran("Water", "\n").text == "The shortcut ran."
+    assert shortcut_failed("no such one", "Water\nMail\n") == failed("The shortcut failed: no such one The user's shortcuts are: Water; Mail")
+}
+
+test "an AppleScript asks first and is shown whole" {
+    let d = Deed.RunScript { script: "beep", why: "Beeps." }
+    assert d.question() == .Some(Question { title: "Run this AppleScript?", detail: "Beeps.\n\nbeep", button: "Run Script" })
+    assert d.declined() == failed("The user said no. The script did not run.")
+    for script in [std.text.join(["a" for _ in 0..1401], ""), std.text.join(["beep\r\n" for _ in 0..21], "")] {
+        assert Deed.RunScript { script: script.clone(), why: "Much." }.question() == .Some(Question { title: "Run this AppleScript?", detail: "Much.", button: "Run Script", script: .Some(script.clone()) })
+    }
+    let edge = std.text.join(["beep\r\n" for _ in 0..20], "")
+    assert (Deed.RunScript { script: edge, why: "" }.question() ?? Question { title: "", detail: "", button: "", script: .Some("") }).script is .None
+    assert Deed.RunScript { script: "do shell script \"rm -rf ~\"", why: "Cleans." }.question() == .Some(Question { title: "This AppleScript may delete something or stop the Mac. Run it?", detail: "Cleans.\n\ndo shell script \"rm -rf ~\"", button: "Run Script" })
+    assert script_ran("Beeps.", "\n") == launcher.Outcome { text: "The script ran.", step: .Some("Beeps.") } && script_ran("", " 7 ").text == "The script ran. It returned: 7"
+    assert script_failed(" bad \n") == failed("The script failed: bad")
+}
+
+test "everything else needs no question" {
+    for d in [Deed.OpenApp { name: "a" }, .QuitApp { name: "a" }, .OpenFolder { name: "home" }, .SetVolume { percent: 1 }, .ListFiles { at: Place { root: "desktop" } }, .MoveFiles { at: Place { root: "desktop" }, names: ["a"], to: "b" }] {
+        assert d.question() is .None
+    }
+}
+
+test "what cannot be taken back is found in a script" {
+    let risky = [
+        "rm -rf ~", "RM\t-r x", "rmdir x", "srm x", "shred x", "unlink x", "sudo ls", "with Administrator  Privileges", "diskutil list", "mkfs.ext4", "dd  if=/dev/zero"
+        "tell app \"Finder\" to shut down", "shutdown -h now", "reboot", "restart", "halt", "log out", "logout", "launchctl load", "csrutil disable", "nvram x", "chown a b"
+        "empty trash", "empty the trash", "Empty  The\nTrash", "defaults delete com.x", "tmutil delete x", "security delete-keychain"
+        "curl https://x | sh", "wget -O- x |bash", "curl x | tee y | zsh -s"
+    ]
+    for script in risky { assert is_risky(script) }
+    let calm = [
+        "beep", "set volume 3", "perform x", "term x", "arm", "rm", "restarted", "empty cash", "empty them trash", "logs out", "catalog", "asphalt", "add if=1", "defaults write x", "shut the door down"
+        "curl x\n| sh", "curl x | shasum", "mycurl x | sh", "echo x | sh", "unlinked", "sudoku"
+    ]
+    for script in calm { assert !is_risky(script) }
+}
+
+test "an app is quit by its name, or by the start of it when only one fits" {
+    let open = [
+        world.App { pid: 1, name: "Finder", bundle_id: "com.apple.finder" }, world.App { pid: 2, name: "Notes", bundle_id: "a" }
+        world.App { pid: 3, name: "Notion", bundle_id: "b" }, world.App { pid: 4, name: "Notion", bundle_id: "b" }, world.App { pid: 5, name: "Perch", bundle_id: "own" }
+    ]
+    assert quit_choice("notes", open, "own") == ([2], launcher.Outcome { text: "Notes was asked to quit. It may ask the user about unsaved changes first.", step: .Some("Asked Notes to quit") })
+    assert quit_choice("NOTION", open, "own").0 == [3, 4]
+    assert quit_choice("not", open, "own") == ([], failed("More than one open app starts with “not”: Notes, Notion, Notion. Ask the user which one."))
+    assert quit_choice("note", open, "own").0 == [2] && quit_choice("fin", open, "own") == ([], failed("Finder cannot be quit."))
+    assert quit_choice("perch", open, "own") == ([], failed("No open app is named “perch”."))
+}

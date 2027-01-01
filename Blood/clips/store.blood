@@ -1,0 +1,148 @@
+/// The history on disk: `Clips/index.json` in Perch's folder in Application Support, with the pictures
+/// and the long texts as files beside it. The Swift app reads and writes the same files.
+namespace clips
+
+pub const FOLDER: str = "Clips"
+pub const INDEX: str = "index.json"
+
+/// Seconds from 1970 to 2001, where the dates in the file start.
+const FIRST_DAY: f64 = 978_307_200.0
+
+/// A clip as the file has it. What is not there is left out of the file, as the Swift app does.
+@derive(std.Json)
+priv struct SavedClip {
+    id: str
+    kind: str
+    @std.Json(omit_empty)
+    text: Option<str> = .None
+    @std.Json(omit_empty)
+    full: Option<str> = .None
+    @std.Json(omit_empty)
+    paths: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    image: Option<str> = .None
+    @std.Json(omit_empty)
+    app: Option<str> = .None
+    date: f64
+    pinned: bool
+    @std.Json(omit_empty)
+    folder: Option<str> = .None
+    @std.Json(omit_empty)
+    title: Option<str> = .None
+    @std.Json(omit_empty)
+    preview: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct SavedIndex { clips: Vec<SavedClip>, folders: Vec<str> }
+
+/// What the file holds.
+@derive(Eq, Show)
+pub struct Stored {
+    pub clips: Vec<Clip> = []
+    pub folders: Vec<str> = []
+    /// Something was too old and went out: the index has to be written again.
+    pub changed: bool = false
+}
+
+pub fn clips_dir(perch: str) -> str { "${perch}/${FOLDER}" }
+
+priv fn name_of(k: launcher.ClipKind) -> str {
+    match k { .Text => "text", .Code => "code", .Link => "link", .Color => "color", .File => "file", .Image => "image", .Screenshot => "screenshot" }
+}
+
+priv fn kind_of(name: str) -> Option<launcher.ClipKind> {
+    for k in [launcher.ClipKind.Text, .Code, .Link, .Color, .File, .Image, .Screenshot] { if name_of(k) == name { return .Some(k) } }
+    .None
+}
+
+/// The history in the text of a file, or nothing when this version cannot read it.
+pub fn read_index(json: str) -> Option<Stored> {
+    let all = std.json.decode<SavedIndex>(json) catch { _ => return .None }
+    let clips: Vec<Clip> = []
+    for s in all.clips {
+        let .Some(kind) = kind_of(s.kind) else { return .None }
+        clips.push(Clip {
+            id: s.id.clone(), kind, text: s.text.clone(), full: s.full.clone(), paths: s.paths.clone(), image: s.image.clone(), app: s.app.clone()
+            date: s.date + FIRST_DAY, pinned: s.pinned, folder: s.folder.clone(), title: s.title.clone(), preview: s.preview.clone()
+        })
+    }
+    .Some(Stored { clips, folders: all.folders.clone() })
+}
+
+pub fn index_text(clips: [Clip], folders: [str]) -> str {
+    std.json.encode(SavedIndex {
+        clips: [SavedClip {
+            id: c.id.clone(), kind: name_of(c.kind), text: c.text.clone(), full: c.full.clone(), paths: c.paths.clone(), image: c.image.clone(), app: c.app.clone()
+            date: c.date - FIRST_DAY, pinned: c.pinned, folder: c.folder.clone(), title: c.title.clone(), preview: c.preview.clone()
+        } for c in clips]
+        folders: [f.clone() for f in folders]
+    })
+}
+
+/// Whether Perch names its own long texts so. Nothing else in the folder is ever taken for a leftover.
+priv fn is_long_text(name: str) -> bool {
+    if !name.ends_with(".txt") || name.len() != 40 { return false }
+    let _ = std.Uuid.parse(name[0..36]) catch { _ => return false }
+    true
+}
+
+/// Reads the history in `dir`, without what is too old, and deletes the files of what went out. A file
+/// that this version cannot read is moved aside, never written over.
+pub fn load(dir: str, now: f64) -> Stored needs { std.sys.Fs } {
+    let path = "${dir}/${INDEX}"
+    let there = std.sys.Fs.exists(path) catch { _ => false }
+    if !there { return Stored {} }
+    let json = std.sys.Fs.read_text(path) catch { _ => "" }
+    let .Some(stored) = read_index(json) else {
+        std.sys.Fs.rename(path, "${dir}/index-unreadable-${now.to_i64()}.json") catch { _ => {} }
+        return Stored {}
+    }
+    let before = stored.clips.len()
+    let gone = trim(mut stored.clips, now)
+    stored.changed = stored.clips.len() != before
+    remove(dir, gone)
+    // A long text is written before its clip. If Perch ended in between, no clip names the file, and
+    // nothing else would ever remove it.
+    for e in std.sys.Fs.list(dir) catch { _ => [] } {
+        if is_long_text(e.name) && !stored.clips.any({ c => c.full is .Some(f) && f == e.name }) { remove(dir, [e.name.clone()]) }
+    }
+    stored
+}
+
+/// Writes the index in one step. The file is for this person alone from its first byte on.
+pub fn save(dir: str, json: str) -> bool needs { std.sys.Fs } { keep_file(dir, INDEX, std.bytes.of_str(json)) }
+
+/// Writes a file that only this person may read.
+pub fn keep_file(dir: str, name: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    let file = std.sys.AtomicFile.create("${dir}/${name}", 0o600u32) catch { _ => return false }
+    file.write_all(bytes) catch { _ => { std.sys.AtomicFile.abort(move file); return false } }
+    std.sys.AtomicFile.commit(move file) catch { _ => return false }
+    true
+}
+
+/// Deletes files of Perch's own in its folder. A name that leads anywhere else is passed over.
+pub fn remove(dir: str, names: [str]) needs { std.sys.Fs } {
+    for n in names {
+        if n == "" || n == INDEX || n.contains("/") || n.starts_with(".") { continue }
+        std.sys.Fs.remove("${dir}/${n}") catch { _ => {} }
+    }
+}
+
+/// All of a text, also when the list has only its beginning. Nothing when its file is gone.
+pub fn whole_text(dir: str, c: Clip) -> Option<str> needs { std.sys.Fs } {
+    let .Some(name) = c.full else { return .Some(c.text.clone() ?? "") }
+    let text = std.sys.Fs.read_text("${dir}/${name}") catch { _ => return .None }
+    .Some(text)
+}
+
+/// The file among `names` with the same bytes as `mine`, one of the texts that begin the same.
+pub fn same_file(dir: str, mine: str, names: [str]) -> Option<str> needs { std.sys.Fs } {
+    let new = std.sys.Fs.read("${dir}/${mine}") catch { _ => return .None }
+    for n in names {
+        let old = std.sys.Fs.read("${dir}/${n}") catch { _ => continue }
+        if old == new { return .Some(n.clone()) }
+    }
+    .None
+}

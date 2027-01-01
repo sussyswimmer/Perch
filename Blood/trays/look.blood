@@ -1,0 +1,35 @@
+/// When the trays have to look again. Between two looks nothing runs.
+namespace trays
+
+/// The next time something changes by itself, or None.
+pub fn State.next_look(s: State, p: prefs.Table, w: world.World) -> Option<f64> {
+    let now = w.now()
+    let times: Vec<f64> = []
+    let seen = !w.asleep && !w.locked
+    let beside = seen && p.flag(prefs.NOTCH_ENABLED)
+    if s.countdown.running {
+        times.push(s.countdown.ends_at)
+        if (seen && w.tab == .Some("timer")) || (beside && p.flag(prefs.NOTCH_SHOW_TIMER)) { times.push(next_figure(s.countdown.ends_at, now)) }
+    }
+    if s.sleep.active && !s.sleep.with_track {
+        times.push(s.sleep.ends_at)
+        if beside { times.push(next_figure(s.sleep.ends_at, now)) }
+    }
+    if s.fade is .Some(f) { times.push(f.at) }
+    if s.film.running && beside { times.push(s.film.began_at + (now - s.film.began_at).floor() + 1.0) }
+    if sees_inputs(w) { times.push(s.sound.looked_at + LOOK_EVERY) }
+    if s.shelf.said != "" { times.push(s.shelf.said_until) }
+    if !w.demo && s.sessions_change(now) is .Some(at) { times.push(at) }
+    let first: Option<f64> = .None
+    for t in times { if first is .Some(f) && f <= t { continue } else { first = .Some(t) } }
+    first
+}
+
+/// When the seconds left, rounded up, are one less.
+priv fn next_figure(ends_at: f64, now: f64) -> f64 { let left = ends_at - now; ends_at - (left.ceil() - 1.0) + 0.003 }
+
+/// The one timer there is. Call it wherever the windows of the app are set up.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    let .Some(at) = s.next_look(p, w) else { return }
+    sh.every("trays", std.time.millis(std.f64.max(1.0, ((at - w.now()) * 1000.0).ceil()).to_i64()), wrap(.Tick))
+}

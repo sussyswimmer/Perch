@@ -1,0 +1,18 @@
+/// The tiles on disk: `notch.json` in Perch's folder in Application Support.
+namespace notch
+
+/// Reads the tiles. Without a file the panel has none, and shows its add button.
+pub fn load(dir: str, is_zone: |str| -> bool) -> Msg needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$dir/$FILE") catch { _ => "" }
+    let found = read(text, { z => is_zone(z) })
+    .Loaded { tiles: move found.tiles, text: if found.changed { text } else { "" } }
+}
+
+/// Writes the tiles in one step. `before` is the file as it was when reading it changed something, or
+/// nothing: it is kept beside the new one.
+pub fn save(dir: str, text: str, before: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    if before != "" { layout.keep(dir, before, [COPY]) }
+    std.sys.Fs.write_atomic("$dir/$FILE", std.bytes.of_str(text)) catch { _ => return false }
+    true
+}

@@ -1,0 +1,296 @@
+/// What the players do through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+///
+/// What an app's sound runs through lives in a box that the worker and the loop share, so that the loop
+/// can give every app its sound back as Perch ends, whatever the worker is at.
+namespace players_mac
+
+/// `std.Unsafe` stands beside it, for the taps and for the space above the lock screen.
+pub layer Loop = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Desk, std.sys.Fs, KeyCalls }
+
+/// The marks of the notes.
+const FADED: u32 = 1
+const SESSION: u32 = 2
+const DEVICES: u32 = 3
+const KEY: u32 = 4
+
+/// The name the floating player's place is kept under, as in the Swift app.
+priv const FRAME: str = "PerchFloatingPlayer"
+/// Above the menu bar.
+priv const PLAYER_LEVEL: i64 = mac_menus.LEVEL_MAIN_MENU + 2
+/// The media keys are asked for again after so many seconds when macOS refused them.
+priv const TRY_AGAIN: f64 = 5.0
+
+/// The full screen player's window.
+@derive(Copy, Eq, Show)
+struct Big { host: u64 = 0, frame: Option<mac_menus.Area> = Option.None, shown: bool = false }
+
+/// The floating player's window. `sent` is the last time it was sent somewhere that was followed.
+@derive(Copy, Eq, Show)
+struct Small { host: u64 = 0, sent: u32 = 0, carried: bool = false }
+
+/// The card's window. `above`: it lies in the space above the lock screen. `refused`: macOS did not take it there.
+@derive(Copy, Eq, Show)
+struct Card { host: u64 = 0, frame: Option<mac_menus.Area> = Option.None, shown: bool = false, above: bool = false, refused: bool = false }
+
+pub struct Hands {
+    big: Big = Big {}
+    small: Small = Small {}
+    card: Card = Card {}
+    /// The place above the lock screen. It is made once, when the card first needs it.
+    space: Option<mac_menus.LockSpace> = Option.None
+    sessions: Option<mac_menus.Watch> = Option.None
+    devices: Vec<mac_sound.Watch> = []
+    keys: Option<mac_input.Line> = Option.None
+    keys_tried: f64 = -1000.0
+    /// The box with what Perch holds of the sound, or 0.
+    taken: u64 = 0
+}
+
+pub enum Job {
+    Read { taken: u64, voices: bool }
+    Steps { taken: u64, steps: Vec<players.Step> }
+    Use { taken: u64, output: bool, id: u32 }
+    Mic { taken: u64 }
+    /// `now` is the picture the display shows, read before anything changes.
+    Draw { display: u32, cover: world.Held, w: f64, h: f64, file: str, now: Option<str> }
+    Prune { folder: str, file: str }
+    ShutMusic { pid: i32 }
+}
+
+pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut _out: mac.Out<players.Msg, Job>) -> Hands needs { Loop, std.Unsafe } {
+    let h = Hands {}
+    if w.demo { return h }
+    h.taken = new_box()
+    h.devices = mac_sound.watch_devices(door.box, door.tag(DEVICES))
+    h
+}
+
+/// Brings what macOS shows in line with what the players say. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: players.State, p: prefs.Table, w: world.World, door: mac.Door, host: |players.Win| -> u64, mut out: mac.Out<players.Msg, Job>) needs { Loop, std.Unsafe } {
+    h.keep_big(s, if s.big is .Some(_) { host(.Player) } else { 0 }, door, mut out)
+    h.keep_small(s, w, if s.float is .Some(_) { host(.Float) } else { 0 }, mut out)
+    h.keep_card(s, p, w, if s.shows_lock(p, w) { host(.Lock) } else { 0 }, door, mut out)
+    h.keep_sessions(p.flag(prefs.LOCK_SCREEN_MUSIC) && !w.demo, door, mut out)
+    h.keep_keys(players.listens(p, w), w.now(), door)
+}
+
+/// `Shared`, `Watch`, `Act`, `LoadQueue` and `Menu` are for the app, which answers them itself.
+pub fn take(mut h: Hands, ask: players.Ask, _s: players.State, _p: prefs.Table, w: world.World, _door: mac.Door, _host: |players.Win| -> u64, mut out: mac.Out<players.Msg, Job>) needs { Loop, std.Unsafe } {
+    match ask {
+        .Carry => h.small.carried = h.small.host != 0 && mac_menus.carry_window(h.small.host)
+        .DrawWallpaper { display, cover, w: wide, h: high, file } => {
+            let now: Option<str> = if mac_screen.wallpaper_of(display) is .Some(one) { .Some(one.path) } else { .None }
+            out.long.push(.Draw { display, cover, w: wide, h: high, file: file.clone(), now })
+        }
+        .SetWallpaper { display, file } => if !w.demo {
+            let _ = mac_screen.set_wallpaper(display, mac_screen.Wallpaper { path: file.clone() })
+            out.jobs.push(.Prune { folder: players.wall_folder(w), file: file.clone() })
+        }
+        .RestoreWallpaper { file } => if !w.demo {
+            let found = std.sys.Fs.exists(file) catch { _ => false }
+            if found { for d in mac_screen.display_numbers() { let _ = mac_screen.set_wallpaper(d, mac_screen.Wallpaper { path: file.clone() }) } }
+            out.heard.push(.WentBack { file: file.clone(), found })
+        }
+        _ => if job_of(ask, h.taken, w.demo) is .Some(job) { out.jobs.push(move job) }
+    }
+}
+
+/// The worker's part of a wish. In the demo nothing of this Mac's sound is read or touched, and no app is
+/// told to quit.
+fn job_of(ask: players.Ask, taken: u64, demo: bool) -> Option<Job> {
+    if demo { return .None }
+    if ask is .ShutMusic { pid } { return .Some(.ShutMusic { pid }) }
+    if taken == 0 { return .None }
+    match ask {
+        .Read { voices } => .Some(.Read { taken, voices })
+        .Steps(steps) => .Some(.Steps { taken, steps: steps.clone() })
+        .Use { output, id } => .Some(.Use { taken, output, id })
+        .Mic => .Some(.Mic { taken })
+        _ => .None
+    }
+}
+
+pub fn note(mut _h: Hands, n: mac.Note, _s: players.State, _w: world.World, door: mac.Door, mut out: mac.Out<players.Msg, Job>) {
+    if n.kind != .Job || n.area() != door.area { return }
+    match n.mark() {
+        SESSION => if told(mac_menus.event_of(n)) is .Some(msg) { out.heard.push(move msg) }
+        DEVICES => out.heard.push(.Devices { list: n.a == mac_sound.DEVICES.to_i64() })
+        KEY => out.heard.push(.MediaKey)
+        _ => {}
+    }
+}
+
+/// What a message of macOS means to the card on the lock screen.
+fn told(e: Option<mac_menus.Event>) -> Option<players.Msg> {
+    match e {
+        .Some(.SaverStarted) => .Some(.Saver(true))
+        .Some(.SaverStopped) => .Some(.Saver(false))
+        .Some(.SessionLeft) => .Some(.Session(false))
+        .Some(.SessionBack) => .Some(.Session(true))
+        _ => .None
+    }
+}
+
+/// Puts everything back: the apps' sound, the microphone and the devices that Perch changed.
+pub fn end(mut h: Hands, s: players.State) needs { Loop, std.Unsafe } {
+    if h.keys is .Some(line) { line.stop() }
+    h.keys = .None
+    if h.sessions is .Some(one) { one.stop() }
+    h.sessions = .None
+    mac_sound.unwatch_all(h.devices)
+    h.devices = []
+    if h.taken != 0 {
+        let undo = s.mix.undo.clone()
+        // The worker knows best what it muted: its message may still be on the way.
+        if give_back(h.taken, { mut r => mac_sound.close_route(mut r) }) is .Some(mic) { undo.mic = if mic == "" { .None } else { .Some(mic) } }
+        restore(undo)
+        h.taken = 0
+    }
+    if h.space is .Some(space) { space.remove() }
+    h.space = .None
+}
+
+/// The full screen player: over the menu bar, with the keys, and faded in and out.
+priv fn Hands.keep_big(mut h: Hands, s: players.State, host: u64, door: mac.Door, mut out: mac.Out<players.Msg, Job>) needs { Loop } {
+    if host != h.big.host {
+        h.big = Big { host }
+        if host != 0 {
+            let _ = mac_menus.set_entrance(host, .None)
+            let _ = mac_menus.set_level(host, PLAYER_LEVEL)
+            let _ = mac_menus.set_spaces(host, mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+            let _ = mac_menus.set_takes_keys(host, true)
+            let _ = mac_menus.set_hides_when_inactive(host, false)
+            let _ = mac_menus.set_movable(host, false, false)
+            let _ = mac_menus.set_shadow(host, false)
+            let _ = mac_menus.set_alpha(host, 0.0)
+        }
+    }
+    let .Some(b) = s.big else { return }
+    let stays = b.gone_at == 0.0
+    if host == 0 { out.again = out.again || stays; return }
+    let to = area(b.frame)
+    if h.big.frame != .Some(to) {
+        h.big.frame = .Some(to)
+        let _ = mac_menus.set_frame(host, to)
+    }
+    // Opened again while it fades, it is the same window, but the players want to hear of it once more.
+    if !s.is_dressed(.Player) { out.heard.push(.Dressed(.Player)) }
+    if stays == h.big.shown { return }
+    if stays && (!s.is_dressed(.Player) || !mac_menus.is_showing(host)) { out.again = true; return }
+    h.big.shown = stays
+    if stays {
+        mac_menus.activate_perch()
+        let _ = mac_menus.front_with_keys(host)
+    }
+    fade(host, if stays { 1.0 } else { 0.0 }, if stays { 0.22 } else { 0.18 }, door)
+}
+
+/// The floating player: over the other windows, on every space, where it was the last time.
+priv fn Hands.keep_small(mut h: Hands, s: players.State, w: world.World, host: u64, mut out: mac.Out<players.Msg, Job>) needs { Loop } {
+    if host != h.small.host {
+        h.small = Small { host }
+        if host != 0 {
+            let _ = mac_menus.set_level(host, mac_menus.LEVEL_FLOATING)
+            let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.WITH_FULL_SCREEN)
+            let _ = mac_menus.set_non_activating(host, true)
+            let _ = mac_menus.set_takes_keys(host, true)
+            let _ = mac_menus.set_keys_if_needed(host, true)
+            let _ = mac_menus.set_hides_when_inactive(host, false)
+            let _ = mac_menus.set_shadow(host, true)
+        }
+    }
+    let .Some(f) = s.float else { return }
+    if host == 0 { out.again = true; return }
+    let first = h.small.sent == 0
+    if f.sent != h.small.sent {
+        h.small.sent = f.sent
+        let kept: Option<place.Rect> = Option.None
+        if !first || mac_menus.recall_frame(host, FRAME) { if mac_menus.frame_of(host) is .Some(a) { kept = .Some(rect(a)) } }
+        let _ = mac_menus.set_frame(host, area(players.float_frame(f.spot, kept, w.key_display(), w.displays)))
+        let _ = if first { mac_menus.remember_frame(host, FRAME) } else { mac_menus.bring_front(host) }
+    }
+    if !s.is_dressed(.Float) { out.heard.push(.Dressed(.Float)) }
+    if h.small.carried {
+        // macOS moves the window and says nothing when it is let go.
+        if mac_input.button_held() { out.again = true; return }
+        h.small.carried = false
+        if mac_menus.frame_of(host) is .Some(a) {
+            let to = area(players.in_sight(rect(a), w.key_display(), w.displays))
+            if to != a { let _ = mac_menus.set_frame(host, to) }
+        }
+    }
+}
+
+/// The card: in a space above the lock screen, or over the desktop for a look at it. Perch gives it no
+/// key and no password field ever lies under it.
+priv fn Hands.keep_card(mut h: Hands, s: players.State, p: prefs.Table, w: world.World, host: u64, door: mac.Door, mut out: mac.Out<players.Msg, Job>) needs { Loop, std.Unsafe } {
+    if host != h.card.host {
+        h.card = Card { host }
+        if host != 0 {
+            let _ = mac_menus.set_entrance(host, .None)
+            let _ = mac_menus.set_level(host, mac_menus.LEVEL_SCREEN_SAVER)
+            let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+            let _ = mac_menus.set_non_activating(host, true)
+            let _ = mac_menus.set_takes_keys(host, false)
+            let _ = mac_menus.set_hides_when_inactive(host, false)
+            let _ = mac_menus.set_shadow(host, false)
+            let _ = mac_menus.set_movable(host, false, false)
+            let _ = mac_menus.set_without_login(host, true)
+            let _ = mac_menus.set_alpha(host, 0.0)
+        }
+    }
+    if !s.shows_lock(p, w) { return }
+    if host == 0 { out.again = true; return }
+    let to = area(players.lock_place(p, w))
+    if h.card.frame != .Some(to) {
+        h.card.frame = .Some(to)
+        let _ = mac_menus.set_frame(host, to)
+    }
+    if !s.is_dressed(.Lock) { out.heard.push(.Dressed(.Lock)) }
+    if h.card.refused || h.card.shown && (h.card.above || !w.locked) { return }
+    if !s.is_dressed(.Lock) || !mac_menus.is_showing(host) { out.again = true; return }
+    if w.locked && !h.card.above {
+        if h.space is .None { h.space = mac_menus.make_lock_space() }
+        h.card.above = if h.space is .Some(space) { space.adopt(host) } else { false }
+        // Without that space the card would lie unseen behind the lock screen.
+        if !h.card.above { h.card.refused = true; out.heard.push(.NoLock); return }
+    }
+    if !h.card.shown {
+        h.card.shown = true
+        fade(host, 1.0, 0.3, door)
+    }
+}
+
+/// Listens for the screen saver and for another user, while there is a card that has to know.
+priv fn Hands.keep_sessions(mut h: Hands, on: bool, door: mac.Door, mut out: mac.Out<players.Msg, Job>) needs { Loop } {
+    if on == (h.sessions is .Some(_)) { return }
+    if h.sessions is .Some(one) {
+        one.stop()
+        h.sessions = .None
+        // What was true when nobody listens any more would stay true for ever.
+        out.heard.push(.Saver(false))
+        out.heard.push(.Session(true))
+        return
+    }
+    h.sessions = .Some(mac_menus.watch_mac([mac_menus.Event.SessionLeft, .SessionBack, .SaverStarted, .SaverStopped], door.tag(SESSION), door.box))
+}
+
+/// Listens for the media keys while Music is to stay shut. Without the Accessibility permission there is
+/// no tap; it is asked for again now and then, when something else wakes the loop.
+priv fn Hands.keep_keys(mut h: Hands, on: bool, now: f64, door: mac.Door) needs { Loop } {
+    if h.keys is .Some(line) {
+        if on && line.running() { return }
+        line.stop()
+        h.keys = .None
+    }
+    if !on || (now - h.keys_tried).abs() < TRY_AGAIN { return }
+    h.keys_tried = now
+    h.keys = mac_input.Line.start(mac.mask([mac.SYSTEM_KEY]), "Perch media keys", KeyCalls.body(), packed(door.box, door.tag(KEY)))
+}
+
+priv fn fade(host: u64, to: f64, seconds: f64, door: mac.Door) needs { Loop } {
+    let _ = mac_menus.glide(host, mac_menus.Glide { alpha: .Some(to), seconds }, door.tag(FADED), door.box)
+}
+
+fn area(r: place.Rect) -> mac_menus.Area { mac_menus.Area { x: r.x, y: r.y, width: r.w, height: r.h } }
+fn rect(a: mac_menus.Area) -> place.Rect { place.Rect { x: a.x, y: a.y, w: a.width, h: a.height } }

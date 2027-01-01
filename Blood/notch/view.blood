@@ -1,0 +1,196 @@
+/// The notch panel on every display, and the same panel as a window of its own.
+///
+/// The window of a display is as wide as the display and never changes its size. The shape in it does:
+/// a pill at rest, a little larger for a notice, and the panel when it is open.
+namespace notch
+
+/// The panel as a window of its own: its margin above the toolbar, the toolbar, the tiles, the margin.
+pub const LOOSE: ui.Size = ui.Size { w: 780.0, h: 168.0 }
+const LOOSE_TOP: f32 = 4.0
+
+/// The corner of the open panel, of a notice under a camera housing, and of the panel as a window.
+const ROUND: f32 = 16.0
+/// What grows when the pointer comes to a pill that opens on a click.
+const SWELL: f64 = 20.0
+
+pub const BLACK: film.Ground = film.Ground { color: film.BLACK }
+
+@derive(Copy, Eq, Show)
+pub enum Win {
+    /// The panel of the display with this id.
+    Panel(u32)
+    /// The panel as a window of its own.
+    Loose
+}
+
+/// A panel for every display that has one, and the timers while something is on its way.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if !s.hidden {
+        for d in panels(p, w) {
+            let at = geometry(d, p).window(d.frame)
+            let kind = runner.WindowKind.OverlayHud {
+                size: ui.Size { w: at.w.to_f32(), h: at.h.to_f32() }, origin: .Some(runner.Point.new(at.x.to_f32(), at.y.to_f32()))
+                visible: s.dressed.contains(d.id) || w.demo
+            }
+            sh.window_with(win(.Panel(d.id)), "Perch panel", runner.WindowSpec { kind, theme: .Dark })
+        }
+    }
+    if s.detached {
+        let kind = runner.WindowKind.FloatingPanel { size: LOOSE, min: .Some(LOOSE), visible: s.loose_dressed || w.demo }
+        sh.window_with(win(.Loose), "Perch", runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.Attach))
+    }
+    if s.alarm.at != 0.0 {
+        let wait = ((s.alarm.at - s.alarm.from) * 1000.0).ceil().max(1.0)
+        sh.every("notch ${s.alarm.number}", std.time.millis(wait.to_i64()), wrap(.Due))
+    }
+    if s.notice is .Some(n) && n.said is .Blocked { .. } && !panels(p, w).is_empty() { sh.every("notch clock", std.time.millis(1000), wrap(.Second)) }
+}
+
+/// Where the tab lies that is shown now: its window, and its place in it from the window's upper left
+/// corner. For a feature that takes the files dropped on its own tab.
+pub fn State.tab_at(s: State, p: prefs.Table, w: world.World) -> Option<(Win, place.Rect)> {
+    if !s.hidden && s.open is .Some(id) && display_of(id, p, w) is .Some(d) {
+        let g = geometry(d, p)
+        let (r, at) = (g.shape(d.frame, .Open, activity(w)), g.window(d.frame))
+        let over = g.top() + g.bar() + BAR_GAP
+        return .Some((.Panel(id), place.Rect { x: r.x - at.x + INSET, y: at.far() - r.far() + over, w: r.w - INSET * 2.0, h: r.h - over - INSET }))
+    }
+    if !s.detached { return .None }
+    let over = LOOSE_TOP.to_f64() + TOOLBAR + BAR_GAP
+    .Some((.Loose, place.Rect { x: INSET, y: over, w: LOOSE.w.to_f64() - INSET * 2.0, h: LOOSE.h.to_f64() - over - INSET }))
+}
+
+/// The height of what stands beside the pill of a display: the timer's ring, the signs.
+pub fn pill_side(win: Win, p: prefs.Table, w: world.World) -> f64 {
+    if win is .Panel(id) && display_of(id, p, w) is .Some(d) { side(geometry(d, p)) } else { side(Geometry {}) }
+}
+
+fn side(g: Geometry) -> f64 { (g.pill_h - 10.0).max(12.0) }
+
+/// Draws one window. `tile` draws a tile with the face it is given, `tab` every tab but the one with the
+/// tiles, 112 high, and `beside` what runs beside the pill: the name of a `world.Live` and whether it is
+/// the left side.
+pub fn draw<M: std.Storable>(
+    win: Win, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M
+    tile: |layout.Tile, film.Tile, mut ui.View<M>| -> (), tab: |str, mut ui.View<M>| -> (), beside: |str, bool, mut ui.View<M>| -> ()
+) {
+    match win {
+        .Panel(id) => if display_of(id, p, w) is .Some(d) {
+            s.panel(d, p, w, pics, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }, { n, mut v => tab(n, mut v) }, { n, l, mut v => beside(n, l, mut v) })
+        }
+        .Loose => s.loose(p, w, pics, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }, { n, mut v => tab(n, mut v) })
+    }
+}
+
+/// Places what is in `v` that far from the upper left corner.
+fn at(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, specified: true } } }
+
+fn fixed(w: f64, h: f64) -> ui.Box { ui.Box { w: .Fixed { pt: w.to_f32() }, h: .Fixed { pt: h.to_f32() } } }
+
+fn same(duration: f32, bounce: f32) -> motion.Token {
+    motion.Token { enter: motion.Spring { duration, bounce }, exit: motion.Spring { duration, bounce } }
+}
+
+priv fn State.panel<M: std.Storable>(
+    s: State, d: place.Display, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M
+    tile: |layout.Tile, film.Tile, mut ui.View<M>| -> (), tab: |str, mut ui.View<M>| -> (), beside: |str, bool, mut ui.View<M>| -> ()
+) {
+    let g = geometry(d, p)
+    let a = activity(w)
+    let showing = s.showing(d.id)
+    let (wide, high) = g.size(showing, a)
+    // A pill that opens on a click swells a little when the pointer arrives. One that opens by itself
+    // stays still, so a pointer that only brushes past moves nothing.
+    let swells = showing == .Closed && s.hovering && s.near == .Some(d.id) && !p.flag(prefs.NOTCH_OPEN_ON_HOVER) && !w.still
+    let to_w = if swells { wide + SWELL } else { wide }
+    let to_h = if swells { high + (if g.housing { 6.0 } else { 4.0 }) } else { high }
+    // One spring opens the panel and closes it. A notice comes a little faster.
+    let pace = if w.still { same(0.12, 0.0) } else if showing is .Notice { .. } { same(0.35, 0.14) } else { same(0.38, 0.18) }
+    let shape = Shape {
+        w: v.spring("w", to_w.to_f32(), pace).max(1.0), h: v.spring("h", to_h.to_f32(), pace).max(1.0)
+        round: v.spring("round", g.radius(showing, to_h).to_f32(), pace).max(0.0), ear: v.spring("ear", g.ear(showing).to_f32(), pace).max(0.0)
+        edge: v.spring("edge", if showing == .Closed { 0.0 } else { 1.0 }, same(0.2, 0.0)).clamp(0.0, 1.0)
+        shade: v.spring("shade", if showing == .Open { 1.0 } else { 0.0 }, same(0.38, 0.0)).clamp(0.0, 1.0), housing: g.housing
+    }
+    // What the open panel holds fades in once the shape is on its way.
+    let seen = ((v.spring("seen", if showing == .Open { 1.0 } else { 0.0 }, same(0.4, 0.0)) - 0.3) / 0.7).clamp(0.0, 1.0)
+    let shift = v.spring("shift", g.shift(showing, a).to_f32(), pace)
+    let canvas = g.window(d.frame)
+    if p.flag(prefs.NOTCH_DIM) && shape.shade > 0.0 { dim(shape.shade, canvas.h.to_f32(), mut v) }
+    v.col("place", at((canvas.w.to_f32() - shape.w) / 2.0 + shift, g.gap.to_f32())) { mut v =>
+        v.stack("shape", ui.Box { w: .Fixed { pt: shape.w }, h: .Fixed { pt: shape.h } }) { mut v =>
+            shape.ground(mut v)
+            v.row("inside", ui.Box { w: .Fill, h: .Fill, justify: .Center, style: v.style(shape.cut()) }) { mut v =>
+                match showing {
+                    .Closed => {
+                        v.row("pill", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { fade_enter: true }) }) { mut v => pill(g, a, w, mut v, { n, l, mut v => beside(n, l, mut v) }) }
+                        v.on_click(wrap(.Press { display: d.id }))
+                        v.describe_label("Perch panel")
+                    }
+                    .Notice { .. } => if s.notice is .Some(n) {
+                        let top: f32 = if g.housing { g.pill_h.to_f32() } else { 0.0 }
+                        v.col("notice ${n.number}", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fill, pad: ui.Insets { top, specified: true }, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+                            n.said.draw(wide.to_f32(), w, pics, mut v)
+                        }
+                        v.on_click(wrap(.Answer))
+                    }
+                    .Open => {
+                        let pad = ui.Insets { left: INSET.to_f32(), top: g.top().to_f32(), right: INSET.to_f32(), bottom: INSET.to_f32(), specified: true }
+                        v.col("open", ui.Box { pad, gap: BAR_GAP.to_f32(), style: v.style(ui.Style { opacity: seen }), ..fixed(wide, high) }) { mut v =>
+                            s.toolbar(.Panel(d.id), if g.housing { .Some(g.pill_w) } else { .None }, g.bar(), BLACK, p, mut v, { move m => wrap(move m) })
+                            s.page(p, w, BLACK, pics, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }, { n, mut v => tab(n, mut v) })
+                        }
+                    }
+                }
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Move), { move ev =>
+            match ev.kind {
+                .Move => if showing != .Open && s.near != .Some(d.id) { .Send(wrap(.Over { display: d.id })) } else { .Pass }
+                _ => .Pass
+            }
+        })
+    }
+}
+
+/// The tab that is shown. One that was switched off in Settings gives way to the first one left.
+priv fn State.page<M: std.Storable>(
+    s: State, p: prefs.Table, w: world.World, on: film.Ground, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M
+    tile: |layout.Tile, film.Tile, mut ui.View<M>| -> (), tab: |str, mut ui.View<M>| -> ()
+) {
+    let now = s.tab.or_first(p)
+    v.stack("tab ${now.id()}", ui.Box { w: .Fill, h: .Fixed { pt: TILE.to_f32() } }) { mut v =>
+        if now == .Home { s.home(s.room(p, w), on, pics, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }) } else { tab(now.id(), mut v) }
+    }
+}
+
+/// The panel as a window of its own. It is carried by its ground.
+priv fn State.loose<M: std.Storable>(
+    s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M
+    tile: |layout.Tile, film.Tile, mut ui.View<M>| -> (), tab: |str, mut ui.View<M>| -> ()
+) {
+    let on = film.GROUND
+    let look = ui.Style { bg: .Some(on.fill()), radius: ROUND, squircle: true, border_w: 1.0, border: .Some(on.white(film.HAIRLINE)), clip_children: true }
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: v.style(look) }) { mut v =>
+        v.rect("ground", ui.Box { w: .Fill, h: .Fill })
+        v.on_drag({ ev => if ev.kind == .Start { .Some(wrap(.Carry)) } else { .None } })
+        v.decorative()
+        let pad = ui.Insets { left: INSET.to_f32(), top: LOOSE_TOP, right: INSET.to_f32(), bottom: INSET.to_f32(), specified: true }
+        v.col("open", ui.Box { w: .Fill, h: .Fill, pad, gap: BAR_GAP.to_f32() }) { mut v =>
+            s.toolbar(.Loose, .None, TOOLBAR, on, p, mut v, { move m => wrap(move m) })
+            s.page(p, w, on, pics, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }, { n, mut v => tab(n, mut v) })
+        }
+    }
+}
+
+/// The pictures of a window: the icon of a finished download, and the lines behind an empty panel.
+pub fn pictures(win: Win, s: State, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    let open = if win is .Panel(id) { s.open == .Some(id) } else { true }
+    if open && s.tiles.is_empty() && s.tab.or_first(p) == .Home { out.push(film.lines_wanted("notch lines", EMPTY_LINES, s.room(p, w), TILE)) }
+    if win is .Panel(id) && s.showing(id) is .Notice { .. } && s.notice is .Some(n) && n.said is .Download { path, .. } {
+        out.push(film.Want { name: "notch file", source: .Icon { path: path.clone() }, w: 34.0, h: 34.0, fit: .Inside })
+    }
+    out
+}

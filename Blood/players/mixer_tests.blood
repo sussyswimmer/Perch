@@ -1,0 +1,331 @@
+/// The levels of the apps, the devices, the microphone and what is put back.
+namespace players
+
+const SPEAKERS: Device = Device { id: 10, uid: "BuiltIn", name: "MacBook Speakers" }
+const HEADSET: Device = Device { id: 11, uid: "AirPods", name: "AirPods" }
+const DISPLAY: Device = Device { id: 12, uid: "Studio", name: "Studio Display" }
+const PHONES: [Device; 3] = [SPEAKERS, HEADSET, DISPLAY]
+const CHROME: str = "/Applications/Chrome.app"
+const SPOTIFY: str = "/Applications/Spotify.app"
+
+fn voice(path: str, playing: bool, objects: [u32]) -> Voice {
+    Voice { path: path.clone(), name: (if path == CHROME { "Chrome" } else { "Spotify" }).clone(), objects: [o for o in objects], playing }
+}
+
+fn reading(voices: [Voice]) -> Reading {
+    Reading {
+        voices: .Some([v.clone() for v in voices]), outputs: [d.clone() for d in PHONES], inputs: [Device { id: 20, uid: "Mic", name: "Microphone" }, Device { id: 21, uid: "AirPods in", name: "AirPods" }]
+        output: 10, input: 20
+    }
+}
+
+/// A Mac with the mixer on, and two apps that were seen.
+fn mixed() -> Play {
+    let t = play()
+    t.p.set_flag(prefs.SOUND_MIXER, true)
+    let _ = t.tell(.News(.Started))
+    let _ = t.tell(.Heard(reading([voice(CHROME, true, [100, 101]), voice(SPOTIFY, false, [200])])))
+    t
+}
+
+fn steps(out: [Ask]) -> Vec<Step> {
+    for one in out { if one is .Steps(all) { return [match st { .Close { path } => .Close { path: path.clone() }, .Open { path, objects, gain } => .Open { path: path.clone(), objects: objects.clone(), gain }, .Gain { path, gain } => .Gain { path: path.clone(), gain } } for st in all] } }
+    []
+}
+
+test "levels are kept as a table of numbers, and nonsense is no level" {
+    assert read_levels("{\"/a\":0.5,\"/b\":9,\"/c\":\"x\"}") == [Level { path: "/a", level: 0.5 }, Level { path: "/b", level: 2.0 }]
+    assert read_levels("[1]").is_empty() && read_levels("nothing").is_empty()
+    let text = write_levels([Level { path: "/b \"q\"", level: 1.5 }, Level { path: "/a", level: 0.25 }])
+    assert read_levels(text) == [Level { path: "/a", level: 0.25 }, Level { path: "/b \"q\"", level: 1.5 }]
+}
+
+test "without a level no app's sound is touched" {
+    let t = mixed()
+    assert t.s.mix.routes.is_empty()
+    assert t.s.listed().len() == 1
+    assert steps(t.tell(.Heard(reading([voice(CHROME, true, [100])])))).is_empty()
+}
+
+test "a level takes the sound of that app, and 100% gives it back" {
+    let t = mixed()
+    assert steps(t.tell(.Level { path: CHROME, level: 0.5 })) == [Step.Open { path: CHROME, objects: [100, 101], gain: 0.5 }]
+    assert t.p.json(LEVELS) is .Some(text) && read_levels(text) == [Level { path: CHROME, level: 0.5 }]
+    // While macOS is busy nothing is asked twice. The newest level follows with the answer.
+    assert steps(t.tell(.Level { path: CHROME, level: 3.0 })).is_empty()
+    assert steps(t.tell(.Opened { path: CHROME, done: true })) == [Step.Gain { path: CHROME, gain: 2.0 }]
+    assert steps(t.tell(.Level { path: CHROME, level: 1.01 })) == [Step.Close { path: CHROME }]
+    assert t.s.mix.levels.is_empty() && t.s.mix.routes.is_empty()
+}
+
+test "a muted app is taken at nothing, and the mute is not saved" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 1.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    assert steps(t.tell(.Mute { path: CHROME })) == [Step.Gain { path: CHROME, gain: 0.0 }]
+    assert t.p.json(LEVELS) is .Some(text) && read_levels(text) == [Level { path: CHROME, level: 1.5 }]
+    assert steps(t.tell(.Mute { path: CHROME })) == [Step.Gain { path: CHROME, gain: 1.5 }]
+}
+
+test "switching the mixer off gives every app its sound back" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    let _ = t.tell(.Mute { path: SPOTIFY })
+    t.p.set_flag(prefs.SOUND_MIXER, false)
+    assert steps(t.tell(.News(.Settings))) == [Step.Close { path: CHROME }, Step.Close { path: SPOTIFY }]
+    assert t.s.mix.routes.is_empty() && t.s.mix.voices.is_empty()
+    // The answer that was still on its way opens nothing.
+    assert t.tell(.Opened { path: SPOTIFY, done: true }).is_empty()
+    assert !t.s.looks(t.p, t.w)
+}
+
+test "an app that is not heard gets its sound back, and is left alone for a minute" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    let same = reading([voice(CHROME, true, [100, 101])])
+    t.w.here.now = 1_004.0
+    assert steps(t.tell(.Heard(same.clone()))).is_empty()
+    t.w.here.now = 1_004.5
+    assert steps(t.tell(.Heard(same.clone()))) == [Step.Close { path: CHROME }]
+    assert steps(t.tell(.Heard(same.clone()))).is_empty()
+    assert t.s.mix.note == silent("Chrome")
+    t.w.here.now = 1_064.0
+    assert steps(t.tell(.Heard(same.clone()))).is_empty()
+    t.w.here.now = 1_065.0
+    assert steps(t.tell(.Heard(same.clone()))).len() == 1
+}
+
+test "moving the slider again tries at once" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    t.w.here.now = 1_005.0
+    let _ = t.tell(.Heard(reading([voice(CHROME, true, [100, 101])])))
+    assert steps(t.tell(.Level { path: CHROME, level: 0.6 })) == [Step.Open { path: CHROME, objects: [100, 101], gain: 0.6 }]
+}
+
+test "an app that was heard, that is silent, or that is muted is never given up" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    let _ = t.tell(.Mute { path: SPOTIFY })
+    let _ = t.tell(.Opened { path: SPOTIFY, done: true })
+    t.w.here.now = 1_003.0
+    let heard = reading([voice(CHROME, true, [100, 101]), voice(SPOTIFY, true, [200])])
+    heard.heard = [CHROME]
+    let _ = t.tell(.Heard(heard))
+    t.w.here.now = 1_100.0
+    assert steps(t.tell(.Heard(reading([voice(CHROME, true, [100, 101]), voice(SPOTIFY, true, [200])])))).is_empty()
+}
+
+test "an output with a microphone keeps every sound as it is" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    let call = reading([voice(CHROME, true, [100, 101])])
+    call.output = 11
+    call.with_mic = true
+    assert steps(t.tell(.Heard(call))) == [Step.Close { path: CHROME }]
+    assert t.s.mix.note == WITH_MIC
+    let none = reading([voice(CHROME, true, [100, 101])])
+    none.output = 0
+    assert steps(t.tell(.Heard(none))).is_empty()
+}
+
+test "a new output, or another process of the app, is followed" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    let moved = reading([voice(CHROME, true, [100, 101])])
+    moved.output = 12
+    assert steps(t.tell(.Heard(moved))) == [Step.Close { path: CHROME }, Step.Open { path: CHROME, objects: [100, 101], gain: 0.5 }]
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    let more = reading([voice(CHROME, true, [100, 101, 102])])
+    more.output = 12
+    assert steps(t.tell(.Heard(more))).len() == 2
+}
+
+test "an app that quit gives up its route" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    assert steps(t.tell(.Heard(reading([voice(SPOTIFY, true, [200])])))) == [Step.Close { path: CHROME }]
+}
+
+test "a sound that macOS keeps is said so, and asked for again" {
+    let t = mixed()
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    let _ = t.tell(.Opened { path: CHROME, done: false })
+    assert t.s.mix.note == "The sound of Chrome could not be taken. Its level was left alone."
+    assert steps(t.tell(.Heard(reading([voice(CHROME, true, [100, 101])])))).len() == 1
+    assert t.s.mix.note == refused("Chrome")
+    let _ = t.tell(.Opened { path: CHROME, done: true })
+    assert t.s.mix.note == ""
+}
+
+test "the list: pinned apps first in their order, then by name" {
+    let t = mixed()
+    t.p.set_word(PINNED, "${SPOTIFY}\n${CHROME}")
+    let _ = t.tell(.News(.Settings))
+    assert std.text.join([v.name.clone() for v in t.s.listed()], ",") == "Spotify,Chrome"
+    t.p.set_word(PINNED, "")
+    let _ = t.tell(.News(.Settings))
+    let _ = t.tell(.Mute { path: SPOTIFY })
+    assert std.text.join([v.name.clone() for v in t.s.listed()], ",") == "Chrome,Spotify"
+}
+
+test "the sound is only looked at while the tab is read or a level has to be kept" {
+    let t = mixed()
+    assert !t.s.looks(t.p, t.w)
+    t.w.tab = .Some("mixer")
+    assert t.s.looks(t.p, t.w)
+    t.w.locked = true
+    assert !t.s.looks(t.p, t.w)
+    assert !asks(t.tell(.Look), .Read { voices: true })
+    t.w.locked = false
+    assert asks(t.tell(.Look), .Read { voices: true })
+    t.w.tab = .None
+    let _ = t.tell(.Level { path: CHROME, level: 0.5 })
+    assert t.s.looks(t.p, t.w)
+    t.w.asleep = true
+    assert !t.s.looks(t.p, t.w)
+}
+
+// The devices.
+
+test "the key goes round the outputs" {
+    let t = mixed()
+    let out = t.tell(.NextOutput)
+    assert asks(out, .Use { output: true, id: 11 })
+    assert notice(out) == "AirPods/Sound output/3"
+    let _ = t.tell(.Used { output: true, id: 11, done: true })
+    assert asks(t.tell(.NextOutput), .Use { output: true, id: 12 })
+    let _ = t.tell(.Used { output: true, id: 12, done: true })
+    assert asks(t.tell(.NextOutput), .Use { output: true, id: 10 })
+}
+
+test "one output is the only one" {
+    let t = play()
+    assert notice(t.tell(.NextOutput)) == "No sound output/The only output/3"
+    let one = reading([])
+    one.outputs = [SPEAKERS.clone()]
+    let _ = t.tell(.Heard(one))
+    let out = t.tell(.NextOutput)
+    assert out.len() == 1 && notice(out) == "MacBook Speakers/The only output/3"
+}
+
+test "the preferred output is chosen when a device comes, by its lasting name or the one people read" {
+    let t = mixed()
+    t.p.set_word(OUTPUT_ORDER, "Studio\nBuiltIn")
+    assert !asks(t.tell(.Devices { list: true }), .Use { output: true, id: 12 })
+    assert !t.tell(.Heard(reading([]))).any({ a => a is .Use { .. } })
+    t.p.set_flag(prefs.SOUND_PRIORITY, true)
+    assert asks(t.tell(.News(.Settings)), .Use { output: true, id: 12 })
+    t.p.set_word(OUTPUT_ORDER, "AirPods")
+    // Another default alone changes nothing: the person chose it.
+    let _ = t.tell(.Devices { list: false })
+    assert !t.tell(.Heard(reading([]))).any({ a => a is .Use { .. } })
+    let _ = t.tell(.Devices { list: true })
+    assert asks(t.tell(.Heard(reading([]))), .Use { output: true, id: 11 })
+    assert preferred(["Studio Display"], PHONES) == .Some(12u32)
+    assert preferred(["gone"], PHONES) is .None
+}
+
+test "the list of preferred outputs is edited" {
+    let t = mixed()
+    for uid in ["BuiltIn", "AirPods", "AirPods", "gone"] { let _ = t.tell(.Add { uid: uid.clone() }) }
+    assert t.p.word(OUTPUT_ORDER) == "BuiltIn\nAirPods\ngone"
+    let _ = t.tell(.Sort { uid: "gone", by: -1 })
+    let _ = t.tell(.Sort { uid: "BuiltIn", by: -1 })
+    assert t.p.word(OUTPUT_ORDER) == "BuiltIn\ngone\nAirPods"
+    assert std.text.join([d.uid.clone() for d in t.s.missing(t.p)], ",") == "Studio"
+    t.p.set_flag(prefs.SOUND_PRIORITY, true)
+    assert asks(t.tell(.Unlist { uid: "BuiltIn" }), .Use { output: true, id: 11 })
+    assert t.p.word(OUTPUT_ORDER) == "gone\nAirPods"
+}
+
+// What is put back.
+
+test "the way back leads to the device the person had" {
+    let first = swapped(.None, "BuiltIn", "AirPods")
+    assert first == .Some(Swap { before: "BuiltIn", ours: "AirPods" })
+    let second = swapped(first, "AirPods", "Studio")
+    assert second == .Some(Swap { before: "BuiltIn", ours: "Studio" })
+    assert back(second.clone(), "Studio", PHONES) == .Some(10u32)
+    // Perch went back by itself: nothing is left to do.
+    assert swapped(second.clone(), "Studio", "BuiltIn") is .None
+    // The person chose something else since: that is the one to come back to.
+    assert swapped(second, "AirPods", "Studio") == .Some(Swap { before: "AirPods", ours: "Studio" })
+}
+
+test "nothing is put back that was changed elsewhere or is gone" {
+    let swap = Option.Some(Swap { before: "BuiltIn", ours: "AirPods" })
+    assert back(swap.clone(), "Studio", PHONES) is .None
+    assert back(swap, "AirPods", [HEADSET.clone()]) is .None
+    assert back(.None, "AirPods", PHONES) is .None
+}
+
+test "a device that macOS refused leaves the way back as it was" {
+    let t = mixed()
+    let _ = t.tell(.UseOutput(11))
+    let _ = t.tell(.Used { output: true, id: 11, done: true })
+    let _ = t.tell(.UseOutput(12))
+    let _ = t.tell(.Used { output: true, id: 12, done: false })
+    assert t.s.mix.undo.output == .Some(Swap { before: "BuiltIn", ours: "AirPods" })
+    assert t.s.mix.sound.output == 11
+    assert t.tell(.UseOutput(11)).is_empty()
+    assert t.tell(.UseOutput(99)).is_empty()
+}
+
+test "only the microphone that Perch muted is turned on again" {
+    let t = mixed()
+    assert t.tell(.Mic) == [Ask.Mic]
+    assert notice(t.tell(.MicSet { on: true, done: true })) == "Microphone muted//3"
+    assert unmutes(t.s.mix.undo, "Mic", true)
+    assert !unmutes(t.s.mix.undo, "Mic", false)
+    assert !unmutes(t.s.mix.undo, "AirPods in", true)
+    assert notice(t.tell(.MicSet { on: false, done: true })) == "Microphone on//3"
+    assert !unmutes(t.s.mix.undo, "Mic", true)
+    assert notice(t.tell(.MicSet { on: true, done: false })) == "This microphone has no mute/Its level is set in Sound settings/4"
+    assert t.s.mix.undo.mic is .None
+}
+
+// Music kept shut.
+
+fn with_music(mut t: Play, on: bool) { t.w.apps = if on { [world.App { pid: 77, name: "Music", bundle_id: "com.apple.Music" }] } else { [] } }
+
+test "Music is shut when it opens right after a media key, and at no other time" {
+    let t = play()
+    with_music(mut t, true)
+    let _ = t.tell(.MediaKey)
+    // The switch is off.
+    assert t.tell(.News(.Apps)).is_empty()
+    t.p.set_flag(prefs.SOUND_MUSIC_BLOCK, true)
+    // It was running before.
+    let _ = t.tell(.MediaKey)
+    assert t.tell(.News(.Apps)).is_empty()
+    with_music(mut t, false)
+    let _ = t.tell(.News(.Apps))
+    with_music(mut t, true)
+    t.w.here.now = 1_001.5
+    assert t.tell(.News(.Apps)) == [Ask.ShutMusic { pid: 77 }]
+    with_music(mut t, false)
+    let _ = t.tell(.News(.Apps))
+    with_music(mut t, true)
+    // Two seconds after the key someone opened it on purpose.
+    t.w.here.now = 1_002.0
+    assert t.tell(.News(.Apps)).is_empty()
+}
+
+test "nothing of this happens in the demo" {
+    let t = play()
+    t.w.demo = true
+    t.w.tab = .Some("mixer")
+    t.p.set_flag(prefs.SOUND_MIXER, true)
+    t.p.set_flag(prefs.SOUND_MUSIC_BLOCK, true)
+    assert t.tell(.News(.Started)).is_empty()
+    assert t.tell(.Look).is_empty() && t.tell(.Devices { list: true }).is_empty()
+    assert !t.s.looks(t.p, t.w) && !listens(t.p, t.w)
+}

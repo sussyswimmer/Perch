@@ -1,0 +1,142 @@
+/// The tab "clips" of the open notch: the filters and a row of cards.
+namespace clips
+
+const TAB_H: f32 = 112.0
+const GAP: f32 = 8.0
+/// A chip cut by the edge fades out over this much, so the row reads as one that scrolls.
+const FADE: f32 = 20.0
+
+/// The tab, 112 high.
+pub fn tab<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, wide: f32 = 756.0) {
+    if name != "clips" { return }
+    if !p.flag(prefs.CLIPS_ENABLED) { intro(wide, mut v, { move m => wrap(move m) }); return }
+    v.col("clips", ui.Box { gap: GAP, ..sized(wide, TAB_H) }) { mut v =>
+        s.filters(wide, mut v, { move m => wrap(move m) })
+        s.cards(wide, w, pics, mut v, { move m => wrap(move m) })
+    }
+}
+
+/// The pictures of the cards that can be seen, and the lines over the words when there are none.
+pub fn tab_pictures(name: str, s: State, p: prefs.Table, w: world.World, wide: f32 = 756.0) -> Vec<film.Want> {
+    if name != "clips" || !p.flag(prefs.CLIPS_ENABLED) { return [] }
+    let all = shown(s.clips, s.filter)
+    if all.is_empty() { return [film.lines_wanted("clips lines", film.Lines { shape: .Level, size: 0.6, x: 0.5, y: 0.86, lines: 4, gap: 14.0, rest: 0.18, on: ON }, wide.to_f64(), 34.0)] }
+    let dir = clips_dir(w.dir)
+    let out: Vec<film.Want> = []
+    let from = slid(s.slid, row_wide(all) - wide.to_f64()).to_f32()
+    let x: f32 = 0.0
+    for c in all {
+        // One card more on each side is ready before it comes in.
+        if x < from + wide + 180.0 && x + card_wide(c) > from - 180.0 && card_picture(c, dir) is .Some(want) { out.push(want.clone()) }
+        x += card_wide(c) + GAP
+    }
+    out
+}
+
+priv fn intro<M: std.Storable>(wide: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.row("intro", ui.Box { gap: 18.0, align: .Center, style: v.style(film.pane_style(ON, card_corner(), ui.Insets.xy(22.0, 0.0))), ..sized(wide, TAB_H) }) { mut v =>
+        film.symbol(mut v, "symbol", "doc.on.clipboard", 30.0, ON, 1.0, 0u8)
+        film.heading(mut v, "title", "Clipboard history is off", 18.0)
+        v.spacer("between", .Fill, pt(1.0))
+        film.button(mut v, "on", "Keep Clipboard History", ON, film.ButtonSpec { kind: .Primary, height: 30.0 }, wrap(.TurnOn))
+    }
+}
+
+const CHIP: f32 = 11.5
+
+priv fn chip_wide<M>(mut v: ui.View<M>, title: str) -> f32 { (v.measure_text(title, film.type_of(CHIP, .Semibold)) + 20.0).ceil() }
+
+priv fn State.filters<M: std.Storable>(s: State, wide: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let all: Vec<Filter> = [Filter.Of(f) for f in [launcher.ClipFilter.Recent, .Code, .Text, .Files, .Screenshots, .Images, .Colors, .Links]]
+    for f in s.folders { all.push(.Folder(f.clone())) }
+    let buttons = chip_wide(mut v, "Add Folder") + chip_wide(mut v, "Clear all") + SYMBOL_ROOM * 2.0
+    let room = wide - buttons - 12.0
+    let long = FADE - 6.0
+    for f in all { long += chip_wide(mut v, f.title()) + 6.0 }
+    let most = (long - room).to_f64()
+    v.row("filters", ui.Box { gap: 6.0, ..sized(wide, 26.0) }) { mut v =>
+        v.stack("row", ui.Box { style: v.style(ui.Style { clip_children: true }), ..sized(room, 26.0) }) { mut v =>
+            v.row("chips", ui.Box { w: pt(long), h: pt(26.0), gap: 6.0 }) { mut v =>
+                for f in all {
+                    let name = f.title()
+                    chip(mut v, "chip ${name}", name, "", s.filter == f, wrap(.Filter(f.clone())))
+                    if f is .Folder(_) { v.on_right_click(wrap(.FolderMenu { name: name.clone() })) }
+                }
+            }
+            v.margin_x((0.0 - slid(s.chips, most)).to_f32(), 0.0)
+            if most > 0.0 {
+                let fade = ui.Gradient { from: film.paint(film.GROUND.color, 0.0), to: film.GROUND.fill(), vertical: false }
+                v.col("end", at(room - FADE, 0.0)) { mut v => v.rect("fade", ui.Box { style: v.style(ui.Style { gradient: .Some(fade) }), ..sized(FADE, 26.0) }); v.decorative() }
+                v.decorative()
+            }
+        }
+        wheel(mut v, false, most, { move m => wrap(move m) })
+        chip(mut v, "add", "Add Folder", "folder.badge.plus", false, wrap(.NewFolder))
+        chip(mut v, "clear", "Clear all", "trash", false, wrap(.Clear))
+        film.tip(mut v, "Removes everything that is not starred or in a folder")
+    }
+}
+
+/// What a symbol and the gap behind it add to a chip.
+const SYMBOL_ROOM: f32 = 17.0
+
+/// The chosen filter has the film's selected fill, the others are quiet hairline boxes.
+priv fn chip<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, symbol: str, chosen: bool, move msg: M) {
+    let on = film.GROUND
+    let look = ui.Style {
+        bg: .Some(on.white(if chosen { film.SELECTED } else { film.CONTROL })), hover_bg: .Some(on.white(if chosen { film.SELECTED } else { film.HOVER }))
+        border_w: 1.0, border: .Some(on.white(if chosen { film.STRONG } else { film.HAIRLINE })), radius: film.RADIUS_M, squircle: true, transition: film.ease()
+    }
+    let wide = chip_wide(mut v, title) + (if symbol == "" { 0.0 } else { SYMBOL_ROOM })
+    let g = v.open_row(key, ui.Box { gap: 4.0, align: .Center, justify: .Center, style: v.style(look), ..sized(wide, 26.0) })
+    let strength = if chosen { 1.0 } else { film.SECONDARY }
+    if symbol != "" { film.symbol(mut v, "symbol", symbol, 10.0, on, strength, 2u8) }
+    film.words(mut v, "title", title, CHIP, on, strength, .Semibold)
+    v.end(move g)
+    v.on_click(move msg)
+    if chosen { v.describe(ui.SELECTED, "") }
+    v.describe_label(title)
+}
+
+/// A wheel over a row moves it, also one that only turns up and down.
+priv fn wheel<M: std.Storable>(mut v: ui.View<M>, cards: bool, most: f64, wrap: |move Msg| -> M) {
+    if most <= 0.0 { return }
+    v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+        .Wheel { dx, dy, precise } => { let by = if dx == 0.0 && !precise { dy } else { dx }; if by == 0.0 { .Pass } else { .Send(wrap(.Slide { cards, by: by.to_f64(), most })) } }
+        _ => .Pass
+    } })
+}
+
+priv fn row_wide(all: [Clip]) -> f64 {
+    let out: f32 = 0.0 - GAP
+    for c in all { out += card_wide(c) + GAP }
+    out.to_f64()
+}
+
+priv fn State.cards<M: std.Storable>(s: State, wide: f32, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let all = shown(s.clips, s.filter)
+    if all.is_empty() {
+        v.col("none", ui.Box { gap: 6.0, align: .Center, style: v.style(film.pane_style(ON, card_corner())), ..sized(wide, CARD_H) }) { mut v =>
+            if film.picture(mut v, "lines", pics, "clips lines") { v.decorative() } else { v.spacer("lines", pt(wide), pt(34.0)) }
+            film.words(mut v, "text", if s.filter == Filter.Of(.Recent) { "Nothing copied yet" } else { "Nothing here yet" }, 12.0, ON, film.SECONDARY, .Medium)
+        }
+        return
+    }
+    let most = row_wide(all) - wide.to_f64()
+    let from = slid(s.slid, most).to_f32()
+    v.stack("cards", ui.Box { style: v.style(ui.Style { clip_children: true }), ..sized(wide, CARD_H) }) { mut v =>
+        let x = 0.0 - from
+        for c in all {
+            let one = card_wide(c)
+            // Only the cards that can be seen are drawn.
+            if x < wide && x + one > 0.0 {
+                v.row("place ${c.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    s.card(c, w, pics, mut v, { move m => wrap(move m) })
+                    v.margin_x(x, 0.0)
+                }
+            }
+            x += one + GAP
+        }
+    }
+    wheel(mut v, true, most, { move m => wrap(move m) })
+}

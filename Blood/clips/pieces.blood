@@ -1,0 +1,108 @@
+/// Small parts that the views of the clipboard share.
+namespace clips
+
+const ON: film.Ground = film.RAISED
+
+fn pt(x: f32) -> ui.Sizing { .Fixed { pt: x } }
+
+fn sized(w: f32, h: f32) -> ui.Box { ui.Box { w: pt(w), h: pt(h) } }
+
+/// Puts what is in it at a place in a stack.
+fn at(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, specified: true } } }
+
+/// The corner of a card in the notch: that of its tiles.
+fn card_corner() -> f32 { film.Tile.new(layout.Look { palette: "Notch", radius: 15.0, ..layout.palette("Dark") }, 112.0).radius() }
+
+fn mono(size: f32, bold: bool = false) -> ui.Font { ui.Font { face: ui.FACE_MONO, explicit_face: true, ..film.type_of(size, if bold { .Semibold } else { .Regular }) } }
+
+fn typed<M>(mut v: ui.View<M>, key: str, text: str, color: ui.Color, font: ui.Font) { v.text(key, text, v.style(ui.Style { color: .Some(color), font })) }
+
+/// Where a text can be cut, at most `most` letters of it.
+priv fn cuts_of(text: str, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    while out[out.len() - 1] < text.len() && out.len() <= most { out.push(std.text.next_grapheme(text, out[out.len() - 1])) }
+    out
+}
+
+/// No line of a card or of the launcher holds more letters than this.
+const LINE_LETTERS: u64 = 220
+
+/// `text` on one line of at most `room` points, cut at its end or in its middle when it is longer.
+pub fn cut_line<M>(mut v: ui.View<M>, text: str, font: ui.Font, room: f32, middle: bool = false) -> str {
+    // Long texts are cut before they are measured.
+    let cuts = cuts_of(text, if middle { 2000 } else { LINE_LETTERS })
+    if cuts[cuts.len() - 1] == text.len() && v.measure_text(text, font) <= room { return text.clone() }
+    let low: u64 = 0
+    let high = cuts.len() - 1
+    while high - low > 1 {
+        let half = (low + high) / 2
+        if v.measure_text(shortened(text, cuts, half, middle), font) <= room { low = half } else { high = half }
+    }
+    shortened(text, cuts, low, middle)
+}
+
+priv fn shortened(text: str, cuts: [u64], keep: u64, middle: bool) -> str {
+    if !middle { return "${text[0..cuts[keep]].trim_end()}\u{2026}" }
+    let front = (keep + 1) / 2
+    "${text[0..cuts[front]].trim_end()}\u{2026}${text[cuts[cuts.len() - 1 - (keep - front)]..text.len()].trim_start()}"
+}
+
+/// A text on at most `most` lines of `room` points: broken after a word where there is one, else at a
+/// letter. The last line is cut when there is more.
+pub fn lines_of<M>(mut v: ui.View<M>, text: str, font: ui.Font, room: f32, most: u64, middle: bool = false) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = text.clone()
+    while true {
+        let end = rest.find("\n") catch { _ => rest.len() }
+        let whole = end == rest.len()
+        let line = rest[0..end].trim_end().clone()
+        let cut = first_line(mut v, line, font, room)
+        let more = cut < line.len()
+        if out.len() + 1 == most {
+            if !more && whole { out.push(line) }
+            else if more { out.push(cut_line(mut v, line, font, room, middle)) }
+            else { out.push(cut_line(mut v, "${line}\u{2026}", font, room)) }
+            return out
+        }
+        out.push(line[0..cut].trim_end().clone())
+        if !more && whole { return out }
+        rest = if more { rest[cut..rest.len()].trim_start().clone() } else { rest[end + 1..rest.len()].clone() }
+    }
+    out
+}
+
+/// How many bytes of a line fit into `room`.
+priv fn first_line<M>(mut v: ui.View<M>, line: str, font: ui.Font, room: f32) -> u64 {
+    let cuts = cuts_of(line, LINE_LETTERS)
+    let low: u64 = 0
+    let high = cuts.len() - 1
+    if cuts[high] == line.len() && v.measure_text(line, font) <= room { return line.len() }
+    while high - low > 1 {
+        let half = (low + high) / 2
+        // Spaces at the end of a line take no room.
+        if v.measure_text(line[0..cuts[half]].trim_end(), font) <= room { low = half } else { high = half }
+    }
+    let fits = std.num.max(low, 1)
+    let word = fits
+    while word > 0 && !(line[cuts[word - 1]..cuts[word]] == " " || line[cuts[word]..line.len()].starts_with(" ")) { word -= 1 }
+    cuts[if word > 0 { word } else { fits }]
+}
+
+/// The lines of a text under each other.
+pub fn text_lines<M>(mut v: ui.View<M>, key: str, lines: [str], color: ui.Color, font: ui.Font, gap: f32 = 0.0) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug, gap }) { mut v =>
+        for i in 0..lines.len() { typed(mut v, "${i}", if lines[i] == "" { " " } else { lines[i].clone() }, color, font) }
+    }
+}
+
+/// The lines of a piece of code, every piece in its tone.
+pub fn code_rows<M>(mut v: ui.View<M>, key: str, lines: [Vec<Run>], font: ui.Font, on: film.Ground) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        for i in 0..lines.len() {
+            v.row("${i}", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                if lines[i].is_empty() { typed(mut v, "none", " ", on.white(CODE_BASE), font) }
+                for n in 0..lines[i].len() { typed(mut v, "${n}", lines[i][n].text, on.white(lines[i][n].tone), font) }
+            }
+        }
+    }
+}

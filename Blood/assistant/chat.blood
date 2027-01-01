@@ -1,0 +1,307 @@
+/// The conversation behind the launcher's AI answers: the questions, the answers as they are written,
+/// and the rounds in which a model acts and is told what came of it.
+namespace assistant
+
+@derive(Eq, Show)
+pub enum Stage {
+    Waiting
+    Streaming
+    Done
+    Failed(str)
+}
+
+@derive(Eq, Show)
+pub struct Turn {
+    pub id: u64 = 0
+    pub question: str
+    pub answer: str = ""
+    pub provider: Provider
+    /// The model that wrote the answer, as the provider names it.
+    pub model: str
+    pub stage: Stage = .Waiting
+    /// What the model did on this Mac for this question, in order.
+    pub steps: Vec<str> = []
+}
+
+/// A question that is being worked on. It goes by the id of its turn.
+@derive(Eq, Show)
+priv struct Run {
+    id: u64
+    provider: Provider
+    model: str
+    /// The conversation as the provider wants it sent back, each reply exactly as it arrived.
+    messages: Vec<str>
+    /// The launcher commands a model with tools may run. Without tools it is nothing.
+    commands: Option<Vec<str>>
+    rounds: u64 = 0
+    calls: Vec<Call> = []
+    done: Vec<(Call, launcher.Outcome)> = []
+    /// What is being asked about or done now.
+    deed: Option<Deed> = .None
+    /// The next words belong to a new reply, after the model acted.
+    parts: bool = false
+    /// The person stopped it. What one reply asked for is still gone through.
+    stopped: bool = false
+}
+
+pub struct Chat {
+    pub turns: Vec<Turn> = []
+    /// True once the person chose to go on: the next question joins this conversation.
+    pub continuing: bool = false
+    /// The launcher is on the screen, so the steps can be seen there.
+    pub seen: bool = false
+    priv history: Vec<str> = []
+    priv thread: Option<Provider> = .None
+    /// The conversation holds text from another app. Its model never gets the tools.
+    priv foreign: bool = false
+    priv runs: Vec<Run> = []
+    priv next: u64 = 1
+}
+
+/// How often the model may act and be told the result, for one question.
+priv const MOST_ROUNDS: u64 = 12
+
+pub fn Turn.is_busy(t: Turn) -> bool { t.stage is .Waiting | .Streaming }
+
+pub fn Chat.is_busy(c: Chat) -> bool { !c.turns.is_empty() && c.turns[c.turns.len() - 1].is_busy() }
+
+pub fn Chat.last_answer(c: Chat) -> str { if c.turns.is_empty() { "" } else { c.turns[c.turns.len() - 1].answer.clone() } }
+
+/// How many questions there are and how long the last answer is.
+fn Chat.extent(c: Chat) -> (u64, u64) { if c.turns.is_empty() { (0, 0) } else { (c.turns.len(), c.turns[c.turns.len() - 1].answer.len()) } }
+
+/// True from the first thing the model does for a question until its answer is whole. The launcher may
+/// go away meanwhile, when an app opens in front of it; the rest is still done.
+pub fn Chat.is_acting(c: Chat) -> bool { c.runs.any({ r => r.rounds > 0 && !r.stopped }) }
+
+/// What the launcher says beside a conversation: who answers, and with which model when that is short.
+pub fn Chat.source(c: Chat, p: prefs.Table) -> str {
+    if c.turns.is_empty() { return chosen(p).title() }
+    let t = c.turns[c.turns.len() - 1]
+    if t.model == "" || launcher.count(t.model) > 24 { t.provider.title() } else { "${t.provider.title()} · ${t.model}" }
+}
+
+fn Chat.reset(mut c: Chat, mut out: Vec<Ask>) {
+    c.halt(mut out)
+    c.turns = []
+    c.history = []
+    c.thread = .None
+    c.continuing = false
+    c.foreign = false
+}
+
+/// Stops the answer being written. What has arrived stays.
+fn Chat.cancel(mut c: Chat, mut out: Vec<Ask>) {
+    c.halt(mut out)
+    if !c.is_busy() { return }
+    let at = c.turns.len() - 1
+    c.turns[at].stage = if c.turns[at].answer == "" { .Failed("Stopped.") } else { .Done }
+    c.drop_question()
+}
+
+priv fn Chat.halt(mut c: Chat, mut out: Vec<Ask>) {
+    for i in 0..c.runs.len() {
+        if c.runs[i].stopped { continue }
+        c.runs[i].stopped = true
+        out.push(.Halt { id: c.runs[i].id })
+    }
+    c.runs.retain({ r => !r.calls.is_empty() })
+}
+
+/// The question that got no whole answer is not part of the conversation.
+priv fn Chat.drop_question(mut c: Chat) {
+    if c.history.is_empty() { return }
+    let last = read(c.history[c.history.len() - 1]) ?? .Null
+    if text_in(last, "role") == .Some("user") { c.history.truncate(c.history.len() - 1) }
+}
+
+/// - foreign: the question holds text taken from another app. The model then gets no tools, for this
+///   question and for the rest of the conversation, so nothing written in that text can make it act.
+/// - commands: the titles of the launcher commands a model may run.
+fn Chat.ask(mut c: Chat, typed: str, foreign: bool, commands: [str], p: prefs.Table, mut out: Vec<Ask>) {
+    let question = launcher.trim_lines(typed)
+    if question == "" || c.is_busy() { return }
+    let provider = chosen(p)
+    if c.thread != .Some(provider) { c.history = []; c.thread = .Some(provider) }
+    if foreign { c.foreign = true }
+    let model = provider.model(p)
+    c.history.push(question_message(question))
+    let run = Run {
+        id: c.next, provider, model: model.clone(), messages: c.history.clone()
+        commands: if may_act(p) && !c.foreign { .Some([one.clone() for one in commands]) } else { .None }
+    }
+    c.next += 1
+    c.turns.push(Turn { id: run.id, question, provider, model })
+    out.push(run.send(p))
+    c.runs.push(run)
+}
+
+priv fn Run.send(r: Run, p: prefs.Table) -> Ask {
+    let tools: Option<Tools> = match r.commands { .Some(commands) => .Some(Tools { commands: commands.clone(), asks: asks_first(p) }), .None => .None }
+    .Send { id: r.id, provider: r.provider, request: r.provider.request(r.model, r.messages, tools) }
+}
+
+priv fn Chat.place(c: Chat, id: u64) -> Option<u64> {
+    for i in 0..c.runs.len() { if c.runs[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn Chat.turn(c: Chat, id: u64) -> Option<u64> {
+    for i in 0..c.turns.len() { if c.turns[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Chat.hear(mut c: Chat, id: u64, piece: Piece) {
+    let Option.Some(r) = c.place(id) else { return }
+    let Option.Some(t) = c.turn(id) else { return }
+    if c.runs[r].stopped { return }
+    match piece {
+        .Text(more) => {
+            if c.runs[r].parts {
+                c.runs[r].parts = false
+                if c.turns[t].answer != "" { c.turns[t].answer.push("\n\n") }
+            }
+            c.turns[t].answer.push(more)
+            c.turns[t].stage = .Streaming
+        }
+        .Model(name) => c.turns[t].model = name.clone()
+    }
+}
+
+/// A whole reply is there: either the answer, or things to do.
+fn Chat.replied(mut c: Chat, id: u64, answer: Answer, w: world.World, p: prefs.Table, mut out: Vec<Ask>) {
+    let Option.Some(r) = c.place(id) else { return }
+    if c.runs[r].stopped { c.end(r); return }
+    c.runs[r].messages.push(answer.message.clone())
+    if answer.calls.is_empty() { c.finish(r); return }
+    c.runs[r].rounds += 1
+    if c.runs[r].commands is .None || c.runs[r].rounds > MOST_ROUNDS {
+        c.fail(id, "Stopped: ${c.runs[r].provider.title()} asked for too many actions in a row.")
+        return
+    }
+    c.runs[r].calls = answer.calls.clone()
+    c.runs[r].done = []
+    c.act(r, w, p, mut out)
+}
+
+priv fn Chat.finish(mut c: Chat, r: u64) {
+    c.history = c.runs[r].messages.clone()
+    if c.turn(c.runs[r].id) is .Some(t) {
+        if c.turns[t].answer == "" && !c.turns[t].steps.is_empty() { c.turns[t].answer = "Done." }
+        c.turns[t].stage = .Done
+    }
+    c.end(r)
+}
+
+priv fn Chat.end(mut c: Chat, r: u64) {
+    let id = c.runs[r].id
+    c.runs.retain({ one => one.id != id })
+}
+
+fn Chat.fail(mut c: Chat, id: u64, why: str) {
+    let Option.Some(r) = c.place(id) else { return }
+    if !c.runs[r].stopped {
+        c.drop_question()
+        if c.turn(id) is .Some(t) { c.turns[t].stage = .Failed(why.clone()) }
+    }
+    c.end(r)
+}
+
+/// Does the next thing the reply asked for, or tells the model when all of it is through.
+priv fn Chat.act(mut c: Chat, r: u64, w: world.World, p: prefs.Table, mut out: Vec<Ask>) {
+    let at = c.runs[r].done.len()
+    let id = c.runs[r].id
+    if at == c.runs[r].calls.len() {
+        if c.runs[r].stopped { c.end(r); return }
+        for one in c.runs[r].provider.result_messages(c.runs[r].done) { c.runs[r].messages.push(one.clone()) }
+        c.runs[r].calls = []
+        c.runs[r].parts = true
+        out.push(c.runs[r].send(p))
+        return
+    }
+    let call = c.runs[r].calls[at].clone()
+    let Option.Some(input) = call.input else {
+        c.runs[r].done.push((call, failed("What was sent for this call was not valid JSON. Nothing was done. Send the call again.")))
+        c.act(r, w, p, mut out)
+        return
+    }
+    let d = deed(call.name, read(input) ?? .Null, p)
+    c.runs[r].deed = .Some(d.clone())
+    match d {
+        .Refused(outcome) => c.did(id, outcome, w, p, mut out)
+        // First it is looked what is there, so the question names only that.
+        .TrashFiles { at, names } => out.push(.Look { id, at, names })
+        .OpenApp { name } => out.push(.OpenApp { id, name })
+        .RunCommand { name } => out.push(.RunCommand { id, name, asks: asks_first(p) })
+        .OpenPage { url, host } => { out.push(.Shared(.OpenAddress(url.clone()))); c.did(id, page_opened(host), w, p, mut out) }
+        .OpenFolder { name } => {
+            if folder_path(name, w.home) is .Some(path) { out.push(.Shared(.OpenPath(path.clone()))) }
+            c.did(id, folder_opened(name), w, p, mut out)
+        }
+        .QuitApp { name } => {
+            let (pids, outcome) = quit_choice(name, w.apps, PERCH)
+            if !pids.is_empty() { out.push(.Quit(pids)) }
+            c.did(id, outcome, w, p, mut out)
+        }
+        _ => c.ask_first(r, p, mut out)
+    }
+}
+
+/// Asks the person when this needs a yes, and else does it.
+priv fn Chat.ask_first(mut c: Chat, r: u64, p: prefs.Table, mut out: Vec<Ask>) {
+    let Option.Some(d) = c.runs[r].deed.clone() else { return }
+    let id = c.runs[r].id
+    match d.question() {
+        .Some(question) => out.push(if asks_first(p) { .Confirm { id, question } } else { .Do { id, deed: d } })
+        .None => out.push(.Do { id, deed: d })
+    }
+}
+
+/// Which of the things for the Trash are there; nothing when the folder is not one a model may touch.
+fn Chat.found(mut c: Chat, id: u64, names: Option<Vec<str>>, w: world.World, p: prefs.Table, mut out: Vec<Ask>) {
+    let Option.Some(r) = c.place(id) else { return }
+    let Option.Some(.TrashFiles { at, .. }) = c.runs[r].deed.clone() else { return }
+    let Option.Some(there) = names else { c.did(id, bad_place(), w, p, mut out); return }
+    if there.is_empty() { c.did(id, none_present(at), w, p, mut out); return }
+    c.runs[r].deed = .Some(.TrashFiles { at, names: there.clone() })
+    c.ask_first(r, p, mut out)
+}
+
+/// What the person said to a question.
+fn Chat.answered(mut c: Chat, id: u64, yes: bool, w: world.World, p: prefs.Table, mut out: Vec<Ask>) {
+    let Option.Some(r) = c.place(id) else { return }
+    let Option.Some(d) = c.runs[r].deed.clone() else { return }
+    if d.question() is .None { return }
+    if yes { out.push(.Do { id, deed: d }) } else { c.did(id, d.declined(), w, p, mut out) }
+}
+
+/// One thing is through. With the launcher gone, a notice says what was done.
+fn Chat.did(mut c: Chat, id: u64, outcome: launcher.Outcome, w: world.World, p: prefs.Table, mut out: Vec<Ask>) {
+    let Option.Some(r) = c.place(id) else { return }
+    let at = c.runs[r].done.len()
+    if c.runs[r].deed is .None || at >= c.runs[r].calls.len() { return }
+    c.runs[r].deed = .None
+    if outcome.step is .Some(step) {
+        if c.turn(id) is .Some(t) { c.turns[t].steps.push(step.clone()) }
+        if !c.seen { out.push(.Shared(world.tell("assistant", "sparkles", step, c.runs[r].provider.title()))) }
+    }
+    let call = c.runs[r].calls[at].clone()
+    c.runs[r].done.push((call, outcome.clone()))
+    c.act(r, w, p, mut out)
+}
+
+/// A fixed conversation for pictures.
+fn Chat.demo() -> Chat {
+    Chat {
+        turns: [
+            Turn {
+                id: 1, question: "how do I undo the last git commit but keep the changes", provider: .Claude, model: "claude-opus-5-5", stage: .Done
+                answer: "Run **git reset --soft HEAD~1**.\n\nThe commit goes away and its changes stay staged, ready to commit again. Use --mixed instead of --soft to keep them unstaged. If the commit was already pushed, prefer **git revert HEAD**, which adds a new commit that undoes it."
+            }
+            Turn {
+                id: 2, question: "open safari and turn the volume down to 30", provider: .DeepSeek, model: "deepseek-flash", stage: .Done
+                answer: "Safari is open and the volume is at 30%.", steps: ["Opened Safari", "Volume set to 30%"]
+            }
+        ]
+    }
+}

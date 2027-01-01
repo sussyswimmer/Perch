@@ -1,0 +1,217 @@
+/// Reads the answer of a service as it is written, line by line: what to show at once, and at the end
+/// the message to keep and what the model asks to have done.
+namespace assistant
+
+/// What can be shown while the answer is on its way.
+@derive(Eq, Show)
+pub enum Piece {
+    Text(str)
+    /// The model that writes, as the service names it.
+    Model(str)
+}
+
+/// One thing the model asks to have done.
+@derive(Eq, Show)
+pub struct Call {
+    pub id: str
+    pub name: str
+    /// A table in JSON, or nothing when what the model sent could not be read.
+    pub input: Option<str>
+}
+
+/// A whole answer.
+@derive(Eq, Show)
+pub struct Answer {
+    /// The message as the service wants it sent back, in JSON.
+    pub message: str
+    pub calls: Vec<Call> = []
+}
+
+/// A part of an answer while it grows. Its pieces are kept beside it and put in at the end.
+priv struct Block {
+    index: i64
+    start: std.json.Value
+    text: str = ""
+    thinking: str = ""
+    signature: Option<str> = .None
+    input: str = ""
+}
+
+/// A call to DeepSeek's tools arrives in pieces too: its id and name first, then its arguments.
+priv struct Pending { index: i64, id: str = "", name: str = "", arguments: str = "" }
+
+pub struct Reading {
+    priv provider: Provider
+    priv blocks: Vec<Block> = []
+    priv stop: str = ""
+    priv pending: Vec<Pending> = []
+    priv answer: str = ""
+    priv thinking: str = ""
+    priv named: bool = false
+    priv ended: bool = false
+    priv broken: Option<str> = .None
+}
+
+pub fn Reading.of(provider: Provider) -> Reading { Reading { provider } }
+
+/// True when no further line is wanted: the service said so, or it reported an error.
+pub fn Reading.is_over(r: Reading) -> bool { r.ended || r.broken is .Some(_) }
+
+/// Takes one line of the stream.
+pub fn Reading.take(mut r: Reading, line: str) -> Vec<Piece> {
+    if r.is_over() || !line.starts_with("data:") { return [] }
+    let payload = launcher.trim(line[5..])
+    if r.provider == .DeepSeek && payload == "[DONE]" { r.ended = true; return [] }
+    let Option.Some(event) = read(payload) else { return [] }
+    if !event.is_object() { return [] }
+    match r.provider { .Claude => r.claude(event), .DeepSeek => r.deepseek(event) }
+}
+
+/// The whole answer, or why there is none. An answer that was cut off gets a mark, as a last piece.
+pub fn Reading.finish(r: Reading) -> (Vec<Piece>, std.Result<Answer, str>) {
+    if r.broken is .Some(why) { return ([], .Err(why.clone())) }
+    match r.provider { .Claude => r.finish_claude(), .DeepSeek => ([], r.finish_deepseek()) }
+}
+
+// --- Claude ---
+
+priv fn Reading.claude(mut r: Reading, event: std.json.Value) -> Vec<Piece> {
+    let at = whole_in(event, "index") ?? 0
+    match text_in(event, "type") ?? "" {
+        "message_start" => named(table_in(event, "message"))
+        "content_block_start" => {
+            let Option.Some(start) = field(event, "content_block") else { return [] }
+            if !start.is_object() { return [] }
+            // A fallback block marks the place where another model took the request over.
+            let told = if text_in(start, "type") == .Some("fallback") { named(table_in(start, "to")) } else { [] }
+            r.blocks.retain({ b => b.index != at })
+            r.blocks.push(Block { index: at, start })
+            told
+        }
+        "content_block_delta" => r.grow(at, table_in(event, "delta"))
+        "message_delta" => {
+            if text_in(table_in(event, "delta"), "stop_reason") is .Some(reason) { r.stop = reason }
+            []
+        }
+        "error" => {
+            r.broken = .Some("Claude stopped: ${text_in(table_in(event, "error"), "message") ?? "the service reported an error."}")
+            []
+        }
+        _ => []
+    }
+}
+
+priv fn named(v: std.json.Value) -> Vec<Piece> { match text_in(v, "model") { .Some(name) => [.Model(name)], .None => [] } }
+
+priv fn Reading.grow(mut r: Reading, at: i64, delta: std.json.Value) -> Vec<Piece> {
+    for i in 0..r.blocks.len() {
+        if r.blocks[i].index != at { continue }
+        match text_in(delta, "type") ?? "" {
+            "text_delta" => {
+                let more = text_in(delta, "text") ?? ""
+                r.blocks[i].text.push(more)
+                return [.Text(more)]
+            }
+            "thinking_delta" => r.blocks[i].thinking.push(text_in(delta, "thinking") ?? "")
+            "signature_delta" => r.blocks[i].signature = .Some(text_in(delta, "signature") ?? "")
+            "input_json_delta" => r.blocks[i].input.push(text_in(delta, "partial_json") ?? "")
+            _ => {}
+        }
+    }
+    []
+}
+
+/// The block as it goes back: as it came, with its pieces in their places.
+priv fn Block.whole(b: Block) -> std.json.Value {
+    let out = b.start.clone()
+    if b.text != "" { out = with_field(out, "text", text("${text_in(b.start, "text") ?? ""}${b.text}")) }
+    if b.thinking != "" { out = with_field(out, "thinking", text("${text_in(b.start, "thinking") ?? ""}${b.thinking}")) }
+    if b.signature is .Some(one) { out = with_field(out, "signature", text(one)) }
+    out
+}
+
+/// The arguments of a call. They are read strictly: half a call is no call.
+priv fn input_of(raw: str) -> Option<str> {
+    let all = launcher.trim_lines(raw)
+    if all == "" { return .Some("{}") }
+    if read(all)?.is_object() { .Some(all) } else { .None }
+}
+
+priv fn assistant_message(content: std.json.Value) -> std.json.Value { table([("role", text("assistant")), ("content", content.clone())]) }
+
+priv fn Reading.finish_claude(r: Reading) -> (Vec<Piece>, std.Result<Answer, str>) {
+    if r.stop == "refusal" { return ([], .Err("Claude declined to answer this.")) }
+    let blocks = [b.clone() for b in r.blocks]
+    blocks.sort_by({ a, b => a.index.cmp(b.index) })
+    let content: Vec<std.json.Value> = []
+    let calls: Vec<Call> = []
+    let says = false
+    for b in blocks {
+        let block = b.whole()
+        match text_in(b.start, "type") ?? "" {
+            "tool_use" => {
+                let input = input_of(b.input)
+                block = with_field(block, "input", read(input ?? "{}") ?? table([]))
+                calls.push(Call { id: text_in(b.start, "id") ?? "", name: text_in(b.start, "name") ?? "", input })
+            }
+            "text" => if (text_in(block, "text") ?? "") != "" { says = true }
+            _ => {}
+        }
+        content.push(block)
+    }
+    let message = assistant_message(list(content)).encode()
+    let cut = r.stop == "max_tokens"
+    if !calls.is_empty() {
+        // An answer cut off inside a call is not run: its arguments may be half there.
+        return ([], if cut { .Err("The answer was cut off before Claude could act.") } else { .Ok(Answer { message, calls }) })
+    }
+    if !says { return ([], .Err(if cut { "The answer was cut off before it began." } else { "Claude sent no answer." })) }
+    (if cut { [.Text(" …")] } else { [] }, .Ok(Answer { message }))
+}
+
+// --- DeepSeek ---
+
+priv fn Reading.deepseek(mut r: Reading, event: std.json.Value) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    if !r.named && text_in(event, "model") is .Some(name) { r.named = true; out.push(.Model(name)) }
+    let choices = list_in(event, "choices")
+    if choices.is_empty() { return out }
+    let delta = table_in(choices[0], "delta")
+    if text_in(delta, "reasoning_content") is .Some(more) { r.thinking.push(more) }
+    for piece in list_in(delta, "tool_calls") { r.add_call(piece) }
+    let more = text_in(delta, "content") ?? ""
+    if more != "" { r.answer.push(more); out.push(.Text(more)) }
+    out
+}
+
+priv fn Reading.add_call(mut r: Reading, piece: std.json.Value) {
+    let index = whole_in(piece, "index") ?? 0
+    if !r.pending.any({ one => one.index == index }) { r.pending.push(Pending { index }) }
+    for i in 0..r.pending.len() {
+        if r.pending[i].index != index { continue }
+        let id = text_in(piece, "id") ?? ""
+        if id != "" { r.pending[i].id = id }
+        let function = table_in(piece, "function")
+        let name = text_in(function, "name") ?? ""
+        if name != "" { r.pending[i].name = name }
+        r.pending[i].arguments.push(text_in(function, "arguments") ?? "")
+    }
+}
+
+priv fn Reading.finish_deepseek(r: Reading) -> std.Result<Answer, str> {
+    let message = assistant_message(text(r.answer))
+    if r.thinking != "" { message = with_field(message, "reasoning_content", text(r.thinking)) }
+    if r.pending.is_empty() { return if r.answer == "" { .Err("DeepSeek sent no answer.") } else { .Ok(Answer { message: message.encode() }) } }
+    let pending = [one.clone() for one in r.pending]
+    pending.sort_by({ a, b => a.index.cmp(b.index) })
+    let calls: Vec<Call> = []
+    let wire: Vec<std.json.Value> = []
+    for one in pending {
+        let input = input_of(one.arguments)
+        // What goes back must be JSON, also when what came was not.
+        let function = table([("name", text(one.name)), ("arguments", text(input ?? "{}"))])
+        wire.push(table([("id", text(one.id)), ("type", text("function")), ("function", function)]))
+        calls.push(Call { id: one.id.clone(), name: one.name.clone(), input })
+    }
+    .Ok(Answer { message: with_field(message, "tool_calls", list(wire)).encode(), calls })
+}

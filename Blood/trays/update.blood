@@ -1,0 +1,136 @@
+/// What happens to the trays. Everything about the Mac comes in with the message or the `World`.
+namespace trays
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Tick => s.tick(p, w, mut out)
+
+        .Minutes(minutes) => if !s.countdown.active { out.push(.Shared(.Set(prefs.number(COUNTDOWN_MINUTES, minutes.round().clamp(1.0, LONGEST_TIMER))))) }
+        .StartStop => s.start_stop(p, w)
+        .Cancel => s.countdown = Countdown {}
+        .StartFor { seconds, spoken } => s.start_for(seconds, spoken, w, mut out)
+
+        .SleepMenu => out.push(.Menu(s.sleep_menu(w)))
+        .Sleep(minutes) => s.sleep_in(minutes, w, mut out)
+        .SleepOff => s.sleep_off(mut out)
+        .Volume { now, fade } => s.begin_fade(now, fade, w, mut out)
+
+        .Sessions(list) => s.sessions = move list
+        .Focus { id } => {
+            if s.sessions.find({ one => one.id == id }) is .Some(one) {
+                out.push(.BringForward(terminals(one.terminal)))
+                out.push(.CloseNotch)
+            }
+        }
+        .Hooks(hooks) => s.hooks = move hooks
+        .SetHooks(on) => if !w.demo { out.push(.SetHooks(on)) }
+
+        .Inputs { camera, mic, muted, listeners } => s.sound = Inputs { camera, mic, muted, listeners: move listeners, looked_at: s.sound.looked_at }
+        .Mute(on) => { s.sound.muted = on; out.push(.Mute(on)); out.push(.LookAtInputs) }
+        .Record => s.record(w, mut out)
+        .Recorded(what) => s.recorded(move what, w, mut out)
+
+        .Use(tool) => s.use_tool(tool, s.shelf.subject(p), w, mut out)
+        .Drop { at, files } => s.drop(at, move files, w, mut out)
+        .Over(spot) => s.shelf.over = spot
+        .Convert { files, to } => s.work(.Convert, move files, .Some(to), mut out)
+        .Made { tool, files } => s.made(tool, files, w, mut out)
+        .NoAirDrop => s.shelf.say("AirDrop is not available", w.now())
+        .Press => s.shelf.pulled = false
+        .Pull { path } => if !s.shelf.pulled { s.shelf.pulled = true; out.push(.Pull { path: move path }) }
+        .Click { path } => {
+            let twice = s.shelf.tapped == path && w.now() - s.shelf.tapped_at < s.shelf.double
+            s.shelf.tapped = if twice { "" } else { path.clone() }
+            s.shelf.tapped_at = w.now()
+            // The second click also takes back what the first one did.
+            s.shelf.choose(path)
+            if twice { out.push(.Shared(.OpenPath(path))) }
+        }
+        .Double { seconds } => s.shelf.double = seconds
+        .Slide { by, room } => s.shelf.slid = held_slide(held_slide(s.shelf.slid, shelf_files(p).len(), room) + by, shelf_files(p).len(), room)
+        .Choose { path } => s.shelf.choose(path)
+        .FileMenu { path } => out.push(.Menu(file_menu(path)))
+        .Open { path } => out.push(.Shared(.OpenPath(path)))
+        .Reveal { path } => out.push(.Shared(.Reveal([path])))
+        .QuickLook { path } => out.push(.QuickLook(path))
+        .Remove { path } => {
+            s.shelf.chosen.retain({ c => c != path })
+            out.push(.Shared(.Set(prefs.words(SHELF, [one.clone() for one in shelf_files(p) if one != path]))))
+        }
+        .PaneMenu => out.push(.Menu(pane_menu()))
+        .Clear => { s.shelf.chosen = []; out.push(.Shared(.Set(prefs.words(SHELF, [])))) }
+        .ShowResults => { out.push(.MakeFolder(output_folder(w.dir))); out.push(.Shared(.OpenPath(output_folder(w.dir)))) }
+        // It came after the tab was closed.
+        .Thumb(_) if w.tab != .Some("shelf") => out.push(.Draw { paths: [] })
+        .Thumb(t) => { s.shelf.thumbs.retain({ one => one.path != t.path }); s.shelf.thumbs.push(move t) }
+
+        .Quality(quality) => s.media.quality = quality
+        .ChooseMedia => out.push(.ChooseMedia)
+        .Compress(files) => { for path in files { s.media.queue.push(path.clone()) }; s.next_smaller(mut out) }
+        .Smaller(result) => s.smaller(move result, mut out)
+        .ShowSmaller { path } => out.push(.Shared(.Reveal([path])))
+    }
+    s.show_live(p, w, mut out)
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        // The demo has sessions of its own.
+        .Started => if !w.demo { out.push(.ReadSessions) }
+        .Facts | .Settings => {
+            s.fall_asleep(w, mut out)
+            s.look_at_inputs(w, mut out)
+            s.draw_shelf(p, w, mut out)
+        }
+        .Wake | .ScreensOn | .Unlocked => s.tick(p, w, mut out)
+        // A recording that is not closed cannot be played.
+        .Quitting => if s.film.running { out.push(.StopRecording) }
+        _ => {}
+    }
+}
+
+/// Does all that is due.
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.ring(w, mut out)
+    s.fall_asleep(w, mut out)
+    s.fade_on(w, mut out)
+    s.look_at_inputs(w, mut out)
+    if s.shelf.said != "" && s.shelf.said_until <= w.now() { s.shelf.said = "" }
+    // Files of sessions that are long over are deleted when they are read.
+    if !w.demo && s.sessions.any({ one => w.now() - one.at > SILENT }) { out.push(.ReadSessions) }
+}
+
+/// How often the camera and the microphone are looked at, in seconds.
+const LOOK_EVERY: f64 = 2.0
+
+/// The tab "live" can be seen.
+fn sees_inputs(w: world.World) -> bool { w.tab == .Some("live") && !w.asleep && !w.locked && !w.demo }
+
+priv fn State.look_at_inputs(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if !sees_inputs(w) { s.sound.looked_at = 0.0; return }
+    if w.now() - s.sound.looked_at < LOOK_EVERY { return }
+    s.sound.looked_at = w.now()
+    out.push(.LookAtInputs)
+}
+
+/// Tells the notch what goes on beside it.
+priv fn State.show_live(s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let timer: Option<world.Live> = .None
+    if s.countdown.active {
+        // Without room of its own it still tells the others that a timer is going.
+        timer = .Some(world.Live { source: "timer" })
+        if p.flag(prefs.NOTCH_SHOW_TIMER) {
+            timer = .Some(world.Live { source: "timer", left: 24.0, right: if s.countdown.left(p, w.now()) >= 6000.0 { 99.0 } else { 90.0 } })
+        }
+    }
+    let claude: Option<world.Live> = .None
+    if !s.shown_sessions(p, w.now()).is_empty() { claude = .Some(world.Live { source: "claude", left: 24.0 }) }
+    let record: Option<world.Live> = .None
+    if s.film.running { record = .Some(world.Live { source: "recording", right: 84.0 }) }
+    let sleep: Option<world.Live> = .None
+    if s.sleep.active { sleep = .Some(world.Live { source: "sleep timer", right: 58.0 }) }
+    for (source, live) in [("timer", timer), ("claude", claude), ("recording", record), ("sleep timer", sleep)] {
+        if w.live.find({ l => l.source == source }) != live { out.push(.Shared(.Publish(.Live { source: source.clone(), live: live.clone() }))) }
+    }
+}

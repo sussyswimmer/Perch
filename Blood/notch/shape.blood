@@ -1,0 +1,121 @@
+/// The black shape of the panel: a pill with round ends, or under a camera housing a shape with square
+/// corners at the edge of the display, round ones below, and for a notice shoulders into the edge.
+namespace notch
+
+/// The shape as it is this moment, on its way or at rest.
+struct Shape {
+    w: f32
+    h: f32
+    round: f32
+    /// How far the shoulders reach out at the top.
+    ear: f32
+    /// How much of the hairline is seen. At rest it has none, like the hardware.
+    edge: f32
+    /// How open the panel is, for its shadow.
+    shade: f32
+    housing: bool
+}
+
+priv fn Shape.radii(x: Shape) -> ui.CornerRadii {
+    let r = x.round.min(x.h / 2.0).min(x.w / 2.0)
+    if x.housing { ui.CornerRadii { br: r, bl: r } } else { ui.CornerRadii { tl: r, tr: r, br: r, bl: r } }
+}
+
+fn Shape.cut(x: Shape) -> ui.Style { ui.Style { radii: .Some(x.radii()), squircle: true, clip_children: true } }
+
+/// The ground of the panel. The open one casts a shadow.
+fn Shape.ground<M>(x: Shape, mut v: ui.View<M>) {
+    let line = BLACK.white(film.HAIRLINE)
+    let look = ui.Style {
+        bg: .Some(BLACK.fill()), radii: .Some(x.radii()), squircle: true
+        border_w: if x.edge > 0.0 { 1.0 } else { 0.0 }, border: .Some(BLACK.white(film.HAIRLINE * x.edge.to_f64()))
+        shadow_blur: 24.0 * x.shade, shadow_dy: 6.0 * x.shade, shadow_alpha: 0.35 * x.shade
+    }
+    v.rect("ground", ui.Box { w: .Fixed { pt: x.w }, h: .Fixed { pt: x.h }, style: v.style(look) })
+    v.decorative()
+    if x.ear > 0.5 {
+        x.shoulder("left shoulder", true, line, mut v)
+        x.shoulder("right shoulder", false, line, mut v)
+    }
+}
+
+const STEPS: u64 = 8
+
+/// One shoulder: the black between the edge of the display, the side of the shape and a curve that is
+/// level at the far end and upright at the shape.
+priv fn Shape.shoulder<M>(x: Shape, key: str, left: bool, line: ui.Color, mut v: ui.View<M>) {
+    let e = x.ear
+    let black = BLACK.fill()
+    // One point of it lies over the shape, where it hides the line down the side.
+    let wide = e + 1.5
+    v.col(key, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: e } }) { mut v =>
+        v.canvas_static("curve", ui.Size { w: wide, h: e }) { mut c =>
+            // From the far end to the shape.
+            let far: f32 = if left { 0.0 } else { wide }
+            let near: f32 = if left { e } else { wide - e }
+            let corner = ui.canvas.Pt.new(near, 0.0)
+            let seam: f32 = if left { wide } else { 0.0 }
+            c.tri_solid(corner, ui.canvas.Pt.new(seam, 0.0), ui.canvas.Pt.new(seam, e), black, 0u32)
+            c.tri_solid(corner, ui.canvas.Pt.new(seam, e), ui.canvas.Pt.new(near, e), black, 0u32)
+            let last = ui.canvas.Pt.new(far, 0.0)
+            for i in 1..STEPS + 1 {
+                let t = i.to_f32() / STEPS.to_f32()
+                // A curve of the second degree whose middle point is the corner.
+                let next = ui.canvas.Pt.new(far + (near - far) * (2.0 * t - t * t), e * t * t)
+                c.tri_solid(corner, last, next, black, 0u32)
+                last = next
+            }
+            c.quad_bezier(ui.canvas.Pt.new(far, 0.0), corner, ui.canvas.Pt.new(near, e), ui.canvas.StrokeStyle { width: 1.0, ink: line })
+        }
+    }
+    v.decorative()
+    v.margin_x(if left { -e } else { x.w - 1.5 }, 0.0)
+}
+
+/// The screen behind the open panel dims, so the panel stands out from what is under it.
+fn dim<M>(seen: f32, high: f32, mut v: ui.View<M>) {
+    let half: ui.Sizing = .Fixed { pt: high / 2.0 }
+    v.col("dim", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.rect("upper", ui.Box { w: .Fill, h: half, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.55 * seen), to: shade(0.28 * seen), vertical: true }) }) })
+        v.rect("lower", ui.Box { w: .Fill, h: half, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.28 * seen), to: shade(0.0), vertical: true }) }) })
+    }
+    v.decorative()
+}
+
+priv fn shade(alpha: f32) -> ui.Color { film.paint(film.BLACK, alpha.to_f64()) }
+
+/// The closed pill with what runs beside it. Under a housing each side stands against it.
+fn pill<M: std.Storable>(g: Geometry, a: Activity, w: world.World, mut v: ui.View<M>, beside: |str, bool, mut ui.View<M>| -> ()) {
+    let wings = a.wings(g)
+    let gap = WING_SPACING.to_f32()
+    let near = if g.housing { WING_GAP.to_f32() } else { 0.0 }
+    let (left, right): (ui.Sizing, ui.Sizing) = if g.housing { (.Fixed { pt: wings.left.to_f32() }, .Fixed { pt: wings.right.to_f32() }) } else { (.Fill, .Fill) }
+    let edge: f32 = if g.housing { 0.0 } else { EDGE.to_f32() }
+    v.row("sides", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: edge, right: edge, specified: true } }) { mut v =>
+        v.row("left", ui.Box { w: left, h: .Fill, gap, align: .Center, justify: if g.housing { .End } else { .Start }, pad: ui.Insets { right: near, specified: true } }) { mut v =>
+            for name in pieces(w, true) { v.row(name, ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => beside(name, true, mut v) } }
+        }
+        if g.housing { v.spacer("housing", .Fixed { pt: g.pill_w.to_f32() }, .Fixed { pt: 1.0 }) }
+        v.row("right", ui.Box { w: right, h: .Fill, gap, align: .Center, justify: if g.housing { .Start } else { .End }, pad: ui.Insets { left: near, specified: true } }) { mut v =>
+            for name in pieces(w, false) { v.row(name, ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => beside(name, false, mut v) } }
+        }
+    }
+}
+
+/// What stands on one side of the pill, from the left. The signs come first, then the music's cover and
+/// the timer's ring at the left; at the right the timer's buttons and then the music's bars.
+fn pieces(w: world.World, left: bool) -> Vec<str> {
+    let timer = timer_of(w)
+    let order: [str] = if left { ["claude", "music", "timer"] } else { ["recording", "focus", "sleep timer", "daylight", "timer", "music"] }
+    let out: Vec<str> = []
+    // Something new goes before the rest, so nothing that runs is left out.
+    for l in w.live {
+        let wide = if left { l.left } else { l.right }
+        if wide > 0.0 && l.source != "timer" && l.source != "pomodoro" && !order.any({ n => n == l.source }) { out.push(l.source.clone()) }
+    }
+    for name in order {
+        if name == "timer" { if timer is .Some(one) { out.push(one.clone()) } }
+        else if w.live.any({ l => l.source == name && (if left { l.left } else { l.right }) > 0.0 }) { out.push(name.clone()) }
+    }
+    out
+}

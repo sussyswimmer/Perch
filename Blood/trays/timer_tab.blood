@@ -1,0 +1,60 @@
+/// The tab "timer": a ruler to set the minutes, the time, and its buttons.
+namespace trays
+
+/// The minutes the buttons beside the time set.
+const PRESETS: [i64; 4] = [5, 15, 25, 45]
+const RULER: f32 = 34.0
+
+/// The countdown, in a box `wide` by the height of the tab.
+fn State.timer_pane<M: std.Storable>(s: State, p: prefs.Table, w: world.World, wide: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let c = s.countdown.clone()
+    v.col("timer", ui.Box { w: pt(wide), h: .Fill, gap: 6.0, style: v.style(film.pane_style(ON, card_corner(), ui.Insets.xy(14.0, 12.0))) }) { mut v =>
+        ruler(p.number(COUNTDOWN_MINUTES), c.active, wide - 28.0, mut v, { move m => wrap(move m) })
+        v.row("line", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            typed(mut v, "clock", clock_left(c.left(p, w.now())), film.paint(film.INK), even(film.type_of(44.0, .Semibold)))
+            push_apart(mut v, "space")
+            if c.active { film.button(mut v, "cancel", "Cancel", ON, film.ButtonSpec { height: 26.0 }, wrap(.Cancel)) } else {
+                for minutes in PRESETS {
+                    // The ruler above gives the unit, so the number alone is enough here.
+                    film.button(mut v, "set-$minutes", "$minutes", ON, film.ButtonSpec { height: 26.0 }, wrap(.Minutes(minutes.to_f64())))
+                    v.describe_label("$minutes minutes")
+                    film.tip(mut v, "Set $minutes minutes")
+                }
+            }
+            let title = if c.running { "Pause" } else if c.active { "Resume" } else { "Start timer" }
+            film.button(mut v, "start", title, ON, film.ButtonSpec { kind: .Primary, height: 26.0 }, wrap(.StartStop))
+        }
+    }
+}
+
+/// From 1 to 120 minutes. A hand drags along it. While a timer is on it only shows what was set.
+priv fn ruler<M: std.Storable>(minutes: f64, locked: bool, wide: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let step = wide / LONGEST_TIMER.to_f32()
+    let ink = film.paint(film.INK)
+    let (long, short) = (ON.white(0.5), ON.white(0.25))
+    let g = v.open_stack("ruler", ui.Box { w: pt(wide), h: pt(RULER), style: v.style(ui.Style { opacity: if locked { 0.45 } else { 1.0 } }) })
+    v.canvas_static("marks", ui.Size { w: wide, h: RULER }) { mut c =>
+        for i in 0..121i64 {
+            let x = i.to_f32() * step
+            let high: f32 = RULER * (if i % 10 == 0 { 0.55 } else if i % 5 == 0 { 0.4 } else { 0.24 })
+            let color = if i.to_f64() <= minutes { ink } else if i % 10 == 0 { long } else { short }
+            c.line(ui.canvas.Pt.new(x, RULER - high), ui.canvas.Pt.new(x, RULER), ui.canvas.StrokeStyle { width: 1.0, ink: color })
+        }
+        let x = minutes.to_f32() * step
+        c.line(ui.canvas.Pt.new(x, 12.0), ui.canvas.Pt.new(x, RULER), ui.canvas.StrokeStyle { width: 2.0, ink })
+    }
+    v.decorative()
+    for i in 1..12i64 {
+        place_at(mut v, "number-$i", (i * 10).to_f32() * step - 15.0, -2.0) { mut v =>
+            v.row("box", ui.Box { w: pt(30.0), h: pt(14.0), align: .Center, justify: .Center }) { mut v => typed(mut v, "text", "${i * 10}", long, even(film.type_of(10.0, .Semibold))) }
+        }
+        v.decorative()
+    }
+    v.end(move g)
+    v.describe_range(minutes.to_f32(), 1.0, LONGEST_TIMER.to_f32(), !locked)
+    v.describe_label("Minutes")
+    if locked { return }
+    v.on_drag({ ev => if ev.kind == .Cancel { .None } else { .Some(wrap(.Minutes(ev.ratio_x().to_f64() * LONGEST_TIMER))) } })
+    let keys: [(ui.KeyIn, f64); 4] = [(ui.KeyIn.Left, -1.0), (.Down, -1.0), (.Right, 1.0), (.Up, 1.0)]
+    for (key, by) in keys { v.on_key(key, ui.Mods {}, wrap(.Minutes(minutes + by))) }
+}

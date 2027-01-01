@@ -1,0 +1,70 @@
+/// The door in the Perch that runs the dock: a port with a name that only this person's own programs
+/// can reach. Who may come in is decided by the switches in the settings; the port is there only
+/// while both of them are on.
+namespace assistant_mac
+
+/// What a port hands to its callback.
+@repr(C) @derive(Copy)
+pub struct PortContext { version: i64 = 0, info: u64 = 0, retain: u64 = 0, release: u64 = 0, describe: u64 = 0 }
+
+pub extern service Ports {
+    fn open(alloc: Option<mac.Obj>, name: mac.Obj, body: std.ffi.CFn<fn(u64, i32, Option<mac.Obj>, u64) -> Option<mac.Obj>>, context: PortContext, free_info: u64) -> Option<mac.Obj> = "CFMessagePortCreateLocal"
+    fn source(alloc: Option<mac.Obj>, port: mac.Obj, order: i64) -> Option<mac.Obj> = "CFMessagePortCreateRunLoopSource"
+    fn close(port: mac.Obj) = "CFMessagePortInvalidate"
+    fn main_loop() -> mac.Obj = "CFRunLoopGetMain"
+    fn add(run_loop: mac.Obj, source: mac.Obj, mode: mac.Obj) = "CFRunLoopAddSource"
+    @c_symbol("kCFRunLoopCommonModes") fn every_mode() -> std.ffi.Ptr<mac.Obj>
+    @c_symbol("perch_assistant_knock") fn body() -> std.ffi.CFn<fn(u64, i32, Option<mac.Obj>, u64) -> Option<mac.Obj>>
+}
+
+/// Somebody knocks. It is told at once, and the loop hears of it by a note with the knock's number.
+/// What is given back belongs to macOS, which lets go of it.
+@c_fn("perch_assistant_knock")
+pub fn knocked(_port: u64, _id: i32, data: Option<mac.Obj>, hall: u64) -> Option<mac.Obj> {
+    provide { mac.Value, mac.Pool, mac.Pipe, std.sys.Clock.Live } {
+        mac.pooled() {
+            let asked = std.text.from_utf8_lossy(mac.bytes_of(data))
+            let now = std.sys.Clock.now().to_f64() / 1e9
+            let heard = std.hot.try_with_box_mut<Hall, (Turn, mac.Inbox, u32)>(hall, { mut h => (h.hear(asked, now), h.box, h.tag) })
+            let .Some((turn, box, tag)) = heard else { return .None }
+            if turn is .New(number) && !box.put(mac.Note { kind: .Job, tag, a: number }) {
+                // The loop is behind. The knock comes again and is new then.
+                let _ = std.hot.try_with_box_mut<Hall, ()>(hall, { mut h => h.forget(number) })
+            }
+            let words = match turn { .Said(reply) => reply, _ => THINKING.clone() }
+            .Some(mac.Value.retain(mac.data_of(std.bytes.of_str(words))))
+        }
+    }
+}
+
+/// An open port.
+@derive(Copy)
+struct Port { port: mac.Obj, hall: u64 }
+
+/// None when macOS does not give the name, for one because another Perch has it.
+fn open_port(box: mac.Inbox, tag: u32) -> Option<Port> needs { Ports, mac.Value, mac.Text, std.Unsafe } {
+    let name = mac.ns(assistant.PORT)?
+    let hall = match std.hot.try_box_new_shared<Hall>(Hall { box, tag }) { .Ok(number) => number, .Err(_) => return .None }
+    let .Some(port) = Ports.open(.None, name, Ports.body(), PortContext { info: hall }, 0) else {
+        let _ = std.hot.try_box_drop<Hall>(hall)
+        return .None
+    }
+    let p = Port { port, hall }
+    let .Some(source) = Ports.source(.None, port, 0) else { p.close(); return .None }
+    Ports.add(Ports.main_loop(), source, Ports.every_mode().read())
+    mac.Value.release(source)
+    .Some(p)
+}
+
+fn Port.close(p: Port) needs { Ports, mac.Value } {
+    Ports.close(p.port)
+    mac.Value.release(p.port)
+    let _ = std.hot.try_box_drop<Hall>(p.hall)
+}
+
+/// What the knock with this number asked, unless it was given up since.
+fn Port.asked(p: Port, number: i64) -> Option<str> {
+    std.hot.try_with_box_mut<Hall, Option<str>>(p.hall, { mut h => h.asked(number) }) ?? .None
+}
+
+fn Port.settle(p: Port, asked: str, reply: str) { let _ = std.hot.try_with_box_mut<Hall, ()>(p.hall, { mut h => h.settle(asked, reply) }) }

@@ -1,0 +1,187 @@
+/// What a model may do to files, tried on a real folder with real links.
+namespace assistant
+
+/// A home folder that is gone again afterwards.
+priv fn at_home(name: str, work: |str| -> ()) needs { std.sys.Fs } {
+    let made = "/tmp/perch-assistant-${name}"
+    std.sys.Fs.remove_tree(made) catch { _ => {} }
+    new_folder(made)
+    let home = std.sys.Fs.resolve(made) catch { _ => made }
+    for one in ["Desktop", "Documents", "Downloads", "Pictures", "outside"] { new_folder("${home}/${one}") }
+    work(home)
+    std.sys.Fs.remove_tree(home) catch { _ => {} }
+}
+
+priv fn new_folder(path: str) needs { std.sys.Fs } { std.sys.Fs.make_dir_all(path) catch { _ => { assert false } } }
+priv fn put(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => { assert false } } }
+priv fn held(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8(std.sys.Fs.read(path) catch { _ => return "nothing" }) catch { _ => "" } }
+priv fn link(to: str, at: str) needs { std.sys.Fs } { std.sys.Fs.symlink(to, at) catch { _ => { assert false } } }
+
+/// Moves the way macOS does: never onto something.
+priv fn shift(from: str, to: str) -> Option<str> needs { std.sys.Fs } {
+    if there(to) { return .Some("taken") }
+    std.sys.Fs.rename(from, to) catch { _ => return .Some("not moved") }
+    .None
+}
+
+priv fn desk(sub: str = "") -> Place { Place { root: "desktop", sub: sub.clone() } }
+
+test "a move goes into a folder that is made for it, and is written down" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("1", { home => {
+        put("${home}/Desktop/a.png", "a")
+        let h = move_files(desk(), ["a.png", "gone.png"], "Images/Old", home, { a, b => shift(a, b) })
+        assert h.outcome == launcher.Outcome { text: "Moved 1 of 2 into Images/Old. Not moved: gone.png (not found).", step: .Some("Moved 1 item to Images/Old") }
+        assert h.record == Record { changes: [Change { from: "${home}/Desktop/a.png", to: "${home}/Desktop/Images/Old/a.png" }], made: ["${home}/Desktop/Images"] }
+        assert held("${home}/Desktop/Images/Old/a.png") == "a" && !there("${home}/Desktop/a.png")
+    } }) }
+}
+
+test "a move never overwrites: a name that is taken gets a number" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("2", { home => {
+        new_folder("${home}/Desktop/Docs")
+        for one in ["a.tar.gz", "plain", ".env"] { put("${home}/Desktop/${one}", "new"); put("${home}/Desktop/Docs/${one}", "old") }
+        put("${home}/Desktop/Docs/a.tar 2.gz", "older")
+        let h = move_files(desk(), ["a.tar.gz", "plain", ".env"], "Docs", home, { a, b => shift(a, b) })
+        assert h.outcome.text == "Moved 3 of 3 into Docs."
+        assert held("${home}/Desktop/Docs/a.tar.gz") == "old" && held("${home}/Desktop/Docs/a.tar 2.gz") == "older"
+        assert held("${home}/Desktop/Docs/a.tar 3.gz") == "new"
+        assert held("${home}/Desktop/Docs/plain") == "old" && held("${home}/Desktop/Docs/plain 2") == "new"
+        assert held("${home}/Desktop/Docs/.env") == "old" && held("${home}/Desktop/Docs/.env 2") == "new"
+        assert h.record.made.is_empty()
+    } }) }
+}
+
+test "a link that leads nowhere also takes a name" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("3", { home => {
+        new_folder("${home}/Desktop/Docs")
+        put("${home}/Desktop/a", "new")
+        link("${home}/outside/none", "${home}/Desktop/Docs/a")
+        let h = move_files(desk(), ["a"], "Docs", home, { a, b => shift(a, b) })
+        assert held("${home}/Desktop/Docs/a 2") == "new" && !there("${home}/outside/none") && !h.outcome.failed
+    } }) }
+}
+
+test "what the disk refuses is told, and nothing is written down for it" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("4", { home => {
+        put("${home}/Desktop/a", "a")
+        let h = move_files(desk(), ["a"], "Docs", home, { _, _ => .Some("no room") })
+        assert h.outcome == failed("Moved 0 of 1 into Docs. Not moved: a (no room).")
+        assert h.record.changes.is_empty() && h.record.made == ["${home}/Desktop/Docs"]
+    } }) }
+}
+
+test "a folder is not moved into itself or into what is in it" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("5", { home => {
+        new_folder("${home}/Desktop/Work")
+        assert move_files(desk(), ["Work"], "Work", home, { a, b => shift(a, b) }).outcome.text == "Moved 0 of 1 into Work. Not moved: Work (is the folder itself)."
+        assert move_files(desk(), ["Work"], "Work/Old", home, { a, b => shift(a, b) }).outcome.text == "Moved 0 of 1 into Work/Old. Not moved: Work (is the folder itself)."
+    } }) }
+}
+
+test "a link in one of the three folders does not lead a model out of it" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("6", { home => {
+        put("${home}/outside/secret", "s")
+        put("${home}/Desktop/a", "a")
+        link("${home}/outside", "${home}/Desktop/Way")
+        link("../outside", "${home}/Desktop/Short")
+        link("${home}/outside/none", "${home}/Desktop/Nowhere")
+        for sub in ["Way", "Short", "Nowhere", "Way/Deeper"] {
+            assert desk(sub).checked(home) is .None
+            assert present(desk(sub), ["secret"], home) is .None
+            assert move_files(desk(sub), ["secret"], "Mine", home, { a, b => shift(a, b) }) == Handled { outcome: bad_place() }
+            assert trash_files(desk(sub), ["secret"], home, { _ => .Some("/trash") }) == Handled { outcome: bad_place() }
+            let h = move_files(desk(), ["a"], sub, home, { a, b => shift(a, b) })
+            assert h == Handled { outcome: failed("That folder is outside Desktop.") }
+        }
+        assert held("${home}/outside/secret") == "s" && held("${home}/Desktop/a") == "a" && !there("${home}/outside/none")
+    } }) }
+}
+
+test "a link that stays inside is fine, and so is a Desktop that is a link itself" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("7", { home => {
+        new_folder("${home}/Desktop/Real")
+        link("Real", "${home}/Desktop/Same")
+        assert desk("Same").checked(home) == .Some("${home}/Desktop/Same")
+        new_folder("${home}/outside/Cloud")
+        new_folder("${home}/two")
+        link("${home}/outside/Cloud", "${home}/two/Desktop")
+        put("${home}/outside/Cloud/a", "a")
+        assert present(desk(), ["a", "b"], "${home}/two") == .Some(["a"])
+        assert !move_files(desk(), ["a"], "Docs", "${home}/two", { a, b => shift(a, b) }).outcome.failed
+        assert held("${home}/outside/Cloud/Docs/a") == "a"
+    } }) }
+}
+
+test "other spellings of a way out stay out" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("8", { home => {
+        let root = "${home}/Desktop"
+        new_folder("${root}/a")
+        assert is_inside(root, root) && is_inside("${root}/", root) && is_inside("${root}/a/../b", root) && is_inside("${home}/Documents/../Desktop/x", root)
+        for path in ["${root}/..", "${root}/../Documents", "${root}/a/../../Documents", "${home}/Desktop2", "${home}/Desktop 2/x", "${root}/./../outside", "/", home.clone()] {
+            assert !is_inside(path, root)
+        }
+    } }) }
+}
+
+test "the Trash gets what is there, and its places are written down" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("9", { home => {
+        for one in ["a", "b", "c"] { put("${home}/Desktop/${one}", one) }
+        assert present(desk(), ["a", "none", "b"], home) == .Some(["a", "b"])
+        let h = trash_files(desk(), ["a", "b", "c"], home, { path => if path.ends_with("/b") { .None } else if path.ends_with("/c") { .Some("") } else { .Some("/trash/a") } })
+        assert h.outcome == launcher.Outcome { text: "Moved 2 of 3 to the Trash.", step: .Some("Moved 2 to the Trash") }
+        assert h.record.changes == [Change { from: "${home}/Desktop/a", to: "/trash/a" }]
+        assert trash_files(desk(), ["a"], home, { _ => .None }).outcome == launcher.Outcome { text: "Moved 0 of 1 to the Trash.", step: .Some("Moved 0 to the Trash"), failed: true }
+    } }) }
+}
+
+test "taking it back puts every thing where it was and removes the folder made for it" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("10", { home => {
+        put("${home}/Desktop/a", "a")
+        put("${home}/Desktop/b", "b")
+        let h = move_files(desk(), ["a", "b"], "Docs", home, { a, b => shift(a, b) })
+        put("${home}/Desktop/Docs/.DS_Store", "x")
+        assert put_back(h.record, { a, b => shift(a, b) }) == "Put back 2 items"
+        assert held("${home}/Desktop/a") == "a" && held("${home}/Desktop/b") == "b" && !there("${home}/Desktop/Docs")
+    } }) }
+}
+
+test "taking it back never overwrites, and keeps a folder that holds something" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("11", { home => {
+        for one in ["a", "b", "c"] { put("${home}/Desktop/${one}", "old") }
+        let h = move_files(desk(), ["a", "b", "c"], "Docs", home, { a, b => shift(a, b) })
+        put("${home}/Desktop/a", "new")
+        std.sys.Fs.remove("${home}/Desktop/Docs/c") catch { _ => {} }
+        assert put_back(h.record, { a, b => shift(a, b) }) == "Put back 1, 2 could not be moved back"
+        assert held("${home}/Desktop/a") == "new" && held("${home}/Desktop/Docs/a") == "old" && held("${home}/Desktop/b") == "old"
+    } }) }
+}
+
+test "taking it back goes newest first and makes a folder that is gone again" {
+    provide { std.sys.Fs = std.sys.SystemFs } { at_home("12", { home => {
+        new_folder("${home}/Desktop/Work")
+        put("${home}/Desktop/Work/a", "a")
+        let one = move_files(desk("Work"), ["a"], "One", home, { a, b => shift(a, b) })
+        let two = move_files(desk("One"), ["a"], "Two", home, { a, b => shift(a, b) })
+        std.sys.Fs.remove("${home}/Desktop/Work") catch { _ => {} }
+        let all = Record { changes: [one.record.changes[0].clone(), two.record.changes[0].clone()], made: ["${home}/Desktop/One", "${home}/Desktop/Two"] }
+        assert put_back(all, { a, b => shift(a, b) }) == "Put back 2 items"
+        assert held("${home}/Desktop/Work/a") == "a" && !there("${home}/Desktop/One") && !there("${home}/Desktop/Two")
+        assert put_back(Record { changes: [all.changes[0].clone()] }, { _, _ => .None }) == "Put back 0, 1 could not be moved back"
+    } }) }
+}
+
+test "a listing says what each thing is" {
+    let items = [
+        Item { name: "Work", folder: true, size: .Some("1 KB"), day: .Some("2026-10-31") }
+        Item { name: "a.png", kind: "PNG image", size: .Some("2 MB"), day: .Some("2026-10-30") }
+        Item { name: "b.xyz" }, Item { name: "c" }
+    ]
+    assert listing(desk(), items) == launcher.Outcome {
+        text: "Desktop holds 4 items (name | kind | size | changed):\nWork | folder | 2026-10-31\na.png | PNG image | 2 MB | 2026-10-30\nb.xyz | xyz\nc | file"
+        step: .Some("Looked in Desktop")
+    }
+    assert listing(desk("Work/2026"), [Item { name: "a" }]).text.starts_with("Desktop/Work/2026 holds 1 item (name")
+    let many = [Item { name: "f${n}" } for n in 0..302]
+    assert listing(desk(), many).text.ends_with("f299 | file\n…and 2 more not listed.")
+    assert unread(desk("Nope")) == failed("Desktop/Nope could not be read. It may not exist.")
+}

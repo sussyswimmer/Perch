@@ -1,0 +1,104 @@
+/// The tabs under a pointer.
+namespace trays
+
+priv struct Held { d: Desk, tab: str, asks: Vec<Ask> = [] }
+
+priv fn heard(mut h: Held, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    for ask in h.d.hear(move m) { h.asks.push(ask.clone()) }
+    c
+}
+
+priv fn page(h: Held, mut v: ui.View<Msg>) { tab(h.tab, h.d.s, h.d.p, h.d.w, film.Pictures {}, mut v, { move m => m }, { mut v => v.spacer("none", .Fill, .Fill) }) }
+
+priv fn shown(name: str) -> (Held, ui.Scene<Msg>) {
+    let h = Held { d: desk(), tab: name.clone() }
+    h.d.w.tab = .Some(name.clone())
+    (h, ui.Scene.open<Msg>(1024, TAB.w, TAB.h))
+}
+
+/// Draws the tab, then presses at a point and lets go at another.
+priv fn Held.pull(mut h: Held, mut w: ui.Scene<Msg>, x: f32, y: f32, to: f32) {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, page)
+    w.input_with(mut h, .Down { x, y }, page, heard)
+    if to != x { w.input_with(mut h, .Move { x: to, y }, page, heard) }
+    w.input_with(mut h, .Up { x: to, y }, page, heard)
+}
+
+priv fn Held.click(mut h: Held, mut w: ui.Scene<Msg>, x: f32, y: f32) { h.pull(mut w, x, y, x) }
+
+test "a hand on the ruler sets whole minutes from 1 to 120, and not while a timer is on" {
+    let (h, w) = shown("timer")
+    let step = (TAB.w - POMODORO_CARD - 10.0 - 28.0) / 120.0
+    h.click(mut w, 14.0 + step * 60.2, 30.0)
+    assert h.d.p.number(COUNTDOWN_MINUTES) == 60.0
+    h.pull(mut w, 14.0 + step * 60.0, 30.0, 14.0 + step * 90.4)
+    assert h.d.p.number(COUNTDOWN_MINUTES) == 90.0
+    h.pull(mut w, 14.0 + step * 60.0, 30.0, 2.0)
+    assert h.d.p.number(COUNTDOWN_MINUTES) == 1.0
+    h.pull(mut w, 14.0 + step * 60.0, 30.0, 700.0)
+    assert h.d.p.number(COUNTDOWN_MINUTES) == 120.0
+    let _ = h.d.hear(.StartStop)
+    h.click(mut w, 14.0 + step * 60.0, 30.0)
+    assert h.d.p.number(COUNTDOWN_MINUTES) == 120.0
+}
+
+test "a click takes a file for the actions, a second one right after it opens it, and a pull takes it along" {
+    let (h, w) = shown("shelf")
+    h.d.p.put(SHELF, .Words { texts: ["/a/One.png", "/a/Two.txt", "/a/Three.pdf"] })
+    let (x, y) = (TOOLS_WIDE + FILE_PAD + 20.0, FILE_PAD + 20.0)
+    h.click(mut w, x, y)
+    assert h.d.s.shelf.chosen == ["/a/One.png"] && h.asks.is_empty()
+    h.d.w.here.now += 0.2
+    h.click(mut w, x, y)
+    assert h.d.s.shelf.chosen.is_empty() && h.asks == [Ask.Shared(.OpenPath("/a/One.png"))]
+    h.asks = []
+    // The third click within the time is a first one again.
+    h.d.w.here.now += 0.2
+    h.click(mut w, x, y)
+    assert h.d.s.shelf.chosen == ["/a/One.png"] && h.asks.is_empty()
+    h.d.w.here.now += 2.0
+    h.click(mut w, x, y)
+    assert h.d.s.shelf.chosen.is_empty() && h.asks.is_empty()
+    h.pull(mut w, x + FILE + FILE_GAP, y, x + 140.0)
+    assert h.asks == [Ask.Pull { path: "/a/Three.pdf" }] && h.d.s.shelf.chosen.is_empty()
+}
+
+test "a wheel moves the files as far as there are any" {
+    let (h, w) = shown("shelf")
+    h.d.p.put(SHELF, .Words { texts: ["/a/$i.txt" for i in 0..40] })
+    let sh = ui.FakeShell {}
+    let most: f64 = 20.0 * 64.0 - 6.0 + 16.0 - (756.0 - 224.0)
+    let turns: [(f32, f64); 4] = [(100.0, 100.0), (5000.0, most), (-50.0, most - 50.0), (-9000.0, 0.0)]
+    for (by, now) in turns {
+        let _ = w.step_with(h, mut sh, ui.OutlineText {}, page)
+        w.input_with(mut h, .Wheel { x: 400.0, y: 50.0, dx: by, dy: 0.0, precise: true }, page, heard)
+        assert (h.d.s.shelf.slid - now).abs() < 0.01
+    }
+}
+
+test "a click on an action of the shelf works on what is chosen" {
+    let (h, w) = shown("shelf")
+    h.d.p.put(SHELF, .Words { texts: ["/a/One.png", "/a/Two.txt"] })
+    h.d.s.shelf.chosen = ["/a/Two.txt"]
+    h.click(mut w, 2.0 * 74.0 - 20.0, 80.0)
+    assert h.asks == [Ask.Work { tool: .Archive, files: ["/a/Two.txt"], to: .None }]
+}
+
+test "what is dropped goes to the part it is over" {
+    assert spot_at(10.0, 10.0) == .Some(.Tool(.RemoveBackground))
+    assert spot_at(150.0, 70.0) == .Some(.Tool(.GrabText))
+    assert spot_at(68.0, 10.0) is .None && spot_at(10.0, 55.0) is .None
+    assert spot_at(300.0, 100.0) == .Some(.Files)
+    assert spot_at(760.0, 50.0) is .None
+}
+
+test "a session and the buttons of the tab live answer a click" {
+    let (h, w) = shown("live")
+    h.d.s.sessions = [Session { id: "one", doing: .Working, place: "/a/b", terminal: "iTerm.app", at: T0 }]
+    h.click(mut w, 400.0, 50.0)
+    assert h.asks == [Ask.BringForward(terminals("iTerm.app")), .CloseNotch]
+    h.asks = []
+    h.click(mut w, TAB.w - CAPTURE + 30.0, 90.0)
+    assert h.asks.contains(Ask.Mute(true)) && h.d.s.sound.muted
+}

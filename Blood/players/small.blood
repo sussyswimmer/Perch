@@ -1,0 +1,76 @@
+/// The player that floats over the other windows, and the card on the lock screen.
+namespace players
+
+fn float_card(p: prefs.Table, w: world.World, play: Playing, over: bool) -> tracks.Card {
+    tracks.Card { style: float_style(p), w: FLOAT_W.to_f32(), h: FLOAT_H.to_f32(), radius: film.RADIUS_XL, hover: over, lyrics: play.lyrics, held: play.held, still: w.still }
+}
+
+fn lock_card(p: prefs.Table, w: world.World, play: Playing) -> tracks.Card {
+    let (wide, high) = shape_of(p).size()
+    tracks.Card { style: lock_style(p), w: wide.to_f32(), h: high.to_f32(), radius: film.RADIUS_XL, lyrics: play.lyrics, held: play.held, still: w.still }
+}
+
+fn float_pictures(p: prefs.Table, w: world.World, media: world.Media) -> Vec<film.Want> {
+    if !media.loaded { return [film.lines_wanted("float.lines", film.Lines { shape: .Rise, size: 0.5, x: 0.58, y: 0.74, lines: 5 }, FLOAT_W, 150.0)] }
+    let out: Vec<film.Want> = []
+    tracks.card_pictures(mut out, "float", media, float_card(p, w, Playing {}, false))
+    out
+}
+
+fn lock_pictures(p: prefs.Table, w: world.World, media: world.Media) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    if media.loaded { tracks.card_pictures(mut out, "lock", media, lock_card(p, w, Playing {})) }
+    out
+}
+
+/// A hairline along the edge of a window that is a card.
+priv fn edge<M>(mut v: ui.View<M>) {
+    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: film.RADIUS_XL, squircle: true, border_w: 1.0, border: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+    v.decorative()
+}
+
+/// The floating player. Every part of it but its buttons and its progress bar carries it.
+fn show_float<M: std.Storable>(p: prefs.Table, w: world.World, play: Playing, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let over = v.hover_within(v.scope_id().child("float"))
+    let whole = ui.Box { w: .Fixed { pt: FLOAT_W.to_f32() }, h: .Fixed { pt: FLOAT_H.to_f32() } }
+    v.stack("float", ui.Box { style: v.style(ui.Style { radius: film.RADIUS_XL, squircle: true, clip_children: true, bg: .Some(film.GROUND.fill()) }), ..whole }) { mut v =>
+        if play.now.media.loaded {
+            tracks.card(mut v, "card", pics, "float", play.now, w.now(), float_card(p, w, play, over), { move act => wrap(.Act { at: .Float, act: move act }) })
+        } else {
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                v.row("field", ui.Box { w: .Fill, h: .Fixed { pt: 150.0 } }) { mut v => let _ = film.picture(mut v, "lines", pics, "float.lines") }
+                v.decorative()
+                film.words(mut v, "title", "Not playing", 14.0, film.GROUND, 1.0, .Semibold)
+                film.button(mut v, "open", "Open the Player", film.GROUND, film.ButtonSpec {}, wrap(.OpenPlayer))
+            }
+        }
+        edge(mut v)
+        if over {
+            v.row("corner", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
+                let on = film.LIFTED
+                let look = ui.Style { corners: .Circle, bg: .Some(on.fill()), border_w: 1.0, border: .Some(on.white(film.STRONG)) }
+                v.row("away", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v => film.symbol(mut v, "symbol", "xmark", 9.0, on, 1.0, 3u8) }
+                v.on_click(wrap(.Away))
+                v.describe_label("Close the floating player")
+                film.tip(mut v, "Put the player away")
+            }
+        }
+    }
+    v.on_drag({ ev: ui.DragEvent => if ev.kind == .Start { .Some(wrap(.Carry)) } else { .None } })
+    v.on_right_click(wrap(.FloatMenu))
+}
+
+/// The card on the lock screen. Nobody is known to be there, so what it cannot do is not drawn: a
+/// song is not liked from there.
+fn State.show_lock<M: std.Storable>(s: State, p: prefs.Table, w: world.World, play: Playing, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let c = lock_card(p, w, play)
+    v.stack("lock", ui.Box { w: .Fixed { pt: c.w }, h: .Fixed { pt: c.h } }) { mut v =>
+        if play.now.media.loaded {
+            let now = tracks.Now { liked: .None, queue: false, ..play.now.clone() }
+            tracks.card(mut v, "card", pics, "lock", now, w.now(), c, { move act => wrap(.Act { at: .Lock, act: move act }) })
+            edge(mut v)
+        } else if s.previews(w) {
+            v.row("nothing", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(film.pane_style(film.GROUND, film.RADIUS_XL)) }) { mut v => film.words(mut v, "text", "Nothing playing", 15.0, film.GROUND, film.SECONDARY, .Semibold) }
+        }
+    }
+}

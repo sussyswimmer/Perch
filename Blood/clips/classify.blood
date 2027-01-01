@@ -1,0 +1,62 @@
+/// What kind of text was copied.
+namespace clips
+
+priv fn hex_digits(s: str) -> bool { std.bytes.of_str(s).all({ b => (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102) }) }
+
+/// "#1A2B3C", "#abc" and "rgb(1, 2, 3)" as "#" and six hex digits; nothing for any other text.
+pub fn hex_of(text: str) -> Option<str> {
+    if text.len() > 200 { return .None }
+    let s = launcher.trim(text)
+    if s.starts_with("#") {
+        let digits = s[1..s.len()].upper()
+        if !hex_digits(digits) { return .None }
+        if digits.len() == 6 { return .Some("#${digits}") }
+        if digits.len() != 3 { return .None }
+        let twice = ""
+        for i in 0u64..3 { let one = digits[i..i + 1]; twice = "${twice}${one}${one}" }
+        return .Some("#${twice}")
+    }
+    let low = s.lower()
+    if !low.starts_with("rgb(") || !low.ends_with(")") { return .None }
+    let parts: Vec<i64> = []
+    let inside = low[4..low.len() - 1].clone()
+    for part in std.text.split(inside, ",") {
+        // A part that is no number is passed over, as an empty one is.
+        let n = std.num.parse_i64(launcher.trim(part)) catch { _ => continue }
+        if n < 0 || n > 255 { return .None }
+        parts.push(n)
+    }
+    if parts.len() != 3 { return .None }
+    let out = "#"
+    for n in parts { out = "${out}${two(n / 16)}${two(n % 16)}" }
+    .Some(out)
+}
+
+priv fn two(digit: i64) -> str { "0123456789ABCDEF"[digit.to_u64()..digit.to_u64() + 1] }
+
+/// The red, green and blue of "#1A2B3C".
+pub fn rgb_of(hex: str) -> Option<u32> {
+    if hex.len() != 7 || !hex.starts_with("#") || !hex_digits(hex[1..7]) { return .None }
+    let out: u32 = 0
+    for b in std.bytes.of_str(hex[1..7]) { out = out * 16 + (if b <= 57 { b - 48 } else if b <= 70 { b - 55 } else { b - 87 }).to_u32() }
+    .Some(out)
+}
+
+const CODE_WORDS: [str; 16] = [
+    "func ", "def ", "class ", "import ", "const ", "let ", "var ", "return ", "#include", "=>", "</", "public ", "private ", "fn ", "if (", "for ("
+]
+
+pub fn classify(text: str) -> launcher.ClipKind {
+    if hex_of(text) is .Some(_) { return .Color }
+    if !has_blank(text) && launcher.web_address(text) is .Some(_) { return .Link }
+    let lines = std.text.split(text, "\n")
+    let score: u64 = 0
+    for i in 0..std.num.min(lines.len(), 40) {
+        let line = lines[i]
+        let row = launcher.trim(line)
+        if row.ends_with(";") || row.ends_with("{") || row == "}" { score += 2 }
+        if line.starts_with("    ") || line.starts_with("\t") { score += 1 }
+        if CODE_WORDS.any({ w => row.contains(w) }) { score += 2 }
+    }
+    if score >= std.num.max(3u64, std.num.min(lines.len(), 6)) { .Code } else { .Text }
+}

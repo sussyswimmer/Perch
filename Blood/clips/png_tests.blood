@@ -1,0 +1,34 @@
+namespace clips
+
+priv fn chunk(name: str, body: [u8]) -> Vec<u8> {
+    let n = body.len()
+    let out: Vec<u8> = [0u8, 0u8, (n >> 8 & 0xFF).to_u8(), (n & 0xFF).to_u8()]
+    for b in std.bytes.of_str(name) { out.push(b) }
+    for b in body { out.push(b) }
+    for _ in 0..4 { out.push(0u8) }
+    out
+}
+
+priv fn png(chunks: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = [0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8]
+    for c in chunks { for b in c { out.push(b) } }
+    out
+}
+
+test "a picture from a fine display says so, and every other file is taken point for pixel" {
+    let head = chunk("IHDR", [0u8 for _ in 0..13])
+    let fine = chunk("pHYs", [0u8, 0u8, 0x16u8, 0x25u8, 0u8, 0u8, 0x16u8, 0x25u8, 1u8])
+    let usual = chunk("pHYs", [0u8, 0u8, 0x0Bu8, 0x13u8, 0u8, 0u8, 0x0Bu8, 0x13u8, 1u8])
+    let other_unit = chunk("pHYs", [0u8, 0u8, 0x16u8, 0x25u8, 0u8, 0u8, 0x16u8, 0x25u8, 0u8])
+    let pixels = chunk("IDAT", [1u8, 2u8, 3u8])
+    assert png_scale(png([head.clone(), fine.clone(), pixels.clone()])) == 2.0
+    assert png_scale(png([head.clone(), usual, pixels.clone()])) == 1.0
+    assert png_scale(png([head.clone(), other_unit, pixels.clone()])) == 1.0
+    assert png_scale(png([head.clone(), pixels, fine.clone()])) == 1.0
+    assert png_scale(png([head.clone()])) == 1.0
+    // Cut off in the middle, and no PNG at all.
+    let whole = png([head, fine])
+    assert png_scale(whole[0..45]) == 1.0
+    assert png_scale([1u8, 2u8]) == 1.0
+    assert png_scale([]) == 1.0
+}

@@ -1,0 +1,295 @@
+/// The players that stand on their own: one floats above all windows, one fills a screen, and one is
+/// on the lock screen. With them the volume of every app, and where sound goes. Nothing here touches
+/// macOS: what has to be done there comes out of `update` as an `Ask`.
+namespace players
+
+/// The names under which these windows ask for what the player says.
+pub const FLOAT: str = "float"
+pub const PLAYER: str = "player"
+pub const LOCK: str = "lockScreen"
+
+/// The tab of the menu bar panel with the volumes.
+pub const TAB: str = "mixer"
+
+/// The levels, as a table of an app's path to a number.
+pub const LEVELS: str = "sound.levels"
+/// The apps that stay in the list, one on a line.
+pub const PINNED: prefs.Word = prefs.Word { key: "sound.pinned", fallback: "" }
+/// The devices Perch picks first, one on a line.
+pub const OUTPUT_ORDER: prefs.Word = prefs.Word { key: "sound.priorityOut", fallback: "" }
+pub const INPUT_ORDER: prefs.Word = prefs.Word { key: "sound.priorityIn", fallback: "" }
+/// The desktop picture from before the first one that Perch set.
+pub const WALLPAPER: prefs.Word = prefs.Word { key: "wallpaper.original", fallback: "" }
+
+@derive(Copy, Eq, Show)
+pub enum Win { Player, Float, Lock }
+
+/// What the panel at the right of the full screen player shows.
+@derive(Copy, Eq, Show)
+pub enum Side { Queue, Week }
+
+/// The full screen player.
+@derive(Eq, Show)
+pub struct Big {
+    /// The display it fills, and that display's place on the desktop.
+    pub display: u32 = 0
+    pub frame: place.Rect = place.Rect {}
+    /// When it was told to go. It fades first. 0 while it stays.
+    pub gone_at: f64 = 0.0
+    pub side: Option<Side> = Option.None
+    pub last_week: bool = false
+    /// A few words over the bar, and since when they stand there.
+    pub note: str = ""
+    pub note_at: f64 = 0.0
+    /// Turns over every now and then, so that what drifts always has somewhere to go.
+    pub turn: bool = false
+    pub turned_at: f64 = 0.0
+}
+
+/// Where the floating player is to go when it opens.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    /// Where it was the last time.
+    Kept
+    /// With its middle here.
+    At(place.Point)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Float {
+    pub spot: Spot = Spot.Kept
+    /// Counts the times it was sent somewhere, so that a second time to the same spot counts too.
+    pub sent: u32 = 1
+}
+
+/// What decides whether the card on the lock screen shows.
+@derive(Copy, Eq, Show)
+pub struct Lock {
+    /// The screen saver covers the lock screen.
+    pub saver: bool = false
+    /// Another user has the screen.
+    pub away: bool = false
+    /// The displays sleep.
+    pub dark: bool = false
+    /// The card shows on the desktop until then, so that its look can be judged.
+    pub until: f64 = 0.0
+    /// This macOS has no way for Perch onto the lock screen.
+    pub missing: bool = false
+    /// The music feature was told that the card wants to know what plays.
+    pub reads: bool = false
+}
+
+/// An app that makes sound, or that was given a level.
+@derive(Eq, Show)
+pub struct Voice {
+    pub path: str
+    pub name: str
+    /// The numbers the sound system knows its processes by.
+    pub objects: Vec<u32> = []
+    pub playing: bool = false
+}
+
+/// A loudspeaker, a headset, a microphone.
+@derive(Eq, Show)
+pub struct Device { pub id: u32, pub uid: str, pub name: str }
+
+/// What one look at the sound of this Mac found.
+@derive(Eq, Show)
+pub struct Reading {
+    /// None when nobody asked for the apps.
+    pub voices: Option<Vec<Voice>> = Option.None
+    pub outputs: Vec<Device> = []
+    pub inputs: Vec<Device> = []
+    /// The ones in use, or 0.
+    pub output: u32 = 0
+    pub input: u32 = 0
+    /// The output has a microphone of its own. Taking an app's sound would switch it to call quality.
+    pub with_mic: bool = false
+    pub muted: bool = false
+    /// The apps whose taken sound was heard at least once.
+    pub heard: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub struct Level { pub path: str, pub level: f64 }
+
+/// An app's sound on its way through Perch.
+@derive(Eq, Show)
+pub struct Route {
+    pub path: str
+    pub objects: Vec<u32>
+    /// The output it was made for.
+    pub output: str
+    pub gain: f64
+    pub since: f64 = 0.0
+    /// The answer of macOS is still on its way.
+    pub pending: bool = true
+    pub heard: bool = false
+}
+
+/// An app whose sound Perch took and then heard nothing of, and since when it is left alone.
+@derive(Eq, Show)
+pub struct Blocked { pub path: str, pub since: f64 }
+
+/// A device that Perch put in another one's place, by their lasting names.
+@derive(Eq, Show)
+pub struct Swap { pub before: str, pub ours: str }
+
+/// What has to be put back when Perch ends.
+@derive(Eq, Show)
+pub struct Undo {
+    pub output: Option<Swap> = Option.None
+    pub input: Option<Swap> = Option.None
+    /// The same from before the last change, in case macOS refuses it.
+    pub output_was: Option<Swap> = Option.None
+    pub input_was: Option<Swap> = Option.None
+    /// The microphone that Perch muted.
+    pub mic: Option<str> = Option.None
+}
+
+@derive(Eq, Show)
+pub struct Mixer {
+    pub voices: Vec<Voice> = []
+    pub sound: Reading = Reading {}
+    pub levels: Vec<Level> = []
+    pub muted: Vec<str> = []
+    pub pinned: Vec<str> = []
+    pub routes: Vec<Route> = []
+    pub blocked: Vec<Blocked> = []
+    /// The apps whose sound macOS did not hand over.
+    pub failed: Vec<str> = []
+    /// Why a level does nothing.
+    pub note: str = ""
+    /// The tab was read since it came into sight.
+    pub seen: bool = false
+    /// The preferred devices are looked for after the next look.
+    pub choose: bool = false
+    /// What the switches were the last time, to notice one that was turned.
+    pub was_on: bool = false
+    pub was_choosing: bool = false
+    /// When a media key was pressed, and whether Music was running then.
+    pub key_at: f64 = 0.0
+    pub music: bool = false
+    pub undo: Undo = Undo {}
+}
+
+pub struct State {
+    pub big: Option<Big> = Option.None
+    pub float: Option<Float> = Option.None
+    pub lock: Lock = Lock {}
+    pub mix: Mixer = Mixer {}
+    /// The windows that the Mac half made ready. Until then they stay out of sight.
+    pub dressed: Vec<Win> = []
+}
+
+/// The lists that a click opens as a menu.
+@derive(Copy, Eq, Show)
+pub enum List { PlayerStyle, FloatStyle, LockStyle, LockShape, LockPlace }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    Dressed(Win)
+    /// A time that was waited for has come.
+    Tick
+    /// What drifts on the full screen player turns round.
+    Turn
+    Open
+    Close
+    /// Opens this panel beside the player, or closes it.
+    Beside(Side)
+    LastWeek(bool)
+    Wallpaper
+    /// The artwork was drawn as a desktop picture, and the picture that is there now.
+    Drawn { display: u32, file: Option<str>, now: Option<str> }
+    PutBack
+    /// Whether the earlier picture was still there to be set.
+    WentBack { file: str, found: bool }
+    Float
+    FloatHere
+    FloatToggle
+    Away
+    /// The floating player is carried by a part of it that is no button.
+    Carry
+    /// A piece of a player was used.
+    Act { at: Win, act: tracks.Act }
+    Choices(List)
+    /// The menu of the floating player.
+    FloatMenu
+    Set(prefs.Change)
+    OpenPlayer
+    Saver(bool)
+    Session(bool)
+    /// The card could not be put on the lock screen.
+    NoLock
+    Preview
+    /// Looks at the sound of this Mac.
+    Look
+    Heard(Reading)
+    /// Something about the devices changed. `list`: one came or went.
+    Devices { list: bool }
+    Level { path: str, level: f64 }
+    Mute { path: str }
+    Opened { path: str, done: bool }
+    UseOutput(u32)
+    UseInput(u32)
+    /// A device was put to use, or macOS refused.
+    Used { output: bool, id: u32, done: bool }
+    NextOutput
+    Mic
+    /// What the microphone is now. `done`: whether it can be muted at all.
+    MicSet { on: bool, done: bool }
+    /// Moves an output of the preferred ones up or down.
+    Sort { uid: str, by: i64 }
+    Unlist { uid: str }
+    AddMenu
+    Add { uid: str }
+    MediaKey
+}
+
+/// One thing to do with an app's sound. They are done in their order.
+@derive(Eq, Show)
+pub enum Step {
+    Close { path: str }
+    Open { path: str, objects: Vec<u32>, gain: f64 }
+    Gain { path: str, gain: f64 }
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// Tells the music feature that this window wants to know what plays, or does not any more.
+    Watch { who: str, on: bool }
+    /// Hands the music feature what was used on a player.
+    Act { at: str, act: tracks.Act }
+    /// The list of what plays next is opened: the music feature has to fetch it.
+    LoadQueue
+    Menu(Vec<film.Entry<Msg>>)
+    /// Lets the pointer carry the floating player until the button is up.
+    Carry
+    /// As large as the display, in pixels.
+    DrawWallpaper { display: u32, cover: world.Held, w: f64, h: f64, file: str }
+    SetWallpaper { display: u32, file: str }
+    RestoreWallpaper { file: str }
+    Read { voices: bool }
+    Steps(Vec<Step>)
+    Use { output: bool, id: u32 }
+    /// Turns the microphone off when it is on, and on when it is off.
+    Mic
+    ShutMusic { pid: i32 }
+}
+
+pub fn State.new() -> State { State {} }
+
+/// The full screen player is there and is not on its way out.
+pub fn State.fills(s: State) -> bool { s.big is .Some(b) && b.gone_at == 0.0 }
+
+pub fn State.floats(s: State) -> bool { s.float is .Some(_) }
+
+pub fn State.is_dressed(s: State, win: Win) -> bool { s.dressed.any({ one => one == win }) }
+
+/// Whether the earlier desktop picture is known, so that it can be put back.
+pub fn has_wallpaper(p: prefs.Table) -> bool { p.word(WALLPAPER) != "" }
+
+/// Whether the Mac half has to listen for the media keys.
+pub fn listens(p: prefs.Table, w: world.World) -> bool { p.flag(prefs.SOUND_MUSIC_BLOCK) && !w.demo }

@@ -1,0 +1,18 @@
+/// When the card on the lock screen shows.
+namespace players
+
+/// The card shows on the desktop for a moment, to judge its look.
+pub fn State.previews(s: State, w: world.World) -> bool { s.lock.until > w.now() }
+
+/// The card is up: on the lock screen while it is locked and nothing covers it, or on the desktop for a
+/// look at it.
+pub fn State.shows_lock(s: State, p: prefs.Table, w: world.World) -> bool {
+    if s.previews(w) { return true }
+    p.flag(prefs.LOCK_SCREEN_MUSIC) && w.locked && !s.lock.saver && !s.lock.away && !s.lock.missing && !w.demo
+}
+
+/// The card is up and someone could look at it.
+pub fn State.reads_lock(s: State, p: prefs.Table, w: world.World) -> bool { s.shows_lock(p, w) && !s.lock.dark }
+
+/// The screen with the card: the first one, where macOS asks for the password.
+pub fn lock_place(p: prefs.Table, w: world.World) -> place.Rect { lock_frame(w.first_display().frame, shape_of(p), corner_of(p)) }

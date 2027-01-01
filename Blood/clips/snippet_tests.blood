@@ -1,0 +1,116 @@
+/// The snippets' file and list, and the box over the screen.
+namespace clips
+
+priv fn saved(asks: [Ask]) -> bool { asks.len() == 2 && asks[0] is .SaveSnippets { .. } && asks[1] is .Snippets(_) }
+
+test "the snippets are not written before they were read" {
+    provide { Counted } {
+        let d = desk()
+        assert d.hear(.AddSnippet) == [] && d.hear(.Imported { bytes: std.bytes.of_str("[]") }) == []
+        let one = launcher.Snippet { id: "a", text: "me@example.org", trigger: ";me" }
+        assert d.hear(.SnippetsLoaded([one.clone()])) == [Ask.Snippets([one.clone()])]
+        assert saved(d.hear(.AddSnippet)) && d.s.snippets.len() == 2
+        let id = d.s.snippets[1].id.clone()
+        assert saved(d.hear(.Trigger { id: id.clone(), text: ";x" })) && saved(d.hear(.Text { id: id.clone(), text: "ex" }))
+        // The same again is no change.
+        assert d.hear(.Trigger { id: id.clone(), text: ";x" }) == []
+        assert d.s.snippets[1].trigger == ";x" && d.s.snippets[1].text == "ex"
+        assert saved(d.hear(.RemoveSnippet { id: "a" })) && d.s.snippets.len() == 1
+    }
+}
+
+test "only snippets that can expand are watched, and only while they are switched on" {
+    provide { Counted } {
+        let d = desk()
+        let all: Vec<launcher.Snippet> = [
+            launcher.Snippet { id: "a", text: "one", trigger: ";a" }, launcher.Snippet { id: "b", text: "two", trigger: ";" }
+            launcher.Snippet { id: "c", text: "", trigger: ";c" }, launcher.Snippet { id: "d", text: "four", trigger: "; d" }
+        ]
+        let _ = d.hear(.SnippetsLoaded(all))
+        assert d.s.watched(d.p, d.w).is_empty()
+        d.p.set_flag(prefs.SNIPPETS_ENABLED, true)
+        assert [n.id.clone() for n in d.s.watched(d.p, d.w)] == ["a"]
+    }
+}
+
+test "a snippet that is gone is named, and one that cannot be typed is copied" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.hear(.SnippetsLoaded([launcher.Snippet { id: "a", text: "one {date}", trigger: ";a" }]))
+        assert d.hear(.Expand { trigger: ";a" }) == [Ask.Insert { text: "one {date}", snippet: true }]
+        assert said(d.hear(.Expand { trigger: ";b" })) == .Some(("No snippet ;b", "It was removed or renamed"))
+        let asks = d.hear(.NotInserted { count: 20, snippet: true })
+        assert said(asks) == .Some(("Copied the snippet", "Press ⌘V. Typing it needs Accessibility")) && d.s.last == .Some(20)
+    }
+}
+
+test "what came of an import and an export is said" {
+    provide { Counted } {
+        let d = desk()
+        let _ = d.hear(.SnippetsLoaded([]))
+        assert d.hear(.Import) == [Ask.Import] && d.hear(.Export) == []
+        let _ = d.hear(.Imported { bytes: std.bytes.of_str("not a list") })
+        assert d.s.note is .Some(_) && d.s.snippets.is_empty()
+        let _ = d.hear(.Exported { count: 1, problem: .None })
+        assert d.s.note == .Some("Saved 1 snippet.")
+    }
+}
+
+test "the snippets' file is read again as it was written, and one that cannot be read is set aside" {
+    provide { std.sys.MemFs } {
+        assert load_snippets("/perch", T0).is_empty()
+        let one = launcher.Snippet { id: "0B0E9A5C-4C2B-4B0E-9E38-5B6D1A3E2F10", text: "a\n“b”", trigger: ";me" }
+        assert save_snippets("/perch", launcher.snippets_text([one.clone()])) && load_snippets("/perch", T0) == [one.clone()]
+        assert save_snippets("/perch", "{ broken") && load_snippets("/perch", T0).is_empty()
+        assert std.sys.Fs.exists("/perch/snippets-unreadable-1767961800.json") catch { _ => false }
+        assert !(std.sys.Fs.exists("/perch/snippets.json") catch { _ => true })
+    }
+}
+
+priv fn grabbing() -> Desk needs { layout.Ids } {
+    let d = desk()
+    d.w.displays = [
+        place.Display { id: 1, frame: place.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 } }
+        place.Display { id: 2, frame: place.Rect { x: 1000.0, y: 0.0, w: 1000.0, h: 800.0 }, scale: 2.0 }
+    ]
+    assert d.hear(.Grab { tag: "", hint: launcher.GRAB_HINT, codes: false }) == [Ask.CloseNotch, Ask.MayGrab]
+    d
+}
+
+test "a box over the screen is taken on the display under the pointer" {
+    provide { Counted } {
+        let d = grabbing()
+        let _ = d.hear(.GrabOn { at: .Some(place.Point { x: 1500.0, y: 10.0 }) })
+        assert d.s.grab is .Some(g) && g.display.id == 2
+        // A second one does not start over it.
+        assert d.hear(.Grab { tag: "x", hint: "", codes: false }) == []
+        let _ = d.hear(.From { x: 300.0, y: 200.0 })
+        let _ = d.hear(.To { x: 301.0, y: 200.0 })
+        assert d.s.grab is .Some(still) && still.box() is .None
+        // A click that draws nothing leaves the box where it is.
+        assert d.hear(.Drawn) == [] && d.s.grab is .Some(_)
+        let _ = d.hear(.From { x: 300.0, y: 200.0 })
+        let _ = d.hear(.To { x: 100.0, y: 250.0 })
+        assert d.hear(.Drawn) == [Ask.Shoot { display: 2, area: place.Rect { x: 100.0, y: 200.0, w: 200.0, h: 50.0 }, scale: 2.0, tag: "", codes: false }]
+        assert d.s.grab is .None
+    }
+}
+
+test "a small box, Escape and a missing permission take no picture" {
+    provide { Counted } {
+        let d = grabbing()
+        let _ = d.hear(.GrabOn { at: .Some(place.Point {}) })
+        let _ = d.hear(.From { x: 10.0, y: 10.0 })
+        let _ = d.hear(.To { x: 16.0, y: 90.0 })
+        assert d.hear(.Drawn) == [] && d.s.grab is .None
+        let _ = d.hear(.Grab { tag: "", hint: "", codes: false })
+        let _ = d.hear(.GrabOn { at: .Some(place.Point {}) })
+        let _ = d.hear(.From { x: 10.0, y: 10.0 })
+        let _ = d.hear(.To { x: 90.0, y: 90.0 })
+        assert d.hear(.Cancel) == [] && d.s.grab is .None && d.hear(.Drawn) == []
+        let _ = d.hear(.Grab { tag: "", hint: "", codes: false })
+        let asks = d.hear(.GrabOn { at: .None })
+        assert said(asks) == .Some(("Screen Recording needed", "Allow Perch in the window that opened, then quit and reopen Perch"))
+        assert asks[1] == .Shared(.OpenAddress(launcher.SCREEN_PRIVACY)) && d.s.grab is .None
+    }
+}
