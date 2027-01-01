@@ -1,0 +1,89 @@
+/// The pads of the old Scratchpad, which the Calculator took the place of. They become sheets once, and
+/// their file is kept under another name, never deleted.
+namespace paper
+
+pub const PADS: str = "scratch.json"
+priv const PADS_KEPT: str = "scratch-migrated"
+
+priv struct Pad { id: Option<str>, text: str, edited: Option<f64> }
+
+/// What came of looking for the old pads.
+@derive(Eq, Show)
+pub enum Adoption {
+    /// There is no such file.
+    Nothing
+    /// These became sheets and are on the disk. `kept` is the new name of the old file, or `None` when it
+    /// could not be renamed.
+    Adopted { sheets: Vec<Sheet>, kept: Option<str> }
+    /// The old file cannot be read, so it was left as it is.
+    Unreadable
+    /// The sheets could not be saved, so the old file was left as it is.
+    NotSaved
+}
+
+priv fn pads_in(text: str) -> Option<Vec<Pad>> {
+    if !is_json(text) { return .None }
+    let all = std.json.Cursor.new(std.bytes.of_str(text))
+    if !is_kind(all, .Array) { return .None }
+    let out: Vec<Pad> = []
+    while true {
+        let .Some(one) = all.next_elem() catch { _ => return .None } else { break }
+        if !is_kind(one, .Object) { continue }
+        let id: Option<str> = match given(one, "id") { .Some(v) => number_of(v), .None => .None }
+        let edited: Option<f64> = match given(one, "edited") { .Some(v) => number(v), .None => .None }
+        out.push(Pad { id, text: match given(one, "text") { .Some(v) => v.as_str() catch { _ => "" }, .None => "" }, edited })
+    }
+    .Some(move out)
+}
+
+priv fn number(c: std.json.Cursor) -> Option<f64> { .Some(c.as_f64() catch { _ => return .None }) }
+
+/// The sheets the pads in `text` become beside those that are there. A pad that was taken before comes
+/// again only when it was written in since, and then as a sheet of its own.
+fn adopted(text: str, sheets: [Sheet], now: f64) -> Option<Vec<Sheet>> needs { layout.Ids } {
+    let pads = pads_in(text)?
+    let list = [s.clone() for s in sheets]
+    let new: Vec<Sheet> = []
+    let last: Option<f64> = .None
+    for p in pads {
+        let text = clean(p.text)
+        if trimmed(text, { c => is_space(c) }) == "" { continue }
+        let sheet = Sheet.new(text, now)
+        if p.id is .Some(id) {
+            if list.find({ s => s.id == id }) is .Some(taken) {
+                let .Some(edited) = p.edited else { continue }
+                if edited <= taken.created + 1.0 || text == taken.text() { continue }
+            } else { sheet.id = id.clone() }
+        }
+        let at = p.edited ?? (now - FIRST_DAY)
+        // Each is a little younger than the one before it, so they keep their order.
+        let created = match last { .Some(l) => at.max(l + 0.001), .None => at }
+        last = .Some(created)
+        sheet.created = created
+        sheet.edited = at
+        list.push(sheet.clone())
+        new.push(move sheet)
+    }
+    .Some(move new)
+}
+
+/// Makes the old pads into sheets, if there are any. The sheets are on the disk before the old file gets
+/// its other name, so nothing is lost when something fails in between.
+pub fn adopt(dir: str, sheets: [Sheet], now: f64) -> Adoption needs { layout.Ids, std.sys.Fs } {
+    let path = "$dir/$PADS"
+    if !(std.sys.Fs.exists(path) catch { _ => return .Unreadable }) { return .Nothing }
+    let text = std.sys.Fs.read_text(path) catch { _ => return .Unreadable }
+    let .Some(new) = adopted(text, sheets, now) else { return .Unreadable }
+    if !new.is_empty() {
+        let all = [s.clone() for s in sheets]
+        for s in new { all.push(s.clone()) }
+        if layout.write_file("$dir/$FILE", write(all), 0o600) is .Some(_) { return .NotSaved }
+    }
+    .Adopted { sheets: move new, kept: put_away(dir, path) }
+}
+
+priv fn put_away(dir: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let to = free_name("$dir/$PADS_KEPT")?
+    std.sys.Fs.rename(path, to) catch { _ => return .None }
+    .Some(to[dir.len() + 1..].clone())
+}

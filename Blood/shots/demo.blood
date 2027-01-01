@@ -1,0 +1,66 @@
+/// Content for the pictures of Perch's own windows: a made-up screen and a few marks on it.
+namespace shots
+
+pub const DEMO_WIDE: u64 = 1280
+pub const DEMO_HIGH: u64 = 800
+
+/// The bytes of the made-up screen.
+pub fn demo_pixels() -> Vec<u8> {
+    let (w, h) = (DEMO_WIDE, DEMO_HIGH)
+    let out: Vec<u8> = []
+    for _ in 0..w * h { out.push(31); out.push(36); out.push(51); out.push(255) }
+    fill(mut out, place.Rect { x: 180.0, y: 110.0, w: 920.0, h: 580.0 }, 18.0, [247, 247, 247], 1.0)
+    fill(mut out, place.Rect { x: 240.0, y: 180.0, w: 300.0, h: 26.0 }, 0.0, [92, 128, 255], 1.0)
+    for i in 0..9u64 {
+        let wide: f64 = if i % 3 == 2 { 420.0 } else { 760.0 }
+        fill(mut out, place.Rect { x: 240.0, y: 250.0 + i.to_f64() * 42.0, w: wide, h: 14.0 }, 0.0, [0, 0, 0], 0.14)
+    }
+    out
+}
+
+priv fn fill(mut px: Vec<u8>, r: place.Rect, radius: f64, rgb: [u8; 3], alpha: f64) {
+    for y in r.y.to_u64()..r.far().to_u64() { for x in r.x.to_u64()..r.right().to_u64() {
+        let dx = (radius - (x.to_f64() + 0.5 - r.x).min(r.right() - x.to_f64() - 0.5)).max(0.0)
+        let dy = (radius - (y.to_f64() + 0.5 - r.y).min(r.far() - y.to_f64() - 0.5)).max(0.0)
+        let a = alpha * (radius + 0.5 - std.f64.sqrt(dx * dx + dy * dy)).clamp(if radius == 0.0 { 1.0 } else { 0.0 }, 1.0)
+        let i = (y * DEMO_WIDE + x) * 4
+        for c in 0..3u64 { px[i + c] = (px[i + c].to_f64() * (1.0 - a) + rgb[c].to_f64() * a).round().to_u8() }
+    } }
+}
+
+/// The picture `demo_pixels` makes. The Mac half puts it into a box.
+pub fn demo_shot(w: world.World, picture: world.Held = world.Held {}) -> Shot { Shot { id: 1, picture, w: DEMO_WIDE, h: DEMO_HIGH, date: w.now() } }
+
+priv fn part(size: Spot, x: f64, y: f64) -> Spot { Spot { x: size.x * x, y: size.y * y } }
+
+/// A few marks on a picture.
+pub fn demo_marks(w: f64, h: f64) -> Vec<Mark> {
+    let size = Spot { x: w, y: h }
+    [
+        Mark { id: 1, tool: .Box, start: part(size, 0.17, 0.2), end: part(size, 0.45, 0.29), color: 0 }
+        Mark { id: 2, tool: .Arrow, start: part(size, 0.7, 0.2), end: part(size, 0.47, 0.245), color: 0 }
+        Mark { id: 3, tool: .Text, start: part(size, 0.71, 0.17), end: part(size, 0.71, 0.17), text: "Start here", color: 0 }
+        Mark { id: 4, tool: .Highlight, start: part(size, 0.19, 0.41), end: part(size, 0.6, 0.41), points: [part(size, 0.19, 0.41), part(size, 0.6, 0.41)], color: 1 }
+        Mark { id: 5, tool: .Blur, start: part(size, 0.19, 0.5), end: part(size, 0.62, 0.6), color: 0 }
+        Mark { id: 6, tool: .Step, start: part(size, 0.82, 0.45), end: part(size, 0.82, 0.45), number: 1, color: 3 }
+        Mark { id: 7, tool: .Step, start: part(size, 0.82, 0.58), end: part(size, 0.82, 0.58), number: 2, color: 3 }
+    ]
+}
+
+/// The tool is on, a picture was just taken, and one is being marked up. `picture` and `squares`
+/// are the boxes the Mac half made for it.
+pub fn demo(w: world.World, picture: world.Held = world.Held {}, squares: Option<world.Held> = .None) -> State {
+    let shot = demo_shot(w, picture)
+    let d = w.key_display()
+    let sheet = Sheet.new(shot.w.to_f64(), shot.h.to_f64())
+    sheet.marks = demo_marks(sheet.w, sheet.h)
+    sheet.next = 8
+    State {
+        on: true
+        last: .Some(shot.clone())
+        picker: .Some(picker_place(d))
+        hud: .Some(Hud { shot: shot.clone(), at: hud_place(w.displays, d) })
+        editors: [Editor { id: 1, shot: move shot, sheet: move sheet, at: place.Rect { x: 0.0, y: 0.0, w: 1100.0, h: 760.0 }, mosaic: squares, mosaic_asked: true }]
+        facts: Facts { folder: "${w.home}/Desktop" }
+    }
+}

@@ -1,0 +1,28 @@
+/// When a sheet was last written in, in as few words as say it.
+namespace paper
+
+/// "3:05 PM" today, "Yesterday", "Monday" within the week, "Mar 4" within the year, else with the year.
+/// `edited` counts from 2001, as the sheets do.
+pub fn when_text(edited: f64, here: almanac.Here) -> str {
+    let at = edited + FIRST_DAY
+    if here.is_day(at, 0) { return almanac.date_text(at, here.zone, here.dates, here.dates.time) }
+    if here.is_day(at, -1) { return "Yesterday" }
+    let (then, today) = (almanac.wall(here.zone, at).day, almanac.wall(here.zone, here.now).day)
+    if today - then < 7 { return almanac.date_text(at, here.zone, here.dates, "cccc") }
+    let form = day_form(here.dates)
+    if year_of(at, here) != year_of(here.now, here) {
+        form = if here.dates.day.contains("MMM") { here.dates.day.clone() } else { "$form y" }
+    }
+    almanac.date_text(at, here.zone, here.dates, form)
+}
+
+priv fn year_of(at: f64, here: almanac.Here) -> str { almanac.date_text(at, here.zone, here.dates, "y") }
+
+/// The month and the day in the order of the place: the short form with the day of the week, without it.
+priv fn day_form(style: almanac.DateStyle) -> str {
+    let form = style.brief
+    let at: u64 = 0
+    while at < form.len() && (form.byte(at) == 'E' || form.byte(at) == ',' || form.byte(at) == ' ' || form.byte(at) == '.') { at += 1 }
+    let rest = form[at..].clone()
+    if at == 0 || rest == "" || rest.contains("E") { "MMM d" } else { rest }
+}

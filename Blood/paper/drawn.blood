@@ -1,0 +1,135 @@
+/// How the parts of a line look, and the sheet drawn by hand for pictures. On a Mac the sheet is a
+/// native view that is told the same looks.
+namespace paper
+
+/// How strongly a part of a line is written.
+@derive(Copy, Eq, Show)
+pub enum Tint { Ink, Soft, Dim, Strong, Heading, Hidden }
+
+/// Figures, units and names stand in the ink; what a line says in words is softer.
+pub fn tint_of(kind: tally.TokenKind) -> Tint {
+    match kind {
+        .Number | .Unit | .Variable | .Reference => .Ink
+        .Word | .Tag => .Soft
+        .Op | .Note => .Dim
+        .Label => .Strong
+        .Heading => .Heading
+        .Divider => .Hidden
+    }
+}
+
+/// A stretch of a line with its look, counted as the editor counts. What lies later covers what lies
+/// before it, and what no stretch covers is in the ink.
+@derive(Eq, Show)
+pub struct Stretch { pub at: u64, pub count: u64, pub tint: Tint }
+
+/// How a line is written: each part after what the calculator found in it, and the marks of a heading
+/// quieter than its words.
+pub fn stretches(text: str, kind: tally.LineKind, tokens: [tally.Span]) -> Vec<Stretch> {
+    let n = units(text)
+    let out: Vec<Stretch> = []
+    for t in tokens {
+        let tint = tint_of(t.kind)
+        if t.len > 0 && t.at + t.len <= n && tint != .Ink { out.push(Stretch { at: t.at, count: t.len, tint }) }
+    }
+    if kind == .Heading {
+        let marks = text.len() - trimmed_start(text).len()
+        if marks > 0 { out.push(Stretch { at: 0, count: marks, tint: .Dim }) }
+    }
+    out
+}
+
+/// A heading without its marks.
+priv fn trimmed_start(text: str) -> str {
+    let i: u64 = 0
+    while i < text.len() && (text.byte(i) == '#' || text.byte(i) == ' ') { i += 1 }
+    text[i..].clone()
+}
+
+/// The sizes of a line drawn by hand.
+struct Cut { text: f32, title: f32, strong: film.Weight }
+
+struct Word { text: str, tint: Tint, wide: f32 }
+
+const SHEET: Cut = Cut { text: 15.0, title: 19.0, strong: .Medium }
+
+priv fn strength_of(t: Tint) -> f64 { match t { .Soft => film.SECONDARY, .Dim => film.LABEL, .Hidden => 0.0, _ => 1.0 } }
+
+priv fn Cut.face(c: Cut, tint: Tint, title: bool) -> ui.Font {
+    if title { film.type_of(c.title, .Semibold) } else { film.type_of(c.text, if tint == .Strong { c.strong } else { .Regular }) }
+}
+
+/// The words of a line, each with its look.
+fn words_of<M>(text: str, kind: tally.LineKind, tokens: [tally.Span], c: Cut, mut v: ui.View<M>) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let n = units(text)
+    let (at, from): (u64, u64) = (0, 0)
+    let last: Tint = .Ink
+    let looks = stretches(text, kind, tokens)
+    while at <= n {
+        let tint: Tint = .Ink
+        for one in looks { if at >= one.at && at < one.at + one.count { tint = one.tint } }
+        let ends = at == n || (at > from && text.byte(byte_of(text, at - 1)) == ' ')
+        if at > from && (ends || tint != last) {
+            let part = text[byte_of(text, from)..byte_of(text, at)].clone()
+            out.push(Word { wide: v.measure_text(part, c.face(last, kind == .Heading)), text: part, tint: last })
+            from = at
+        }
+        last = tint
+        at += 1
+    }
+    out
+}
+
+/// One word of a line on `on`, as wide as it was measured.
+fn word<M>(mut v: ui.View<M>, at: u64, one: Word, title: bool, c: Cut, high: f32, on: film.Ground) {
+    let strength = strength_of(one.tint)
+    let color = if strength >= 1.0 { film.paint(film.INK) } else { on.white(strength) }
+    let look = ui.Style { color: .Some(color), font: c.face(one.tint, title) }
+    v.row_ix(at, ui.Box { w: pt(one.wide), h: pt(high), align: .Center }) { mut v => v.text("word", one.text, v.style(look)) }
+}
+
+/// The sheet with its answers, as the native view shows it.
+fn State.drawn(s: State, wide: f32, answers: f32, mut v: ui.View<Msg>) {
+    let .Some(page) = s.page else { return }
+    let .Some(sheet) = s.shown() else { return }
+    let room = wide - answers - GAP - LEFT
+    // Each row begins a little above its text, where the rule over a subtotal goes.
+    let roof: f32 = 4.0
+    v.spacer("top", .Fill, pt(16.0 - roof))
+    for i in 0..std.num.min(page.lines.len(), sheet.lines.len()) {
+        let (r, text) = (page.lines[i].result.clone(), sheet.lines[i].text.clone())
+        let title = r.kind == .Heading
+        let (high, before): (f32, f32) = if title { (22.0, if i == 0 { 0.0 } else { 4.0 }) } else { (18.0, 0.0) }
+        // The line broken into rows that fit beside the answers.
+        let rows: Vec<Vec<Word>> = [[]]
+        let used: f32 = 0.0
+        for word in words_of(text, r.kind, r.tokens, SHEET, mut v) {
+            if used + word.wide > room + 4.0 && used > 0.0 { rows.push([]); used = 0.0 }
+            used += word.wide
+            rows[rows.len() - 1].push(word.clone())
+        }
+        let tall = before + rows.len().to_f32() * (high + 3.0) + (if title { 10.0 } else { 8.0 })
+        v.row_ix(i, ui.Box { w: .Fill, h: pt(tall), style: v.style(ui.Style { pad: ui.Insets { left: LEFT, top: before, right: RIGHT } }) }) { mut v =>
+            if r.kind == .Divider {
+                v.col("line", ui.Box { w: .Fill, h: pt(high + roof * 2.0), justify: .Center }) { mut v => v.rect("rule", ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(ON.white(film.STRONG)) }) }) }
+            } else {
+                v.col("text", ui.Box { w: pt(room), h: .Hug, gap: 3.0, style: v.style(ui.Style { pad: ui.Insets { top: roof } }) }) { mut v =>
+                    for k in 0..rows.len() {
+                        v.row_ix(k, ui.Box { h: pt(high), align: .Center }) { mut v =>
+                            for j in 0..rows[k].len() { word(mut v, j, rows[k][j], title, SHEET, high, ON) }
+                        }
+                    }
+                }
+                v.spacer("between", .Fill, pt(1.0))
+                if r.answer is .Some(answer) {
+                    let strong = r.kind == .Subtotal
+                    v.stack("answer", ui.Box { w: pt(answers - 11.0 - RIGHT), h: pt(high + roof) }) { mut v =>
+                        v.row("figure", ui.Box { align: .Center, justify: .End, style: v.style(ui.Style { pad: ui.Insets { top: roof } }), ..filled() }) { mut v => film.words(mut v, "text", film.fitted(mut v, answer, SHEET.text, .Medium, answers - 11.0 - RIGHT), SHEET.text, ON, 1.0, if strong { .Semibold } else { .Medium }) }
+                        if strong { v.rect("rule", ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(ON.white(film.STRONG)) }) }) }
+                    }
+                }
+            }
+        }
+    }
+}

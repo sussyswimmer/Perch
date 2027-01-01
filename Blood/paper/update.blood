@@ -1,0 +1,288 @@
+/// The rules of the Calculator.
+namespace paper
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    s.take(move msg, p, w, mut out)
+    s.settle(p, w, mut out)
+}
+
+/// What comes from the disk, the system and the clock, and is heard before the file was read too.
+priv fn Msg.is_told(m: Msg) -> bool { m is .News(_) | .Loaded { .. } | .Stuck | .Saved { .. } | .Adopted(_) | .Habits { .. } | .Clocks(_) | .Rates(_) | .Tick }
+
+priv fn State.take(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    // Nothing may be written before the file was read, or it would be lost.
+    if !s.loaded && !msg.is_told() {
+        if is_on(p) { s.waiting.push(move msg) }
+        return
+    }
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Loaded { sheets, safe } => if !s.loaded { s.start(sheets, safe, p, w, mut out) }
+        .Stuck => if s.track.heard(false, w.now()) { out.push(trouble("Your sheets could not be read")) }
+        .Saved { well } => if s.track.heard(well, w.now()) { out.push(trouble("Your sheets could not be saved")) }
+        .Adopted(what) => s.welcome(what, w, mut out)
+        .Habits { digits, places } => {
+            // A place without ten digits of its own keeps the usual ones.
+            if [c for c in std.text.chars(digits)].len() == 10 { s.digits = digits.clone() }
+            s.places = launcher.Places.new(places)
+            s.clocks = Map.new()
+        }
+        .Clocks(all) => for one in all { s.clocks.insert(one.id.clone(), one.zone.clone()) }
+        .Rates(answer) => s.rates_came(answer, w, mut out)
+        .Show => s.show(.None, p, w, mut out)
+        .ShowFull => s.show(.Some(false), p, w, mut out)
+        .ShowCompact => s.show(.Some(true), p, w, mut out)
+        .Toggle { compact } => if s.open && s.compact == compact { out.push(.CloseIfInFront) } else { s.show(.Some(compact), p, w, mut out) }
+        .ShowNew => if is_on(p) || w.demo { s.add(w, mut out); s.show(.None, p, w, mut out) }
+        .Open { id } => { s.choose(id); s.show(.None, p, w, mut out) }
+        .OpenText { text } => s.open_text(text, p, w, mut out)
+        .Close => if s.open { s.close(w, mut out) }
+        .Dressed => s.dressed = s.open
+        .Carry => out.push(.Carry)
+        .Tick => s.tick(p, w, mut out)
+        .Choose { id } => { s.choose(id); out.push(.Focus) }
+        .ChooseNumber { index } => {
+            let all = oldest_first(s.sheets)
+            if index < all.len() { s.current = all[index].id.clone(); out.push(.Focus) }
+        }
+        .Delete { id } => if s.sheet(id) is .Some(sheet) {
+            if sheet.is_blank() { s.remove(id, w, mut out) } else { out.push(.Question(delete_question(sheet))) }
+        }
+        .Remove { id } => s.remove(id, w, mut out)
+        .Type { id, text } => s.type_text(id, text, w)
+        .Decimals { line, places } => s.set_decimals(line, places, w)
+        .Total(mode) => s.set_total(mode, w)
+        .Notation { id } => s.turn_notation(id, w)
+        .Define { id } => s.define(id, w)
+        .Pin { id } => s.pin(id, w)
+        .SheetMenu { id } => if s.sheet(id) is .Some(sheet) { out.push(.Menu(sheet.menu())) }
+        .ChipMenu { id } => out.push(.Menu(chip_menu(id)))
+        .TotalMenu => if s.shown() is .Some(sheet) { out.push(.Menu(total_menu(sheet.total, s.figure() is .Some(_)))) }
+        .AnswerMenu { line } => if s.shown() is .Some(sheet) && line < sheet.lines.len() { out.push(.Menu(answer_menu(sheet.lines[line], line))) }
+        .DefineMenu => out.push(.Menu(s.define_menu()))
+        .PinMenu => out.push(.Menu(s.pin_menu()))
+        .ShowFile => out.push(.ShowFile)
+        .Edit(edit) => out.push(.Edit(edit.clone()))
+        .CopyTotal => if s.figure() is .Some(figure) {
+            out.push(.Shared(.Copy(figure.copy.clone())))
+            out.push(.Shared(.Say("Copied")))
+            s.copied = w.now() + COPIED_TIME
+        }
+        .CopyText { id } => s.ask_copy(id, false, p, w, mut out)
+        .CopyPicture { id } => s.ask_copy(id, true, p, w, mut out)
+        .Copy { id, picture, lines } => s.copy_sheet(id, picture, lines, p, w, mut out)
+        .Pictured { rows, asked } => {
+            if rows == 0 { out.push(nothing()) }
+            else if rows < asked { out.push(notice("photo.fill", "Copied the first $rows lines as an image", 4.0)) }
+            else { out.push(notice("photo.fill", "Copied as an image", 2.0)) }
+        }
+        .Export { id, form } => if s.sheet(id) is .Some(sheet) {
+            let reading = s.reading_of(sheet, p, w, mut out)
+            if !reading.rows.any({ r => r.is_filled() }) { out.push(nothing()) }
+            else { out.push(.Export { form, name: "${file_name(reading.title)}.${form.ending()}", reading, total: p.flag(prefs.TALLY_TOTAL) }) }
+        }
+        .NotExported { reason } => out.push(.Question(not_saved_question(reason)))
+        .Sidebar => out.push(.Shared(.Set(p.turned(prefs.TALLY_SIDEBAR))))
+        .ShowTotal { on } => out.push(.Shared(.Set(prefs.turn(prefs.TALLY_TOTAL, on))))
+        .Slide { to } => { s.chips = to; s.seek = false }
+        .Dragged { width } => s.dragged = .Some(width)
+        .Width { width } => {
+            s.dragged = .None
+            let (key, usual) = if s.compact { (ANSWERS_COMPACT, USUAL_COMPACT) } else { (ANSWERS, USUAL) }
+            if !w.demo { out.push(.Shared(.Set(prefs.number(key, if width > 0.0 { width } else { usual })))) }
+        }
+    }
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Settings => {
+            s.take_rates(p)
+            if is_on(p) { s.adopt(p, w, mut out) } else {
+                s.waiting = []
+                if s.open && !w.demo { s.close(w, mut out) }
+            }
+        }
+        .Quitting => if s.loaded && (s.save_at != 0.0 || s.track.is_open()) {
+            // There is no later: what was typed goes to the disk now, whatever else is under way.
+            s.adopting = false
+            s.save(w, mut out)
+        }
+        _ => {}
+    }
+}
+
+priv fn State.start(mut s: State, sheets: [Sheet], safe: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    s.loaded = true
+    s.safe = safe
+    s.track = layout.Track {}
+    s.sheets = [one.clone() for one in sheets]
+    s.changes += 1
+    s.choose_newest()
+    s.take_rates(p)
+    if !safe { out.push(.Shared(world.tell("tally", "exclamationmark.triangle", "Your sheets will not be saved", "Their file could not be read and is left as it is"))) }
+    s.adopt(p, w, mut out)
+    for one in std.mem.replace(mut s.waiting, []) { s.take(one.clone(), p, w, mut out) }
+}
+
+/// The pads of the old Scratchpad become sheets, the first time the Calculator is on.
+priv fn State.adopt(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.loaded || !s.safe || w.demo || s.adopting || s.adopted || !is_on(p) { return }
+    s.adopting = true
+    s.adopted = true
+    out.push(.Adopt { sheets: [one.clone() for one in s.sheets] })
+}
+
+priv fn State.welcome(mut s: State, what: Adoption, w: world.World, mut out: Vec<Ask>) {
+    s.adopting = false
+    match what {
+        .Adopted { sheets, .. } => if !sheets.is_empty() {
+            for one in sheets { s.sheets.push(one.clone()) }
+            s.changes += 1
+            if s.shown() is .None { s.choose_newest() }
+            // What was typed meanwhile is not in the file yet.
+            if s.save_at != 0.0 { s.save(w, mut out) }
+        }
+        // Another change of the settings tries again.
+        .NotSaved => s.adopted = false
+        .Nothing | .Unreadable => {}
+    }
+}
+
+/// The rates that are kept, when they are younger than the ones in hand: another part of Perch asks for
+/// them too.
+priv fn State.take_rates(mut s: State, p: prefs.Table) {
+    let fetched = p.number(FETCHED)
+    if fetched <= s.rates.fetched { return }
+    let values: Map<str, f64> = Map.new()
+    for (code, rate) in p.amounts("rates.values") { values.insert(code.clone(), rate) }
+    if !values.is_empty() { s.rates = launcher.Rates { values, time: p.number(RATES_TIME), fetched, ..s.rates.clone() } }
+}
+
+priv const FETCHED: prefs.Number = prefs.Number { key: "rates.fetched", fallback: 0.0 }
+priv const RATES_TIME: prefs.Number = prefs.Number { key: "rates.time", fallback: 0.0 }
+
+priv fn State.rates_came(mut s: State, answer: Option<str>, w: world.World, mut out: Vec<Ask>) {
+    let .Some(text) = answer else { s.rates.failed(); return }
+    if !s.rates.took(text, w.now()) { return }
+    out.push(.Shared(.Set(prefs.amounts("rates.values", [(code.clone(), s.rates.values.get_cloned(code) ?? 0.0) for code in s.rates.values.keys()]))))
+    out.push(.Shared(.Set(prefs.number(RATES_TIME, s.rates.time))))
+    out.push(.Shared(.Set(prefs.number(FETCHED, s.rates.fetched))))
+}
+
+/// Opens the window, or brings it to the front. There is always a sheet to write on.
+priv fn State.show(mut s: State, compact: Option<bool>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    if !is_on(p) && !w.demo { return }
+    if s.shown() is .None { s.add(w, mut out) }
+    s.compact = compact ?? s.compact
+    s.open = true
+    out.push(.Front)
+}
+
+priv fn State.close(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.save(w, mut out)
+    s.open = false
+    s.dressed = false
+    s.dragged = .None
+}
+
+/// The newest sheet that has this text and no other, or a new one with it.
+priv fn State.open_text(mut s: State, text: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    if !is_on(p) && !w.demo { return }
+    let wanted = trimmed(text, { c => is_space(c) })
+    if wanted != "" {
+        match newest_first(s.sheets).find({ one => trimmed(one.text(), { c => is_space(c) }) == wanted }) {
+            .Some(made) => s.current = made.id.clone()
+            .None => s.add_text(text, w, mut out)
+        }
+    }
+    s.show(.Some(false), p, w, mut out)
+}
+
+priv fn State.tick(mut s: State, _p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.copied != 0.0 && w.now() >= s.copied { s.copied = 0.0 }
+    if (s.save_at != 0.0 && w.now() >= s.save_at) || s.track.is_due(w.now()) {
+        if s.loaded { s.save(w, mut out) } else { s.track.again = 0.0; out.push(.Read) }
+    }
+}
+
+/// The figure at the foot of the open sheet.
+pub fn State.figure(s: State) -> Option<tally.Shown> {
+    let .Some(page) = s.page else { return .None }
+    if page.sheet == s.current { page.total.clone() } else { .None }
+}
+
+/// The open sheet is copied with the lines that are chosen in it, another one whole.
+priv fn State.ask_copy(mut s: State, id: str, picture: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.open && s.current == id { out.push(.Chosen { id: id.clone(), picture }) } else { s.copy_sheet(id, picture, .None, p, w, mut out) }
+}
+
+priv fn State.copy_sheet(mut s: State, id: str, picture: bool, lines: Option<Lines>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(sheet) = s.sheet(id) else { return }
+    let reading = s.reading_of(sheet, p, w, mut out)
+    let total = p.flag(prefs.TALLY_TOTAL)
+    if picture {
+        if reading.picked(lines).any({ r => r.is_filled() }) { out.push(.Picture { reading, lines, total }) } else { out.push(nothing()) }
+        return
+    }
+    let text = reading.as_text(lines, total)
+    if trimmed(text, { c => is_space(c) }) == "" { out.push(nothing()); return }
+    out.push(.Shared(.Copy(text)))
+    out.push(notice("doc.on.doc.fill", "Copied with answers", 2.0))
+}
+
+priv fn State.reading_of(mut s: State, sheet: Sheet, p: prefs.Table, w: world.World, mut out: Vec<Ask>) -> Reading {
+    let closed: Vec<str> = []
+    let reading = s.read_sheet(sheet, p, w, mut closed)
+    if !closed.is_empty() { out.push(.Clocks(closed)) }
+    reading
+}
+
+/// Brings up to date what can be seen: the open sheet, and the tile while it is in sight.
+fn State.settle(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.loaded { return }
+    if s.sought != s.current { s.sought = s.current.clone(); s.seek = true }
+    let closed: Vec<str> = []
+    s.read_meanings(w, mut closed)
+    match s.shown() {
+        .Some(sheet) => if s.open {
+            let basis = s.basis(sheet.id, p, w)
+            let (same, fresh) = match s.page { .Some(page) => (page.sheet == sheet.id, page.basis == basis), .None => (false, false) }
+            if fresh { s.work_at = 0.0 }
+            else if !same || w.now() >= s.work_at {
+                s.work_at = 0.0
+                if s.work(sheet, p, w, mut closed) && !w.demo {
+                    s.rates.refresh_if_old(w.now())
+                    if s.rates.take_request() { out.push(.Rates) }
+                }
+            }
+        } else { s.page = .None; s.work_at = 0.0 }
+        .None => { s.page = .None; s.work_at = 0.0 }
+    }
+    s.look_at_tile(p, w, mut closed)
+    if !closed.is_empty() { out.push(.Clocks(closed)) }
+}
+
+priv fn State.look_at_tile(mut s: State, p: prefs.Table, w: world.World, mut closed: Vec<str>) {
+    if !is_on(p) || !(w.shows_tile([.Tally]) || w.demo) { return }
+    let sheet = s.on_tile()
+    let id = match sheet { .Some(one) => one.id.clone(), .None => "" }
+    let basis = Basis { hour: (w.now() / 3600.0).floor().to_i64(), ..s.basis(id, p, w) }
+    if s.glance is .Some(old) && old.basis == basis { return }
+    match sheet {
+        .Some(one) => { let reading = s.read_sheet(one, p, w, mut closed); s.glance = .Some(Glance { sheet: .Some(id), reading: .Some(reading), basis }) }
+        .None => s.glance = .Some(Glance { sheet: .None, reading: .None, basis })
+    }
+}
+
+priv fn notice(symbol: str, title: str, seconds: f64) -> Ask { .Shared(.Tell { source: "tally", symbol: symbol.clone(), title: title.clone(), detail: "", seconds }) }
+/// Said when a sheet or the chosen lines have nothing on them to copy or to save.
+priv fn nothing() -> Ask { notice("doc", "Nothing on these lines yet", 2.0) }
+priv fn trouble(title: str) -> Ask { .Shared(world.tell("tally", "exclamationmark.triangle", title, "Perch tries again")) }
+
+// The launcher.
+
+/// The sheets for the launcher, the newest first. It looks for a word in `words`.
+pub fn State.launcher_sheets(s: State, w: world.World) -> Vec<launcher.Sheet> {
+    [launcher.Sheet { id: one.id.clone(), title: one.title(), detail: "${one.count_text()} · ${when_text(one.edited, w.here)}" } for one in newest_first(s.sheets) if !one.is_blank()]
+}

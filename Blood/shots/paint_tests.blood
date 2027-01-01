@@ -1,0 +1,63 @@
+namespace shots
+
+priv const W: u64 = 60
+priv const H: u64 = 40
+
+priv fn blank(v: u8) -> Vec<u8> { [if i % 4 == 3 { 255u8 } else { v } for i in 0..W * H * 4] }
+priv fn px(rgba: [u8], x: u64, y: u64) -> [u8; 3] {
+    let i = (y * W + x) * 4
+    [rgba[i], rgba[i + 1], rgba[i + 2]]
+}
+priv fn drawn(shapes: [Shape], on: u8 = 0u8) -> Vec<u8> {
+    let rgba = blank(on)
+    paint(mut rgba, W, H, shapes, .None, { _, _ => .Some(Lettering { w: 2, h: 2, cover: [255, 255, 255, 0], wide: 2.0, tall: 2.0 }) })
+    rgba
+}
+priv const RED: Ink = Ink { color: layout.Rgb { r: 1.0, g: 0.0, b: 0.0 } }
+priv const HALF: Ink = Ink { color: layout.Rgb { r: 1.0, g: 1.0, b: 1.0 }, alpha: 0.4 }
+
+test "a line covers itself once" {
+    let p = drawn([.Line { points: [Spot { x: 10.0, y: 20.0 }, Spot { x: 50.0, y: 20.0 }, Spot { x: 10.0, y: 20.0 }], width: 6.0, ink: HALF }])
+    for (x, y) in [(10u64, 20u64), (30, 18), (49, 22), (8, 20)] { assert px(p, x, y) == [102, 102, 102] }
+    for (x, y) in [(30u64, 23u64), (30, 16), (6, 20), (53, 20)] { assert px(p, x, y) == [0, 0, 0] }
+}
+
+test "a frame is hollow, and its line lies on the edge" {
+    let p = drawn([.Frame { at: place.Rect { x: 10.0, y: 10.0, w: 40.0, h: 20.0 }, radius: 3.0, width: 2.0, ink: RED }])
+    for (x, y) in [(30u64, 9u64), (30, 10), (9, 20), (10, 20), (49, 20), (50, 20), (30, 30)] { assert px(p, x, y) == [255, 0, 0] }
+    for (x, y) in [(30u64, 11u64), (30, 8), (11, 20), (30, 20), (48, 20), (51, 20), (9, 9)] { assert px(p, x, y) == [0, 0, 0] }
+}
+
+test "a head, a disc with its shadow, and a grey patch" {
+    let p = drawn([.Head { a: Spot { x: 40.0, y: 20.0 }, b: Spot { x: 20.0, y: 30.0 }, c: Spot { x: 20.0, y: 10.0 }, ink: RED }])
+    assert px(p, 25, 20) == [255, 0, 0] && px(p, 21, 27) == [255, 0, 0] && px(p, 38, 24) == [0, 0, 0] && px(p, 18, 20) == [0, 0, 0]
+    let d = drawn([.Disc { at: Spot { x: 30.0, y: 20.0 }, radius: 8.0, ink: RED, shade: Shade { alpha: 0.35, soft: 2.0, down: 1.0 } }], 255u8)
+    assert px(d, 30, 20) == [255, 0, 0] && px(d, 23, 20) == [255, 0, 0]
+    let (below, above) = (px(d, 30, 29)[0], px(d, 30, 10)[0])
+    assert below < above && below > 150u8 && px(d, 50, 20) == [255, 255, 255]
+    let m = drawn([.Mosaic { at: place.Rect { x: 5.0, y: 5.0, w: 10.5, h: 10.0 } }])
+    assert px(m, 5, 5) == [128, 128, 128] && px(m, 14, 14) == [128, 128, 128] && px(m, 15, 10) == [64, 64, 64] && px(m, 16, 10) == [0, 0, 0]
+}
+
+test "a patch shows the pixelated picture" {
+    let rgba = blank(0u8)
+    paint(mut rgba, W, H, [.Mosaic { at: place.Rect { x: 5.0, y: 5.0, w: 10.0, h: 10.0 } }], .Some(blank(77u8)), { _, _ => .None })
+    assert px(rgba, 6, 6) == [77, 77, 77] && px(rgba, 4, 6) == [0, 0, 0] && px(rgba, 15, 15) == [0, 0, 0]
+}
+
+test "words lie at their corner or around their middle" {
+    let p = drawn([.Words { text: "x", at: Spot { x: 10.0, y: 10.0 }, size: 9.0, middle: false, ink: RED }])
+    assert px(p, 10, 10) == [255, 0, 0] && px(p, 11, 10) == [255, 0, 0] && px(p, 10, 11) == [255, 0, 0] && px(p, 11, 11) == [0, 0, 0] && px(p, 9, 10) == [0, 0, 0]
+    let q = drawn([.Words { text: "x", at: Spot { x: 20.0, y: 20.0 }, size: 9.0, middle: true, ink: RED }])
+    assert px(q, 19, 19) == [255, 0, 0] && px(q, 20, 20) == [0, 0, 0] && px(q, 18, 19) == [0, 0, 0]
+}
+
+test "shapes outside the picture do nothing" {
+    let far = Spot { x: 900.0, y: -900.0 }
+    let p = drawn([
+        .Line { points: [far, far], width: 4.0, ink: RED }, .Frame { at: place.Rect { x: 900.0, y: 900.0, w: 5.0, h: 5.0 }, radius: 9.0, width: 2.0, ink: RED }
+        .Disc { at: far, radius: 3.0, ink: RED, shade: Shade { alpha: 0.3, soft: 1.0, down: 1.0 } }, .Words { text: "x", at: far, size: 9.0, middle: false, ink: RED }
+        .Mosaic { at: place.Rect { x: -50.0, y: -50.0, w: 20.0, h: 20.0 } }
+    ])
+    assert p == blank(0u8)
+}

@@ -1,0 +1,66 @@
+/// What the native editor is told: the lines as they are worked out, its columns and its menu.
+namespace paper_mac
+
+fn part_of(tint: paper.Tint) -> Option<mac_views.Part> {
+    match tint {
+        .Ink => .None
+        .Soft => .Some(.Soft)
+        .Dim => .Some(.Dim)
+        .Strong => .Some(.Strong)
+        .Heading => .Some(.Heading)
+        .Hidden => .Some(.Hidden)
+    }
+}
+
+fn row_kind(kind: tally.LineKind) -> mac_views.RowKind {
+    match kind {
+        .Heading => .Heading
+        .Divider => .Divider
+        .Subtotal => .Subtotal
+        _ => .Plain
+    }
+}
+
+/// A line with what stands beside it. Places count in the text in which a reference is a single sign.
+fn sheet_line(line: paper.Line, worked: paper.Worked) -> mac_views.SheetLine {
+    let found = worked.result
+    let paint: Vec<mac_views.Paint> = []
+    for one in paper.stretches(tally.split_references(line.text).text, found.kind, found.tokens) {
+        if part_of(one.tint) is .Some(part) { paint.push(mac_views.Paint { at: one.at, count: one.count, part }) }
+    }
+    mac_views.SheetLine {
+        id: line.id.upper(), kind: row_kind(found.kind), answer: found.answer.clone(), copy: found.copy.clone(), plain: worked.plain.clone(), paint
+        meanings: [mac_views.Meaning { at: v.at, count: v.len, text: v.text.clone() } for v in found.values]
+    }
+}
+
+/// The lines for the editor, or none while the page belongs to another text than the sheet has.
+fn sheet_lines(sheet: paper.Sheet, page: paper.Page) -> Option<Vec<mac_views.SheetLine>> {
+    if page.sheet != sheet.id || page.lines.len() != sheet.lines.len() { return .None }
+    .Some([sheet_line(sheet.lines[i], page.lines[i]) for i in 0..sheet.lines.len()])
+}
+
+fn columns_of(answers: f64, compact: bool) -> mac_views.Columns {
+    if compact { mac_views.Columns { answers, usual: paper.USUAL_COMPACT, least_text: paper.LEAST_TEXT_COMPACT } }
+    else { mac_views.Columns { answers, usual: paper.USUAL, least_text: paper.LEAST_TEXT } }
+}
+
+const UNLINK: i64 = 1
+const SUBTOTAL: i64 = 2
+const ABOVE: i64 = 3
+const SHOW_TOTAL: i64 = 4
+const COPY_TEXT: i64 = 5
+const COPY_PICTURE: i64 = 6
+
+/// What stands on top of the text's own menu. The total is offered only while it is hidden.
+fn commands(total: bool) -> Vec<mac_views.Command> {
+    let all = [
+        mac_views.Command { title: "Unlink Reference", number: UNLINK, on_chip: true }
+        mac_views.Command { title: "Add Subtotal", number: SUBTOTAL, key: "t" }
+        mac_views.Command { title: "Reference Line Above", number: ABOVE, key: "\\", gap: total }
+    ]
+    if !total { all.push(mac_views.Command { title: "Show Total", number: SHOW_TOTAL, gap: true }) }
+    all.push(mac_views.Command { title: "Copy with Answers", number: COPY_TEXT, key: "C" })
+    all.push(mac_views.Command { title: "Copy as Image", number: COPY_PICTURE, gap: true })
+    all
+}

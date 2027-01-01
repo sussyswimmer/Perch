@@ -1,0 +1,281 @@
+/// The window of the Calculator in its two forms: the full one with the sheets at its side, and the
+/// small one with a number for each sheet.
+///
+/// On a Mac the sheet itself is a native text view that the Mac half puts between the header and the
+/// foot (`State.gaps`), so input methods, undo and spelling behave as in any other app. In pictures
+/// the sheet is drawn here.
+namespace paper
+
+/// The sizes of the window at first, and the least it can have.
+pub const FULL: ui.Size = ui.Size { w: 780.0, h: 500.0 }
+pub const FULL_LEAST: ui.Size = ui.Size { w: 460.0, h: 280.0 }
+pub const COMPACT: ui.Size = ui.Size { w: 340.0, h: 300.0 }
+pub const COMPACT_LEAST: ui.Size = ui.Size { w: 280.0, h: 200.0 }
+
+const ON: film.Ground = film.GROUND
+const SIDEBAR: f32 = 212.0
+const HEADER: f32 = 40.0
+const FOOT: f32 = 40.0
+/// The room the close button takes in each form.
+const LIGHTS: f32 = 64.0
+const COMPACT_LIGHTS: f32 = 40.0
+const INSET: f32 = 8.0
+/// The edges of the text: on the left, between it and the answers, and on the right.
+const LEFT: f32 = 22.0
+const GAP: f32 = 18.0
+const RIGHT: f32 = 18.0
+
+@derive(Copy, Eq, Show)
+pub enum Win { Desk }
+
+/// How far the sheet stays from the edges of the window.
+@derive(Copy, Eq, Show)
+pub struct Gaps { pub left: f64, pub top: f64, pub right: f64, pub bottom: f64 }
+
+pub fn State.gaps(s: State, p: prefs.Table) -> Gaps {
+    let side = p.flag(prefs.TALLY_SIDEBAR) && !s.compact
+    Gaps { left: if side { SIDEBAR.to_f64() + 1.0 } else { 0.0 }, top: HEADER.to_f64(), right: 0.0, bottom: if p.flag(prefs.TALLY_TOTAL) { FOOT.to_f64() } else { 0.0 } }
+}
+
+/// The window while it is open, and the clocks that run only while something waits for them.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.open {
+        let (size, least) = if s.compact { (COMPACT, COMPACT_LEAST) } else { (FULL, FULL_LEAST) }
+        let kind = runner.WindowKind.FloatingPanel { size, min: .Some(least), visible: s.dressed || w.demo }
+        sh.window_with(win(.Desk), "Calculator", runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.Close))
+        if s.work_at != 0.0 { sh.every("calculator work", std.time.millis(30), wrap(.Tick)) }
+    }
+    if s.save_at != 0.0 || s.copied != 0.0 { sh.every("calculator save", std.time.millis(200), wrap(.Tick)) }
+    if s.track.again != 0.0 { sh.every("calculator again", std.time.seconds(1), wrap(.Tick)) }
+    // A tile with a clock or a day in it is right again with the next minute.
+    if is_on(p) && w.shows_tile([.Tally]) { sh.every("calculator tile", std.time.seconds(60), wrap(.Tick)) }
+}
+
+pub fn pictures(_win: Win, _s: State, _w: world.World) -> Vec<film.Want> { [] }
+
+pub fn draw<M: std.Storable>(_win: Win, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("calculator", { move m => wrap(move m) }, { mut v => s.window(p, w, mut v) })
+}
+
+fn pt(x: f32) -> ui.Sizing { .Fixed { pt: x } }
+fn sized(w: f32, h: f32) -> ui.Box { ui.Box { w: pt(w), h: pt(h) } }
+fn filled() -> ui.Box { ui.Box { w: .Fill, h: .Fill } }
+
+priv fn State.window(s: State, p: prefs.Table, w: world.World, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .ShowNew)
+    // Only the small form shows the numbers of the sheets.
+    if s.compact { for i in 0..9 { v.key(.Char { ch: '1' + i.to_u32() }, ui.Mods { cmd: true }, .ChooseNumber { index: i }) } }
+    let side = p.flag(prefs.TALLY_SIDEBAR) && !s.compact
+    let wide = v.width() - (if side { SIDEBAR + 1.0 } else { 0.0 })
+    v.row("window", ui.Box { style: v.style(ui.Style { bg: .Some(ON.fill()) }), ..filled() }) { mut v =>
+        if side {
+            s.sidebar(w, mut v)
+            v.rect("edge", ui.Box { w: pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ON.white(film.HAIRLINE)) }) })
+            v.decorative()
+        }
+        v.col("sheet", filled()) { mut v =>
+            if s.compact { s.numbers(wide, mut v) } else { s.header(side, mut v) }
+            v.stack("text", ui.Box { style: v.style(ui.Style { clip_children: true }), ..filled() }) { mut v =>
+                if w.demo {
+                    let answers = s.answers(p, w).to_f32()
+                    v.row("edge of the answers", filled()) { mut v =>
+                        v.spacer("before", pt(wide - answers), .Fill)
+                        v.rect("rule", ui.Box { w: pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ON.white(film.HAIRLINE)) }) })
+                    }
+                    v.col("lines", filled()) { mut v => s.drawn(wide, answers, mut v) }
+                }
+            }
+            if p.flag(prefs.TALLY_TOTAL) && s.shown() is .Some(sheet) { s.foot(sheet, wide, s.answers(p, w).to_f32(), mut v) }
+        }
+    }
+}
+
+/// A part of the window to carry it by.
+priv fn ground(mut v: ui.View<Msg>) {
+    v.rect("ground", filled())
+    v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry) } else { .None } })
+    v.decorative()
+}
+
+/// A hairline of the window, one point thick as the rules of the sheet are, so that they meet.
+priv fn line(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(ON.white(film.HAIRLINE)) }) })
+    v.decorative()
+}
+
+/// A symbol in the header, with its name as its tip.
+priv fn tool(mut v: ui.View<Msg>, key: str, symbol: str, name: str, move msg: Msg) {
+    let look = ui.Style { radius: film.RADIUS_S, squircle: true, hover_bg: .Some(ON.white(film.HOVER)), pressed_bg: .Some(ON.white(film.SELECTED)), transition: film.ease() }
+    v.row(key, ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(28.0, 26.0) }) { mut v => film.symbol(mut v, "symbol", symbol, 13.0, ON, film.SECONDARY) }
+    v.on_click(move msg)
+    v.describe_label(name)
+    film.tip(mut v, name)
+}
+
+priv fn State.header(s: State, side: bool, mut v: ui.View<Msg>) {
+    v.stack("header", ui.Box { w: .Fill, h: pt(HEADER) }) { mut v =>
+        ground(mut v)
+        v.row("tools", ui.Box { gap: 2.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(INSET, 0.0) }), ..filled() }) { mut v =>
+            if !side {
+                v.spacer("lights", pt(LIGHTS), pt(1.0))
+                tool(mut v, "sidebar", "sidebar.left", "Show Sidebar", .Sidebar)
+            }
+            v.spacer("between", .Fill, pt(1.0))
+            if !side { tool(mut v, "new", "square.and.pencil", "New Sheet", .ShowNew) }
+            tool(mut v, "options", "ellipsis", "Sheet Options", .SheetMenu { id: s.current.clone() })
+            tool(mut v, "compact", "arrow.down.right.and.arrow.up.left", "Open as Scratchpad", .ShowCompact)
+        }
+    }
+}
+
+// The small window.
+
+const CHIP_GAP: f32 = 4.0
+
+priv fn chip_wide(mut v: ui.View<Msg>, n: u64) -> f32 { (v.measure_text("$n", film.type_of(11.0, .Semibold)) + 10.0).ceil().max(24.0) }
+
+/// Where the row of numbers stands, so that the one of the open sheet can be seen: moved as little as
+/// needed.
+fn slid_to(at: f64, room: f64, long: f64, from: f64, to: f64) -> f64 {
+    let moved = if from < at { from } else if to > at + room { to - room } else { at }
+    moved.clamp(0.0, (long - room).max(0.0))
+}
+
+priv fn State.numbers(s: State, wide: f32, mut v: ui.View<Msg>) {
+    let all = oldest_first(s.sheets)
+    let room = wide - INSET * 2.0 - COMPACT_LIGHTS - 28.0 * 4.0 - 2.0 * 5.0
+    let (long, from, to): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for i in 0..all.len() {
+        let one = chip_wide(mut v, i + 1)
+        if all[i].id == s.current { from = long; to = long + one }
+        long += one + CHIP_GAP
+    }
+    let most = (long - room).max(0.0).to_f64()
+    let at = if s.seek { slid_to(s.chips, room.to_f64(), long.to_f64(), from.to_f64(), to.to_f64()) } else { s.chips.clamp(0.0, most) }
+    v.stack("header", ui.Box { w: .Fill, h: pt(HEADER) }) { mut v =>
+        ground(mut v)
+        v.row("tools", ui.Box { gap: 2.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(INSET, 0.0) }), ..filled() }) { mut v =>
+            v.spacer("lights", pt(COMPACT_LIGHTS), pt(1.0))
+            v.stack("numbers", ui.Box { style: v.style(ui.Style { clip_children: true }), ..sized(room, 26.0) }) { mut v =>
+                v.row("chips", ui.Box { gap: CHIP_GAP, ..sized(long, 26.0) }) { mut v =>
+                    for i in 0..all.len() { chip(all[i], i, all[i].id == s.current, mut v) }
+                }
+                v.margin_x((0.0 - at).to_f32(), 0.0)
+            }
+            if most > 0.0 {
+                v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+                    .Wheel { dx, dy, precise } => { let by = if dx == 0.0 && !precise { dy } else { dx }; if by == 0.0 { .Pass } else { .Send(.Slide { to: (at - by.to_f64()).clamp(0.0, most) }) } }
+                    _ => .Pass
+                } })
+            }
+            tool(mut v, "new", "plus", "New Sheet", .ShowNew)
+            tool(mut v, "delete", "trash", "Delete Sheet", .Delete { id: s.current.clone() })
+            tool(mut v, "options", "ellipsis", "Sheet Options", .SheetMenu { id: s.current.clone() })
+            tool(mut v, "full", "arrow.up.left.and.arrow.down.right", "Open in Full Window", .ShowFull)
+        }
+        v.col("edge", ui.Box { justify: .End, ..filled() }) { mut v => line(mut v, "rule") }
+        v.decorative()
+    }
+}
+
+/// A sheet by its number: a small box with a hairline edge, filled and edged more strongly when it is open.
+priv fn chip(one: Sheet, i: u64, chosen: bool, mut v: ui.View<Msg>) {
+    let look = ui.Style {
+        radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(ON.white(if chosen { film.STRONG } else { film.HAIRLINE })), inherit_hover: true, transition: film.ease()
+        bg: .Some(ON.white(if chosen { film.SELECTED } else { film.CONTROL })), hover_bg: .Some(ON.white(if chosen { film.SELECTED } else { film.HOVER })), pressed_bg: .Some(ON.white(film.SELECTED))
+    }
+    let wide = chip_wide(mut v, i + 1)
+    // The row is taller than the box, so the box is easy to hit.
+    v.row_ix(i, ui.Box { align: .Center, ..sized(wide, 26.0) }) { mut v =>
+        v.row("box", ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(wide, 20.0) }) { mut v => film.words(mut v, "number", "${i + 1}", 11.0, ON, if chosen { 1.0 } else { film.SECONDARY }, .Semibold) }
+    }
+    v.on_click(.Choose { id: one.id.clone() })
+    v.on_right_click(.ChipMenu { id: one.id.clone() })
+    if chosen { v.describe(ui.SELECTED, "") }
+    let title = one.title()
+    v.describe_label("Sheet ${i + 1}, $title")
+    film.tip(mut v, if i < 9 { "$title  \u{2318}${i + 1}" } else { title.clone() })
+}
+
+// The sheets at the side.
+
+priv fn State.sidebar(s: State, w: world.World, mut v: ui.View<Msg>) {
+    v.col("sidebar", ui.Box { w: pt(SIDEBAR), h: .Fill }) { mut v =>
+        v.stack("head", ui.Box { w: .Fill, h: pt(HEADER) }) { mut v =>
+            ground(mut v)
+            v.row("tools", ui.Box { align: .Center, justify: .End, style: v.style(ui.Style { pad: ui.Insets.xy(INSET, 0.0) }), ..filled() }) { mut v => tool(mut v, "sidebar", "sidebar.left", "Hide Sidebar", .Sidebar) }
+        }
+        v.scroll("sheets", filled()) { mut v =>
+            v.col("all", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets { left: INSET, right: INSET, bottom: INSET } }) }) { mut v => for one in newest_first(s.sheets) { s.sheet_row(one, w, mut v) } }
+        }
+        line(mut v, "rule")
+        // As tall as the foot of the sheet beside it, so the two rules meet.
+        v.row("foot", ui.Box { w: .Fill, h: pt(FOOT - 1.0), align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(INSET, 0.0) }) }) { mut v =>
+            let look = ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..row_look(false) }
+            v.row("new", ui.Box { w: .Fill, h: pt(FOOT - 10.0), gap: 8.0, align: .Center, style: v.style(look) }) { mut v =>
+                film.symbol(mut v, "plus", "plus", 11.0, ON, film.SECONDARY, 3u8)
+                film.words(mut v, "title", "New Sheet", 13.0, ON, film.SECONDARY, .Medium)
+            }
+            v.on_click(.ShowNew)
+            v.describe_label("New Sheet")
+            film.tip(mut v, "New Sheet (\u{2318}N)")
+        }
+    }
+}
+
+priv fn row_look(chosen: bool) -> ui.Style {
+    ui.Style {
+        radius: film.RADIUS_M, squircle: true, bg: .Some(if chosen { ON.white(film.SELECTED) } else { ui.Color.clear() })
+        hover_bg: .Some(ON.white(if chosen { film.SELECTED } else { film.HOVER })), pressed_bg: .Some(ON.white(film.SELECTED)), transition: film.ease()
+    }
+}
+
+priv fn State.sheet_row(s: State, one: Sheet, w: world.World, mut v: ui.View<Msg>) {
+    let chosen = one.id == s.current
+    let (count, when) = ("${one.filled()}", when_text(one.edited, w.here))
+    let marks: Vec<str> = []
+    if one.defines { marks.push("function") }
+    if one.pinned { marks.push("pin.fill") }
+    let room = SIDEBAR - INSET * 2.0 - 20.0 - v.measure_text(count, film.type_of(11.0)).ceil() - 4.0 - 8.0 - marks.len().to_f32() * 19.0
+    let title = film.fitted(mut v, one.title(), 13.0, .Medium, room)
+    v.col("sheet ${one.id}", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 8.0), ..row_look(chosen) }) }) { mut v =>
+        v.row("name", ui.Box { w: .Fill, h: pt(16.0), gap: 8.0, align: .Center }) { mut v =>
+            film.words(mut v, "title", title, 13.0, ON, 1.0, .Medium)
+            v.spacer("between", .Fill, pt(1.0))
+            // What the sheet is to the others and to the dock.
+            for name in marks { v.row(name, ui.Box { align: .Center, justify: .Center, ..sized(11.0, 16.0) }) { mut v => film.symbol(mut v, "mark", name, 9.0, ON, film.LABEL, 3u8) } }
+            film.number(mut v, "count", count, 11.0, ON, film.LABEL)
+        }
+        film.words(mut v, "when", when, 11.0, ON, film.LABEL)
+    }
+    v.on_click(.Choose { id: one.id.clone() })
+    v.on_right_click(.SheetMenu { id: one.id.clone() })
+    if chosen { v.describe(ui.SELECTED, "") }
+    v.describe_label("${one.title()}, ${one.count_text()}, $when${if one.defines { ", definition sheet" } else { "" }}${if one.pinned { ", on the Dock tile" } else { "" }}")
+}
+
+// The foot.
+
+priv fn State.foot(s: State, sheet: Sheet, wide: f32, answers: f32, mut v: ui.View<Msg>) {
+    let figure = match s.figure() { .Some(shown) => shown.answer.clone(), .None => "" }
+    let shown = if s.copied != 0.0 { "Copied" } else { figure.clone() }
+    let text = film.fitted(mut v, shown, 15.0, .Semibold, answers - 11.0 - RIGHT)
+    v.stack("foot", ui.Box { w: .Fill, h: pt(FOOT) }) { mut v =>
+        line(mut v, "rule")
+        v.col("place", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0) }), ..filled() }) { mut v =>
+            v.rect("wash", ui.Box { style: v.style(ui.Style { radius: film.RADIUS_M, squircle: true, hover_bg: .Some(ON.white(film.HOVER)), pressed_bg: .Some(ON.white(film.SELECTED)), inherit_hover: true, transition: film.ease() }), ..filled() })
+        }
+        v.decorative()
+        v.row("total", ui.Box { align: .Center, justify: .SpaceBetween, style: v.style(ui.Style { pad: ui.Insets { left: LEFT, right: RIGHT } }), ..filled() }) { mut v =>
+            film.label(mut v, "name", total_name(sheet.total), ON)
+            film.words(mut v, "figure", text, 15.0, ON, if s.copied != 0.0 { film.LABEL } else { 1.0 }, .Semibold)
+        }
+        v.decorative()
+    }
+    v.on_click(.TotalMenu)
+    v.on_right_click(.TotalMenu)
+    v.describe_label(total_name(sheet.total))
+    v.describe(0u8, if figure == "" { "None" } else { figure.clone() })
+    film.tip(mut v, figure)
+}

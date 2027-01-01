@@ -1,0 +1,98 @@
+/// What lies over a display while an area or a window is chosen.
+namespace shots
+
+priv const DIM: f64 = 0.26
+
+fn cover_view(id: u32, s: State, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let .Some(c) = s.choice else { return }
+    let .Some(d) = place.display_with(w.displays, id) else { return }
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    let (wide, high) = (d.frame.w, d.frame.h)
+    let sheet = v.open_stack("sheet", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
+    let _ = stretched(mut v, "still", pics, "still", wide, high)
+    if c.waits && c.mode != .Window {
+        // Nearly clear, so that no click and no scroll reaches an app while the stills are taken.
+        v.rect("shield", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(SCREEN.black(0.005)) }) })
+        v.decorative()
+    } else {
+        let hole = c.hole(d, w.displays)
+        dimmed(mut v, hole, wide, high)
+        if hole is .Some(r) {
+            if c.mode == .Window { window_mark(mut v, r) } else { area_mark(mut v, r) }
+        }
+        let text = c.hint(c.mode == .Window && hole is .Some(_))
+        if text != "" && c.from is .None {
+            lay(mut v, "hint", 0.0, 90.0) { mut v => v.row("middle", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v => plate(mut v, "plate", text) } }
+        }
+    }
+    v.end(move sheet)
+    v.on_input({ move ev => heard(c, id, move ev) })
+    v.describe_label(c.hint(false))
+}
+
+/// What a press, a move and a release on a cover mean.
+fn heard(c: Choice, id: u32, move ev: ui.InputEvent) -> ui.Reply<Msg> {
+    let (x, y) = (ev.x.to_f64(), ev.y.to_f64())
+    match ev.kind {
+        .Down { button, .. } => if button == .Left {
+            if c.mode == .Window { .Send(.Point { display: id, x, y }) } else { .Send(.From { display: id, x, y }) }
+        } else { .Send(.Cancel) }
+        .Move => if c.mode == .Window { .Send(.Over { display: id, x, y }) } else if c.from is .Some(_) { .Send(.To { x, y }) } else { .Take }
+        .Up { .. } => if c.from is .Some(_) { .Send(.Drop) } else { .Take }
+        .Cancel => if c.from is .Some(_) { .Send(.Cancel) } else { .Pass }
+        // No scroll reaches what lies below.
+        .Wheel { .. } => .Take
+        _ => .Pass
+    }
+}
+
+/// The part that stays bright on a display, from its top left.
+pub fn Choice.hole(c: Choice, d: place.Display, displays: [place.Display]) -> Option<place.Rect> {
+    if c.on != d.id { return .None }
+    if c.mode != .Window { return c.area(displays) }
+    let .Some(one) = c.window_at(d.frame.x + c.to.x, d.frame.far() - c.to.y) else { return .None }
+    .Some(on_display(one.at, d))
+}
+
+/// The dark around the hole, in four parts that do not lie on each other.
+priv fn dimmed(mut v: ui.View<Msg>, hole: Option<place.Rect>, wide: f64, high: f64) {
+    let .Some(h) = hole else { dark(mut v, "dark", place.Rect { w: wide, h: high }); return }
+    let (left, right) = (h.x.clamp(0.0, wide), h.right().clamp(0.0, wide))
+    let (top, end) = (h.y.clamp(0.0, high), h.far().clamp(0.0, high))
+    dark(mut v, "above", place.Rect { w: wide, h: top })
+    dark(mut v, "below", place.Rect { y: end, w: wide, h: high - end })
+    dark(mut v, "left", place.Rect { y: top, w: left, h: end - top })
+    dark(mut v, "right", place.Rect { x: right, y: top, w: wide - right, h: end - top })
+}
+
+priv fn dark(mut v: ui.View<Msg>, key: str, r: place.Rect) {
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    lay(mut v, key, r.x, r.y) { mut v =>
+        v.rect("fill", ui.Box { style: v.style(ui.Style { bg: .Some(SCREEN.black(DIM)) }), ..sized(r.w, r.h) })
+        v.decorative()
+    }
+}
+
+priv fn window_mark(mut v: ui.View<Msg>, r: place.Rect) {
+    lay(mut v, "window", r.x, r.y) { mut v =>
+        v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(SCREEN.white(0.1)), border_w: 2.0, border: .Some(SCREEN.white(1.0)) }), ..sized(r.w, r.h) })
+        v.decorative()
+    }
+}
+
+priv fn area_mark(mut v: ui.View<Msg>, r: place.Rect) {
+    lay(mut v, "area", (r.x - 1.0).max(0.0), (r.y - 1.0).max(0.0)) { mut v =>
+        v.rect("line", ui.Box { style: v.style(ui.Style { border_w: 1.0, border: .Some(SCREEN.white(1.0)) }), ..sized(r.w + 2.0, r.h + 2.0) })
+        v.decorative()
+    }
+    let (right, low) = size_label(r)
+    // The label ends at the right edge of the area and stands on `low`.
+    v.col("size", ui.Box { w: pt(right.max(0.0)), h: pt(low.max(0.0)), align: .End, justify: .End }) { mut v => plate(mut v, "plate", "${r.w.to_i64()} × ${r.h.to_i64()}") }
+}
+
+/// Words on the live screen.
+priv fn plate(mut v: ui.View<Msg>, key: str, text: str) {
+    let look = ui.Style { bg: .Some(film.paint(film.GROUND.color, 0.92)), radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(film.GROUND.white(film.HAIRLINE)), pad: ui.Insets.xy(10.0, 4.0) }
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: v.style(look) }) { mut v => film.number(mut v, "text", text, 11.0, film.GROUND) }
+    v.decorative()
+}

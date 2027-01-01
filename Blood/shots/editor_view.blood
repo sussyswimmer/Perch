@@ -1,0 +1,226 @@
+/// The window in which a picture is marked up, and the painter that draws the marks in it. The list
+/// of shapes is the one the finished file is drawn from.
+namespace shots
+
+/// The field for the words on a picture, which takes the keys when `State.focus` grows.
+pub fn words_id() -> ui.Id { ui.key("shots").child("window").child("well").child("sheet").child("type").child("words") }
+
+fn editor_view(e: Editor, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let id = e.id
+    v.key(.Escape, ui.Mods {}, .EditorEsc { id })
+    let (wide, high) = (v.width().to_f64(), v.height().to_f64())
+    v.col("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        toolbar(e, mut v)
+        film.rule(mut v, "rule", film.GROUND)
+        v.row("well", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(film.WELL.fill()) }) }) { mut v =>
+            let r = fitted(e.sheet.w, e.sheet.h, wide - 2.0 * MARGIN, high - TOOLBAR - 1.0 - 2.0 * MARGIN)
+            sheet_view(e, pics, r.w, r.h, mut v)
+        }
+    }
+}
+
+priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
+    let id = e.id
+    let on = film.GROUND
+    // Room for the window's close, minimize and zoom buttons.
+    v.row("bar", ui.Box { w: .Fill, h: pt(TOOLBAR), gap: 14.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 84.0, right: 14.0, specified: true } }) }) { mut v =>
+        v.row("tools", ui.Box { w: .Hug, h: .Hug, gap: 2.0, style: v.style(film.pane_style(film.RAISED, film.RADIUS_L, ui.Insets.all(3.0))) }) { mut v =>
+            for t in TOOLS { tool_button(mut v, id, t, e.sheet.tool == t) }
+        }
+        v.row("colors", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+            for i in 0..PALETTE.len() { dot(mut v, id, i, e.sheet.color == i) }
+        }
+        let can = e.sheet.can_undo() || e.sheet.editing is .Some(_)
+        pill(mut v, "undo", "Undo", "arrow.uturn.backward", false, on, .Undo { id }, can)
+        film.tip(mut v, "Undo (⌘Z)")
+        if can { v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo { id }) }
+        v.row("space", ui.Box { w: .Fill, h: .Hug, min_w: 8.0, justify: .End }) { mut v =>
+            if e.note is .Some(n) { film.words(mut v, "note", n.0, 12.0, on, film.SECONDARY, .Semibold) }
+        }
+        v.describe_live_polite()
+        pill(mut v, "copy", "Copy", "", false, on, .Make { id, then: .Copy })
+        pill(mut v, "save", "Save", "", false, on, .Make { id, then: .Save })
+        v.key(.Char { ch: 115u32 }, ui.Mods { cmd: true }, .Make { id, then: .Save })
+        pill(mut v, "pin", "Pin", "", false, on, .Make { id, then: .Pin })
+        pill(mut v, "done", "Done", "", true, on, .Make { id, then: .Keep })
+        film.tip(mut v, "Keeps the marked picture as the latest screenshot")
+    }
+}
+
+priv fn tool_button(mut v: ui.View<Msg>, id: u64, t: Tool, active: bool) {
+    let on = film.RAISED
+    let color = if active { film.paint(film.ON_INK) } else { on.white(film.SECONDARY) }
+    let base = ui.Style { radius: film.RADIUS_L - 3.0, squircle: true, pad: ui.Insets.xy(8.0, 0.0), pressed_opacity: .Some(0.7), transition: film.ease() }
+    let look = if active { ui.Style { bg: .Some(film.paint(film.INK)), ..base } } else { ui.Style { hover_bg: .Some(on.white(film.HOVER)), ..base } }
+    let g = v.open_col(t.title(), ui.Box { w: .Hug, h: pt(40.0), min_w: 58.0, gap: 4.0, align: .Center, justify: .Center, style: v.style(look) })
+    v.row("symbol", ui.Box { w: .Hug, h: pt(16.0), align: .Center }) { mut v =>
+        v.icon_styled("icon", t.symbol(), ui.Size { w: 17.0, h: 16.0 }, ui.IconSpec { weight: 2u8, pt_size: 14.0 }, v.style(ui.Style { color: .Some(color) }))
+    }
+    v.text("title", t.title(), v.style(ui.Style { color: .Some(color), font: film.type_of(11.0, .Semibold) }))
+    v.end(move g)
+    v.on_click(.Tool { id, tool: t })
+    v.describe_radio(active)
+    v.describe_label(t.title())
+}
+
+/// The color of the pen is a dot. A ring marks the chosen one.
+priv fn dot(mut v: ui.View<Msg>, id: u64, i: u64, active: bool) {
+    let look = ui.Style { radius: 11.0, border_w: 1.5, border: .Some(film.GROUND.white(if active { 0.95 } else { 0.0 })), transition: film.ease() }
+    let g = v.open_row("color $i", ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(22.0, 22.0) })
+    v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(palette(i))), radius: 8.0, border_w: 1.0, border: .Some(film.GROUND.white(film.STRONG)) }), ..sized(16.0, 16.0) })
+    v.end(move g)
+    v.on_click(.Ink { id, color: i })
+    v.describe_radio(active)
+    v.describe_label("Color")
+}
+
+/// The picture with its marks, `w` by `h` points large.
+priv fn sheet_view(e: Editor, pics: film.Pictures, w: f64, h: f64, mut v: ui.View<Msg>) {
+    let id = e.id
+    let scale = w / e.sheet.w.max(1.0)
+    let g = v.open_stack("sheet", ui.Box { style: v.style(ui.Style { clip_children: true }), ..sized(w, h) })
+    let _ = stretched(mut v, "picture", pics, "shot", w, h)
+    let all = [m.clone() for m in e.sheet.marks]
+    if e.sheet.draft is .Some(d) && d.tool != .Crop { all.push(d.clone()) }
+    draw_shapes(mut v, shapes(all, e.sheet.unit(), e.sheet.editing), pics, scale, w, h)
+    if e.sheet.shown_crop() is .Some(c) { crop_view(mut v, place.Rect { x: c.x * scale, y: c.y * scale, w: c.w * scale, h: c.h * scale }, w, h) }
+    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { border_w: 1.0, border: .Some(film.WELL.white(film.HAIRLINE)) }) })
+    v.decorative()
+    for m in e.sheet.marks { if e.sheet.editing == .Some(m.id) { typing(mut v, id, m, e.sheet.unit() * scale, scale, w) } }
+    v.end(move g)
+    v.on_input({ move ev => pen_input(id, e.press, scale, move ev) })
+    v.describe_image("Screenshot with ${e.sheet.marks.len()} marks")
+}
+
+/// What a press, a move and a release on the picture mean, in pixels of the picture.
+fn pen_input(id: u64, press: Option<Spot>, scale: f64, move ev: ui.InputEvent) -> ui.Reply<Msg> {
+    let now = Spot { x: ev.x.to_f64() / scale.max(0.0001), y: ev.y.to_f64() / scale.max(0.0001) }
+    match ev.kind {
+        .Down { button, .. } => if button == .Left { .Send(.Draw { id, first: now, now }) } else { .Pass }
+        .Move => if press is .Some(first) { .Send(.Draw { id, first, now }) } else { .Pass }
+        .Up { button } => if button == .Left { .Send(.DrawEnd { id, last: now }) } else { .Pass }
+        .Cancel => .Send(.DrawOff { id })
+        _ => .Pass
+    }
+}
+
+priv fn typing(mut v: ui.View<Msg>, id: u64, m: Mark, unit: f64, scale: f64, w: f64) {
+    let size = (unit * TEXT_SIZE).max(9.0).to_f32()
+    let (x, y) = (m.start.x * scale, m.start.y * scale)
+    lay(mut v, "type", x, y) { mut v =>
+        let color = film.paint(palette(m.color), if m.text.is_empty() { 0.6 } else { 1.0 })
+        let look = v.style(ui.Style { pad: ui.Insets.xy(0.0, 0.0), bg: .Some(ui.Color.clear()), color: .Some(color), caret_ink: .Some(film.paint(palette(m.color))), font: film.type_of(size, .Bold) })
+        v.field("words", "Type, then Return", m.text, ui.FieldSpec { w: pt((w - x - 4.0).max(80.0)), h: pt((size * 1.25).to_f64()), style: look }, { move text => .Words { id, text: move text } })
+        v.on_key(.Enter, ui.Mods {}, .WordsDone { id })
+    }
+}
+
+/// What the crop takes away goes dark.
+priv fn crop_view(mut v: ui.View<Msg>, c: place.Rect, w: f64, h: f64) {
+    let (left, right) = (c.x.clamp(0.0, w), c.right().clamp(0.0, w))
+    let (top, end) = (c.y.clamp(0.0, h), c.far().clamp(0.0, h))
+    shut(mut v, "crop above", place.Rect { w, h: top })
+    shut(mut v, "crop below", place.Rect { y: end, w, h: h - end })
+    shut(mut v, "crop left", place.Rect { y: top, w: left, h: end - top })
+    shut(mut v, "crop right", place.Rect { x: right, y: top, w: w - right, h: end - top })
+    end_at(mut v, "crop", c.grown(0.5)) { mut v =>
+        v.rect("line", ui.Box { style: v.style(ui.Style { border_w: 1.0, border: .Some(SCREEN.white(1.0)) }), ..sized(c.w + 1.0, c.h + 1.0) })
+        v.decorative()
+    }
+}
+
+priv fn shut(mut v: ui.View<Msg>, key: str, r: place.Rect) {
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    lay(mut v, key, r.x, r.y) { mut v =>
+        v.rect("fill", ui.Box { style: v.style(ui.Style { bg: .Some(SCREEN.black(0.6)) }), ..sized(r.w, r.h) })
+        v.decorative()
+    }
+}
+
+/// Puts something where `r` lies, also when `r` begins left of the stack or above it: the box ends
+/// where `r` ends, and what is too large for it goes over its beginning.
+priv fn end_at<M: std.Storable>(mut v: ui.View<M>, key: str, r: place.Rect, body: |mut ui.View<M>| -> ()) {
+    if r.right() <= 0.0 || r.far() <= 0.0 { return }
+    v.col(key, ui.Box { w: pt(r.right()), h: pt(r.far()), align: .End, justify: .End }) { mut v => body(mut v) }
+}
+
+/// Puts something around a point.
+priv fn around<M: std.Storable>(mut v: ui.View<M>, key: str, x: f64, y: f64, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: pt(x.max(0.0) * 2.0), h: pt(y.max(0.0) * 2.0), align: .Center, justify: .Center }) { mut v => body(mut v) }
+}
+
+/// The painter of the window. `scale`: points to a pixel of the picture, `w` by `h` how large it is
+/// shown.
+pub fn draw_shapes<M: std.Storable>(mut v: ui.View<M>, all: [Shape], pics: film.Pictures, scale: f64, w: f64, h: f64) {
+    for i in 0..all.len() {
+        let key = "mark $i"
+        match all[i] {
+            .Mosaic { at } => squares(mut v, key, pics, scaled(at, scale), w, h)
+            .Frame { at, radius, width, ink } => {
+                // A border lies inside of its box, the line half outside of the frame.
+                let r = scaled(at, scale).grown(width * scale / 2.0)
+                end_at(mut v, key, r) { mut v =>
+                    v.rect("line", ui.Box { style: v.style(ui.Style { radius: ((radius + width / 2.0) * scale).min(r.w / 2.0).min(r.h / 2.0).to_f32(), border_w: (width * scale).to_f32(), border: .Some(film.paint(ink.color, ink.alpha)) }), ..sized(r.w, r.h) })
+                    v.decorative()
+                }
+            }
+            .Line { points, width, ink } => line_view(mut v, key, [Spot { x: p.x * scale, y: p.y * scale } for p in points], width * scale, film.paint(ink.color, ink.alpha), ink.alpha < 1.0, w, h)
+            .Head { a, b, c, ink } => {
+                v.canvas_static(key, ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut x => x.tri_solid(tip_of(a, scale), tip_of(b, scale), tip_of(c, scale), film.paint(ink.color, ink.alpha), 0u32) }
+                v.decorative()
+            }
+            .Disc { at, radius, ink, shade } => around(mut v, key, at.x * scale, at.y * scale) { mut v =>
+                let r = radius * scale
+                v.rect("disc", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(ink.color, ink.alpha)), radius: r.to_f32(), shadow_blur: (shade.soft * scale).to_f32(), shadow_dy: (shade.down * scale).to_f32(), shadow_alpha: shade.alpha.to_f32() }), ..sized(2.0 * r, 2.0 * r) })
+                v.decorative()
+            }
+            .Words { text, at, size, middle, ink } => {
+                let look = ui.Style { color: .Some(film.paint(ink.color, ink.alpha)), font: film.type_of((size * scale).to_f32(), .Bold) }
+                if middle { around(mut v, key, at.x * scale, at.y * scale) { mut v => v.text("words", text, v.style(look)) } }
+                else { lay(mut v, key, at.x * scale, at.y * scale) { mut v => v.text("words", text, v.style(look)) } }
+                v.decorative()
+            }
+        }
+    }
+}
+
+priv fn scaled(r: place.Rect, by: f64) -> place.Rect { place.Rect { x: r.x * by, y: r.y * by, w: r.w * by, h: r.h * by } }
+priv fn tip_of(s: Spot, by: f64) -> ui.canvas.Pt { ui.canvas.Pt.new((s.x * by).to_f32(), (s.y * by).to_f32()) }
+
+/// The part `r` of the picture in squares, which are as large as the whole picture is shown. Until
+/// they are made the part is grey, so what it hides never shows.
+priv fn squares<M: std.Storable>(mut v: ui.View<M>, key: str, pics: film.Pictures, r: place.Rect, w: f64, h: f64) {
+    let (x, y) = (r.x.clamp(0.0, w), r.y.clamp(0.0, h))
+    let (right, far) = (r.right().clamp(0.0, w), r.far().clamp(0.0, h))
+    if right <= x || far <= y { return }
+    lay(mut v, key, x, y) { mut v =>
+        v.row("part", ui.Box { justify: .End, align: .End, style: v.style(ui.Style { clip_children: true }), ..sized(right - x, far - y) }) { mut v =>
+            v.stack("whole", ui.Box { style: v.style(ui.Style { clip_children: true }), ..sized(right, far) }) { mut v =>
+                if !stretched(mut v, "squares", pics, "squares", w, h) {
+                    v.rect("grey", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(layout.Rgb.grey(0.5))) }), ..sized(right, far) })
+                }
+            }
+        }
+    }
+    v.decorative()
+}
+
+/// A line through many points. A see-through one is cut into pieces that do not lie on each other.
+priv fn line_view<M: std.Storable>(mut v: ui.View<M>, key: str, points: [Spot], width: f64, ink: ui.Color, through: bool, w: f64, h: f64) {
+    let size = ui.Size { w: w.to_f32(), h: h.to_f32() }
+    v.stack(key, sized(w, h)) { mut v =>
+        if through {
+            let all = bands(points, width / 2.0, 0.5)
+            for i in 0..(all.len() + BANDS - 1) / BANDS {
+                v.canvas_static("part $i", size) { mut c => for k in i * BANDS..std.num.min((i + 1) * BANDS, all.len()) { draw_band(mut c, all[k], ink) } }
+            }
+        } else {
+            let st = ui.canvas.StrokeStyle { width: width.to_f32(), ink, caps: ui.CAP_ROUND }
+            let count = points.len() - 1
+            for i in 0..(count + 199) / 200 {
+                v.canvas_static("part $i", size) { mut c => for k in i * 200..std.num.min((i + 1) * 200, count) { c.line(tip_of(points[k], 1.0), tip_of(points[k + 1], 1.0), st) } }
+            }
+        }
+    }
+    v.decorative()
+}

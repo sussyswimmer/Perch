@@ -1,0 +1,84 @@
+/// The keys of the calculator's window. They go to the native text first, which knows nothing of them, so they are
+/// taken before they get there.
+namespace paper_mac
+
+/// What one of the keys does. The first nine open the sheet with that number.
+const NEW_SHEET: i64 = 20
+const ADD_SUBTOTAL: i64 = 21
+const LINE_ABOVE: i64 = 22
+const COPY_ANSWERS: i64 = 23
+const SHEETS: i64 = 9
+
+/// A key with exactly these modifiers, and what it does.
+@derive(Copy, Eq, Show)
+struct Chord { code: u16, held: u64, act: i64 }
+
+/// What is listened for, and in which window.
+struct Listening { window: i64, compact: bool, chords: Vec<Chord> }
+
+/// Where the keys are on a US keyboard, for when macOS gives no layout.
+priv const US: [(u16, str); 13] = [
+    (18, "1"), (19, "2"), (20, "3"), (21, "4"), (23, "5"), (22, "6"), (26, "7"), (28, "8"), (25, "9"), (45, "n"), (17, "t"), (42, "\\"), (8, "c")
+]
+
+/// The chords for a layout, from what each of its keys types while ⌘ is down. A sign that no key types by itself has
+/// no chord, and a digit of the number pad counts as well.
+fn chords(keys: [str]) -> Vec<Chord> {
+    let out: Vec<Chord> = []
+    if keys.is_empty() { for (code, sign) in US { if chord(code, sign) is .Some(c) { out.push(c) } } }
+    for i in 0..keys.len() { if chord(i.to_u16(), keys[i]) is .Some(c) { out.push(c) } }
+    out
+}
+
+priv fn chord(code: u16, typed: str) -> Option<Chord> {
+    let act = match typed.lower() {
+        "n" => NEW_SHEET
+        "t" => ADD_SUBTOTAL
+        "\\" => LINE_ABOVE
+        "c" => return .Some(Chord { code, held: mac_input.COMMAND | mac_input.SHIFT, act: COPY_ANSWERS })
+        sign => {
+            if sign.len() != 1 || sign.byte(0) < 49u8 || sign.byte(0) > 57u8 { return .None }
+            (sign.byte(0) - 49u8).to_i64()
+        }
+    }
+    .Some(Chord { code, held: mac_input.COMMAND, act })
+}
+
+/// What a key that went down somewhere in Perch does here. The sheets have numbers only in the small window.
+fn Listening.act(l: Listening, code: u16, held: u64, window: i64) -> Option<i64> {
+    if window != l.window { return .None }
+    let .Some(found) = l.chords.find({ c => c.code == code && c.held == held & mac_input.HELD }) else { return .None }
+    if found.act < SHEETS && !l.compact { .None } else { .Some(found.act) }
+}
+
+/// A listener that runs. End it with `stop`.
+@derive(Copy, Eq)
+struct Keys { watch: mac.Obj, rule: u64 }
+
+/// Takes these keys from the window they go to, and tells of each with a note under `mark`. Nothing when macOS
+/// refuses. For the loop only.
+fn listen_for(l: Listening, door: mac.Door, mark: u32) -> Option<Keys> needs { mac_input.Monitors, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let .Ok(number) = std.hot.try_box_new_shared<Listening>(Listening { window: l.window, compact: l.compact, chords: l.chords.clone() }) else { return .None }
+    let (writer, tag) = (door.box.writer, door.tag(mark))
+    let block = mac_input.Monitors.on_own() { e =>
+        let (code, held, window) = (mac_input.Monitors.code(e), mac_input.Monitors.flags(e), mac_input.Monitors.window(e))
+        let found = std.hot.try_with_box_mut<Listening, Option<i64>>(number, { mut r => r.act(code, held, window) }) ?? Option<i64>.None
+        let .Some(act) = found else { return .Some(e) }
+        let _ = mac.Inbox { reader: -1, writer }.put(mac.Note { kind: .Job, tag, a: act })
+        .None
+    }
+    let watch = mac_input.Monitors.own(mac_input.Monitors.cls(), mac.mask([mac.KEY_DOWN]), block)
+    objc.block_release(move block)
+    let .Some(w) = watch else { let _ = std.hot.try_box_drop<Listening>(number); return .None }
+    .Some(Keys { watch: mac.Value.retain(w), rule: number })
+}
+
+/// The window took its other form.
+fn Keys.turn(k: Keys, compact: bool) { let _ = std.hot.try_with_box_mut<Listening, ()>(k.rule, { mut r => r.compact = compact }) }
+
+/// Ends it. Call it once.
+fn Keys.stop(k: Keys) needs { mac_input.Monitors, mac.Value } {
+    mac_input.Monitors.end(mac_input.Monitors.cls(), k.watch)
+    mac.Value.release(k.watch)
+    let _ = std.hot.try_box_drop<Listening>(k.rule)
+}

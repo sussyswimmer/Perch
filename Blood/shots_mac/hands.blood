@@ -1,0 +1,465 @@
+/// What the screenshots, the pins, the color picker and the camera mirror do on a Mac. The loop keeps
+/// `Hands`. Whatever takes time goes to a worker.
+namespace shots_mac
+
+pub layer Loop = {
+    mac_menus.All, mac_input.All, mac_screen.Work, mac_views.All, mac_windows.ForWorkers, Pointer, Pins
+}
+
+/// The marks of the notes. `MADE` is 1.
+const LOST: u32 = 2
+const PINNED: u32 = 3
+const MIRROR: u32 = 4
+const COLOR: u32 = 5
+const FOLDER: u32 = 6
+
+/// Seconds a picture stays after nothing shows it any more. A message that is still on its way may
+/// name it.
+const LINGER: f64 = 5.0
+
+/// Right below the screen saver, over every app and the Dock.
+priv const LEVEL_COVER: i64 = mac_menus.LEVEL_SCREEN_SAVER - 1
+priv const LEVEL_HUD: i64 = mac_menus.LEVEL_STATUS + 2
+priv const ALL_OVER: u64 = mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN
+priv const PASSING_BY: u64 = mac_menus.ON_ALL_SPACES | mac_menus.TRANSIENT | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN
+
+/// A picture the workers made, and since when nobody needs it.
+@derive(Copy, Eq, Show)
+struct Kept { box: u64, idle: Option<f64> = Option.None }
+
+/// A window that has its level and its look.
+@derive(Copy, Eq, Show)
+struct Dressed { win: shots.Win, host: u64 }
+
+pub struct Hands {
+    pictures: Vec<Kept> = []
+    /// The pictures that jobs read just now.
+    uses: Vec<Lent> = []
+    /// Numbers the pictures, so that the app draws a new one anew.
+    serial: u64 = 0
+    windows: Vec<Dressed> = []
+    /// The window that gets the keys as soon as it is on the screen.
+    keys: Option<shots.Win> = Option.None
+    /// The pointer is a cross.
+    cross: bool = false
+    lost: Option<mac_menus.Watch> = Option.None
+    /// The scrolling capture: its turn and its box.
+    roll: Option<(u64, u64)> = Option.None
+    pins: Vec<Pin> = []
+    pin: u32 = 0
+    mirror: Option<Mirror> = Option.None
+    side: f64 = 220.0
+    circle: bool = true
+    choosing: bool = false
+}
+
+fn Hands.next_serial(mut h: Hands, count: u64) -> u64 {
+    let first = h.serial + 1
+    h.serial += count
+    first
+}
+
+pub fn start(p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<shots.Msg, Job>) -> Hands needs { Loop } {
+    Hands { side: shots.camera_side(p), circle: shots.camera_round(p) }
+}
+
+/// Brings what macOS shows in line with the state. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: shots.State, p: prefs.Table, w: world.World, door: mac.Door, host: |shots.Win| -> u64, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    h.keep_windows(s, w, door, host, mut out)
+    h.keep_mirror(shots.camera_side(p), shots.camera_round(p))
+    for box in h.unused(s.needed(), w.now()) { free(box) }
+}
+
+// The windows
+
+/// The windows there should be.
+fn wanted_windows(s: shots.State, w: world.World) -> Vec<shots.Win> {
+    let out: Vec<shots.Win> = []
+    if s.choice is .Some(_) { for d in w.displays { out.push(.Cover { id: d.id }) } }
+    if s.picker is .Some(_) { out.push(.Picker) }
+    if s.hud is .Some(_) { out.push(.Hud) }
+    if s.scrolls() { out.push(.Outline); out.push(.Bar) }
+    for e in s.editors { out.push(.Editor { id: e.id }) }
+    out
+}
+
+fn Hands.host_of(h: Hands, win: shots.Win) -> u64 {
+    for one in h.windows { if one.win == win { return one.host } }
+    0
+}
+
+fn is_cover(win: shots.Win) -> bool { win is .Cover { .. } }
+
+priv fn Hands.keep_windows(mut h: Hands, s: shots.State, w: world.World, door: mac.Door, host: |shots.Win| -> u64, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    let wanted = wanted_windows(s, w)
+    for one in std.mem.replace(mut h.windows, []) {
+        if wanted.contains(one.win) && host(one.win) == one.host { h.windows.push(one) } else { h.leave(one) }
+    }
+    if h.cross && !h.windows.any({ one => is_cover(one.win) }) { h.cross = false; plain_pointer() }
+    for win in wanted {
+        let now = host(win)
+        // It opens after this turn.
+        if now == 0 { out.again = true; continue }
+        // One that closed and opened in the same turn is still there and has to be shown anew.
+        if h.host_of(win) != 0 && s.is_dressed(win) { continue }
+        h.windows.retain({ one => one.win != win })
+        h.windows.push(Dressed { win, host: now })
+        h.dress(win, now, s, door)
+        out.heard.push(.Dressed(win))
+    }
+    h.give_keys(s, w, wanted, mut out)
+}
+
+priv fn Hands.dress(mut h: Hands, win: shots.Win, host: u64, s: shots.State, door: mac.Door) needs { Loop } {
+    match win {
+        .Cover { .. } => {
+            lay_over(host, LEVEL_COVER, ALL_OVER)
+            let _ = mac_menus.set_takes_keys(host, true)
+            let _ = mac_menus.set_click_through(host, false)
+            h.keys = .Some(win)
+            if !h.cross { h.cross = true; cross_pointer() }
+        }
+        .Picker => {
+            lay_over(host, mac_menus.LEVEL_MODAL, PASSING_BY)
+            let _ = mac_menus.set_takes_keys(host, true)
+            h.keys = .Some(win)
+            if h.lost is .Some(watch) { watch.stop() }
+            h.lost = .Some(mac_menus.watch_mac([.WindowLostKeys], door.tag(LOST), door.box))
+        }
+        .Hud => {
+            lay_over(host, LEVEL_HUD, ALL_OVER)
+            let _ = mac_menus.set_alpha(host, 1.0)
+            if s.hud is .Some(one) { let _ = mac_menus.set_frame(host, area_of(one.at)) }
+        }
+        .Outline => {
+            lay_over(host, mac_menus.LEVEL_STATUS, ALL_OVER)
+            let _ = mac_menus.set_click_through(host, true)
+        }
+        .Bar => {
+            lay_over(host, mac_menus.LEVEL_STATUS, ALL_OVER)
+            let _ = mac_menus.set_shadow(host, true)
+        }
+        .Editor { .. } => {
+            let _ = mac_menus.set_look(host, .Dark)
+            h.keys = .Some(win)
+        }
+    }
+}
+
+/// Over the other apps and on every Space. A click in it leaves the app in front where it is.
+priv fn lay_over(host: u64, level: i64, spaces: u64) needs { Loop } {
+    let _ = mac_menus.set_level(host, level)
+    let _ = mac_menus.set_spaces(host, spaces)
+    let _ = mac_menus.set_non_activating(host, true)
+    let _ = mac_menus.set_movable(host, false, false)
+    let _ = mac_menus.set_entrance(host, .None)
+    let _ = mac_menus.set_shadow(host, false)
+    let _ = mac_menus.set_hides_when_inactive(host, false)
+    let _ = mac_menus.set_look(host, .Dark)
+}
+
+/// A cover has to be gone before the picture is taken, so it does not wait for the window to close.
+priv fn Hands.leave(mut h: Hands, one: Dressed) needs { Loop } {
+    if h.keys == .Some(one.win) { h.keys = .None }
+    if one.win is .Editor { .. } { return }
+    if one.win == .Picker {
+        if h.lost is .Some(watch) { watch.stop() }
+        h.lost = .None
+    }
+    let _ = mac_menus.take_out(one.host)
+}
+
+/// The cover under the pointer gets the keys, otherwise the first one. Only the window for marking up
+/// brings Perch to the front.
+priv fn Hands.give_keys(mut h: Hands, s: shots.State, w: world.World, wanted: Vec<shots.Win>, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    let .Some(asked) = h.keys else { return }
+    let win = if is_cover(asked) { front_cover(w.displays, pointer_now()) ?? asked } else { asked }
+    if !wanted.contains(win) { h.keys = .None; return }
+    let host = h.host_of(win)
+    // Before macOS shows the window it cannot have the keys.
+    if host == 0 || !s.is_dressed(win) || !mac_menus.is_showing(host) { out.again = true; return }
+    h.keys = .None
+    if win is .Editor { .. } { mac_menus.activate_perch() }
+    let _ = mac_menus.front_with_keys(host)
+}
+
+fn front_cover(displays: [place.Display], at: place.Point) -> Option<shots.Win> {
+    for d in displays { if d.frame.holds(at.x, at.y) { return .Some(.Cover { id: d.id }) } }
+    for d in displays { return .Some(.Cover { id: d.id }) }
+    .None
+}
+
+fn area_of(r: place.Rect) -> mac_menus.Area { mac_menus.Area { x: r.x, y: r.y, width: r.w, height: r.h } }
+
+/// The numbers macOS knows the tool's own windows by. They are left out of a picture. The Dock of
+/// Perch, pins and the windows for marking up are not among them.
+priv fn Hands.own_windows(h: Hands, scrolling: bool) -> Vec<u32> needs { mac_menus.All } {
+    let out: Vec<u32> = []
+    for one in h.windows {
+        if !is_own(one.win, scrolling) { continue }
+        if mac_menus.window_number(one.host) is .Some(n) { out.push(n.to_u32()) }
+    }
+    out
+}
+
+/// A scrolling capture leaves out only its line and its bar.
+fn is_own(win: shots.Win, scrolling: bool) -> bool {
+    match win {
+        .Outline | .Bar => true
+        .Cover { .. } | .Picker | .Hud => !scrolling
+        .Editor { .. } => false
+    }
+}
+
+/// Moves the frame with the finished picture. A new window stands at its place by itself.
+priv fn Hands.move_hud(h: Hands, to: place.Rect, alpha: f64, seconds: f64, home: bool, door: mac.Door) needs { Loop } {
+    let host = h.host_of(.Hud)
+    if host == 0 { return }
+    if seconds > 0.0 {
+        let ease: mac_menus.Ease = if home { .Curve(0.2, 0.9, 0.3, 1.0) } else { .Out }
+        if mac_menus.glide(host, mac_menus.Glide { frame: .Some(area_of(to)), alpha: .Some(alpha), seconds, ease }, 0, door.box) { return }
+    }
+    let _ = mac_menus.set_frame(host, area_of(to))
+    let _ = mac_menus.set_alpha(host, alpha)
+}
+
+// The pictures
+
+/// Lends a picture to a job. It stays until the job is done.
+fn Hands.lend(mut h: Hands, picture: world.Held) -> Lent {
+    let one = Lent { box: picture.number, done: mac.Halt.new() }
+    h.uses.push(one)
+    one
+}
+
+/// The pictures that can go: nothing shows them, no pin and no job has them, and that for a while.
+fn Hands.unused(mut h: Hands, needed: Vec<u64>, now: f64) -> Vec<u64> {
+    h.uses.retain({ one => !one.done.is_raised() })
+    let out: Vec<u64> = []
+    for one in std.mem.replace(mut h.pictures, []) {
+        if needed.contains(one.box) || h.holds(one.box) { h.pictures.push(Kept { box: one.box }); continue }
+        let since = one.idle ?? now
+        if now - since >= LINGER { out.push(one.box) } else { h.pictures.push(Kept { box: one.box, idle: .Some(since) }) }
+    }
+    out
+}
+
+fn Hands.holds(h: Hands, box: u64) -> bool {
+    for one in h.uses { if one.box == box { return true } }
+    for one in h.pins { if one.shot.picture.number == box { return true } }
+    false
+}
+
+/// Lets go of a picture that only a pin had.
+fn Hands.let_go(mut h: Hands, box: u64, s: shots.State) {
+    if s.needed().contains(box) || h.holds(box) { return }
+    let left: Vec<Kept> = []
+    for one in h.pictures { if one.box != box { left.push(one) } }
+    if left.len() == h.pictures.len() { return }
+    h.pictures = move left
+    free(box)
+}
+
+fn send(move job: Job, mut out: mac.Out<shots.Msg, Job>) { if job.waits() { out.long.push(move job) } else { out.jobs.push(move job) } }
+
+/// The box a capture's pictures go to, a new one for a new capture.
+fn Hands.roll_of(mut h: Hands, turn: u64, mut out: mac.Out<shots.Msg, Job>) -> u64 {
+    if h.roll is .Some((t, box)) && t == turn { return box }
+    h.drop_roll(mut out)
+    let box = new_roll()
+    if box != 0 { h.roll = .Some((turn, box)) }
+    box
+}
+
+priv fn Hands.drop_roll(mut h: Hands, mut out: mac.Out<shots.Msg, Job>) { if h.roll.take() is .Some((_, box)) { send(.DropRoll(box), mut out) } }
+
+/// Does one thing that was asked.
+pub fn take(mut h: Hands, ask: shots.Ask, s: shots.State, p: prefs.Table, w: world.World, door: mac.Door, _host: |shots.Win| -> u64, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    match ask {
+        .MaySee { mode } => out.heard.push(.May { mode, yes: mac_screen.may_see(), at: pointer_now() })
+        // macOS asks once. After that only its settings help.
+        .AllowScreen => if !mac_screen.ask_to_see() { let _ = mac_windows.open_url(launcher.SCREEN_PRIVACY) }
+        .MayPick => out.heard.push(.PickerAt { at: pointer_now() })
+        .Freeze { turn, displays } => {
+            let serial = h.next_serial(displays.len())
+            send(.Freeze { turn, displays: [d for d in displays], hiding: h.own_windows(false), serial }, mut out)
+        }
+        .ListWindows { turn } => send(.ListWindows { turn, high: place.main_height(w.displays) }, mut out)
+        .Shoot { display, area, scale, at, waits, hide, pointer } => {
+            let hiding: Vec<u32> = if hide { h.own_windows(false) } else { [] }
+            send(.Shoot { want: Wish { display, part: area, scale, hiding, pointer }, at, waits, serial: h.next_serial(1) }, mut out)
+        }
+        .ShootWindow { id, scale, at } => send(.ShootWindow { id, scale, at, serial: h.next_serial(1) }, mut out)
+        .Cut { picture, part, scale, at } => send(.Cut { picture: h.lend(picture), part, scale, at, serial: h.next_serial(1) }, mut out)
+        .Scroll { turn, display, area, scale, pointer } => {
+            let roll = h.roll_of(turn, mut out)
+            send(.Row { turn, want: Wish { display, part: .Some(area), scale, hiding: h.own_windows(true), pointer }, roll }, mut out)
+        }
+        .Join { turn, scale } => {
+            let roll: u64 = if h.roll is .Some((t, box)) && t == turn { box } else { 0 }
+            if roll != 0 { h.roll = .None }
+            send(.Join { turn, scale, roll, serial: h.next_serial(1) }, mut out)
+        }
+        .DropScroll { turn } => if h.roll is .Some((t, _)) && t == turn { h.drop_roll(mut out) }
+        .Copy { picture, scale } => send(.Copy { picture: h.lend(picture), scale }, mut out)
+        .Save { shot, folder, from } => send(.Save { picture: h.lend(shot.picture), scale: shot.scale, chosen: folder.clone(), home: w.home.clone(), stem: shots.shot_name(w.here, shot.date), from }, mut out)
+        .Keep { picture, scale } => send(.Keep { picture: h.lend(picture), scale, dir: w.dir.clone() }, mut out)
+        .ReadText { picture } => send(.ReadText { picture: h.lend(picture) }, mut out)
+        .Pixelate { id, picture } => send(.Pixelate { id, picture: h.lend(picture), serial: h.next_serial(1) }, mut out)
+        .Make { id, then, shot, sheet } => send(.Make { id, then, picture: h.lend(shot.picture), scale: shot.scale, sheet: sheet.clone(), serial: h.next_serial(1) }, mut out)
+        .FindLatest { folder } => send(.FindLatest { chosen: folder.clone(), home: w.home.clone() }, mut out)
+        .ReadFile { path, scale } => send(.ReadFile { path: path.clone(), scale, serial: h.next_serial(1) }, mut out)
+        .Archive { folder, before } => send(.Archive { chosen: folder.clone(), home: w.home.clone(), before }, mut out)
+        .LookFacts => send(facts(p, w), mut out)
+        .Pin { shot } => h.pin_up(shot, w, door)
+        .WherePointer { over } => out.heard.push(.HudAt { at: pointer_now(), over: over || !mac_input.button_held(), now: w.now() })
+        .MoveHud { to, alpha, seconds, home } => h.move_hud(to, alpha, seconds, home, door)
+        .PickColor => mac_menus.pick_from_screen(door.tag(COLOR), door.box)
+        .OpenCamera => h.open_camera(w, door, mut out)
+        .CloseCamera => h.close_mirror()
+        .QuickLook { path } => { let _ = mac_menus.start_program("/usr/bin/qlmanage", ["-p", path.clone()]) }
+        .ChooseFolder { start } => if !h.choosing {
+            h.choosing = true
+            mac_menus.choose_files_later(0, mac_menus.Opening { files: false, folders: true, new_folders: true, start: start.clone(), prompt: "Save Here" }, door.tag(FOLDER), door.box)
+        }
+        // The app answers these: they belong to other features, or to all of them.
+        .Shared(_) | .Menu(_) | .Question(_) | .Turn { .. } | .Kept { .. } | .Text { .. } | .StepAside => {}
+    }
+}
+
+/// What the page of the settings says about the keys of macOS.
+priv fn facts(p: prefs.Table, w: world.World) -> Job needs { Loop } {
+    let held = launcher.held_by_system([launcher.SystemKey { on: s.on, code: s.code, mods: s.mods } for s in mac_input.system_shortcuts()])
+    let (taken, apples) = about_keys(p, held)
+    .LookFacts { chosen: p.word(prefs.SHOTS_FOLDER), home: w.home.clone(), held: taken, apples }
+}
+
+/// Whether macOS has one of the tool's keys, and whether it has all of its own.
+fn about_keys(p: prefs.Table, held: Vec<launcher.Combo>) -> (bool, bool) {
+    let (taken, apples) = (false, true)
+    for k in shots.KEYS {
+        if shots.combo(p, k) is .Some(c) && held.contains(c) { taken = true }
+        if !held.contains(k.usual()) { apples = false }
+    }
+    (taken, apples)
+}
+
+// Notes
+
+pub fn note(mut h: Hands, n: mac.Note, s: shots.State, w: world.World, door: mac.Door, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    if n.area() != door.area { return }
+    if n.mark() == MIRROR { h.about_mirror(n, w, door, mut out); return }
+    if n.kind != .Job { return }
+    match n.mark() {
+        MADE => h.pictures.push(Kept { box: n.b.to_u64() })
+        LOST => h.lost_keys(n, s, mut out)
+        PINNED => h.about_pin(n.a.to_u32(), n.b != 0, s, mut out)
+        COLOR => out.heard.push(.Picked { hex: mac_menus.color_of(n).map({ move c => hex_of(c.red, c.green, c.blue) }) })
+        FOLDER => {
+            h.choosing = false
+            for path in mac_menus.chosen(n) { out.heard.push(.Folder { path: path.clone() }); break }
+        }
+        _ => {}
+    }
+}
+
+/// A click elsewhere closes the choice of a mode.
+priv fn Hands.lost_keys(h: Hands, n: mac.Note, s: shots.State, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    let host = h.host_of(.Picker)
+    if host == 0 || s.picker is .None || h.keys is .Some(_) || mac_menus.window_of(n) != mac_menus.window_number(host) { return }
+    if !mac_menus.has_keys(host) { out.heard.push(.PickerLeft) }
+}
+
+/// A color as six digits, such as #FF8000.
+fn hex_of(red: f64, green: f64, blue: f64) -> str { "#${pair(red)}${pair(green)}${pair(blue)}" }
+
+priv fn pair(part: f64) -> str {
+    let digits = "0123456789ABCDEF"
+    let n = if part.is_finite() { (part.clamp(0.0, 1.0) * 255.0).round().to_u64() } else { 0 }
+    "${digits[n / 16..n / 16 + 1]}${digits[n % 16..n % 16 + 1]}"
+}
+
+// Pins
+
+priv fn Hands.pin_up(mut h: Hands, shot: shots.Shot, w: world.World, door: mac.Door) needs { Loop } {
+    let at = shots.pin_place(shot.wide(), shot.high(), shot.at, w.displays, w.key_display(), h.pins.len())
+    h.pin += 1
+    if open_pin(shot, at, h.pin, door, PINNED) is .Some(one) { h.pins.push(move one) }
+}
+
+priv const COPY: u32 = 1
+priv const SAVE: u32 = 2
+priv const ANNOTATE: u32 = 3
+priv const CLOSE: u32 = 4
+
+fn pin_menu() -> Vec<mac_menus.Item> {
+    [mac_menus.entry(COPY, "Copy"), mac_menus.entry(SAVE, "Save"), mac_menus.entry(ANNOTATE, "Annotate…"), .Line, mac_menus.entry(CLOSE, "Close (Esc)")]
+}
+
+priv fn Hands.about_pin(mut h: Hands, number: u32, menu: bool, s: shots.State, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    let .Some(shot) = h.shot_of(number) else { return }
+    if !menu { h.unpin(number); h.let_go(shot.picture.number, s); return }
+    match mac_menus.menu_at_pointer(pin_menu()) ?? 0 {
+        COPY => out.heard.push(.PinCopy { shot })
+        SAVE => out.heard.push(.PinSave { shot })
+        ANNOTATE => { h.unpin(number); out.heard.push(.PinAnnotate { shot }) }
+        CLOSE => { h.unpin(number); h.let_go(shot.picture.number, s) }
+        _ => {}
+    }
+}
+
+fn Hands.shot_of(h: Hands, number: u32) -> Option<shots.Shot> {
+    for one in h.pins { if one.number == number { return .Some(one.shot.clone()) } }
+    .None
+}
+
+priv fn Hands.unpin(mut h: Hands, number: u32) needs { Loop } {
+    let left: Vec<Pin> = []
+    for one in h.pins { if one.number == number { shut(one.panel) } else { left.push(one.clone()) } }
+    h.pins = move left
+}
+
+// The camera
+
+priv fn Hands.open_camera(mut h: Hands, w: world.World, door: mac.Door, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    match mac_views.camera_right() {
+        .Allowed => h.film(w, door, mut out)
+        .NotAsked => mac_views.ask_camera(door.box, door.tag(MIRROR))
+        _ => out.heard.push(.Filmed(.NotAllowed))
+    }
+}
+
+priv fn Hands.film(mut h: Hands, w: world.World, door: mac.Door, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    if h.mirror is .None { h.mirror = open_mirror(shots.mirror_place(w.key_display(), h.side), h.circle, door, MIRROR) }
+    out.heard.push(.Filmed(if h.mirror is .Some(_) { .Open } else { .Missing }))
+}
+
+priv fn Hands.about_mirror(mut h: Hands, n: mac.Note, w: world.World, door: mac.Door, mut out: mac.Out<shots.Msg, Job>) needs { Loop } {
+    let .Some(told) = mac_views.heard(n) else { return }
+    match told.said {
+        .Answered => if told.detail == 1 { h.film(w, door, mut out) } else { out.heard.push(.Filmed(.NotAllowed)) }
+        .Asked => out.heard.push(.CameraMenu)
+        .Clicked => if told.detail == 2 { out.heard.push(.CloseCamera) }
+        _ => {}
+    }
+}
+
+priv fn Hands.keep_mirror(mut h: Hands, side: f64, circle: bool) needs { Loop } {
+    h.side = side
+    h.circle = circle
+    if h.mirror is .Some(one) { h.mirror = .Some(one.reshaped(side, circle)) }
+}
+
+priv fn Hands.close_mirror(mut h: Hands) needs { Loop } { if h.mirror.take() is .Some(one) { one.close() } }
+
+/// Takes the pins and the mirror away and lets go of every picture. The pointer is an arrow again.
+/// Nothing else outside Perch was changed.
+pub fn end(mut h: Hands, _s: shots.State) needs { Loop } {
+    for one in std.mem.replace(mut h.windows, []) { h.leave(one) }
+    if h.cross { h.cross = false; plain_pointer() }
+    for one in std.mem.replace(mut h.pins, []) { shut(one.panel) }
+    h.close_mirror()
+    if h.roll.take() is .Some((_, box)) { let _ = std.hot.try_box_drop<Roll>(box) }
+    for one in std.mem.replace(mut h.pictures, []) { free(one.box) }
+    h.uses = []
+}

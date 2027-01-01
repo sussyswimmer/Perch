@@ -1,0 +1,163 @@
+/// What the hands make of the words of the taps and of the answers of macOS.
+namespace windowing_mac
+
+priv fn sides(out: mac.Out<windowing.Msg, Job>) -> (u64, u64, u64) { (out.heard.len(), out.jobs.len(), out.long.len()) }
+
+test "every word of the ring becomes its message, and no other word one" {
+    let s = windowing.State {}
+    assert meant(.RingPressed { hold: 7 }, 9, s) is .Some(.RingPressed { hold }) && hold == 7
+    assert meant(.RingCancelled, 9, s) is .Some(.RingCancelled)
+    let words: Vec<(mac_input.Said, windowing.RingWord)> = [
+        (.RingKey { code: 123, shift: true }, .Key { code: 123, shift: true }), (.RingKeyUp { code: 123 }, .KeyUp { code: 123 })
+        (.RingClick { backwards: true }, .Click { backwards: true }), (.RingReleased { commit: false }, .Released { commit: false })
+    ]
+    for (said, word) in words { assert meant(said, 9, s) is .Some(.Ring(got)) && got == word }
+    for said in [mac_input.Said.Missed, .KeyTyped, .SwitchCancelled, .HotKey { number: 3 }, .FingersTapped] { assert meant(said, 9, s) is .None }
+}
+
+test "recorded keys keep their code and shift, and another feature's monitor is not ours" {
+    let s = windowing.State {}
+    let down = mac_input.Said.Watched { mark: 9, what: mac_input.Watch { kind: mac.KEY_DOWN, code: 37, held: mac_input.SHIFT, again: true } }
+    assert meant(down, 9, s) is .Some(.Recorded(key)) && key == .Down { code: 37, again: true, shift: true }
+    assert meant(down, 8, s) is .None
+    assert meant(.Watched { mark: 9, what: mac_input.Watch { kind: mac.KEY_UP, code: 37 } }, 9, s) is .Some(.Recorded(key)) && key == .Up { code: 37 }
+    assert meant(.Watched { mark: 9, what: mac_input.Watch { kind: mac.FLAGS_CHANGED, code: 56, held: mac_input.SHIFT } }, 9, s) is .Some(.Recorded(key)) && key == .Shift { on: true }
+}
+
+test "only the wheel's own click counts, and only on the tile of an open app" {
+    let s = windowing.State {}
+    let click = mac_input.Said.Watched { mark: 9, what: mac_input.Watch { kind: mac.OTHER_DOWN, code: 2 } }
+    assert meant(click, 9, s) is .None
+    s.dock_over = 501
+    assert meant(click, 9, s) is .Some(.DockClick(c)) && c.middle && c.pid == 501
+    assert meant(.Watched { mark: 9, what: mac_input.Watch { kind: mac.OTHER_DOWN, code: 3 } }, 9, s) is .None
+}
+
+test "the tap asks only for what a setting needs" {
+    assert events_of(windowing.ClickRules {}) == 0
+    let press = mac.mask([mac.LEFT_DOWN, mac.LEFT_UP])
+    assert events_of(windowing.ClickRules { yellow: true }) == press
+    assert events_of(windowing.ClickRules { green: true }) == press
+    assert events_of(windowing.ClickRules { red_blocked: ["com.one"] }) == press
+    assert events_of(windowing.ClickRules { drag: true }) == press | mac.mask([mac.LEFT_DRAGGED])
+    assert events_of(windowing.ClickRules { pull: mac_input.CONTROL | mac_input.OPTION }) == mac.mask([mac.MOVED, mac.FLAGS_CHANGED])
+}
+
+test "points keep their sixteenths in a note, and nonsense does not break it" {
+    for v in [0.0f64, 1439.9375, -820.5, 0.0625] { assert unpacked(packed(v)) == v }
+    assert packed(0.0 / 0.0) == 0 && unpacked(packed(1e300)) == 1000000.0
+}
+
+test "what was saved of the edge tiling stays when both switches are off already" {
+    assert to_save([true, false]) && to_save([false, true]) && !to_save([false, false])
+}
+
+test "a keyboard without names gets the American ones" {
+    assert keyboard_of([]) == launcher.Keyboard.us()
+    assert keyboard_of(["q"]) == launcher.Keyboard { typed: ["q"] }
+}
+
+test "of the moves of one window only the newest counts, and a window the table does not have has none" {
+    provide { mac_input.Threads } {
+        let t = Table.new()
+        let _ = surely<Known, ()>(t.number, { mut k => k.entries = [Entry { key: 4, handle: 0 }, Entry { key: 5, handle: 0 }] })
+        let first = t.want(4)
+        assert t.is_wanted(4, first) && !t.is_wanted(5, first)
+        let second = t.want(4)
+        assert !t.is_wanted(4, first) && t.is_wanted(4, second)
+        let other = t.want(5)
+        assert t.is_wanted(4, second) && t.is_wanted(5, other) && !t.is_wanted(6, 1)
+        assert t.want(6) == 0
+        assert std.hot.try_box_drop<Known>(t.number)
+    }
+}
+
+test "a watch ends once, and never while a worker is busy with it" {
+    let w = Watches<u64> {}
+    assert w.want([5, 6]).is_empty() && w.missing() == [5, 6]
+    assert w.begin(5, 50) && w.begin(6, 60) && w.missing().is_empty()
+    // Two workers began the same app: the second one's watch is not kept.
+    assert !w.begin(5, 51)
+    assert w.done(50).is_empty() && w.done(60).is_empty()
+    // The loop wants it no more while a worker adds a window to it.
+    assert w.hold(5) == .Some(50)
+    assert w.want([6]).is_empty() && w.hold(5) is .None
+    // Wanted again at once: that is a new watch, and the old one still waits for its worker.
+    assert w.want([5, 6]).is_empty() && w.missing() == [5] && w.begin(5, 52)
+    assert w.done(50) == [50] && w.done(50).is_empty() && w.done(52).is_empty()
+    assert w.hold(5) == .Some(52) && w.done(52).is_empty()
+    // One that began after its app left the list is not kept either.
+    assert w.want([]) == [60, 52] && !w.begin(6, 61) && w.hold(6) is .None && w.missing().is_empty()
+}
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+/// All the workers and the loop need, with the helpers of `mac_windows` in place of the service they stand for.
+priv layer Both = { mac_menus.All, mac_input.All, mac_windows.All, mac_windows.Helpers, mac_sound.Chime, mac_system.Facts, Body, NoWindows }
+
+/// Texts stand in for windows: the table only keeps, compares and lets go.
+@target(os: "macos")
+test "a window has one number while somebody needs it, and is let go after two looks" {
+    provide { TableWork, mac.Text } {
+        let t = Table.new()
+        let .Some(first) = mac.ns("window a") else { assert false; return }
+        let .Some(second) = mac.ns("window b") else { assert false; return }
+        let (a, b) = (mac_windows.Element { obj: first }, mac_windows.Element { obj: second })
+        let (one, two) = (t.remember(a) ?? 0, t.remember(b) ?? 0)
+        assert one != 0 && two != 0
+        assert one != two && t.remember(a) == .Some(one)
+        t.sweep([two])
+        assert t.find(one) is .Some(w) && w.is(a)
+        t.sweep([two])
+        assert t.find(one) is .None && t.find(two) is .Some(_)
+        // A number never comes back for another window.
+        let again = t.remember(a) ?? one
+        assert again != one && again != two
+        t.close()
+        assert t.find(two) is .None && t.remember(a) is .None
+    }
+}
+
+/// Moves nothing: every feature is off, and the only program asked about is this test.
+@target(os: "macos")
+test "a Mac answers, nothing listens while everything is off, and the end lets go" {
+    provide { std.Unsafe, std.sys.Host, Both } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let p = prefs.Table.new()
+        for f in [prefs.RING_ENABLED, prefs.WINDOWS_QUIT_ON_CLOSE, prefs.WINDOWS_MAXIMIZE, prefs.WINDOWS_MODIFIER_DRAG, prefs.WINDOWS_YELLOW_HIDES] { p.set_flag(f, false) }
+        let w = world.World.new(1000.0)
+        w.displays = mac_windows.displays()
+        let s = windowing.State {}
+        let out = mac.Out.new<windowing.Msg, Job>()
+        let h = start(p, w, door, mut out)
+        assert out.heard[0] is .May(may) && may.mine == mac_windows.Shared.me() && (may.edge.exists || !may.edge.on)
+        keep(mut h, s, p, w, door, { _win => 0 }, mut out)
+        assert !h.taps.running() && h.line is .None && h.recorder is .None && h.middle is .None
+
+        out.heard = []
+        take(mut h, .ReadKeys, s, p, w, door, { _win => 0 }, mut out)
+        assert out.heard[0] is .Typed(board) && !board.typed.is_empty()
+        take(mut h, .Find { who: .Known(77), order: windowing.Order { action: .Left } }, s, p, w, door, { _win => 0 }, mut out)
+        take(mut h, .Move { key: 77, from: place.Rect {}, to: place.Rect {}, animated: true, fps: 60.0 }, s, p, w, door, { _win => 0 }, mut out)
+        assert sides(out) == (1, 1, 1)
+        // Nobody knows this window: the order comes to nothing, and the move does not even begin.
+        let heard: Vec<windowing.Msg> = []
+        for j in move out.jobs { work(j, door, { move m => heard.push(move m) }) }
+        for j in move out.long { work(j, door, { move m => heard.push(move m) }) }
+        assert heard.len() == 1 && heard[0] is .Found { found, .. } && !(found is .Window(_))
+
+        // A program that is not there any more loses nothing and is not waited for.
+        heard = []
+        work(.Recover([windowing.Lost { pid: 0, shown: place.Rect {}, hidden: place.Rect {} }]), door, { move m => heard.push(move m) })
+        assert heard.len() == 1 && heard[0] is .Recovered
+        end(mut h, s)
+        assert !h.taps.running() && h.line is .None
+    }
+}

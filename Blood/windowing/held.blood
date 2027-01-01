@@ -1,0 +1,66 @@
+/// The keys that can be held for the ring, and the lists of the settings.
+namespace windowing
+
+/// The name a choice is saved under, its title, and how a heading calls it.
+priv fn holds() -> Vec<(str, str, str)> {
+    [
+        ("rightOption", "Right Option ⌥", "Right ⌥"), ("rightCommand", "Right Command ⌘", "Right ⌘"), ("rightControl", "Right Control ⌃", "Right ⌃")
+        ("function", "Globe 🌐", "🌐"), ("controlOption", "Control and Option ⌃⌥", "⌃⌥"), ("hyper", "Hyper ⌃⌥⇧⌘", "Hyper")
+    ]
+}
+
+/// The one in the settings, or the first for a name nobody knows.
+fn hold_of(p: prefs.Table) -> (str, str, str) {
+    let name = p.word(prefs.RING_TRIGGER)
+    let all = holds()
+    if all.find({ h => h.0 == name }) is .Some(h) { h } else { all[0].clone() }
+}
+
+/// What the globe key does when it is pressed alone.
+fn globe_words(use: i64) -> str {
+    match use {
+        1 => "changes the input source"
+        2 => "opens Emoji & Symbols"
+        3 => "starts Dictation"
+        _ => "does something of its own"
+    }
+}
+
+/// The keys to hold for moving a window, as the settings keep them.
+priv fn pulls() -> Vec<i64> { [6144, 4352, 2304, 6400] }
+
+fn pull_title(held: i64) -> str {
+    let text = ""
+    if held & 4096 != 0 { text = "${text}⌃" }
+    if held & 2048 != 0 { text = "${text}⌥" }
+    if held & 256 != 0 { text = "${text}⌘" }
+    text
+}
+
+fn middle_title(p: prefs.Table) -> str { if action_of(p.word(prefs.RING_CENTER)) is .Some(a) { a.title() } else { "Nothing" } }
+
+fn bring_title(every: bool) -> str { if every { "Every window" } else { "The first window" } }
+
+fn State.menu(_s: State, c: Choice, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    match c {
+        .Hold => {
+            let now = hold_of(p).0
+            [film.checked(h.1, h.0 == now, Msg.Set(prefs.word(prefs.RING_TRIGGER, h.0))) for h in holds()]
+        }
+        .Middle => {
+            let now = p.word(prefs.RING_CENTER)
+            let out = [film.checked(a.title(), a.id() == now, Msg.Set(prefs.word(prefs.RING_CENTER, a.id()))) for a in middles()]
+            out.push(film.checked("Nothing", now == "", .Set(prefs.word(prefs.RING_CENTER, ""))))
+            out
+        }
+        .DragKeys => {
+            let now = p.whole(prefs.WINDOWS_DRAG_MODS)
+            [film.checked(pull_title(k), k == now, Msg.Set(prefs.whole(prefs.WINDOWS_DRAG_MODS, k))) for k in pulls()]
+        }
+        .BringBack => {
+            let now = p.flag(prefs.WINDOWS_UNMINIMIZE_ALL)
+            let both: Vec<bool> = [true, false]
+            [film.checked(bring_title(every), every == now, Msg.Set(prefs.turn(prefs.WINDOWS_UNMINIMIZE_ALL, every))) for every in both]
+        }
+    }
+}

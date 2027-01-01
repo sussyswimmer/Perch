@@ -1,0 +1,80 @@
+/// The ways to take a screenshot, and the keys that do it. Out of the box they are the ones macOS
+/// uses, which macOS has to let go of first.
+namespace shots
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Area, Window, Full, Scrolling }
+
+pub const MODES: [Mode; 4] = [.Area, .Window, .Full, .Scrolling]
+
+pub fn Mode.id(m: Mode) -> str { match m { .Area => "area", .Window => "window", .Full => "full", .Scrolling => "scrolling" } }
+
+pub fn Mode.of(id: str) -> Option<Mode> {
+    for m in MODES { if m.id() == id { return .Some(m) } }
+    // What the rest of Perch calls the whole screen.
+    if id == "screen" { .Some(.Full) } else { .None }
+}
+
+pub fn Mode.title(m: Mode) -> str { match m { .Area => "Area", .Window => "Window", .Full => "Full Screen", .Scrolling => "Scrolling" } }
+
+pub fn Mode.symbol(m: Mode) -> str { match m { .Area => "rectangle.dashed", .Window => "macwindow", .Full => "display", .Scrolling => "scroll" } }
+
+@derive(Copy, Eq, Show)
+pub enum Key { Full, Area, Picker }
+
+pub const KEYS: [Key; 3] = [.Full, .Area, .Picker]
+
+pub fn Key.name(k: Key) -> str { match k { .Full => "full", .Area => "area", .Picker => "picker" } }
+
+pub fn Key.of(name: str) -> Option<Key> {
+    for k in KEYS { if k.name() == name { return .Some(k) } }
+    .None
+}
+
+pub fn Key.title(k: Key) -> str { match k { .Full => "Full screen", .Area => "Area", .Picker => "Choose a mode" } }
+
+/// The code of 3, 4 or 5 on the keyboard.
+priv fn Key.digit(k: Key) -> u32 { match k { .Full => 20, .Area => 21, .Picker => 23 } }
+
+pub fn Key.usual(k: Key) -> launcher.Combo { launcher.Combo.new(k.digit(), launcher.COMMAND | launcher.SHIFT) }
+
+/// Where they are saved.
+pub const SHOT_KEYS: str = "shots.keys"
+
+@derive(Eq, Show, std.Json)
+priv struct Saved { combos: std.BTreeMap<str, launcher.Combo>, cleared: Vec<str> }
+
+priv fn saved(p: prefs.Table) -> Saved {
+    let none = Saved { combos: std.BTreeMap.new(), cleared: [] }
+    let .Some(text) = p.json(SHOT_KEYS) else { return none }
+    std.json.decode<Saved>(text) catch { _ => none }
+}
+
+/// The keys of one way, or nothing when they were taken off.
+pub fn combo(p: prefs.Table, k: Key) -> Option<launcher.Combo> {
+    let s = saved(p)
+    if s.cleared.any({ c => c == k.name() }) { return .None }
+    .Some(s.combos.get_cloned(k.name()) ?? k.usual())
+}
+
+/// Other keys for one way, or none.
+pub fn with_combo(p: prefs.Table, k: Key, keys: Option<launcher.Combo>) -> prefs.Change {
+    let s = saved(p)
+    s.cleared.retain({ c => c != k.name() })
+    let _ = s.combos.remove(k.name())
+    if keys is .Some(c) { s.combos.insert(k.name(), c) } else { s.cleared.push(k.name()) }
+    prefs.json(SHOT_KEYS, std.json.encode(s))
+}
+
+/// What the keys of this part are called where keys are listed.
+pub fn key_title(k: Key) -> str { "Screenshot: ${k.title()}" }
+
+/// A hot key as the settings hand it out: its id behind the head of this part, the keys and its name.
+@derive(Eq, Show)
+pub struct Hot { pub id: str, pub combo: Option<launcher.Combo>, pub title: str }
+
+/// The keys this part wants at the moment. Keys that are not wanted are listed without any.
+pub fn hot_keys(p: prefs.Table) -> Vec<Hot> {
+    let on = p.flag(prefs.SHOTS_ENABLED)
+    [Hot { id: "shot.${k.name()}", combo: if on { combo(p, k) } else { .None }, title: key_title(k) } for k in KEYS]
+}

@@ -1,0 +1,11 @@
+/// The name VoiceOver reads for a window.
+namespace paper_mac
+
+/// Belongs to the main thread, as AppKit wants it.
+pub extern service Naming {
+    @objc("setAccessibilityTitle:") fn set_title(window: mac.Obj, title: Option<mac.Obj>)
+}
+
+fn name_window(host: u64, title: str) needs { Naming, mac.Windows, mac.Text } {
+    if mac.Windows.of_host(host) is .Some(w) { Naming.set_title(w, mac.ns(title)) }
+}

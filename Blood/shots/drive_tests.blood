@@ -1,0 +1,103 @@
+/// The drawn windows under a pointer and a keyboard.
+namespace shots
+
+/// One window, and the messages that came out of it. They reach the state too.
+struct Drive { d: Desk, win: Win, wide: f32, high: f32, heard: Vec<Msg> = [] }
+
+priv fn driven(h: Drive, mut v: ui.View<Msg>) { draw(h.win, h.d.s, h.d.p, h.d.w, film.Pictures {}, mut v, { move m => move m }) }
+
+priv fn lives(mut h: Drive, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    h.heard.push(m.clone())
+    let calls = h.d.s.focus
+    let _ = h.d.hear(move m)
+    if h.d.s.focus != calls { c.focus(words_id()) }
+    move c
+}
+
+priv fn Drive.scene(h: Drive) -> ui.Scene<Msg> {
+    let g = ui.Scene.open<Msg>(4096, h.wide, h.high)
+    let _ = g.step_with(h, mut ui.FakeShell {}, ui.OutlineText {}, driven)
+    g
+}
+
+/// What comes out of these events, one after the other in the same window.
+priv fn Drive.give(mut h: Drive, events: [ui.Input]) -> Vec<Msg> {
+    let g = h.scene()
+    h.heard = []
+    for e in events {
+        g.input_with(mut h, e, driven, lives)
+        let _ = g.step_with(h, mut ui.FakeShell {}, ui.OutlineText {}, driven)
+    }
+    std.mem.replace(mut h.heard, [])
+}
+
+priv fn Drive.click(mut h: Drive, id: ui.Id) -> Vec<Msg> needs { std.test.Asserts } {
+    let Some(r) = h.scene().rect_of(id) else { std.test.fail_msg("nothing there to click"); return [] }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    h.give([.Down { x, y }, .Up { x, y }])
+}
+
+priv fn letter(c: u32) -> ui.Input { .Key { key: .Char { ch: c } } }
+priv fn with_command(c: u32) -> ui.Input { .Key { key: .Char { ch: c }, mods: ui.Mods { cmd: true } } }
+
+priv fn editing() -> Drive {
+    let d = desk()
+    d.s.editors = [Editor { id: 1, shot: shot(1), sheet: Sheet.new(200.0, 100.0), at: place.Rect { w: 1110.0, h: 520.0 } }]
+    Drive { d, win: .Editor { id: 1 }, wide: 1110.0, high: 520.0 }
+}
+
+test "words are typed right after the click, and Return, Escape and the keys of the bar do what they say" {
+    let h = editing()
+    h.d.s.editors[0].sheet.choose(.Text)
+    let out = h.give([.Down { x: 500.0, y: 250.0 }, .Up { x: 500.0, y: 250.0 }, .Commit { text: "Hi" }, .Key { key: .Enter }])
+    assert out.len() == 4 && out[2] == .Words { id: 1, text: "Hi" } && out[3] == .WordsDone { id: 1 }
+    assert h.d.s.editors[0].sheet.marks.len() == 1 && h.d.s.editors[0].sheet.marks[0].text == "Hi"
+    assert h.give([with_command(122u32)]) == [.Undo { id: 1 }] && h.d.s.editors[0].sheet.marks.len() == 0
+    // There is nothing left to take back.
+    assert h.give([with_command(122u32)]) == []
+    assert h.give([with_command(115u32)]) == [.Make { id: 1, then: .Save }]
+    assert h.give([.Key { key: .Escape }]) == [.EditorEsc { id: 1 }] && h.d.s.editors.is_empty()
+}
+
+test "a pull on the picture draws a mark to scale" {
+    let h = editing()
+    // The well is 1066 by 417 inside of its margins, so the picture stands 834 by 417 at 138, 81.
+    let out = h.give([.Down { x: 138.0, y: 81.0 }, .Move { x: 555.0, y: 289.5 }, .Up { x: 555.0, y: 289.5 }])
+    assert out.len() == 3 && h.d.s.editors[0].sheet.marks.len() == 1
+    let m = h.d.s.editors[0].sheet.marks[0].clone()
+    assert (m.start.x).abs() < 0.3 && (m.start.y).abs() < 0.3 && (m.end.x - 100.0).abs() < 0.3 && (m.end.y - 50.0).abs() < 0.3
+    let bar = ui.key("shots").child("window").child("bar")
+    assert h.click(bar.child("tools").child("Pixelate")) == [.Tool { id: 1, tool: .Blur }]
+    assert h.click(bar.child("colors").child("color 3")) == [.Ink { id: 1, color: 3 }]
+    assert h.click(bar.child("done")) == [.Make { id: 1, then: .Keep }]
+}
+
+test "the picker is worked with the digits, a click and Escape" {
+    let d = desk()
+    d.s.picker = .Some(picker_place(d.w.displays[0]))
+    let h = Drive { d, win: .Picker, wide: 520.0, high: 150.0 }
+    assert h.give([.Key { key: .Escape }]) == [.HidePicker] && h.d.s.picker is .None
+    for i in 0..MODES.len() {
+        h.d.s.picker = .Some(picker_place(h.d.w.displays[0]))
+        assert h.give([letter(49u32 + i.to_u32())]) == [.Take { mode: MODES[i] }]
+    }
+}
+
+test "the frame is pulled after three points, and a click on its picture does nothing" {
+    let d = desk()
+    d.s.hud = .Some(Hud { shot: shot(1), at: hud_place(d.w.displays, d.w.displays[0]) })
+    let h = Drive { d, win: .Hud, wide: 348.0, high: 286.0 }
+    let off = h.give([.Down { x: 170.0, y: 90.0 }, .Up { x: 170.0, y: 90.0 }])
+    assert !off.any({ m => m == .HudPull })
+    let out = h.give([.Down { x: 170.0, y: 90.0 }, .Move { x: 171.0, y: 90.0 }, .Move { x: 190.0, y: 90.0 }, .Up { x: 190.0, y: 90.0 }])
+    assert out.any({ m => m == .HudPull }) && out.any({ m => m == .HudLet })
+}
+
+test "Escape ends the choice on a cover" {
+    let d = desk()
+    d.s.choice = .Some(Choice { on: 1 })
+    let h = Drive { d, win: .Cover { id: 1 }, wide: 1000.0, high: 800.0 }
+    let out = h.give([.Down { x: 10.0, y: 20.0 }, .Move { x: 110.0, y: 220.0 }])
+    assert out == [.From { display: 1, x: 10.0, y: 20.0 }, .To { x: 110.0, y: 220.0 }]
+    assert h.give([.Key { key: .Escape }]) == [.Cancel] && h.d.s.choice is .None
+}

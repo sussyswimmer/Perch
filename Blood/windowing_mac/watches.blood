@@ -1,0 +1,99 @@
+/// The apps whose windows are watched for the last one that closes.
+namespace windowing_mac
+
+/// A watch, and how many workers are busy with it. It ends when the last of them is done.
+struct Watched<W: std.Copy + std.Clone> { pid: i32, watch: W, users: u32 = 0, over: bool = false }
+
+/// The loop says which apps are wanted; workers put down what they began. `W` is the handle of macOS.
+struct Watches<W: std.Copy + std.Clone> {
+    wanted: Vec<i32> = []
+    all: Vec<Watched<W>> = []
+}
+
+/// What a watch needs, on any thread.
+pub layer WatchWork = { mac_windows.ForWorkers, mac_input.Threads }
+
+/// From now on these apps are wanted. Gives the watches that end now.
+fn Watches.want<W: std.Copy + std.Clone>(mut w: Watches<W>, pids: [i32]) -> Vec<W> {
+    w.wanted = [p for p in pids]
+    w.sweep()
+}
+
+/// The apps that are wanted and not watched yet.
+fn Watches.missing<W: std.Copy + std.Clone>(w: Watches<W>) -> Vec<i32> { [p for p in w.wanted if !w.is_watched(p)] }
+
+priv fn Watches.is_watched<W: std.Copy + std.Clone>(w: Watches<W>, pid: i32) -> bool { w.all.any({ one => one.pid == pid && !one.over }) }
+
+/// Puts down a watch that began, in use by the one who asks. False when nobody wants it any more, or when
+/// another worker was faster.
+fn Watches.begin<W: std.Copy + std.Clone>(mut w: Watches<W>, pid: i32, watch: W) -> bool {
+    if !w.wanted.any({ p => p == pid }) || w.is_watched(pid) { return false }
+    w.all.push(Watched { pid, watch, users: 1 })
+    true
+}
+
+/// The watch of an app, in use until `done`.
+fn Watches.hold<W: std.Copy + std.Clone>(mut w: Watches<W>, pid: i32) -> Option<W> {
+    for one in mut w.all {
+        if one.pid == pid && !one.over {
+            one.users += 1
+            return .Some(one.watch)
+        }
+    }
+    .None
+}
+
+/// A worker is done with it. Gives the watches that end now.
+fn Watches.done<W: std.Copy + std.Clone + std.Eq>(mut w: Watches<W>, watch: W) -> Vec<W> {
+    for one in mut w.all { if one.watch == watch && one.users != 0 { one.users -= 1 } }
+    w.sweep()
+}
+
+/// Takes what nobody wants or uses any more out of the list.
+priv fn Watches.sweep<W: std.Copy + std.Clone>(mut w: Watches<W>) -> Vec<W> {
+    let wanted = w.wanted.clone()
+    for one in mut w.all { if !wanted.any({ p => p == one.pid }) { one.over = true } }
+    let out: Vec<W> = []
+    for one in w.all { if one.over && one.users == 0 { out.push(one.watch.clone()) } }
+    w.all.retain({ one => !one.over || one.users != 0 })
+    out
+}
+
+/// What the loop and the workers share.
+struct Shelf { it: Watches<mac_windows.AppWatch> = Watches<mac_windows.AppWatch> {} }
+
+/// From now on these apps are wanted. Gives those that are not watched yet.
+fn want_apps(watches: u64, pids: [i32]) -> Vec<i32> needs { WatchWork, std.Unsafe } {
+    let wanted = [p for p in pids]
+    let (old, missing) = surely<Shelf, (Vec<mac_windows.AppWatch>, Vec<i32>)>(watches, { mut w => (w.it.want(wanted), w.it.missing()) }) ?? ([], [])
+    for w in old { mac_windows.unwatch_app(w) }
+    missing
+}
+
+/// Watches an app for windows that open and close. True when it has an ordinary window already.
+/// Waits for the app.
+fn watch(pid: i32, watches: u64, door: mac.Door) -> bool needs { WatchWork, std.Unsafe } {
+    let .Some(made) = mac_windows.watch_app(pid, [.WindowCreated, .ElementGone], door.tag(AX), door.box) else { return false }
+    // The app can have left the list meanwhile.
+    if !(surely<Shelf, bool>(watches, { mut w => w.it.begin(pid, made) }) ?? false) {
+        mac_windows.unwatch_app(made)
+        return false
+    }
+    let has = mac_windows.watch_windows(made) > 0
+    leave(made, watches)
+    has
+}
+
+/// A window opened, and its end is of interest too. Waits for the app.
+fn watch_window(pid: i32, window: mac_windows.Element, watches: u64) needs { WatchWork, std.Unsafe } {
+    let found = surely<Shelf, Option<mac_windows.AppWatch>>(watches, { mut w => w.it.hold(pid) }) ?? .None
+    if found is .Some(w) {
+        let _ = mac_windows.watch_window(w, window)
+        leave(w, watches)
+    }
+    window.let_go()
+}
+
+priv fn leave(watch: mac_windows.AppWatch, watches: u64) needs { WatchWork, std.Unsafe } {
+    for w in surely<Shelf, Vec<mac_windows.AppWatch>>(watches, { mut w => w.it.done(watch) }) ?? [] { mac_windows.unwatch_app(w) }
+}

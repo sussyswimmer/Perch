@@ -1,0 +1,140 @@
+/// The keys pressed with the trigger for an action: one key, or two held together, with Shift or not.
+namespace windowing
+
+@derive(Eq, Show, std.Json)
+pub struct RingKey { pub keys: Vec<u16>, pub shift: bool }
+
+pub const RING_KEYS: str = "ring.keys"
+
+@derive(Eq, Show, std.Json)
+priv struct SavedKeys { keys: std.BTreeMap<str, RingKey>, cleared: Vec<str> }
+
+/// The keys of every action, as the person has them.
+@derive(Eq)
+pub struct Keys { priv saved: SavedKeys }
+
+pub fn Keys.standard() -> Keys { Keys { saved: SavedKeys { keys: std.BTreeMap.new(), cleared: [] } } }
+
+pub fn keys_of(p: prefs.Table) -> Keys {
+    let none = Keys.standard()
+    let .Some(text) = p.json(RING_KEYS) else { return none }
+    let saved = std.json.decode<SavedKeys>(text) catch { _ => return none }
+    Keys { saved }
+}
+
+/// The keys an action has before anybody changes them.
+priv fn Action.usual_keys(a: Action) -> Option<RingKey> {
+    let keys: Vec<u16> = match a {
+        .Left | .StashLeft => [123]
+        .Right | .StashRight => [124]
+        .Top => [126]
+        .Bottom => [125]
+        .TopLeft => [123, 126]
+        .TopRight => [124, 126]
+        .BottomLeft => [123, 125]
+        .BottomRight => [124, 125]
+        .Maximize => [36]
+        .FullScreen => [3]
+        .Center => [8]
+        .FirstThird => [18]
+        .CenterThird => [19]
+        .LastThird => [20]
+        .Larger => [24]
+        .Smaller => [27]
+        .NextDisplay => [30]
+        .PreviousDisplay => [33]
+        .Minimize => [46]
+        .Hide => [4]
+        .Undo => [6]
+        .Restore => [51]
+        _ => return .None
+    }
+    .Some(RingKey { keys, shift: a == .StashLeft || a == .StashRight })
+}
+
+pub fn Keys.key(k: Keys, a: Action) -> Option<RingKey> {
+    if k.saved.cleared.any({ id => id == a.id() }) { return .None }
+    if k.saved.keys.get_cloned(a.id()) is .Some(own) { .Some(own) } else { a.usual_keys() }
+}
+
+/// True when two groups of keys are the same, in whatever order they were pressed.
+fn same_keys(a: [u16], b: [u16]) -> bool { a.all({ x => b.any({ y => x == y }) }) && b.all({ x => a.any({ y => x == y }) }) }
+
+/// Gives keys to an action, or takes them away. Keys another action had are taken from it, so one press
+/// never means two things.
+pub fn Keys.set(mut k: Keys, a: Action, key: Option<RingKey>) {
+    let .Some(wanted) = key else {
+        k.clear(a)
+        return
+    }
+    for other in Action.values() {
+        if other == a { continue }
+        if k.key(other) is .Some(theirs) && same_keys(theirs.keys, wanted.keys) && theirs.shift == wanted.shift { k.clear(other) }
+    }
+    k.saved.cleared.retain({ id => id != a.id() })
+    k.saved.keys.insert(a.id(), wanted.clone())
+}
+
+priv fn Keys.clear(mut k: Keys, a: Action) {
+    let _ = k.saved.keys.remove(a.id())
+    if !k.saved.cleared.any({ id => id == a.id() }) { k.saved.cleared.push(a.id()) }
+}
+
+/// What is saved of it.
+pub fn Keys.change(k: Keys) -> prefs.Change { prefs.json(RING_KEYS, std.json.encode(k.saved)) }
+
+/// Every key some action uses. Only these are kept from the app in front while the trigger is held.
+pub fn Keys.codes(k: Keys) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for a in Action.values() {
+        let .Some(key) = k.key(a) else { continue }
+        for c in key.keys { if !out.any({ x => x == c }) { out.push(c) } }
+    }
+    out
+}
+
+pub fn Keys.action(k: Keys, held: [u16], shift: bool) -> Option<Action> {
+    Action.values().find({ a => if k.key(a) is .Some(key) { key.shift == shift && same_keys(key.keys, held) } else { false } })
+}
+
+/// The keys as they are read in the settings.
+pub fn RingKey.display(k: RingKey, board: launcher.Keyboard) -> str {
+    let names: str = ""
+    for c in k.keys { names = "${names}${board.name(c.to_u32())}" }
+    if k.shift { "⇧${names}" } else { names }
+}
+
+/// New keys being recorded: one, or two pressed together, with Shift at any moment.
+@derive(Eq, Show)
+pub struct Recording {
+    pub action: Action
+    down: Vec<u16> = []
+    taken: Vec<u16> = []
+    shift: bool = false
+}
+
+/// What a key event does to the recording.
+@derive(Eq, Show)
+pub enum Recorded { Going, Cancelled, Done(RingKey) }
+
+pub fn Recording.press(mut r: Recording, code: u16, again: bool, shift: bool) -> Recorded {
+    if code == 53 { return .Cancelled }
+    if again { return .Going }
+    if shift { r.shift = true }
+    if !r.down.any({ c => c == code }) { r.down.push(code) }
+    if r.taken.len() < 2 && !r.taken.any({ c => c == code }) { r.taken.push(code) }
+    .Going
+}
+
+/// Shift went down or up.
+pub fn Recording.shifted(mut r: Recording, shift: bool) { if shift { r.shift = true } }
+
+pub fn Recording.let_go(mut r: Recording, code: u16) -> Recorded {
+    r.down.retain({ c => c != code })
+    if r.down.is_empty() && !r.taken.is_empty() { .Done(RingKey { keys: r.taken.clone(), shift: r.shift }) } else { .Going }
+}
+
+/// What the button says meanwhile.
+pub fn Recording.label(r: Recording, board: launcher.Keyboard) -> str {
+    if r.taken.is_empty() { "Press keys" } else { RingKey { keys: r.taken.clone(), shift: r.shift }.display(board) }
+}

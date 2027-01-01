@@ -1,0 +1,18 @@
+/// Screenshots: taking them, what is done with them afterwards, drawing on them, and the small tools
+/// that look at the screen or at the person: the color picker and the camera mirror.
+Package {
+    name: "shots"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

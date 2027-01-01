@@ -1,0 +1,143 @@
+/// The files: what a screenshot is called, where it goes, and which ones are old. A file that is
+/// there already is never written over.
+namespace shots
+
+priv fn two(n: i64) -> str { almanac.padded(n, 2) }
+
+/// "Screenshot 2026-01-09 at 23.06.41", by the clock on the wall.
+pub fn shot_name(here: almanac.Here, at: f64) -> str {
+    let wall = almanac.wall(here.zone, at)
+    let day = almanac.Civil.from_days(wall.day)
+    "Screenshot ${almanac.padded(day.year, 4)}-${two(day.month)}-${two(day.day)} at ${two(wall.second / 3600)}.${two(wall.second / 60 % 60)}.${two(wall.second % 60)}"
+}
+
+/// The last part of a path. Of a folder written with a slash at the end as well.
+pub fn last_name(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    let start = end
+    while start > 0 && path.byte(start - 1) != '/' { start -= 1 }
+    path[start..end].clone()
+}
+
+/// A path with `~` in front, written out.
+pub fn written_out(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
+}
+
+/// A path with the home folder as `~`, for reading.
+pub fn short_path(path: str, home: str) -> str {
+    if path == home { return "~" }
+    if !home.is_empty() && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
+}
+
+/// Where pictures are saved: the folder chosen in Settings while it is there, else the one macOS uses.
+pub fn save_folder(chosen: str, system: str, home: str) -> str needs { std.sys.Fs } {
+    if chosen.is_empty() { return system.clone() }
+    let path = written_out(chosen, home)
+    let real = std.sys.Fs.resolve(path) catch { _ => return system.clone() }
+    let facts = std.sys.Fs.stat(real) catch { _ => return system.clone() }
+    if facts.kind is .Dir { path } else { system.clone() }
+}
+
+priv const TRIES: i64 = 10_000
+
+priv fn numbered(folder: str, stem: str, ending: str, count: i64) -> str {
+    let tail = if ending.is_empty() { "" } else { ".$ending" }
+    if count <= 1 { "$folder/$stem$tail" } else { "$folder/$stem $count$tail" }
+}
+
+/// Writes a new file, under the first name that is free. Nothing when the folder takes none.
+pub fn save_new(folder: str, stem: str, ending: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs } {
+    for count in 1..TRIES {
+        let path = numbered(folder, stem, ending, count)
+        let mine = take_name(path) catch { _ => return .None }
+        if !mine { continue }
+        // The name is taken, so this fills our own empty file.
+        std.sys.Fs.write(path, bytes) catch { _ => {
+            std.sys.Fs.remove(path) catch { _ => {} }
+            return .None
+        } }
+        return .Some(path)
+    }
+    .None
+}
+
+/// Puts an empty file there. False when something is there already.
+priv fn take_name(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_os(std.path.OsPath.from_str(path), .CreateNew) catch { e => { if e.kind is .Exists { return false }; fail e } }
+    std.sys.Fs.close(move file)?
+    true
+}
+
+/// The folder old screenshots go to, next to them.
+pub const OLDER: str = "Older Screenshots"
+
+priv const STARTS: [str; 3] = ["Screenshot ", "Screen Shot ", "Screen Recording "]
+priv const ENDINGS: [str; 9] = ["png", "jpg", "jpeg", "heic", "tiff", "pdf", "mov", "mp4", "gif"]
+
+/// The ending of a name without its dot, and the name before it.
+@derive(Eq, Show)
+pub struct Parts { pub stem: str, pub ending: str }
+
+pub fn parts(name: str) -> Parts {
+    let at = name.len()
+    while at > 0 && name.byte(at - 1) != '.' { at -= 1 }
+    if at <= 1 || at == name.len() { return Parts { stem: name.clone(), ending: "" } }
+    Parts { stem: name[0..at - 1].clone(), ending: name[at..name.len()].clone() }
+}
+
+/// Whether a file is a screenshot or a recording of the screen, by its name.
+pub fn is_screenshot(name: str) -> bool {
+    let ending = parts(name).ending.lower()
+    STARTS.any({ s => name.starts_with(s) }) && ENDINGS.any({ e => e == ending })
+}
+
+@derive(Eq, Show)
+pub struct Found { pub path: str, pub created: f64 }
+
+/// The ones to put away: made before that time.
+pub fn outdated(files: [Found], before: f64) -> Vec<str> {
+    [f.path.clone() for f in files if is_screenshot(last_name(f.path)) && f.created < before]
+}
+
+/// The newest one.
+pub fn newest(files: [Found]) -> Option<str> {
+    let best: Option<Found> = .None
+    for f in files {
+        if !is_screenshot(last_name(f.path)) { continue }
+        if best is .Some(b) && b.created >= f.created { continue }
+        best = .Some(f.clone())
+    }
+    best.map({ move b => b.path })
+}
+
+/// Before this time screenshots are old. A day is the least.
+pub fn old_before(p: prefs.Table, now: f64) -> f64 { now - p.number(prefs.SHOTS_ARCHIVE_DAYS).max(1.0) * 86_400.0 }
+
+/// Moves files into the folder for old ones, each under a name that is free there. Gives back how many.
+pub fn put_away(folder: str, files: [str]) -> u64 needs { std.sys.Fs } {
+    if files.is_empty() { return 0 }
+    let target = "$folder/$OLDER"
+    std.sys.Fs.create_dir(target) catch { _ => {} }
+    let done: u64 = 0
+    for path in files { if moved(path, target) { done += 1 } }
+    done
+}
+
+priv fn moved(path: str, folder: str) -> bool needs { std.sys.Fs } {
+    let name = parts(last_name(path))
+    for count in 1..TRIES {
+        let to = numbered(folder, name.stem, name.ending, count)
+        // The name is taken before the file moves: whatever else appears there is not replaced.
+        let mine = take_name(to) catch { _ => return false }
+        if !mine { continue }
+        std.sys.Fs.rename(path, to) catch { _ => {
+            std.sys.Fs.remove(to) catch { _ => {} }
+            return false
+        } }
+        return true
+    }
+    false
+}

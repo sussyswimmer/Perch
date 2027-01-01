@@ -1,0 +1,97 @@
+/// The page of the Calculator in the settings: its switch, how to use it, the window, and its key.
+namespace paper
+
+const ON_CARD: film.Ground = film.RAISED
+/// The sheet of the page is written smaller than the one in the window.
+const SMALL: Cut = Cut { text: 13.0, title: 15.0, strong: .Semibold }
+
+/// The page "tally" of the settings. `turn` switches a switch of the settings; `keys` draws the row
+/// where a key is recorded: its name and its title.
+pub fn pane<M: std.Storable>(
+    id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M, keys: |str, str, mut ui.View<M>| -> ()
+) {
+    if id != "tally" { return }
+    let on = is_on(p)
+    film.form(mut v, "form") { mut v =>
+        film.card(mut v, "calculator", "", { mut v =>
+            film.toggle_row(mut v, "on", "Calculator", "", on, turn("tally", !on))
+            if on {
+                let n = s.sheets.len()
+                film.row(mut v, "sheets", if n == 1 { "1 sheet" } else { "$n sheets" }, "", { mut v =>
+                    film.button(mut v, "show", "Show in Finder", ON_CARD, film.ButtonSpec {}, wrap(.ShowFile))
+                    film.button(mut v, "open", "Open Calculator", ON_CARD, film.ButtonSpec {}, wrap(.ShowFull))
+                })
+            }
+        })
+        if on {
+            film.card(mut v, "how", "How to Use", { mut v =>
+                film.plain_row(mut v, "sheet") { mut v => how_to_sheet(s, w, mut v) }
+                film.plain_row(mut v, "window") { mut v => how_to_keys(mut v) }
+                film.plain_row(mut v, "try") { mut v => film.button(mut v, "open", "Open This Sheet in Calculator", ON_CARD, film.ButtonSpec {}, wrap(.OpenText { text: tally.EXAMPLE })) }
+            })
+            film.card(mut v, "window", "Window", { mut v => flag_row(mut v, "tally.floating", "Keep the calculator above other windows", p.flag(prefs.TALLY_FLOATING), { id, on => turn(id, on) }) })
+            film.card(mut v, "sheets", "Sheets", { mut v =>
+                flag_row(mut v, "tally.total", "Show the total", p.flag(prefs.TALLY_TOTAL), { id, on => turn(id, on) })
+                flag_row(mut v, "tally.dividers", "Dividers reset variables", p.flag(prefs.TALLY_DIVIDERS), { id, on => turn(id, on) })
+                film.choice_row(mut v, "define", "Definition sheet", "", title_or(s.defining(), "None"), wrap(.DefineMenu))
+                film.choice_row(mut v, "pin", "Sheet on the Dock tile", "", title_or(s.pinned(), "Edited last"), wrap(.PinMenu))
+            })
+            film.card(mut v, "keys", "Keys", { mut v =>
+                flag_row(mut v, "tool.tallyKey", "Key for the calculator", p.flag(prefs.TOOLS_TALLY_KEY), { id, on => turn(id, on) })
+                if p.flag(prefs.TOOLS_TALLY_KEY) { keys("tally", "Key for the calculator", mut v) }
+            })
+        }
+    }
+}
+
+priv fn title_or(one: Option<Sheet>, none: str) -> str { match one { .Some(sheet) => sheet.title(), .None => none.clone() } }
+
+priv fn flag_row<M>(mut v: ui.View<M>, id: str, title: str, on: bool, turn: |str, bool| -> M) { film.toggle_row(mut v, id, title, "", on, turn(id, !on)) }
+
+/// The example as the Calculator shows it: each line in the shades of the sheet, its answer beside it,
+/// and the total at the foot.
+priv fn how_to_sheet<M>(s: State, w: world.World, mut v: ui.View<M>) {
+    let shown = tally.example(locale_of(w.here, s.digits), w.now(), w.here.zone)
+    v.col("example", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(0.0, 4.0) }) }) { mut v =>
+        v.row("heads", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, style: v.style(ui.Style { pad: ui.Insets { bottom: 6.0 } }) }) { mut v =>
+            film.label(mut v, "write", "You write", ON_CARD)
+            film.label(mut v, "answers", "Calculator answers", ON_CARD)
+        }
+        for i in 0..shown.lines.len() {
+            let one = shown.lines[i]
+            let title = one.kind == tally.LineKind.Heading
+            let high: f32 = if title { 28.0 } else { 24.0 }
+            v.row_ix(i, ui.Box { w: .Fill, h: pt(high), gap: 16.0, align: .Center }) { mut v =>
+                v.row("line", ui.Box { w: .Fill, h: pt(high), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    let words = words_of(one.text, one.kind, one.tokens, SMALL, mut v)
+                    for k in 0..words.len() { word(mut v, k, words[k], title, SMALL, high, ON_CARD) }
+                }
+                if one.answer is .Some(answer) { film.words(mut v, "answer", answer, SMALL.text, ON_CARD, 1.0, if one.kind == .Subtotal { .Semibold } else { .Medium }) }
+            }
+            v.describe_label(if title { trimmed(one.text, { c => is_gap(c) || c == '#' }) } else { one.text.clone() })
+            if one.answer is .Some(answer) { v.describe(0u8, answer) }
+        }
+        if shown.total is .Some(total) {
+            v.col("rule", ui.Box { w: .Fill, h: pt(16.5), justify: .Center }) { mut v => film.rule(mut v, "line", ON_CARD) }
+            v.row("total", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                film.label(mut v, "name", total_name(.Sum), ON_CARD)
+                film.words(mut v, "figure", total, SMALL.text, ON_CARD, 1.0, .Semibold)
+            }
+        }
+    }
+}
+
+/// The clicks and keys of the window, one to a line.
+priv fn how_to_keys<M>(mut v: ui.View<M>) {
+    v.col("actions", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(0.0, 4.0) }) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets { bottom: 6.0 } }) }) { mut v => film.label(mut v, "text", "In the window", ON_CARD) }
+        let all = tally.how_to_actions()
+        for i in 0..all.len() {
+            v.row_ix(i, ui.Box { w: .Fill, h: pt(24.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+                film.words(mut v, "title", all[i].title, SMALL.text, ON_CARD)
+                film.words(mut v, "how", all[i].how, SMALL.text, ON_CARD, film.SECONDARY)
+            }
+            v.describe_label("${all[i].title}, ${all[i].spoken}")
+        }
+    }
+}

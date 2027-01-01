@@ -1,0 +1,414 @@
+/// What keys, clicks, timers and answers lead to, and every guard on the way.
+namespace shots
+
+const T0: f64 = 1767961800.0
+
+struct Desk { s: State, p: prefs.Table, w: world.World }
+
+fn desk() -> Desk {
+    let w = world.World.new(T0)
+    w.displays = [
+        place.Display { id: 1, frame: place.Rect { w: 1000.0, h: 800.0 }, visible: place.Rect { w: 1000.0, h: 775.0 }, scale: 2.0 }
+        place.Display { id: 2, frame: place.Rect { x: 1000.0, w: 600.0, h: 400.0 }, visible: place.Rect { x: 1000.0, w: 600.0, h: 400.0 }, scale: 1.0 }
+    ]
+    w.keys_on = 1
+    let p = prefs.Table.new()
+    p.set_flag(prefs.SHOTS_ENABLED, true)
+    let d = Desk { s: State {}, p, w }
+    let _ = d.hear(.News(.Started))
+    d
+}
+
+fn Desk.hear(mut d: Desk, move msg: Msg) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut d.s, move msg, d.p, d.w, mut out)
+    for ask in out { if ask is .Shared(.Set(change)) { d.p.apply(change.clone()) } }
+    out
+}
+
+priv fn Desk.wait(mut d: Desk, seconds: f64) -> Vec<Ask> {
+    d.w.here.now = d.w.here.now + seconds
+    d.hear(.Tick)
+}
+
+/// A picture is wanted and Perch may see the screen.
+priv fn Desk.allowed(mut d: Desk, mode: Mode) -> Vec<Ask> {
+    assert d.hear(.Take { mode }) == [Ask.MaySee { mode }]
+    d.hear(.May { mode, yes: true, at: place.Point { x: 20.0, y: 20.0 } })
+}
+
+priv fn held(number: u64) -> world.Held { world.Held { number, serial: 1 } }
+priv fn shot(number: u64) -> Shot { Shot { picture: held(number), w: 200, h: 100, scale: 2.0 } }
+priv fn titles(asks: [Ask]) -> Vec<str> { [title_of(a) for a in asks if title_of(a) != ""] }
+priv fn title_of(a: Ask) -> str { if a is .Shared(.Tell { title, .. }) { title.clone() } else if a is .Question(q) { q.title.clone() } else { "" } }
+priv fn copies(asks: [Ask]) -> bool { asks.any({ a => a is .Copy { .. } }) }
+
+/// The area from 10, 20 to 110, 220 is pulled out on the first display.
+priv fn Desk.pull(mut d: Desk) -> Vec<Ask> {
+    let _ = d.hear(.From { display: 1, x: 10.0, y: 20.0 })
+    let _ = d.hear(.To { x: 110.0, y: 220.0 })
+    d.hear(.Drop)
+}
+
+test "nothing is taken while the tool is off" {
+    let d = desk()
+    d.p.set_flag(prefs.SHOTS_ENABLED, false)
+    for mode in MODES { assert d.hear(.Take { mode }) == [] && d.hear(.TakeSoon { mode }) == [] }
+    assert d.hear(.May { mode: .Full, yes: true, at: place.Point {} }) == [] && !d.s.busy
+    assert d.hear(.Picker) == [] && d.hear(.PickerAt { at: place.Point {} }) == [] && d.s.picker is .None
+}
+
+test "without the permission the person is asked and no picture is taken" {
+    let d = desk()
+    let asks = d.hear(.May { mode: .Full, yes: false, at: place.Point {} })
+    assert titles(asks) == ["Perch needs Screen Recording for this"] && asks.len() == 1 && !d.s.busy
+    assert d.hear(.AllowScreen) == [Ask.AllowScreen]
+}
+
+test "the whole display under the pointer is taken, without the tool's windows" {
+    let d = desk()
+    let asks = d.hear(.May { mode: .Full, yes: true, at: place.Point { x: 1100.0, y: 10.0 } })
+    assert asks == [Ask.Shoot { display: 2, area: .None, scale: 1.0, at: .None, waits: false, hide: true, pointer: false }] && d.s.busy
+    // One at a time.
+    assert d.hear(.May { mode: .Full, yes: true, at: place.Point {} }) == []
+    let _ = d.hear(.Took { shot: .Some(shot(7)) })
+    assert !d.s.busy && (d.s.last ?? shot(0)).picture == held(7) && d.s.hud is .Some(_)
+    assert titles(d.hear(.Took { shot: .None })) == ["No screenshot"]
+}
+
+test "an area is cut from the still of its display" {
+    let d = desk()
+    assert d.allowed(.Area) == [Ask.Freeze { turn: d.s.turn, displays: [(1, 2.0), (2, 1.0)] }]
+    // Nothing can be pulled out before the stills are there.
+    assert d.pull() == [] && d.s.choice is .Some(_)
+    let turn = d.s.turn
+    let _ = d.hear(.Stills { turn, stills: [Still { display: 1, picture: held(3), w: 2000, h: 1600 }] })
+    assert !d.s.busy && d.s.cover(1) is .Some(_) && d.s.cover(2) is .None
+    let asks = d.pull()
+    assert asks == [Ask.Cut { picture: held(3), part: place.Rect { x: 20.0, y: 40.0, w: 200.0, h: 400.0 }, scale: 2.0, at: place.Rect { x: 10.0, y: 580.0, w: 100.0, h: 200.0 } }]
+    assert d.s.choice is .None && d.s.busy
+}
+
+test "a display without a still stays live" {
+    let d = desk()
+    let _ = d.allowed(.Area)
+    let _ = d.hear(.Stills { turn: d.s.turn, stills: [] })
+    assert d.pull() == [Ask.Shoot { display: 1, area: .Some(place.Rect { x: 10.0, y: 20.0, w: 100.0, h: 200.0 }), scale: 2.0, at: .Some(place.Rect { x: 10.0, y: 580.0, w: 100.0, h: 200.0 }), waits: true, hide: false, pointer: false }]
+    d.p.set_flag(prefs.SHOTS_FREEZE, false)
+    d.p.set_flag(prefs.SHOTS_POINTER, true)
+    let _ = d.hear(.Took { shot: .None })
+    assert d.allowed(.Area) == [] && d.s.choice is .Some(c) && !c.waits
+    assert d.pull().any({ a => if a is .Shoot { pointer, .. } { pointer } else { false } })
+}
+
+test "stills that come after Esc, or after the tool was turned off, are dropped" {
+    let d = desk()
+    let _ = d.allowed(.Area)
+    let turn = d.s.turn
+    let _ = d.hear(.Cancel)
+    // Until they are there no other picture is taken.
+    assert d.s.busy && d.hear(.May { mode: .Full, yes: true, at: place.Point {} }) == []
+    let _ = d.hear(.Stills { turn, stills: [Still { display: 1, picture: held(3), w: 2000, h: 1600 }] })
+    assert !d.s.busy && d.s.choice is .None && d.s.sweep_at > 0.0
+    let _ = d.allowed(.Area)
+    let later = d.s.turn
+    d.p.set_flag(prefs.SHOTS_ENABLED, false)
+    let _ = d.hear(.News(.Settings))
+    let _ = d.hear(.Stills { turn: later, stills: [Still { display: 1, picture: held(4), w: 2000, h: 1600 }] })
+    assert d.s.choice is .None && d.s.needed() == []
+}
+
+test "a small area is a slip of the hand" {
+    let d = desk()
+    d.p.set_flag(prefs.SHOTS_FREEZE, false)
+    let _ = d.allowed(.Area)
+    let _ = d.hear(.From { display: 1, x: 10.0, y: 20.0 })
+    let _ = d.hear(.To { x: 17.0, y: 220.0 })
+    assert d.hear(.Drop) == [] && d.s.choice is .None && !d.s.busy
+}
+
+test "the window in front under a click is taken, and a click on nothing ends it" {
+    let d = desk()
+    assert d.allowed(.Window) == [Ask.ListWindows { turn: d.s.turn }]
+    let (front, back) = (Seen { id: 5, at: place.Rect { x: 100.0, y: 100.0, w: 200.0, h: 200.0 } }, Seen { id: 6, at: place.Rect { x: 50.0, y: 50.0, w: 400.0, h: 400.0 } })
+    // A list for an older choice says nothing.
+    let _ = d.hear(.Windows { turn: 99, windows: [front] })
+    assert d.hear(.Point { display: 1, x: 150.0, y: 650.0 }) == [] && d.s.choice is .Some(_)
+    let _ = d.hear(.Windows { turn: d.s.turn, windows: [front, back] })
+    // An area is not pulled out here.
+    let _ = d.hear(.From { display: 1, x: 10.0, y: 20.0 })
+    assert d.hear(.Drop) == []
+    assert d.hear(.Point { display: 1, x: 150.0, y: 650.0 }) == [Ask.ShootWindow { id: 5, scale: 2.0, at: front.at }] && d.s.busy
+    let _ = d.hear(.Took { shot: .None })
+    let _ = d.allowed(.Window)
+    let _ = d.hear(.Windows { turn: d.s.turn, windows: [front, back] })
+    assert d.hear(.Point { display: 1, x: 900.0, y: 10.0 }) == [] && d.s.choice is .None && !d.s.busy
+}
+
+test "a scrolling capture takes one picture at a time and joins them at the end" {
+    let d = desk()
+    assert d.allowed(.Scrolling) == []
+    let first = d.pull()
+    let turn = (d.s.scroll ?? Scroll {}).turn
+    assert first == [Ask.Scroll { turn, display: 1, area: place.Rect { x: 10.0, y: 20.0, w: 100.0, h: 200.0 }, scale: 2.0, pointer: false }]
+    assert d.hear(.ScrollTick) == []
+    let _ = d.hear(.Rowed { turn, high: 400, step: .Some(.First) })
+    assert d.hear(.ScrollTick) == first
+    let _ = d.hear(.Rowed { turn, high: 400, step: .Some(.Lost) })
+    assert d.s.scroll is .Some(c) && c.pixels == 400 && c.lost && c.status == "Lost the place. Scroll back up a little"
+    let _ = d.hear(.Rowed { turn, high: 400, step: .Some(.Added { rows: 520 }) })
+    assert d.s.scroll is .Some(c) && c.pixels == 520 && !c.lost && c.status == "Keep scrolling, then press Done"
+    // No picture and no picker beside it.
+    assert d.hear(.May { mode: .Full, yes: true, at: place.Point {} }) == [] && d.hear(.Picker) == []
+    assert d.hear(.ScrollDone) == [Ask.Join { turn, scale: 2.0 }] && d.hear(.ScrollDone) == [] && d.hear(.ScrollCancel) == [] && !d.s.scrolls()
+    let _ = d.hear(.Joined { turn, shot: .Some(shot(8)) })
+    assert d.s.scroll is .None && d.s.last is .Some(one) && one.at is .None
+}
+
+test "a scrolling capture that is ended leaves nothing, and a full one ends by itself" {
+    let d = desk()
+    let _ = d.allowed(.Scrolling)
+    let _ = d.pull()
+    let turn = (d.s.scroll ?? Scroll {}).turn
+    assert d.hear(.ScrollCancel) == [Ask.DropScroll { turn }] && d.s.scroll is .None
+    assert d.hear(.Rowed { turn, high: 400, step: .Some(.First) }) == [] && d.hear(.Joined { turn, shot: .Some(shot(8)) }) == [] && d.s.last is .None
+    let _ = d.allowed(.Scrolling)
+    let _ = d.pull()
+    let next = (d.s.scroll ?? Scroll {}).turn
+    assert next != turn && d.hear(.Rowed { turn: next, high: 400, step: .Some(.Full { rows: 20000 }) }) == [Ask.Join { turn: next, scale: 2.0 }]
+    // Nothing was captured: no fault is told.
+    assert d.hear(.Joined { turn: next, shot: .None }) == []
+}
+
+test "turning the tool off ends all it was doing" {
+    let d = desk()
+    let _ = d.allowed(.Scrolling)
+    let _ = d.pull()
+    d.p.set_flag(prefs.SHOTS_ENABLED, false)
+    assert d.hear(.News(.Settings)).any({ a => a is .DropScroll { .. } }) && d.s.scroll is .None
+    d.p.set_flag(prefs.SHOTS_ENABLED, true)
+    let _ = d.hear(.News(.Settings))
+    let _ = d.hear(.PickerAt { at: place.Point {} })
+    let _ = d.hear(.Took { shot: .Some(shot(7)) })
+    d.p.set_flag(prefs.SHOTS_ENABLED, false)
+    let _ = d.hear(.News(.Settings))
+    assert d.s.picker is .None && d.s.hud is .Some(h) && !h.shown
+}
+
+test "the picker opens under the pointer, closes when asked again or left, and ends a choice" {
+    let d = desk()
+    let _ = d.allowed(.Scrolling)
+    assert d.hear(.Picker) == [Ask.MayPick]
+    let _ = d.hear(.PickerAt { at: place.Point { x: 1100.0, y: 10.0 } })
+    assert d.s.choice is .None && (d.s.picker ?? place.Rect {}).x == 1300.0 - 260.0
+    assert d.hear(.Picker) == [] && d.s.picker is .None
+    let _ = d.hear(.PickerAt { at: place.Point {} })
+    let _ = d.hear(.PickerLeft)
+    assert d.s.picker is .None
+    let _ = d.hear(.PickerAt { at: place.Point {} })
+    let _ = d.allowed(.Full)
+    assert d.s.picker is .None
+}
+
+test "a capture goes where the switches say" {
+    let d = desk()
+    assert !copies(d.hear(.Took { shot: .Some(shot(7)) }))
+    d.p.set_flag(prefs.CLIPS_COPY_SCREENSHOTS, true)
+    d.p.set_flag(prefs.CLIPS_ENABLED, true)
+    let asks = d.hear(.Took { shot: .Some(shot(8)) })
+    assert copies(asks) && asks.any({ a => a == Ask.Keep { picture: held(8), scale: 2.0 } }) && d.s.editors.is_empty()
+    d.p.set_flag(prefs.SHOTS_HISTORY, false)
+    d.p.set_flag(prefs.SHOTS_AUTO_EDIT, true)
+    assert !d.hear(.Took { shot: .Some(shot(9)) }).any({ a => a is .Keep { .. } })
+    assert d.s.editors.len() == 1 && d.s.hud is .Some(h) && !h.shown
+}
+
+test "the frame leaves after eight seconds, but not from under the pointer" {
+    let d = desk()
+    let _ = d.hear(.Took { shot: .Some(shot(7)) })
+    let _ = d.wait(7.0)
+    assert d.s.hud is .Some(h) && h.shown
+    let _ = d.hear(.HudHover { on: true })
+    let _ = d.wait(1.0)
+    assert d.s.hud is .Some(h) && h.shown && h.due == d.w.now() + 2.0
+    let _ = d.hear(.HudHover { on: false })
+    let _ = d.wait(2.0)
+    assert d.s.hud is .Some(h) && !h.shown
+    // A new picture comes in while the old one leaves.
+    let _ = d.hear(.Took { shot: .Some(shot(8)) })
+    let _ = d.wait(0.5)
+    assert d.s.hud is .Some(h) && h.shown && h.shot.picture == held(8)
+    let _ = d.wait(8.0)
+    let _ = d.wait(0.4)
+    assert d.s.hud is .None && d.s.last is .Some(_)
+}
+
+test "the buttons of the frame say what was done only when it was done" {
+    let d = desk()
+    let _ = d.hear(.Took { shot: .Some(shot(7)) })
+    let asks = d.hear(.HudSave)
+    let flight = d.s.flight
+    assert asks.len() == 1 && asks[0] is .Save { from, folder, .. } && from == From.Hud { flight } && folder == ""
+    let no = d.hear(.Saved { from: .Hud { flight }, folder: "Desktop", name: .None })
+    assert titles(no) == ["Could not save the screenshot"] && d.s.hud is .Some(h) && h.note is .None
+    let yes = d.hear(.Saved { from: .Hud { flight }, folder: "Desktop", name: .Some("a.png") })
+    assert titles(yes) == ["Saved to Desktop"] && d.s.hud is .Some(h) && h.note == Option.Some("Saved")
+    let _ = d.hear(.Took { shot: .Some(shot(8)) })
+    // The answer for an older picture does not change the newer frame.
+    let _ = d.hear(.Saved { from: .Hud { flight }, folder: "Desktop", name: .Some("a.png") })
+    assert d.s.hud is .Some(h) && h.note is .None
+    assert d.hear(.HudCopy) == [Ask.Copy { picture: held(8), scale: 2.0 }] && d.hear(.HudCopy) == []
+    let _ = d.hear(.Took { shot: .Some(shot(9)) })
+    assert d.hear(.HudRead) == [Ask.ReadText { picture: held(9) }] && d.hear(.HudPin) == []
+    let _ = d.hear(.Took { shot: .Some(shot(10)) })
+    assert d.hear(.HudPin).any({ a => if a is .Pin { shot } { shot.picture == held(10) } else { false } })
+    let _ = d.hear(.Took { shot: .Some(shot(11)) })
+    let _ = d.hear(.HudAnnotate)
+    assert d.s.editors.len() == 1 && d.s.hud is .Some(h) && !h.shown
+}
+
+priv fn Desk.pointer(mut d: Desk, x: f64, y: f64, over: bool, now: f64) -> Vec<Ask> { d.hear(.HudAt { at: place.Point { x, y }, over, now }) }
+
+test "the frame follows the pointer, springs back, or is thrown away" {
+    let d = desk()
+    let _ = d.hear(.Took { shot: .Some(shot(7)) })
+    let home = (d.s.hud ?? Hud { shot: shot(0) }).at
+    assert d.hear(.HudLet) == [] && d.hear(.HudPull) == [Ask.WherePointer { over: false }]
+    let _ = d.pointer(500.0, 500.0, false, 1.0)
+    assert d.pointer(530.0, 460.0, false, 1.5) == [Ask.MoveHud { to: place.Rect { x: home.x + 30.0, y: home.y - 40.0, ..home }, alpha: 1.0 - 50.0 / 320.0, seconds: 0.0, home: false }]
+    assert d.hear(.HudLet) == [Ask.WherePointer { over: true }]
+    assert d.pointer(530.0, 460.0, true, 1.6) == [Ask.MoveHud { to: home, alpha: 1.0, seconds: 0.28, home: true }]
+    assert d.s.hud is .Some(h) && h.shown && h.pull is .None && h.due == d.w.now() + 3.0
+    let _ = d.pointer(500.0, 500.0, false, 2.0)
+    let asks = d.pointer(500.0, 400.0, true, 3.0)
+    assert asks == [Ask.MoveHud { to: place.Rect { x: home.x, y: home.y - 380.0, ..home }, alpha: 0.0, seconds: 0.22, home: false }]
+    assert d.s.hud is .Some(h) && !h.shown && h.thrown
+    // A newer picture has the window before the old one is out of sight.
+    let fresh = d.hear(.Took { shot: .Some(shot(8)) })
+    assert fresh.any({ a => a == Ask.MoveHud { to: home, alpha: 1.0, seconds: 0.0, home: false } })
+    let _ = d.wait(0.3)
+    assert d.s.hud is .Some(h) && h.shown
+}
+
+test "a pull whose end never came ends once the button is up" {
+    let d = desk()
+    let _ = d.hear(.Took { shot: .Some(shot(7)) })
+    let _ = d.pointer(500.0, 500.0, false, 1.0)
+    assert d.wait(8.0) == [Ask.WherePointer { over: false }] && d.s.hud is .Some(h) && h.shown
+    let _ = d.pointer(500.0, 500.0, true, 9.0)
+    assert d.s.hud is .Some(h) && h.pull is .None
+}
+
+test "there is nothing to pin before the first picture" {
+    let d = desk()
+    assert titles(d.hear(.PinLast)) == ["No screenshot to pin"]
+    let _ = d.hear(.Took { shot: .Some(shot(7)) })
+    let asks = d.hear(.PinLast)
+    assert asks.len() == 1 && asks[0] is .Pin { .. } && d.s.hud is .Some(h) && !h.shown
+}
+
+test "a marked picture is made before it goes anywhere, and the window closes when it was saved" {
+    let d = desk()
+    let _ = d.hear(.Annotate { shot: shot(7) })
+    let id = d.s.editors[0].id
+    let _ = d.hear(.Draw { id, first: Spot { x: 10.0, y: 10.0 }, now: Spot { x: 90.0, y: 60.0 } })
+    let _ = d.hear(.DrawEnd { id, last: Spot { x: 90.0, y: 60.0 } })
+    assert d.s.editors[0].sheet.marks.len() == 1
+    let asks = d.hear(.Make { id, then: .Save })
+    assert asks.len() == 1 && asks[0] is .Make { .. } && d.hear(.Make { id, then: .Copy }) == []
+    assert d.hear(.Made { id, then: .Copy, shot: .None }) == [] && d.s.editors[0].note is .Some(n) && n.0 == "Too large to draw"
+    let save = d.hear(.Made { id, then: .Save, shot: .Some(shot(8)) })
+    assert save.len() == 1 && save[0] is .Save { from, .. } && from == From.Editor { id }
+    let _ = d.hear(.Saved { from: .Editor { id }, folder: "Desktop", name: .None })
+    assert d.s.editors.len() == 1
+    let _ = d.hear(.Saved { from: .Editor { id }, folder: "Desktop", name: .Some("a.png") })
+    assert d.s.editors.is_empty()
+    // A window that was closed meanwhile does nothing with its picture.
+    assert d.hear(.Made { id, then: .Copy, shot: .Some(shot(9)) }) == []
+}
+
+test "Esc ends the words first and then closes the window" {
+    let d = desk()
+    let _ = d.hear(.Annotate { shot: shot(7) })
+    let id = d.s.editors[0].id
+    let _ = d.hear(.Tool { id, tool: .Text })
+    let _ = d.hear(.DrawEnd { id, last: Spot { x: 20.0, y: 20.0 } })
+    let _ = d.hear(.Words { id, text: "here" })
+    let _ = d.hear(.EditorEsc { id })
+    assert d.s.editors.len() == 1 && d.s.editors[0].sheet.marks.len() == 1
+    let _ = d.hear(.EditorEsc { id })
+    assert d.s.editors.is_empty()
+}
+
+test "the squares are made once, and a fourth window is not opened" {
+    let d = desk()
+    for i in 0..4 { let _ = d.hear(.Annotate { shot: shot(20 + i) }) }
+    assert d.s.editors.len() == 3
+    let id = d.s.editors[1].id
+    let _ = d.hear(.Tool { id, tool: .Blur })
+    let drag = [Spot { x: 1.0, y: 1.0 }, Spot { x: 50.0, y: 50.0 }]
+    assert d.hear(.Draw { id, first: drag[0], now: drag[1] }) == [Ask.Pixelate { id, picture: held(21) }]
+    assert d.hear(.Draw { id, first: drag[0], now: drag[1] }) == []
+    let _ = d.hear(.Mosaic { id, picture: held(30) })
+    assert d.s.needed().any({ n => n == 30 })
+}
+
+test "a color is copied in the chosen form and remembered" {
+    let d = desk()
+    assert d.hear(.PickColor) == [Ask.PickColor] && d.hear(.PickColor) == []
+    assert d.hear(.Picked { hex: .None }) == [] && !d.s.picking
+    let _ = d.hear(.ColorAs { form: .Rgb })
+    let asks = d.hear(.Picked { hex: .Some("#FF8000") })
+    assert asks[0] == Ask.Shared(.Copy("rgb(255, 128, 0)")) && titles(asks) == ["rgb(255, 128, 0)"] && recent_colors(d.p) == ["#FF8000"]
+}
+
+test "the camera opens once, says why it does not, and closes" {
+    let d = desk()
+    assert d.hear(.CameraMenu) == [] && d.hear(.Camera) == [Ask.OpenCamera] && d.hear(.Camera) == []
+    assert titles(d.hear(.Filmed(.NotAllowed))) == ["The camera is not allowed"] && !d.s.mirror
+    let _ = d.hear(.Camera)
+    let _ = d.hear(.Filmed(.Open))
+    assert d.s.mirror && camera_round(d.p) && camera_side(d.p) == 220.0
+    let _ = d.hear(.CameraRound)
+    let _ = d.hear(.CameraSide { side: 320.0 })
+    assert !camera_round(d.p) && camera_side(d.p) == 320.0
+    assert d.hear(.Camera) == [Ask.CloseCamera] && d.hear(.CloseCamera) == []
+}
+
+test "old screenshots are only put away while the switch is on" {
+    let d = desk()
+    assert d.wait(7200.0) == [] && d.s.archive_at == 0.0
+    d.p.set_flag(prefs.SHOTS_ARCHIVE, true)
+    let first = d.hear(.News(.Settings))
+    assert first == [Ask.Archive { folder: "", before: d.w.now() - 14.0 * 86400.0 }] && d.hear(.News(.Settings)) == []
+    assert d.wait(3599.0) == [] && d.wait(1.0).len() == 1
+    d.p.set_flag(prefs.SHOTS_ARCHIVE, false)
+    let _ = d.hear(.News(.Settings))
+    assert d.wait(7200.0) == []
+}
+
+test "the newest screenshot opens the way the settings say" {
+    let d = desk()
+    assert d.hear(.OpenLatest) == [Ask.FindLatest { folder: "" }]
+    assert titles(d.hear(.Latest { path: .None })) == ["No screenshot found"]
+    assert d.hear(.Latest { path: .Some("/a.png") }) == [Ask.ReadFile { path: "/a.png", scale: 2.0 }]
+    // One that cannot be read opens in its app.
+    assert d.hear(.Read { path: "/a.mov", shot: .None }) == [Ask.Shared(.OpenPath("/a.mov"))]
+    let _ = d.hear(.Read { path: "/a.png", shot: .Some(shot(7)) })
+    assert d.s.editors.len() == 1
+    let _ = d.hear(.Ask(.Set(prefs.word(prefs.SHOTS_OPEN_LATEST, "quicklook"))))
+    assert d.hear(.Latest { path: .Some("/a.png") }) == [Ask.QuickLook { path: "/a.png" }]
+}
+
+test "the settings step aside before a picture is taken from there" {
+    let d = desk()
+    assert d.hear(.TakeSoon { mode: .Window }) == [Ask.StepAside] && d.wait(0.2) == []
+    assert d.wait(0.2) == [Ask.MaySee { mode: .Window }] && d.wait(1.0) == []
+}
+
+test "ids of the launcher, the menus and the keys" {
+    assert run_id("shot.area") == Option.Some(Msg.Take { mode: .Area }) && run_id("screen") == Option.Some(Msg.Take { mode: .Full })
+    assert run_id("shot.full") == Option.Some(Msg.Take { mode: .Full }) && run_id("shot.scrolling") == Option.Some(Msg.Take { mode: .Scrolling })
+    assert run_id("shot.picker") == Option.Some(Msg.Picker) && run_id("shots.pinLast") == Option.Some(Msg.PinLast)
+    assert run_id("text") is .None && run_id("record") is .None && run_id("shot.nothing") is .None
+}

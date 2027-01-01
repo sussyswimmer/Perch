@@ -1,0 +1,97 @@
+/// The frame with the finished picture: how long it stays, what its buttons do, and how it is thrown
+/// away.
+namespace shots
+
+fn is_hud(m: Msg) -> bool {
+    match m {
+        .HudCopy | .HudSave | .HudAnnotate | .HudPin | .HudRead | .HudHover { .. } | .HudPull | .HudLet | .HudAt { .. } => true
+        _ => false
+    }
+}
+
+fn State.show_hud(mut s: State, shot: Shot, w: world.World, mut out: Vec<Ask>) {
+    s.flight += 1
+    let at = hud_place(w.displays, w.key_display())
+    s.hud = .Some(Hud { shot: shot.clone(), flight: s.flight, at, due: w.now() + 8.0 })
+    // The window may still be where the last frame was thrown.
+    out.push(.MoveHud { to: at, alpha: 1.0, seconds: 0.0, home: false })
+}
+
+fn State.dismiss(mut s: State, w: world.World) {
+    if s.hud.take() is .Some(h) {
+        if h.shown { h.shown = false; h.pull = .None; h.due = w.now() + 0.4 }
+        s.hud = .Some(move h)
+    }
+}
+
+/// Says what was done, then leaves.
+fn State.hud_done(mut s: State, words: str, w: world.World) {
+    if s.hud.take() is .Some(h) {
+        h.note = .Some(words.clone())
+        h.due = w.now() + 0.9
+        h.hovering = false
+        s.hud = .Some(move h)
+    }
+}
+
+/// Its time is up. It stays for as long as the pointer is on it or holds it.
+fn State.hud_due(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let .Some(h) = s.hud.take() else { return }
+    if w.now() < h.due { s.hud = .Some(move h); return }
+    if !h.shown { return }
+    if h.hovering || h.pull is .Some(_) {
+        // A pull whose end never came is over once the button is up.
+        if h.pull is .Some(_) { out.push(.WherePointer { over: false }) }
+        h.due = w.now() + 2.0
+        s.hud = .Some(move h)
+        return
+    }
+    s.hud = .Some(move h)
+    s.dismiss(w)
+}
+
+fn State.on_hud(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(h) = s.hud.clone() else { return }
+    if !h.shown { return }
+    match move msg {
+        .HudHover { on } => s.hud = .Some(Hud { hovering: on, ..h })
+        .HudPull => out.push(.WherePointer { over: false })
+        .HudLet => if h.pull is .Some(_) { out.push(.WherePointer { over: true }) }
+        .HudAt { at, over, now } => s.pulled(at, over, now, w, mut out)
+        .HudCopy => if h.note is .None { out.push(.Copy { picture: h.shot.picture, scale: h.shot.scale }); s.hud_done("Copied", w) }
+        .HudSave => if h.note is .None { out.push(.Save { shot: h.shot.clone(), folder: p.word(prefs.SHOTS_FOLDER), from: .Hud { flight: h.flight } }) }
+        .HudAnnotate => { s.dismiss(w); s.open_editor(h.shot, w, mut out) }
+        .HudPin => { s.dismiss(w); out.push(.Pin { shot: h.shot.clone() }) }
+        .HudRead => { s.dismiss(w); out.push(.ReadText { picture: h.shot.picture }) }
+        _ => {}
+    }
+}
+
+/// The frame follows the pointer, and flies off or springs back when it is let go.
+priv fn State.pulled(mut s: State, at: place.Point, over: bool, now: f64, w: world.World, mut out: Vec<Ask>) {
+    let .Some(h) = s.hud.take() else { return }
+    let pull = h.pull.take() ?? Pull { from: at }
+    let (x, y) = (at.x - pull.from.x, at.y - pull.from.y)
+    if !over {
+        note_moment(mut pull.moments, Moment { time: now, at })
+        pull.by = place.Point { x, y }
+        h.pull = .Some(move pull)
+        out.push(.MoveHud { to: place.Rect { x: h.at.x + x, y: h.at.y + y, ..h.at }, alpha: faded(x, y), seconds: 0.0, home: false })
+        s.hud = .Some(move h)
+        return
+    }
+    match parting(x, y, pull.moments, w.still) {
+        .Home => {
+            out.push(.MoveHud { to: h.at, alpha: 1.0, seconds: 0.28, home: true })
+            h.due = w.now() + (if h.note is .None { 3.0 } else { 0.9 })
+        }
+        .Away { x: far_x, y: far_y } => {
+            let seconds = if w.still { 0.15 } else { 0.22 }
+            out.push(.MoveHud { to: place.Rect { x: h.at.x + x + far_x, y: h.at.y + y + far_y, ..h.at }, alpha: 0.0, seconds, home: false })
+            h.shown = false
+            h.thrown = true
+            h.due = w.now() + seconds
+        }
+    }
+    s.hud = .Some(move h)
+}

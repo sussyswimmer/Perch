@@ -1,0 +1,210 @@
+/// The sheets on disk: `tally/sheets.json` in Perch's folder in Application Support, written letter
+/// for letter as the Swift app writes it.
+namespace paper
+
+pub const FOLDER: str = "tally"
+pub const FILE: str = "tally/sheets.json"
+
+/// What a file held.
+@derive(Eq, Show)
+pub struct Opened {
+    pub sheets: Vec<Sheet> = []
+    /// So many sheets in it could not be read.
+    pub lost: u64 = 0
+}
+
+// --- Reading ---
+
+/// Whether the text is one whole piece of JSON.
+fn is_json(text: str) -> bool {
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    c.skip_value() catch { _ => return false }
+    tail_is_empty(text, c.offset())
+}
+
+priv fn tail_is_empty(text: str, from: u64) -> bool {
+    for i in from..text.len() { if !(text.byte(i) is 0x20 | 0x09 | 0x0A | 0x0D) { return false } }
+    true
+}
+
+/// Reads the text of a file. A sheet that this version cannot read is counted and left out; one from a
+/// newer Perch, with more in it, is read. `None` when the file is no list of sheets at all.
+pub fn read(text: str, now: f64) -> Option<Opened> needs { layout.Ids } {
+    if !is_json(text) { return .None }
+    let all = std.json.Cursor.new(std.bytes.of_str(text))
+    if !is_kind(all, .Array) { return .None }
+    let out = Opened {}
+    while true {
+        let .Some(one) = all.next_elem() catch { _ => return .None } else { break }
+        match sheet_in(one, now) { .Some(s) => out.sheets.push(move s), .None => out.lost += 1 }
+    }
+    .Some(move out)
+}
+
+fn is_kind(c: std.json.Cursor, kind: std.json.Kind) -> bool { (c.kind() catch { _ => return false }) == kind }
+
+/// A value that is there and is not null.
+fn given(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    let found = c.get_field(key) catch { _ => return .None }
+    let f = found?
+    if is_kind(f, .Null) { .None } else { .Some(f) }
+}
+
+priv fn sheet_in(c: std.json.Cursor, now: f64) -> Option<Sheet> needs { layout.Ids } {
+    if !is_kind(c, .Object) { return .None }
+    let id = match given(c, "id") { .Some(v) => number_of(v)?, .None => layout.Ids.next() }
+    let lines: Vec<Line> = []
+    if given(c, "lines") is .Some(found) {
+        let list = found
+        if !is_kind(list, .Array) { return .None }
+        while true {
+            let .Some(one) = list.next_elem() catch { _ => return .None } else { break }
+            if !is_kind(one, .Object) { return .None }
+            lines.push(line_in(one))
+        }
+    }
+    if lines.is_empty() { lines.push(Line.new("")) }
+    let created = match given(c, "created") { .Some(v) => v.as_f64() catch { _ => return .None }, .None => now - FIRST_DAY }
+    .Some(Sheet {
+        id, lines, created
+        edited: match given(c, "edited") { .Some(v) => v.as_f64() catch { _ => return .None }, .None => created }
+        pinned: match given(c, "pinned") { .Some(v) => v.as_bool() catch { _ => return .None }, .None => false }
+        notation: match given(c, "notation") { .Some(v) => v.as_bool() catch { _ => return .None }, .None => true }
+        total: match given(c, "totalMode") { .Some(v) => mode_of(v.as_str() catch { _ => "" }), .None => .Sum }
+        defines: match given(c, "defines") { .Some(v) => v.as_bool() catch { _ => false }, .None => false }
+    })
+}
+
+/// A line is never lost: what is wrong in it becomes what a new line has.
+priv fn line_in(c: std.json.Cursor) -> Line needs { layout.Ids } {
+    let id: Option<str> = match given(c, "id") { .Some(v) => number_of(v), .None => .None }
+    Line {
+        id: match move id { .Some(n) => move n, .None => layout.Ids.next() }
+        text: match given(c, "text") { .Some(v) => v.as_str() catch { _ => "" }, .None => "" }
+        decimals: match given(c, "decimals") { .Some(v) => whole_of(v), .None => .None }
+    }
+}
+
+priv fn whole_of(c: std.json.Cursor) -> Option<i64> {
+    let x = c.as_f64() catch { _ => return .None }
+    if x == x.trunc() && x.abs() < 9.0e15 { .Some(x.to_i64()) } else { .None }
+}
+
+/// The number of a sheet or a line, in capitals. Nothing for a text that is none.
+fn number_of(c: std.json.Cursor) -> Option<str> {
+    let text = c.as_str() catch { _ => return .None }
+    if is_number(text) { .Some(text.upper()) } else { .None }
+}
+
+/// Such as "6F9619FF-8B86-D011-B42D-00CF4FC964FF".
+fn is_number(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash != (b == 0x2D) { return false }
+        if !dash && !((b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)) { return false }
+    }
+    true
+}
+
+fn mode_word(m: tally.TotalMode) -> str { match m { .Sum => "sum", .Average => "average", .Count => "count", .Median => "median" } }
+
+priv fn mode_of(word: str) -> tally.TotalMode {
+    match word { "average" => .Average, "count" => .Count, "median" => .Median, _ => .Sum }
+}
+
+// --- Writing ---
+
+/// The sheets as the text of the file.
+pub fn write(sheets: [Sheet]) -> str {
+    if sheets.is_empty() { return "[\n\n]" }
+    let out: Vec<str> = []
+    for s in sheets {
+        let lines: Vec<str> = []
+        for l in s.lines {
+            let places = match l.decimals { .Some(n) => "        \"decimals\" : $n,\n", .None => "" }
+            lines.push("      {\n$places        \"id\" : ${quoted(l.id)},\n        \"text\" : ${quoted(l.text)}\n      }")
+        }
+        out.push("  {\n    \"created\" : ${second_text(s.created)},\n    \"defines\" : ${s.defines},\n    \"edited\" : ${second_text(s.edited)},\n    \"id\" : ${quoted(s.id)},\n    \"lines\" : [\n${std.text.join(lines, ",\n")}\n    ],\n    \"notation\" : ${s.notation},\n    \"pinned\" : ${s.pinned},\n    \"totalMode\" : \"${mode_word(s.total)}\"\n  }")
+    }
+    "[\n${std.text.join(out, ",\n")}\n]"
+}
+
+priv const HEX: str = "0123456789abcdef"
+
+fn quoted(text: str) -> str {
+    let out: Vec<u8> = [0x22]
+    for b in std.bytes.of_str(text) {
+        match b {
+            0x22 | 0x5C | 0x2F => { out.push(0x5C); out.push(b) }
+            0x08 => { out.push(0x5C); out.push(0x62) }
+            0x09 => { out.push(0x5C); out.push(0x74) }
+            0x0A => { out.push(0x5C); out.push(0x6E) }
+            0x0C => { out.push(0x5C); out.push(0x66) }
+            0x0D => { out.push(0x5C); out.push(0x72) }
+            _ => if b < 0x20 {
+                for c in std.bytes.of_str("\\u00") { out.push(c) }
+                out.push(HEX.byte((b >> 4).to_u64()))
+                out.push(HEX.byte((b & 15).to_u64()))
+            } else { out.push(b) }
+        }
+    }
+    out.push(0x22)
+    std.text.from_utf8_lossy(out)
+}
+
+/// A date as macOS writes a number: the shortest text that reads back as the same one, with a power of
+/// ten for what is very large or very small.
+fn second_text(x: f64) -> str {
+    let text = "$x"
+    let plain = text.strip_suffix(".0") ?? text
+    if plain.contains("e") {
+        let parts = plain.split("e")
+        let power = parts[1].replace("-", "")
+        return "${parts[0]}e${if parts[1].starts_with("-") { "-" } else { "+" }}${if power.len() < 2 { "0" } else { "" }}$power"
+    }
+    if x.abs() <= WHOLE { return plain }
+    let digits = plain.strip_prefix("-") ?? plain
+    let rest = trimmed(digits[1..], { c => c == 0x30 })
+    "${if x < 0.0 { "-" } else { "" }}${digits[..1]}${if rest == "" { "" } else { "." }}${rest}e+${digits.len() - 1}"
+}
+
+/// Up to here every whole number has a place of its own.
+priv const WHOLE: f64 = 9_007_199_254_740_992.0
+
+// --- The disk ---
+
+/// Reads the sheets in `dir`. A file this version cannot read is moved aside, never written over. One
+/// with sheets in it that cannot be read is copied first, as the next save leaves those out.
+pub fn load(dir: str, now: i64) -> Msg needs { layout.Ids, std.sys.Fs } {
+    let path = "$dir/$FILE"
+    let whole = ""
+    match layout.open_file(path, now, { text => { whole = text.clone(); read(text, now.to_f64()) } }) {
+        .Read(all) => {
+            let Opened { sheets, lost } = move all
+            .Loaded { sheets: move sheets, safe: lost == 0 || copied_aside("$dir/$FOLDER", whole, now) }
+        }
+        .New => .Loaded { sheets: [], safe: true }
+        .Stuck => .Stuck
+    }
+}
+
+priv fn copied_aside(folder: str, text: str, now: i64) -> bool needs { std.sys.Fs } {
+    let .Some(to) = free_name("$folder/sheets-unreadable-$now") else { return false }
+    layout.write_file(to, text, 0o600) is .None
+}
+
+/// The first of "name.json", "name-2.json", "name-3.json" that nothing has yet.
+fn free_name(start: str) -> Option<str> needs { std.sys.Fs } {
+    for n in 1..1000 {
+        let path = if n == 1 { "$start.json" } else { "$start-$n.json" }
+        if !(std.sys.Fs.exists(path) catch { _ => return .None }) { return .Some(path) }
+    }
+    .None
+}
+
+/// Writes the sheets in one step, for this person alone from the first byte on.
+pub fn save(dir: str, json: str) -> Msg needs { std.sys.Fs } {
+    .Saved { well: layout.write_file("$dir/$FILE", json, 0o600) is .None }
+}

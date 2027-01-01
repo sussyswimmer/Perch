@@ -1,0 +1,616 @@
+/// What happens on each message.
+namespace windowing
+
+/// The panel of the ring stays so long after it was let go, until it has faded. The preview does too.
+priv const RING_FADES: f64 = 0.2
+priv const PREVIEW_FADES: f64 = 0.25
+/// The app finishes its own drag before its window is moved again.
+priv const AFTER_DRAG: f64 = 0.04
+/// An app that comes to the front puts its windows in order first.
+priv const AFTER_FRONT: f64 = 0.15
+/// Nearer to where it began than this, the pointer is in the middle of the ring.
+priv const MIDDLE: f64 = 16.0
+/// A timer can fire a little early.
+priv const SLACK: f64 = 0.004
+priv const SOURCE: str = "windowing"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(n) => s.news(n, p, w, mut out)
+        .Act(action) => out.push(.Find { who: .Front, order: Order { action } })
+        .Tidy(t) => if t.needs_access() && !s.may.trusted { out.push(.Question(need_access(NEED_WINDOWS))) } else { out.push(.Tidy(t)) }
+        .Found { order, found } => s.perform(order, found, p, w, mut out)
+        .Landed { key, to, took } => {
+            s.mover.landed(key, to, took)
+            s.stash.landed(key, to, took, w.now())
+        }
+        .Gone { key } => { s.stash.forget(key) }
+        .May(may) => s.learn(may, p, w, mut out)
+        .Due => s.due(p, w, mut out)
+
+        .RingPressed { hold } => {
+            s.end_ring(w, mut out)
+            if s.on {
+                s.ring.hold = hold
+                s.ring.finding = true
+                out.push(.RingFind { hold, under: p.flag(prefs.RING_UNDER_POINTER) })
+            }
+        }
+        .RingOn { hold, window, x, y } => s.ring_on(hold, window, place.Point { x, y }, p, w, mut out)
+        .Ring(word) => if s.ring.finding { s.ring.waiting.push(word) } else { s.ring_word(word, p, w, mut out) }
+        .RingCancelled => s.end_ring(w, mut out)
+        .Pointer { x, y } => if s.ring.shown {
+            s.ring.at = place.Point { x, y }
+            if !s.ring.by_keys { s.point(false, p, w, mut out) }
+        }
+        .Dressed(win) => match win { .Ring => { s.dressed_ring = true }, .Preview => { s.dressed_preview = true } }
+
+        .DragFrom { x, y } => s.drag.press(x, y)
+        .DragAt { x, y } => s.drag_to(x, y, p, w, mut out)
+        .DragOver { x, y } => s.drag_over(x, y, p, w, mut out)
+        .DragWindow(win) => {
+            s.drag.found(win)
+            s.tell_wire(false, mut out)
+        }
+        .DragFrame(frame) => s.drag_frame(frame, p, w, mut out)
+
+        .StashAt { key, out: comes, frame } => s.stash_at(key, comes, frame, p, w, mut out)
+        .Recovered => { s.stash.lost = [] }
+
+        .Green(win) => if !win.full {
+            if s.green.click(desk_of(w, p), win) is .Some(to) { out.push(.Put { key: win.key, to }) }
+            out.push(.Raise { key: win.key, pid: win.pid, front: false })
+        }
+        .Opened { pid } => s.closer.opened(pid)
+        .Closed { pid } => s.closer.closed(pid, w.now())
+
+        .DockOver { pid } => { s.dock_over = pid }
+        .DockClick(c) => s.dock_click(move c, p, mut out)
+        .DockFacts { click, shift, other } => s.dock_facts(move click, shift, other, p, w, mut out)
+        .DockDone { click } => out.push(open_tile(move click))
+
+        .Sight(on) => {
+            s.in_sight = on
+            s.recording = .None
+            if on {
+                out.push(.Look)
+                out.push(.ReadKeys)
+                s.name_apps(p, mut out)
+            }
+        }
+        .Look => if s.in_sight { out.push(.Look) }
+        .Typed(board) => { s.board = move board }
+        .Names(apps) => { s.apps = move apps }
+        .Choices(c) => out.push(.Menu(s.menu(c, p)))
+        .Set(change) => out.push(.Shared(.Set(move change)))
+        .AllowControl => out.push(.AllowControl)
+        .EdgeOff => {
+            out.push(.SetEdge(false))
+            out.push(.Shared(.Set(prefs.turn(prefs.TILING_TURNED_OFF_SYSTEM, true))))
+            s.may.edge.on = false
+            s.took_edge = true
+        }
+        .EdgeOn => {
+            out.push(.SetEdge(true))
+            out.push(.Shared(.Set(prefs.turn(prefs.TILING_TURNED_OFF_SYSTEM, false))))
+            s.may.edge.on = true
+            s.took_edge = false
+        }
+        .EdgeGuide => out.push(.Question(edge_guide()))
+        .OpenEdge => out.push(.Shared(.OpenAddress("x-apple.systempreferences:com.apple.Desktop-Settings.extension")))
+        .OpenKeyboard => out.push(.Shared(.OpenAddress("x-apple.systempreferences:com.apple.Keyboard-Settings.extension")))
+        .Record(action) => {
+            let again = s.recording is .Some(r) && r.action == action
+            s.recording = if again { .None } else { .Some(Recording { action }) }
+        }
+        .Recorded(e) => s.recorded(e, p, mut out)
+        .ClearKeys(action) => s.set_keys(action, .None, p, mut out)
+        .StandardKeys => out.push(.Shared(.Set(Keys.standard().change())))
+        .AddApp { key } => out.push(.PickApp { key })
+        .Picked { key, ids } => {
+            let now = apps_in(p, key)
+            for id in ids { if id != "" && !now.contains(id) { now.push(id.clone()) } }
+            if now != apps_in(p, key) { out.push(.Shared(.Set(apps_change(key, now)))) }
+        }
+        .DropApp { key, id } => out.push(.Shared(.Set(apps_change(key, [x.clone() for x in apps_in(p, key) if x != id]))))
+        .OpenSettings => out.push(.Shared(.Settings { pane: "windows" }))
+    }
+    if !s.has(.Ring) { s.dressed_ring = false }
+    if !s.has(.Preview) { s.dressed_preview = false }
+    s.save(mut out)
+    s.set_alarm(w.now())
+}
+
+/// A list of apps in the settings, by its key.
+pub fn apps_in(p: prefs.Table, key: str) -> Vec<str> {
+    prefs.split_lines(p.word(if key == prefs.WINDOWS_RED_BLOCKED_APPS.key { prefs.WINDOWS_RED_BLOCKED_APPS } else { prefs.WINDOWS_RED_HIDES_APPS }))
+}
+
+priv fn apps_change(key: str, ids: Vec<str>) -> prefs.Change {
+    prefs.word(if key == prefs.WINDOWS_RED_BLOCKED_APPS.key { prefs.WINDOWS_RED_BLOCKED_APPS } else { prefs.WINDOWS_RED_HIDES_APPS }, std.text.join(ids, "\n"))
+}
+
+/// What an id of the launcher, of a shortcut or of a tool does here: `tile.left`, `tweak.hideall`. Nothing
+/// for an id that is not about windows.
+pub fn act(id: str) -> Option<Msg> {
+    let tile = id.strip_prefix("tile.") catch { _ => "" }
+    if action_of(tile) is .Some(a) { return .Some(.Act(a)) }
+    let tweak = id.strip_prefix("tweak.") catch { _ => "" }
+    if tidy_of(tweak) is .Some(t) { return .Some(.Tidy(t)) }
+    .None
+}
+
+priv const NEED_WINDOWS: str = "To reach the windows of other apps, Perch needs Accessibility, and macOS allows that only with Accessibility."
+
+priv fn need_access(why: str) -> film.Question<Msg> {
+    film.Question {
+        title: "Perch needs Accessibility for this"
+        detail: why.clone()
+        answers: [film.Answer { title: "Continue", msg: .Some(.AllowControl) }, film.Answer { title: "Not Now" }]
+    }
+}
+
+priv fn edge_guide() -> film.Question<Msg> {
+    film.Question {
+        title: "Turn off the edge tiling of macOS"
+        detail: "1. Open System Settings, Desktop & Dock.\n2. Scroll to Windows.\n3. Switch off “Drag windows to screen edges to tile” and “Drag windows to menu bar to fill screen”.\n\nPerch starts snapping dragged windows within a few seconds. Switch them back on at any time and Perch steps aside again."
+        answers: [film.Answer { title: "Open Desktop & Dock", msg: .Some(.OpenEdge) }, film.Answer { title: "Later" }]
+    }
+}
+
+priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match n {
+        .Started => {
+            s.started = true
+            s.written = p.json(STASHED)
+            s.stash.lost = read_kept(s.written ?? "")
+            s.front = w.front
+            out.push(.Look)
+        }
+        .Front => {
+            if w.front != 0 && w.front != s.front { s.came_forward(p, w) }
+            s.front = w.front
+        }
+        .Pointer => {
+            // While a button is down, something is dragged and a window in the way would be a nuisance.
+            if !w.pressed { s.look_at_strips(p, w, mut out) }
+            return
+        }
+        .Quitting => {
+            s.end_ring(w, mut out)
+            s.drag = Drag {}
+            s.last = s.stash.away()
+            out.push(.LastBack)
+            s.stash.entries = []
+            s.stash.returning = []
+            s.on = false
+            return
+        }
+        _ => {}
+    }
+    if s.started { s.follow(p, w, mut out) }
+    if n is .Settings && s.in_sight { s.name_apps(p, mut out) }
+}
+
+/// Asks who the apps on the lists are that are not known yet.
+priv fn State.name_apps(s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    let all = apps_in(p, prefs.WINDOWS_RED_HIDES_APPS.key)
+    for id in apps_in(p, prefs.WINDOWS_RED_BLOCKED_APPS.key) { if !all.contains(id) { all.push(id.clone()) } }
+    if all.any({ id => !s.apps.any({ a => a.id == id }) }) { out.push(.Names(move all)) }
+}
+
+/// Brings everything in line with the settings and with what macOS allows.
+priv fn State.follow(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let ring = p.flag(prefs.RING_ENABLED) && !w.demo
+    s.on = ring && s.may.trusted
+    if !s.on && s.ring.hold != 0 { s.end_ring(w, mut out) }
+    if !drag_rules(p, s.may.edge.on).any() || !s.may.trusted { s.drop_drag(w) }
+    if !ring && !s.stash.is_empty() {
+        let back: Vec<Stashed> = []
+        for e in s.stash.entries.clone() { if s.stash.bring_back(e.key) is .Some(b) { back.push(b) } }
+        out.push(.Release(move back))
+    }
+    if s.may.trusted && !s.recovered && !w.demo {
+        s.recovered = true
+        if !s.stash.lost.is_empty() { out.push(.Recover(s.stash.lost.clone())) }
+    }
+    s.took_edge = p.flag(prefs.TILING_TURNED_OFF_SYSTEM)
+    s.watchful = !w.demo && (ring || click_rules(p, drag_rules(p, s.may.edge.on), true).any() || p.flag(prefs.WINDOWS_QUIT_ON_CLOSE) || p.flag(prefs.WINDOWS_UNMINIMIZE))
+    s.closer.keep(p.flag(prefs.WINDOWS_QUIT_ON_CLOSE) && s.may.trusted && !w.demo, w.apps, s.may.mine, leave_alone(p), w.now())
+}
+
+priv fn State.learn(mut s: State, may: May, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let first = !s.known
+    let again = may.trusted && !s.may.trusted
+    s.known = true
+    s.may = may
+    // What could not be brought back while macOS did not let Perch.
+    if again && !s.stash.returning.is_empty() { out.push(.Release(s.stash.returning.clone())) }
+    let ring = p.flag(prefs.RING_ENABLED) && !w.demo
+    if ring && may.edge.on && p.flag(prefs.TILING_TURNED_OFF_SYSTEM) {
+        // At the start it is only on because Perch gave it back when it quit. Later the person switched it
+        // on again, and Perch steps aside.
+        if first {
+            out.push(.SetEdge(false))
+            s.may.edge.on = false
+        } else { out.push(.Shared(.Set(prefs.turn(prefs.TILING_TURNED_OFF_SYSTEM, false)))) }
+    }
+    if s.started { s.follow(p, w, mut out) }
+}
+
+priv fn State.due(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now() + SLACK
+    s.alarm.at = 0.0
+    if s.ring.show_at != 0.0 && s.ring.show_at <= now { s.show_ring(p, w, mut out) }
+    if s.ring_leaves != 0.0 && s.ring_leaves <= now { s.ring_leaves = 0.0 }
+    if s.preview_leaves != 0.0 && s.preview_leaves <= now { s.preview_leaves = 0.0 }
+    for d in s.drops { if d.at <= now { out.push(.Find { who: .Known(d.key), order: d.order }) } }
+    s.drops.retain({ d => d.at > now })
+    for r in s.returns { if r.at <= now && s.may.trusted { out.push(.ComeBack { pid: r.pid, every: p.flag(prefs.WINDOWS_UNMINIMIZE_ALL) }) } }
+    s.returns.retain({ r => r.at > now })
+    for pid in s.closer.due(w.apps, now) { out.push(.LastLook { pid }) }
+}
+
+priv fn earlier(a: f64, b: f64) -> f64 { if a == 0.0 || (b != 0.0 && b < a) { b } else { a } }
+
+/// One timer for everything that is due once.
+priv fn State.set_alarm(mut s: State, now: f64) {
+    let at = earlier(earlier(s.ring.show_at, s.ring_leaves), earlier(s.preview_leaves, s.closer.next(now)))
+    for d in s.drops { at = earlier(at, d.at) }
+    for r in s.returns { at = earlier(at, r.at) }
+    if at == s.alarm.at { return }
+    s.alarm = Alarm { at, from: now, number: s.alarm.number + 1 }
+}
+
+/// Writes down which windows are at an edge, so that they are found again when Perch ends without a word.
+priv fn State.save(mut s: State, mut out: Vec<Ask>) {
+    if !s.started { return }
+    let now = s.stash.record()
+    if now == s.written { return }
+    s.written = now.clone()
+    out.push(.Shared(.Set(if now is .Some(text) { prefs.json(STASHED, text) } else { prefs.forget(STASHED) })))
+}
+
+// Actions.
+
+priv fn State.perform(mut s: State, o: Order, found: Found, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let win = match found {
+        .NoAccess => {
+            out.push(.Shared(.Tell { source: SOURCE.clone(), symbol: "macwindow.on.rectangle", title: "Moving windows needs Accessibility", detail: "Allow Perch in Settings, Windows", seconds: 5.0 }))
+            return
+        }
+        .Nothing => { out.push(.Beep); return }
+        .Window(win) => win
+    }
+    let d = desk_of(w, p)
+    match o.action {
+        .FullScreen => out.push(.SetFull { key: win.key, on: !win.full })
+        .Minimize => out.push(.Minimize { key: win.key })
+        .Hide => out.push(.HideApp { pid: win.pid })
+        .StashLeft => s.toggle(win, .Left, d, p, w, mut out)
+        .StashRight => s.toggle(win, .Right, d, p, w, mut out)
+        _ => if win.full { out.push(.Beep) } else {
+            s.stash.forget(win.key)
+            let chosen = d.all.find({ x => x.id == o.display })
+            if s.mover.place_it(d, o.action, win, chosen) is .Some(to) { s.move_to(win.key, win.frame, to, p, w, mut out) } else { out.push(.Beep) }
+        }
+    }
+    if o.raise { out.push(.Raise { key: win.key, pid: win.pid, front: true }) }
+}
+
+priv fn State.move_to(mut s: State, key: u64, from: place.Rect, to: place.Rect, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    // What is on its way out of sight has to be written down first.
+    s.save(mut out)
+    s.mover.sets_off(key, to)
+    let fps = match desk_of(w, p).home(to) { .Some(screen) => screen.frames_per_second.to_f64(), .None => 60.0 }
+    out.push(.Move { key, from, to, animated: p.flag(prefs.TILING_ANIMATE) && !w.still && !from.is_close(to), fps })
+}
+
+/// Puts a window at an edge, or brings back the one that is there.
+priv fn State.toggle(mut s: State, win: Window, side: Side, d: Desk, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.stash.bring_back(win.key) is .Some(e) { s.move_to(win.key, win.frame, e.shown, p, w, mut out); return }
+    let .Some(screen) = d.home(win.frame) else { out.push(.Beep); return }
+    if win.full { out.push(.Beep); return }
+    let .Some(hidden) = d.hidden_frame(win.frame, side, screen) else {
+        let symbol = if side == .Left { "arrow.left.to.line" } else { "arrow.right.to.line" }
+        out.push(.Shared(world.tell(SOURCE, symbol, "No edge to stash at", "Another display is past that side")))
+        return
+    }
+    s.stash.add(Stashed { key: win.key, pid: win.pid, side, shown: d.shown_frame(win.frame, hidden, side, screen), hidden })
+    s.move_to(win.key, win.frame, hidden, p, w, mut out)
+    out.push(.ActivateOther { pid: win.pid })
+}
+
+priv fn State.look_at_strips(s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.stash.is_empty() { return }
+    let d = desk_of(w, p)
+    for t in s.stash.touched(d, w.pointer.x, place.flip_y(w.pointer.y, d.main_height())) {
+        match t {
+            .Out(key) => out.push(.StashAt { key, out: true })
+            .Back(key) => out.push(.StashAt { key, out: false })
+        }
+    }
+}
+
+priv fn State.stash_at(mut s: State, key: u64, comes: bool, frame: place.Rect, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if comes {
+        if s.stash.comes_out(key, w.front, s.may.mine, w.now()) is .Some(e) {
+            s.move_to(key, frame, e.shown, p, w, mut out)
+            out.push(.Raise { key, pid: e.pid, front: true })
+        }
+    } else if s.stash.goes_back(key, frame, w.now()) is .Some(e) {
+        s.move_to(key, frame, e.hidden, p, w, mut out)
+        if w.front == e.pid && e.app_before() != 0 { out.push(.Activate { pid: e.app_before() }) }
+    }
+}
+
+// The ring.
+
+priv fn State.ring_on(mut s: State, hold: i64, window: Option<Window>, at: place.Point, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.ring.finding || s.ring.hold != hold { return }
+    s.ring.finding = false
+    let fits = window is .Some(win) && !win.full
+    if !fits {
+        out.push(.RingAbandon { hold })
+        s.ring = Ring {}
+        return
+    }
+    s.ring.window = window
+    s.ring_at = at
+    if !s.preview.shown && place.display_at(w.displays, at.x, at.y) is .Some(d) { s.preview.screen = d.frame }
+    s.ring.origin = at
+    s.ring.at = at
+    s.ring.show_at = w.now() + p.number(prefs.RING_DELAY).clamp(0.0, 1.0)
+    let waiting = s.ring.waiting.clone()
+    s.ring.waiting = []
+    for word in waiting { s.ring_word(word, p, w, mut out) }
+}
+
+priv fn State.show_ring(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.ring.show_at = 0.0
+    if s.ring.window is .None || s.ring.shown { return }
+    s.ring.shown = true
+    s.ring.drawn = p.flag(prefs.RING_SHOW)
+    s.ring_leaves = 0.0
+    out.push(.RingShown(true))
+    out.push(.Follow(true))
+    if !s.ring.by_keys { s.point(true, p, w, mut out) }
+    s.see_preview(p, w)
+}
+
+/// What the pointer chooses. The trackpad ticks when it comes onto another part.
+priv fn State.point(mut s: State, first: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let (dx, dy) = (s.ring.at.x - s.ring.origin.x, s.ring.at.y - s.ring.origin.y)
+    let next = -1
+    if dx.hypot(dy) < MIDDLE { s.ring.angle = .None } else {
+        let angle = dy.atan2(dx)
+        if (angle - (s.ring.angle ?? 99.0)).abs() > 0.02 { s.ring.angle = .Some(angle) }
+        next = ((angle / (std.f64.PI / 4.0)).round().to_i64() % 8 + 8) % 8
+    }
+    if next == s.ring.part { return }
+    s.ring.part = next
+    s.ring.selection = if next == -1 { action_of(p.word(prefs.RING_CENTER)) } else { .Some(ring_actions()[next.to_u64()]) }
+    if !first { tick(p, mut out) }
+    s.see_preview(p, w)
+}
+
+priv fn tick(p: prefs.Table, mut out: Vec<Ask>) { if p.flag(prefs.RING_HAPTICS) { out.push(.Tick) } }
+
+priv fn State.ring_word(mut s: State, word: RingWord, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match word {
+        .Key { code, shift } => s.ring_key(code, shift, p, w, mut out)
+        .KeyUp { code } => s.ring.held.retain({ c => c != code })
+        .Click { backwards } => if s.ring.selection is .Some(now) {
+            s.ring.selection = .Some(now.cycled(backwards))
+            tick(p, mut out)
+            s.see_preview(p, w)
+        }
+        .Released { commit } => {
+            let (action, acted, window) = (s.ring.selection, s.ring.shown, s.ring.window)
+            let display = s.chosen(p, w)
+            s.end_ring(w, mut out)
+            if !commit || !acted { return }
+            if action is .Some(a) && window is .Some(win) {
+                let raise = p.flag(prefs.RING_UNDER_POINTER) && a != .Minimize && a != .Hide
+                out.push(.Find { who: .Known(win.key), order: Order { action: a, display, raise } })
+            }
+        }
+    }
+}
+
+priv fn State.ring_key(mut s: State, code: u16, shift: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.ring.window is .None { return }
+    if !s.ring.held.contains(code) { s.ring.held.push(code) }
+    let keys = keys_of(p)
+    let held = s.ring.held.clone()
+    let found = keys.meant(held, code, shift)
+    // Shift can be down for no reason. Keys that mean nothing with it count without it.
+    if found is .None && shift { found = keys.meant(held, code, false) }
+    let .Some(action) = found else { return }
+    // The same keys again go round: a half, then thirds.
+    let again = s.ring.by_keys && same_keys(s.ring.last_held, held)
+    s.ring.selection = match s.ring.selection {
+        .Some(now) => .Some(if again && now.round_of().contains(action) { now.cycled() } else { action })
+        .None => .Some(action)
+    }
+    s.ring.last_held = move held
+    s.ring.by_keys = true
+    s.ring.angle = .None
+    s.ring.show_at = 0.0
+    s.show_ring(p, w, mut out)
+    s.see_preview(p, w)
+}
+
+/// What all the keys that are down mean together, or else the last one alone.
+priv fn Keys.meant(k: Keys, held: [u16], code: u16, shift: bool) -> Option<Action> {
+    if k.action(held, shift) is .Some(a) { return .Some(a) }
+    k.action([code], shift)
+}
+
+/// The display an action of the ring goes to, or 0 for the one the window is on.
+priv fn State.chosen(s: State, p: prefs.Table, w: world.World) -> u32 {
+    if !p.flag(prefs.RING_POINTER_DISPLAY) { return 0 }
+    match place.display_at(w.displays, s.ring.at.x, s.ring.at.y) { .Some(d) => d.id, .None => 0 }
+}
+
+priv fn State.see_preview(mut s: State, p: prefs.Table, w: world.World) {
+    let to: Option<place.Rect> = if p.flag(prefs.RING_PREVIEW) && s.ring.shown { s.ring_target(p, w) } else { .None }
+    s.show_preview(to, desk_of(w, p), w)
+}
+
+priv fn State.ring_target(s: State, p: prefs.Table, w: world.World) -> Option<place.Rect> {
+    let win = s.ring.window?
+    let d = desk_of(w, p)
+    let display = s.chosen(p, w)
+    s.mover.target(d, s.ring.selection?, win.key, s.mover.now_at(win), d.all.find({ x => x.id == display }))
+}
+
+priv fn State.show_preview(mut s: State, to: Option<place.Rect>, d: Desk, w: world.World) {
+    if to is .Some(frame) && d.home(frame) is .Some(screen) {
+        let whole = d.whole(screen)
+        if !s.preview.shown { s.preview.shows += 1 }
+        s.preview.shown = true
+        s.preview.screen = screen.frame
+        s.preview.rect = place.Rect { x: frame.x - whole.x, y: frame.y - whole.y, w: frame.w, h: frame.h }
+        s.preview_leaves = 0.0
+    } else if s.preview.shown {
+        s.preview.shown = false
+        s.preview_leaves = w.now() + PREVIEW_FADES
+    }
+}
+
+/// Closes the ring without doing anything.
+priv fn State.end_ring(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.ring.hold == 0 { return }
+    if s.ring.shown {
+        out.push(.RingShown(false))
+        out.push(.Follow(false))
+        if s.ring.drawn { s.ring_leaves = w.now() + RING_FADES }
+    }
+    s.ring = Ring {}
+    s.hide_preview(w)
+}
+
+priv fn State.hide_preview(mut s: State, w: world.World) {
+    if s.preview.shown {
+        s.preview.shown = false
+        s.preview_leaves = w.now() + PREVIEW_FADES
+    }
+}
+
+// Dragged windows.
+
+priv fn State.drag_to(mut s: State, x: f64, y: f64, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.drag_at = place.Point { x, y }
+    match s.drag.drag(x, y, w.now(), drag_rules(p, s.may.edge.on)) {
+        .Nothing => {}
+        .Under { x, y } => out.push(.DragWindow { x, y })
+        .Frame(key) => out.push(.DragFrame { key })
+        .Zone => s.see_zone(p, w)
+    }
+}
+
+priv fn State.see_zone(mut s: State, p: prefs.Table, w: world.World) {
+    let d = desk_of(w, p)
+    let (x, y) = (s.drag_at.x, s.drag_at.y)
+    let .Some(zone) = s.drag.zone_now(d, x, y) else { return }
+    let to: Option<place.Rect> = if zone is .Some(a) && d.at(x, y) is .Some(screen) { a.frame(d.area(screen), d.gap) } else { .None }
+    s.show_preview(to, d, w)
+}
+
+/// The tap need not tell more than is of use.
+priv fn State.tell_wire(s: State, moving: bool, mut out: Vec<Ask>) { out.push(.DragIs { over: s.drag.is_over(), moving }) }
+
+priv fn State.drag_frame(mut s: State, frame: Option<place.Rect>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(was) = s.drag.subject() else { return }
+    let moving = s.drag.seen(frame)
+    if moving && frame is .Some(now) {
+        // A window Perch placed has its own size again, under the pointer at the same part of its title bar.
+        if p.flag(prefs.RING_RESTORE_ON_DRAG) && s.mover.size_before(was.key, was.frame, now, s.drag_at.x) is .Some(to) {
+            out.push(.Put { key: was.key, to })
+        }
+        if !s.drag.is_over() { s.see_zone(p, w) }
+    }
+    if moving || s.drag.is_over() { s.tell_wire(moving, mut out) }
+}
+
+priv fn State.drag_over(mut s: State, x: f64, y: f64, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    // The last steps of the pointer may not have been told.
+    if s.drag.drag(x, y, w.now(), drag_rules(p, s.may.edge.on)) == .Zone {
+        s.drag_at = place.Point { x, y }
+        s.see_zone(p, w)
+    }
+    let done = s.drag.release()
+    s.hide_preview(w)
+    let .Some((win, action)) = done else { return }
+    let d = desk_of(w, p)
+    let display = match d.at(x, y) { .Some(screen) => screen.id, .None => 0 }
+    s.drops.push(Drop { at: w.now() + AFTER_DRAG, key: win.key, order: Order { action, display } })
+}
+
+/// Dragging is no longer followed.
+priv fn State.drop_drag(mut s: State, w: world.World) {
+    if s.drag.subject() is .Some(_) { s.hide_preview(w) }
+    s.drag = Drag {}
+}
+
+// Apps and Perch's dock.
+
+/// The app in front has changed: its minimized windows may come back.
+priv fn State.came_forward(mut s: State, p: prefs.Table, w: world.World) {
+    if !p.flag(prefs.WINDOWS_UNMINIMIZE) || !s.may.trusted || w.demo { return }
+    let .Some(app) = w.front_app() else { return }
+    if app.bundle_id == "" || leave_alone(p).contains(app.bundle_id) { return }
+    s.returns.push(Return { pid: app.pid, at: w.now() + AFTER_FRONT })
+}
+
+priv fn open_tile(move c: DockClick) -> Ask { .Shared(.OpenApp { path: c.path.clone(), bundle_id: c.bundle_id.clone() }) }
+
+priv fn State.dock_click(mut s: State, move c: DockClick, p: prefs.Table, mut out: Vec<Ask>) {
+    if c.middle {
+        if p.flag(prefs.WINDOWS_DOCK_MIDDLE) && c.pid > 0 { out.push(.DockMiddle { pid: c.pid, how: middle_of(p.word(prefs.WINDOWS_DOCK_MIDDLE_ACTION)) }) }
+        return
+    }
+    let other = if p.flag(prefs.WINDOWS_DOCK_FINDER_ALT) && c.bundle_id == "com.apple.finder" { p.word(prefs.WINDOWS_DOCK_FINDER_APP) } else { "" }
+    out.push(.DockFacts { click: move c, other })
+}
+
+/// `shift` is held, and `other` says that the app that stands in for Finder is there.
+priv fn State.dock_facts(mut s: State, move c: DockClick, shift: bool, other: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if other { out.push(.Shared(.OpenApp { path: p.word(prefs.WINDOWS_DOCK_FINDER_APP), bundle_id: "" })); return }
+    if c.pid > 0 && s.may.trusted {
+        if p.flag(prefs.WINDOWS_DOCK_SHIFT_NEW) && shift { out.push(.NewWindow { pid: c.pid }); return }
+        let rules = DockRules { minimize: p.flag(prefs.WINDOWS_DOCK_MINIMIZE), cycle: p.flag(prefs.WINDOWS_DOCK_CYCLE) }
+        if (rules.minimize || rules.cycle) && c.bundle_id != "" && !leave_alone(p).contains(c.bundle_id) {
+            let front = w.front == c.pid
+            out.push(.DockTile { click: move c, rules, front })
+            return
+        }
+    }
+    out.push(open_tile(move c))
+}
+
+// Recording new keys.
+
+priv fn State.recorded(mut s: State, e: KeyEvent, p: prefs.Table, mut out: Vec<Ask>) {
+    let .Some(r) = s.recording.clone() else { return }
+    let got: Recorded = match e {
+        .Down { code, again, shift } => r.press(code, again, shift)
+        .Shift { on } => { r.shifted(on); .Going }
+        .Up { code } => r.let_go(code)
+    }
+    match got {
+        .Going => { s.recording = .Some(r) }
+        .Cancelled => { s.recording = .None }
+        .Done(key) => {
+            s.recording = .None
+            s.set_keys(r.action, .Some(key.clone()), p, mut out)
+        }
+    }
+}
+
+priv fn State.set_keys(mut s: State, a: Action, key: Option<RingKey>, p: prefs.Table, mut out: Vec<Ask>) {
+    let keys = keys_of(p)
+    keys.set(a, key)
+    out.push(.Shared(.Set(keys.change())))
+}

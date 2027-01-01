@@ -1,0 +1,127 @@
+namespace windowing
+
+fn rules() -> ClickRules {
+    ClickRules { yellow: true, red_hides: ["com.a", "com.both"], red_blocked: ["com.b", "com.both"], leave_alone: ["com.leave"], green: true, pull: CONTROL | OPTION, drag: true }
+}
+
+test "what a click on a button does in each app" {
+    let r = rules()
+    assert r.click(.Minimize, "com.x", 0) == .Hide && r.click(.Minimize, "com.x", OPTION) == .PassPlain
+    assert r.click(.Close, "com.a", 0) == .HideIfLast && r.click(.Close, "com.a", OPTION) == .PassPlain
+    assert r.click(.Close, "com.b", 0) == .Swallow && r.click(.Close, "com.b", OPTION) == .PassPlain
+    // An app on both lists: doing nothing goes first.
+    assert r.click(.Close, "com.both", 0) == .Swallow
+    assert r.click(.Close, "com.x", 0) == .Pass && r.click(.Close, "com.x", OPTION) == .Pass
+    assert r.click(.Zoom, "com.x", 0) == .Fill && r.click(.Zoom, "com.x", OPTION) == .Pass
+}
+
+test "apps to leave alone keep their yellow and red buttons" {
+    let r = rules()
+    r.red_blocked.push("com.leave")
+    r.red_hides.push("com.leave")
+    assert r.click(.Minimize, "com.leave", 0) == .Pass && r.click(.Close, "com.leave", 0) == .Pass
+}
+
+test "a button whose switch is off is left to macOS" {
+    let r = ClickRules { red_hides: ["com.a"] }
+    assert r.click(.Minimize, "com.a", 0) == .Pass && r.click(.Zoom, "com.a", 0) == .Pass && r.click(.Close, "com.a", 0) == .HideIfLast
+    assert !ClickRules {}.any() && ClickRules { green: true }.any() && !ClickRules { green: true }.buttons()
+}
+
+test "the rules come from the settings, and there are none while Perch may do nothing" {
+    let p = prefs.Table.new()
+    assert !click_rules(p, DragRules {}, true).any()
+    p.set_flag(prefs.WINDOWS_MODIFIER_DRAG, true)
+    p.set_word(prefs.WINDOWS_RED_HIDES_APPS, "com.a\ncom.b")
+    p.set_word(prefs.WINDOWS_LEAVE_ALONE, "com.c")
+    let r = click_rules(p, DragRules {}, true)
+    // The list counts only while its switch is on.
+    assert r.pull == (CONTROL | OPTION) && r.red_hides.is_empty() && r.leave_alone == ["com.c"] && r.pull_raise
+    p.set_flag(prefs.WINDOWS_RED_HIDES, true)
+    assert click_rules(p, DragRules {}, true).red_hides == ["com.a", "com.b"]
+    assert !click_rules(p, DragRules { snap: true }, false).any()
+    // ⇧ means sizing, so it cannot be one of the keys.
+    p.set_whole(prefs.WINDOWS_DRAG_MODS, 0x300)
+    assert click_rules(p, DragRules {}, true).pull == COMMAND
+}
+
+test "the release of a click that was taken is taken too, once" {
+    let w = Wire { rules: rules() }
+    assert w.press(10.0, 10.0)
+    w.taken()
+    assert w.release(10.0, 10.0) == (true, .None) && w.release(10.0, 10.0) == (false, .None)
+    let _ = w.press(10.0, 10.0)
+    w.taken()
+    // The release was missed. The next click is a new one.
+    let _ = w.press(10.0, 10.0)
+    assert w.release(10.0, 10.0) == (false, .None)
+}
+
+test "the loop hears of a drag from six points on, and not of every step" {
+    let w = Wire { rules: rules() }
+    assert w.drag(50.0, 50.0, 1.0) is .None
+    let _ = w.press(10.0, 10.0)
+    assert w.drag(16.0, 4.0, 1.0) is .None
+    assert w.drag(17.0, 10.0, 1.01) == .Some(.DragFrom { x: 10.0, y: 10.0 })
+    assert w.drag(20.0, 10.0, 1.02) == .Some(.DragAt { x: 20.0, y: 10.0 })
+    assert w.drag(21.0, 10.0, 1.05) is .None && w.drag(22.0, 10.0, 1.11) is .Some(_)
+    w.drag_is(false, true)
+    assert w.drag(23.0, 10.0, 1.13) is .Some(_) && w.drag(24.0, 10.0, 1.135) is .None
+    assert w.release(24.0, 10.0) == (false, .Some(.DragOver { x: 24.0, y: 10.0 }))
+    assert w.drag(25.0, 10.0, 2.0) is .None
+}
+
+test "a drag of no interest is heard of no more, and a click is no drag" {
+    let w = Wire { rules: rules() }
+    let _ = w.press(10.0, 10.0)
+    let _ = w.drag(30.0, 10.0, 1.0)
+    w.drag_is(true, false)
+    assert w.drag(40.0, 10.0, 2.0) is .None && w.release(40.0, 10.0) == (false, .None)
+    let _ = w.press(10.0, 10.0)
+    assert w.release(10.0, 10.0) == (false, .None)
+    let quiet = Wire { rules: ClickRules { green: true } }
+    let _ = quiet.press(10.0, 10.0)
+    assert quiet.drag(90.0, 10.0, 1.0) is .None
+}
+
+test "a pull goes on while exactly its keys are held" {
+    let w = Wire { rules: rules() }
+    let keys = CONTROL | OPTION
+    assert w.hover(CONTROL, true, 5.0, 5.0) is .None && w.hover(keys | COMMAND, true, 5.0, 5.0) is .None
+    // Holding them is not enough, the pointer has to move.
+    assert w.hover(keys, false, 5.0, 5.0) is .None
+    assert w.hover(keys, true, 5.0, 5.0) == .Some(.PullBegan { serial: 1 })
+    assert w.hover(keys | SHIFT, true, 7.0, 5.0) is .None
+    assert w.pull(1) == .To { x: 7.0, y: 5.0, sizing: true } && w.pull(1) == .Still
+    assert w.hover(0, false, 0.0, 0.0) is .None && w.pull(1) == .Over
+    assert w.hover(keys, true, 9.0, 9.0) == .Some(.PullBegan { serial: 2 })
+    assert w.pull(1) == .Over && w.pull(2) == .To { x: 9.0, y: 9.0, sizing: false }
+    // Caps Lock and the bits of single keys make no difference.
+    assert w.hover(keys | 0x10040, true, 10.0, 9.0) is .None && w.pull(2) is .To { x: _, y: _, sizing: _ }
+    w.set_rules(ClickRules {})
+    assert w.pull(2) == .Over
+}
+
+test "a pulled window moves with the pointer, and is sized by its nearest corner" {
+    let f = box(100.0, 100.0, 400.0, 300.0)
+    assert Anchor.at(f, 150.0, 150.0, false).frame_at(160.0, 130.0) == .Some(box(110.0, 80.0, 400.0, 300.0))
+    let top_left = Anchor.at(f, 150.0, 150.0, true)
+    assert top_left.frame_at(160.0, 130.0) == .Some(box(110.0, 80.0, 390.0, 320.0))
+    assert Anchor.at(f, 450.0, 350.0, true).frame_at(470.0, 360.0) == .Some(box(100.0, 100.0, 420.0, 310.0))
+    assert Anchor.at(f, 450.0, 150.0, true).frame_at(460.0, 160.0) == .Some(box(100.0, 110.0, 410.0, 290.0))
+    // Not smaller than can be used.
+    assert top_left.frame_at(440.0, 150.0) is .None && top_left.frame_at(150.0, 380.0) is .None
+    assert top_left.is_stale(false) && !top_left.is_stale(true)
+}
+
+test "the green button fills the screen, and a second click puts the window back" {
+    let (g, d) = (Green {}, alone())
+    d.gap = 10.0
+    let was = box(100.5, 100.0, 500.0, 400.0)
+    let to = sure(g.click(d, at(1, was)))
+    assert to == box(10.0, 34.0, 1420.0, 856.0)
+    // The app rounded it a little.
+    assert g.click(d, at(1, box(12.0, 34.0, 1418.0, 852.0))) == .Some(was)
+    // A window that was full before Perch came stays.
+    assert g.click(d, at(2, to)) is .None
+}

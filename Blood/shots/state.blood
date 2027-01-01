@@ -1,0 +1,399 @@
+/// What the screenshots, the color picker and the camera mirror know, what can happen to them, and
+/// what they ask for.
+namespace shots
+
+@derive(Copy, Eq, Show)
+pub enum Win {
+    /// Over a whole display while an area or a window is chosen.
+    Cover { id: u32 }
+    /// The four modes to choose from.
+    Picker
+    /// The frame with the finished picture.
+    Hud
+    /// The line around the part that is captured while it scrolls, and the bar that goes with it.
+    Outline
+    Bar
+    /// A picture that is marked up.
+    Editor { id: u64 }
+}
+
+/// A finished picture. Its pixels lie in a box of the Mac half.
+@derive(Eq, Show)
+pub struct Shot {
+    /// 0 until `State.adopt` or an editor takes it.
+    pub id: u64 = 0
+    pub picture: world.Held = world.Held {}
+    /// In pixels.
+    pub w: u64 = 0
+    pub h: u64 = 0
+    /// Pixels to a point of the display it was taken on.
+    pub scale: f64 = 1.0
+    /// Where on the screen it was taken, in AppKit's system. A pin opens there.
+    pub at: Option<place.Rect> = .None
+    pub date: f64 = 0.0
+}
+
+pub fn Shot.wide(s: Shot) -> f64 { s.w.to_f64() / s.scale.max(0.01) }
+pub fn Shot.high(s: Shot) -> f64 { s.h.to_f64() / s.scale.max(0.01) }
+
+/// The picture of a whole display, without the tool's own windows.
+@derive(Copy, Eq, Show)
+pub struct Still { pub display: u32, pub picture: world.Held, pub w: u64, pub h: u64 }
+
+/// A window of another app, in AppKit's system.
+@derive(Copy, Eq, Show)
+pub struct Seen { pub id: u32, pub at: place.Rect }
+
+/// An area or a window is being chosen.
+@derive(Eq, Show)
+pub struct Choice {
+    /// A later choice has another number: what comes late for this one is dropped.
+    pub turn: u64 = 0
+    pub mode: Mode = .Area
+    /// The stills are being taken. The covers lie there already, so that no click and no scroll
+    /// reaches an app.
+    pub waits: bool = false
+    pub stills: Vec<Still> = []
+    /// The one in front comes first.
+    pub windows: Vec<Seen> = []
+    /// The display the pointer is on, where an area began and where the pointer is, in points from the
+    /// display's top left.
+    pub on: u32 = 0
+    pub from: Option<place.Point> = .None
+    pub to: place.Point = place.Point {}
+}
+
+/// A part of the screen is captured while the person scrolls it.
+@derive(Eq, Show)
+pub struct Scroll {
+    pub turn: u64 = 0
+    pub display: place.Display = place.Display {}
+    /// The part, from the display's top left and in AppKit's system.
+    pub area: place.Rect = place.Rect {}
+    pub at: place.Rect = place.Rect {}
+    pub status: str = "Scroll down slowly"
+    pub pixels: u64 = 0
+    pub lost: bool = false
+    /// A picture is being taken. There is one at a time.
+    pub working: bool = false
+    /// The pictures are being joined.
+    pub over: bool = false
+}
+
+/// How far the frame was pulled from its place.
+@derive(Eq, Show)
+pub struct Pull { pub from: place.Point, pub by: place.Point = place.Point {}, pub moments: Vec<Moment> = [] }
+
+/// The frame with the finished picture.
+@derive(Eq, Show)
+pub struct Hud {
+    pub shot: Shot
+    /// Counts the frames, so that the end of an old one leaves a newer one alone.
+    pub flight: u64 = 0
+    pub at: place.Rect = place.Rect {}
+    /// It is in sight or comes, and not on its way out. `thrown`: it goes the way it was pulled.
+    pub shown: bool = true
+    pub thrown: bool = false
+    pub note: Option<str> = .None
+    pub hovering: bool = false
+    pub pull: Option<Pull> = .None
+    /// When it goes, or is gone.
+    pub due: f64 = 0.0
+}
+
+/// What follows once a marked picture is drawn.
+@derive(Copy, Eq, Show)
+pub enum Then { Copy, Save, Pin, Keep }
+
+/// A window for marking up.
+@derive(Eq, Show)
+pub struct Editor {
+    pub id: u64
+    pub shot: Shot
+    pub sheet: Sheet
+    pub at: place.Rect = place.Rect {}
+    /// The picture in squares, for the parts that are made unreadable.
+    pub mosaic: Option<world.Held> = .None
+    pub mosaic_asked: bool = false
+    /// Where the button went down, while it is down.
+    pub press: Option<Spot> = .None
+    pub note: Option<(str, f64)> = .None
+    pub making: bool = false
+}
+
+/// For whom a picture is saved.
+@derive(Copy, Eq, Show)
+pub enum From { Hud { flight: u64 }, Pin, Editor { id: u64 } }
+
+/// What came of switching on the camera.
+@derive(Copy, Eq, Show)
+pub enum Camera { Open, NotAllowed, Missing }
+
+/// What the page of the settings shows of macOS. Read while it is in sight.
+@derive(Eq, Show)
+pub struct Facts {
+    pub may_see: bool = true
+    /// macOS still has one of the tool's keys.
+    pub held: bool = false
+    /// Apple's own keys for screenshots are all there.
+    pub apples: bool = true
+    /// The folder pictures are saved to now.
+    pub folder: str = ""
+}
+
+pub struct State {
+    pub on: bool = false
+    /// The latest picture.
+    pub last: Option<Shot> = .None
+    /// A picture is being taken, or the person is asked for the permission.
+    pub busy: bool = false
+    pub choice: Option<Choice> = .None
+    /// Goes up each time a choice ends.
+    pub turn: u64 = 0
+    /// The display whose mode picker is open, and where it stands.
+    pub picker: Option<place.Rect> = .None
+    pub scroll: Option<Scroll> = .None
+    pub hud: Option<Hud> = .None
+    pub flight: u64 = 0
+    pub editors: Vec<Editor> = []
+    pub next: u64 = 1
+    /// Goes up when words are about to be typed on a picture: the field `words_id` names takes the keys.
+    pub focus: u64 = 0
+    /// Windows that have their level and their look.
+    pub dressed: Vec<Win> = []
+    /// A picture that is taken after a moment, once the settings have stepped aside.
+    pub soon: Option<(Mode, f64)> = .None
+    /// When old screenshots are put away next.
+    pub archive_at: f64 = 0.0
+    /// When pictures that nobody shows any more can go.
+    pub sweep_at: f64 = 0.0
+    pub picking: bool = false
+    /// The camera mirror is open, or is being opened.
+    pub mirror: bool = false
+    pub opening: bool = false
+    /// The page of the settings is in sight, and what it shows.
+    pub pane: bool = false
+    pub facts: Facts = Facts {}
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    Tick
+    Nothing
+    /// Takes a picture, if the tool is on.
+    Take { mode: Mode }
+    TakeSoon { mode: Mode }
+    /// Whether Perch may see the screen.
+    May { mode: Mode, yes: bool, at: place.Point }
+    AllowScreen
+    /// A window has its level and its look.
+    Dressed(Win)
+    Stills { turn: u64, stills: Vec<Still> }
+    Windows { turn: u64, windows: Vec<Seen> }
+    /// The button went down on a display, the pointer moved, and the button is up.
+    From { display: u32, x: f64, y: f64 }
+    To { x: f64, y: f64 }
+    Drop
+    /// The pointer moved over a display on which a window is chosen.
+    Over { display: u32, x: f64, y: f64 }
+    Point { display: u32, x: f64, y: f64 }
+    Cancel
+    /// A picture was taken, or not.
+    Took { shot: Option<Shot> }
+    Picker
+    /// Where the pointer is: the picker opens on that display.
+    PickerAt { at: place.Point }
+    HidePicker
+    /// Another window has the keys.
+    PickerLeft
+    ScrollTick
+    /// A picture of the part was compared with the last one. None: it could not be taken.
+    Rowed { turn: u64, high: u64, step: Option<Step> }
+    ScrollDone
+    ScrollCancel
+    Joined { turn: u64, shot: Option<Shot> }
+    /// What the buttons of the frame do.
+    HudCopy
+    HudSave
+    HudAnnotate
+    HudPin
+    HudRead
+    HudHover { on: bool }
+    /// The frame is pulled, and let go. Where the pointer is comes with `HudAt`.
+    HudPull
+    HudLet
+    HudAt { at: place.Point, over: bool, now: f64 }
+    /// A picture was written to the disk, or not.
+    Saved { from: From, folder: str, name: Option<str> }
+    OwnCopy { count: i64 }
+    /// A picture lies in the folder of the clips under this name.
+    Stored { name: str }
+    Lines { lines: Vec<str> }
+    PinLast
+    /// What the menu of a pin does.
+    PinCopy { shot: Shot }
+    PinSave { shot: Shot }
+    PinAnnotate { shot: Shot }
+    /// Opens a picture for marking up.
+    Annotate { shot: Shot }
+    Tool { id: u64, tool: Tool }
+    Ink { id: u64, color: u64 }
+    Draw { id: u64, first: Spot, now: Spot }
+    DrawEnd { id: u64, last: Spot }
+    DrawOff { id: u64 }
+    Words { id: u64, text: str }
+    WordsDone { id: u64 }
+    Undo { id: u64 }
+    EditorEsc { id: u64 }
+    CloseEditor { id: u64 }
+    Make { id: u64, then: Then }
+    Made { id: u64, then: Then, shot: Option<Shot> }
+    Mosaic { id: u64, picture: world.Held }
+    PickColor
+    Picked { hex: Option<str> }
+    CopyColor { hex: str }
+    ColorAs { form: ColorForm }
+    Camera
+    Filmed(Camera)
+    CameraMenu
+    CameraSide { side: f64 }
+    CameraRound
+    CloseCamera
+    OpenLatest
+    /// The newest screenshot on the disk, and the same as a picture when it is for the editor.
+    Latest { path: Option<str> }
+    Read { path: str, shot: Option<Shot> }
+    Pane { on: bool }
+    Facts(Facts)
+    Guide
+    KeyboardSettings
+    /// How the latest screenshot is opened.
+    LatestMenu
+    ChooseFolder
+    Folder { path: str }
+    SetKeys { key: Key, combo: Option<launcher.Combo> }
+    /// Turns the whole tool on or off, which the settings do: they explain the permission.
+    Turn { on: bool }
+    Ask(world.Ask)
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    /// Turns a switch of the settings, which explains the permission it needs.
+    Turn { id: str, on: bool }
+    /// A picture in the folder of the clips belongs into their history.
+    Kept { name: str }
+    /// Lines found in a picture, for the clipboard and its history.
+    Text { lines: Vec<str> }
+    /// The window of the settings leaves the screen.
+    StepAside
+    MaySee { mode: Mode }
+    AllowScreen
+    MayPick
+    /// Takes a still of each display, with its scale, without the tool's windows and the pointer.
+    Freeze { turn: u64, displays: Vec<(u32, f64)> }
+    ListWindows { turn: u64 }
+    /// A picture of a display, or of a part of it. `waits`: a moment for the covers to leave the
+    /// screen. `hide`: the tool's own windows are left out.
+    Shoot { display: u32, area: Option<place.Rect>, scale: f64, at: Option<place.Rect>, waits: bool, hide: bool, pointer: bool }
+    ShootWindow { id: u32, scale: f64, at: place.Rect }
+    /// Cuts a part out of a still.
+    Cut { picture: world.Held, part: place.Rect, scale: f64, at: place.Rect }
+    Scroll { turn: u64, display: u32, area: place.Rect, scale: f64, pointer: bool }
+    /// Joins what was captured, or throws it away.
+    Join { turn: u64, scale: f64 }
+    DropScroll { turn: u64 }
+    Copy { picture: world.Held, scale: f64 }
+    Save { shot: Shot, folder: str, from: From }
+    Keep { picture: world.Held, scale: f64 }
+    ReadText { picture: world.Held }
+    Pin { shot: Shot }
+    /// Where the pointer is, and whether the button is down. `over`: the frame was let go.
+    WherePointer { over: bool }
+    /// Moves the window of the frame. `seconds` 0 is at once. `home`: with the swing of a spring.
+    MoveHud { to: place.Rect, alpha: f64, seconds: f64, home: bool }
+    /// The picture in squares.
+    Pixelate { id: u64, picture: world.Held }
+    Make { id: u64, then: Then, shot: Shot, sheet: Sheet }
+    PickColor
+    OpenCamera
+    CloseCamera
+    FindLatest { folder: str }
+    ReadFile { path: str, scale: f64 }
+    QuickLook { path: str }
+    Archive { folder: str, before: f64 }
+    LookFacts
+    ChooseFolder { start: str }
+}
+
+pub fn State.cover(s: State, id: u32) -> Option<Still> {
+    let .Some(c) = s.choice else { return .None }
+    for one in c.stills { if one.display == id { return .Some(one) } }
+    .None
+}
+
+/// The area as it stands, in points from the top left of its display.
+pub fn Choice.area(c: Choice, displays: [place.Display]) -> Option<place.Rect> {
+    let .Some(a) = c.from else { return .None }
+    for d in displays { if d.id == c.on { return .Some(chosen_area(a, c.to, d)) } }
+    .None
+}
+
+/// The window under a point of the screen.
+pub fn Choice.window_at(c: Choice, x: f64, y: f64) -> Option<Seen> {
+    for one in c.windows { if one.at.holds(x, y) { return .Some(one) } }
+    .None
+}
+
+/// What the cover of a display says while nothing is drawn. `over`: a window lies under the pointer.
+pub fn Choice.hint(c: Choice, over: bool) -> str {
+    if c.waits { return "" }
+    match c.mode {
+        .Window => if over { "Click to capture" } else { "Point at a window · Esc cancels" }
+        .Scrolling => "Drag over the part that scrolls · Esc cancels"
+        _ => "Drag to capture · Esc cancels"
+    }
+}
+
+pub fn State.editor(s: State, id: u64) -> Option<Editor> {
+    for e in s.editors { if e.id == id { return .Some(e.clone()) } }
+    .None
+}
+
+pub fn State.is_dressed(s: State, win: Win) -> bool { s.dressed.any({ one => one == win }) }
+
+/// The numbers of the pictures this part still needs. What a pin shows is known to the Mac half.
+pub fn State.needed(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.last is .Some(shot) { out.push(shot.picture.number) }
+    if s.hud is .Some(h) { out.push(h.shot.picture.number) }
+    if s.choice is .Some(c) { for one in c.stills { out.push(one.picture.number) } }
+    for e in s.editors {
+        out.push(e.shot.picture.number)
+        if e.mosaic is .Some(one) { out.push(one.number) }
+    }
+    out
+}
+
+/// When something of this part is due that no other message brings.
+pub fn State.next_at(s: State) -> Option<f64> {
+    let out: Option<f64> = .None
+    let times: Vec<f64> = [s.archive_at, s.sweep_at, if s.hud is .Some(h) { h.due } else { 0.0 }, if s.soon is .Some(one) { one.1 } else { 0.0 }]
+    for e in s.editors { if e.note is .Some(n) { times.push(n.1) } }
+    for at in times { if at != 0.0 && (if out is .Some(o) { at < o } else { true }) { out = .Some(at) } }
+    out
+}
+
+/// The side of the camera's picture, and whether it is round.
+pub fn camera_side(p: prefs.Table) -> f64 {
+    let side = p.number(CAMERA_SIDE)
+    if side < 120.0 { CAMERA_SIDE.fallback } else { side }
+}
+pub fn camera_round(p: prefs.Table) -> bool { !p.flag(CAMERA_SQUARE) }
+
+pub const CAMERA_SIDE: prefs.Number = prefs.Number { key: "camera.side", fallback: 220.0 }
+pub const CAMERA_SQUARE: prefs.Flag = prefs.Flag { key: "camera.square", fallback: false }

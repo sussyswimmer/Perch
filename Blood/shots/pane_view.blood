@@ -1,0 +1,204 @@
+/// The page of the screenshots in the settings, and the page of the colors in the menu bar's panel.
+namespace shots
+
+priv const CARD: film.Ground = film.RAISED
+
+/// Ways to open the latest screenshot: how each is saved, and its name.
+pub const WAYS: [(str, str); 3] = [("editor", "The editor"), ("quicklook", "Quick Look"), ("app", "Its app")]
+
+pub fn way_title(p: prefs.Table) -> str {
+    let id = p.word(prefs.SHOTS_OPEN_LATEST)
+    for one in WAYS { if one.0 == id { return one.1.clone() } }
+    id
+}
+
+fn latest_menu(p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let id = p.word(prefs.SHOTS_OPEN_LATEST)
+    [film.checked(one.1, one.0 == id, Msg.Ask(.Set(prefs.word(prefs.SHOTS_OPEN_LATEST, one.0)))) for one in WAYS]
+}
+
+pub fn days_text(days: f64) -> str { "${days.round().to_i64()} days" }
+
+/// The page "screenshots". `turn` switches a feature by its id in the list of all switches, and asks for
+/// what it needs. `recorder` draws the field that records a key under the id it gets, and `warnings` is
+/// what there is to say about a key.
+pub fn pane<M: std.Storable>(
+    _id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M,
+    recorder: |str, Option<launcher.Combo>, mut ui.View<M>| -> (), warnings: |str, launcher.Combo| -> Vec<str>
+) {
+    let on = p.flag(prefs.SHOTS_ENABLED)
+    film.form(mut v, "form") { mut v =>
+        film.card(mut v, "tool", "Screenshot Tool", { mut v =>
+            film.toggle_row(mut v, "on", "Use Perch for screenshots", "", on, turn("shots", !on))
+            state_lines(s, on, mut v, { move m => wrap(move m) })
+        })
+        if on || w.demo {
+            film.card(mut v, "keys", "Keys", { mut v =>
+                for i in 0..KEYS.len() { key_row(KEYS[i], combo(p, KEYS[i]), mut v, { id, c, mut v => recorder(id, c, mut v) }, { id, c => warnings(id, c) }) }
+            })
+            film.card(mut v, "take", "Take One", { mut v =>
+                film.plain_row(mut v, "modes") { mut v =>
+                    for m in MODES { film.button(mut v, m.id(), m.title(), CARD, film.ButtonSpec { symbol: m.symbol() }, wrap(.TakeSoon { mode: m })) }
+                }
+            })
+            film.card(mut v, "area", "Area", { mut v => flag_row(mut v, "freeze", "Freeze the screen while choosing", "", p, prefs.SHOTS_FREEZE, { move m => wrap(move m) }) })
+            film.card(mut v, "afterwards", "Afterwards", { mut v =>
+                flag_row(mut v, "history", "Keep every capture in the clipboard history", if p.flag(prefs.CLIPS_ENABLED) { "" } else { "Clipboard history is off" }, p, prefs.SHOTS_HISTORY, { move m => wrap(move m) })
+                let path = middle_cut(mut v, short_path(s.facts.folder, w.home), 11.0, if p.word(prefs.SHOTS_FOLDER) == "" { 380.0 } else { 230.0 })
+                film.row(mut v, "folder", "Save goes to", path) { mut v =>
+                    if p.word(prefs.SHOTS_FOLDER) != "" { film.button(mut v, "system", "Use the macOS Folder", CARD, film.ButtonSpec {}, wrap(.Folder { path: "" })) }
+                    film.button(mut v, "choose", "Choose…", CARD, film.ButtonSpec {}, wrap(.ChooseFolder))
+                }
+            })
+            film.card(mut v, "more", "More", { mut v =>
+                for (id, flag) in [("tool.shotsAutoEdit", prefs.SHOTS_AUTO_EDIT), ("tool.shotsPointer", prefs.SHOTS_POINTER), ("tool.shotsArchive", prefs.SHOTS_ARCHIVE)] {
+                    let is_on = p.flag(flag)
+                    film.toggle_row(mut v, id, more_title(id), "", is_on, turn(id, !is_on))
+                }
+                if p.flag(prefs.SHOTS_ARCHIVE) {
+                    let days = p.number(prefs.SHOTS_ARCHIVE_DAYS)
+                    film.slider_row(mut v, "days", "Older than", "", days, days_text(days), film.Scale { min: 1.0, max: 90.0 }, { x => wrap(.Ask(.Set(prefs.number(prefs.SHOTS_ARCHIVE_DAYS, x)))) })
+                }
+                film.choice_row(mut v, "latest", "Open Latest Screenshot opens it in", "", way_title(p), wrap(.LatestMenu))
+            })
+        }
+    }
+}
+
+/// A key with its recorder, and what there is to say about it.
+priv fn key_row<M: std.Storable>(k: Key, keys: Option<launcher.Combo>, mut v: ui.View<M>, recorder: |str, Option<launcher.Combo>, mut ui.View<M>| -> (), warnings: |str, launcher.Combo| -> Vec<str>) {
+    film.row(mut v, k.name(), k.title(), "") { mut v => recorder(key_id(k), keys, mut v) }
+    let .Some(c) = keys else { return }
+    let said = warnings(key_id(k), c)
+    for i in 0..said.len() { film.plain_row(mut v, "${k.name()} note $i") { mut v => told(mut v, "line", said[i], true) } }
+}
+
+/// The name of a key in the list of all keys.
+pub fn key_id(k: Key) -> str { "shot.${k.name()}" }
+
+priv fn more_title(id: str) -> str {
+    match id {
+        "tool.shotsAutoEdit" => "Open the editor after each capture"
+        "tool.shotsPointer" => "Pointer in screenshots"
+        _ => "Move old screenshots into a folder"
+    }
+}
+
+priv fn flag_row<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, caption: str, p: prefs.Table, flag: prefs.Flag, wrap: |move Msg| -> M) {
+    let on = p.flag(flag)
+    film.toggle_row(mut v, key, title, caption, on, wrap(.Ask(.Set(prefs.turn(flag, !on)))))
+}
+
+/// What stands between the tool and its work.
+priv fn state_lines<M: std.Storable>(s: State, on: bool, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if on {
+        if !s.facts.may_see { line_row(mut v, "permission", "Needs Screen Recording", "Allow Screen Recording…", wrap(.AllowScreen)) }
+        if s.facts.held { line_row(mut v, "held", "Some of these keys are still taken by macOS", "Hand the Keys Over…", wrap(.Guide)) }
+    } else if !s.facts.apples {
+        line_row(mut v, "apples", "Apple’s screenshot keys are off in System Settings", "Open Keyboard Settings", wrap(.KeyboardSettings))
+    }
+}
+
+priv fn line_row<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, action: str, move msg: M) {
+    let g = film.open_row(mut v, key)
+    told(mut v, "state", text, true)
+    film.button(mut v, "button", action, CARD, film.ButtonSpec {}, move msg)
+    v.end(move g)
+}
+
+/// A line that explains something, or one that warns.
+priv fn told<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, warns: bool) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        film.symbol(mut v, "symbol", if warns { "exclamationmark.triangle.fill" } else { "info.circle" }, 10.5, CARD, if warns { 1.0 } else { film.SECONDARY })
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(CARD.ink(film.INK, film.SECONDARY)), font: film.type_of(11.5) }))
+    }
+}
+
+/// A path on one line, without its middle when it is too long.
+priv fn middle_cut<M: std.Storable>(mut v: ui.View<M>, text: str, size: f32, room: f32) -> str {
+    let font = film.type_of(size)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 2000 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    let n = cuts.len() - 1
+    for gone in 1..n {
+        let (left, right) = ((n - gone + 1) / 2, n - (n - gone) / 2)
+        let out = "${text[0..cuts[left]]}…${text[cuts[right]..text.len()]}"
+        if v.measure_text(out, font) <= room { return out }
+    }
+    "…"
+}
+
+/// The page "colors" of the panel: 336 points wide and as high as it needs to be.
+pub fn colors_page<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("colors page", { move m => wrap(move m) }, { mut v => colors_view(p, mut v) })
+}
+
+/// What the page wants to be tall.
+pub fn colors_page_height(p: prefs.Table) -> f64 {
+    let rows = ((recent_colors(p).len() + 5) / 6).to_f64()
+    34.0 + 12.0 + 22.0 + 28.0 + 12.0 + 22.0 + if rows == 0.0 { 34.0 } else { 20.0 + rows * 34.0 + (rows - 1.0) * 6.0 }
+}
+
+priv fn colors_view(p: prefs.Table, mut v: ui.View<Msg>) {
+    let form = color_form(p)
+    let on = film.GROUND
+    v.col("colors", ui.Box { w: pt(336.0), h: .Hug, gap: 12.0 }) { mut v =>
+        let g = v.open_row("pick", ui.Box { w: .Fill, h: pt(34.0), gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(film.paint(film.INK)), hover_bg: .Some(on.ink(film.INK, 0.92)), radius: film.RADIUS_M, squircle: true, pressed_opacity: .Some(0.7), transition: film.ease() }) })
+        v.icon_styled("symbol", "eyedropper.halffull", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 3u8, pt_size: 11.0 }, v.style(ui.Style { color: .Some(film.paint(film.ON_INK)) }))
+        v.text("title", "Pick a color from the screen", v.style(ui.Style { color: .Some(film.paint(film.ON_INK)), font: film.type_of(12.0, .Semibold) }))
+        v.end(move g)
+        v.on_click(.PickColor)
+        v.describe_label("Pick a color from the screen")
+        headed(mut v, "forms", "Copy as") { mut v =>
+            v.row("row", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v => for f in COLOR_FORMS { form_button(mut v, f, f == form) } }
+        }
+        headed(mut v, "recent", "Picked last") { mut v =>
+            let all = recent_colors(p)
+            v.col("card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: v.style(film.pane_style(CARD, film.RADIUS_L, ui.Insets.all(10.0))) }) { mut v =>
+                if all.is_empty() {
+                    v.row("none", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        film.symbol(mut v, "symbol", "paintpalette", 11.0, CARD, film.SECONDARY)
+                        film.words(mut v, "text", "No colors yet", 11.0, CARD, film.SECONDARY)
+                    }
+                }
+                for r in 0..(all.len() + 5) / 6 {
+                    v.row("row $r", ui.Box { w: .Fill, h: pt(34.0), gap: 6.0 }) { mut v =>
+                        for i in r * 6..std.num.min(r * 6 + 6, all.len()) { swatch(mut v, all[i], i, form) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn headed(mut v: ui.View<Msg>, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => film.label(mut v, "label", title, film.GROUND) }
+        body(mut v)
+    }
+}
+
+priv fn form_button(mut v: ui.View<Msg>, f: ColorForm, chosen: bool) {
+    let on = film.GROUND
+    let base = ui.Style { radius: film.RADIUS_M, squircle: true, border_w: 1.0, transition: film.ease() }
+    let look = if chosen { ui.Style { bg: .Some(on.white(film.SELECTED)), border: .Some(on.white(film.STRONG)), ..base } } else {
+        ui.Style { bg: .Some(film.RAISED.fill()), hover_bg: .Some(on.white(film.HOVER)), pressed_bg: .Some(on.white(film.SELECTED)), border: .Some(on.white(film.HAIRLINE)), hover_border: .Some(on.white(film.STRONG)), ..base }
+    }
+    let g = v.open_row(f.id(), ui.Box { w: .Fill, h: pt(28.0), align: .Center, justify: .Center, style: v.style(look) })
+    v.text("title", f.title(), v.style(ui.Style { color: .Some(film.paint(film.INK)), font: film.type_of(11.0, .Medium) }))
+    v.end(move g)
+    v.on_click(.ColorAs { form: f })
+    v.describe_radio(chosen)
+    v.describe_label(f.title())
+}
+
+priv fn swatch(mut v: ui.View<Msg>, hex: str, i: u64, form: ColorForm) {
+    // Six to a row, in what the card leaves of 336 points.
+    let wide = (336.0 - 20.0 - 30.0) / 6.0
+    let text = color_text(hex, form)
+    v.row("swatch $i", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(layout.Rgb.hex(hex))), radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(CARD.white(film.STRONG)) }), ..sized(wide, 34.0) }) { mut _v => {} }
+    v.on_click(.CopyColor { hex: hex.clone() })
+    film.tip(mut v, text)
+    v.describe_label("Copy $text")
+}

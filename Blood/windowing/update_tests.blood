@@ -1,0 +1,765 @@
+/// The whole feature on a made-up Mac: windows that do what they are told, and a clock.
+namespace windowing
+
+pub struct Bench {
+    s: State = State {}
+    w: world.World
+    p: prefs.Table
+    log: Vec<str> = []
+    windows: Vec<Window> = []
+    /// The window with the keys, or 0.
+    front: u64 = 1
+    trusted: bool = true
+    edge: bool = false
+    mouse: place.Point = place.Point { x: 700.0, y: 400.0 }
+    /// Glides wait until `land`.
+    slow: bool = false
+    flying: Vec<Window> = []
+    /// Questions for the window of the ring wait until `find`.
+    late: bool = false
+    asked: i64 = 0
+    shift: bool = false
+}
+
+fn bench() -> Bench {
+    let w = world.World.new(1000.0)
+    w.displays = alone().all
+    w.front = 5
+    w.apps = [app(5, "com.five"), app(6, "com.six"), app(99, "dev.perch")]
+    let b = Bench { w: move w, p: prefs.Table.new(), windows: [at(1, box(200.0, 150.0, 600.0, 400.0)), at(2, box(300.0, 200.0, 500.0, 300.0))] }
+    b.windows[0].pid = 5
+    b.windows[1].pid = 6
+    b.tell(.News(.Started))
+    b.log = []
+    b
+}
+
+fn Bench.tell(mut b: Bench, move msg: Msg) {
+    let out: Vec<Ask> = []
+    update(mut b.s, move msg, b.p, b.w, mut out)
+    for a in move out { b.take(move a) }
+}
+
+priv fn Bench.say(mut b: Bench, text: str) { b.log.push(text.clone()) }
+
+fn Bench.window(b: Bench, key: u64) -> Option<Window> { b.windows.find({ x => x.key == key }) }
+
+fn Bench.frame(b: Bench, key: u64) -> place.Rect { if b.window(key) is .Some(x) { x.frame } else { place.Rect {} } }
+
+fn Bench.put(mut b: Bench, key: u64, to: place.Rect) { for i in 0..b.windows.len() { if b.windows[i].key == key { b.windows[i].frame = to } } }
+
+/// The glides arrive.
+fn Bench.land(mut b: Bench) {
+    let all = b.flying.clone()
+    b.flying = []
+    for f in all {
+        b.put(f.key, f.frame)
+        b.tell(.Landed { key: f.key, to: f.frame, took: f.frame })
+    }
+}
+
+fn Bench.find(mut b: Bench) { b.tell(.RingOn { hold: b.asked, window: b.window(b.front), x: b.mouse.x, y: b.mouse.y }) }
+
+priv fn Bench.take(mut b: Bench, move a: Ask) {
+    match move a {
+        .Shared(shared) => match shared {
+            .Set(change) => {
+                b.log.push(match change { .Put { key, value: _ } => "set ${key}", .Forget { key } => "forget ${key}" })
+                b.p.apply(change.clone())
+                b.tell(.News(.Settings))
+            }
+            .Tell { source: _, symbol: _, title, detail: _, seconds: _ } => b.log.push("tell ${title}")
+            .OpenApp { path, bundle_id: _ } => b.log.push("open ${path}")
+            .Settings { pane } => b.log.push("settings ${pane}")
+            .OpenAddress(text) => b.log.push("address ${text}")
+            _ => b.log.push("other")
+        }
+        .Question(q) => b.log.push("ask ${q.title}")
+        .Beep => b.say("beep")
+        .Tick => b.say("tick")
+        .Find { who, order } => {
+            let key = match who { .Front => b.front, .Known(k) => k }
+            let found: Found = if !b.trusted { .NoAccess } else if b.window(key) is .Some(win) { .Window(win) } else { .Nothing }
+            b.tell(.Found { order, found })
+        }
+        .Move { key, from: _, to, animated, fps: _ } => {
+            b.log.push("${if animated { "glide" } else { "move" }} ${key}")
+            if b.flying.any({ f => f.key == key }) { b.flying.retain({ f => f.key != key }) }
+            b.flying.push(at(key, to))
+            if !b.slow { b.land() }
+        }
+        .Put { key, to } => { b.log.push("put ${key}"); b.put(key, to) }
+        .SetFull { key, on } => b.log.push("full ${key} ${on}")
+        .Minimize { key } => b.log.push("minimize ${key}")
+        .HideApp { pid } => b.log.push("hide ${pid}")
+        .Raise { key, pid: _, front } => b.log.push("raise ${key} ${front}")
+        .Activate { pid } => b.log.push("activate ${pid}")
+        .ActivateOther { pid } => b.log.push("another ${pid}")
+        .RingFind { hold, under } => {
+            b.asked = hold
+            if under { b.say("under") }
+            if !b.late { b.find() }
+        }
+        .RingAbandon { hold } => b.log.push("abandon ${hold}")
+        .RingShown(on) => b.log.push("gate ${on}")
+        .Follow(on) => b.log.push("follow ${on}")
+        .DragWindow { x, y } => { let hit = b.windows.find({ win => win.frame.holds(x, y) }); b.tell(.DragWindow(hit)) }
+        .DragFrame { key } => { let f: Option<place.Rect> = if b.window(key) is .Some(x) { .Some(x.frame) } else { .None }; b.tell(.DragFrame(f)) }
+        .DragIs { over, moving } => b.log.push("drag over ${over} moving ${moving}")
+        .StashAt { key, out } => if b.window(key) is .Some(x) { b.tell(.StashAt { key, out, frame: x.frame }) } else { b.tell(.Gone { key }) }
+        .Recover(all) => { b.log.push("recover ${all.len()}"); b.tell(.Recovered) }
+        .Release(all) => {
+            b.log.push("release ${all.len()}")
+            for e in all { b.put(e.key, e.shown); b.tell(.Landed { key: e.key, to: e.shown, took: e.shown }) }
+        }
+        .LastBack => {
+            // Killed from here on, Perch would still find them by the file.
+            b.log.push(if b.p.json(STASHED) is .None { "back without a file" } else { "back" })
+            for e in b.s.last_back() { b.put(e.key, e.shown) }
+        }
+        .Tidy(t) => b.log.push("tidy ${t.command().id}")
+        .LastLook { pid } => b.log.push("last look ${pid}")
+        .ComeBack { pid, every } => b.log.push("come back ${pid} ${every}")
+        .DockFacts { click, other } => { let there = other != ""; b.tell(.DockFacts { click: move click, shift: b.shift, other: there }) }
+        .DockTile { click: _, rules: _, front } => b.log.push("tile ${front}")
+        .DockMiddle { pid, how } => b.log.push("middle ${pid} ${how == .Quit}")
+        .NewWindow { pid } => b.log.push("new window ${pid}")
+        .Look => b.tell(.May(May { trusted: b.trusted, edge: Edge { exists: true, on: b.edge }, mine: 99 }))
+        .AllowControl => b.say("allow control")
+        .SetEdge(on) => { b.log.push("edge ${on}"); b.edge = on }
+        .PickApp { key } => b.log.push("pick ${key}")
+        .Menu(all) => b.log.push("menu ${all.len()}")
+        .ReadKeys => b.tell(.Typed(launcher.Keyboard.us()))
+        .Names(ids) => b.tell(.Names([Named { id: id.clone(), name: id.clone(), path: "" } for id in ids]))
+    }
+}
+
+fn Bench.pass(mut b: Bench, seconds: f64) {
+    let end = b.w.here.now + seconds
+    while b.w.here.now < end - 0.0001 {
+        b.w.here.now += 0.01
+        if b.s.alarm.at != 0.0 && b.w.here.now >= b.s.alarm.at { b.tell(.Due) }
+    }
+}
+
+/// What was asked for since the last time.
+fn Bench.did(mut b: Bench) -> Vec<str> {
+    let out = b.log.clone()
+    b.log = []
+    out
+}
+
+fn Bench.point_at(mut b: Bench, x: f64, y: f64) {
+    b.w.pointer = place.Point { x, y }
+    b.tell(.News(.Pointer))
+}
+
+priv const WIDE: f64 = 1440.0
+
+test "an action moves the window in front, and undo puts it back exactly" {
+    let b = bench()
+    let was = b.frame(1)
+    b.tell(.Act(.Left))
+    assert b.did() == ["glide 1"] && b.frame(1) == box(0.0, 24.0, 720.0, 876.0)
+    b.tell(.Act(.TopRight))
+    b.tell(.Act(.Undo))
+    assert b.frame(1) == box(0.0, 24.0, 720.0, 876.0)
+    b.tell(.Act(.Undo))
+    assert b.frame(1) == was
+    let _ = b.did()
+    // There is nothing left to undo.
+    b.tell(.Act(.Undo))
+    assert b.did() == ["beep"] && b.frame(1) == was
+}
+
+test "without permission an action says so and moves nothing" {
+    let b = bench()
+    b.trusted = false
+    b.tell(.Act(.Left))
+    assert b.did() == ["tell Moving windows needs Accessibility"]
+    b.trusted = true
+    b.front = 0
+    b.tell(.Act(.Left))
+    assert b.did() == ["beep"]
+}
+
+test "a window in full screen is not placed, but leaves full screen" {
+    let b = bench()
+    b.windows[0].full = true
+    b.tell(.Act(.Left))
+    b.tell(.Act(.StashLeft))
+    assert b.did() == ["beep", "beep"]
+    b.tell(.Act(.FullScreen))
+    b.windows[0].full = false
+    b.tell(.Act(.FullScreen))
+    b.tell(.Act(.Minimize))
+    b.tell(.Act(.Hide))
+    assert b.did() == ["full 1 false", "full 1 true", "minimize 1", "hide 5"]
+}
+
+test "windows glide only when the settings and the Mac want it" {
+    let b = bench()
+    b.w.still = true
+    b.tell(.Act(.Left))
+    b.w.still = false
+    b.p.set_flag(prefs.TILING_ANIMATE, false)
+    b.tell(.Act(.Right))
+    assert b.did() == ["move 1", "move 1"]
+}
+
+test "an action during a glide starts from where the glide goes" {
+    let b = bench()
+    b.slow = true
+    b.tell(.Act(.Left))
+    b.tell(.Act(.Top))
+    b.tell(.Act(.Undo))
+    b.land()
+    assert b.frame(1) == box(0.0, 24.0, 720.0, 876.0)
+}
+
+test "ids of the launcher" {
+    assert act("tile.left") is .Some(m) && m is .Act(a) && a == .Left
+    assert act("tweak.hideall") is .Some(m) && m is .Tidy(t) && t == .HideAll
+    assert act("tile.") is .None && act("left") is .None && act("tweak.nothing") is .None && act("") is .None
+    for a in Action.values() { assert act("tile.${a.id()}") is .Some(_) }
+}
+
+test "a command that reaches into other apps asks for permission first" {
+    let b = bench()
+    b.trusted = false
+    b.tell(.Look)
+    b.s.may.trusted = false
+    b.tell(.Tidy(.MinimizeAll))
+    b.tell(.Tidy(.HideAll))
+    assert b.did() == ["ask Perch needs Accessibility for this", "tidy hideall"]
+}
+
+// The ring.
+
+priv fn Bench.hold(mut b: Bench) { b.tell(.RingPressed { hold: 3 }) }
+
+priv fn Bench.move_to(mut b: Bench, dx: f64, dy: f64) { b.tell(.Pointer { x: 700.0 + dx, y: 400.0 + dy }) }
+
+test "a short hold does nothing" {
+    let b = bench()
+    b.hold()
+    b.pass(0.1)
+    b.tell(.Ring(.Released { commit: true }))
+    b.pass(1.0)
+    assert b.did() == [] && !b.s.ring.shown
+}
+
+test "the ring opens, the pointer chooses, letting go acts" {
+    let b = bench()
+    b.hold()
+    b.pass(0.2)
+    assert b.s.ring.shown && b.s.ring.selection == .Some(.Maximize) && b.s.ring.angle is .None
+    // No tick when it opens.
+    assert b.did() == ["gate true", "follow true"]
+    b.move_to(-40.0, 2.0)
+    assert b.s.ring.selection == .Some(.Left) && b.did() == ["tick"]
+    assert b.s.preview.shown && b.s.preview.rect == box(0.0, 24.0, 720.0, 876.0)
+    b.move_to(-41.0, 3.0)
+    assert b.did() == []
+    b.move_to(40.0, 40.0)
+    assert b.s.ring.selection == .Some(.TopRight)
+    let _ = b.did()
+    b.tell(.Ring(.Released { commit: true }))
+    assert b.did() == ["gate false", "follow false", "glide 1"] && b.frame(1) == box(720.0, 24.0, 720.0, 438.0)
+    assert !b.s.ring.shown && !b.s.preview.shown && b.s.has(.Preview)
+    b.pass(0.3)
+    assert !b.s.has(.Preview) && b.s.alarm.at == 0.0
+}
+
+test "letting go in the middle does what the settings say, or nothing" {
+    let b = bench()
+    b.p.set_word(prefs.RING_CENTER, "")
+    let was = b.frame(1)
+    b.hold()
+    b.pass(0.2)
+    assert b.s.ring.selection is .None && !b.s.preview.shown
+    b.tell(.Ring(.Released { commit: true }))
+    assert b.frame(1) == was
+}
+
+test "a cancelled hold moves nothing" {
+    let b = bench()
+    let was = b.frame(1)
+    b.hold()
+    b.pass(0.2)
+    b.move_to(-40.0, 0.0)
+    b.tell(.Ring(.Released { commit: false }))
+    b.hold()
+    b.pass(0.2)
+    b.move_to(-40.0, 0.0)
+    b.tell(.RingCancelled)
+    b.tell(.Ring(.Released { commit: true }))
+    assert b.frame(1) == was && !b.s.ring.shown
+}
+
+test "with nothing to move the keys stay with the app" {
+    let b = bench()
+    b.front = 0
+    b.hold()
+    assert b.did() == ["abandon 3"]
+    b.front = 1
+    b.windows[0].full = true
+    b.hold()
+    b.pass(1.0)
+    assert b.did() == ["abandon 3"] && !b.s.ring.shown
+}
+
+test "a click goes round the sizes of the chosen side" {
+    let b = bench()
+    b.hold()
+    b.pass(0.2)
+    b.move_to(-40.0, 0.0)
+    b.tell(.Ring(.Click { backwards: false }))
+    let first = b.s.ring.selection
+    assert first != .Some(.Left)
+    b.tell(.Ring(.Click { backwards: true }))
+    assert b.s.ring.selection == .Some(.Left)
+}
+
+test "keys choose at once, two of them a corner, and the same again goes round" {
+    let b = bench()
+    b.hold()
+    // Left arrow, then up as well.
+    b.tell(.Ring(.Key { code: 123, shift: false }))
+    assert b.s.ring.shown && b.s.ring.selection == .Some(.Left)
+    b.tell(.Ring(.Key { code: 126, shift: false }))
+    assert b.s.ring.selection == .Some(.TopLeft)
+    b.tell(.Ring(.KeyUp { code: 126 }))
+    b.tell(.Ring(.KeyUp { code: 123 }))
+    b.tell(.Ring(.Key { code: 124, shift: false }))
+    b.tell(.Ring(.KeyUp { code: 124 }))
+    b.tell(.Ring(.Key { code: 124, shift: false }))
+    assert b.s.ring.selection != .Some(.Right) && b.s.ring.selection is .Some(_)
+    // The pointer chooses no more.
+    b.move_to(-60.0, 0.0)
+    assert b.s.ring.angle is .None && b.s.ring.selection != .Some(.Left)
+}
+
+test "a key that means nothing opens nothing" {
+    let b = bench()
+    b.hold()
+    b.tell(.Ring(.Key { code: 50, shift: false }))
+    assert !b.s.ring.shown
+}
+
+test "keys pressed before the window is known count when it is" {
+    let b = bench()
+    b.late = true
+    b.hold()
+    b.tell(.Ring(.Key { code: 123, shift: false }))
+    b.tell(.Ring(.Released { commit: true }))
+    assert b.did() == []
+    b.find()
+    assert b.frame(1) == box(0.0, 24.0, 720.0, 876.0)
+    // An answer that comes after the hold is over changes nothing.
+    b.hold()
+    b.tell(.RingCancelled)
+    b.find()
+    b.pass(1.0)
+    assert !b.s.ring.shown
+}
+
+test "the window under the pointer comes to the front, unless it goes away" {
+    let b = bench()
+    b.p.set_flag(prefs.RING_UNDER_POINTER, true)
+    b.front = 2
+    b.hold()
+    b.tell(.Ring(.Key { code: 123, shift: false }))
+    b.tell(.Ring(.Released { commit: true }))
+    assert b.did() == ["under", "gate true", "follow true", "gate false", "follow false", "glide 2", "raise 2 true"]
+}
+
+test "the ring without its panel and without the preview" {
+    let b = bench()
+    b.p.set_flag(prefs.RING_SHOW, false)
+    b.p.set_flag(prefs.RING_PREVIEW, false)
+    b.p.set_flag(prefs.RING_HAPTICS, false)
+    b.hold()
+    b.pass(0.2)
+    b.move_to(-40.0, 0.0)
+    assert b.s.ring.shown && !b.s.ring.drawn && !b.s.preview.shown && !b.did().contains("tick")
+    b.tell(.Ring(.Released { commit: true }))
+    assert b.frame(1).w == WIDE / 2.0
+}
+
+test "the ring goes to the display with the pointer" {
+    let b = bench()
+    b.w.displays = three().all
+    b.mouse = place.Point { x: 2000.0, y: 500.0 }
+    b.hold()
+    b.tell(.Ring(.Key { code: 123, shift: false }))
+    assert b.s.preview.screen.holds(2000.0, 500.0)
+    b.tell(.Ring(.Released { commit: true }))
+    let d = desk_of(b.w, b.p)
+    assert d.home(b.frame(1)) is .Some(screen) && screen.frame.holds(2000.0, 500.0)
+}
+
+test "the ring that is off takes no key" {
+    let b = bench()
+    b.p.set_flag(prefs.RING_ENABLED, false)
+    b.tell(.News(.Settings))
+    b.hold()
+    b.pass(1.0)
+    assert !b.s.on && !b.s.has(.Ring) && b.did() == []
+}
+
+// Windows at an edge.
+
+test "a window goes to an edge, comes out under the pointer and goes back" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    // Written down before it goes out of sight.
+    assert b.did() == ["set ring.stashed", "glide 1", "another 5"]
+    let hidden = b.frame(1)
+    assert hidden.right() == 18.0 && needs_pointer(b.s, b.w)
+    b.w.front = 6
+    b.point_at(0.0, 900.0 - 300.0)
+    assert b.did() == ["glide 1", "raise 1 true"] && b.frame(1).x >= 0.0
+    b.w.front = 5
+    b.pass(1.0)
+    b.point_at(1200.0, 300.0)
+    // The app that was in front before is in front again.
+    assert b.did() == ["glide 1", "activate 6"] && b.frame(1) == hidden
+}
+
+test "a stashed window does not come out while something is dragged" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    let _ = b.did()
+    b.w.pressed = true
+    b.point_at(0.0, 600.0)
+    assert b.did() == []
+}
+
+test "a window moved while it was out stays there" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    b.point_at(0.0, 600.0)
+    b.pass(1.0)
+    b.put(1, box(500.0, 200.0, 600.0, 400.0))
+    let _ = b.did()
+    b.point_at(1300.0, 300.0)
+    assert b.did() == ["forget ring.stashed"] && b.frame(1).x == 500.0 && !needs_pointer(b.s, b.w)
+}
+
+test "the same action again brings the window back, and the file is empty once it is there" {
+    let b = bench()
+    b.tell(.Act(.StashRight))
+    b.slow = true
+    let _ = b.did()
+    b.tell(.Act(.StashRight))
+    assert b.did() == ["glide 1"] && b.p.json(STASHED) is .Some(_)
+    b.land()
+    assert b.did() == ["forget ring.stashed"] && b.frame(1).right() <= WIDE
+}
+
+test "another action takes a window off the edge" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    b.tell(.Act(.Maximize))
+    assert !b.s.stash.has(1) && b.p.json(STASHED) is .None && b.frame(1).w == WIDE
+}
+
+test "there is no stashing where another display goes on" {
+    let b = bench()
+    b.w.displays = three().all
+    b.tell(.Act(.StashRight))
+    let here = b.did()
+    b.tell(.Act(.StashLeft))
+    let there = b.did()
+    assert here.any({ x => x == "tell No edge to stash at" }) || there.any({ x => x == "tell No edge to stash at" })
+}
+
+test "switching the ring off brings every stashed window back" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    b.front = 2
+    b.tell(.Act(.StashRight))
+    let _ = b.did()
+    b.p.set_flag(prefs.RING_ENABLED, false)
+    b.tell(.News(.Settings))
+    assert b.did().contains("release 2") && b.frame(1).x >= 0.0 && b.frame(2).right() <= WIDE
+    assert b.p.json(STASHED) is .None && !needs_pointer(b.s, b.w)
+}
+
+test "quitting brings every window back that is out of sight, and only then the file goes" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    b.slow = true
+    b.front = 2
+    b.tell(.Act(.StashRight))
+    b.tell(.Act(.StashRight))
+    let _ = b.did()
+    b.tell(.News(.Quitting))
+    // The second was still on its way back.
+    assert b.s.last_back().len() == 2 && b.did()[0] == "back"
+    for key in [1u64, 2] { assert b.frame(key).x >= 0.0 && b.frame(key).right() <= WIDE }
+    assert b.p.json(STASHED) is .None
+}
+
+test "windows an earlier Perch left at an edge are looked for once, when macOS allows it" {
+    let first = bench()
+    first.tell(.Act(.StashLeft))
+    let text = first.p.json(STASHED) ?? ""
+    assert read_kept(text).len() == 1
+    let b = Bench { w: world.World.new(1000.0), p: prefs.Table.new(), trusted: false }
+    b.w.displays = alone().all
+    b.p.set_json(STASHED, text)
+    b.tell(.News(.Started))
+    // The file stays as it is until they were looked for.
+    assert b.did() == [] && b.p.json(STASHED) == .Some(text)
+    b.trusted = true
+    b.tell(.May(May { trusted: true }))
+    assert b.did() == ["recover 1", "forget ring.stashed"]
+    b.tell(.News(.Settings))
+    assert b.did() == []
+}
+
+test "what could not come back without permission comes back when it is given again" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    b.slow = true
+    b.tell(.May(May { trusted: false }))
+    b.tell(.Act(.StashLeft))
+    b.flying = []
+    let _ = b.did()
+    b.tell(.May(May { trusted: true }))
+    assert b.did().contains("release 1")
+}
+
+// Dragging.
+
+priv fn Bench.pull(mut b: Bench, from: place.Point, to: place.Point) {
+    b.tell(.DragFrom { x: from.x, y: from.y })
+    b.w.here.now += 0.1
+    b.tell(.DragAt { x: from.x + 10.0, y: from.y })
+    let f = b.frame(1)
+    b.put(1, box(f.x + to.x - from.x, f.y + to.y - from.y, f.w, f.h))
+    b.w.here.now += 0.1
+    b.tell(.DragAt { x: to.x, y: to.y })
+    b.w.here.now += 0.1
+    b.tell(.DragAt { x: to.x, y: to.y })
+}
+
+test "a window dragged to an edge snaps when it is let go" {
+    let b = bench()
+    b.pull(place.Point { x: 400.0, y: 160.0 }, place.Point { x: 1.0, y: 400.0 })
+    assert b.s.preview.shown && b.s.preview.rect.w == 720.0 && b.did().contains("drag over false moving true")
+    b.tell(.DragOver { x: 1.0, y: 400.0 })
+    assert b.did() == [] && !b.s.preview.shown
+    b.pass(0.05)
+    assert b.did() == ["glide 1"] && b.frame(1) == box(0.0, 24.0, 720.0, 876.0)
+}
+
+test "a window let go in the middle, or not dragged at all, stays" {
+    let b = bench()
+    b.pull(place.Point { x: 400.0, y: 160.0 }, place.Point { x: 600.0, y: 400.0 })
+    b.tell(.DragOver { x: 600.0, y: 400.0 })
+    b.pass(0.2)
+    let _ = b.did()
+    // A drag inside a window: a file, or a selection.
+    let was = b.frame(1)
+    b.tell(.DragFrom { x: 600.0, y: 400.0 })
+    for x in [610.0f64, 300.0, 1.0] { b.w.here.now += 0.1; b.tell(.DragAt { x, y: 400.0 }) }
+    b.tell(.DragOver { x: 1.0, y: 400.0 })
+    b.pass(0.2)
+    // The tap is told that there is a window, and nothing else happens.
+    assert b.did() == ["drag over false moving false"] && b.frame(1) == was && !b.s.preview.shown
+}
+
+test "while the edge tiling of macOS is on, Perch does not snap" {
+    let b = bench()
+    b.p.set_flag(prefs.RING_RESTORE_ON_DRAG, false)
+    b.tell(.May(May { trusted: true, edge: Edge { exists: true, on: true } }))
+    assert !b.s.click_rules(b.p, b.w).drag
+    b.pull(place.Point { x: 400.0, y: 160.0 }, place.Point { x: 1.0, y: 400.0 })
+    b.tell(.DragOver { x: 1.0, y: 400.0 })
+    b.pass(0.2)
+    assert !b.did().contains("glide 1")
+}
+
+test "a window Perch placed has its own size again when it is dragged away" {
+    let b = bench()
+    b.tell(.Act(.Left))
+    let _ = b.did()
+    b.pull(place.Point { x: 360.0, y: 30.0 }, place.Point { x: 700.0, y: 300.0 })
+    assert b.did().contains("put 1") && b.frame(1).w == 600.0 && b.frame(1).h == 400.0
+    // The pointer is at the same part of the title bar.
+    assert (b.frame(1).x - 400.0).abs() < 1.0
+}
+
+// Settings, apps and the dock.
+
+test "the edge tiling of macOS is given back, taken again at the start, and left alone once the person wants it" {
+    let b = bench()
+    b.edge = true
+    b.tell(.May(May { trusted: true, edge: Edge { exists: true, on: true } }))
+    b.tell(.EdgeOff)
+    assert b.did() == ["edge false", "set tiling.turnedOffSystem"] && b.s.gives_edge_back()
+    // Switched on again in the System Settings.
+    b.tell(.May(May { trusted: true, edge: Edge { exists: true, on: true } }))
+    assert b.did() == ["set tiling.turnedOffSystem"] && !b.s.gives_edge_back() && !b.p.flag(prefs.TILING_TURNED_OFF_SYSTEM)
+    b.tell(.EdgeOff)
+    b.tell(.EdgeOn)
+    assert !b.s.gives_edge_back() && b.edge
+    // The next start after a quit that gave it back.
+    let next = Bench { w: world.World.new(1000.0), p: prefs.Table.new(), edge: true }
+    next.p.set_flag(prefs.TILING_TURNED_OFF_SYSTEM, true)
+    next.tell(.News(.Started))
+    assert next.did() == ["edge false"] && next.p.flag(prefs.TILING_TURNED_OFF_SYSTEM)
+}
+
+test "an app that comes to the front brings its windows back, unless it is left alone" {
+    let b = bench()
+    b.p.set_flag(prefs.WINDOWS_UNMINIMIZE, true)
+    b.w.front = 6
+    b.tell(.News(.Front))
+    assert b.did() == []
+    b.pass(0.2)
+    assert b.did() == ["come back 6 true"]
+    // The same app again is no change.
+    b.tell(.News(.Front))
+    b.pass(0.2)
+    b.p.set_word(prefs.WINDOWS_LEAVE_ALONE, "com.five")
+    b.w.front = 5
+    b.tell(.News(.Front))
+    b.pass(0.2)
+    assert b.did() == []
+}
+
+test "the last window of an app closes" {
+    let b = bench()
+    b.p.set_flag(prefs.WINDOWS_QUIT_ON_CLOSE, true)
+    b.tell(.News(.Settings))
+    assert b.s.closer.watched(b.w.now()).contains(5)
+    b.tell(.Opened { pid: 5 })
+    b.tell(.Closed { pid: 5 })
+    assert b.did() == []
+    b.pass(0.8)
+    assert b.did() == ["last look 5"]
+    // Nobody is asked to quit once the switch is off, or the permission is gone.
+    b.tell(.Closed { pid: 5 })
+    b.tell(.May(May { trusted: false }))
+    b.pass(1.0)
+    assert b.did() == []
+}
+
+test "the green button" {
+    let b = bench()
+    let was = b.frame(1)
+    b.tell(.Green(b.windows[0]))
+    assert b.did() == ["put 1", "raise 1 false"] && b.frame(1) == box(0.0, 24.0, 1440.0, 876.0)
+    b.tell(.Green(b.windows[0]))
+    assert b.frame(1) == was
+    b.windows[0].full = true
+    let _ = b.did()
+    b.tell(.Green(b.windows[0]))
+    assert b.did() == []
+}
+
+priv fn tile(pid: i32) -> DockClick { DockClick { pid, path: "/Applications/A.app", bundle_id: "com.five" } }
+
+test "a click on a tile of the dock" {
+    let b = bench()
+    b.tell(.DockClick(tile(5)))
+    assert b.did() == ["open /Applications/A.app"]
+    b.p.set_flag(prefs.WINDOWS_DOCK_MINIMIZE, true)
+    b.tell(.DockClick(tile(5)))
+    b.tell(.DockClick(tile(0)))
+    assert b.did() == ["tile true", "open /Applications/A.app"]
+    b.p.set_word(prefs.WINDOWS_LEAVE_ALONE, "com.five")
+    b.tell(.DockClick(tile(5)))
+    assert b.did() == ["open /Applications/A.app"]
+    b.shift = true
+    b.tell(.DockClick(tile(5)))
+    b.p.set_flag(prefs.WINDOWS_DOCK_SHIFT_NEW, true)
+    b.tell(.DockClick(tile(5)))
+    assert b.did() == ["open /Applications/A.app", "new window 5"]
+}
+
+test "another app in place of Finder" {
+    let b = bench()
+    let finder = DockClick { pid: 7, path: "/System/Library/CoreServices/Finder.app", bundle_id: "com.apple.finder" }
+    b.p.set_word(prefs.WINDOWS_DOCK_FINDER_APP, "/Applications/Files.app")
+    b.tell(.DockClick(finder.clone()))
+    b.p.set_flag(prefs.WINDOWS_DOCK_FINDER_ALT, true)
+    b.tell(.DockClick(finder.clone()))
+    assert b.did() == ["open ${finder.path}", "open /Applications/Files.app"]
+}
+
+test "the middle button acts only when its switch is on, and only on an open app" {
+    let b = bench()
+    let c = tile(5)
+    c.middle = true
+    b.tell(.DockClick(c.clone()))
+    b.p.set_flag(prefs.WINDOWS_DOCK_MIDDLE, true)
+    b.tell(.DockClick(c.clone()))
+    c.pid = 0
+    b.tell(.DockClick(c.clone()))
+    assert b.did() == ["middle 5 true"]
+}
+
+test "new keys are recorded, and Escape leaves the old ones" {
+    let b = bench()
+    b.tell(.Record(.Left))
+    b.tell(.Recorded(.Down { code: 53, again: false, shift: false }))
+    assert b.s.recording is .None && b.did() == []
+    b.tell(.Record(.Left))
+    b.tell(.Recorded(.Down { code: 12, again: false, shift: false }))
+    b.tell(.Recorded(.Up { code: 12 }))
+    assert b.did() == ["set ring.keys"] && keys_of(b.p).action([12], false) == .Some(.Left)
+    b.tell(.ClearKeys(.Left))
+    assert keys_of(b.p).key(.Left) is .None
+    b.tell(.StandardKeys)
+    assert keys_of(b.p).action([123], false) == .Some(.Left)
+    // A second click on the button ends the recording, and so does leaving the page.
+    b.tell(.Record(.Left))
+    b.tell(.Record(.Left))
+    assert b.s.recording is .None
+    b.tell(.Record(.Left))
+    b.tell(.Sight(false))
+    assert b.s.recording is .None
+}
+
+test "apps are put on a list once and taken off it" {
+    let b = bench()
+    let key = prefs.WINDOWS_RED_HIDES_APPS.key.clone()
+    b.tell(.Picked { key: key.clone(), ids: ["com.a", "com.b", "com.a", ""] })
+    b.tell(.Picked { key: key.clone(), ids: ["com.a"] })
+    assert apps_in(b.p, key) == ["com.a", "com.b"] && apps_in(b.p, prefs.WINDOWS_RED_BLOCKED_APPS.key) == []
+    b.tell(.DropApp { key: key.clone(), id: "com.a" })
+    assert apps_in(b.p, key) == ["com.b"]
+}
+
+test "in pictures nothing is listened for and no file is touched" {
+    let b = Bench { w: world.World.new(1000.0), p: prefs.Table.new() }
+    b.w.demo = true
+    b.w.displays = alone().all
+    b.p.set_flag(prefs.WINDOWS_MAXIMIZE, true)
+    b.tell(.News(.Started))
+    assert b.did() == [] && !b.s.on && !b.s.click_rules(b.p, b.w).any()
+}
+
+test "the permission is looked at again and again only while something needs it" {
+    let b = bench()
+    let flags = [prefs.RING_ENABLED, prefs.WINDOWS_QUIT_ON_CLOSE, prefs.WINDOWS_UNMINIMIZE, prefs.WINDOWS_MAXIMIZE, prefs.WINDOWS_YELLOW_HIDES]
+    for f in flags { b.p.set_flag(f, false) }
+    b.p.set_flag(prefs.TILING_DRAG, false)
+    b.tell(.News(.Settings))
+    assert !b.s.watchful
+    for f in flags {
+        b.p.set_flag(f, true)
+        b.tell(.News(.Settings))
+        assert b.s.watchful
+        b.p.set_flag(f, false)
+    }
+    b.p.set_flag(prefs.RING_ENABLED, true)
+    b.w.demo = true
+    b.tell(.News(.Settings))
+    assert !b.s.watchful
+}

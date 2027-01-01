@@ -1,0 +1,240 @@
+/// A sheet laid out on paper and in a picture: what stands where, in points from the top left corner.
+/// The fonts belong to macOS, so whoever draws gives their measures and measures the text.
+namespace paper
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Face { Body, Heading, Answer, Strong, Caption, Small }
+
+/// `Foot` is the rule above the total, `Small` the number of a page.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Tone { Ink, Soft, Dim, Rule, Foot, Small }
+
+@derive(Eq, Show)
+pub struct Piece { pub text: str, pub face: Face, pub tone: Tone = .Ink }
+
+/// A paragraph. It either breaks between words, with its lines a little apart, or stays on one line,
+/// at the right end of its place, and leaves out its middle when it is too long.
+@derive(Eq, Show)
+pub struct Words { pub pieces: Vec<Piece>, pub wraps: bool = false, pub right: bool = false }
+
+@derive(Eq, Show)
+pub enum Mark {
+    Words { words: Words, x: f64, y: f64, width: f64, height: f64 }
+    Rule { x: f64, y: f64, width: f64, height: f64, tone: Tone }
+}
+
+/// The measures of the fonts at the size the sheet is drawn in.
+@derive(Copy, Eq, Show)
+pub struct Fonts {
+    /// From one line of the body to the next.
+    pub line: f64
+    /// How far the tallest letters of the heavy face and of the small capitals go up from their line.
+    pub strong_above: f64
+    pub caption_above: f64
+}
+
+/// What a page or a picture is made of. The picture looks like the window, the page is ink on paper.
+@derive(Copy)
+priv struct Style { size: f64, window: bool, hair: f64, fonts: Fonts }
+
+/// The columns of one sheet.
+@derive(Copy)
+priv struct Plan { style: Style, width: f64, answers: f64, gap: f64 }
+
+priv fn Style.gap(s: Style) -> f64 { (s.size * 0.45).round() }
+
+priv fn Plan.text_width(p: Plan) -> f64 { (p.width - p.answers - p.gap).max(40.0) }
+
+priv fn one(text: str, face: Face, tone: Tone) -> Words { Words { pieces: [Piece { text: text.clone(), face, tone }] } }
+
+priv fn figure(text: str, face: Face) -> Words { Words { right: true, ..one(text, face, .Ink) } }
+
+/// So wide the widest answer is, in the heavy face.
+priv fn widest(rows: [Row], total: Option<Figure>, measure: |Words, f64| -> (f64, f64)) -> f64 {
+    let most: f64 = 0.0
+    for row in rows { if row.answer is .Some(text) { most = most.max(measure(one(text, .Strong, .Ink), 0.0).0.ceil()) } }
+    if total is .Some(t) { most = most.max(measure(one(t.answer, .Strong, .Ink), 0.0).0.ceil()) }
+    most
+}
+
+/// The columns for a given width. `given` is the room for the answers when it is settled already.
+priv fn plan(style: Style, width: f64, most: f64, given: Option<f64>) -> Plan {
+    if most == 0.0 { return Plan { style, width, answers: 0.0, gap: 0.0 } }
+    Plan { style, width, answers: given ?? (most + 2.0).min((width * 0.45).round()), gap: (style.size * 1.6).round() }
+}
+
+/// The text of a row in its looks.
+priv fn Row.words(r: Row, window: bool) -> Words {
+    if r.kind == tally.LineKind.Heading { return Words { wraps: true, ..one(heading_text(r.text), .Heading, .Ink) } }
+    let all = [t for t in r.tokens]
+    all.sort_by({ a, b => a.at.cmp(b.at) })
+    let size = units(r.text)
+    let plain: Tone = if r.kind == tally.LineKind.Comment { .Dim } else { .Ink }
+    let pieces: Vec<Piece> = []
+    let at: u64 = 0
+    for t in all {
+        if t.len == 0 || t.at < at || t.at + t.len > size { continue }
+        let (face, tone): (Face, Tone) = match t.kind {
+            .Op | .Note => (.Body, .Dim)
+            .Label => (.Strong, plain)
+            .Word | .Tag => if window { (.Body, .Soft) } else { continue }
+            .Reference => if window { (.Answer, plain) } else { continue }
+            _ => continue
+        }
+        let (from, to) = (byte_of(r.text, t.at), byte_of(r.text, t.at + t.len))
+        let before = byte_of(r.text, at)
+        if from > before { pieces.push(Piece { text: r.text[before..from].clone(), face: .Body, tone: plain }) }
+        pieces.push(Piece { text: r.text[from..to].clone(), face, tone })
+        at = t.at + t.len
+    }
+    let rest = r.text[byte_of(r.text, at)..].clone()
+    if rest != "" || pieces.is_empty() { pieces.push(Piece { text: rest, face: .Body, tone: plain }) }
+    Words { pieces, wraps: true }
+}
+
+/// The room above a heading that is not the first line.
+priv fn lead(p: Plan, rows: [Row], i: u64) -> f64 { if rows[i].kind == tally.LineKind.Heading && i > 0 { (p.style.fonts.line * 0.5).round() } else { 0.0 } }
+
+priv fn row_height(p: Plan, rows: [Row], i: u64, measure: |Words, f64| -> (f64, f64)) -> f64 {
+    let line = p.style.fonts.line
+    match rows[i].kind {
+        .Divider => return line
+        .Empty => if rows[i].answer is .None { return (line * 0.6).round() }
+        _ => {}
+    }
+    lead(p, rows, i) + measure(rows[i].words(p.style.window), p.text_width()).1.ceil().max(line) + p.style.gap()
+}
+
+priv fn put_row(p: Plan, rows: [Row], i: u64, x: f64, y: f64, mut out: Vec<Mark>) {
+    let row = rows[i]
+    let line = p.style.fonts.line
+    if row.kind == tally.LineKind.Divider {
+        out.push(.Rule { x, y: y + (line / 2.0).round(), width: p.width, height: p.style.hair, tone: .Rule })
+        return
+    }
+    let top = y + lead(p, rows, i)
+    out.push(.Words { words: row.words(p.style.window), x, y: top, width: p.text_width(), height: 0.0 })
+    let .Some(answer) = row.answer else { return }
+    let heavy = row.kind == tally.LineKind.Subtotal
+    let from = x + p.width - p.answers
+    // A subtotal is ruled off from the lines it adds up, as in a ledger.
+    if heavy { out.push(.Rule { x: from, y: top - (p.style.gap() / 2.0).round(), width: p.answers, height: p.style.hair, tone: .Rule }) }
+    out.push(.Words { words: figure(answer, if heavy { .Strong } else { .Answer }), x: from, y: top, width: p.answers, height: line + 4.0 })
+}
+
+priv fn foot_height(p: Plan) -> f64 { p.style.gap() * 2.0 + p.style.hair + p.style.fonts.line }
+
+priv fn put_foot(p: Plan, total: Figure, x: f64, y: f64, mut out: Vec<Mark>) {
+    let tall = p.style.fonts.line + 4.0
+    out.push(.Rule { x, y: y + p.style.gap(), width: p.width, height: p.style.hair, tone: if p.style.window { .Rule } else { .Foot } })
+    let top = y + p.style.gap() * 2.0 + p.style.hair
+    if p.style.window {
+        // As the foot of the window names its figure: small capitals on the line of the figure.
+        let down = (p.style.fonts.strong_above - p.style.fonts.caption_above).round()
+        out.push(.Words { words: one(total.name.upper(), .Caption, .Dim), x, y: top + down, width: p.text_width(), height: tall })
+    } else { out.push(.Words { words: one(total.name, .Body, .Dim), x, y: top, width: p.text_width(), height: tall }) }
+    out.push(.Words { words: figure(total.answer, .Strong), x: x + p.width - p.answers, y: top, width: p.answers, height: tall })
+}
+
+// Paper.
+
+/// The size of the body on paper and in a picture.
+pub const PAPER_SIZE: f64 = 11.0
+pub const PICTURE_SIZE: f64 = 15.0
+/// The size of a heading beside a body of that size.
+pub fn heading_size(body: f64) -> f64 { (body * 1.3).round() }
+
+priv const MARGIN: f64 = 56.0
+
+/// The sheet on pages of this size. Rows are kept whole: one that does not fit under the others starts
+/// the next page. More pages than one have their numbers at the foot.
+pub fn Reading.pages(r: Reading, shows: bool, width: f64, height: f64, fonts: Fonts, measure: |Words, f64| -> (f64, f64)) -> Vec<Vec<Mark>> {
+    let rows = r.picked(.None)
+    let total = r.foot(.None, shows)
+    let p = plan(Style { size: PAPER_SIZE, window: false, hair: 0.5, fonts }, width - MARGIN * 2.0, widest(rows, total, measure), .None)
+    let room = height - MARGIN * 2.0
+    let out: Vec<Vec<Mark>> = []
+    let page: Vec<Mark> = []
+    let used: f64 = 0.0
+    for i in 0..rows.len() {
+        let tall = row_height(p, rows, i, measure)
+        if used + tall > room && !page.is_empty() { out.push(std.mem.replace(mut page, [])); used = 0.0 }
+        put_row(p, rows, i, MARGIN, MARGIN + used, mut page)
+        used += tall
+    }
+    if total is .Some(t) {
+        if used + foot_height(p) > room && !page.is_empty() { out.push(std.mem.replace(mut page, [])); used = 0.0 }
+        put_foot(p, t, MARGIN, MARGIN + used, mut page)
+    }
+    out.push(page)
+    let n = out.len()
+    if n > 1 {
+        for i in 0..n {
+            let words = one("${i + 1} / $n", .Small, .Small)
+            let wide = measure(words, 0.0).0
+            out[i].push(.Words { words, x: width - MARGIN - wide, y: height - MARGIN * 0.6, width: wide + 1.0, height: 0.0 })
+        }
+    }
+    out
+}
+
+// A picture.
+
+priv const PADDING: f64 = 24.0
+/// A picture gets no taller than this.
+priv const TALLEST: f64 = 8000.0
+/// So wide the text gets at least and at most, and the answers at most.
+priv const NARROW: f64 = 120.0
+priv const WIDE: f64 = 460.0
+
+/// A sheet as a picture: its size in points and what stands on it.
+@derive(Eq, Show)
+pub struct Shot {
+    pub width: f64
+    pub height: f64
+    pub marks: Vec<Mark>
+    /// How many of the rows that were asked for are in it.
+    pub rows: u64
+    pub asked: u64
+}
+
+/// The chosen lines as a picture, as wide as its longest line needs, up to the width of a sheet. When
+/// they are too many for one picture, it holds the first of them without the total, which would be the
+/// total of rows that cannot be seen.
+pub fn Reading.shot(r: Reading, lines: Option<Lines>, shows: bool, fonts: Fonts, measure: |Words, f64| -> (f64, f64)) -> Option<Shot> {
+    let rows = r.picked(lines)
+    if !rows.any({ row => row.is_filled() }) { return .None }
+    let asked = rows.len()
+    let total = r.foot(lines, shows)
+    let style = Style { size: PICTURE_SIZE, window: true, hair: 1.0, fonts }
+    let most = widest(rows, total, measure)
+    let natural: f64 = 0.0
+    for row in rows { if row.kind != tally.LineKind.Divider { natural = natural.max(measure(row.words(true), 0.0).0.ceil()) } }
+    let loose = plan(style, 2000.0, most, .None)
+    let answers = loose.answers.min(WIDE)
+    let p = plan(style, natural.max(NARROW).min(WIDE) + loose.gap + answers, most, .Some(answers))
+    let heights: Vec<f64> = []
+    let (filled, tall): (f64, f64) = (PADDING * 2.0, 0.0)
+    for i in 0..asked {
+        let next = row_height(p, rows, i, measure)
+        if filled + next > TALLEST && i > 0 { break }
+        heights.push(next)
+        filled += next
+        tall += next
+    }
+    if heights.len() < asked {
+        let some = [rows[i].clone() for i in 0..heights.len()]
+        rows = some
+        total = .None
+        p = plan(style, p.width, widest(rows, .None, measure), .Some(answers))
+    }
+    let marks: Vec<Mark> = []
+    let y = PADDING
+    for i in 0..rows.len() {
+        put_row(p, rows, i, PADDING, y, mut marks)
+        y += heights[i]
+    }
+    if total is .Some(t) { put_foot(p, t, PADDING, y - style.gap(), mut marks) }
+    let foot = if total is .Some(_) { foot_height(p) } else { 0.0 }
+    .Some(Shot { width: p.width + PADDING * 2.0, height: (tall + foot + PADDING * 2.0 - style.gap()).max(1.0), marks, rows: rows.len(), asked })
+}

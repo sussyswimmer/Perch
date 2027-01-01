@@ -1,0 +1,86 @@
+/// The windows in which pictures are marked up.
+namespace shots
+
+fn is_editor(m: Msg) -> bool {
+    match m {
+        .Annotate { .. } | .PinAnnotate { .. } | .Tool { .. } | .Ink { .. } | .Draw { .. } | .DrawEnd { .. } | .DrawOff { .. } | .Words { .. } | .WordsDone { .. } => true
+        .Undo { .. } | .EditorEsc { .. } | .CloseEditor { .. } | .Make { .. } | .Made { .. } | .Mosaic { .. } => true
+        _ => false
+    }
+}
+
+fn State.open_editor(mut s: State, shot: Shot, w: world.World, mut out: Vec<Ask>) {
+    if s.editors.len() >= MOST_EDITORS {
+        say("pencil.tip.crop.circle", "Three screenshots are being marked up", "Close one of them first", mut out)
+        return
+    }
+    let one = s.numbered(shot, w)
+    let id = s.next
+    s.next += 1
+    let at = editor_place(one.wide(), one.high(), w.key_display())
+    s.editors.push(Editor { id, sheet: Sheet.new(one.w.to_f64(), one.h.to_f64()), shot: move one, at })
+}
+
+fn State.on_editor(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .Annotate { shot } | .PinAnnotate { shot } => s.open_editor(shot, w, mut out)
+        .Tool { id, tool } => for e in mut s.editors { if e.id == id { e.sheet.choose(tool) } }
+        .Ink { id, color } => for e in mut s.editors { if e.id == id { e.sheet.color = color } }
+        .Draw { id, first, now } => for e in mut s.editors { if e.id == id {
+            e.press = .Some(first)
+            e.sheet.drag(first, now)
+            e.want_mosaic(mut out)
+        } }
+        .DrawEnd { id, last } => {
+            let types = false
+            for e in mut s.editors { if e.id == id { e.press = .None; e.sheet.drop(last); types = e.sheet.editing is .Some(_) } }
+            if types { s.focus += 1 }
+        }
+        .DrawOff { id } => for e in mut s.editors { if e.id == id { e.press = .None; e.sheet.give_up() } }
+        .Words { id, text } => for e in mut s.editors { if e.id == id { e.sheet.type_words(text) } }
+        .WordsDone { id } => for e in mut s.editors { if e.id == id { e.sheet.commit() } }
+        .Undo { id } => for e in mut s.editors { if e.id == id { e.sheet.undo() } }
+        // Esc ends the words first, and closes the window when there are none.
+        .EditorEsc { id } => if s.editor(id) is .Some(e) {
+            if e.sheet.editing is .Some(_) { for one in mut s.editors { if one.id == id { one.sheet.commit() } } } else { s.editors.retain({ one => one.id != id }) }
+        }
+        .CloseEditor { id } => s.editors.retain({ one => one.id != id })
+        .Make { id, then } => for e in mut s.editors { if e.id == id && !e.making {
+            e.sheet.commit()
+            e.making = true
+            out.push(.Make { id, then, shot: e.shot.clone(), sheet: e.sheet.clone() })
+        } }
+        .Made { id, then, shot } => s.made(id, then, shot, p, w, mut out)
+        .Mosaic { id, picture } => {
+            s.sweep_at = w.now() + 6.0
+            for e in mut s.editors { if e.id == id { e.mosaic = .Some(picture) } }
+        }
+        _ => {}
+    }
+}
+
+/// The squares are made once, when the first part is made unreadable.
+priv fn Editor.want_mosaic(mut e: Editor, mut out: Vec<Ask>) {
+    if e.sheet.tool != .Blur || e.mosaic_asked { return }
+    e.mosaic_asked = true
+    out.push(.Pixelate { id: e.id, picture: e.shot.picture })
+}
+
+priv fn State.made(mut s: State, id: u64, then: Then, shot: Option<Shot>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.sweep_at = w.now() + 6.0
+    let note: str = ""
+    // The window may have been closed meanwhile, and then nothing is done with the picture.
+    if s.editor(id) is .None { return }
+    if shot is .Some(one) {
+        match then {
+            .Copy => { out.push(.Copy { picture: one.picture, scale: one.scale }); note = "Copied" }
+            .Save => out.push(.Save { shot: Shot { date: w.now(), ..one.clone() }, folder: p.word(prefs.SHOTS_FOLDER), from: .Editor { id } })
+            .Pin => { s.editors.retain({ e => e.id != id }); out.push(.Pin { shot: one.clone() }) }
+            .Keep => { s.editors.retain({ e => e.id != id }); s.adopt(one, p, w, mut out) }
+        }
+    } else { note = "Too large to draw" }
+    for e in mut s.editors { if e.id == id {
+        e.making = false
+        if note != "" { e.note = .Some((note.clone(), w.now() + 1.6)) }
+    } }
+}

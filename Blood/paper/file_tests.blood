@@ -1,0 +1,147 @@
+/// The file of the sheets: what the Swift app wrote from the same text, letter for letter, and files that
+/// are damaged, newer or in the way.
+namespace paper
+
+/// Ids in order, the first of them `FIRST`.
+layer Counting: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "AAAAAAAA-0000-0000-0000-${100000000001 + count.fetch_add(1, .Relaxed)}" }
+}
+
+const FIRST: str = "AAAAAAAA-0000-0000-0000-100000000001"
+
+/// Everything a file can hold, and things from a newer version.
+const MIXED: str = "[{\"id\":\"6f9619ff-8b86-d011-b42d-00cf4fc964ff\",\"lines\":[{\"id\":\"00000000-0000-0000-0000-000000000001\",\"text\":\"# Trip / 1 \\\"q\\\" \\\\ \\u0001\\u001f\\b\\f\\n\\r\\t é € 😀\",\"decimals\":2},{\"text\":5,\"id\":\"00000000-0000-0000-0000-000000000002\",\"decimals\":1.5},{\"id\":\"00000000-0000-0000-0000-000000000003\",\"decimals\":3.0}],\"created\":812345678.123456,\"edited\":812345678,\"pinned\":true,\"totalMode\":\"median\",\"notation\":false,\"defines\":true,\"fresh\":{\"from\":[\"a newer version\",1]}},\n {\"id\":\"00000000-0000-0000-0000-0000000000A2\",\"lines\":[],\"created\":1.5e-7,\"totalMode\":\"mode\",\"defines\":3},\n {\"id\":\"no number\",\"lines\":[]}, 7, {\"id\":\"00000000-0000-0000-0000-0000000000A3\",\"lines\":[7]}, {\"id\":\"00000000-0000-0000-0000-0000000000A4\",\"pinned\":1},\n {\"id\":\"00000000-0000-0000-0000-0000000000A5\",\"lines\":[{\"id\":\"00000000-0000-0000-0000-000000000005\",\"text\":\"same name\"}],\"created\":1e16,\"edited\":-5.25},\n {\"id\":\"00000000-0000-0000-0000-0000000000A6\",\"lines\":[{\"id\":\"00000000-0000-0000-0000-000000000006\",\"text\":\"same name\"}],\"created\":9007199254740993,\"edited\":null}]\n"
+
+/// What the Swift app makes of it. Four of the eight could not be read.
+const MIXED_AGAIN: str = "[\n  {\n    \"created\" : 812345678.123456,\n    \"defines\" : true,\n    \"edited\" : 812345678,\n    \"id\" : \"6F9619FF-8B86-D011-B42D-00CF4FC964FF\",\n    \"lines\" : [\n      {\n        \"decimals\" : 2,\n        \"id\" : \"00000000-0000-0000-0000-000000000001\",\n        \"text\" : \"# Trip \\/ 1 \\\"q\\\" \\\\ \\u0001\\u001f\\b\\f\\n\\r\\t é € 😀\"\n      },\n      {\n        \"id\" : \"00000000-0000-0000-0000-000000000002\",\n        \"text\" : \"\"\n      },\n      {\n        \"decimals\" : 3,\n        \"id\" : \"00000000-0000-0000-0000-000000000003\",\n        \"text\" : \"\"\n      }\n    ],\n    \"notation\" : false,\n    \"pinned\" : true,\n    \"totalMode\" : \"median\"\n  },\n  {\n    \"created\" : 1.5e-07,\n    \"defines\" : false,\n    \"edited\" : 1.5e-07,\n    \"id\" : \"00000000-0000-0000-0000-0000000000A2\",\n    \"lines\" : [\n      {\n        \"id\" : \"AAAAAAAA-0000-0000-0000-100000000001\",\n        \"text\" : \"\"\n      }\n    ],\n    \"notation\" : true,\n    \"pinned\" : false,\n    \"totalMode\" : \"sum\"\n  },\n  {\n    \"created\" : 1e+16,\n    \"defines\" : false,\n    \"edited\" : -5.25,\n    \"id\" : \"00000000-0000-0000-0000-0000000000A5\",\n    \"lines\" : [\n      {\n        \"id\" : \"00000000-0000-0000-0000-000000000005\",\n        \"text\" : \"same name\"\n      }\n    ],\n    \"notation\" : true,\n    \"pinned\" : false,\n    \"totalMode\" : \"sum\"\n  },\n  {\n    \"created\" : 9007199254740992,\n    \"defines\" : false,\n    \"edited\" : 9007199254740992,\n    \"id\" : \"00000000-0000-0000-0000-0000000000A6\",\n    \"lines\" : [\n      {\n        \"id\" : \"00000000-0000-0000-0000-000000000006\",\n        \"text\" : \"same name\"\n      }\n    ],\n    \"notation\" : true,\n    \"pinned\" : false,\n    \"totalMode\" : \"sum\"\n  }\n]"
+
+test "a file is written as the Swift app writes it" {
+    provide { Counting } {
+        let .Some(all) = read(MIXED, 0.0) else { assert false; return }
+        assert all.lost == 4
+        assert write(all.sheets) == MIXED_AGAIN
+        // And what was written reads back the same.
+        let .Some(again) = read(MIXED_AGAIN, 0.0) else { assert false; return }
+        assert again.sheets == all.sheets && again.lost == 0
+    }
+    assert write([]) == "[\n\n]"
+}
+
+test "a date keeps its last digit, and very large and very small ones are written as macOS does" {
+    let seen: [(f64, str)] = [
+        (812345678.1234567, "812345678.1234567"), (0.0, "0"), (-978307200.0, "-978307200"), (0.1, "0.1"), (0.0001, "0.0001"), (0.00001, "1e-05")
+        (1.0e15, "1000000000000000"), (9007199254740992.0, "9007199254740992"), (9999999999999998.0, "9.999999999999998e+15")
+        (1.0e16, "1e+16"), (-2.0e16, "-2e+16"), (123456789012345680.0, "1.2345678901234568e+17"), (1.5e-7, "1.5e-07")
+    ]
+    for (x, text) in seen { assert second_text(x) == text }
+}
+
+const DIR: str = "/Perch"
+
+priv fn on_disk(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$DIR/$path") catch { _ => "(none)" } }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } { assert layout.write_file("$DIR/$path", text, 0o600) is .None }
+
+test "sheets come back from the disk, and no file is a new start" {
+    provide { Counting, std.sys.MemFs } {
+        assert load(DIR, 9) == .Loaded { sheets: [], safe: true }
+        let sheets: Vec<Sheet> = [Sheet.new("one\ntwo", FIRST_DAY + 5.5)]
+        assert save(DIR, write(sheets)) == .Saved { well: true }
+        assert load(DIR, 9) == .Loaded { sheets, safe: true }
+    }
+}
+
+test "a damaged file is kept under another name and never written over" {
+    for broken in ["", "[", "{}", "[{\"id\":\"6F9619FF-8B86-D011-B42D-00CF4FC964FF\",\"lines\":[", "nonsense", "[] []"] {
+        provide { Counting, std.sys.MemFs } {
+            put(FILE, broken)
+            assert load(DIR, 9) == .Loaded { sheets: [], safe: true }
+            assert save(DIR, write([])) == .Saved { well: true }
+            assert on_disk("tally/sheets-unreadable-9.json") == broken
+        }
+    }
+}
+
+test "a file with sheets that cannot be read is copied before they are left out" {
+    provide { Counting, std.sys.MemFs } {
+        put("tally/sheets-unreadable-9.json", "an older copy")
+        put(FILE, MIXED)
+        assert load(DIR, 9) is .Loaded { sheets, safe } && sheets.len() == 4 && safe
+        assert on_disk(FILE) == MIXED
+        assert on_disk("tally/sheets-unreadable-9.json") == "an older copy"
+        assert on_disk("tally/sheets-unreadable-9-2.json") == MIXED
+    }
+}
+
+test "what a newer version added does no harm" {
+    provide { Counting } {
+        let text = "[{\"colour\":{\"deep\":[1,null,{}]},\"lines\":[{\"id\":\"00000000-0000-0000-0000-000000000001\",\"note\":true,\"text\":\"2 + 2\"}],\"totalMode\":\"spread\"}]"
+        let .Some(all) = read(text, FIRST_DAY + 7.0) else { assert false; return }
+        assert all.lost == 0 && all.sheets.len() == 1
+        let one = all.sheets[0].clone()
+        assert one.id == FIRST && one.text() == "2 + 2" && one.total == .Sum && one.notation && !one.pinned && !one.defines
+        assert one.created == 7.0 && one.edited == 7.0
+    }
+}
+
+test "two sheets of one name stay two" {
+    provide { Counting, std.sys.MemFs } {
+        let sheets: Vec<Sheet> = [Sheet.new("# Trip\n2", FIRST_DAY + 1.0), Sheet.new("# Trip\n3", FIRST_DAY + 2.0)]
+        assert sheets[0].title() == "Trip" && sheets[1].title() == "Trip" && sheets[0].id != sheets[1].id
+        let _ = save(DIR, write(sheets))
+        assert load(DIR, 9) == .Loaded { sheets, safe: true }
+    }
+}
+
+// --- The old pads ---
+
+const PADS_TEXT: str = "[{\"id\":\"00000000-0000-0000-0000-0000000000B1\",\"text\":\"10 + 5\\r\\nsum\",\"edited\":50},{\"text\":\"  \\n \",\"edited\":60},7,{\"id\":\"bad\",\"text\":\"second\",\"edited\":50},{\"text\":9}]"
+
+test "old pads become sheets once, and their file is kept" {
+    provide { Counting, std.sys.MemFs } {
+        assert adopt(DIR, [], FIRST_DAY + 99.0) == .Nothing
+        put(PADS, PADS_TEXT)
+        let old = [Sheet.new("mine", FIRST_DAY + 1.0)]
+        let .Adopted { sheets, kept } = adopt(DIR, old, FIRST_DAY + 99.0) else { assert false; return }
+        assert kept == .Some("scratch-migrated.json")
+        assert sheets.len() == 2
+        assert sheets[0].id == "00000000-0000-0000-0000-0000000000B1" && sheets[0].text() == "10 + 5\nsum" && sheets[0].created == 50.0
+        assert sheets[1].text() == "second" && sheets[1].created == 50.001 && sheets[1].edited == 50.0
+        assert on_disk("scratch-migrated.json") == PADS_TEXT && on_disk(PADS) == "(none)"
+        let .Some(now) = read(on_disk(FILE), 0.0) else { assert false; return }
+        assert now.sheets.len() == 3
+        // The same file again brings nothing, and a pad that was written in since comes as another sheet.
+        put(PADS, PADS_TEXT)
+        assert adopt(DIR, [sheets[0].clone()], FIRST_DAY + 99.0) is .Adopted { sheets: more, kept: name } && more.len() == 1 && name == .Some("scratch-migrated-2.json")
+        put(PADS, "[{\"id\":\"00000000-0000-0000-0000-0000000000B1\",\"text\":\"changed\",\"edited\":51.5}]")
+        assert adopt(DIR, now.sheets, FIRST_DAY + 99.0) is .Adopted { sheets: late, .. } && late.len() == 1 && late[0].id != sheets[0].id
+    }
+}
+
+test "old pads that cannot be read stay as they are" {
+    provide { Counting, std.sys.MemFs } {
+        put(PADS, "{ no")
+        assert adopt(DIR, [], FIRST_DAY + 99.0) == .Unreadable
+        assert on_disk(PADS) == "{ no" && on_disk(FILE) == "(none)"
+    }
+}
+
+/// A disk that writes nothing.
+layer Full: std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn write_all(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io(.Other { code: 28 }, "") }
+    ..
+}
+
+test "old pads stay while the sheets cannot be saved" {
+    provide { Counting, std.sys.MemFs } {
+        put(PADS, PADS_TEXT)
+        provide { Full } {
+            assert adopt(DIR, [], FIRST_DAY + 99.0) == .NotSaved
+            assert save(DIR, "[]") == .Saved { well: false }
+        }
+        assert on_disk(PADS) == PADS_TEXT && on_disk(FILE) == "(none)"
+        assert std.sys.Fs.list("$DIR/$FOLDER")?.len() == 0
+    }
+}

@@ -1,0 +1,68 @@
+namespace shots
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+priv fn said(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "(nothing)" } }
+priv fn put(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => assert false } }
+
+test "a name from the day and the time" {
+    let w = world.World.new(1767961801.0)
+    assert shot_name(w.here, w.now()) == "Screenshot 2026-01-09 at 12.30.01"
+}
+
+test "a file that is there is never written over" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-shots")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        put("$dir/Screenshot.png", "theirs")
+        std.sys.Fs.symlink("$dir/nowhere", "$dir/Screenshot 2.png")?
+        assert save_new(dir, "Screenshot", "png", std.bytes.of_str("mine")) == .Some("$dir/Screenshot 3.png")
+        assert save_new(dir, "Screenshot", "png", std.bytes.of_str("more")) == .Some("$dir/Screenshot 4.png")
+        assert said("$dir/Screenshot.png") == "theirs" && said("$dir/Screenshot 3.png") == "mine" && !there("$dir/nowhere")
+        assert save_new("$dir/no folder", "Screenshot", "png", [1]) is .None
+    }
+}
+
+test "where pictures go" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-shots")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let home = place.path().clone()
+        std.sys.Fs.create_dir("$home/Shots")?
+        put("$home/file", "x")
+        assert save_folder("", "/system", home) == "/system" && save_folder("~/Shots", "/system", home) == "$home/Shots"
+        assert save_folder("~/gone", "/system", home) == "/system" && save_folder("$home/file", "/system", home) == "/system"
+        assert short_path("$home/Shots", home) == "~/Shots" && short_path("${home}x", home) == "${home}x" && last_name("/a/b c/") == "b c"
+    }
+}
+
+test "only screenshots are put away, and only old ones" {
+    let now: f64 = 20.0 * 86_400.0
+    let p = prefs.Table.new()
+    let all = [
+        Found { path: "/d/Screenshot 1.png", created: 0.0 }, Found { path: "/d/Screenshot 2.png", created: now - 60.0 }
+        Found { path: "/d/Screen Shot 3.JPG", created: 1.0 }, Found { path: "/d/Screen Recording 4.mov", created: 2.0 }
+        Found { path: "/d/Screenshot", created: 0.0 }, Found { path: "/d/Screenshots.png", created: 0.0 }
+        Found { path: "/d/Screenshot notes.txt", created: 0.0 }, Found { path: "/d/Holiday.png", created: 0.0 }
+    ]
+    assert outdated(all, old_before(p, now)) == ["/d/Screenshot 1.png", "/d/Screen Shot 3.JPG", "/d/Screen Recording 4.mov"]
+    assert newest(all) == .Some("/d/Screenshot 2.png") && newest([]) is .None
+    // A day is the least, whatever is saved.
+    p.apply(prefs.number(prefs.SHOTS_ARCHIVE_DAYS, 0.0))
+    assert old_before(p, now) == now - 86_400.0
+}
+
+test "putting away replaces nothing" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-shots")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        assert put_away(dir, []) == 0 && !there("$dir/$OLDER")
+        put("$dir/Screenshot a.png", "one")
+        assert put_away(dir, ["$dir/Screenshot a.png"]) == 1
+        put("$dir/Screenshot a.png", "two")
+        assert put_away(dir, ["$dir/Screenshot a.png", "$dir/gone.png"]) == 1
+        assert said("$dir/$OLDER/Screenshot a.png") == "one" && said("$dir/$OLDER/Screenshot a 2.png") == "two"
+        assert !there("$dir/Screenshot a.png") && !there("$dir/$OLDER/gone.png")
+    }
+}

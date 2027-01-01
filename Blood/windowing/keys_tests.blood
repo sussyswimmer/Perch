@@ -1,0 +1,56 @@
+namespace windowing
+
+test "the standard keys" {
+    let k = Keys.standard()
+    assert k.action([123], false) == .Some(.Left) && k.action([123], true) == .Some(.StashLeft)
+    assert k.action([126, 123], false) == .Some(.TopLeft) && k.action([123, 126], false) == .Some(.TopLeft)
+    assert k.action([123, 126], true) is .None && k.action([], false) is .None && k.action([99], false) is .None
+    assert k.action([36], false) == .Some(.Maximize) && k.action([6], false) == .Some(.Undo) && k.action([51], false) == .Some(.Restore)
+    assert k.key(.AlmostMaximize) is .None && k.key(.TopThird) is .None
+    let codes = k.codes()
+    assert codes.len() == 18 && codes.contains(123) && codes.contains(51) && !codes.contains(53)
+    let us = launcher.Keyboard.us()
+    assert k.key(.StashLeft) is .Some(key) && key.display(us) == "⇧←"
+}
+
+test "keys given to one action are taken from the other" {
+    let k = Keys.standard()
+    k.set(.AlmostMaximize, .Some(RingKey { keys: [126, 123], shift: false }))
+    assert k.key(.TopLeft) is .None && k.action([123, 126], false) == .Some(.AlmostMaximize)
+    k.set(.TopLeft, .Some(RingKey { keys: [0], shift: false }))
+    assert k.action([0], false) == .Some(.TopLeft)
+    k.set(.Left, .None)
+    assert k.key(.Left) is .None && k.action([123], false) is .None && k.action([123], true) == .Some(.StashLeft)
+}
+
+test "what is saved is what the Swift app reads, and its own is read" {
+    let p = prefs.Table.new()
+    let k = Keys.standard()
+    k.set(.AlmostMaximize, .Some(RingKey { keys: [123, 126], shift: true }))
+    k.set(.Undo, .None)
+    let text = "{\"keys\":{\"almostMaximize\":{\"keys\":[123,126],\"shift\":true}},\"cleared\":[\"undo\"]}"
+    assert k.change() == prefs.json(RING_KEYS, text)
+    p.set_json(RING_KEYS, text)
+    assert keys_of(p) == k
+    p.set_json(RING_KEYS, "{\"cleared\":[\"left\"],\"keys\":{\"gone\":{\"shift\":false,\"keys\":[1]}}}")
+    assert keys_of(p).key(.Left) is .None && keys_of(p).key(.Right) is .Some(_)
+    p.set_json(RING_KEYS, "{")
+    assert keys_of(p) == Keys.standard()
+}
+
+test "recording takes one key or two together, with Shift at any moment" {
+    let us = launcher.Keyboard.us()
+    let r = Recording { action: .Left }
+    assert r.label(us) == "Press keys"
+    assert r.press(123, false, false) == .Going && r.press(123, true, false) == .Going && r.press(126, false, false) == .Going
+    // A third key is not taken, but it has to come up too.
+    assert r.press(125, false, false) == .Going && r.label(us) == "←↑"
+    r.shifted(true)
+    r.shifted(false)
+    assert r.let_go(123) == .Going && r.let_go(126) == .Going
+    assert r.let_go(125) == .Done(RingKey { keys: [123, 126], shift: true })
+    let other = Recording { action: .Left }
+    assert other.press(53, false, false) == .Cancelled
+    // A key that was down before the recording began ends nothing.
+    assert other.let_go(36) == .Going
+}

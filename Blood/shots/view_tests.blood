@@ -1,0 +1,92 @@
+/// What the pointer means on a cover and on a picture, and what the pages say.
+namespace shots
+
+priv fn event(move kind: ui.InputKind, x: f32, y: f32) -> ui.InputEvent {
+    ui.InputEvent { kind, x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0u64 }
+}
+
+priv fn left_down() -> ui.InputKind { .Down { button: .Left, clicks: 1u32 } }
+priv fn right_down() -> ui.InputKind { .Down { button: .Right, clicks: 1u32 } }
+
+priv fn sent(r: ui.Reply<Msg>) -> Msg { if r is .Send(m) { m.clone() } else { .Nothing } }
+
+test "an area is pulled with the left button, and the right one ends it" {
+    let c = Choice { on: 1 }
+    assert sent(heard(c, 2, event(left_down(), 5.0, 6.0))) == .From { display: 2, x: 5.0, y: 6.0 }
+    assert sent(heard(c, 2, event(right_down(), 5.0, 6.0))) == .Cancel
+    // Nothing is pulled yet: a move says nothing, and a release neither.
+    assert sent(heard(c, 1, event(.Move, 9.0, 9.0))) == .Nothing && sent(heard(c, 1, event(.Up { button: .Left }, 9.0, 9.0))) == .Nothing
+    let pulled = Choice { on: 1, from: .Some(place.Point { x: 5.0, y: 6.0 }) }
+    assert sent(heard(pulled, 1, event(.Move, 9.0, 9.0))) == .To { x: 9.0, y: 9.0 }
+    assert sent(heard(pulled, 1, event(.Up { button: .Left }, 9.0, 9.0))) == .Drop
+    assert sent(heard(pulled, 1, event(.Cancel, 9.0, 9.0))) == .Cancel
+}
+
+test "a window is taken with a click, and the one under the pointer stays bright" {
+    let d = desk()
+    let below = Seen { id: 7, at: place.Rect { x: 1100.0, y: 100.0, w: 200.0, h: 150.0 } }
+    let c = Choice { mode: .Window, on: 1, windows: [below] }
+    assert sent(heard(c, 2, event(left_down(), 150.0, 200.0))) == .Point { display: 2, x: 150.0, y: 200.0 }
+    assert sent(heard(c, 2, event(.Move, 150.0, 200.0))) == .Over { display: 2, x: 150.0, y: 200.0 }
+    d.s.choice = .Some(move c)
+    d.s.turn = 1
+    let _ = d.hear(.Over { display: 2, x: 150.0, y: 200.0 })
+    let .Some(now) = d.s.choice else { assert false; return }
+    assert now.on == 2 && now.to == place.Point { x: 150.0, y: 200.0 }
+    // The display is 400 high, so the window's upper edge is 150 below its top.
+    assert now.hole(d.w.displays[1], d.w.displays) == .Some(place.Rect { x: 100.0, y: 150.0, w: 200.0, h: 150.0 })
+    assert now.hole(d.w.displays[0], d.w.displays) is .None
+    let _ = d.hear(.Over { display: 2, x: 10.0, y: 10.0 })
+    assert d.s.choice is .Some(off) && off.hole(d.w.displays[1], d.w.displays) is .None
+}
+
+test "a move on a cover means nothing while an area is chosen, or nothing at all" {
+    let d = desk()
+    assert d.hear(.Over { display: 2, x: 1.0, y: 1.0 }) == [] && d.s.choice is .None
+    d.s.choice = .Some(Choice { on: 1 })
+    let _ = d.hear(.Over { display: 2, x: 1.0, y: 1.0 })
+    assert d.s.choice is .Some(c) && c.on == 1
+}
+
+test "the display under the pointer is the first one that is asked about" {
+    let d = desk()
+    let _ = d.hear(.Take { mode: .Window })
+    let _ = d.hear(.May { mode: .Window, yes: true, at: place.Point { x: 1100.0, y: 300.0 } })
+    assert d.s.choice is .Some(c) && c.on == 2 && c.to == place.Point { x: 100.0, y: 100.0 }
+}
+
+test "a mark is drawn in pixels of the picture, from the press on" {
+    let none: Option<Spot> = .None
+    assert sent(pen_input(3, none, 0.5, event(left_down(), 10.0, 20.0))) == .Draw { id: 3, first: Spot { x: 20.0, y: 40.0 }, now: Spot { x: 20.0, y: 40.0 } }
+    assert sent(pen_input(3, none, 0.5, event(.Move, 10.0, 20.0))) == .Nothing && sent(pen_input(3, none, 0.5, event(right_down(), 10.0, 20.0))) == .Nothing
+    let at: Option<Spot> = .Some(Spot { x: 1.0, y: 2.0 })
+    assert sent(pen_input(3, at, 0.5, event(.Move, 10.0, 20.0))) == .Draw { id: 3, first: Spot { x: 1.0, y: 2.0 }, now: Spot { x: 20.0, y: 40.0 } }
+    assert sent(pen_input(3, at, 0.5, event(.Up { button: .Left }, 10.0, 20.0))) == .DrawEnd { id: 3, last: Spot { x: 20.0, y: 40.0 } }
+    assert sent(pen_input(3, at, 0.5, event(.Cancel, 10.0, 20.0))) == .DrawOff { id: 3 }
+}
+
+test "the press is kept while a mark is drawn, and words ask for the keys" {
+    let d = desk()
+    d.s.editors = [Editor { id: 1, shot: shot(1), sheet: Sheet.new(200.0, 100.0), at: place.Rect { w: 900.0, h: 520.0 } }]
+    let (first, now) = (Spot { x: 10.0, y: 10.0 }, Spot { x: 50.0, y: 60.0 })
+    let _ = d.hear(.Draw { id: 1, first, now })
+    assert d.s.editors[0].press == .Some(first) && d.s.focus == 0
+    let _ = d.hear(.DrawEnd { id: 1, last: now })
+    assert d.s.editors[0].press is .None && d.s.editors[0].sheet.marks.len() == 1 && d.s.focus == 0
+    let _ = d.hear(.Tool { id: 1, tool: .Text })
+    let _ = d.hear(.Draw { id: 1, first, now: first })
+    let _ = d.hear(.DrawEnd { id: 1, last: first })
+    assert d.s.editors[0].sheet.editing is .Some(_) && d.s.focus == 1
+    let _ = d.hear(.Draw { id: 1, first, now })
+    let _ = d.hear(.DrawOff { id: 1 })
+    assert d.s.editors[0].press is .None
+}
+
+test "the pages say what is chosen, and send people where the Swift app did" {
+    let d = desk()
+    assert way_title(d.p) == "The editor" && days_text(14.0) == "14 days"
+    d.p.set_word(prefs.SHOTS_OPEN_LATEST, "app")
+    assert way_title(d.p) == "Its app" && latest_menu(d.p).len() == 3
+    assert d.hear(.KeyboardSettings) == [Ask.Shared(.OpenAddress(launcher.KEYBOARD_SETTINGS[0]))]
+    assert [key_id(k) for k in KEYS] == ["shot.full", "shot.area", "shot.picker"]
+}

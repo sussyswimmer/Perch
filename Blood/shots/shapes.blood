@@ -1,0 +1,99 @@
+/// The marks as simple shapes. This one list is what both painters draw: the one of the window and
+/// the one of the finished file, so a mark looks the same in both.
+namespace shots
+
+@derive(Copy, Eq, Show)
+pub struct Ink { pub color: layout.Rgb, pub alpha: f64 = 1.0 }
+
+@derive(Eq, Show)
+pub enum Shape {
+    /// The pixelated picture shows here.
+    Mosaic { at: place.Rect }
+    /// A frame with round corners. The line lies half inside and half outside of `at`.
+    Frame { at: place.Rect, radius: f64, width: f64, ink: Ink }
+    /// One line through all points, with round ends and corners. It covers itself only once.
+    Line { points: Vec<Spot>, width: f64, ink: Ink }
+    Head { a: Spot, b: Spot, c: Spot, ink: Ink }
+    /// A full circle with a soft shadow below.
+    Disc { at: Spot, radius: f64, ink: Ink, shade: Shade }
+    /// One line of bold words: from the upper left corner, or around the middle.
+    Words { text: str, at: Spot, size: f64, middle: bool, ink: Ink }
+}
+
+/// A shadow: how strong, how soft and how far down.
+@derive(Copy, Eq, Show)
+pub struct Shade { pub alpha: f64, pub soft: f64, pub down: f64 }
+
+pub fn palette(at: u64) -> layout.Rgb { layout.Rgb.hex(PALETTE[std.num.min(at, 5)]) }
+
+/// Where the copies of words that make their shadow lie, in parts of its softness.
+priv const AROUND: [Spot; 9] = [
+    Spot { x: 0.0, y: 0.0 }, Spot { x: 1.0, y: 0.0 }, Spot { x: -1.0, y: 0.0 }, Spot { x: 0.0, y: 1.0 }, Spot { x: 0.0, y: -1.0 }
+    Spot { x: 0.7, y: 0.7 }, Spot { x: -0.7, y: 0.7 }, Spot { x: 0.7, y: -0.7 }, Spot { x: -0.7, y: -0.7 }
+]
+/// Nine of these on top of each other are as dark as black at 0.45.
+priv const COPY: f64 = 0.0643
+
+pub const TEXT_SIZE: f64 = 5.5
+
+/// The shapes of the marks, the lowest first. The one being typed is left out.
+pub fn shapes(marks: [Mark], unit: f64, skip: Option<u64> = .None) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    for m in marks {
+        if skip is .Some(id) && id == m.id { continue }
+        let ink = Ink { color: palette(m.color) }
+        match m.tool {
+            .Blur => out.push(.Mosaic { at: m.rect() })
+            .Box => out.push(.Frame { at: m.rect(), radius: unit * 1.2, width: unit * 1.3, ink })
+            .Highlight => {
+                if m.points.len() > 1 { out.push(.Line { points: thinned(m.points, unit), width: unit * 6.0, ink: Ink { color: ink.color, alpha: 0.4 } }) }
+            }
+            .Arrow => arrow(m, unit, ink, mut out)
+            .Text => {
+                if m.text.is_empty() { continue }
+                let black = Ink { color: layout.Rgb.grey(0.0), alpha: COPY }
+                for a in AROUND {
+                    let at = Spot { x: m.start.x + a.x * unit * 0.5, y: m.start.y + a.y * unit * 0.5 + unit * 0.3 }
+                    out.push(.Words { text: m.text.clone(), at, size: unit * TEXT_SIZE, middle: false, ink: black })
+                }
+                out.push(.Words { text: m.text.clone(), at: m.start, size: unit * TEXT_SIZE, middle: false, ink })
+            }
+            .Step => {
+                out.push(.Disc { at: m.start, radius: unit * 3.6, ink, shade: Shade { alpha: 0.35, soft: unit * 0.6, down: unit * 0.3 } })
+                let number = Ink { color: layout.Rgb.grey(if ink.color.luminance() > 0.6 { 0.0 } else { 1.0 }) }
+                out.push(.Words { text: "${m.number}", at: m.start, size: unit * 4.0, middle: true, ink: number })
+            }
+            .Crop => {}
+        }
+    }
+    out
+}
+
+priv fn arrow(m: Mark, unit: f64, ink: Ink, mut out: Vec<Shape>) {
+    let (dx, dy) = (m.end.x - m.start.x, m.end.y - m.start.y)
+    let length = std.f64.sqrt(dx * dx + dy * dy)
+    if length <= unit * 2.0 { return }
+    let (ux, uy) = (dx / length, dy / length)
+    let head = (unit * 6.0).min(length * 0.5)
+    let neck = Spot { x: m.end.x - ux * head * 0.85, y: m.end.y - uy * head * 0.85 }
+    out.push(.Line { points: [m.start, neck], width: unit * 1.5, ink })
+    let back = Spot { x: m.end.x - ux * head, y: m.end.y - uy * head }
+    out.push(.Head {
+        a: m.end
+        b: Spot { x: back.x - uy * head * 0.5, y: back.y + ux * head * 0.5 }
+        c: Spot { x: back.x + uy * head * 0.5, y: back.y - ux * head * 0.5 }
+        ink
+    })
+}
+
+/// The way without points that lie so close together that nobody sees them. The ends stay.
+priv fn thinned(points: [Spot], unit: f64) -> Vec<Spot> {
+    let out: Vec<Spot> = [points[0]]
+    let near = unit * 0.5
+    for i in 1..points.len() {
+        let (p, q) = (points[i], out[out.len() - 1])
+        let far = (p.x - q.x).abs() + (p.y - q.y).abs() >= near
+        if far || i + 1 == points.len() { out.push(p) }
+    }
+    out
+}

@@ -1,0 +1,351 @@
+/// The windows of other apps: what is remembered of them, and everything that is waited for.
+namespace windowing
+
+/// A word of the keys while the trigger of the ring is held.
+@derive(Copy, Eq, Show)
+pub enum RingWord {
+    Key { code: u16, shift: bool }
+    KeyUp { code: u16 }
+    Click { backwards: bool }
+    Released { commit: bool }
+}
+
+/// The ring, from the press of its trigger on.
+pub struct Ring {
+    /// The number the tap has for this press, or 0.
+    hold: i64 = 0
+    /// The window is being looked for. Words that come meanwhile wait.
+    finding: bool = false
+    waiting: Vec<RingWord> = []
+    window: Option<Window> = Option.None
+    /// Where the pointer was when the trigger went down, and where it is, as AppKit counts.
+    origin: place.Point = place.Point {}
+    at: place.Point = place.Point {}
+    show_at: f64 = 0.0
+    /// It can be chosen from. The panel shows too unless the settings say otherwise.
+    pub shown: bool = false
+    pub drawn: bool = false
+    /// The pointer's direction from the middle, against the clock from the right. None in the middle and
+    /// while keys choose.
+    pub angle: Option<f64> = Option.None
+    pub selection: Option<Action> = Option.None
+    /// The part of the ring the pointer is on: -1 the middle, -2 not looked at yet.
+    part: i64 = -2
+    by_keys: bool = false
+    held: Vec<u16> = []
+    last_held: Vec<u16> = []
+}
+
+/// The pane that shows where a window will land.
+@derive(Copy, Eq, Show)
+pub struct Preview {
+    pub shown: bool = false
+    /// Where the window will land, from the top left of its display.
+    pub rect: place.Rect = place.Rect {}
+    /// The display, as AppKit counts.
+    pub screen: place.Rect = place.Rect {}
+    /// Counts the times it came, so that it appears in place and glides only while it stays.
+    pub shows: u64 = 0
+}
+
+/// What to do with a window once it is known where it is.
+@derive(Copy, Eq, Show)
+pub struct Order {
+    pub action: Action
+    /// The display to go to, or 0 for the one the window is on.
+    pub display: u32 = 0
+    /// It comes to the front as well.
+    pub raise: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Who {
+    /// The window with the keys.
+    Front
+    Known(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Found {
+    /// macOS does not let Perch reach windows.
+    NoAccess
+    /// There is no window, or it does not say where it is.
+    Nothing
+    Window(Window)
+}
+
+/// A window let go at an edge: its app finishes its own drag first.
+@derive(Copy, Eq, Show)
+struct Drop { at: f64, key: u64, order: Order }
+
+/// An app that came to the front, whose windows may come back.
+@derive(Copy, Eq, Show)
+struct Return { pid: i32, at: f64 }
+
+/// The edge tiling of macOS.
+@derive(Copy, Eq, Show)
+pub struct Edge {
+    /// macOS has it from version 15 on.
+    pub exists: bool = false
+    pub on: bool = false
+}
+
+/// What macOS allows and does by itself.
+@derive(Copy, Eq, Show)
+pub struct May {
+    pub trusted: bool = false
+    pub edge: Edge = Edge {}
+    /// What the globe key does when it is pressed alone: 0 for nothing.
+    pub globe: i64 = 0
+    /// Perch's own number among the programs.
+    pub mine: i32 = 0
+}
+
+/// Moments that come one after the other.
+@derive(Copy, Eq, Show)
+struct Alarm { at: f64 = 0.0, from: f64 = 0.0, number: u64 = 0 }
+
+pub struct State {
+    pub mover: Mover = Mover {}
+    pub stash: Stash = Stash {}
+    /// What was last written down of the stash.
+    written: Option<str> = Option.None
+    started: bool = false
+    /// The windows of an earlier Perch were looked for.
+    recovered: bool = false
+    /// Perch is quitting: these go back to the display now.
+    last: Vec<Stashed> = []
+    pub may: May = May {}
+    known: bool = false
+    /// Perch turned the edge tiling of macOS off, and gives it back when it quits.
+    took_edge: bool = false
+    /// The ring is on and may move windows. Its window is there, hidden, so that it opens at once.
+    pub on: bool = false
+    pub ring: Ring = Ring {}
+    /// The middle of the ring, which stays there while it fades.
+    pub ring_at: place.Point = place.Point {}
+    /// When the window of the ring may go, and that of the preview.
+    ring_leaves: f64 = 0.0
+    pub dressed_ring: bool = false
+    pub preview: Preview = Preview {}
+    preview_leaves: f64 = 0.0
+    pub dressed_preview: bool = false
+    drag: Drag = Drag {}
+    drag_at: place.Point = place.Point {}
+    drops: Vec<Drop> = []
+    green: Green = Green {}
+    pub closer: Closer = Closer {}
+    returns: Vec<Return> = []
+    /// The app that was in front before.
+    front: i32 = 0
+    alarm: Alarm = Alarm {}
+    /// The page of the settings can be seen.
+    in_sight: bool = false
+    /// Something is on that needs the permission. macOS says nothing when it gives or takes it, so Perch
+    /// looks every few seconds.
+    watchful: bool = false
+    pub recording: Option<Recording> = Option.None
+    /// What the keys of this keyboard type.
+    pub board: launcher.Keyboard = launcher.Keyboard.us()
+    /// The apps on the lists of the settings, as far as they are on this Mac.
+    pub apps: Vec<Named> = []
+    /// Perch's dock: the app whose tile the pointer is on, or 0.
+    pub dock_over: i32 = 0
+}
+
+/// An app by its bundle ID.
+@derive(Eq, Show)
+pub struct Named { pub id: str, pub name: str, pub path: str }
+
+/// A menu of the settings.
+@derive(Copy, Eq, Show)
+pub enum Choice { Hold, Middle, DragKeys, BringBack }
+
+/// A tile of Perch's dock was clicked.
+@derive(Eq, Show)
+pub struct DockClick {
+    /// The app when it is open, or 0.
+    pub pid: i32 = 0
+    pub path: str = ""
+    pub bundle_id: str = ""
+    pub middle: bool = false
+}
+
+pub enum Msg {
+    News(world.News)
+    /// What `act` makes of an id.
+    Act(Action)
+    Tidy(Tidy)
+    Found { order: Order, found: Found }
+    /// A window arrived. `took` is the frame it ended up with.
+    Landed { key: u64, to: place.Rect, took: place.Rect }
+    /// A window is not there any more.
+    Gone { key: u64 }
+    May(May)
+    /// The next thing of `alarm` is due.
+    Due
+
+    RingPressed { hold: i64 }
+    /// The window for the ring, and the pointer as AppKit counts.
+    RingOn { hold: i64, window: Option<Window>, x: f64, y: f64 }
+    Ring(RingWord)
+    RingCancelled
+    Pointer { x: f64, y: f64 }
+    /// A window of this feature has its level and its Spaces.
+    Dressed(Win)
+
+    /// The pointer pulls something. Points from here on count from the top left.
+    DragFrom { x: f64, y: f64 }
+    DragAt { x: f64, y: f64 }
+    DragOver { x: f64, y: f64 }
+    DragWindow(Option<Window>)
+    DragFrame(Option<place.Rect>)
+
+    /// Where a stashed window is now that the pointer touches it or left it.
+    StashAt { key: u64, out: bool, frame: place.Rect }
+    /// The windows an earlier Perch left at an edge were looked for.
+    Recovered
+
+    /// The green button of this window was clicked.
+    Green(Window)
+    /// A window of this app opened, or one was there; a window closed.
+    Opened { pid: i32 }
+    Closed { pid: i32 }
+
+    DockClick(DockClick)
+    /// The pointer came onto the tile of this open app, or left the apps with 0.
+    DockOver { pid: i32 }
+    DockFacts { click: DockClick, shift: bool, other: bool }
+    DockDone { click: DockClick }
+
+    // The settings.
+    Sight(bool)
+    Look
+    Typed(launcher.Keyboard)
+    Names(Vec<Named>)
+    Choices(Choice)
+    Set(prefs.Change)
+    AllowControl
+    EdgeOff
+    EdgeOn
+    EdgeGuide
+    OpenEdge
+    OpenKeyboard
+    Record(Action)
+    Recorded(KeyEvent)
+    ClearKeys(Action)
+    StandardKeys
+    AddApp { key: str }
+    Picked { key: str, ids: Vec<str> }
+    DropApp { key: str, id: str }
+    OpenSettings
+}
+
+/// A key pressed while new keys are recorded.
+@derive(Copy, Eq, Show)
+pub enum KeyEvent { Down { code: u16, again: bool, shift: bool }, Shift { on: bool }, Up { code: u16 } }
+
+pub enum Ask {
+    Shared(world.Ask)
+    Question(film.Question<Msg>)
+    Menu(Vec<film.Entry<Msg>>)
+    /// The sound for something that cannot be done.
+    Beep
+    /// A tap under the finger.
+    Tick
+    /// Where is this window? The answer is `Found`.
+    Find { who: Who, order: Order }
+    /// Glides a window, or sets it at once. The answer is `Landed`, or `Gone`, or nothing when another move
+    /// of the same window took over.
+    Move { key: u64, from: place.Rect, to: place.Rect, animated: bool, fps: f64 }
+    /// Sets a frame at once, without an answer.
+    Put { key: u64, to: place.Rect }
+    SetFull { key: u64, on: bool }
+    Minimize { key: u64 }
+    HideApp { pid: i32 }
+    /// Brings a window before the others of its app, and with `front` its app before the others.
+    Raise { key: u64, pid: i32, front: bool }
+    Activate { pid: i32 }
+    /// Brings the first window of another app forward: the one in front goes to an edge.
+    ActivateOther { pid: i32 }
+
+    /// The window for the ring. The answer is `RingOn`.
+    RingFind { hold: i64, under: bool }
+    /// There is nothing to move: the keys held with the trigger are the app's.
+    RingAbandon { hold: i64 }
+    RingShown(bool)
+    /// Say where the pointer is, as often as it moves, until told otherwise.
+    Follow(bool)
+
+    /// The window under this point. The answer is `DragWindow`.
+    DragWindow { x: f64, y: f64 }
+    DragFrame { key: u64 }
+    DragIs { over: bool, moving: bool }
+
+    /// Where is this stashed window? The answer is `StashAt`, or `Gone`, or nothing while its app is busy.
+    StashAt { key: u64, out: bool }
+    /// Look for the windows an earlier Perch left at an edge and bring them back. The answer is `Recovered`.
+    Recover(Vec<Lost>)
+    /// Bring these back at once. The answers are `Landed` and `Gone`.
+    Release(Vec<Stashed>)
+    /// Perch quits: bring `last_back` back and do what `gives_edge_back` says, before anything else happens.
+    /// What the file says about these windows is taken out right after it.
+    LastBack
+
+    Tidy(Tidy)
+    /// Look once more whether the app has no window left, and then ask it to quit.
+    LastLook { pid: i32 }
+    /// Bring minimized windows back, when the app has no other.
+    ComeBack { pid: i32, every: bool }
+
+    DockFacts { click: DockClick, other: str }
+    /// A click on the tile of an open app. The answer is `DockDone` when the app is to be opened as well.
+    DockTile { click: DockClick, rules: DockRules, front: bool }
+    DockMiddle { pid: i32, how: Middle }
+    /// Bring the app forward and press ⌘N in it.
+    NewWindow { pid: i32 }
+
+    /// The answer is `May`.
+    Look
+    AllowControl
+    SetEdge(bool)
+    /// What the keys type. The answer is `Typed`.
+    ReadKeys
+    /// Who these apps are. The answer is `Names`.
+    Names(Vec<str>)
+    /// Let the person choose an app. The answer is `Picked`.
+    PickApp { key: str }
+}
+
+/// Windows at an edge wait for the pointer.
+pub fn needs_pointer(s: State, _w: world.World) -> bool { !s.stash.is_empty() }
+
+/// What the tap does with clicks and drags now.
+pub fn State.click_rules(s: State, p: prefs.Table, w: world.World) -> ClickRules {
+    click_rules(p, drag_rules(p, s.may.edge.on), s.may.trusted && !w.demo)
+}
+
+/// Windows that have to be back on the display when Perch is gone.
+pub fn State.last_back(s: State) -> Vec<Stashed> { s.last.clone() }
+
+pub fn State.gives_edge_back(s: State) -> bool { s.took_edge }
+
+/// Every window that is still needed by its number.
+pub fn State.keys(s: State) -> Vec<u64> {
+    let all = s.mover.keys()
+    for e in s.stash.away() { all.push(e.key) }
+    for k in s.green.keys() { all.push(k) }
+    for d in s.drops { all.push(d.key) }
+    if s.ring.window is .Some(win) { all.push(win.key) }
+    if s.drag.subject() is .Some(win) { all.push(win.key) }
+    all
+}
+
+/// The window of the ring is there while the ring may be called, and the one of the preview a while after.
+pub fn State.has(s: State, win: Win) -> bool {
+    match win {
+        .Ring => s.on
+        // It is made when the trigger goes down, so that it can come with the ring.
+        .Preview => s.preview.shown || s.preview_leaves != 0.0 || s.ring.window is .Some(_)
+    }
+}

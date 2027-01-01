@@ -1,0 +1,138 @@
+/// The frame with the finished picture, the picker of the four modes, and the bar of a scrolling
+/// capture.
+namespace shots
+
+const HUD_PICTURE_WIDTH: f64 = 284.0
+const HUD_PICTURE_HEIGHT: f64 = 150.0
+priv const CARD_HEIGHT: f64 = 242.0
+/// The pointer has to go this far before the frame follows it.
+priv const SLIP: f32 = 3.0
+
+priv fn token(duration: f32) -> motion.Token {
+    motion.Token { enter: motion.Spring { duration, bounce: 0.0 }, exit: motion.Spring { duration, bounce: 0.0 } }
+}
+
+/// A card that drops out of the upper edge of its window, and goes back there.
+fn hud_view(s: State, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let .Some(h) = s.hud else { return }
+    // Thrown away, it leaves with its window and not upwards.
+    let target: f32 = if h.shown || h.thrown { 1.0 } else { 0.0 }
+    let come = if w.demo { target } else { v.spring("drop ${h.flight}", target, token(if w.still { 0.15 } else { 0.35 })) }
+    let down = if w.still { HUD_HEIGHT } else { come.to_f64().clamp(0.0, 1.0) * CARD_HEIGHT }
+    v.row("all", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+        // The card stands on the lower edge of a box that grows, so it comes from above.
+        v.col("drop", ui.Box { w: pt(316.0), h: pt(down.min(CARD_HEIGHT)), justify: .End, style: v.style(ui.Style { opacity: come.clamp(0.0, 1.0) }) }) { mut v =>
+            let g = v.open_col("card", ui.Box { h: pt(CARD_HEIGHT), w: pt(316.0), gap: 12.0, align: .Center, style: v.style(film.pane_style(film.GROUND, film.RADIUS_XL, ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 12.0, specified: true })) })
+            let r = fitted(h.shot.w.to_f64(), h.shot.h.to_f64(), HUD_PICTURE_WIDTH, HUD_PICTURE_HEIGHT)
+            v.row("room", ui.Box { w: .Fill, h: pt(HUD_PICTURE_HEIGHT), align: .Center, justify: .Center }) { mut v =>
+                v.stack("frame", ui.Box { style: v.style(ui.Style { radius: film.RADIUS_S, squircle: true, clip_children: true }), ..sized(r.w, r.h) }) { mut v =>
+                    let _ = stretched(mut v, "picture", pics, "shot", r.w, r.h, ui.Style { radius: film.RADIUS_S, squircle: true })
+                    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+                    v.decorative()
+                }
+                v.describe_image("Screenshot")
+            }
+            if h.note is .Some(text) {
+                v.row("note", ui.Box { w: .Fill, h: pt(52.0), align: .Center, justify: .Center }) { mut v => film.words(mut v, "text", text, 12.0, film.GROUND, 1.0, .Semibold) }
+                v.describe_live_polite()
+            } else {
+                v.row("actions", ui.Box { w: .Fill, h: pt(52.0), gap: 4.0 }) { mut v =>
+                    action(mut v, "copy", "Copy", "doc.on.doc", "Copy", .HudCopy)
+                    action(mut v, "save", "Save", "square.and.arrow.down", "Save", .HudSave)
+                    action(mut v, "annotate", "Annotate", "pencil.tip.crop.circle", "Annotate", .HudAnnotate)
+                    action(mut v, "pin", "Pin", "pin", "Pin", .HudPin)
+                    action(mut v, "read", "OCR", "text.viewfinder", "Copy the text in the screenshot", .HudRead)
+                }
+            }
+            v.end(move g)
+            v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev => match ev.kind {
+                .Move => if h.hovering { .Pass } else { .Send(.HudHover { on: true }) }
+                .Leave => if h.hovering { .Send(.HudHover { on: false }) } else { .Pass }
+                _ => .Pass
+            } })
+            // Anywhere but on a button it can be thrown away before its time is up.
+            v.on_drag({ ev => match ev.kind {
+                .Start | .Move => if h.pull is .Some(_) || ev.dx * ev.dx + ev.dy * ev.dy >= SLIP * SLIP { .Some(.HudPull) } else { .None }
+                .End | .Cancel => .Some(.HudLet)
+            } })
+        }
+    }
+}
+
+priv fn action(mut v: ui.View<Msg>, key: str, title: str, symbol: str, name: str, move msg: Msg) {
+    let on = film.RAISED
+    let look = ui.Style { hover_bg: .Some(on.white(film.HOVER)), pressed_opacity: .Some(0.7), transition: film.ease(), ..film.pane_style(on, film.RADIUS_M) }
+    let g = v.open_col(key, ui.Box { w: .Fill, h: pt(52.0), gap: 6.0, align: .Center, justify: .Center, style: v.style(look) })
+    v.row("symbol", ui.Box { w: .Hug, h: pt(18.0), align: .Center }) { mut v => film.symbol(mut v, "icon", symbol, 15.0, on, 1.0, 2u8) }
+    film.words(mut v, "title", title, if title == "Annotate" { 10.5 } else { 11.0 }, on, 1.0, .Semibold)
+    v.end(move g)
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+/// The four modes, side by side.
+fn picker_view(mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .HidePicker)
+    for i in 0..MODES.len() { v.key(.Char { ch: 49u32 + i.to_u32() }, ui.Mods {}, .Take { mode: MODES[i] }) }
+    v.row("all", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.row("panel", ui.Box { w: .Hug, h: .Hug, gap: 8.0, style: v.style(ui.Style { fade_enter: true, ..film.pane_style(film.GROUND, film.RADIUS_XL, ui.Insets.all(10.0)) }) }) { mut v =>
+            for i in 0..MODES.len() { mode_tile(mut v, MODES[i], i + 1) }
+        }
+    }
+}
+
+priv fn mode_tile(mut v: ui.View<Msg>, m: Mode, number: u64) {
+    let on = film.GROUND
+    let look = ui.Style { radius: film.RADIUS_XL - 10.0, squircle: true, hover_bg: .Some(on.white(film.HOVER)), border_w: 1.0, border: .Some(ui.Color.clear()), hover_border: .Some(on.white(film.STRONG)), pressed_opacity: .Some(0.7), transition: film.ease() }
+    let g = v.open_col(m.id(), ui.Box { gap: 8.0, align: .Center, justify: .Center, style: v.style(look), ..sized(106.0, 92.0) })
+    v.row("symbol", ui.Box { w: .Hug, h: pt(28.0), align: .Center }) { mut v => film.symbol(mut v, "icon", m.symbol(), 22.0, on, 1.0, 2u8) }
+    film.words(mut v, "title", m.title(), 12.0, on, 1.0, .Semibold)
+    film.number(mut v, "number", "$number", 10.0, on, film.LABEL)
+    v.end(move g)
+    v.on_click(.Take { mode: m })
+    v.describe_label("${m.title()} screenshot")
+}
+
+/// The line around what is captured while it scrolls.
+fn outline_view(mut v: ui.View<Msg>) {
+    v.col("all", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(1.0) }) { mut v =>
+        v.rect("line", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { border_w: 2.0, border: .Some(SCREEN.white(0.95)) }) })
+        v.decorative()
+    }
+}
+
+fn bar_view(s: State, mut v: ui.View<Msg>) {
+    let .Some(c) = s.scroll else { return }
+    let on = film.GROUND
+    v.col("all", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, style: v.style(film.pane_style(on, film.RADIUS_XL, ui.Insets { left: 16.0, top: 0.0, right: 10.0, bottom: 0.0, specified: true })) }) { mut v =>
+            v.row("symbol", ui.Box { w: pt(18.0), h: .Hug, align: .Center, justify: .Center }) { mut v =>
+                film.symbol(mut v, "icon", if c.lost { "exclamationmark.triangle.fill" } else { "scroll" }, 13.0, on, if c.lost { 1.0 } else { film.SECONDARY }, 3u8)
+            }
+            v.decorative()
+            v.col("texts", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                film.words(mut v, "status", c.status, 12.0, on, 1.0, .Semibold)
+                film.label(mut v, "pixels", "${c.pixels} PX TALL", on)
+            }
+            v.describe_live_polite()
+            pill(mut v, "cancel", "Cancel", "", false, on, .ScrollCancel)
+            pill(mut v, "done", "Done", "", true, on, .ScrollDone)
+        }
+    }
+}
+
+/// The small button of the bar and of the editor.
+fn pill(mut v: ui.View<Msg>, key: str, title: str, symbol: str, filled: bool, on: film.Ground, move msg: Msg, enabled: bool = true) {
+    let base = ui.Style { radius: film.RADIUS_M, squircle: true, pad: ui.Insets.xy(13.0, 0.0), pressed_opacity: .Some(0.7), opacity: if enabled { 1.0 } else { film.DISABLED }, transition: film.ease() }
+    let ink = film.paint(film.INK)
+    let look = if filled { ui.Style { bg: .Some(ink), hover_bg: .Some(on.ink(film.INK, 0.92)), ..base } } else {
+        ui.Style { bg: .Some(on.white(film.CONTROL)), hover_bg: .Some(on.white(film.HOVER)), border_w: 1.0, border: .Some(on.white(film.HAIRLINE)), hover_border: .Some(on.white(film.STRONG)), ..base }
+    }
+    let color = if filled { film.paint(film.ON_INK) } else { ink }
+    let g = v.open_row(key, ui.Box { w: .Hug, h: pt(28.0), align: .Center, justify: .Center, style: v.style(look) })
+    if symbol != "" { v.icon_styled("symbol", symbol, ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec { weight: 3u8, pt_size: 13.0 }, v.style(ui.Style { color: .Some(color) })) }
+    else { v.text("title", title, v.style(ui.Style { color: .Some(color), font: film.type_of(12.0, .Semibold) })) }
+    v.end(move g)
+    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_label(title)
+}

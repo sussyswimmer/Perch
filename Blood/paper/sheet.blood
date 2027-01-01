@@ -1,0 +1,98 @@
+/// A sheet of the Calculator.
+namespace paper
+
+@derive(Eq, Show)
+pub struct Line {
+    pub id: str
+    pub text: str
+    /// The decimals the answer is rounded to, or as many as it needs.
+    pub decimals: Option<i64> = Option.None
+}
+
+fn Line.new(text: str) -> Line needs { layout.Ids } { Line { id: layout.Ids.next(), text: text.clone() } }
+
+@derive(Eq, Show)
+pub struct Sheet {
+    pub id: str
+    /// Never empty: a sheet with nothing in it has one empty line.
+    pub lines: Vec<Line>
+    /// In seconds since 2001, as the file has them, so that a date is written as it was read.
+    pub created: f64
+    pub edited: f64
+    /// The sheet on the Dock tile, in place of the one edited last. At most one.
+    pub pinned: bool = false
+    pub total: tally.TotalMode = .Sum
+    /// Long numbers in words, such as "1.5 million".
+    pub notation: bool = true
+    /// Its names and units are known in every sheet. At most one.
+    pub defines: bool = false
+}
+
+/// From 1970, where Perch counts from, to 2001, where the dates of the file start.
+pub const FIRST_DAY: f64 = 978_307_200.0
+
+fn Sheet.new(text: str, now: f64) -> Sheet needs { layout.Ids } {
+    Sheet { id: layout.Ids.next(), lines: [Line.new(one) for one in text.split("\n")], created: now - FIRST_DAY, edited: now - FIRST_DAY }
+}
+
+pub fn Sheet.text(s: Sheet) -> str { std.text.join([l.text.clone() for l in s.lines], "\n") }
+
+/// What a sheet without a word in it is called.
+pub const NEW_SHEET: str = "New Sheet"
+
+/// The first line with something in it, without the signs of a heading and without references.
+pub fn Sheet.title(s: Sheet) -> str {
+    for l in s.lines {
+        let plain = tally.split_references(l.text).text.replace(tally.REFERENCE_MARK, "")
+        let clean = trimmed(plain) { c => c == 0x23 || is_gap(c) }
+        if !clean.is_empty() { return first_letters(clean, 60) }
+    }
+    NEW_SHEET
+}
+
+pub fn Sheet.filled(s: Sheet) -> u64 {
+    let n: u64 = 0
+    for l in s.lines { if !is_empty_line(l.text) { n += 1 } }
+    n
+}
+
+pub fn Sheet.is_blank(s: Sheet) -> bool { !s.lines.any({ l => !is_empty_line(l.text) }) }
+
+/// "1 line", "12 lines".
+fn Sheet.count_text(s: Sheet) -> str { let n = s.filled(); if n == 1 { "1 line" } else { "$n lines" } }
+
+/// The lines of a new text. The ones that stayed keep their number and what belongs to them: the same
+/// lines at the start and at the end, and a changed line in the place of an old one.
+fn lines_for(text: str, old: [Line]) -> Vec<Line> needs { layout.Ids } {
+    let parts = text.split("\n")
+    let n = parts.len()
+    let head: u64 = 0
+    while head < n && head < old.len() && parts[head] == old[head].text { head += 1 }
+    let tail: u64 = 0
+    while tail < n - head && tail < old.len() - head && parts[n - 1 - tail] == old[old.len() - 1 - tail].text { tail += 1 }
+    let changed = old.len() - head - tail
+    let out: Vec<Line> = []
+    for i in 0..n {
+        if i < head { out.push(old[i].clone()) }
+        else if i >= n - tail { out.push(old[old.len() - (n - i)].clone()) }
+        else if i - head < changed { out.push(Line { text: parts[i].clone(), ..old[i].clone() }) }
+        else { out.push(Line.new(parts[i])) }
+    }
+    out
+}
+
+priv fn by_number(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// The one edited last comes first.
+pub fn newest_first(sheets: [Sheet]) -> Vec<Sheet> {
+    let all = [s.clone() for s in sheets]
+    all.sort_by({ a, b => by_number(b.edited, a.edited) })
+    all
+}
+
+/// The oldest comes first, so a sheet keeps its place while it is used.
+pub fn oldest_first(sheets: [Sheet]) -> Vec<Sheet> {
+    let all = [s.clone() for s in sheets]
+    all.sort_by({ a, b => if a.created != b.created { by_number(a.created, b.created) } else { a.id.cmp(b.id) } })
+    all
+}

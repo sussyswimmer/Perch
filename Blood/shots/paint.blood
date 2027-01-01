@@ -1,0 +1,200 @@
+/// The painter of the finished picture. It works on plain bytes, so it draws the same on every
+/// machine; only the words come from the system, as coverings of their own.
+namespace shots
+
+/// Words drawn on nothing: how much of each pixel they cover, 0 to 255, and how far the first pixel
+/// lies from the upper left corner of the line.
+@derive(Eq, Show)
+pub struct Lettering { pub w: u64 = 0, pub h: u64 = 0, pub cover: Vec<u8> = [], pub left: f64 = 0.0, pub top: f64 = 0.0, pub wide: f64 = 0.0, pub tall: f64 = 0.0 }
+
+/// The part of a picture a shape touches, in whole pixels.
+@derive(Copy)
+priv struct Span { x: u64, y: u64, right: u64, far: u64 }
+
+priv fn bound(v: f64, most: u64) -> u64 { v.clamp(0.0, most.to_f64()).to_u64() }
+
+priv fn span(w: u64, h: u64, r: place.Rect) -> Span {
+    Span { x: bound(r.x.floor(), w), y: bound(r.y.floor(), h), right: bound(r.right().ceil(), w), far: bound(r.far().ceil(), h) }
+}
+
+@derive(Copy)
+priv struct Pen { r: f64, g: f64, b: f64, a: f64 }
+
+priv fn pen(ink: Ink) -> Pen { Pen { r: ink.color.r * 255.0, g: ink.color.g * 255.0, b: ink.color.b * 255.0, a: ink.alpha } }
+
+priv fn mix(mut rgba: Vec<u8>, i: u64, p: Pen, cover: f64) {
+    let a = p.a * cover
+    if a <= 0.0 { return }
+    let rest = 1.0 - a
+    rgba[i] = (rgba[i].to_f64() * rest + p.r * a + 0.5).to_u8()
+    rgba[i + 1] = (rgba[i + 1].to_f64() * rest + p.g * a + 0.5).to_u8()
+    rgba[i + 2] = (rgba[i + 2].to_f64() * rest + p.b * a + 0.5).to_u8()
+    rgba[i + 3] = (rgba[i + 3].to_f64() * rest + 255.0 * a + 0.5).to_u8()
+}
+
+/// How much of a pixel lies inside an edge that is `d` away from its middle, outwards.
+priv fn cover(d: f64) -> f64 { (0.5 - d).clamp(0.0, 1.0) }
+
+/// Draws the shapes on the bytes of a picture, the first one lowest. `patches` are the bytes of the
+/// same picture, pixelated; without them such a patch is grey. `words` gives the covering of a line.
+pub fn paint(mut rgba: Vec<u8>, w: u64, h: u64, shapes: [Shape], patches: Option<[u8]>, words: |str, f64| -> Option<Lettering>) {
+    if w == 0 || h == 0 || rgba.len() != w * h * 4 { return }
+    for s in shapes {
+        match s {
+            .Mosaic { at } => mosaic(mut rgba, w, h, at, patches)
+            .Frame { at, radius, width, ink } => frame(mut rgba, w, h, at, radius, width, pen(ink))
+            .Line { points, width, ink } => line(mut rgba, w, h, points, width, pen(ink))
+            .Head { a, b, c, ink } => head(mut rgba, w, h, [a, b, c], pen(ink))
+            .Disc { at, radius, ink, shade } => disc(mut rgba, w, h, at, radius, pen(ink), shade)
+            .Words { text, at, size, middle, ink } => {
+                let .Some(l) = words(text, size) else { continue }
+                let from = if middle { Spot { x: at.x - l.wide / 2.0, y: at.y - l.tall / 2.0 } } else { at }
+                letters(mut rgba, w, h, l, from, pen(ink))
+            }
+        }
+    }
+}
+
+priv fn mosaic(mut rgba: Vec<u8>, w: u64, h: u64, at: place.Rect, patches: Option<[u8]>) {
+    let s = span(w, h, at)
+    for y in s.y..s.far {
+        let high = (at.far().min(y.to_f64() + 1.0) - at.y.max(y.to_f64())).clamp(0.0, 1.0)
+        for x in s.x..s.right {
+            let wide = (at.right().min(x.to_f64() + 1.0) - at.x.max(x.to_f64())).clamp(0.0, 1.0)
+            let i = (y * w + x) * 4
+            let p = if patches is .Some(all) && all.len() == rgba.len() {
+                Pen { r: all[i].to_f64(), g: all[i + 1].to_f64(), b: all[i + 2].to_f64(), a: 1.0 }
+            } else {
+                Pen { r: 127.5, g: 127.5, b: 127.5, a: 1.0 }
+            }
+            mix(mut rgba, i, p, high * wide)
+        }
+    }
+}
+
+priv fn frame(mut rgba: Vec<u8>, w: u64, h: u64, at: place.Rect, radius: f64, width: f64, p: Pen) {
+    let half = width / 2.0
+    let s = span(w, h, at.grown(half + 1.0))
+    let r = radius.min(at.w / 2.0).min(at.h / 2.0)
+    let (mx, my) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    // Further inside than this there is no line.
+    let inner = at.grown(0.0 - r - half - 1.0)
+    for y in s.y..s.far {
+        let cy = y.to_f64() + 0.5
+        let x = s.x
+        while x < s.right {
+            let cx = x.to_f64() + 0.5
+            if inner.w > 1.0 && cy > inner.y && cy < inner.far() && cx > inner.x && cx < inner.right() {
+                x = std.num.max(inner.right().to_u64(), x + 1)
+                continue
+            }
+            let (qx, qy) = ((cx - mx).abs() - at.w / 2.0 + r, (cy - my).abs() - at.h / 2.0 + r)
+            let (ox, oy) = (qx.max(0.0), qy.max(0.0))
+            let d = std.f64.sqrt(ox * ox + oy * oy) + qx.max(qy).min(0.0) - r
+            mix(mut rgba, (y * w + x) * 4, p, cover(d.abs() - half))
+            x += 1
+        }
+    }
+}
+
+/// The distance from a point to a stretch.
+priv fn away(x: f64, y: f64, a: Spot, b: Spot) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let long = dx * dx + dy * dy
+    let t = if long <= 0.0 { 0.0 } else { (((x - a.x) * dx + (y - a.y) * dy) / long).clamp(0.0, 1.0) }
+    let (ex, ey) = (x - a.x - t * dx, y - a.y - t * dy)
+    std.f64.sqrt(ex * ex + ey * ey)
+}
+
+priv fn line(mut rgba: Vec<u8>, w: u64, h: u64, points: [Spot], width: f64, p: Pen) {
+    if points.is_empty() { return }
+    let half = width / 2.0
+    let all = place.Rect { x: points[0].x, y: points[0].y, w: 0.0, h: 0.0 }
+    for q in points {
+        let (x, y) = (all.x.min(q.x), all.y.min(q.y))
+        all = place.Rect { x, y, w: all.right().max(q.x) - x, h: all.far().max(q.y) - y }
+    }
+    let s = span(w, h, all.grown(half + 1.0))
+    if s.right <= s.x || s.far <= s.y { return }
+    let wide = s.right - s.x
+    // The line is gathered first and drawn at once, so that it does not get darker where it crosses itself.
+    let covered: Vec<u8> = [0u8 for _ in 0..wide * (s.far - s.y)]
+    for i in 0..std.num.max(points.len(), 2) - 1 {
+        let (a, b) = (points[i], points[std.num.min(i + 1, points.len() - 1)])
+        let t = span(w, h, between(a, b).grown(half + 1.0))
+        for y in t.y..t.far {
+            for x in t.x..t.right {
+                let here = (cover(away(x.to_f64() + 0.5, y.to_f64() + 0.5, a, b) - half) * 255.0 + 0.5).to_u8()
+                let j = (y - s.y) * wide + x - s.x
+                if here > covered[j] { covered[j] = here }
+            }
+        }
+    }
+    for y in s.y..s.far {
+        for x in s.x..s.right { mix(mut rgba, (y * w + x) * 4, p, covered[(y - s.y) * wide + x - s.x].to_f64() / 255.0) }
+    }
+}
+
+priv fn head(mut rgba: Vec<u8>, w: u64, h: u64, t: [Spot; 3], p: Pen) {
+    let box = place.Rect { x: t[0].x.min(t[1].x).min(t[2].x), y: t[0].y.min(t[1].y).min(t[2].y), w: 0.0, h: 0.0 }
+    let right = t[0].x.max(t[1].x).max(t[2].x)
+    let far = t[0].y.max(t[1].y).max(t[2].y)
+    let s = span(w, h, place.Rect { w: right - box.x, h: far - box.y, ..box }.grown(1.0))
+    let turn = (t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[1].y - t[0].y) * (t[2].x - t[0].x)
+    let way = if turn < 0.0 { -1.0 } else { 1.0 }
+    for y in s.y..s.far {
+        for x in s.x..s.right {
+            let (cx, cy) = (x.to_f64() + 0.5, y.to_f64() + 0.5)
+            let out: f64 = -1.0e9
+            let near: f64 = 1.0e9
+            for i in 0..3 {
+                let (a, b) = (t[i], t[(i + 1) % 3])
+                let (dx, dy) = (b.x - a.x, b.y - a.y)
+                let side = way * ((cx - a.x) * dy - (cy - a.y) * dx) / std.f64.sqrt(dx * dx + dy * dy).max(0.0001)
+                out = out.max(side)
+                near = near.min(away(cx, cy, a, b))
+            }
+            mix(mut rgba, (y * w + x) * 4, p, cover(if out <= 0.0 { 0.0 - near } else { near }))
+        }
+    }
+}
+
+/// How much of a soft edge is left `x` spreads away from it. A close fit of the normal curve.
+priv fn soft_edge(x: f64) -> f64 { 1.0 / (1.0 + std.f64.exp(1.7 * x + 0.07 * x * x * x)) }
+
+priv fn disc(mut rgba: Vec<u8>, w: u64, h: u64, at: Spot, radius: f64, p: Pen, shade: Shade) {
+    let reach = radius + shade.soft * 3.0 + shade.down.abs() + 1.0
+    let s = span(w, h, place.Rect { x: at.x - reach, y: at.y - reach, w: reach * 2.0, h: reach * 2.0 })
+    let black = Pen { r: 0.0, g: 0.0, b: 0.0, a: shade.alpha }
+    for y in s.y..s.far {
+        for x in s.x..s.right {
+            let (dx, dy) = (x.to_f64() + 0.5 - at.x, y.to_f64() + 0.5 - at.y)
+            let i = (y * w + x) * 4
+            let low = dy - shade.down
+            mix(mut rgba, i, black, soft_edge((std.f64.sqrt(dx * dx + low * low) - radius) / shade.soft.max(0.01)))
+            mix(mut rgba, i, p, cover(std.f64.sqrt(dx * dx + dy * dy) - radius))
+        }
+    }
+}
+
+priv fn Lettering.at(l: Lettering, x: i64, y: i64) -> f64 {
+    if x < 0 || y < 0 || x >= l.w.to_i64() || y >= l.h.to_i64() { 0.0 } else { l.cover[y.to_u64() * l.w + x.to_u64()].to_f64() }
+}
+
+priv fn letters(mut rgba: Vec<u8>, w: u64, h: u64, l: Lettering, at: Spot, p: Pen) {
+    if l.cover.len() != l.w * l.h { return }
+    let (ox, oy) = (at.x + l.left, at.y + l.top)
+    let s = span(w, h, place.Rect { x: ox, y: oy, w: l.w.to_f64() + 1.0, h: l.h.to_f64() + 1.0 })
+    for y in s.y..s.far {
+        let v = y.to_f64() - oy
+        let (row, fy) = (v.floor(), v - v.floor())
+        for x in s.x..s.right {
+            let u = x.to_f64() - ox
+            let (col, fx) = (u.floor(), u - u.floor())
+            let (c, r) = (col.to_i64(), row.to_i64())
+            let top = l.at(c, r) * (1.0 - fx) + l.at(c + 1, r) * fx
+            let low = l.at(c, r + 1) * (1.0 - fx) + l.at(c + 1, r + 1) * fx
+            mix(mut rgba, (y * w + x) * 4, p, (top * (1.0 - fy) + low * fy) / 255.0)
+        }
+    }
+}

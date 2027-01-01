@@ -1,0 +1,92 @@
+/// What takes time: the disk, the system's habits, the rates of the day, and drawing. On a worker.
+namespace paper_mac
+
+pub layer Work = { mac_screen.Work, mac_system.Asking, mac_system.Writing, std.sys.Fs, layout.Ids }
+
+pub enum Job {
+    Read { dir: str, now: f64 }
+    Save { dir: str, json: str }
+    Adopt { dir: str, sheets: Vec<paper.Sheet>, now: f64 }
+    Habits
+    Clocks(Vec<str>)
+    Rates
+    Picture { reading: paper.Reading, lines: Option<paper.Lines>, total: bool }
+    Write { path: str, form: paper.Form, reading: paper.Reading, total: bool, page: (f64, f64) }
+}
+
+pub fn work(job: Job, _door: mac.Door, tell: |move paper.Msg|) needs { Work } {
+    match job {
+        .Read { dir, now } => tell(paper.load(dir, now.to_i64()))
+        .Save { dir, json } => tell(paper.save(dir, json))
+        .Adopt { dir, sheets, now } => tell(.Adopted(paper.adopt(dir, sheets, now)))
+        .Habits => tell(.Habits { digits: digits(), places: mac_system.zone_names() })
+        .Clocks(ids) => tell(.Clocks([clock(id) for id in ids]))
+        .Rates => tell(.Rates(rates()))
+        .Picture { reading, lines, total } => {
+            let (rows, asked) = copy_picture(reading, lines, total)
+            tell(.Pictured { rows, asked })
+        }
+        .Write { path, form, reading, total, page } => if write_out(path, bytes_of(form, reading, total, page)) is .Some(reason) { tell(.NotExported { reason }) }
+    }
+}
+
+/// The ten digits as they are written here, such as "٠١٢٣٤٥٦٧٨٩".
+priv fn digits() -> str needs { mac_system.Writing } { std.text.join([mac_system.number_text(n.to_f64()) for n in 0..10], "") }
+
+fn clock(id: str) -> paper.Clock needs { std.sys.Fs } {
+    let zone = time.load_system(id) catch { _ => return paper.Clock { id: id.clone(), zone: .None } }
+    paper.Clock { id: id.clone(), zone: .Some(zone) }
+}
+
+/// The rates of the day come from this one address, and nothing goes there but the request.
+fn rates_ask() -> mac_system.Ask {
+    let wait = launcher.RATES_WAIT.to_f64()
+    mac_system.Ask { url: launcher.RATES_ADDRESS, patience: wait, whole_time: wait }
+}
+
+priv fn rates() -> Option<str> needs { mac_system.Asking } {
+    let got = mac_system.fetch(rates_ask(), { || false })
+    let text = std.text.from_utf8(got.body) catch { _ => return .None }
+    if text == "" { .None } else { .Some(text) }
+}
+
+/// A larger picture goes without the form for older apps, which is not packed.
+priv const MOST_UNPACKED: u64 = 4_000_000
+
+/// Puts a picture of the lines on the clipboard. Gives how many lines it shows and how many were asked for.
+priv fn copy_picture(reading: paper.Reading, lines: Option<paper.Lines>, total: bool) -> (u64, u64) needs { mac_screen.Work } {
+    let .Some(drawn) = draw(reading, lines, total) else { return (0, 0) }
+    let png = mac_screen.encode(drawn.picture, mac_screen.Writing { scale: SHARP })
+    if png.is_empty() { return (0, 0) }
+    let forms: Vec<mac_screen.Form> = [mac_screen.Form { kind: mac_screen.PNG, bytes: move png }]
+    if drawn.picture.width * drawn.picture.height <= MOST_UNPACKED {
+        let plain = mac_screen.encode(drawn.picture, mac_screen.Writing { format: .Tiff, scale: SHARP })
+        if !plain.is_empty() { forms.push(mac_screen.Form { kind: mac_screen.TIFF, bytes: move plain }) }
+    }
+    if mac_screen.put_forms(.Clipboard, forms, mac_screen.Putting { marks: [] }) is .None { return (0, 0) }
+    (drawn.rows, drawn.asked)
+}
+
+/// The sheet as a file has it. Empty when it cannot be put into this form.
+priv fn bytes_of(form: paper.Form, reading: paper.Reading, total: bool, page: (f64, f64)) -> Vec<u8> needs { mac_screen.Work } {
+    match form {
+        .Text => std.bytes.of_str("${reading.as_text(.None, total)}\n")
+        .Html => std.bytes.of_str(reading.as_page(total))
+        .Pdf => pdf(reading, total, page)
+    }
+}
+
+/// Anyone may read a file the person gives away, as far as the folder lets them.
+priv const FILE_MODE: u32 = 0o644
+
+/// Writes a file in one step, so that what was there stays when it does not work out. Gives why it did not; no
+/// bytes have no reason.
+fn write_out(path: str, bytes: [u8]) -> Option<str> needs { std.sys.Fs } {
+    if bytes.is_empty() { return .Some("") }
+    let file = std.sys.AtomicFile.create(path, FILE_MODE) catch { e => return .Some(why(e)) }
+    file.write_all(bytes) catch { e => { std.sys.AtomicFile.abort(move file); return .Some(why(e)) } }
+    std.sys.AtomicFile.commit(move file) catch { e => return .Some(why(e)) }
+    .None
+}
+
+priv fn why(e: std.sys.IoError) -> str { "${std.sys.IoKind.message(e.kind)}." }

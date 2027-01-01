@@ -138,45 +138,65 @@ pub shareable service Glider {
     fn glide(w: Element, from: place.Rect, to: place.Rect, animated: bool, frames_per_second: i64) -> Landing
 }
 
-/// The glide asked for last, and its window.
-pub struct Newest { priv ticket: u64, priv window: Option<Element> }
+/// The glides so far. One thing behind one lock, because the loop can only hold a layer that keeps
+/// one thing.
+pub struct Road {
+    /// The glide asked for last, and its window.
+    priv ticket: u64
+    priv window: Option<Element>
+    /// The glide that ended last. They go one after another, in the order they were asked for, so an
+    /// older one never sets its frame after a newer one.
+    priv ended: u64
+}
+
+/// The time between two looks of a glide that waits for its turn. The one before it ends within a step.
+priv const QUEUE_MS: i64 = 4
 
 pub layer Glider.Live: Glider needs { Traveller, mac.Value, std.sys.Clock } {
-    let newest: std.sync.Mutex<Newest> = std.sync.Mutex.new(Newest { ticket: 0, window: .None })
-    let turn: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    let road: std.sync.Mutex<Road> = std.sync.Mutex.new(Road { ticket: 0, window: .None, ended: 0 })
 
     fn glide(w: Element, from: place.Rect, to: place.Rect, animated: bool, frames_per_second: i64) -> Landing {
-        let ticket = newest.with { mut n => take_ticket(mut n, w) }
-        let landing = turn.with { mut _busy => go(newest, ticket, w, from, to, if animated { tick_of(frames_per_second) } else { 0.0 }) }
-        newest.with { mut n => n.finish(ticket) }
+        let ticket = road.with { mut r => take_ticket(mut r, w) }
+        wait_for_turn(road, ticket)
+        let landing = go(road, ticket, w, from, to, if animated { tick_of(frames_per_second) } else { 0.0 })
+        road.with { mut r => r.finish(ticket) }
         landing
     }
 }
 
+priv fn wait_for_turn(road: std.sync.Mutex<Road>, ticket: u64) needs { std.sys.Clock } {
+    while true {
+        let ready = road.with { mut r => r.ended + 1 == ticket }
+        if ready { return }
+        std.sys.Clock.sleep(std.time.millis(QUEUE_MS))
+    }
+}
+
 /// The glide whose turn it is. Without a tick the frame is set at once.
-priv fn go(newest: std.sync.Mutex<Newest>, ticket: u64, w: Element, from: place.Rect, to: place.Rect, tick: f64) -> Landing needs { Traveller, mac.Value, std.sys.Clock } {
-    let first = newest.with { mut n => n.way(ticket, w) }
+priv fn go(road: std.sync.Mutex<Road>, ticket: u64, w: Element, from: place.Rect, to: place.Rect, tick: f64) -> Landing needs { Traveller, mac.Value, std.sys.Clock } {
+    let first = road.with { mut r => r.way(ticket, w) }
     if first == .Leave { return .TakenOver }
     if tick <= 0.0 { return .Landed { frame: Traveller.land(w, to) } }
-    travel(w, from, to, tick) { newest.with { mut n => n.way(ticket, w) } }
+    travel(w, from, to, tick) { road.with { mut r => r.way(ticket, w) } }
 }
 
 /// Keeps the window, so that a handle that is used again for another one is never taken for it.
-priv fn take_ticket(mut n: Newest, w: Element) -> u64 needs { mac.Value } {
+priv fn take_ticket(mut r: Road, w: Element) -> u64 needs { mac.Value } {
     let held = w.keep()
-    if n.window is .Some(old) { old.let_go() }
-    n.window = .Some(held)
-    n.ticket += 1
-    n.ticket
+    if r.window is .Some(old) { old.let_go() }
+    r.window = .Some(held)
+    r.ticket += 1
+    r.ticket
 }
 
-priv fn Newest.way(n: Newest, ticket: u64, w: Element) -> Way needs { mac.Value } {
-    if n.ticket == ticket { return .GoOn }
-    match n.window { .Some(other) => if other.is(w) { .Leave } else { .Land }, .None => .Land }
+priv fn Road.way(r: Road, ticket: u64, w: Element) -> Way needs { mac.Value } {
+    if r.ticket == ticket { return .GoOn }
+    match r.window { .Some(other) => if other.is(w) { .Leave } else { .Land }, .None => .Land }
 }
 
-priv fn Newest.finish(mut n: Newest, ticket: u64) needs { mac.Value } {
-    if n.ticket != ticket { return }
-    if n.window is .Some(w) { w.let_go() }
-    n.window = .None
+priv fn Road.finish(mut r: Road, ticket: u64) needs { mac.Value } {
+    r.ended = ticket
+    if r.ticket != ticket { return }
+    if r.window is .Some(w) { w.let_go() }
+    r.window = .None
 }

@@ -1,0 +1,276 @@
+/// What the tap does with a click on a window's buttons, and when the pointer moves a window.
+///
+/// The tap has a thread of its own, and the whole Mac waits for its answer, so all of this only reads rules
+/// and remembers a little. Holding ⌥ always gives a button its usual click.
+namespace windowing
+
+// The modifier bits of an event.
+pub const SHIFT: u64 = 0x20000
+pub const CONTROL: u64 = 0x40000
+pub const OPTION: u64 = 0x80000
+pub const COMMAND: u64 = 0x100000
+priv const ALL_MODIFIERS: u64 = 0x1E0000
+
+@derive(Eq, Show)
+pub struct ClickRules {
+    /// The yellow button hides the app.
+    pub yellow: bool = false
+    /// Apps whose red button hides them, and apps whose red button does nothing.
+    pub red_hides: Vec<str> = []
+    pub red_blocked: Vec<str> = []
+    pub leave_alone: Vec<str> = []
+    /// The green button fills the screen without a Space of its own.
+    pub green: bool = false
+    /// The modifiers that move a window, or 0 when that is off.
+    pub pull: u64 = 0
+    pub pull_raise: bool = true
+    /// Dragged windows are followed.
+    pub drag: bool = false
+}
+
+pub fn leave_alone(p: prefs.Table) -> Vec<str> { prefs.split_lines(p.word(prefs.WINDOWS_LEAVE_ALONE)) }
+
+/// `live` is false while macOS does not allow Perch to control the Mac. Then nothing is listened for.
+pub fn click_rules(p: prefs.Table, drag: DragRules, live: bool) -> ClickRules {
+    if !live { return ClickRules {} }
+    ClickRules {
+        yellow: p.flag(prefs.WINDOWS_YELLOW_HIDES)
+        red_hides: if p.flag(prefs.WINDOWS_RED_HIDES) { prefs.split_lines(p.word(prefs.WINDOWS_RED_HIDES_APPS)) } else { [] }
+        red_blocked: if p.flag(prefs.WINDOWS_RED_BLOCKED) { prefs.split_lines(p.word(prefs.WINDOWS_RED_BLOCKED_APPS)) } else { [] }
+        leave_alone: leave_alone(p)
+        green: p.flag(prefs.WINDOWS_MAXIMIZE)
+        pull: if p.flag(prefs.WINDOWS_MODIFIER_DRAG) { event_flags(p.whole(prefs.WINDOWS_DRAG_MODS)) } else { 0 }
+        pull_raise: p.flag(prefs.WINDOWS_DRAG_RAISE)
+        drag: drag.any()
+    }
+}
+
+/// The settings keep modifiers in the bits of a hot key. ⇧ is not among the keys that move a window,
+/// because it changes moving into sizing.
+fn event_flags(mods: i64) -> u64 {
+    let out = 0u64
+    if mods & 0x100 != 0 { out = out | COMMAND }
+    if mods & 0x800 != 0 { out = out | OPTION }
+    if mods & 0x1000 != 0 { out = out | CONTROL }
+    out
+}
+
+/// Some rule is about the yellow or the red button.
+pub fn ClickRules.buttons(r: ClickRules) -> bool { r.yellow || !r.red_hides.is_empty() || !r.red_blocked.is_empty() }
+
+pub fn ClickRules.any(r: ClickRules) -> bool { r.buttons() || r.green || r.pull != 0 || r.drag }
+
+/// A button in the title bar of a window.
+@derive(Copy, Eq, Show)
+pub enum Button { Close, Minimize, Zoom }
+
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    Pass
+    /// It goes on without ⌥, so the button does what it always did.
+    PassPlain
+    /// Nothing happens.
+    Swallow
+    /// The app is hidden instead.
+    Hide
+    /// The same when the window is the last one of the app, else the click goes on.
+    HideIfLast
+    /// The window fills the screen, or goes back.
+    Fill
+}
+
+/// What a click on a button of an app with this id does. Perch's own windows do not come here.
+pub fn ClickRules.click(r: ClickRules, button: Button, id: str, flags: u64) -> Verdict {
+    let option = flags & OPTION != 0
+    if button == .Zoom { return if r.green && !option { .Fill } else { .Pass } }
+    if !r.buttons() || r.leave_alone.any({ x => x == id }) { return .Pass }
+    if button == .Minimize { return if !r.yellow { .Pass } else if option { .PassPlain } else { .Hide } }
+    if r.red_blocked.any({ x => x == id }) { return if option { .PassPlain } else { .Swallow } }
+    if r.red_hides.any({ x => x == id }) { return if option { .PassPlain } else { .HideIfLast } }
+    .Pass
+}
+
+/// Where a pulled window has to follow to.
+@derive(Copy, Eq, Show)
+pub enum Pull {
+    /// The keys were let go, or another pull began.
+    Over
+    /// The pointer stands still.
+    Still
+    To { x: f64, y: f64, sizing: bool }
+}
+
+/// What the loop has to hear of the tap.
+@derive(Copy, Eq, Show)
+pub enum Word {
+    /// The keys are held and the pointer moves. Follow this pull until it is over.
+    PullBegan { serial: i64 }
+    /// A drag that is long enough to be one: where it began.
+    DragFrom { x: f64, y: f64 }
+    DragAt { x: f64, y: f64 }
+    DragOver { x: f64, y: f64 }
+}
+
+/// Everything the tap's thread and the loop share.
+pub struct Wire {
+    pub rules: ClickRules = ClickRules {}
+    /// The press was taken, so its release is taken too.
+    take_release: bool = false
+    pulling: bool = false
+    serial: i64 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    sizing: bool = false
+    /// The pointer moved since it was last asked for.
+    fresh: bool = false
+    down: bool = false
+    far: bool = false
+    from_x: f64 = 0.0
+    from_y: f64 = 0.0
+    told_at: f64 = -1000.0
+    /// The dragged window moves, so every step of the pointer counts.
+    eager: bool = false
+}
+
+/// Other rules. What was going on is over.
+pub fn Wire.set_rules(mut w: Wire, move r: ClickRules) {
+    if r.pull != w.rules.pull { w.pulling = false }
+    if !r.drag { w.down = false }
+    w.rules = r
+}
+
+/// The tap is gone or was away for a moment: a release may have gone by.
+pub fn Wire.reset(mut w: Wire) {
+    w.take_release = false
+    w.pulling = false
+    w.down = false
+}
+
+/// The left button goes down. True when it has to be known what is under the pointer.
+pub fn Wire.press(mut w: Wire, x: f64, y: f64) -> bool {
+    w.take_release = false
+    w.down = w.rules.drag
+    w.far = false
+    w.eager = false
+    w.from_x = x
+    w.from_y = y
+    w.told_at = -1000.0
+    w.rules.buttons() || w.rules.green
+}
+
+/// The press is kept from the app, and so is its release. It is no drag either.
+pub fn Wire.taken(mut w: Wire) {
+    w.take_release = true
+    w.down = false
+}
+
+/// The button comes up. True when the release is kept from the app.
+pub fn Wire.release(mut w: Wire, x: f64, y: f64) -> (bool, Option<Word>) {
+    let taken = w.take_release
+    let heard = w.down && w.far
+    w.take_release = false
+    w.down = false
+    (taken, if heard { .Some(.DragOver { x, y }) } else { .None })
+}
+
+/// The pointer moves with the button down. A window is looked at some twelve times a second until it is
+/// known to move, and the loop hears no more than that.
+pub fn Wire.drag(mut w: Wire, x: f64, y: f64, now: f64) -> Option<Word> {
+    if !w.down { return .None }
+    if !w.far {
+        if (x - w.from_x).abs() <= 6.0 && (y - w.from_y).abs() <= 6.0 { return .None }
+        w.far = true
+        return .Some(.DragFrom { x: w.from_x, y: w.from_y })
+    }
+    if now - w.told_at < (if w.eager { 0.015 } else { 0.085 }) { return .None }
+    w.told_at = now
+    .Some(.DragAt { x, y })
+}
+
+/// The loop knows what the drag is: of no interest, or a window that moves.
+pub fn Wire.drag_is(mut w: Wire, over: bool, moving: bool) {
+    if over { w.down = false }
+    w.eager = moving
+}
+
+/// The pointer moves without a button, or a modifier changes.
+pub fn Wire.hover(mut w: Wire, flags: u64, moved: bool, x: f64, y: f64) -> Option<Word> {
+    if w.rules.pull == 0 { return .None }
+    let held = flags & ALL_MODIFIERS
+    if (held & ~SHIFT) != w.rules.pull {
+        w.pulling = false
+        return .None
+    }
+    if !moved { return .None }
+    w.x = x
+    w.y = y
+    w.sizing = held & SHIFT != 0
+    w.fresh = true
+    if w.pulling { return .None }
+    w.pulling = true
+    w.serial += 1
+    .Some(.PullBegan { serial: w.serial })
+}
+
+/// Where the window of this pull has to go now.
+pub fn Wire.pull(mut w: Wire, serial: i64) -> Pull {
+    if !w.pulling || w.serial != serial { return .Over }
+    if !w.fresh { return .Still }
+    w.fresh = false
+    .To { x: w.x, y: w.y, sizing: w.sizing }
+}
+
+/// A window that follows the pointer: where both were when it began, and the corner that is pulled.
+@derive(Copy, Eq, Show)
+pub struct Anchor { frame: place.Rect, x: f64, y: f64, left: bool, top: bool, sizing: bool }
+
+pub fn Anchor.at(frame: place.Rect, x: f64, y: f64, sizing: bool) -> Anchor {
+    Anchor { frame, x, y, left: x < frame.x + frame.w / 2.0, top: y < frame.y + frame.h / 2.0, sizing }
+}
+
+/// ⇧ went down or up: moving and sizing each start again from where the window is.
+pub fn Anchor.is_stale(a: Anchor, sizing: bool) -> bool { a.sizing != sizing }
+
+/// Where the window is now that the pointer is here. While it is sized, the corner nearest to the start
+/// follows, and nothing happens once it would be too small to use.
+pub fn Anchor.frame_at(a: Anchor, x: f64, y: f64) -> Option<place.Rect> {
+    let (dx, dy) = (x - a.x, y - a.y)
+    let f = a.frame
+    if !a.sizing {
+        f.x += dx
+        f.y += dy
+        return .Some(f)
+    }
+    if a.left {
+        f.x += dx
+        f.w -= dx
+    } else { f.w += dx }
+    if a.top {
+        f.y += dy
+        f.h -= dy
+    } else { f.h += dy }
+    if f.w > 120.0 && f.h > 80.0 { .Some(f) } else { .None }
+}
+
+/// The green button: where the window goes, and what is remembered for the second click. None when nothing
+/// has to move.
+pub struct Green { before: std.Map<u64, place.Rect> = std.Map.new() }
+
+/// The room the green button fills is the one of Maximize, so the two never disagree.
+pub fn Green.click(mut g: Green, d: Desk, win: Window) -> Option<place.Rect> {
+    let screen = d.home(win.frame)?
+    let room = d.area(screen)
+    let area = Action.Maximize.frame(room, d.gap) ?? room
+    let f = win.frame
+    let filled = (f.x - area.x).abs() < 6.0 && (f.y - area.y).abs() < 6.0 && (f.w - area.w).abs() < 6.0 && (f.h - area.h).abs() < 6.0
+    if filled {
+        let old = g.before.get_cloned(win.key)
+        let _ = g.before.remove(win.key)
+        return old
+    }
+    if g.before.len() > 80 { g.before.clear() }
+    let _ = g.before.insert(win.key, f)
+    .Some(area)
+}
+
+pub fn Green.keys(g: Green) -> Vec<u64> { [k for k in g.before.keys()] }

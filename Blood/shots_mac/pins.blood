@@ -1,0 +1,190 @@
+/// Pinned pictures: windows with nothing but the picture, on top of everything, as many as one likes.
+///
+/// They are macOS's own windows and not drawn by `ui`, so they cost nothing while they stand there.
+/// A window only tells the loop what was done to it. The loop then does it.
+namespace shots_mac
+
+pub extern service Pins {
+    @objc("setContentAspectRatio:") fn set_shape(w: mac.Obj, move s: objc.CgSize)
+    @objc("setMinSize:") fn set_least(w: mac.Obj, move s: objc.CgSize)
+    @objc("setHidesOnDeactivate:") fn set_hides(w: mac.Obj, on: bool)
+    @objc("setToolTip:") fn set_tip(v: mac.Obj, text: Option<mac.Obj>)
+    @objc("setAccessibilityElement:") fn set_told(v: mac.Obj, on: bool)
+    @objc("setAccessibilityRole:") fn set_role(v: mac.Obj, role: mac.Obj)
+    @objc("makeKeyAndOrderFront:") fn front_with_keys(w: mac.Obj, from: Option<mac.Obj>)
+    @objc("setFrame:display:") fn set_frame(w: mac.Obj, move r: objc.CgRect, now: bool)
+    @c_symbol("perch_pin_down") fn down() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_pin_right") fn right() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_pin_key") fn key() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_pin_cancel") fn cancel() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_pin_keys") fn may_have_keys() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+    @c_symbol("perch_pin_main") fn may_be_main() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+}
+
+/// What the windows of this package are made with. For the loop only.
+pub layer Panels = { Pins, mac_views.All, mac_screen.Work }
+
+/// A pin on the screen. Its menu still needs the picture.
+struct Pin { number: u32, shot: shots.Shot, panel: mac.Obj }
+
+priv const FLOATING: i64 = 3
+/// On every Space, and beside full-screen windows.
+priv const EVERYWHERE: u64 = 1 | 256
+/// No bar, resizable at its edges, and the app in front stays in front.
+priv const PIN_STYLE: u64 = 8 | 128
+priv const ESCAPE: u16 = 53
+priv const CONTROL: u64 = 262_144
+
+/// The line of a window's notes, as two numbers it remembers.
+priv fn tie(w: mac.Obj, door: mac.Door, mark: u32, number: u32) needs { mac.Class, mac.Value, objc.Runtime } {
+    mac.remember(w, c"perchPinLine", (door.box.writer.to_i64() + 1) * 4_294_967_296 + door.tag(mark).to_i64())
+    mac.remember(w, c"perchPinNumber", number.to_i64())
+}
+
+/// `menu`: its menu is asked for. Otherwise it is to close.
+priv fn report(w: mac.Obj, menu: bool) needs { mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+    let line = mac.recall(w, c"perchPinLine")
+    if line == 0 { return }
+    let note = mac.Note { kind: .Job, tag: line.to_u32(), a: mac.recall(w, c"perchPinNumber"), b: if menu { 1 } else { 0 } }
+    let _ = mac.Inbox { reader: -1, writer: (line / 4_294_967_296).to_i32() - 1 }.put(note)
+}
+
+@c_fn("perch_pin_keys")
+pub fn pin_keys(_me: mac.Obj, _cmd: objc.ObjcSel) -> bool { true }
+
+@c_fn("perch_pin_main")
+pub fn pin_main(_me: mac.Obj, _cmd: objc.ObjcSel) -> bool { false }
+
+/// A click gives the window the keys, a second one closes it, and a pull moves it.
+@c_fn("perch_pin_down")
+pub fn pin_down(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { mac_views.Films, mac_views.Touches, mac_views.Views, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        let .Some(e) = event else { return }
+        let .Some(w) = mac_views.Views.window(me) else { return }
+        if mac_views.Touches.flags(e) & CONTROL != 0 { report(w, true); return }
+        mac_views.Films.take_keys(w)
+        if mac_views.Touches.clicks(e) == 2 { report(w, false) } else { mac_views.Touches.drag_window(w, e) }
+    }
+}
+
+@c_fn("perch_pin_right")
+pub fn pin_right(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) {
+    provide { mac_views.Views, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        if mac_views.Views.window(me) is .Some(w) { report(w, true) }
+    }
+}
+
+@c_fn("perch_pin_key")
+pub fn pin_key(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { mac_views.Films, mac_views.Kinds, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        if event is .Some(e) { if mac_views.Films.key(e) == ESCAPE { report(me, false); return } }
+        if mac.known_class(c"PerchShotPin") is .Some(c) { mac_views.Kinds.super_key(me, c, event) }
+    }
+}
+
+@c_fn("perch_pin_cancel")
+pub fn pin_cancel(me: mac.Obj, _cmd: objc.ObjcSel, _from: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe, objc.Runtime } { report(me, false) }
+}
+
+priv fn sel(name: std.ffi.CStr) -> objc.ObjcSel needs { objc.Runtime } { objc.Runtime.sel_register(name) }
+
+priv fn pin_class() -> Option<objc.ObjcClass> needs { Panels } {
+    if mac.known_class(c"PerchShotPin") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(mac_views.Films.panel_cls(), c"PerchShotPin", 0) else { return .None }
+    let _ = mac_views.Kinds.add_know(made, sel(c"canBecomeKeyWindow"), Pins.may_have_keys(), c"B@:")
+    let _ = mac_views.Kinds.add_know(made, sel(c"canBecomeMainWindow"), Pins.may_be_main(), c"B@:")
+    let _ = mac_views.Kinds.add_with(made, sel(c"keyDown:"), Pins.key(), c"v@:@")
+    let _ = mac_views.Kinds.add_with(made, sel(c"cancelOperation:"), Pins.cancel(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+priv fn pin_view_class() -> Option<objc.ObjcClass> needs { Panels } {
+    if mac.known_class(c"PerchShotPinView") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(mac_views.Views.cls(), c"PerchShotPinView", 0) else { return .None }
+    let _ = mac_views.Kinds.add_ask(made, sel(c"acceptsFirstMouse:"), mac_views.Touches.first(), c"B@:@")
+    let _ = mac_views.Kinds.add_with(made, sel(c"mouseDown:"), Pins.down(), c"v@:@")
+    let _ = mac_views.Kinds.add_with(made, sel(c"rightMouseDown:"), Pins.right(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// The pixels as an image of macOS, to be released.
+priv fn image_of(box: u64) -> Option<mac.Obj> needs { Panels } {
+    let bytes: Option<mac.Obj> = .None
+    let (w, h): (u64, u64) = (0, 0)
+    let _ = std.hot.try_with_box<mac_screen.Picture, ()>(box, { p =>
+        if p.is_sound() { bytes = .Some(mac.data_of(p.rgba)); w = p.width; h = p.height }
+    })
+    let .Some(data) = bytes else { return .None }
+    let .Some(name) = mac.ns("kCGColorSpaceSRGB") else { return .None }
+    let .Some(space) = mac_screen.Cg.space(name) else { return .None }
+    defer mac_screen.Cg.release(space)
+    let .Some(from) = mac_screen.Cg.provider(data) else { return .None }
+    defer mac_screen.Cg.release(from)
+    // 3: the strength of each pixel comes last and is not worked into its color.
+    mac_screen.Cg.image(w, h, 8, 32, w * 4, space, 3, from, 0, true, 0)
+}
+
+fn rect_of(r: place.Rect) -> objc.CgRect { objc.CgRect.new(r.x, r.y, r.w, r.h) }
+
+/// A clear window over the others, without a bar.
+priv fn panel(c: objc.ObjcClass, at: place.Rect, style: u64) -> mac.Obj needs { Panels } {
+    let w = mac_views.Films.init_panel(mac_views.Views.alloc(c), rect_of(at), style, 2, false)
+    mac_views.Films.set_solid(w, false)
+    mac_views.Films.set_ground(w, mac_views.Layers.color(mac_views.Layers.color_cls(), 0.0, 0.0, 0.0, 0.0))
+    mac_views.Films.set_shadow(w, true)
+    // The package lets go of it itself.
+    mac_views.Films.set_released(w, false)
+    Pins.set_hides(w, false)
+    mac.Windows.set_level(w, FLOATING)
+    mac.Windows.set_behavior(w, EVERYWHERE)
+    w
+}
+
+/// Opens a pin. Nothing when the picture is gone.
+fn open_pin(shot: shots.Shot, at: place.Rect, number: u32, door: mac.Door, mark: u32) -> Option<Pin> needs { Panels } {
+    mac.pooled() {
+        let .Some(image) = image_of(shot.picture.number) else { return .None }
+        defer mac_screen.Cg.release(image)
+        let .Some(c) = pin_class() else { return .None }
+        let .Some(vc) = pin_view_class() else { return .None }
+        let w = panel(c, at, PIN_STYLE)
+        Pins.set_shape(w, objc.CgSize.new(at.w, at.h))
+        Pins.set_least(w, objc.CgSize.new(shots.PIN_LEAST, shots.PIN_LEAST * at.h / at.w.max(1.0)))
+        let v = mac_views.Views.init(mac_views.Views.alloc(vc), objc.CgRect.new(0.0, 0.0, at.w, at.h))
+        mac_views.Views.set_layered(v, true)
+        if mac_views.Views.layer(v) is .Some(l) { dress(l, image) }
+        Pins.set_tip(v, mac.ns("Esc or a double click closes the pin. Drag an edge to resize."))
+        Pins.set_told(v, true)
+        if mac.ns("AXImage") is .Some(role) { Pins.set_role(v, role) }
+        mac_views.Views.set_label(v, mac.ns("Pinned screenshot"))
+        mac_views.Films.set_content(w, v)
+        // The window holds it now.
+        mac.Value.release(v)
+        tie(w, door, mark, number)
+        Pins.front_with_keys(w, .None)
+        .Some(Pin { number, shot: shot.clone(), panel: w })
+    }
+}
+
+priv fn dress(l: mac.Obj, image: mac.Obj) needs { Panels } {
+    mac_views.Layers.set_picture(l, .Some(image))
+    if mac.ns("resizeAspect") is .Some(fit) { mac_views.Layers.set_fit(l, fit) }
+    mac_views.Layers.set_corner(l, film.RADIUS_M.to_f64())
+    if mac.ns("continuous") is .Some(curve) { mac_views.Layers.set_curve(l, curve) }
+    mac_views.Layers.set_clips(l, true)
+    mac_views.Layers.set_edge(l, 1.0)
+    let white = mac_views.Layers.color(mac_views.Layers.color_cls(), 1.0, 1.0, 1.0, film.STRONG)
+    mac_views.Layers.set_edge_ink(l, .Some(mac_views.Layers.flat_color(white)))
+}
+
+/// Takes a window off the screen for good.
+fn shut(w: mac.Obj) needs { Panels } {
+    mac.pooled() {
+        mac.remember(w, c"perchPinLine", 0)
+        mac_views.Films.hide(w, .None)
+        mac.Value.release(w)
+    }
+}

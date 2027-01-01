@@ -1,0 +1,185 @@
+/// What can be done to a window, and the part of a display each action takes.
+namespace windowing
+
+/// The names are written down here once: `id` is what settings, shortcuts and the launcher save.
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Action {
+    Maximize, AlmostMaximize, FullScreen, Center
+    Left, Right, Top, Bottom
+    TopLeft, TopRight, BottomLeft, BottomRight
+    FirstThird, CenterThird, LastThird, FirstTwoThirds, LastTwoThirds
+    TopThird, MiddleThird, BottomThird, TopTwoThirds, BottomTwoThirds
+    Larger, Smaller
+    NextDisplay, PreviousDisplay
+    StashLeft, StashRight
+    Minimize, Hide, Undo, Restore
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Group { Whole, Halves, Quarters, Across, Down, Size, Displays, Stash, More }
+
+pub fn Group.title(g: Group) -> str {
+    match g {
+        .Whole => "Whole Screen", .Halves => "Halves", .Quarters => "Quarters", .Across => "Thirds Across", .Down => "Thirds Down"
+        .Size => "Size", .Displays => "Displays", .Stash => "Stash", .More => "More"
+    }
+}
+
+pub fn Action.group(a: Action) -> Group {
+    match a {
+        .Maximize | .AlmostMaximize | .FullScreen | .Center => .Whole
+        .Left | .Right | .Top | .Bottom => .Halves
+        .TopLeft | .TopRight | .BottomLeft | .BottomRight => .Quarters
+        .FirstThird | .CenterThird | .LastThird | .FirstTwoThirds | .LastTwoThirds => .Across
+        .TopThird | .MiddleThird | .BottomThird | .TopTwoThirds | .BottomTwoThirds => .Down
+        .Larger | .Smaller => .Size
+        .NextDisplay | .PreviousDisplay => .Displays
+        .StashLeft | .StashRight => .Stash
+        .Minimize | .Hide | .Undo | .Restore => .More
+    }
+}
+
+/// The actions of a group, in their order.
+pub fn Group.actions(g: Group) -> Vec<Action> { [a for a in Action.values() if a.group() == g] }
+
+/// The id, the title and the name of the symbol.
+priv fn Action.info(a: Action) -> (str, str, str) {
+    match a {
+        .Maximize => ("maximize", "Maximize", "rectangle.inset.filled")
+        .AlmostMaximize => ("almostMaximize", "Almost Maximize", "rectangle.center.inset.filled")
+        .FullScreen => ("fullScreen", "Full Screen", "arrow.up.left.and.arrow.down.right")
+        .Center => ("center", "Center", "square.dashed.inset.filled")
+        .Left => ("left", "Left Half", "rectangle.lefthalf.filled")
+        .Right => ("right", "Right Half", "rectangle.righthalf.filled")
+        .Top => ("top", "Top Half", "rectangle.tophalf.filled")
+        .Bottom => ("bottom", "Bottom Half", "rectangle.bottomhalf.filled")
+        .TopLeft => ("topLeft", "Top Left Quarter", "rectangle.inset.topleft.filled")
+        .TopRight => ("topRight", "Top Right Quarter", "rectangle.inset.topright.filled")
+        .BottomLeft => ("bottomLeft", "Bottom Left Quarter", "rectangle.inset.bottomleft.filled")
+        .BottomRight => ("bottomRight", "Bottom Right Quarter", "rectangle.inset.bottomright.filled")
+        .FirstThird => ("firstThird", "Left Third", "rectangle.leadingthird.inset.filled")
+        .CenterThird => ("centerThird", "Center Third", "rectangle.center.inset.filled")
+        .LastThird => ("lastThird", "Right Third", "rectangle.trailingthird.inset.filled")
+        .FirstTwoThirds => ("firstTwoThirds", "Left Two Thirds", "rectangle.lefthalf.filled")
+        .LastTwoThirds => ("lastTwoThirds", "Right Two Thirds", "rectangle.righthalf.filled")
+        .TopThird => ("topThird", "Top Third", "rectangle.topthird.inset.filled")
+        .MiddleThird => ("middleThird", "Middle Third", "rectangle.center.inset.filled")
+        .BottomThird => ("bottomThird", "Bottom Third", "rectangle.bottomthird.inset.filled")
+        .TopTwoThirds => ("topTwoThirds", "Top Two Thirds", "rectangle.tophalf.filled")
+        .BottomTwoThirds => ("bottomTwoThirds", "Bottom Two Thirds", "rectangle.bottomhalf.filled")
+        .Larger => ("larger", "Larger", "plus.square")
+        .Smaller => ("smaller", "Smaller", "minus.square")
+        .NextDisplay => ("nextDisplay", "Next Display", "rectangle.righthalf.inset.filled.arrow.right")
+        .PreviousDisplay => ("previousDisplay", "Previous Display", "rectangle.lefthalf.inset.filled.arrow.left")
+        .StashLeft => ("stashLeft", "Stash at the Left Edge", "arrow.left.to.line")
+        .StashRight => ("stashRight", "Stash at the Right Edge", "arrow.right.to.line")
+        .Minimize => ("minimize", "Minimize", "minus.rectangle")
+        .Hide => ("hide", "Hide the App", "eye.slash")
+        .Undo => ("undo", "Undo", "arrow.uturn.backward")
+        .Restore => ("restore", "Size Before", "arrow.counterclockwise")
+    }
+}
+
+/// The name it is saved under.
+pub fn Action.id(a: Action) -> str { a.info().0 }
+pub fn Action.title(a: Action) -> str { a.info().1 }
+pub fn Action.symbol(a: Action) -> str { a.info().2 }
+
+pub fn action_of(id: str) -> Option<Action> { Action.values().find({ a => a.id() == id }) }
+
+/// The part of the display the window takes, in fractions from the top left. None for an action that is
+/// not a place.
+pub fn Action.unit(a: Action) -> Option<place.Rect> {
+    let third = 1.0 / 3.0
+    let most = 2.0 * third
+    match a {
+        .Maximize => part(0.0, 0.0, 1.0, 1.0)
+        .AlmostMaximize => part(0.05, 0.05, 0.9, 0.9)
+        .Left => part(0.0, 0.0, 0.5, 1.0)
+        .Right => part(0.5, 0.0, 0.5, 1.0)
+        .Top => part(0.0, 0.0, 1.0, 0.5)
+        .Bottom => part(0.0, 0.5, 1.0, 0.5)
+        .TopLeft => part(0.0, 0.0, 0.5, 0.5)
+        .TopRight => part(0.5, 0.0, 0.5, 0.5)
+        .BottomLeft => part(0.0, 0.5, 0.5, 0.5)
+        .BottomRight => part(0.5, 0.5, 0.5, 0.5)
+        .FirstThird => part(0.0, 0.0, third, 1.0)
+        .CenterThird => part(third, 0.0, third, 1.0)
+        .LastThird => part(most, 0.0, third, 1.0)
+        .FirstTwoThirds => part(0.0, 0.0, most, 1.0)
+        .LastTwoThirds => part(third, 0.0, most, 1.0)
+        .TopThird => part(0.0, 0.0, 1.0, third)
+        .MiddleThird => part(0.0, third, 1.0, third)
+        .BottomThird => part(0.0, most, 1.0, third)
+        .TopTwoThirds => part(0.0, 0.0, 1.0, most)
+        .BottomTwoThirds => part(0.0, third, 1.0, most)
+        _ => .None
+    }
+}
+
+priv fn part(x: f64, y: f64, w: f64, h: f64) -> Option<place.Rect> { .Some(place.Rect { x, y, w, h }) }
+
+/// What the small picture of the action shows: its part of the display, or a window in the middle for
+/// Center. None for an action that is not a place.
+pub fn Action.glyph(a: Action) -> Option<place.Rect> {
+    if a == .Center { .Some(place.Rect { x: 0.25, y: 0.22, w: 0.5, h: 0.56 }) } else { a.unit() }
+}
+
+/// The frame for this action inside an area, with the gap at the edges and between windows.
+pub fn Action.frame(a: Action, area: place.Rect, gap: f64) -> Option<place.Rect> {
+    let .Some(u) = a.unit() else { return .None }
+    let inner = area.grown(0.0 - gap)
+    let half = gap / 2.0
+    let x0 = inner.x + u.x * inner.w + (if u.x > 0.001 { half } else { 0.0 })
+    let x1 = inner.x + u.right() * inner.w - (if u.right() < 0.999 { half } else { 0.0 })
+    let y0 = inner.y + u.y * inner.h + (if u.y > 0.001 { half } else { 0.0 })
+    let y1 = inner.y + u.far() * inner.h - (if u.far() < 0.999 { half } else { 0.0 })
+    .Some(place.Rect { x: x0.round(), y: y0.round(), w: (x1 - x0).round(), h: (y1 - y0).round() })
+}
+
+/// The actions that a second press of the same key, or a click while the ring is open, goes round.
+fn Action.round_of(a: Action) -> Vec<Action> {
+    match a {
+        .Left | .FirstTwoThirds | .FirstThird => [.Left, .FirstTwoThirds, .FirstThird]
+        .Right | .LastTwoThirds | .LastThird => [.Right, .LastTwoThirds, .LastThird]
+        .Top | .TopTwoThirds | .TopThird => [.Top, .TopTwoThirds, .TopThird]
+        .Bottom | .BottomTwoThirds | .BottomThird => [.Bottom, .BottomTwoThirds, .BottomThird]
+        .Maximize | .AlmostMaximize => [.Maximize, .AlmostMaximize]
+        .CenterThird | .MiddleThird => [.CenterThird, .MiddleThird]
+        _ => [a]
+    }
+}
+
+pub fn Action.cycled(a: Action, backwards: bool = false) -> Action {
+    let all = a.round_of()
+    let n = all.len()
+    for i in 0..n { if all[i] == a { return all[(i + (if backwards { n - 1 } else { 1 })) % n] } }
+    a
+}
+
+/// The part of the ring that points at this action, counted from the right against the clock, eight in
+/// all. None for the middle of the ring.
+pub fn Action.sector(a: Action) -> Option<u64> {
+    match a {
+        .Right | .LastTwoThirds | .LastThird | .StashRight => .Some(0)
+        .TopRight => .Some(1)
+        .Top | .TopTwoThirds | .TopThird => .Some(2)
+        .TopLeft => .Some(3)
+        .Left | .FirstTwoThirds | .FirstThird | .StashLeft => .Some(4)
+        .BottomLeft => .Some(5)
+        .Bottom | .BottomTwoThirds | .BottomThird => .Some(6)
+        .BottomRight => .Some(7)
+        _ => .None
+    }
+}
+
+/// The actions on the panel's Window Layout page, which has room for a few rows only.
+pub fn in_panel() -> Vec<Action> {
+    [a for a in Action.values() if match a.group() { .Whole | .Halves | .Quarters | .Displays => true, _ => a == .FirstThird || a == .CenterThird || a == .LastThird || a == .Restore }]
+}
+
+/// What each part of the ring does, in the order of `sector`.
+pub fn ring_actions() -> Vec<Action> { [.Right, .TopRight, .Top, .TopLeft, .Left, .BottomLeft, .Bottom, .BottomRight] }
+
+/// The actions the middle of the ring can have.
+pub fn middles() -> Vec<Action> { [.Maximize, .AlmostMaximize, .Center, .FullScreen] }

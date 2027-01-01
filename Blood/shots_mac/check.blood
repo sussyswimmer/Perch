@@ -1,0 +1,51 @@
+/// The check of "Perch --freeze-check": a still of every display, whether it has all of its pixels, and
+/// whether an area cut out of it has the same pixels. Nothing shows on the screen and no file is
+/// written. It needs Screen Recording, and without it every display fails.
+namespace shots_mac
+
+/// The lines to print, and the number the program ends with.
+pub fn freeze_check(displays: [place.Display]) -> (Vec<str>, u8) needs { Taking, std.sys.Clock } {
+    let lines: Vec<str> = []
+    let began = std.sys.Clock.now()
+    let stills: Vec<Option<mac_screen.Picture>> = []
+    if Look.open(true) is .Some(look) {
+        for d in displays { stills.push(look.display(Wish { display: d.id, scale: d.scale })) }
+        look.end()
+    } else { for _ in displays { stills.push(.None) } }
+    let took = (std.sys.Clock.now() - began) / 1_000_000
+    let taken: u64 = 0
+    for s in stills { if s is .Some(_) { taken += 1 } }
+    lines.push("stills: $taken of ${displays.len()} displays in $took ms")
+    let failed = false
+    for i in 0..displays.len() {
+        let (said, well) = judged(displays[i], stills[i])
+        for line in said { lines.push(line.clone()) }
+        if !well { failed = true }
+    }
+    (lines, if failed { 1 } else { 0 })
+}
+
+fn judged(d: place.Display, still: Option<mac_screen.Picture>) -> (Vec<str>, bool) {
+    let .Some(s) = still else { return (["display ${d.id}: FAIL no still"], false) }
+    let (wide, high) = ((d.frame.w * d.scale).round().to_u64(), (d.frame.h * d.scale).round().to_u64())
+    let sized = s.width == wide && s.height == high
+    let first = "display ${d.id}: ${if sized { "PASS" } else { "FAIL" }} still ${s.width}x${s.height} px for ${wide}x${high}"
+    // An area 200 by 120 points, 40 from the left and 30 from the top.
+    let (part, _) = shots.cut_of(s.width, s.height, place.Rect { x: 40.0, y: 30.0, w: 200.0, h: 120.0 }, d.frame.w)
+    let (x, y, w, h) = (part.x.to_u64(), part.y.to_u64(), part.w.to_u64(), part.h.to_u64())
+    let .Some(cut) = s.cut(x, y, w, h) else { return ([first, "display ${d.id}: FAIL cut size"], false) }
+    if cut.width != w || cut.height != h { return ([first, "display ${d.id}: FAIL cut size"], false) }
+    let off = farthest(cut, s, x, y)
+    ([first, "display ${d.id}: ${if off <= 1 { "PASS" } else { "FAIL" }} cut ${w}x${h} px, largest pixel difference $off"], sized && off <= 1)
+}
+
+/// The largest difference between a picture and the part of another one that begins there.
+fn farthest(part: mac_screen.Picture, whole: mac_screen.Picture, x: u64, y: u64) -> u8 {
+    let off: u8 = 0
+    for row in 0..part.height { for i in 0..part.width * 4 {
+        let (a, b) = (part.rgba[row * part.width * 4 + i], whole.rgba[((y + row) * whole.width + x) * 4 + i])
+        let d = if a > b { a - b } else { b - a }
+        if d > off { off = d }
+    } }
+    off
+}

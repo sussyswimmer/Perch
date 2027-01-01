@@ -1,0 +1,335 @@
+/// What the window tools do through macOS. `Hands` is kept by the loop; `work` runs on a worker. Both need
+/// `std.Unsafe` beside their layer.
+namespace windowing_mac
+
+pub layer Loop = { mac_menus.All, mac_input.All, mac_windows.All, mac_windows.Glider, mac_sound.Chime, mac_system.Facts, Body }
+
+/// Seconds between two looks at the permission and at the tiling of macOS, which says nothing when either
+/// changes. A tap that outlives the permission can hold up every click.
+priv const LOOK_AGAIN: f64 = 4.0
+/// Seconds between two looks for windows nobody needs any more.
+priv const SWEEP_AGAIN: f64 = 10.0
+/// Seconds until an app that could not be watched is asked once more.
+priv const WATCH_AGAIN: f64 = 30.0
+/// The key with an N on the American keyboard, for a macOS that gives no layout.
+priv const KEY_N: u16 = 45
+
+pub struct Hands {
+    taps: mac_input.Taps
+    table: Table
+    /// The numbers of the boxes the tap and the watches share with the loop.
+    shared: u64 = 0
+    watches: u64 = 0
+
+    look_at: f64 = 0.0
+    sweep_at: f64 = 0.0
+    watch_at: f64 = 0.0
+    /// What the taps were told last: the settings by their version, and what goes with them.
+    ring_told: Option<(u64, bool)> = Option.None
+    line_told: Option<(u64, bool, bool, bool)> = Option.None
+    rules: windowing.ClickRules = windowing.ClickRules {}
+    line: Option<mac_input.Line> = Option.None
+    events: u64 = 0
+    watched: Vec<i32> = []
+
+    ring: u64 = 0
+    preview: u64 = 0
+    /// Ends the telling where the pointer is.
+    halt: Option<mac.Halt> = Option.None
+    /// Keys while new ones are recorded, and the middle button on Perch's dock.
+    recorder: Option<mac_input.Monitor> = Option.None
+    middle: Option<mac_input.Monitor> = Option.None
+    /// The list an app is being chosen for.
+    choosing: Option<str> = Option.None
+    /// The windows are back for good.
+    gave_back: bool = false
+}
+
+fn Hands.new(door: mac.Door) -> Hands {
+    let table = Table.new()
+    Hands {
+        taps: mac_input.Taps.open(door.box)
+        table
+        shared: match std.hot.try_box_new_shared<Shared>(Shared { door, table }) { .Ok(n) => n, .Err(_) => 0 }
+        watches: match std.hot.try_box_new_shared<Shelf>(Shelf {}) { .Ok(n) => n, .Err(_) => 0 }
+    }
+}
+
+pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<windowing.Msg, Job>) -> Hands needs { Loop, std.Unsafe } {
+    let h = Hands.new(door)
+    h.look_at = w.now() + LOOK_AGAIN
+    out.heard.push(.May(look()))
+    h
+}
+
+/// Brings what macOS does in line with the state.
+pub fn keep(mut h: Hands, s: windowing.State, p: prefs.Table, w: world.World, door: mac.Door, host: |windowing.Win| -> u64, mut out: mac.Out<windowing.Msg, Job>) needs { Loop, std.Unsafe } {
+    let again = w.now() >= h.look_at
+    if again {
+        h.look_at = w.now() + LOOK_AGAIN
+        let may = look()
+        if may != s.may { out.heard.push(.May(may)) }
+    }
+    h.see_to_ring(s, p, again)
+    h.see_to_line(s, p, w, again)
+    h.see_to_watches(s, w, door, mut out)
+    h.see_to_monitors(s, p, door)
+    h.dress(s, host, mut out)
+    if w.now() >= h.sweep_at {
+        h.sweep_at = w.now() + SWEEP_AGAIN
+        h.table.sweep(s.keys())
+    }
+}
+
+pub fn take(mut h: Hands, ask: windowing.Ask, s: windowing.State, _p: prefs.Table, w: world.World, door: mac.Door, _host: |windowing.Win| -> u64, mut out: mac.Out<windowing.Msg, Job>) needs { Loop, std.Unsafe } {
+    let table = h.table
+    match ask {
+        // The app's own part of the work.
+        .Shared(_) | .Question(_) | .Menu(_) => {}
+        .Beep => mac_sound.beep()
+        .Tick => mac_menus.tap_finger()
+        .Find { who, order } => out.jobs.push(.Find { who, order, front: w.front, table })
+        .Move { key, from, to, animated, fps } => out.long.push(.Move { key, serial: table.want(key), from, to, animated, fps: fps.round().to_i64(), table })
+        .Put { key, to } => {
+            let _ = table.want(key)
+            out.jobs.push(.Put { key, to, table })
+        }
+        .SetFull { key, on } => out.jobs.push(.SetFull { key, on, table })
+        .Minimize { key } => out.jobs.push(.Minimize { key, table })
+        .HideApp { pid } => out.jobs.push(.Hide { pid })
+        .Raise { key, pid, front } => out.jobs.push(.Raise { key, pid, front, table })
+        .Activate { pid } => out.jobs.push(.Activate { pid })
+        .ActivateOther { pid } => out.jobs.push(.ActivateOther { pid })
+
+        .RingFind { hold, under } => {
+            let at = mac_windows.mouse_now()
+            out.jobs.push(.RingFind { hold, under, x: at.x, y: at.y, top: place.flip_y(at.y, place.main_height(w.displays)), front: w.front, table })
+        }
+        .RingAbandon { hold } => { let _ = h.taps.desk({ mut d => d.ring.abandon(hold) }) }
+        .RingShown(on) => { let _ = h.taps.desk({ mut d => d.ring.shown = on }) }
+        .Follow(on) => {
+            h.stop_following()
+            if on {
+                let halt = mac.Halt.new()
+                h.halt = .Some(halt)
+                out.long.push(.Follow { halt })
+            }
+        }
+
+        .DragWindow { x, y } => out.jobs.push(.DragWindow { x, y, table })
+        .DragFrame { key } => out.jobs.push(.DragFrame { key, table })
+        .DragIs { over, moving } => { let _ = surely<Shared, ()>(h.shared, { mut it => it.wire.drag_is(over, moving) }) }
+
+        .StashAt { key, out: comes } => out.jobs.push(.StashAt { key, out: comes, table })
+        .Recover(all) => out.long.push(.Recover(all.clone()))
+        .Release(all) => {
+            for e in all { let _ = table.want(e.key) }
+            out.long.push(.Release { all: all.clone(), table })
+        }
+
+        .LastBack => h.give_back(s)
+
+        .Tidy(what) => out.long.push(.Tidy { what, front: w.front })
+        .LastLook { pid } => out.long.push(.LastLook { pid })
+        .ComeBack { pid, every } => out.long.push(.ComeBack { pid, every })
+
+        .DockFacts { click, other } => {
+            let shift = mac_input.modifiers() & mac_input.SHIFT != 0
+            out.heard.push(.DockFacts { click: click.clone(), shift, other: other != "" && mac.pooled() { mac.is_there(other) } })
+        }
+        .DockTile { click, rules, front } => out.long.push(.DockTile { click: click.clone(), rules, front })
+        .DockMiddle { pid, how } => out.long.push(.DockMiddle { pid, how })
+        .NewWindow { pid } => out.long.push(.NewWindow { pid, code: mac_input.key_for(mac_input.typed_keys(), "n") ?? KEY_N })
+
+        .Look => out.heard.push(.May(look()))
+        .AllowControl => {
+            let _ = mac.pooled() { mac_windows.ask_for_trust() }
+            out.heard.push(.May(look()))
+        }
+        .SetEdge(on) => out.jobs.push(.SetEdge(on))
+        .ReadKeys => out.heard.push(.Typed(keyboard_of(mac_input.typed_keys())))
+        .Names(ids) => out.jobs.push(.Names(ids.clone()))
+        .PickApp { key } => if h.choosing is .None {
+            h.choosing = .Some(key.clone())
+            mac_menus.choose_files_later(0, mac_menus.Opening { kinds: [mac_menus.KIND_APP], start: "/Applications", prompt: "Choose" }, door.tag(PICKED), door.box)
+        }
+    }
+    let _ = s
+}
+
+/// Takes the notes of this feature, and every note of the event taps and monitors.
+pub fn note(mut h: Hands, n: mac.Note, s: windowing.State, _w: world.World, door: mac.Door, mut out: mac.Out<windowing.Msg, Job>) needs { Loop, std.Unsafe } {
+    if mac_input.heard(n) is .Some(said) {
+        if said == .Missed {
+            let _ = h.taps.follow()
+        } else if meant(said, door.area, s) is .Some(msg) { out.heard.push(move msg) }
+        return
+    }
+    if n.area() != door.area { return }
+    match n.mark() {
+        PULL => out.long.push(.Pull { serial: n.a, shared: h.shared })
+        FROM => out.heard.push(.DragFrom { x: unpacked(n.a), y: unpacked(n.b) })
+        AT => out.heard.push(.DragAt { x: unpacked(n.a), y: unpacked(n.b) })
+        OVER => out.heard.push(.DragOver { x: unpacked(n.a), y: unpacked(n.b) })
+        GREEN => out.jobs.push(.Green { key: n.a.to_u64(), pid: n.b.to_i32(), table: h.table })
+        PICKED => {
+            let ids = mac.pooled() { [mac.bundle_id_of(path) for path in mac_menus.chosen(n)] }
+            ids.retain({ id => id != "" })
+            if h.choosing is .Some(key) && !ids.is_empty() { out.heard.push(.Picked { key: key.clone(), ids }) }
+            h.choosing = .None
+        }
+        AX => h.window_news(n, mut out)
+        _ => {}
+    }
+}
+
+priv fn Hands.window_news(h: Hands, n: mac.Note, mut out: mac.Out<windowing.Msg, Job>) needs { Loop, std.Unsafe } {
+    let .Some(news) = mac_windows.ax_news(n) else { return }
+    if news.event == .ElementGone { out.heard.push(.Closed { pid: news.pid }) }
+    if news.event == .WindowCreated { out.heard.push(.Opened { pid: news.pid }) }
+    if news.window is .Some(window) { out.long.push(.WatchWindow { pid: news.pid, window, watches: h.watches }) }
+}
+
+/// Perch quits. What `.LastBack` did already is not done again.
+pub fn end(mut h: Hands, s: windowing.State) needs { Loop, std.Unsafe } {
+    h.stop_following()
+    h.taps.close()
+    h.stop_line()
+    if h.recorder is .Some(m) { m.stop() }
+    if h.middle is .Some(m) { m.stop() }
+    h.recorder = .None
+    h.middle = .None
+    let _ = want_apps(h.watches, [])
+    h.give_back(s)
+    h.table.close()
+    // The boxes of the tap and the watches stay: a worker may still look into them, and Perch ends anyway.
+}
+
+/// No window may stay out of sight, and macOS gets back what was its own. Once.
+priv fn Hands.give_back(mut h: Hands, s: windowing.State) needs { Loop, std.Unsafe } {
+    if h.gave_back { return }
+    h.gave_back = true
+    for e in s.last_back() { h.put_back(e) }
+    if s.gives_edge_back() { set_edge(true) }
+}
+
+/// At once, and a glide that is still on its way ends first.
+priv fn Hands.put_back(h: Hands, e: windowing.Stashed) needs { Loop, std.Unsafe } {
+    let _ = h.table.want(e.key)
+    let .Some(w) = h.table.find(e.key) else { return }
+    let _ = mac.pooled() { mac_windows.Glider.glide(w, e.shown, e.shown, false, 60) }
+    w.let_go()
+}
+
+priv fn Hands.stop_following(mut h: Hands) {
+    if h.halt is .Some(old) { old.raise() }
+    h.halt = .None
+}
+
+/// Without a layout of macOS the American one stands in, so that every key still has a name.
+fn keyboard_of(move typed: Vec<str>) -> launcher.Keyboard { if typed.is_empty() { launcher.Keyboard.us() } else { launcher.Keyboard { typed } } }
+
+/// What a word of the taps and the monitors means here. `mine` marks this feature's own monitors.
+fn meant(said: mac_input.Said, mine: u32, s: windowing.State) -> Option<windowing.Msg> {
+    let word: windowing.RingWord = match said {
+        .RingPressed { hold } => return .Some(.RingPressed { hold })
+        .RingCancelled => return .Some(.RingCancelled)
+        .RingKey { code, shift } => .Key { code, shift }
+        .RingKeyUp { code } => .KeyUp { code }
+        .RingClick { backwards } => .Click { backwards }
+        .RingReleased { commit } => .Released { commit }
+        .Watched { mark, what } => return if mark.to_u32() == mine { own_event(what, s) } else { .None }
+        _ => return .None
+    }
+    .Some(.Ring(word))
+}
+
+priv fn own_event(what: mac_input.Watch, s: windowing.State) -> Option<windowing.Msg> {
+    let shift = what.held & mac_input.SHIFT != 0
+    match what.kind {
+        mac.KEY_DOWN => .Some(.Recorded(.Down { code: what.code, again: what.again, shift }))
+        mac.KEY_UP => .Some(.Recorded(.Up { code: what.code }))
+        mac.FLAGS_CHANGED => .Some(.Recorded(.Shift { on: shift }))
+        // Only the wheel's own click, and only on the tile of an open app.
+        mac.OTHER_DOWN => if what.code == 2 && s.dock_over > 0 { .Some(.DockClick(windowing.DockClick { pid: s.dock_over, middle: true })) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn Hands.see_to_ring(mut h: Hands, s: windowing.State, p: prefs.Table, again: bool) needs { Loop, std.Unsafe } {
+    let now = (p.version, s.on)
+    if h.ring_told != .Some(now) {
+        h.ring_told = .Some(now)
+        let rules = mac_input.ring_rules(p, windowing.keys_of(p).codes())
+        rules.on = rules.on && s.on
+        let _ = h.taps.desk({ mut d => d.set_ring(rules.clone()) })
+    } else if !again { return }
+    let _ = h.taps.follow()
+}
+
+/// The tap for clicks and drags runs only while a setting needs it, and only for the events that one needs.
+priv fn Hands.see_to_line(mut h: Hands, s: windowing.State, p: prefs.Table, w: world.World, again: bool) needs { Loop, std.Unsafe } {
+    let now = (p.version, s.may.trusted, s.may.edge.on, w.demo)
+    if h.line_told != .Some(now) {
+        h.line_told = .Some(now)
+        h.rules = s.click_rules(p, w)
+        let _ = surely<Shared, ()>(h.shared, { mut it => it.wire.set_rules(h.rules.clone()) })
+    } else if !again { return }
+    let wanted = events_of(h.rules)
+    let runs = h.line is .Some(line) && line.running()
+    if runs && wanted == h.events { return }
+    h.stop_line()
+    if wanted == 0 || !mac_windows.is_trusted() { return }
+    h.line = start_line(wanted, h.shared)
+    if h.line is .Some(_) { h.events = wanted }
+}
+
+priv fn Hands.stop_line(mut h: Hands) needs { Loop, std.Unsafe } {
+    if h.line is .Some(line) { line.stop() }
+    h.line = .None
+    h.events = 0
+    // A release may go by unseen.
+    let _ = surely<Shared, ()>(h.shared, { mut it => it.wire.reset() })
+}
+
+priv fn Hands.see_to_watches(mut h: Hands, s: windowing.State, w: world.World, door: mac.Door, mut out: mac.Out<windowing.Msg, Job>) needs { Loop, std.Unsafe } {
+    let wanted = s.closer.watched(w.now())
+    if wanted == h.watched && (wanted.is_empty() || w.now() < h.watch_at) { return }
+    h.watch_at = w.now() + WATCH_AGAIN
+    h.watched = wanted.clone()
+    for pid in want_apps(h.watches, wanted) { out.long.push(.Watch { pid, watches: h.watches, door }) }
+}
+
+priv fn Hands.see_to_monitors(mut h: Hands, s: windowing.State, p: prefs.Table, door: mac.Door) needs { Loop, std.Unsafe } {
+    let mark = door.area.to_u8()
+    let records = s.recording is .Some(_)
+    if records != (h.recorder is .Some(_)) {
+        if h.recorder is .Some(m) { m.stop() }
+        h.recorder = if records { mac_input.watch_own([mac.KEY_DOWN, mac.KEY_UP, mac.FLAGS_CHANGED], mark, door.box, mac_input.Rule { keep: .EveryKey }) } else { .None }
+    }
+    let clicks = s.dock_over > 0 && p.flag(prefs.WINDOWS_DOCK_MIDDLE)
+    if clicks != (h.middle is .Some(_)) {
+        if h.middle is .Some(m) { m.stop() }
+        h.middle = if clicks { mac_input.watch_own([mac.OTHER_DOWN], mark, door.box, mac_input.Rule { keep: .Everything }) } else { .None }
+    }
+}
+
+/// Gives the windows of the ring and the preview their level and their Spaces. Both only show, so every
+/// click goes through them.
+priv fn Hands.dress(mut h: Hands, s: windowing.State, host: |windowing.Win| -> u64, mut out: mac.Out<windowing.Msg, Job>) needs { Loop, std.Unsafe } {
+    let ring = if s.has(.Ring) { host(.Ring) } else { 0 }
+    if ring != 0 && (ring != h.ring || !s.dressed_ring) { put_on(ring, mac_menus.LEVEL_POP_UP); out.heard.push(.Dressed(.Ring)) }
+    h.ring = ring
+    let preview = if s.has(.Preview) { host(.Preview) } else { 0 }
+    if preview != 0 && (preview != h.preview || !s.dressed_preview) { put_on(preview, mac_menus.LEVEL_FLOATING); out.heard.push(.Dressed(.Preview)) }
+    h.preview = preview
+    // A window that is new has its number a moment later.
+    if (s.has(.Ring) && ring == 0) || (s.has(.Preview) && preview == 0) { out.again = true }
+}
+
+priv fn put_on(host: u64, level: i64) needs { Loop, std.Unsafe } {
+    let _ = mac_menus.set_level(host, level)
+    let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+    let _ = mac_menus.set_shadow(host, false)
+    let _ = mac_menus.set_click_through(host, true)
+}
