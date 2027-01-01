@@ -5,6 +5,7 @@ namespace core
 struct Told {
     layout: Option<layout.Layout> = Option.None
     editing: bool = false
+    notch: Vec<layout.Tile> = []
     /// The open apps without a place, and the tiles that hold folders or apps.
     open: Vec<str> = []
     tiles: Vec<layout.Tile> = []
@@ -18,29 +19,42 @@ struct Told {
     over: str = ""
     /// The tab or the page that the panel in the menu bar shows.
     tab: Option<str> = Option.None
-    /// The pane about Daylight is in sight.
-    daylight: bool = false
+    /// The page of the settings that is in sight.
+    pane: str = ""
     typing: bool = false
     /// Something of the tiles with folders is open over the bar, where the card of a tile would be.
     sheet: bool = false
     shelf: bool = false
     /// The switch that turns Perch's dock off.
     away: bool = false
+    /// The player covers a display.
+    player: bool = false
+    /// The hot keys of the features, and the change of the settings they were looked up at.
+    keys_at: Option<u64> = Option.None
+    clip_keys: Vec<settings.Wanted> = []
+    tool_keys: Vec<settings.Wanted> = []
 }
 
 priv fn holds_things(one: layout.Tile) -> bool { one.kind is .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf }
 
-/// The apps and the folders on the bar, in its groups and open beside them, in every Space.
+/// Every tile there is: on the bar, in every Space, and in the notch.
+priv fn State.all_tiles(s: State) -> Vec<layout.Tile> {
+    let all: Vec<layout.Tile> = []
+    for space in s.dock.layout.spaces { for one in space.tiles { all.push(one.clone()) } }
+    for one in s.notch.tiles { all.push(one.clone()) }
+    all
+}
+
+/// The apps and the folders on the bar, in its groups and open beside them, in every Space, and the ones
+/// in the notch.
 priv fn State.placed(s: State, open: [str]) -> Vec<str> {
     let all: Vec<str> = []
-    for space in s.dock.layout.spaces {
-        for one in space.tiles {
-            match one.kind {
-                .App => if one.path is .Some(path) { all.push(path.clone()) }
-                .AppGroup => for path in one.paths ?? [] { all.push(path.clone()) }
-                .Folder | .Downloads => all.push(folders.folder_of(one, s.world))
-                _ => {}
-            }
+    for one in s.all_tiles() {
+        match one.kind {
+            .App => if one.path is .Some(path) { all.push(path.clone()) }
+            .AppGroup => for path in one.paths ?? [] { all.push(path.clone()) }
+            .Folder | .Downloads => all.push(folders.folder_of(one, s.world))
+            _ => {}
         }
     }
     for path in open { all.push(path.clone()) }
@@ -90,6 +104,7 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
     let away = !s.prefs.flag(prefs.DOCK_ENABLED)
     if away { s.dock.editing = false }
     s.library.around.editing = s.dock.editing
+    s.library.around.player = s.players.floats()
     s.settings.place_problem = s.outside.whereabouts.problem.clone() ?? ""
     if s.settings.open {
         s.settings.city = outside.city_query(s.prefs, s.world.here)
@@ -98,7 +113,8 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
     }
 
     let same = if s.told.layout is .Some(l) { l == s.dock.layout } else { false }
-    let moved = !same
+    let moved = !same || s.told.notch != s.notch.tiles
+    s.told.notch = s.notch.tiles.clone()
     if !same || s.told.editing != s.dock.editing {
         news = true
         s.told.layout = .Some(s.dock.layout.clone())
@@ -108,8 +124,7 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
     let open = s.dock.unplaced()
     if s.tell_icons(open, moved || open != s.told.open) { news = true }
     if moved || open != s.told.open {
-        let tiles: Vec<layout.Tile> = []
-        for space in s.dock.layout.spaces { for one in space.tiles { if holds_things(one) { tiles.push(one.clone()) } } }
+        let tiles = [one.clone() for one in s.all_tiles() if holds_things(one)]
         if open != s.told.open || tiles != s.told.tiles {
             news = true
             s.told.open = open.clone()
@@ -118,13 +133,21 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
         }
     }
     let tab = s.library.panel_shows(s.prefs)
-    if tab != s.told.tab { news = true; s.told.tab = tab.clone(); s.to_gauges(.Tab(move tab)) }
-
-    let daylight = s.settings.open && s.settings.router.pane == "daylight"
-    if daylight != s.told.daylight {
+    if tab != s.told.tab {
         news = true
-        s.told.daylight = daylight
-        s.to_clocks(if daylight { .PaneShown } else { .EndTime })
+        s.told.tab = tab.clone()
+        s.world.panel = tab.clone()
+        s.stale = true
+        s.to_gauges(.Tab(move tab))
+    }
+
+    let pane = if s.settings.open { s.settings.router.pane.clone() } else { "" }
+    if pane != s.told.pane {
+        news = true
+        if s.told.pane == "daylight" { s.to_clocks(.EndTime) }
+        s.told.pane = pane.clone()
+        match pane { "daylight" => s.to_clocks(.PaneShown), "launcher" => s.to_assistant(.AnswersShown), "icons" => s.to_assistant(.LinksShown), _ => {} }
+        s.to_clips(.Sight(clips.Sight { clipboard: pane == "clipboard", snippets: pane == "snippets" }))
     }
     let typing = s.hover.typing
     if typing != s.told.typing {
@@ -133,8 +156,22 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
         if !typing { s.to_clocks(.Typing(false)) }
     }
     let (sheet, shelf) = (s.folders.is_open(), s.world.shows("folders.shelf"))
-    if sheet != s.told.sheet { news = true; s.told.sheet = sheet; s.to_hover(.Block { by: "folder", on: sheet }) }
+    if sheet != s.told.sheet {
+        news = true
+        s.told.sheet = sheet
+        s.to_hover(.Block { by: "folder", on: sheet })
+        s.to_notch(.Hold { by: "folder", on: sheet })
+    }
     if shelf != s.told.shelf { news = true; s.told.shelf = shelf; s.to_hover(.Block { by: "shelf", on: shelf }) }
     if away != s.told.away { news = true; s.told.away = away; s.to_hover(.Block { by: "dock", on: away }) }
+    // Nothing of Perch lies over the player that covers a display.
+    let player = s.players.fills()
+    if player != s.told.player {
+        news = true
+        s.told.player = player
+        if player { s.to_folders(.Close) }
+        s.to_notch(.Hide(player))
+    }
+    s.tell_keys()
     news
 }

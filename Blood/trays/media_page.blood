@@ -38,6 +38,25 @@ pub fn media_page<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>, 
     }
 }
 
+/// What the page wants to be tall, in whole points. The panel's window gets its size before anything in it
+/// is laid out. How often a problem breaks into lines is a guess; the panel scrolls what is left over.
+pub fn media_height(s: State, wide: f32 = 336.0) -> f64 { s.page_tall(wide, 1.194).ceil().to_f64() }
+
+/// For a font whose lines are `line` times its size.
+fn State.page_tall(s: State, wide: f32, line: f32) -> f32 {
+    let title = line * 11.0 + 8.0
+    let all = title + 30.0 + 12.0 + 34.0
+    if s.media.results.is_empty() { return all }
+    let rows: f32 = 0.0
+    for one in s.media.results {
+        let room = if one.path is .Some(_) { wide - 82.0 } else { wide - 32.0 }
+        let lines = (one.problem.len().to_f32() * 6.0 / room).ceil().max(1.0)
+        let names = line * 13.0 + 2.0 + line * 11.0 * lines
+        rows += if one.path is .Some(_) { names.max(24.0) } else { names }
+    }
+    all + 12.0 + title + 20.0 + rows + 9.0 * (s.media.results.len() - 1).to_f32()
+}
+
 /// A rounded box that is lighter under the pointer, lighter still when pressed, and edged when chosen.
 priv fn button_look(chosen: bool, radius: f32) -> ui.Style {
     let on = film.RAISED

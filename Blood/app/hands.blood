@@ -11,6 +11,11 @@ struct Hands {
     clocks: clocks_mac.Hands
     outside: outside_mac.Hands
     music: music_mac.Hands
+    notch: notch_mac.Hands
+    trays: trays_mac.Hands
+    clips: clips_mac.Hands
+    players: players_mac.Hands
+    assistant: assistant_mac.Hands
 }
 
 /// What passes between the features' halves and the app: messages, jobs, and whether someone waits
@@ -27,12 +32,22 @@ struct Round {
     clocks: mac.Out<clocks.Msg, clocks_mac.Job> = mac.Out.new()
     outside: mac.Out<outside.Msg, outside_mac.Job> = mac.Out.new()
     music: mac.Out<music.Msg, music_mac.Job> = mac.Out.new()
+    notch: mac.Out<notch.Msg, notch_mac.Job> = mac.Out.new()
+    trays: mac.Out<trays.Msg, trays_mac.Job> = mac.Out.new()
+    clips: mac.Out<clips.Msg, clips_mac.Job> = mac.Out.new()
+    players: mac.Out<players.Msg, players_mac.Job> = mac.Out.new()
+    assistant: mac.Out<assistant.Msg, assistant_mac.Job> = mac.Out.new()
 }
 
 fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
 
 /// The window's number for macOS, or 0 while it is not open.
 fn handle_of(r: runner.Runner<core.Win, core.Msg>, win: core.Win) -> u64 { if r.is_open(win) { r.window_handle(win) } else { 0 } }
+
+/// The window that shows the open tab of the notch, and the place of the tab in it.
+priv fn tray_panel(s: core.State, r: runner.Runner<core.Win, core.Msg>) -> trays_mac.Panel {
+    if s.notch.tab_at(s.prefs, s.world) is .Some((win, at)) { trays_mac.Panel { host: handle_of(r, .Notch(win)), x: at.x, y: at.y, wide: at.w } } else { trays_mac.Panel {} }
+}
 
 fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> Hands needs { Loop } {
     let hands = Hands {
@@ -45,13 +60,19 @@ fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) ->
         clocks: clocks_mac.start(s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
         outside: outside_mac.start(s.prefs, s.world, door(core.OUTSIDE, box), mut round.outside)
         music: music_mac.start(s.prefs, s.world, door(core.MUSIC, box), mut round.music)
+        notch: notch_mac.start(s.prefs, s.world, door(core.NOTCH, box), mut round.notch)
+        trays: trays_mac.start(s.prefs, s.world, door(core.TRAYS, box), mut round.trays)
+        clips: clips_mac.start(s.prefs, s.world, door(core.CLIPS, box), mut round.clips)
+        players: players_mac.start(s.prefs, s.world, door(core.PLAYERS, box), mut round.players)
+        assistant: assistant_mac.start(s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
     }
     round.pass_on(lanes)
     hands
 }
 
 /// Brings what macOS shows in line with the state.
-fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
+/// `passage` lets clicks through the clear parts of the windows.
+fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>, box: mac.Inbox, passage: Option<mac_menus.Passage>, lanes: Lanes, mut round: Round) needs { Loop } {
     notes_mac.keep(mut h.notes, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut round.notes)
     folders_mac.keep(mut h.folders, s.folders, s.prefs, s.world, door(core.FOLDERS, box), { w => handle_of(r, .Folders(w)) }, handle_of(r, .Popover), mut round.folders)
     hover_mac.keep(mut h.hover, s.hover, s.prefs, s.world, door(core.HOVER, box), { w => handle_of(r, .Hover(w)) }, mut round.hover)
@@ -61,6 +82,11 @@ fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>,
     clocks_mac.keep(mut h.clocks, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
     outside_mac.keep(mut h.outside, s.outside, s.prefs, s.world, door(core.OUTSIDE, box), mut round.outside)
     music_mac.keep(mut h.music, s.music, s.prefs, s.world, door(core.MUSIC, box), mut round.music)
+    notch_mac.keep(mut h.notch, s.notch, s.prefs, s.world, door(core.NOTCH, box), { w => handle_of(r, .Notch(w)) }, passage, mut round.notch)
+    trays_mac.keep(mut h.trays, s.trays, s.prefs, s.world, door(core.TRAYS, box), tray_panel(s, r), mut round.trays)
+    clips_mac.keep(mut h.clips, s.clips, s.prefs, s.world, door(core.CLIPS, box), { w => handle_of(r, .Clips(w)) }, mut round.clips)
+    players_mac.keep(mut h.players, s.players, s.prefs, s.world, door(core.PLAYERS, box), { w => handle_of(r, .Players(w)) }, mut round.players)
+    assistant_mac.keep(mut h.assistant, s.assistant, s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
     round.pass_on(lanes)
 }
 
@@ -76,6 +102,11 @@ fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.
         .Clocks(one) => clocks_mac.take(mut h.clocks, one, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
         .Outside(one) => outside_mac.take(mut h.outside, one, s.outside, s.prefs, s.world, door(core.OUTSIDE, box), mut round.outside)
         .Music(one) => music_mac.take(mut h.music, one, s.music, s.prefs, s.world, door(core.MUSIC, box), mut round.music)
+        .Notch(one) => notch_mac.take(mut h.notch, one, s.notch, s.prefs, s.world, door(core.NOTCH, box), mut round.notch)
+        .Trays(one) => trays_mac.take(mut h.trays, one, s.trays, s.prefs, s.world, door(core.TRAYS, box), tray_panel(s, r), mut round.trays)
+        .Clips(one) => clips_mac.take(mut h.clips, one, s.clips, s.prefs, s.world, door(core.CLIPS, box), tray_panel(s, r).host, mut round.clips)
+        .Players(one) => players_mac.take(mut h.players, one, s.players, s.prefs, s.world, door(core.PLAYERS, box), { w => handle_of(r, .Players(w)) }, mut round.players)
+        .Assistant(one) => assistant_mac.take(mut h.assistant, one, s.assistant, s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
         // The loop does the rest. This comes first, so that the helper does not put the Dock back
         // between the old copy and the new one.
         .Shared(.Relaunch) => {
@@ -100,6 +131,11 @@ fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: L
         core.CLOCKS => clocks_mac.note(mut h.clocks, n, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
         core.OUTSIDE => outside_mac.note(mut h.outside, n, s.outside, s.world, door(core.OUTSIDE, box), mut round.outside)
         core.MUSIC => music_mac.note(mut h.music, n, s.music, s.world, door(core.MUSIC, box), mut round.music)
+        core.NOTCH => notch_mac.note(mut h.notch, n, s.notch, s.world, door(core.NOTCH, box), mut round.notch)
+        core.TRAYS => trays_mac.note(mut h.trays, n, s.trays, s.world, door(core.TRAYS, box), mut round.trays)
+        core.CLIPS => clips_mac.note(mut h.clips, n, s.clips, s.world, door(core.CLIPS, box), mut round.clips)
+        core.PLAYERS => players_mac.note(mut h.players, n, s.players, s.world, door(core.PLAYERS, box), mut round.players)
+        core.ASSISTANT => assistant_mac.note(mut h.assistant, n, s.assistant, s.world, door(core.ASSISTANT, box), mut round.assistant)
         _ => return false
     }
     round.pass_on(lanes)
@@ -116,6 +152,12 @@ fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
     clocks_mac.end(mut h.clocks, s.clocks)
     outside_mac.end(mut h.outside, s.outside)
     music_mac.end(mut h.music, s.music)
+    notch_mac.end(mut h.notch, s.notch)
+    clips_mac.end(mut h.clips, s.clips)
+    players_mac.end(mut h.players, s.players)
+    assistant_mac.end(mut h.assistant, s.assistant)
+    // Last, because it takes up to a second when something is being recorded.
+    trays_mac.end(mut h.trays, s.trays)
 }
 
 /// A hot key was pressed. The person's own shortcuts belong to the settings, the rest are ids of
@@ -144,6 +186,11 @@ priv fn Round.pass_on(mut round: Round, lanes: Lanes) {
     passed(mut round.clocks, core.CLOCKS, lanes, mut round.heard, mut round.again, { move m => .Clocks(move m) }, { move j => .Clocks(move j) })
     passed(mut round.outside, core.OUTSIDE, lanes, mut round.heard, mut round.again, { move m => .Outside(move m) }, { move j => .Outside(move j) })
     passed(mut round.music, core.MUSIC, lanes, mut round.heard, mut round.again, { move m => .Music(move m) }, { move j => .Music(move j) })
+    passed(mut round.notch, core.NOTCH, lanes, mut round.heard, mut round.again, { move m => .Notch(move m) }, { move j => .Notch(move j) })
+    passed(mut round.trays, core.TRAYS, lanes, mut round.heard, mut round.again, { move m => .Trays(move m) }, { move j => .Trays(move j) })
+    passed(mut round.clips, core.CLIPS, lanes, mut round.heard, mut round.again, { move m => .Clips(move m) }, { move j => .Clips(move j) })
+    passed(mut round.players, core.PLAYERS, lanes, mut round.heard, mut round.again, { move m => .Players(move m) }, { move j => .Players(move j) })
+    passed(mut round.assistant, core.ASSISTANT, lanes, mut round.heard, mut round.again, { move m => .Assistant(move m) }, { move j => .Assistant(move j) })
 }
 
 priv fn passed<M: std.Storable, J: std.Storable>(mut out: mac.Out<M, J>, area: u32, lanes: Lanes, mut heard: Vec<core.Msg>, mut again: bool, msg: |move M| -> core.Msg, job: |move J| -> Job) {

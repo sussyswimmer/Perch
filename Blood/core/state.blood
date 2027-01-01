@@ -12,6 +12,12 @@ pub enum Win {
     Hover(hover.Win)
     Library(library.Win)
     Settings(settings.Win)
+    /// The panel in the notch, one for each display, and the one that was pulled out of it.
+    Notch(notch.Win)
+    Players(players.Win)
+    /// The box that reads text from the screen.
+    Clips(clips.Win)
+    // The window of the launcher comes here.
 }
 
 /// The features' numbers. A note from macOS carries the number of the one it is for, and the jobs of
@@ -26,6 +32,12 @@ pub const GAUGES: u32 = 6
 pub const CLOCKS: u32 = 7
 pub const OUTSIDE: u32 = 8
 pub const MUSIC: u32 = 9
+pub const NOTCH: u32 = 10
+pub const TRAYS: u32 = 11
+pub const CLIPS: u32 = 12
+/// Has a thread of its own: its first look at the sound can wait for the answer to a question of macOS.
+pub const PLAYERS: u32 = 13
+pub const ASSISTANT: u32 = 14
 
 pub struct State {
     pub prefs: prefs.Table
@@ -41,6 +53,11 @@ pub struct State {
     pub clocks: clocks.State = clocks.State {}
     pub outside: outside.State = outside.State {}
     pub music: music.State = music.State {}
+    pub notch: notch.State = notch.State {}
+    pub trays: trays.State = trays.State {}
+    pub clips: clips.State = clips.State {}
+    pub players: players.State = players.State {}
+    pub assistant: assistant.State = assistant.State {}
     /// What the services still have to do, in order.
     pub asks: Vec<Ask> = []
     /// The pictures each window has. The app fills them in.
@@ -92,6 +109,11 @@ pub enum Msg {
     Clocks(clocks.Msg)
     Outside(outside.Msg)
     Music(music.Msg)
+    Notch(notch.Msg)
+    Trays(trays.Msg)
+    Clips(clips.Msg)
+    Players(players.Msg)
+    Assistant(assistant.Msg)
     /// Something in `State.world` is new. The app has put it there.
     News(world.News)
     /// A change of a setting, from a pane.
@@ -126,6 +148,11 @@ pub enum Ask {
     Clocks(clocks.Ask)
     Outside(outside.Ask)
     Music(music.Ask)
+    Notch(notch.Ask)
+    Trays(trays.Ask)
+    Clips(clips.Ask)
+    Players(players.Ask)
+    Assistant(assistant.Ask)
     /// What any feature may ask of macOS, or of a feature that is not written yet.
     Shared(world.Ask)
     /// Shows a menu at the pointer, and sends the message of what is chosen.

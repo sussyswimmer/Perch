@@ -153,3 +153,26 @@ test "the tab shows the mixer only where it is switched on" {
     s.t.s.mix.pinned = []
     assert !tips(s, sounds).contains("Back to 100%")
 }
+
+/// A tab that is as high as it wants.
+priv fn free_tab(s: Seen, mut v: ui.View<Msg>) { v.col("root", ui.Box { w: .Fixed { pt: WIDE }, h: .Hug }) { mut v => sounds(s, mut v) } }
+
+test "the tab is as tall as it says" {
+    let full = seen()
+    full.t.s.mix.note = "It did not work."
+    let bare = seen()
+    bare.t.s = State.new()
+    for one in [full.t.s.clone(), bare.t.s.clone()] {
+        let s = Seen { t: Play { s: one.clone(), ..play() }, now: tracks.Now {} }
+        for on in [false, true] {
+            s.t.p.set_flag(prefs.SOUND_MIXER, on)
+            let w = ui.Scene.open<Msg>(1024, WIDE, 2000.0)
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(s, mut sh, ui.OutlineText { advance: 6.5 }, free_tab)
+            let drawn = (w.rect_of(ui.key("root").child("players")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)).h
+            let said = s.t.s.tall(s.t.p, s.t.w, 16.0 / 13.0)
+            assert (drawn - said).abs() < 0.1
+        }
+    }
+    assert tab_height(TAB, full.t.s, full.t.p, full.t.w) > 200.0 && tab_height("system", full.t.s, full.t.p, full.t.w) == 0.0
+}

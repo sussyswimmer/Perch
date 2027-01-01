@@ -3,7 +3,7 @@ namespace trays_mac
 
 pub layer Work = {
     mac_screen.Work, mac_system.Watching, mac_system.Moving, mac_sound.Camera, mac_sound.Hal, mac_sound.Process
-    mac.Apps, mac.Class, mac.Queue, mac.Pipe, mac.Workspace, std.sys.Process, std.sys.Env, std.sys.Fs
+    mac.Apps, mac.Class, mac.Queue, mac.Pipe, mac.Workspace, std.sys.Process, std.sys.Fs
 }
 
 priv const DITTO: str = "/usr/bin/ditto"
@@ -110,7 +110,7 @@ fn archive(files: [str], folder: str, mark: str) -> Option<str> needs { Work } {
         let ran = mac_system.run(DITTO, ["-c", "-k", "--sequesterRsrc", "--keepParent", files[0].clone(), made.clone()])
         return kept(ran.status == 0, made, folder, trays.stem_of(files[0]), "zip")
     }
-    let together = "${temporary_folder()}/perch-archive-$mark"
+    let together = "${mac_system.temporary_folder()}/perch-archive-$mark"
     std.sys.Fs.create_dir(together) catch { _ => return .None }
     defer { std.sys.Fs.remove_tree(together) catch { _ => {} } }
     for path in files { if mac_system.copy_item(path, "$together/${trays.last_of(path)}") is .Some(_) { return .None } }
@@ -123,13 +123,6 @@ priv fn kept(done: bool, made: str, folder: str, stem: str, ending: str) -> Opti
     let path = if done { trays.settle(made, folder, stem, ending) } else { .None }
     if path is .None { trays.drop_file(made) }
     path
-}
-
-/// The person's own folder for what nobody needs later, without the line at its end.
-priv fn temporary_folder() -> str needs { std.sys.Env } {
-    let all = std.sys.Env.var("TMPDIR") ?? ""
-    let place = if all.ends_with("/") { all[..all.len() - 1].clone() } else { all }
-    if place == "" { "/tmp" } else { place }
 }
 
 priv const FILM: str = "mp4"

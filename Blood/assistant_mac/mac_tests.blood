@@ -3,7 +3,7 @@ namespace assistant_mac
 
 @target(os: "macos")
 test "a knock goes through the port, waits, and comes back with its reply" {
-    provide { std.Unsafe, Ports, Wire, Calls, layout.Ids = Fixed } {
+    provide { std.Unsafe, Ports, Wire, Calls, std.sys.Clock.Live, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess, layout.Ids = Fixed } {
         let box = mac.Inbox.open() catch { _ => return }
         // A Perch that runs on this Mac has the name, and then there is nothing to try.
         let .Some(port) = open_port(box, 7) else { box.close(); return }
@@ -34,7 +34,7 @@ test "the program an assistant starts is a full path" {
 
 @target(os: "macos")
 test "a folder is read as the model is told of it" {
-    provide { std.Unsafe, Calls } {
+    provide { std.Unsafe, Calls, std.sys.Clock.Live, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
         // A home that is not there has no such folder, and no folder outside the three is looked into.
         assert list_files(assistant.Place { root: "desktop" }, "/nowhere").failed
         assert list_files(assistant.Place { root: "library" }, "/nowhere").failed
@@ -43,7 +43,7 @@ test "a folder is read as the model is told of it" {
 
 @target(os: "macos")
 test "a script says what it returned, and why it failed" {
-    provide { std.Unsafe, Calls } {
+    provide { std.Unsafe, Calls, std.sys.Clock.Live, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
         let (ok, said) = told_by(mac_system.run_within(SCRIPTS, ["-e", "return 6 * 7"], SCRIPT_TIME))
         assert ok && said.trim() == "42"
         let (bad, why) = told_by(mac_system.run_within(SCRIPTS, ["-e", "error \"no\""], SCRIPT_TIME))

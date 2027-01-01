@@ -1,0 +1,41 @@
+# Temporary: read by app.sh. The notch: it opens under the pointer, shows its tabs, and lets go again; the
+# players, the clipboard, and the door for assistants.
+seen() { puppet find "$@" >/dev/null 2>&1; }
+section "the notch"
+stop || true; rm -f "$L"; puppet move 400 500
+mkdir -p "$HOME/probe"; echo "under the notch" > "$HOME/probe/under.txt"; open -a TextEdit "$HOME/probe/under.txt"; sleep 2
+osascript -e 'tell application "TextEdit" to set bounds of window 1 to {660, 30, 1260, 430}' || true
+defaults write $D clips.enabled -bool true; start "runs with the notch"; puppet windows Perch; shot notch-closed
+rest "the closed notch at rest" 4
+open -a Finder; sleep 1; echo "in front: $(puppet front)"; puppet click 960 200; sleep 1
+[ "$(puppet front)" = TextEdit ] && pass "a click below the closed notch goes to the window under it" || fail "a click below the closed notch goes to the window under it: $(puppet front) is in front"
+echo "copied for the check" | pbcopy; sleep 2
+puppet move 960 300; puppet move 960 5; sleep 1.5; shot notch-open; puppet windows Perch; tree 140
+seen Widgets --exact && pass "the notch opens under the pointer" || fail "the notch opens under the pointer"
+# tab NAME WHAT: a click on the tab shows what it holds
+tab() {
+  local p x y; p=$(where "$1" --exact); [ -n "$p" ] || { fail "the tab $1 is there"; return; }
+  read -r x y <<<"$p"; puppet click "$x" "$y"; sleep 1.2; shot "notch-$1"
+  seen "$2" && pass "the tab $1 opens" || { fail "the tab $1 opens: no $2"; tree 90; }
+}
+tab Now "Camera"; tab Calendar Today; tab Shelf Archive; tab Clipboard Recent
+seen "copied for the check" && pass "what was copied is in the clipboard tab" || fail "what was copied is in the clipboard tab"
+tab Timer Start
+rest "the open notch at rest" 12
+puppet move 400 600; sleep 2; shot notch-left; seen Widgets --exact && fail "the notch closes when the pointer leaves" || pass "the notch closes when the pointer leaves"
+check "still runs after the notch" pgrep -x Perch
+
+section "the door for assistants"
+{ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
+  echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'; echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 2; } | perl -e 'alarm 20; exec @ARGV' "$APP/Contents/MacOS/Perch" --mcp > out/mcp.txt 2> out/mcp-err.txt
+echo "ended with $?"; cut -c1-300 out/mcp.txt
+grep -q '"serverInfo"' out/mcp.txt && grep -q '"tools"' out/mcp.txt && pass "--mcp answers a greeting and lists its tools" || { fail "--mcp answers a greeting and lists its tools"; head -5 out/mcp-err.txt; }
+[ "$(pgrep -x Perch | wc -l | tr -d ' ')" = 1 ] && pass "--mcp ends with its input" || fail "--mcp ends with its input: $(pgrep -x Perch | tr '\n' ' ')"
+
+section "the players"
+for one in player.float player clips.grab; do
+  stop || fail "quits before $one"; start "runs with $one" --run $one; sleep 1; shot "${one/./-}"; puppet windows Perch; puppet key esc; sleep 1
+done
+shot after-escape; check "still runs after the players" pgrep -x Perch
+stop || fail "quits at the end"
+defaults delete $D clips.enabled

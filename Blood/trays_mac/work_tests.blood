@@ -42,7 +42,7 @@ test "throwing away what was gathered for an archive leaves what a link in it po
 
 @target(os: "macos")
 test "an archive holds the files as they are, and never takes the place of another" {
-    provide { Desk, std.sys.Env = std.sys.Env.Empty } {
+    provide { Desk } {
         let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
         defer { std.test.TempDir.close_quiet(move place) }
         let dir = place.path().clone()
@@ -73,7 +73,7 @@ test "an archive holds the files as they are, and never takes the place of anoth
 
 @target(os: "macos")
 test "a converted picture is a new file, and what is no picture is left out" {
-    provide { Desk, std.sys.Env = std.sys.Env.Empty } {
+    provide { Desk } {
         let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
         defer { std.test.TempDir.close_quiet(move place) }
         let (dir, to) = (place.path().clone(), "${place.path()}/out")
@@ -97,7 +97,7 @@ priv fn smaller(path: str) -> Option<trays.Smaller> needs { Work } {
 
 @target(os: "macos")
 test "a smaller picture lies beside the original, which stays as it was" {
-    provide { Desk, std.sys.Env = std.sys.Env.Empty } {
+    provide { Desk } {
         let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
         defer { std.test.TempDir.close_quiet(move place) }
         let dir = place.path().clone()
@@ -127,7 +127,7 @@ test "a smaller picture lies beside the original, which stays as it was" {
 
 @target(os: "macos")
 test "the camera and the microphone are looked at without a question, and a folder is watched" {
-    provide { Desk, std.sys.Env = std.sys.Env.Empty } {
+    provide { Desk } {
         let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
         defer { std.test.TempDir.close_quiet(move place) }
         let dir = place.path().clone()

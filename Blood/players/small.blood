@@ -7,7 +7,7 @@ fn float_card(p: prefs.Table, w: world.World, play: Playing, over: bool) -> trac
 
 fn lock_card(p: prefs.Table, w: world.World, play: Playing) -> tracks.Card {
     let (wide, high) = shape_of(p).size()
-    tracks.Card { style: lock_style(p), w: wide.to_f32(), h: high.to_f32(), radius: film.RADIUS_XL, lyrics: play.lyrics, held: play.held, still: w.still }
+    tracks.Card { style: lock_style(p), w: wide.to_f32(), h: high.to_f32(), radius: film.RADIUS_XL, lyrics: play.lyrics, held: play.held, still: w.still, locked: true }
 }
 
 fn float_pictures(p: prefs.Table, w: world.World, media: world.Media) -> Vec<film.Want> {

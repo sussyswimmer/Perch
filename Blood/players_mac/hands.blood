@@ -76,6 +76,15 @@ pub fn keep(mut h: Hands, s: players.State, p: prefs.Table, w: world.World, door
 
 /// `Shared`, `Watch`, `Act`, `LoadQueue` and `Menu` are for the app, which answers them itself.
 pub fn take(mut h: Hands, ask: players.Ask, _s: players.State, _p: prefs.Table, w: world.World, _door: mac.Door, _host: |players.Win| -> u64, mut out: mac.Out<players.Msg, Job>) needs { Loop, std.Unsafe } {
+    if ask is .Steps(_) {
+        if job_of(ask, h.taken, w.demo) is .Some(.Steps { taken, steps }) { for step in steps { do_step(taken, step, { move m => out.heard.push(move m) }) } }
+        return
+    }
+    take_other(mut h, ask, w, mut out)
+}
+
+/// Everything but the taps of the apps, which reach what only a Mac has.
+fn take_other(mut h: Hands, ask: players.Ask, w: world.World, mut out: mac.Out<players.Msg, Job>) needs { Loop, std.Unsafe } {
     match ask {
         .Carry => h.small.carried = h.small.host != 0 && mac_menus.carry_window(h.small.host)
         .DrawWallpaper { display, cover, w: wide, h: high, file } => {

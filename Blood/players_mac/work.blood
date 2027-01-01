@@ -2,7 +2,14 @@
 namespace players_mac
 
 /// `std.Unsafe` stands beside it, for the taps.
-pub layer Work = { mac_sound.Worker, mac_screen.Work, mac_input.Threads, std.sys.Fs }
+pub layer Work = { Sound, mac_screen.Work, mac_input.Threads, std.sys.Fs }
+
+/// `mac_sound.Worker` without `objc.Runtime`, which no worker may use.
+layer Sound = {
+    mac_sound.Hal, mac_sound.Ear, mac_sound.Process, mac_sound.Camera, mac_sound.Memory, mac_sound.Mixer, mac_sound.Taps, mac_sound.Microphone
+    mac_sound.SoundFile, mac_sound.Problem, mac_sound.Script, mac_sound.Automation, mac_sound.KeyEvent
+    mac.Value, mac.Text, mac.Pipe, mac.Pool, mac.Queue, mac.Loader, mac.Class, mac.Workspace
+}
 
 /// An app's sound on its way through Perch.
 struct Held { path: str, route: mac_sound.Route }
@@ -54,7 +61,7 @@ fn give_back(number: u64, let_go: |mut mac_sound.Route| -> ()) -> Option<str> ne
 
 /// The microphone and the devices as they were before Perch changed them. What a person changed
 /// elsewhere since then stays.
-fn restore(undo: players.Undo) needs { mac_sound.Worker } {
+fn restore(undo: players.Undo) needs { Sound } {
     if undo.mic is .None && undo.output is .None && undo.input is .None { return }
     let all = mac_sound.devices()
     let (outputs, inputs) = (those(all, true), those(all, false))
@@ -67,7 +74,7 @@ fn restore(undo: players.Undo) needs { mac_sound.Worker } {
     }
 }
 
-priv fn unmute(undo: players.Undo, inputs: [players.Device]) needs { mac_sound.Worker } {
+priv fn unmute(undo: players.Undo, inputs: [players.Device]) needs { Sound } {
     if players.unmutes(undo, players.name_of(inputs, mac_sound.default_input()), mac_sound.mic_muted()) { let _ = mac_sound.set_mic_muted(false) }
 }
 
@@ -81,7 +88,8 @@ pub fn work(job: Job, _door: mac.Door, tell: |move players.Msg|) needs { Work, s
         .Read { taken, voices } => {
             if with_taken(taken, { mut t => [one.path.clone() for one in t.routes if mac_sound.has_heard(one.route)] }) is .Some(heard) { tell(.Heard(reading(voices, heard))) }
         }
-        .Steps { taken, steps } => for step in steps { do_step(taken, step, tell) }
+        // The loop does these, see `do_step`.
+        .Steps { .. } => {}
         .Use { taken, output, id } => {
             let done = with_taken(taken) { mut _t => if output { mac_sound.use_output(id) } else { mac_sound.use_input(id) } }
             if done is .Some(yes) { tell(.Used { output, id, done: yes }) }
@@ -101,7 +109,9 @@ pub fn work(job: Job, _door: mac.Door, tell: |move players.Msg|) needs { Work, s
     }
 }
 
-priv fn do_step(taken: u64, step: players.Step, tell: |move players.Msg|) needs { Work, std.Unsafe } {
+/// Opens, changes or ends the tap of one app. Only the loop may: a name is looked up through
+/// `objc.Runtime` on the way. The Swift app does it on its main thread too. It takes some tenths of a second.
+fn do_step(taken: u64, step: players.Step, tell: |move players.Msg|) needs { Sound, mac_input.Threads, objc.Runtime, std.Unsafe } {
     match step {
         .Close { path } => {
             let _ = with_taken(taken) { mut t => t.close({ one => one.path == path }) }
@@ -112,7 +122,7 @@ priv fn do_step(taken: u64, step: players.Step, tell: |move players.Msg|) needs 
         .Open { path, objects, gain } => {
             // Two taps on one app would take its sound twice.
             if with_taken(taken, { mut t => t.close({ one => one.path == path }) }) is .None { return }
-            // Perch may end while macOS asks for the permission, so nobody waits for the box meanwhile.
+            // macOS may ask for the permission now, so nobody waits for the box meanwhile.
             let output = mac_sound.default_output()
             let made: Option<mac_sound.Route> = if mac_sound.can_mix_on(output) { mac_sound.open_route(objects, output, gain.to_f32(), 0.0) } else { .None }
             let .Some(route) = made else { tell(.Opened { path: path.clone(), done: false }); return }
@@ -129,13 +139,13 @@ priv fn do_step(taken: u64, step: players.Step, tell: |move players.Msg|) needs 
 }
 
 /// Gives these apps their sound back.
-priv fn Taken.close(mut t: Taken, which: |Held| -> bool) needs { mac_sound.Worker, std.Unsafe } {
+priv fn Taken.close(mut t: Taken, which: |Held| -> bool) needs { Sound, std.Unsafe } {
     for i in 0..t.routes.len() { if which(t.routes[i]) { mac_sound.close_route(mut t.routes[i].route) } }
     t.routes.retain({ one => !which(one) })
 }
 
 /// One look at the sound of this Mac. The apps cost the most, so they are read only when they are asked for.
-fn reading(voices: bool, heard: [str]) -> players.Reading needs { mac_sound.Worker } {
+fn reading(voices: bool, heard: [str]) -> players.Reading needs { Sound } {
     let all = mac_sound.devices()
     let (output, input) = (mac_sound.default_output(), mac_sound.default_input())
     players.Reading {

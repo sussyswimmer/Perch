@@ -16,6 +16,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         .Clocks(m) => s.to_clocks(move m)
         .Outside(m) => s.to_outside(move m)
         .Music(m) => s.to_music(move m)
+        .Notch(m) => s.to_notch(move m)
+        .Trays(m) => s.to_trays(move m)
+        .Clips(m) => s.to_clips(move m)
+        .Players(m) => s.to_players(move m)
+        .Assistant(m) => s.to_assistant(move m)
         .News(news) => s.hear(news)
         .Set(change) => s.prefs.apply(move change)
         .Run(id) => s.run(id)
@@ -57,6 +62,11 @@ fn State.hear(mut s: State, news: world.News) needs { layout.Ids } {
     s.to_clocks(.News(news))
     s.to_outside(.News(news))
     s.to_music(.News(news))
+    s.to_notch(.News(news))
+    s.to_trays(.News(news))
+    s.to_clips(.News(news))
+    s.to_players(.News(news))
+    s.to_assistant(.News(news))
 }
 
 priv fn State.hear_apps(mut s: State) needs { layout.Ids } {

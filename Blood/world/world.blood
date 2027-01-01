@@ -33,6 +33,8 @@ pub struct World {
     pub live: Vec<Live> = []
     pub card: Option<str> = Option.None
     pub tab: Option<str> = Option.None
+    /// The tab or the page of the panel in the menu bar, while it is open.
+    pub panel: Option<str> = Option.None
     pub notch_tiles: Vec<layout.Kind> = []
     pub awake: Option<f64> = Option.None
     /// The count of the clipboard after Perch itself put something there last, see `Fact.OwnCopy`.

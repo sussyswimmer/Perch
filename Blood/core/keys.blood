@@ -1,0 +1,64 @@
+/// The hot keys of the features. Their combinations live with the settings of each, but macOS is asked
+/// for all of them in one place, which the settings hold: there a key that is taken twice is found.
+namespace core
+
+/// The keys with this head are these now, and no others. Pressed, a key sends its id to `State.run`.
+fn State.give_keys(mut s: State, head: str, move keys: Vec<settings.Wanted>) { s.asks.push(.Settings(.Keys { head: head.clone(), keys: move keys })) }
+
+/// A hot key of a feature was recorded, or taken away.
+fn State.new_keys(mut s: State, id: str, combo: Option<launcher.Combo>) needs { layout.Ids } {
+    if id == notch.KEY_ID { s.to_notch(.NewKeys { combo }) }
+    else if id.starts_with(TOOL) { s.prefs.apply(prefs.json(TOOL_KEYS, with_tool_key(s.prefs.json(TOOL_KEYS) ?? "", tool_of(id), combo))) }
+}
+
+/// Gives the keys of the features without one of their own, when one of them is another than before.
+fn State.tell_keys(mut s: State) needs { layout.Ids } {
+    if s.told.keys_at == .Some(s.prefs.version) { return }
+    s.told.keys_at = .Some(s.prefs.version)
+    let clips = [settings.Wanted { id: "clips.${id}", combo, title: "Copy Text from Screen" } for (id, combo) in clips.keys(s.prefs)]
+    if clips != s.told.clip_keys { s.told.clip_keys = clips.clone(); s.give_keys("clips.", move clips) }
+    let tools: Vec<settings.Wanted> = []
+    for (flag, id, title, _) in TOOLS {
+        if s.prefs.flag(flag) && tool_key(s.prefs, id) is .Some(combo) { tools.push(settings.Wanted { id: "${TOOL}${id}", combo, title: title.clone() }) }
+    }
+    if tools != s.told.tool_keys { s.told.tool_keys = tools.clone(); s.give_keys(TOOL, move tools) }
+}
+
+const TOOL: str = "tool."
+/// The saved keys of all tools: the ones the person set, and the names of those that were taken away.
+priv const TOOL_KEYS: str = "tools.keys"
+
+/// The tools with a key, each with the switch that turns the key on and the combination it has at first:
+/// Control, Option and Command with O and with M.
+priv const TOOLS: [(prefs.Flag, str, str, launcher.Combo); 2] = [
+    (prefs.SOUND_OUTPUT_KEY, "output", "Next Sound Output", launcher.Combo { code: 31, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND })
+    (prefs.SOUND_MIC_KEY, "mic", "Mute Microphone", launcher.Combo { code: 46, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND })
+]
+
+@derive(Eq, Show, std.Json)
+struct ToolKeys { keys: std.BTreeMap<str, launcher.Combo>, cleared: Vec<str> }
+
+priv fn tool_of(id: str) -> str { id[TOOL.len()..id.len()].clone() }
+
+priv fn read_tool_keys(text: str) -> ToolKeys {
+    std.json.decode<ToolKeys>(text) catch { _ => ToolKeys { keys: std.BTreeMap.new(), cleared: [] } }
+}
+
+/// The combination of a tool, or none where there is none or the person took it away.
+fn tool_key(p: prefs.Table, id: str) -> Option<launcher.Combo> {
+    let saved = read_tool_keys(p.json(TOOL_KEYS) ?? "")
+    if saved.keys.get_cloned(id) is .Some(own) { return .Some(own) }
+    if saved.cleared.contains(id) { return .None }
+    for (_, name, _, usual) in TOOLS { if name == id { return .Some(usual) } }
+    .None
+}
+
+/// The saved keys with another one for this tool. None takes it away. The other tools keep theirs, also
+/// those that are not known here.
+fn with_tool_key(text: str, id: str, combo: Option<launcher.Combo>) -> str {
+    let saved = read_tool_keys(text)
+    saved.cleared.retain({ one => one != id })
+    let _ = saved.keys.remove(id)
+    if combo is .Some(own) { saved.keys.insert(id.clone(), own) } else { saved.cleared.push(id.clone()) }
+    std.json.encode(saved)
+}

@@ -24,6 +24,7 @@ const LAST_LOOKS: u64 = 25
 pub layer Worker = {
     mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs
     notes_mac.Work, folders_mac.Work, hover_mac.Work, library_mac.Work, settings_mac.Work, gauges_mac.Work, clocks_mac.Work, outside_mac.Work, music_mac.Work
+    notch_mac.Work, trays_mac.Work, clips_mac.Work, players_mac.Work, assistant_mac.Work
 }
 
 /// What the loop may use as well.
@@ -31,13 +32,15 @@ pub layer Loop = {
     Worker, mac_menus.All, mac_windows.Screens, mac_system.Styling, mac_system.Facts, mac.Kinds
     std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Unsafe, layout.Ids, ui.WindowHost
     notes_mac.Loop, folders_mac.Loop, hover_mac.Loop, library_mac.Loop, settings_mac.Loop, gauges_mac.Loop, clocks_mac.Loop, outside_mac.Loop, music_mac.Loop
+    notch_mac.Loop, trays_mac.Loop, clips_mac.Loop, players_mac.Loop, assistant_mac.Loop, assistant_mac.Desk
 }
 
 /// The services of macOS, each once.
 pub layer Mac = {
     mac_menus.All, mac_windows.All, mac_screen.Work, mac_screen.Panel, mac_screen.Desk, mac_screen.Layers, mac_screen.Printer, mac_views.All, mac_input.All, mac.Kinds
-    mac_sound.Hal, mac_sound.Chime, mac_sound.Consent, mac_sound.Script, mac_sound.Process, mac_sound.Looper
+    mac_sound.All
     Talking, folders_mac.Button, library_mac.Sizes, clocks_mac.Calendars, clocks_mac.Order, outside_mac.Weeks, music_mac.Sqlite
+    trays_mac.Button, clips_mac.Pointer, players_mac.KeyCalls, assistant_mac.Ports, assistant_mac.Secrets, assistant_mac.Program, assistant_mac.Wire, assistant_mac.OverThePort
 }
 
 /// `mac_system` one by one: its own layers of everything hold the clock and the files of `std.sys.Host` too.
@@ -238,7 +241,7 @@ fn turn(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: D
     // A window of another app can have come to the front on another screen meanwhile.
     if s.turns != desk.turns { desk.turns = s.turns; s.world.keys_on = mac_windows.key_display() }
     round.again = false
-    hands.keep(s, r, desk.box, lanes, mut round)
+    hands.keep(s, r, desk.box, desk.passage, lanes, mut round)
     settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
     desk.again = round.again
     if s.turns != desk.hung { desk.hung = s.turns; desk.gallery.see(mut s, mut r, lanes) }
@@ -350,9 +353,19 @@ fn shell(s: core.State, desk: Desk, mut sh: runner.Shell<core.Win, core.Msg>) {
     let pace = if desk.save_at != 0.0 { 200 } else { desk.keeper.pace() }
     if pace != 0 { sh.every("save", std.time.millis(pace), .Woken) }
     if desk.again { sh.every("again", std.time.millis(8), .Woken) }
+    // macOS says nothing when it takes back the right to follow the keys, so the snippets look for it.
+    if !s.clips.watched(s.prefs, s.world).is_empty() { sh.every("snippets", std.time.seconds(3), .Woken) }
+}
+
+/// True when an assistant started this copy to talk to the one that runs: with `--mcp`.
+priv fn asks_for_desk() -> bool needs { std.sys.Env } {
+    let i: u64 = 1
+    while std.sys.Env.arg(i) is .Some(one) { if one == "--mcp" { return true }; i += 1 }
+    false
 }
 
 fn run() -> u8 needs { Loop } {
+    if asks_for_desk() { return assistant_mac.serve_assistant() }
     let box = mac.Inbox.open() catch { _ => return 1 }
     let id = mac.own_bundle_id()
     let table = mac.load_settings(if id == "" { BUNDLE_ID } else { id })
@@ -374,6 +387,7 @@ fn run() -> u8 needs { Loop } {
     let second = std.sync.Channel.new<Job>(0)
     let third = std.sync.Channel.new<Job>(0)
     let fourth = std.sync.Channel.new<Job>(0)
+    let fifth = std.sync.Channel.new<Job>(0)
     let slow = std.sync.Channel.new<Job>(0)
     let answers = std.sync.Channel.new<Answer>(0)
     scope {
@@ -381,6 +395,7 @@ fn run() -> u8 needs { Loop } {
         let two = fork { work(second, answers, box) }
         let three = fork { work(third, answers, box) }
         let four = fork { work(fourth, answers, box) }
+        let five = fork { work(fifth, answers, box) }
         let long1 = fork { work(slow, answers, box) }
         let long2 = fork { work(slow, answers, box) }
         let long3 = fork { work(slow, answers, box) }
@@ -389,7 +404,7 @@ fn run() -> u8 needs { Loop } {
         let long6 = fork { work(slow, answers, box) }
         let r = runner.Runner.open<core.Win, core.Msg>()
         defer r.close()
-        let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), long: slow.sink() }
+        let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink() }
         let round = Round {}
         let hands = Hands.start(s, box, lanes, mut round)
         round.heard.push(.News(.Started))
@@ -413,6 +428,7 @@ fn run() -> u8 needs { Loop } {
         std.tasks.Task.join_ok(move two)
         std.tasks.Task.join_ok(move three)
         std.tasks.Task.join_ok(move four)
+        std.tasks.Task.join_ok(move five)
         // Nobody else sees to the system Dock now.
         if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
         // A shortcut or a script of the person's own can take for ever. It goes on by itself; Perch ends.
@@ -435,6 +451,7 @@ fn run() -> u8 needs { Loop } {
     std.sync.Channel.release(move second)
     std.sync.Channel.release(move third)
     std.sync.Channel.release(move fourth)
+    std.sync.Channel.release(move fifth)
     std.sync.Channel.release(move slow)
     std.sync.Channel.release(move answers)
     0

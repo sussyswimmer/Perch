@@ -1,8 +1,13 @@
 /// The question to the provider, the person's files, and the assistants' settings. A worker does it.
 namespace assistant_mac
 
-pub layer Work = { Calls, std.Unsafe }
-layer Calls = { mac_windows.ForWorkers, mac_screen.Work, mac_system.Work }
+pub layer Work = { Calls, std.Unsafe, std.sys.Fs, std.sys.Process, std.sys.Clock }
+/// One by one and not `mac_system.Work`: that one has `objc.Runtime` too, which no worker may use.
+layer Calls = {
+    mac_windows.ForWorkers, mac_screen.Work, mac_system.Keychain, mac_system.Optional, mac_system.Region, mac_system.Files, mac_system.Movers, mac_system.Trash
+    mac_system.Scripts, mac_system.Dates, mac_system.Names, mac_system.Memory, mac_system.Web, mac_system.Urls, mac_system.Processes
+    mac_system.Kettle, mac_system.Signals, mac_system.Ears, mac_system.Words, mac_system.Writers, mac.Queue, mac.Pipe, mac.Kinds, mac.Class
+}
 
 pub enum Job {
     /// `stop` is raised when nobody waits for the answer any more.

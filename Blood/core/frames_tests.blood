@@ -1,0 +1,161 @@
+/// What the features show in the notch, the panel and the settings, and what they answer there.
+namespace core
+
+/// The title of the notice that is shown, or nothing.
+fn State.told(s: State) -> str {
+    match s.notch.notice { .Some(n) => match n.said { .Info { title, .. } => title.clone(), _ => "" }, .None => "" }
+}
+
+/// Everything a window shows, as text.
+priv fn State.reads(s: State, win: Win, w: f32, h: f32, text: str) -> bool {
+    let scene = ui.Scene.open<Msg>(8192, w, h)
+    let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, { s, mut v => draw(win, s, mut v) })
+    (std.text.from_utf8(scene.slab.v.decl.bytes.view_of().to_vec()) ?? "").contains(text)
+}
+
+priv fn playing() -> State needs { layout.Ids } {
+    let s = with_tiles([piece("song", .Music)])
+    s.world.apps = [world.App { bundle_id: "com.spotify.client" }]
+    s.say(.News(.Apps))
+    s.say(.Music(.Read(.Some(music.Reading { title: "One", artist: "A", app: "com.spotify.client", playing: true, at: 0.0, length: 200.0 }))))
+    s
+}
+
+test "what a feature tells is a notice at the top of the display, and nothing with the notch off" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.wish(world.tell("timer", "timer", "Time is up", "Tea"))
+        assert s.told() == "Time is up" && s.reads(.Notch(.Panel(1)), 1440.0, 348.0, "Time is up")
+        s.notch.notice = .None
+        s.say(.Set(prefs.turn(prefs.NOTCH_ENABLED, false)))
+        s.wish(world.tell("timer", "timer", "Time is up", "Tea"))
+        assert s.notch.notice is .None
+    }
+}
+
+test "a command of the launcher opens the tab of its feature" {
+    provide { Counting } {
+        for (id, tab) in [("shelf", notch.Tab.Shelf), ("timer", .Timer), ("live", .Live), ("calendar", .Calendar)] {
+            let s = with_tiles([])
+            s.say(.Run(id.clone()))
+            assert s.notch.is_up() && s.notch.shown(s.prefs) == .Some(tab) && s.world.tab == .Some(tab.id())
+        }
+    }
+}
+
+test "every tab of the open notch is filled by its feature" {
+    provide { Counting } {
+        let s = with_tiles([])
+        for (tab, words) in [(notch.Tab.Shelf, "Drop files here"), (.Timer, "Start"), (.Live, "Focus"), (.Calendar, "Calendar"), (.Clips, "Clipboard")] {
+            s.say(.Notch(.Open { tab: .Some(tab) }))
+            assert s.reads(.Notch(.Panel(1)), 1440.0, 348.0, words)
+        }
+    }
+}
+
+test "music that plays makes the notch wider, and its stop makes it as it was" {
+    provide { Counting } {
+        let s = playing()
+        // Beside a camera housing each side takes what it holds.
+        s.world.displays[0].safe_top = 32.0
+        s.world.displays[0].left_of_notch = .Some(place.Rect { y: 868.0, w: 620.0, h: 32.0 })
+        s.world.displays[0].right_of_notch = .Some(place.Rect { x: 820.0, y: 868.0, w: 620.0, h: 32.0 })
+        s.say(.News(.Displays))
+        let wide = s.notch.shape(s.world.displays[0], s.prefs, s.world).w
+        s.say(.Music(.Read(.None)))
+        s.world.apps = []
+        s.say(.News(.Apps))
+        let plain: f64 = 200.0
+        assert wide > plain
+        assert s.notch.shape(s.world.displays[0], s.prefs, s.world).w == plain
+    }
+}
+
+test "files dropped on the shelf of the notch are on every shelf" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Notch(.Files(true)))
+        s.say(.Trays(.Drop { at: .Files, files: ["/Users/me/a.txt"] }))
+        assert folders.shelf(s.prefs).len() == 1
+        s.say(.Notch(.Open { tab: .Some(.Shelf) }))
+        assert s.reads(.Notch(.Panel(1)), 1440.0, 348.0, "a.txt")
+    }
+}
+
+test "a setting changed in a pane reaches the feature" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Notch(.Open { tab: .Some(.Shelf) }))
+        s.say(.Settings(.Set(prefs.turn(prefs.NOTCH_ENABLED, false))))
+        assert !s.notch.is_up() && notch.panels(s.prefs, s.world).is_empty()
+        s.say(.Settings(.Set(prefs.turn(prefs.NOTCH_ENABLED, true))))
+        assert notch.panels(s.prefs, s.world).len() == 1
+        s.say(.Notch(.Detach))
+        assert s.notch.detached
+        s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, true)))
+        // The pages of the new features are in the window of the settings.
+        for (page, words) in [("notch", "Notch"), ("notices", "Notices"), ("sound", "Keep Music closed"), ("music", "Lock screen"), ("clipboard", "Clipboard"), ("launcher", "AI Answers"), ("launcher", "Expand snippets as I type"), ("icons", "Claude Code")] {
+            s.say(.Settings(.Show { pane: page.clone() }))
+            assert s.reads(.Settings(.Window), 860.0, 2400.0, words)
+        }
+    }
+}
+
+test "escape closes the topmost: the sheet of a folder before the notch under it" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { path: .Some("/Applications"), ..piece("apps", .Folder) }])
+        s.say(.Notch(.Open { tab: .Some(.Home) }))
+        s.click("apps", 0.5)
+        assert s.folders.is_open()
+        s.say(.Notch(.Escape { display: 1 }))
+        assert s.notch.is_up()
+        s.say(.Folders(.Close))
+        s.say(.Notch(.Escape { display: 1 }))
+        assert !s.notch.is_up() && s.world.tab is .None
+    }
+}
+
+test "the full-screen player hides the notch and gives it back" {
+    provide { Counting } {
+        let s = playing()
+        s.say(.Run("player"))
+        assert s.players.fills() && s.notch.hidden
+        s.say(.Players(.Close))
+        assert !s.notch.hidden
+    }
+}
+
+test "a tile in the notch takes the label its feature gives it" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.notch.loaded = true
+        s.notch.tiles = [piece("week", .Music)]
+        s.say(.Music(.Mark { id: "week", label: .Some("last") }))
+        assert s.notch.tiles[0].label == .Some("last")
+        assert s.asks.any({ a => a is .Notch(_) }) && !s.asks.any({ a => a is .Dock(.SaveLayout) })
+    }
+}
+
+test "the keys for the sound are kept as the Swift app keeps them, and go to every app" {
+    provide { Counting } {
+        let s = with_tiles([])
+        assert tool_key(s.prefs, "output") is .Some(c) && c.code == 31
+        s.new_keys("tool.output", .Some(launcher.Combo { code: 35, mods: 768 }))
+        assert tool_key(s.prefs, "output") == .Some(launcher.Combo { code: 35, mods: 768 })
+        s.new_keys("tool.output", .None)
+        assert tool_key(s.prefs, "output") is .None && tool_key(s.prefs, "mic") is .Some(_)
+    }
+}
+
+test "the mixer and the page for smaller files are in the panel of the menu bar" {
+    provide { Counting } {
+        let s = with_tiles([])
+        for (name, words) in [(players.TAB, "Microphone"), ("media", "How small")] { assert s.tab_height(name) > 60.0 && s.reads_tab(name, words) }
+    }
+}
+
+priv fn State.reads_tab(s: State, name: str, text: str) -> bool {
+    let scene = ui.Scene.open<Msg>(4096, 360.0, 800.0)
+    let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, { s, mut v => tab(s, name, film.Pictures {}, mut v) })
+    (std.text.from_utf8(scene.slab.v.decl.bytes.view_of().to_vec()) ?? "").contains(text)
+}

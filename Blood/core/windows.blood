@@ -14,12 +14,18 @@ pub fn shell(s: State, mut sh: runner.Shell<Win, Msg>) {
     notes.windows(s.notes, s.world, mut sh, { w => .Notes(w) }, { move m => .Notes(move m) })
     folders.windows(s.folders, s.world, mut sh, { w => .Folders(w) }, { move m => .Folders(move m) })
     hover.windows(s.hover, s.prefs, s.world, mut sh, { w => .Hover(w) }, { move m => .Hover(move m) })
-    library.windows(s.library, s.prefs, s.world, mut sh, { w => .Library(w) }, { move m => .Library(move m) }, { name => gauges.tab_height(name, s.gauges, gauges.Beside {}) })
+    library.windows(s.library, s.prefs, s.world, mut sh, { w => .Library(w) }, { move m => .Library(move m) }, { name => s.tab_height(name) })
     settings.windows(s.settings, s.world, mut sh, { w => .Settings(w) }, { move m => .Settings(move m) })
     gauges.timers(s.gauges, mut sh, { move m => .Gauges(move m) })
     clocks.windows(s.clocks, s.prefs, s.world, mut sh, { move m => .Clocks(move m) })
     outside.windows(s.outside, s.world, mut sh, { move m => .Outside(move m) })
     music.windows(s.music, s.prefs, s.world, mut sh, { move m => .Music(move m) })
+    notch.windows(s.notch, s.prefs, s.world, mut sh, { w => .Notch(w) }, { move m => .Notch(move m) })
+    trays.windows(s.trays, s.prefs, s.world, mut sh, { move m => .Trays(move m) })
+    clips.windows(s.clips, s.world, mut sh, { w => .Clips(w) }, { move m => .Clips(move m) })
+    players.windows(s.players, s.prefs, s.world, mut sh, { w => .Players(w) }, { move m => .Players(move m) })
+    assistant.timers(s.assistant, mut sh, { move m => .Assistant(move m) })
+    // The window of the launcher comes here, its case to `draw`, and its pictures to `wanted`.
 }
 
 pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
@@ -39,12 +45,26 @@ pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
         .Hover(w) => hover.draw(w, s.hover, s.world, pics, mut v, { move m => .Hover(move m) }, { name, mut v => card(s, name, pics, mut v) })
         .Library(w) => library.draw(
             w, s.library, s.dock.layout, s.prefs, s.world, pics, mut v, { move m => .Library(move m) }
-            { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }, { name, mut v => tab(s, name, mut v) }
+            { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }, { name, mut v => tab(s, name, pics, mut v) }
         )
         .Settings(w) => settings.draw(
             w, s.settings, s.prefs, s.world, pics, mut v, { move m => .Settings(move m) }, { id, mut v => pane(s, id, mut v) }
             { one, move t, mut v => s.library.draw_piece(one.id, one.clone(), t.clone(), s.world, pics, mut v, { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }) }
         )
+        .Notch(w) => notch.draw(
+            w, s.notch, s.prefs, s.world, pics, mut v, { move m => .Notch(move m) }
+            { one, t, mut v => live_tile(s, one, t, pics, mut v) }, { name, mut v => notch_tab(s, name, pics, mut v) }, { source, left, mut v => notch_side(s, w, source, left, pics, mut v) }
+        )
+        .Clips(w) => clips.draw(w, s.clips, s.prefs, s.world, pics, mut v, { move m => .Clips(move m) })
+        .Players(w) => {
+            let who = players.who(w)
+            let play = players.Playing { now: s.music.now(s.world), lyrics: s.music.lyrics_in(who), held: s.music.held_in(who) }
+            players.draw(
+                w, s.players, s.prefs, s.world, play, pics, mut v, { move m => .Players(move m) }
+                { mut v, room => music.queue_list(s.music, mut v, room, { move m => .Music(move m) }) }
+                { last, mut v, room => music.week_panel(s.music, last, mut v, room, { last => .Players(.LastWeek(last)) }) }
+            )
+        }
     }
 }
 
@@ -71,6 +91,7 @@ pub fn wanted(s: State) -> Vec<(Win, Vec<film.Want>)> {
     }
     for win in [library.Win.Library, .Icon, .Panel] {
         let wants = library.pictures(win, s.library, s.dock.layout, s.prefs, s.world)
+        if win == .Panel && s.library.panel_shows(s.prefs) is .Some(name) { for want in players.tab_pictures(name, s.players, s.prefs, s.world) { wants.push(want.clone()) } }
         if !wants.is_empty() { all.push((.Library(win), move wants)) }
     }
     if s.settings.open {
@@ -78,11 +99,20 @@ pub fn wanted(s: State) -> Vec<(Win, Vec<film.Want>)> {
         if s.settings.staged(s.prefs, s.world) is .Some(stage) { for one in stage.0 { s.want_tile(one, stage.1, mut wants) } }
         all.push((.Settings(.Window), move wants))
     }
+    for d in notch.panels(s.prefs, s.world) { all.push((.Notch(.Panel(d.id)), s.notch_wants(.Panel(d.id)))) }
+    if s.notch.detached { all.push((.Notch(.Loose), s.notch_wants(.Loose))) }
+    for win in [players.Win.Player, .Float, .Lock] {
+        if s.shows_player(win) { all.push((.Players(win), players.pictures(win, s.players, s.prefs, s.world, s.world.media))) }
+    }
     all
 }
 
+priv fn State.shows_player(s: State, win: players.Win) -> bool {
+    match win { .Player => s.players.big is .Some(_), .Float => s.players.floats(), .Lock => s.players.shows_lock(s.prefs, s.world) }
+}
+
 /// The pictures of a tile, by names that start with its id.
-priv fn State.want_tile(s: State, one: layout.Tile, t: film.Tile, mut out: Vec<film.Want>) {
+fn State.want_tile(s: State, one: layout.Tile, t: film.Tile, mut out: Vec<film.Want>) {
     for want in s.library.piece_wants(one.id, one, t.h, s.prefs, s.world) { out.push(want.clone()) }
     for want in folders.tile_pictures(s.folders, one, t) { out.push(want.clone()) }
     s.want_icons(folders.tile_icons(s.folders, one, t, s.world), mut out)
@@ -111,7 +141,7 @@ priv fn tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut 
 }
 
 /// A tile on the bar itself, which says more while the pointer rests on it.
-priv fn live_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+fn live_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
     tile(s, one, t, pics, mut v)
     film.tip(mut v, s.tip(one))
 }
@@ -161,19 +191,3 @@ priv fn card(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
 
 /// The tile the card belongs to.
 priv fn State.card_of(s: State) -> Option<layout.Tile> { s.dock.layout.tile(s.hover.card?.id) }
-
-/// A tab or a page of the panel in the menu bar. The ones about tools, loudness and controls are not there yet.
-priv fn tab(s: State, name: str, mut v: ui.View<Msg>) {
-    gauges.panel_tab(name, s.gauges, s.prefs, s.world, gauges.Beside {}, mut v, { move m => .Gauges(move m) }, { page => .Library(.Open(library.page_named(page) ?? .Processes)) })
-}
-
-/// A page of the settings that belongs to a feature.
-priv fn pane(s: State, id: str, mut v: ui.View<Msg>) {
-    match id {
-        "panel" => gauges.pane(s.prefs, mut v, { move c => .Set(move c) })
-        "daylight" => clocks.pane(id, s.clocks, s.prefs, s.world, mut v, { move m => .Clocks(move m) })
-        "focus" => outside.pane(id, s.outside, s.prefs, mut v, { move m => .Outside(move m) })
-        "music" => music.pane(id, s.music, s.prefs, mut v, { move m => .Music(move m) }, { mut _v => {} })
-        _ => {}
-    }
-}

@@ -22,12 +22,12 @@ priv fn tell(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 priv fn bar(s: State, mut v: ui.View<Msg>) { draw(.Dock, s, mut v) }
 
 /// A place on a piece in the window of the dock, `part` of its width from its left side.
-priv fn State.on(s: State, id: str, part: f32) -> (f32, f32) {
+fn State.on(s: State, id: str, part: f32) -> (f32, f32) {
     for one in s.dock.pieces(s.prefs).0 { if one.id == id { return (one.rect.x + one.rect.w * part, one.rect.y + one.rect.h / 2.0) } }
     (0.0, 0.0)
 }
 
-priv fn State.click(mut s: State, id: str, part: f32) {
+fn State.click(mut s: State, id: str, part: f32) {
     let size = s.dock.window_size(s.prefs)
     let w = ui.Scene.open<Msg>(1024, size.w, size.h)
     let sh = ui.FakeShell {}
@@ -132,7 +132,7 @@ test "the full-screen player closes the card it was opened from" {
         s.say(.Hover(.Due))
         assert s.hover.is_up() && s.world.card == .Some("music")
         s.say(.Music(.Act { at: music.CARD, act: .FullScreen }))
-        assert !s.hover.is_up() && s.asks.any({ a => a == Ask.Shared(.Player) })
+        assert !s.hover.is_up() && s.players.fills()
     }
 }
 
@@ -225,7 +225,7 @@ test "a command of the launcher reaches its feature by its id" {
         let s = with_tiles([])
         s.say(.Run("awake"))
         assert s.gauges.awake.on
-        assert s.asks.any({ a => a is .Shared(.Tell { title, .. }) && title == "Keeping the Mac awake" })
+        assert s.told() == "Keeping the Mac awake"
         let before = s.clocks.pomodoro_runs()
         s.say(.Run("pomodoro"))
         assert s.clocks.pomodoro_runs() != before
@@ -284,9 +284,9 @@ test "a file that could not be saved is told, whichever feature it belongs to" {
         let s = with_tiles([])
         s.say(.Notes(.Loaded([])))
         for msg in [Msg.Notes(.Saved { well: false }), Msg.Settings(.OwnSaved { well: false }), Msg.Outside(.UsageSaved { well: false })] {
-            s.asks = []
+            s.notch.notice = .None
             s.say(msg.clone())
-            assert s.asks.any({ a => a is .Shared(.Tell { .. }) })
+            assert s.told() != ""
         }
     }
 }

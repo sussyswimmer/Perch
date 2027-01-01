@@ -20,6 +20,11 @@ pub enum Job {
     Clocks(clocks_mac.Job)
     Outside(outside_mac.Job)
     Music(music_mac.Job)
+    Notch(notch_mac.Job)
+    Trays(trays_mac.Job)
+    Clips(clips_mac.Job)
+    Players(players_mac.Job)
+    Assistant(assistant_mac.Job)
     /// Makes the pixels of a picture; answered with `Answer.Painted` under the same number.
     Paint { number: u64, want: film.Want }
 }
@@ -39,11 +44,14 @@ linear struct Lanes {
     two: std.sync.Sink<Job>
     three: std.sync.Sink<Job>
     four: std.sync.Sink<Job>
+    /// For the sound alone: what it is asked has to be done in its order, and must not wait for a file.
+    sound: std.sync.Sink<Job>
     long: std.sync.Sink<Job>
 }
 
 /// Puts a job of the feature with this number behind its others. 0 is the app itself.
 fn Lanes.send(l: Lanes, area: u32, move job: Job) {
+    if area == core.PLAYERS { let _ = l.sound.send(move job); return }
     match area % 4 {
         0 => { let _ = l.one.send(move job) }
         1 => { let _ = l.two.send(move job) }
@@ -62,11 +70,12 @@ fn Lanes.send_long(l: Lanes, move job: Job) -> bool { l.long.send(move job) is .
 /// settings are saved by now. What a worker still has to do for the Dock does nothing after this.
 /// `hiding`: whether the settings want it hidden.
 fn Lanes.close(move l: Lanes, hiding: bool) needs { mac_windows.SystemDock } {
-    let Lanes { one, two, three, four, long } = move l
+    let Lanes { one, two, three, four, sound, long } = move l
     std.sync.Sink.release(move one)
     std.sync.Sink.release(move two)
     std.sync.Sink.release(move three)
     std.sync.Sink.release(move four)
+    std.sync.Sink.release(move sound)
     std.sync.Sink.release(move long)
     mac_windows.SystemDock.end(hiding)
 }
@@ -102,7 +111,7 @@ fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker, std.
         .Ask(.Dock(.Learn { path })) => tell(.Dock(.Known { path: path.clone(), bundle_id: mac.bundle_id_of(path), name: mac.shown_name(path) }))
         .Ask(.Dock(.Hide { pid })) => { let _ = mac_windows.hide_app(pid, true) }
         .Ask(.Dock(.Quit { pid })) => { let _ = mac_windows.quit_app(pid) }
-        .Ask(.Shared(ask)) => fulfil(ask)
+        .Ask(.Shared(ask)) => fulfil(ask, { move m => tell(move m) })
         .Ask(_) => {}
         .SystemDock { hide, asked } => if hide { let _ = mac_windows.SystemDock.hide() } else { mac_windows.SystemDock.restore(asked) }
         .WatchSystemDock { dragging } => {
@@ -120,18 +129,24 @@ fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker, std.
         .Clocks(j) => clocks_mac.work(j, door(core.CLOCKS, box), { move m => tell(.Clocks(move m)) })
         .Outside(j) => outside_mac.work(j, door(core.OUTSIDE, box), { move m => tell(.Outside(move m)) })
         .Music(j) => music_mac.work(j, door(core.MUSIC, box), { move m => tell(.Music(move m)) })
+        .Notch(j) => notch_mac.work(j, door(core.NOTCH, box), { move m => tell(.Notch(move m)) })
+        .Trays(j) => trays_mac.work(j, door(core.TRAYS, box), { move m => tell(.Trays(move m)) })
+        .Clips(j) => clips_mac.work(j, door(core.CLIPS, box), { move m => tell(.Clips(move m)) })
+        .Players(j) => players_mac.work(j, door(core.PLAYERS, box), { move m => tell(.Players(move m)) })
+        .Assistant(j) => assistant_mac.work(j, door(core.ASSISTANT, box), { move m => tell(.Assistant(move m)) })
     }
 }
 
 /// What any feature may ask of macOS and a worker can do. What is left belongs to features that are not
 /// written yet.
-priv fn fulfil(ask: world.Ask) needs { Worker } {
+priv fn fulfil(ask: world.Ask, tell: |move core.Msg|) needs { Worker } {
     match ask {
         .OpenPath(path) => { let _ = mac_windows.open_path(path) }
         .OpenAddress(address) => { let _ = mac_windows.open_url(address) }
         .OpenWith { files, app } => { let _ = mac_windows.open_files(files, app) }
         .Reveal(paths) => { let _ = mac_windows.reveal(paths) }
-        .Copy(text) => { let _ = mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: [] }) }
+        // The history of the clipboard is told which copies are Perch's own.
+        .Copy(text) => if mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: [] }) is .Some(count) { tell(.Settings(.Ask(.Publish(.OwnCopy(count))))) }
         _ => {}
     }
 }

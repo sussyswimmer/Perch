@@ -5,6 +5,10 @@ Package {
     entry: "perch.main"
     deps: [
         Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "assistant", caps: [.Fs] }
+        Dep { name: "assistant_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "clips", caps: [.Fs] }
+        Dep { name: "clips_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "clocks", caps: [.Fs] }
         Dep { name: "clocks_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "core", caps: [.Fs] }
@@ -29,17 +33,23 @@ Package {
         Dep { name: "mac_windows", allow_ffi: true }
         Dep { name: "music", caps: [.Fs] }
         Dep { name: "music_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "notch", caps: [.Fs] }
+        Dep { name: "notch_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "notes", caps: [.Fs] }
         Dep { name: "notes_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "outside", caps: [.Fs] }
         Dep { name: "outside_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "place" }
+        Dep { name: "players", caps: [.Fs] }
+        Dep { name: "players_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "prefs" }
         Dep { name: "runner", allow_ffi: true }
         Dep { name: "settings", caps: [.Fs] }
         Dep { name: "settings_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "time", source: .Blood, caps: [.Fs] }
+        Dep { name: "trays", caps: [.Fs] }
+        Dep { name: "trays_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "world", caps: [.Fs] }
     ]

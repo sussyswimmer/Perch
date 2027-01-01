@@ -137,7 +137,7 @@ priv fn State.try_again(mut s: State, path: str, p: prefs.Table, w: world.World,
 }
 
 /// The mixer is in front of someone.
-fn is_watched(w: world.World) -> bool { w.tab is .Some(tab) && tab == TAB && !w.asleep && !w.locked }
+fn is_watched(w: world.World) -> bool { w.shows_tab(TAB) && !w.asleep && !w.locked }
 
 /// Whether the sound has to be looked at every now and then: while someone reads the tab, and while an
 /// app has a level of its own, since an app starts and stops its sound as it likes.

@@ -3,7 +3,7 @@
 namespace clips_mac
 
 pub layer Work = {
-    mac_screen.Work, mac_input.Work, mac_windows.ForWorkers, mac_system.Asking, mac_system.Reading, mac_system.FileReading
+    mac_screen.Work, mac_input.Threads, mac_input.Posts, mac_input.Reads, mac.Tap, mac_windows.ForWorkers, mac_system.Asking, mac_system.Reading, mac_system.FileReading
     mac_system.Moving, mac_system.Watching, mac_system.Attributes, mac.Queue, mac.Pipe, mac.Kinds, std.sys.Fs, layout.Ids
 }
 

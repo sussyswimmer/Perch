@@ -11,7 +11,7 @@ priv const MENU_LEAST: f64 = 0.1
 /// The features that have to know where the pointer is, and the popover that closes with a click beside it.
 pub fn State.needs_pointer(s: State) -> bool {
     s.dock.needs_pointer(s.prefs) || s.world.popover is .Some(_)
-        || s.hover.needs_pointer(s.world) || library.needs_pointer(s.library, s.world) || music.needs_pointer(s.music, s.world)
+        || s.hover.needs_pointer(s.world) || library.needs_pointer(s.library, s.world) || music.needs_pointer(s.music, s.world) || notch.needs_pointer(s.notch, s.world)
 }
 
 /// A menu opens at the pointer. One that opens out of the popover or the panel is a part of it, and

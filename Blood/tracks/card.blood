@@ -19,6 +19,8 @@ pub struct Card {
     pub still: bool = false
     /// A square card is one button. Here it only shows its symbol, and whoever draws it takes the click.
     pub bare: bool = false
+    /// Only what may be done while the Mac is locked.
+    pub locked: bool = false
 }
 
 priv enum Shape { Square, Tall, Over, Wide }
@@ -154,7 +156,7 @@ priv fn chip<M>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, loo
 priv fn foot<M: std.Storable>(mut v: ui.View<M>, now: Now, at: f64, c: Card, look: Look, s: f32, full: bool, w: f32, wrap: |move Act| -> M) {
     progress(mut v, "progress", now.media, at, Bar { look, size: 8.5 * s, stacked: false, held: c.held }, w, { move a => wrap(move a) })
     v.row("buttons", ui.Box { w: .Fixed { pt: w }, justify: .Center }) { mut v =>
-        controls(mut v, "controls", now, Controls { look, size: 11.0 * s, lyrics: c.lyrics, full }, w, { move a => wrap(move a) })
+        controls(mut v, "controls", now, Controls { look, size: 11.0 * s, lyrics: c.lyrics, full, locked: c.locked }, w, { move a => wrap(move a) })
     }
 }
 
@@ -218,6 +220,6 @@ priv fn tall<M: std.Storable>(mut v: ui.View<M>, pics: film.Pictures, name: str,
             }
         }
         progress(mut v, "progress", now.media, at, Bar { look, size: 9.5 * s, held: c.held }, w, { move a => wrap(move a) })
-        controls(mut v, "controls", now, Controls { look, size: 12.5 * s, lyrics: c.lyrics, stacked: true }, w, { move a => wrap(move a) })
+        controls(mut v, "controls", now, Controls { look, size: 12.5 * s, lyrics: c.lyrics, stacked: true, locked: c.locked }, w, { move a => wrap(move a) })
     }
 }

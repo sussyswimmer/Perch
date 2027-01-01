@@ -12,6 +12,13 @@ fn State.question<M: std.Storable>(mut s: State, move q: film.Question<M>, wrap:
     s.asks.push(.Question(film.asked(move q, { move m => wrap(move m) })))
 }
 
+/// Writes what a tile shows into the tile, wherever it stands.
+fn State.label(mut s: State, move id: str, move label: Option<str>) needs { layout.Ids } {
+    if s.notch.tile(id) is .Some(_) {
+        s.to_notch(.Tiles([if one.id == id { layout.Tile { label: label.clone(), ..one.clone() } } else { one.clone() } for one in s.notch.tiles]))
+    } else { s.to_dock(.SetLabel { id: move id, label: move label }) }
+}
+
 fn State.to_notes(mut s: State, move m: notes.Msg) needs { layout.Ids } {
     let out: Vec<notes.Ask> = []
     notes.update(mut s.notes, move m, s.prefs, s.world, mut out)
@@ -33,14 +40,16 @@ fn State.to_folders(mut s: State, move m: folders.Msg) needs { layout.Ids } {
             .Menu(entries) => s.menu(move entries, { move m => .Folders(move m) })
             .Question(q) => s.question(move q, { move m => .Folders(move m) })
             .Edit(change) => {
-                let l = s.dock.layout.clone()
-                // The notch has no tiles yet.
-                let notch: Vec<layout.Tile> = []
-                if folders.edited(mut l, mut notch, change, { a, b => s.dock.same(a, b) }) { s.to_dock(.Take(move l)) }
+                let (l, tiles) = (s.dock.layout.clone(), s.notch.tiles.clone())
+                if folders.edited(mut l, mut tiles, change, { a, b => s.dock.same(a, b) }) {
+                    if tiles != s.notch.tiles { s.to_notch(.Tiles(move tiles)) }
+                    if l != s.dock.layout { s.to_dock(.Take(move l)) }
+                }
             }
             .ResetIcon { path } => s.to_library(.ResetIcon { path: move path })
             // The dock knows which running app lies at a path, also one without an identifier.
             .QuitApp { path } => s.to_dock(.Quit { path: move path })
+            .CloseNotch => s.to_notch(.Close)
             other => s.asks.push(.Folders(move other))
         }
     }
@@ -83,6 +92,8 @@ fn State.to_settings(mut s: State, move m: settings.Msg) needs { layout.Ids } {
             .Layout(l) => s.to_dock(.Take(move l))
             .Edit { on } => s.to_dock(.Edit(on))
             .ResetIcon { path } => s.to_library(.ResetIcon { path: move path })
+            .Snippet { text } => s.to_clips(.Insert { text: move text, snippet: true })
+            .NewKeys { id, combo } => s.new_keys(id, combo)
             other => {
                 // The previews of windows wait for the same permission, and it counts only after a restart.
                 if other == .Permit(.Screen) { s.to_hover(.Asked) }
@@ -119,7 +130,7 @@ fn State.to_clocks(mut s: State, move m: clocks.Msg) needs { layout.Ids } {
         match move ask {
             .Shared(wish) => s.wish(move wish)
             .Menu(entries) => s.menu(move entries, { move m => .Clocks(move m) })
-            .SetLabel { id, label } => s.to_dock(.SetLabel { id: move id, label: move label })
+            .SetLabel { id, label } => s.label(move id, move label)
             .CardKeys(on) => s.to_hover(.Typing(on))
             other => s.asks.push(.Clocks(move other))
         }
@@ -133,7 +144,8 @@ fn State.to_outside(mut s: State, move m: outside.Msg) needs { layout.Ids } {
         match move ask {
             .Shared(wish) => s.wish(move wish)
             .Menu(entries) => s.menu(move entries, { move m => .Outside(move m) })
-            .Label { id, label } => s.to_dock(.SetLabel { id: move id, label: move label })
+            .Label { id, label } => s.label(move id, move label)
+            .CloseNotch => s.to_notch(.Close)
             .Chime => s.to_clocks(.Chime)
             .KeepAwake { minutes } => s.to_gauges(.KeepAwake { minutes })
             .LetSleep => s.to_gauges(.LetSleep)
@@ -160,8 +172,119 @@ priv fn State.answer_music(mut s: State, move out: Vec<music.Ask>) needs { layou
         match move ask {
             .Shared(wish) => s.wish(move wish)
             .Menu(entries) => s.menu(move entries, { move m => .Music(move m) })
-            .Mark { id, label } => s.to_dock(.SetLabel { id: move id, label: move label })
+            .Mark { id, label } => s.label(move id, move label)
+            .Sleep { .. } => s.to_trays(.SleepMenu)
             other => s.asks.push(.Music(move other))
         }
     }
+}
+
+fn State.to_notch(mut s: State, move m: notch.Msg) needs { layout.Ids } {
+    let out: Vec<notch.Ask> = []
+    notch.update(mut s.notch, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Notch(move m) })
+            .TileMenu { id, rest } => {
+                let all = s.own_entries(id)
+                for one in film.wrapped(move rest, { move m => Msg.Notch(move m) }) { all.push(one.clone()) }
+                s.menu(move all, { move m => move m })
+            }
+            .Question(q) => s.question(move q, { move m => .Notch(move m) })
+            .LowPower => s.to_gauges(.LowPower)
+            .HotKey { combo } => s.give_keys("notch.", if combo is .Some(c) { [settings.Wanted { id: notch.KEY_ID.clone(), combo: c, title: notch.KEY_TITLE.clone() }] } else { [] })
+            other => s.asks.push(.Notch(move other))
+        }
+    }
+}
+
+fn State.to_trays(mut s: State, move m: trays.Msg) needs { layout.Ids } {
+    let out: Vec<trays.Ask> = []
+    trays.update(mut s.trays, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Trays(move m) })
+            .CloseNotch => s.to_notch(.Close)
+            .Chime => s.to_clocks(.Chime)
+            .Watch(on) => s.to_music(.Watch { who: "sleep", on })
+            .ReadVolume { fade } => { let now = s.music.now(s.world).volume; s.to_trays(.Volume { now, fade }) }
+            .ReadText(files) => s.to_clips(.ReadFiles { paths: move files })
+            other => s.asks.push(.Trays(move other))
+        }
+    }
+}
+
+fn State.to_clips(mut s: State, move m: clips.Msg) needs { layout.Ids } {
+    let out: Vec<clips.Ask> = []
+    clips.update(mut s.clips, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Clips(move m) })
+            .Question(q) => s.question(move q, { move m => .Clips(move m) })
+            .CloseNotch => s.to_notch(.Close)
+            .Turn { id, on } => s.to_settings(.Turn { id: move id, on })
+            .Snippets(list) => s.to_settings(.Snippets(move list))
+            // For the tools that read text to do something else with it. None of them is there yet.
+            .Grabbed { .. } => {}
+            other => s.asks.push(.Clips(move other))
+        }
+    }
+}
+
+fn State.to_players(mut s: State, move m: players.Msg) needs { layout.Ids } {
+    let out: Vec<players.Ask> = []
+    players.update(mut s.players, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Players(move m) })
+            .Watch { who, on } => s.to_music(.Watch { who: move who, on })
+            .Act { at, act } => s.to_music(.Act { at: move at, act: move act })
+            .LoadQueue => s.to_music(.LoadQueue)
+            other => s.asks.push(.Players(move other))
+        }
+    }
+}
+
+fn State.to_assistant(mut s: State, move m: assistant.Msg) needs { layout.Ids } {
+    let out: Vec<assistant.Ask> = []
+    assistant.update(mut s.assistant, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Assistant(move m) })
+            .OpenApp { id, name } => {
+                let outcome = match launcher.named_app([launcher.App { path: one.path.clone(), name: one.name.clone() } for one in s.library.apps], name) {
+                    .Run(app) => { s.wish(.OpenPath(app.path.clone())); app.opened() }
+                    .Refused(why) => why
+                }
+                s.to_assistant(.Did { id, outcome, record: assistant.Record {} })
+            }
+            // The launcher answers this with its `model_entries`. Until it is here it has no command.
+            .RunCommand { id, name, .. } => {
+                let outcome = match launcher.named_entry([], name) { .Refused(why) => why, .Run(entry) => entry.not_run() }
+                s.to_assistant(.Did { id, outcome, record: assistant.Record {} })
+            }
+            .Around { asked } => {
+                s.to_library(.NeedApps)
+                let around = s.around_assistant()
+                s.to_assistant(.Around { asked: move asked, around: move around })
+            }
+            .Adopt { path, file, moves, trimmed } =>
+                s.to_library(.Made { path: move path, ticket: library.AT_ONCE, source: "assistant", result: .Made { file: move file, moves, trimmed } })
+            .ResetIcon { path } => s.to_library(.ResetIcon { path: move path })
+            other => s.asks.push(.Assistant(move other))
+        }
+    }
+}
+
+/// What an assistant that works for the person may know of the icons here.
+priv fn State.around_assistant(s: State) -> assistant.Around {
+    let around = assistant.Around.of(s.dock.layout.tiles(), [], s.dock.unplaced(), s.prefs.flag(prefs.SHOW_RUNNING), s.world.home, { path => s.library.name(path) })
+    around.apps = [assistant.Named { name: one.name.clone(), path: one.path.clone() } for one in s.library.apps]
+    around.loading = s.library.apps_at == 0.0
+    around
 }

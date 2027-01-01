@@ -102,3 +102,21 @@ test "a session and the buttons of the tab live answer a click" {
     h.click(mut w, TAB.w - CAPTURE + 30.0, 90.0)
     assert h.asks.contains(Ask.Mute(true)) && h.d.s.sound.muted
 }
+
+priv fn small_files(h: Held, mut v: ui.View<Msg>) { v.col("root", ui.Box { w: pt(336.0), h: .Hug }) { mut v => media_page(h.d.s, h.d.w, mut v, { move m => m }) } }
+
+test "the page for smaller files is as tall as it says" {
+    let h = Held { d: desk(), tab: "" }
+    let results: Vec<Smaller> = []
+    for found in [false, true] {
+        if found { results = [Smaller { name: "a.png", before: 900, after: 300, path: .Some("/a.png") }, Smaller { name: "b.mov", problem: "It broke." }] }
+        h.d.s.media.results = results.clone()
+        let w = ui.Scene.open<Msg>(1024, 336.0, 2000.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(h, mut sh, ui.OutlineText { advance: 6.0 }, small_files)
+        let drawn = (w.rect_of(ui.key("root").child("media")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)).h
+        let said = h.d.s.page_tall(336.0, 16.0 / 13.0)
+        assert (drawn - said).abs() < 0.1
+    }
+    assert media_height(h.d.s) > 150.0
+}

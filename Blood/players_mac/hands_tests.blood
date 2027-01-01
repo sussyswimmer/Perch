@@ -205,12 +205,12 @@ test "the demo watches nothing and leaves the desktop alone" {
 }
 
 test "a picture that is gone is not set" {
-    let (p, w, s) = (prefs.Table.new(), world.World.new(1000.0), players.State.new())
+    let w = world.World.new(1000.0)
     provide { std.Unsafe, Both } {
         let _ = NoWindows.body()
         let out = mac.Out.new<players.Msg, Job>()
         let h = Hands {}
-        take(mut h, .RestoreWallpaper { file: "/nowhere/gone.png" }, s, p, w, door(), nobody, mut out)
+        take_other(mut h, .RestoreWallpaper { file: "/nowhere/gone.png" }, w, mut out)
         assert out.heard == [players.Msg.WentBack { file: "/nowhere/gone.png", found: false }]
     }
 }
@@ -232,7 +232,9 @@ test "a Mac tells its sound and draws a cover as large as its display" {
         assert !drew(0, 320.0, 200.0, "/tmp/perch-players-none.png")
         // After the end no job changes the sound of this Mac any more.
         assert give_back(taken, { mut r => mac_sound.close_route(mut r) }) == .Some("")
-        for job in sound_jobs(taken) { work(job, door(), { move m => told.push(move m) }) }
+        for job in sound_jobs(taken) {
+            if job is .Steps { taken, steps } { for step in steps { do_step(taken, step, { move m => told.push(move m) }) } } else { work(job, door(), { move m => told.push(move m) }) }
+        }
         assert told.len() == 2
         restore(players.Undo {})
     }

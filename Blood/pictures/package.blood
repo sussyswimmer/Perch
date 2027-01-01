@@ -4,6 +4,8 @@ Package {
     version: "0.1.0"
     entry: "pictures.main"
     deps: [
+        Dep { name: "assistant", caps: [.Fs] }
+        Dep { name: "clips", caps: [.Fs] }
         Dep { name: "clocks", caps: [.Fs] }
         Dep { name: "core", caps: [.Fs] }
         Dep { name: "dock" }
@@ -13,11 +15,15 @@ Package {
         Dep { name: "layout" }
         Dep { name: "library", caps: [.Fs] }
         Dep { name: "music", caps: [.Fs] }
+        Dep { name: "notch", caps: [.Fs] }
         Dep { name: "notes", caps: [.Fs] }
         Dep { name: "outside", caps: [.Fs] }
+        Dep { name: "place" }
+        Dep { name: "players", caps: [.Fs] }
         Dep { name: "prefs" }
         Dep { name: "runner", allow_ffi: true }
         Dep { name: "settings", caps: [.Fs] }
+        Dep { name: "trays", caps: [.Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "world", caps: [.Fs] }
     ]
