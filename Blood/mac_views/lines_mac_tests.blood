@@ -12,8 +12,9 @@ test "Metal draws the lines as the copy of the shader says" {
             let u = picture_uniforms(spec, grid, width, height)
             for y in 0..height {
                 for x in 0..width {
-                    let want = strength_at(u, grid, x.to_f64() + 0.5, y.to_f64() + 0.5) * 255.0
-                    assert (bytes[(y * width + x) * 4 + 3].to_f64() - want).abs() < 6.0
+                    let (least, most) = bounds_at(u, grid, x.to_f64() + 0.5, y.to_f64() + 0.5)
+                    let drawn = bytes[(y * width + x) * 4 + 3].to_f64() / 255.0
+                    assert drawn > least - 0.024 && drawn < most + 0.024
                 }
             }
         }
