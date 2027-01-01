@@ -1,0 +1,70 @@
+/// What macOS knows of words: what they mean, which dates they name, and how names are sorted.
+namespace mac_system
+
+pub shareable extern service Words {
+    fn meaning(dictionary: u64, text: mac.Obj, move range: Range) -> Option<mac.Obj> = "DCSCopyTextDefinition"
+    @objc("length") fn length(s: mac.Obj) -> u64
+    @objc_class("NSDataDetector") fn finders() -> objc.ObjcClass
+    @objc("dataDetectorWithTypes:error:") fn finder(c: objc.ObjcClass, types: u64, error: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("firstMatchInString:options:range:") fn first(f: mac.Obj, text: mac.Obj, options: u64, move range: Range) -> Option<mac.Obj>
+    @objc("range") fn range(m: mac.Obj) -> Range
+    @objc("date") fn date(m: mac.Obj) -> Option<mac.Obj>
+    @objc("localizedStandardCompare:") fn standard(a: mac.Obj, b: mac.Obj) -> i64
+    @objc("localizedCaseInsensitiveCompare:") fn no_case(a: mac.Obj, b: mac.Obj) -> i64
+    @objc("localizedCaseInsensitiveContainsString:") fn holds(text: mac.Obj, part: mac.Obj) -> bool
+    @objc("stringByFoldingWithOptions:locale:") fn fold(text: mac.Obj, options: u64, locale: Option<mac.Obj>) -> mac.Obj
+}
+
+/// For any thread.
+pub layer Wording = { Basic, Dates, Words }
+
+/// What the dictionaries of this Mac say of a word. None when they do not have it. The first look
+/// opens the dictionaries, so a worker is the better place.
+pub fn meaning_of(word: str) -> Option<str> needs { Wording } {
+    if word == "" { return .None }
+    mac.pooled({ || {
+        let text = mac.ns(word)?
+        let found = taken_text(Words.meaning(0, text, Range { start: 0, length: Words.length(text) }))
+        if found == "" { .None } else { .Some(found) }
+    } })
+}
+
+/// The moment a text such as "next friday at 3" means, when it is a date and nothing else. Counted
+/// from now, in the zone of this Mac.
+pub fn date_in(text: str) -> Option<f64> needs { Wording } {
+    mac.pooled({ || {
+        let whole = mac.ns(text)?
+        let length = Words.length(whole)
+        // 8 is NSTextCheckingTypeDate.
+        let match_ = Words.first(Words.finder(Words.finders(), 8, .None)?, whole, 0, Range { start: 0, length })?
+        // One letter over, such as a question mark, is fine.
+        if Words.range(match_).length + 1 < length { return .None }
+        .Some(Dates.since_1970(Words.date(match_)?))
+    } })
+}
+
+/// The order Finder shows names in: "file 2" before "file 10".
+pub fn finder_order(a: str, b: str) -> std.Ordering needs { Wording } { ordered(a, b, { x, y => Words.standard(x, y) }) }
+
+/// The order of the alphabet of the person's language, whatever the case.
+pub fn plain_order(a: str, b: str) -> std.Ordering needs { Wording } { ordered(a, b, { x, y => Words.no_case(x, y) }) }
+
+priv fn ordered(a: str, b: str, ask: (mac.Obj, mac.Obj) -> i64) -> std.Ordering needs { Wording } {
+    mac.pooled({ || {
+        let .Some(x) = mac.ns(a) else { return .Equal }
+        let .Some(y) = mac.ns(b) else { return .Equal }
+        let n = ask(x, y)
+        if n < 0 { .Less } else if n > 0 { .Greater } else { .Equal }
+    } })
+}
+
+/// Whether `part` stands anywhere in `text`, whatever the case, by the rules of the person's language.
+pub fn has_words(text: str, part: str) -> bool needs { Wording } {
+    mac.pooled({ || if mac.ns(text) is .Some(t) && mac.ns(part) is .Some(p) { Words.holds(t, p) } else { false } })
+}
+
+/// The text in small letters without accents: "Café" becomes "cafe". For finding, not for showing.
+pub fn plain_letters(text: str) -> str needs { Wording } {
+    // 1 is the case, 128 the accents.
+    mac.pooled({ || match mac.ns(text) { .Some(t) => mac.str_of(.Some(Words.fold(t, 1 | 128, .None))), .None => text.clone() } })
+}

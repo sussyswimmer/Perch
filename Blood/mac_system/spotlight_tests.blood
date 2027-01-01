@@ -1,0 +1,46 @@
+namespace mac_system
+
+test "hidden files and those in a Library are not shown" {
+    assert worth_showing("/Users/a/Documents/Plan.pdf")
+    assert !worth_showing("/Users/a/Library/Caches/x")
+    assert !worth_showing("/Users/a/Documents/.secret")
+    assert !worth_showing("")
+}
+
+test "a tilde is the home folder, and only at the start" {
+    assert full_path("~/Pictures", "/Users/a") == "/Users/a/Pictures"
+    assert full_path("~", "/Users/a") == "/Users/a"
+    assert full_path("/x/~/y", "/Users/a") == "/x/~/y"
+    assert is_inside("/a/b", "/a") && is_inside("/a", "/a") && !is_inside("/ab", "/a")
+}
+
+@target(os: "macos")
+test "a search starts, ends and leaves nothing running" {
+    provide { Hearing, Spotlight, Dates, Urls, mac.Kinds, Settings, mac.Workspace, mac.Pipe, mac.Queue, objc.BlockSys, objc.DarwinBlockRuntime, std.Unsafe, std.sys.SystemFs } {
+        let box = mac.Inbox.open() catch { _ => return }
+        let .Some(s) = search_files(.Named { text: "perch's \"test\" 100%" }, box, 3) else { assert false
+            return }
+        // Spotlight may be off on a Mac that runs tests, so only the form of the answer is known.
+        mac.let_run(0.3)
+        assert s.found(5).len() <= 5
+        s.end()
+        let .Some(shots) = watch_screenshots(box, 4) else { assert false
+            return }
+        mac.let_run(0.1)
+        assert shots.take().len() < 1000
+        shots.end()
+        box.close()
+        assert screenshot_folder().starts_with("/")
+        assert last_opened("/nowhere.app") is .None
+        assert standard_path("/a/./b/../c") == "/a/c"
+    }
+}
+
+@target(os: "macos")
+test "the place of an image is read from what the tool says" {
+    provide { Basic, Plists } {
+        let said = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>system-entities</key><array><dict><key>dev-entry</key><string>/dev/disk4</string></dict><dict><key>mount-point</key><string>/Volumes/X</string></dict></array></dict></plist>"
+        assert mount_in(said) == .Some("/Volumes/X")
+        assert mount_in("no list") is .None
+    }
+}

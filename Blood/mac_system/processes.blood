@@ -1,0 +1,234 @@
+/// The running programs: who they are, what they use, and which ports they hold.
+namespace mac_system
+
+pub shareable extern service Processes {
+    fn all(@ptr mut pids: [u8], size: i32) -> i32 = "proc_listallpids"
+    fn path(pid: i32, @ptr mut into: [u8], size: u32) -> i32 = "proc_pidpath"
+    fn name(pid: i32, @ptr mut into: [u8], size: u32) -> i32 = "proc_name"
+    fn usage(pid: i32, kind: i32, @ptr mut into: [u8]) -> i32 = "proc_pid_rusage"
+    fn about(pid: i32, kind: i32, arg: u64, @ptr mut into: [u8], size: i32) -> i32 = "proc_pidinfo"
+    fn timebase(@ptr mut parts: [u32]) -> i32 = "mach_timebase_info"
+    fn own() -> i32 = "getpid"
+    fn own_user() -> u32 = "getuid"
+}
+
+priv const MOST_PROCESSES: u64 = 4096
+priv const PATH_BYTES: u64 = 4096
+
+pub fn own_pid() -> i32 needs { Processes } { Processes.own() }
+
+pub fn own_user_id() -> u32 needs { Processes } { Processes.own_user() }
+
+/// Every process, in no order.
+pub fn all_pids() -> Vec<i32> needs { Processes } {
+    let bytes: Vec<u8> = [0u8 for _ in 0..MOST_PROCESSES * 4]
+    let count = Processes.all(mut bytes, (MOST_PROCESSES * 4).to_i32())
+    if count <= 0 { return [] }
+    let found = std.num.min(count.to_u64(), MOST_PROCESSES)
+    [u32_at(bytes, i * 4).to_i32() for i in 0..found if u32_at(bytes, i * 4) > 0 && u32_at(bytes, i * 4) < 0x7FFFFFFF]
+}
+
+/// The file a process runs, or nothing for one that is not the person's to ask about.
+pub fn process_path(pid: i32) -> str needs { Processes } {
+    let bytes: Vec<u8> = [0u8 for _ in 0..PATH_BYTES]
+    path_into(pid, mut bytes)
+}
+
+priv fn path_into(pid: i32, mut bytes: Vec<u8>) -> str needs { Processes } {
+    if Processes.path(pid, mut bytes, PATH_BYTES.to_u32()) <= 0 { "" } else { field_text(bytes, 0, PATH_BYTES) }
+}
+
+/// The short name of a process.
+pub fn process_name(pid: i32) -> str needs { Processes } {
+    let bytes: Vec<u8> = [0u8 for _ in 0..256]
+    if Processes.name(pid, mut bytes, 256) <= 0 { "" } else { field_text(bytes, 0, 256) }
+}
+
+/// The process that started this one, or 0.
+pub fn parent_of(pid: i32) -> i32 needs { Processes } {
+    let bytes: Vec<u8> = [0u8 for _ in 0..136]
+    if Processes.about(pid, 3, 0, mut bytes, 136) != 136 { return 0 }
+    let parent = u32_at(bytes, 16)
+    if parent < 0x7FFFFFFF { parent.to_i32() } else { 0 }
+}
+
+/// What an app and its helpers use.
+@derive(Eq, Show)
+pub struct AppLoad { pub name: str, pub path: str, pub value: f64 }
+
+/// Memory and processor time of some apps at one moment.
+@derive(Eq, Show)
+pub struct AppUse {
+    /// Seconds of a clock that never goes back.
+    pub at: f64 = 0.0
+    pub apps: Vec<(str, u64, u64)> = []
+}
+
+/// Adds up what every process inside each app's bundle uses, so an app's helpers count toward the
+/// app. `apps` are names and paths. Takes a few milliseconds: for a worker.
+pub fn read_app_use(apps: [(str, str)], at: f64) -> AppUse needs { Processes } {
+    let out = AppUse { at }
+    let prefixes: Vec<str> = ["${path}/" for (_, path) in apps]
+    let buffer: Vec<u8> = [0u8 for _ in 0..PATH_BYTES]
+    for pid in all_pids() {
+        let file = path_into(pid, mut buffer)
+        let .Some(which) = first_prefix(prefixes, file) else { continue }
+        let use = [0u8 for _ in 0..512]
+        if Processes.usage(pid, 4, mut use) != 0 { continue }
+        let (_, path) = apps[which]
+        add_use(mut out.apps, path, whole_at(use, 72, 8), whole_at(use, 16, 8).wrapping_add(whole_at(use, 24, 8)))
+    }
+    out
+}
+
+priv fn first_prefix(prefixes: [str], file: str) -> Option<u64> {
+    if file == "" { return .None }
+    for i: u64 in 0..prefixes.len() { if file.starts_with(prefixes[i]) { return .Some(i) } }
+    .None
+}
+
+priv fn add_use(mut list: Vec<(str, u64, u64)>, path: str, memory: u64, time: u64) {
+    for i: u64 in 0..list.len() {
+        let (name, had, spent) = list[i].clone()
+        if name != path { continue }
+        list[i] = (name, had.wrapping_add(memory), spent.wrapping_add(time))
+        return
+    }
+    list.push((path.clone(), memory, time))
+}
+
+priv fn name_of(apps: [(str, str)], path: str) -> str {
+    for (name, p) in apps { if p == path { return name.clone() } }
+    ""
+}
+
+priv const TOP: u64 = 3
+
+priv fn top(move loads: Vec<AppLoad>) -> Vec<AppLoad> {
+    let out: Vec<AppLoad> = move loads
+    out.sort_by({ a, b => if a.value > b.value { .Less } else if a.value < b.value { .Greater } else { .Equal } })
+    out.slice(0, std.num.min(TOP, out.len()))
+}
+
+/// The three apps that hold the most memory, in bytes.
+pub fn top_memory(apps: [(str, str)], use: AppUse) -> Vec<AppLoad> {
+    top([AppLoad { name: name_of(apps, path), path: path.clone(), value: memory.to_f64() } for (path, memory, _) in use.apps])
+}
+
+/// The three apps that worked the most between two readings: 1 is one whole core. None when the
+/// readings are less than half a second apart or this is the first. `tick` is one unit of the
+/// kernel's time in seconds.
+pub fn top_work(apps: [(str, str)], old: AppUse, new: AppUse, tick: f64) -> Option<Vec<AppLoad>> {
+    let elapsed = new.at - old.at
+    if old.apps.is_empty() || elapsed <= 0.5 { return .None }
+    let out: Vec<AppLoad> = []
+    for (path, _, time) in new.apps {
+        for (was, _, before) in old.apps {
+            // An app that started again has used less than before.
+            if was != path || time < before { continue }
+            out.push(AppLoad { name: name_of(apps, path), path: path.clone(), value: (time - before).to_f64() * tick / elapsed })
+        }
+    }
+    .Some(top(move out))
+}
+
+/// How long one unit of the kernel's time is, in seconds.
+pub fn kernel_tick() -> f64 needs { Processes } {
+    let parts: Vec<u32> = [0u32, 0u32]
+    if Processes.timebase(mut parts) != 0 { return 1e-9 }
+    parts[0].to_f64() / std.num.max(parts[1], 1).to_f64() / 1e9
+}
+
+/// One line of the list of processes.
+@derive(Eq, Show)
+pub struct ProcessRow {
+    pub pid: i32
+    pub parent: i32
+    /// 1 is one whole core.
+    pub cpu: f64
+    /// Bytes.
+    pub memory: f64
+    pub user: str
+    pub name: str
+    pub path: str
+}
+
+/// The processes as `ps` lists them, the busiest first.
+pub fn list_processes() -> Vec<ProcessRow> needs { std.sys.Process } {
+    process_rows(run("/bin/ps", ["-axo", "pid=,ppid=,pcpu=,rss=,user=,comm="]).out)
+}
+
+pub fn process_rows(text: str) -> Vec<ProcessRow> {
+    let out: Vec<ProcessRow> = [row for line in std.text.split(text, "\n") if process_row(line) is .Some(row)]
+    out.sort_by({ a, b =>
+        if a.cpu > b.cpu { .Less } else if a.cpu < b.cpu { .Greater }
+        else if a.memory > b.memory { .Less } else if a.memory < b.memory { .Greater } else { .Equal }
+    })
+    out
+}
+
+priv fn process_row(line: str) -> Option<ProcessRow> {
+    let (words, rest) = first_words(line, 5)
+    if words.len() < 5 || rest == "" { return .None }
+    let pid = std.num.parse_i64(words[0]) catch { _ => 0 }
+    if pid <= 0 || pid > 0x7FFFFFFF { return .None }
+    let parent = std.num.parse_i64(words[1]) catch { _ => 0 }
+    .Some(ProcessRow {
+        pid: pid.to_i32()
+        parent: std.num.clamp(parent, 0, 0x7FFFFFFF).to_i32()
+        cpu: number_in(words[2]) / 100.0
+        memory: number_in(words[3]) * 1024.0
+        user: words[4].clone()
+        name: last_part(rest)
+        path: rest
+    })
+}
+
+/// A number as tools write it. `ps` follows the system's language, so a comma may be the mark.
+priv fn number_in(text: str) -> f64 { std.num.parse_f64(std.text.replace(text, ",", ".")) catch { _ => 0.0 } }
+
+/// The first `count` words of a line, and what follows them with its own spaces kept.
+priv fn first_words(line: str, count: u64) -> (Vec<str>, str) {
+    let words: Vec<str> = []
+    let rest = std.text.trim_start(line)
+    for _ in 0..count {
+        let at = std.text.find(rest, " ") catch { _ => rest.len() }
+        if at == 0 { break }
+        words.push(rest[0..at].clone())
+        rest = std.text.trim_start(rest[at..rest.len()])
+    }
+    (words, rest)
+}
+
+/// A program that waits for connections.
+@derive(Eq, Show)
+pub struct OpenPort { pub port: i64, pub address: str, pub pid: i32, pub name: str }
+
+/// The ports that the person's programs listen on, lowest first.
+pub fn open_ports() -> Vec<OpenPort> needs { std.sys.Process } {
+    ports_in(run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]).out)
+}
+
+/// Reads `lsof`'s lines: `p` begins a process, `c` names it, `n` is an address of it.
+pub fn ports_in(text: str) -> Vec<OpenPort> {
+    let out: Vec<OpenPort> = []
+    let pid = 0i32
+    let name = ""
+    for line in std.text.split(text, "\n") {
+        if line == "" { continue }
+        let rest = line[1..line.len()].clone()
+        match line.byte(0) {
+            112 => { pid = (std.num.parse_i64(rest) catch { _ => 0 }).to_i32() }
+            99 => { name = rest }
+            110 => {
+                let parts = std.text.rsplit_once(rest, ":") catch { _ => continue }
+                let port = std.num.parse_i64(parts.after) catch { _ => 0 }
+                let known = out.any({ p => p.port == port && p.pid == pid })
+                if port > 0 && !known { out.push(OpenPort { port, address: parts.before.clone(), pid, name: name.clone() }) }
+            }
+            _ => {}
+        }
+    }
+    out.sort_by({ a, b => if a.port < b.port { .Less } else if a.port > b.port { .Greater } else { .Equal } })
+    out
+}

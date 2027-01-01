@@ -1,0 +1,80 @@
+/// Notifications that programs send each other. Anyone can send one, so what comes with it is a
+/// request to be checked and never an order.
+namespace mac_system
+
+pub shareable extern service Broadcasts {
+    @objc("object") fn about(notice: mac.Obj) -> Option<mac.Obj>
+    @c_symbol("perch_system_heard_text") fn heard() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+pub layer BroadcastWork = { Hearing, Announcer, Broadcasts, mac.Pipe }
+
+/// So many texts wait at most; a flood of more is dropped.
+priv const MOST_TEXTS: u64 = 16
+
+/// Keeps the text that came with the notification, then tells the loop.
+@c_fn("perch_system_heard_text")
+pub fn heard_text(me: mac.Obj, _cmd: objc.ObjcSel, notice: Option<mac.Obj>) {
+    provide { BroadcastWork } {
+        let .Some(n) = notice else { return }
+        let .Some(texts) = mac.Class.attached(me, Optional.selector(c"perchTexts")) else { return }
+        if mac.Value.count(texts) >= MOST_TEXTS { return }
+        if Broadcasts.about(n) is .Some(text) && mac.Value.is_kind(text, mac.Value.string_cls()) { mac.Value.push(texts, text) }
+        let _ = reply_of(me).say(0, 0)
+    }
+}
+
+priv fn broadcast_class() -> Option<objc.ObjcClass> needs { BroadcastWork } {
+    if Optional.class_named(c"PerchSystemBroadcast") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Ears.root(), c"PerchSystemBroadcast", 0) else { return .None }
+    let _ = mac.Class.add_act(made, Optional.selector(c"heard:"), Broadcasts.heard(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// A running watch of what other programs send under one name.
+@derive(Copy, Eq)
+pub struct Broadcast { priv object: mac.Obj }
+
+/// Writes a `Job` note with `tag` each time a program sends the notification `name`. Take what came
+/// with it with `Broadcast.texts`. For the loop only.
+pub fn hear_broadcast(name: str, box: mac.Inbox, tag: u32) -> Option<Broadcast> needs { BroadcastWork } {
+    mac.pooled({ || {
+        let .Some(cls) = broadcast_class() else { return .None }
+        let .Some(n) = mac.ns(name) else { return .None }
+        let me = mac.Class.fresh(cls)
+        hang_reply(me, Reply.to(box, tag))
+        empty_texts(me)
+        Ears.listen(Announcer.center(Announcer.cls()), me, Optional.selector(c"heard:"), .Some(n), .None)
+        .Some(Broadcast { object: me })
+    } })
+}
+
+/// 1 keeps the list for as long as the object lives.
+priv fn empty_texts(me: mac.Obj) needs { BroadcastWork } { mac.Class.attach(me, Optional.selector(c"perchTexts"), mac.array_of([]), 1) }
+
+/// The texts that came since the last look, the oldest first. A notification without a text adds
+/// none. For the loop only.
+pub fn Broadcast.texts(b: Broadcast) -> Vec<str> needs { BroadcastWork } {
+    mac.pooled({ || {
+        let out = mac.texts_of(mac.Class.attached(b.object, Optional.selector(c"perchTexts")))
+        empty_texts(b.object)
+        out
+    } })
+}
+
+/// Ends the watch. Do not use it afterwards.
+pub fn Broadcast.end(b: Broadcast) needs { BroadcastWork } {
+    Ears.forget(Announcer.center(Announcer.cls()), b.object)
+    mac.Value.release(b.object)
+}
+
+/// Tells every program that listens for `name`, with these facts beside it.
+pub fn announce_facts(name: str, facts: [(str, str)]) needs { Announcer, Basic } {
+    mac.pooled({ || {
+        let .Some(n) = mac.ns(name) else { return }
+        let table = mac.Value.new_dict(mac.Value.dict_cls())
+        for (key, text) in facts { if mac.ns(key) is .Some(k) && mac.ns(text) is .Some(t) { mac.Value.put(table, t, k) } }
+        Announcer.post(Announcer.center(Announcer.cls()), n, .None, .Some(table), true)
+    } })
+}

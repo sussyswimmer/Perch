@@ -1,0 +1,146 @@
+/// Switches of macOS: the corners, the menu bar, the function keys, the widgets, the desktop,
+/// hidden files, the appearance, Low Power Mode, Bluetooth and Wi-Fi. Changing one waits for a
+/// tool, so the setters belong on a worker.
+namespace mac_system
+
+pub shareable extern service Radio {
+    @objc_class("CWWiFiClient") fn cls() -> objc.ObjcClass
+    @objc("sharedWiFiClient") fn shared(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("interface") fn interface(c: mac.Obj) -> Option<mac.Obj>
+    @objc("powerOn") fn on(i: mac.Obj) -> bool
+    @objc("interfaceName") fn name(i: mac.Obj) -> Option<mac.Obj>
+    @objc("setPower:error:") fn set_power(i: mac.Obj, on: bool, mut error: Option<mac.Obj>) -> bool
+}
+
+pub shareable extern service Announcer {
+    @objc_class("NSDistributedNotificationCenter") fn cls() -> objc.ObjcClass
+    @objc("defaultCenter") fn center(c: objc.ObjcClass) -> mac.Obj
+    @objc("postNotificationName:object:userInfo:deliverImmediately:") fn post(c: mac.Obj, name: mac.Obj, object: Option<mac.Obj>, info: Option<mac.Obj>, now: bool)
+}
+
+priv const DOCK: str = "com.apple.dock"
+priv const FINDER: str = "com.apple.finder"
+priv const WIDGETS: str = "com.apple.WindowManager"
+pub const CORNERS: [str; 4] = ["wvous-tl-corner", "wvous-tr-corner", "wvous-bl-corner", "wvous-br-corner"]
+
+/// What each hot corner does, for those that do something. The caller keeps this (the Swift Perch
+/// did under `system.savedCorners`) before it turns the corners off.
+pub fn hot_corners() -> Vec<(str, i64)> needs { Reading } {
+    let out: Vec<(str, i64)> = []
+    for key in CORNERS { if read_setting(DOCK, key) is .Some(.Whole(value)) && value > 1 { out.push((key.clone(), value)) } }
+    out
+}
+
+/// Gives the corners back what they did, or, with 1 for each, takes it away. Starts the Dock again.
+pub fn set_hot_corners(corners: [(str, i64)]) -> bool needs { std.sys.Process } {
+    if corners.is_empty() { return false }
+    for (key, value) in corners { let _ = write_setting(DOCK, key, .Some(.Whole { value })) }
+    restart_program("Dock")
+    true
+}
+
+/// Whether the menu bar hides until the pointer reaches the top.
+pub fn menu_bar_hides() -> bool needs { Reading } { setting_on(EVERYWHERE, "_HIHideMenuBar", false) }
+
+pub fn set_menu_bar_hides(on: bool) -> bool needs { Reading, std.sys.Process, Announcer } {
+    if !write_setting(EVERYWHERE, "_HIHideMenuBar", .Some(.Flag { on })) { return false }
+    announce("AppleInterfaceMenuBarHidingChangedNotification")
+    true
+}
+
+/// Tells every app, by a notification of that name.
+pub fn announce(name: str) needs { Announcer, Basic } {
+    mac.pooled({ || if mac.ns(name) is .Some(n) { Announcer.post(Announcer.center(Announcer.cls()), n, .None, .None, true) } })
+}
+
+/// Whether F1, F2 and so on are plain keys.
+pub fn function_keys() -> bool needs { Reading } { setting_on(EVERYWHERE, "com.apple.keyboard.fnState", false) }
+
+pub fn set_function_keys(on: bool) -> bool needs { std.sys.Process, Registry, Machine, Basic } {
+    if !write_setting(EVERYWHERE, "com.apple.keyboard.fnState", .Some(.Flag { on })) { return false }
+    // The setting is read at login. The keyboard driver is told now.
+    let driver = open_service(c"IOHIDSystem", 1)
+    if driver == 0 { return true }
+    let mode = if on { 1u32 } else { 0u32 }
+    mac.pooled({ || if mac.ns("HIDFKeyMode") is .Some(key) { let _ = Registry.set_parameter(driver, key, mut mode, 4) } })
+    let _ = Registry.close(driver)
+    true
+}
+
+/// Whether widgets show on the desktop.
+pub fn desktop_widgets() -> bool needs { Reading } { !setting_on(WIDGETS, "StandardHideWidgets", false) }
+
+pub fn set_desktop_widgets(on: bool) -> bool needs { std.sys.Process } {
+    let first = write_setting(WIDGETS, "StandardHideWidgets", .Some(.Flag { on: !on }))
+    write_setting(WIDGETS, "StageManagerHideWidgets", .Some(.Flag { on: !on })) && first
+}
+
+/// Whether the desktop shows its icons.
+pub fn desktop_icons() -> bool needs { Reading } { setting_on(FINDER, "CreateDesktop", true) }
+
+/// The Finder starts again to show the change.
+pub fn set_desktop_icons(on: bool) -> bool needs { std.sys.Process } { set_finder("CreateDesktop", on) }
+
+/// Whether the Finder shows hidden files.
+pub fn hidden_files() -> bool needs { Reading } { setting_on(FINDER, "AppleShowAllFiles", false) }
+
+/// The Finder starts again to show the change.
+pub fn set_hidden_files(on: bool) -> bool needs { std.sys.Process } { set_finder("AppleShowAllFiles", on) }
+
+priv fn set_finder(key: str, on: bool) -> bool needs { std.sys.Process } {
+    let done = write_setting(FINDER, key, .Some(.Flag { on }))
+    restart_program("Finder")
+    done
+}
+
+/// Whether the Mac is in its dark look.
+pub fn dark_mode() -> bool needs { Reading } { read_setting(EVERYWHERE, "AppleInterfaceStyle") == .Some(.Word { text: "Dark" }) }
+
+/// Turns the dark look on or off through System Events, which needs the person's leave.
+pub fn flip_dark_mode() -> Answer needs { Scripts, Basic } {
+    run_script("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")
+}
+
+/// Turns Low Power Mode on or off. macOS asks for an administrator's password.
+pub fn set_low_power_mode(on: bool) -> bool needs { Scripts, Basic } {
+    run_script("do shell script \"/usr/bin/pmset -a lowpowermode ${if on { "1" } else { "0" }}\" with administrator privileges").ok
+}
+
+/// Forgets what names of the internet the Mac has looked up. macOS asks for an administrator's password.
+pub fn flush_names() -> bool needs { Scripts, Basic } {
+    run_script("do shell script \"/usr/bin/dscacheutil -flushcache; /usr/bin/killall -HUP mDNSResponder\" with administrator privileges").ok
+}
+
+priv const BLUETOOTH: std.ffi.CStr = c"/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth"
+
+/// Whether Bluetooth is on. None when this macOS does not let apps ask.
+pub fn bluetooth() -> Option<bool> needs { std.Unsafe, Private } {
+    let at = mac.symbol(BLUETOOTH, c"IOBluetoothPreferenceGetControllerPowerState")
+    if at == 0 { .None } else { .Some(Found.answer(at) != 0) }
+}
+
+pub fn set_bluetooth(on: bool) -> bool needs { std.Unsafe, Private } {
+    let at = mac.symbol(BLUETOOTH, c"IOBluetoothPreferenceSetControllerPowerState")
+    if at == 0 { return false }
+    Found.tell(at, if on { 1 } else { 0 })
+    true
+}
+
+/// Whether Wi-Fi is on. None on a Mac without it.
+pub fn wifi() -> Option<bool> needs { Radio, Basic } {
+    mac.pooled({ || match wifi_interface() { .Some(i) => .Some(Radio.on(i)), .None => .None } })
+}
+
+priv fn wifi_interface() -> Option<mac.Obj> needs { Radio } { Radio.interface(Radio.shared(Radio.cls())?) }
+
+/// Waits for the radio, so it belongs on a worker. Where the kit refuses, the system's own tool tries.
+pub fn set_wifi(on: bool) -> bool needs { Radio, Basic, std.sys.Process } {
+    let (done, name) = mac.pooled({ || {
+        let .Some(i) = wifi_interface() else { return (false, "") }
+        let error: Option<mac.Obj> = .None
+        let name = mac.str_of(Radio.name(i))
+        (Radio.set_power(i, on, mut error), if name == "" { "en0" } else { name })
+    } })
+    if done || name == "" { return done }
+    run("/usr/sbin/networksetup", ["-setairportpower", name, if on { "on" } else { "off" }]).status == 0
+}

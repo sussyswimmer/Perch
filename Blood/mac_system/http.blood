@@ -1,0 +1,456 @@
+/// Questions to web servers, through the same part of macOS that Safari asks with: its proxies, its
+/// certificates and its rules hold here too.
+///
+/// A `Transfer` is one question under way. macOS answers on a thread of its own, which puts the bytes
+/// aside and writes a note; the loop or a worker then takes them. The bytes, the limit and the error
+/// hang on the object that macOS calls, and each touch of them is under that object's own lock.
+namespace mac_system
+
+pub shareable extern service Web {
+    @objc_class("NSMutableURLRequest") fn requests() -> objc.ObjcClass
+    @objc("requestWithURL:") fn request(c: objc.ObjcClass, url: mac.Obj) -> mac.Obj
+    @objc("setHTTPMethod:") fn set_method(r: mac.Obj, method: mac.Obj)
+    @objc("setValue:forHTTPHeaderField:") fn set_header(r: mac.Obj, value: mac.Obj, name: mac.Obj)
+    @objc("setHTTPBody:") fn set_body(r: mac.Obj, body: mac.Obj)
+    @objc("setTimeoutInterval:") fn set_patience(r: mac.Obj, seconds: f64)
+    @objc_class("NSURLSessionConfiguration") fn setups() -> objc.ObjcClass
+    @objc("defaultSessionConfiguration") fn usual(c: objc.ObjcClass) -> mac.Obj
+    @objc("ephemeralSessionConfiguration") fn forgetful(c: objc.ObjcClass) -> mac.Obj
+    @objc("setTimeoutIntervalForRequest:") fn set_pause(s: mac.Obj, seconds: f64)
+    @objc("setTimeoutIntervalForResource:") fn set_whole(s: mac.Obj, seconds: f64)
+    @objc_class("NSURLSession") fn sessions() -> objc.ObjcClass
+    @objc("sessionWithConfiguration:delegate:delegateQueue:") fn session(c: objc.ObjcClass, setup: mac.Obj, listener: mac.Obj, queue: Option<mac.Obj>) -> mac.Obj
+    @objc("finishTasksAndInvalidate") fn last_one(s: mac.Obj)
+    @objc("dataTaskWithRequest:") fn ask(s: mac.Obj, request: mac.Obj) -> Option<mac.Obj>
+    @objc("downloadTaskWithRequest:") fn fetch(s: mac.Obj, request: mac.Obj) -> Option<mac.Obj>
+    @objc("resume") fn go(t: mac.Obj)
+    @objc("cancel") fn cancel(t: mac.Obj)
+    @objc("response") fn response(t: mac.Obj) -> Option<mac.Obj>
+    @objc("countOfBytesReceived") fn received(t: mac.Obj) -> i64
+    @objc_class("NSHTTPURLResponse") fn responses() -> objc.ObjcClass
+    @objc("statusCode") fn status(r: mac.Obj) -> i64
+    @objc("expectedContentLength") fn expected(r: mac.Obj) -> i64
+    @objc("valueForHTTPHeaderField:") fn header(r: mac.Obj, name: mac.Obj) -> Option<mac.Obj>
+    @objc("code") fn code(error: mac.Obj) -> i64
+}
+
+/// What the object that macOS calls is made of.
+pub shareable extern service Kettle {
+    @objc_class("NSMutableData") fn pots() -> objc.ObjcClass
+    @objc("appendData:") fn pour(pot: mac.Obj, more: mac.Obj)
+    @objc("setLength:") fn set_length(pot: mac.Obj, n: u64)
+    @objc("subdataWithRange:") fn part(data: mac.Obj, move range: Range) -> mac.Obj
+    fn lock(o: mac.Obj) -> i32 = "objc_sync_enter"
+    fn unlock(o: mac.Obj) -> i32 = "objc_sync_exit"
+    fn bell(count: i64) -> Option<mac.Obj> = "dispatch_semaphore_create"
+    fn ring(bell: mac.Obj) -> i64 = "dispatch_semaphore_signal"
+    fn listen(bell: mac.Obj, until: u64) -> i64 = "dispatch_semaphore_wait"
+    fn moment(from: u64, after: i64) -> u64 = "dispatch_time"
+    @objc("moveItemAtURL:toURL:error:") fn move_to(files: mac.Obj, from: mac.Obj, to: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc("removeItemAtURL:error:") fn remove(files: mac.Obj, at: mac.Obj, error: Option<mac.Obj>) -> bool
+    fn add_three(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, Option<mac.Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_count(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, i64, i64, i64) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_system_web_bytes") fn on_bytes() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_system_web_end") fn on_end() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_system_web_file") fn on_file() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_system_web_count") fn on_count() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, i64, i64, i64) -> ()>
+}
+
+/// `NSRange`.
+@repr(C) @derive(Copy, Eq)
+pub struct Range { pub start: u64, pub length: u64 }
+
+/// For any worker.
+pub layer Asking = { Hearing, Urls, Web, Kettle, mac.Pipe }
+
+/// A question for a web server. Only http and https addresses are asked.
+@derive(Eq)
+pub struct Ask {
+    pub url: str
+    pub method: str = "GET"
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    /// So many seconds without a word from the server end it.
+    pub patience: f64 = 60.0
+    /// So many seconds for all of it end it. 0 is no such limit.
+    pub whole_time: f64 = 0.0
+    /// The most bytes of the answer that are kept in memory, or written to the file.
+    pub limit: i64 = 64_000_000
+    /// A longer answer is cut there and counts as good; without this it is an error.
+    pub cut: bool = false
+    /// Nothing of it stays on the disk: no cookies, no cache.
+    pub private: bool = false
+}
+
+/// Why there is no whole answer. `code` is a number of macOS, or one of those below.
+@derive(Eq, Show)
+pub struct Trouble { pub code: i64, pub text: str }
+
+pub const TOO_LONG: i64 = 1
+pub const NOT_SAVED: i64 = 2
+/// The status was not 200, so nothing was saved.
+pub const WRONG_STATUS: i64 = 3
+pub const BAD_ADDRESS: i64 = -1000
+pub const TIMED_OUT: i64 = -1001
+pub const OFFLINE: i64 = -1009
+pub const CANCELLED: i64 = -999
+
+/// A question under way. End it with `Transfer.end`, also after the answer.
+@derive(Copy, Eq)
+pub struct Transfer { priv task: mac.Obj, priv listener: mac.Obj }
+
+/// The first number of a note: more bytes are there, or nothing more comes.
+pub const MORE: i64 = 1
+pub const ENDED: i64 = 2
+
+// --- What hangs on the listener ---
+
+priv const BYTES: std.ffi.CStr = c"perchBytes"
+priv const BELL: std.ffi.CStr = c"perchBell"
+priv const LIMIT: std.ffi.CStr = c"perchLimit"
+priv const CUT: std.ffi.CStr = c"perchCut"
+priv const COUNTED: std.ffi.CStr = c"perchTotal"
+priv const EXPECTED: std.ffi.CStr = c"perchExpected"
+priv const TOLD: std.ffi.CStr = c"perchTold"
+priv const OVER: std.ffi.CStr = c"perchOver"
+priv const DONE: std.ffi.CStr = c"perchDone"
+priv const CODE: std.ffi.CStr = c"perchCode"
+priv const TROUBLE: std.ffi.CStr = c"perchTrouble"
+priv const PLACE: std.ffi.CStr = c"perchPlace"
+priv const SAVED: std.ffi.CStr = c"perchSaved"
+
+priv fn hang(o: mac.Obj, name: std.ffi.CStr, value: mac.Obj) needs { Optional, mac.Class } { mac.Class.attach(o, Optional.selector(name), value, 1) }
+priv fn hung(o: mac.Obj, name: std.ffi.CStr) -> Option<mac.Obj> needs { Optional, mac.Class } { mac.Class.attached(o, Optional.selector(name)) }
+priv fn hang_count(o: mac.Obj, name: std.ffi.CStr, n: i64) needs { Optional, mac.Class, mac.Value } { hang(o, name, mac.int(n)) }
+priv fn count_of(o: mac.Obj, name: std.ffi.CStr) -> i64 needs { Optional, mac.Class, mac.Value } { match hung(o, name) { .Some(n) => mac.Value.i64_of(n), .None => 0 } }
+
+priv fn locked<T>(o: mac.Obj, work: || -> T) -> T needs { Kettle } {
+    let _ = Kettle.lock(o)
+    let out = work()
+    let _ = Kettle.unlock(o)
+    out
+}
+
+/// One note for all that waits: a fast server must not fill the pipe of the loop.
+priv fn tell_more(me: mac.Obj) needs { Hearing, Kettle, mac.Pipe } {
+    if count_of(me, TOLD) != 0 { return }
+    hang_count(me, TOLD, 1)
+    let _ = reply_of(me).say(MORE, 0)
+    if hung(me, BELL) is .Some(bell) { let _ = Kettle.ring(bell) }
+}
+
+// --- What macOS calls ---
+
+@c_fn("perch_system_web_bytes")
+pub fn web_bytes(me: mac.Obj, _cmd: objc.ObjcSel, _session: Option<mac.Obj>, task: Option<mac.Obj>, data: Option<mac.Obj>) {
+    provide { Asking } {
+        let .Some(t) = task else { return }
+        let .Some(more) = data else { return }
+        locked(me, { || take_in(me, t, more) })
+    }
+}
+
+priv fn take_in(me: mac.Obj, task: mac.Obj, more: mac.Obj) needs { Asking } {
+    let .Some(pot) = hung(me, BYTES) else { return }
+    if count_of(me, OVER) != 0 { return }
+    let had = count_of(me, COUNTED)
+    let size = mac.Value.byte_count(more).to_i64()
+    let expected = match Web.response(task) { .Some(r) => Web.expected(r), .None => -1 }
+    let room = room_left(count_of(me, LIMIT), had, size, expected, count_of(me, CUT) != 0)
+    if room == size {
+        Kettle.pour(pot, more)
+    } else {
+        if room > 0 { Kettle.pour(pot, Kettle.part(more, Range { start: 0, length: room.to_u64() })) }
+        hang_count(me, OVER, 1)
+        Web.cancel(task)
+    }
+    hang_count(me, COUNTED, had + room)
+    if room > 0 { tell_more(me) }
+}
+
+/// How many of the `size` bytes that came are kept. `expected` is what the server promised, or -1.
+/// Fewer than `size` ends the transfer.
+priv fn room_left(limit: i64, had: i64, size: i64, expected: i64, cut: bool) -> i64 {
+    if limit <= 0 { return size }
+    if !cut && (expected > limit || had + size > limit) { return 0 }
+    std.num.clamp(limit - had, 0, size)
+}
+
+@c_fn("perch_system_web_count")
+pub fn web_count(me: mac.Obj, _cmd: objc.ObjcSel, _session: Option<mac.Obj>, task: Option<mac.Obj>, _new: i64, total: i64, expected: i64) {
+    provide { Asking } {
+        let .Some(t) = task else { return }
+        locked(me, { || {
+            hang_count(me, COUNTED, total)
+            hang_count(me, EXPECTED, expected)
+            let limit = count_of(me, LIMIT)
+            if limit > 0 && (total > limit || expected > limit) {
+                hang_count(me, OVER, 1)
+                Web.cancel(t)
+            } else {
+                tell_more(me)
+            }
+        } })
+    }
+}
+
+/// The file is gone once this returns, so it moves now.
+@c_fn("perch_system_web_file")
+pub fn web_file(me: mac.Obj, _cmd: objc.ObjcSel, _session: Option<mac.Obj>, task: Option<mac.Obj>, file: Option<mac.Obj>) {
+    provide { Asking } {
+        let .Some(from) = file else { return }
+        let .Some(to) = hung(me, PLACE) else { return }
+        let status = match task { .Some(t) => status_of(t), .None => 0 }
+        if status != 0 && status != 200 {
+            locked(me, { || hang_count(me, CODE, WRONG_STATUS) })
+            return
+        }
+        let files = Urls.files(Urls.files_cls())
+        let _ = Kettle.remove(files, to, .None)
+        let error: Option<mac.Obj> = .None
+        let moved = Kettle.move_to(files, from, to, mut error)
+        locked(me, { || {
+            hang_count(me, if moved { SAVED } else { CODE }, if moved { 1 } else { NOT_SAVED })
+            if !moved { hang_reason(me, error) }
+        } })
+    }
+}
+
+@c_fn("perch_system_web_end")
+pub fn web_end(me: mac.Obj, _cmd: objc.ObjcSel, _session: Option<mac.Obj>, _task: Option<mac.Obj>, error: Option<mac.Obj>) {
+    provide { Asking } {
+        locked(me, { || {
+            // What ended it first is the reason; the error of a stopped task only says "cancelled".
+            if count_of(me, CODE) == 0 && error is .Some(e) {
+                hang_count(me, CODE, Web.code(e))
+                hang_reason(me, error)
+            }
+            hang_count(me, DONE, 1)
+            let _ = reply_of(me).say(ENDED, 0)
+            if hung(me, BELL) is .Some(bell) { let _ = Kettle.ring(bell) }
+        } })
+    }
+}
+
+priv fn hang_reason(me: mac.Obj, error: Option<mac.Obj>) needs { Asking } {
+    if error is .Some(e) && Urls.reason(e) is .Some(text) { hang(me, TROUBLE, text) }
+}
+
+priv fn web_class() -> Option<objc.ObjcClass> needs { Asking } {
+    if Optional.class_named(c"PerchWebListener") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Ears.root(), c"PerchWebListener", 0) else { return Optional.class_named(c"PerchWebListener") }
+    let _ = Kettle.add_three(made, Optional.selector(c"URLSession:dataTask:didReceiveData:"), Kettle.on_bytes(), c"v@:@@@")
+    let _ = Kettle.add_three(made, Optional.selector(c"URLSession:task:didCompleteWithError:"), Kettle.on_end(), c"v@:@@@")
+    let _ = Kettle.add_three(made, Optional.selector(c"URLSession:downloadTask:didFinishDownloadingToURL:"), Kettle.on_file(), c"v@:@@@")
+    let _ = Kettle.add_count(made, Optional.selector(c"URLSession:downloadTask:didWriteData:totalBytesWritten:totalBytesExpectedToWrite:"), Kettle.on_count(), c"v@:@@qqq")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+// --- Asking ---
+
+/// Asks. Notes with `tag` come in the box: `MORE` when bytes wait for `Transfer.take`, `ENDED` at the
+/// end. None for an address that is no web address. Returns at once, on any thread.
+pub fn start_ask(ask: Ask, box: mac.Inbox, tag: u32) -> Option<Transfer> needs { Asking } { start(ask, .None, Reply.to(box, tag)) }
+
+/// The same, with the answer written to the file `to`, which replaces what is there. `MORE` then says
+/// that `Transfer.progress` changed. A status other than 200 saves nothing.
+pub fn start_download(ask: Ask, to: str, box: mac.Inbox, tag: u32) -> Option<Transfer> needs { Asking } { start(ask, .Some(to.clone()), Reply.to(box, tag)) }
+
+/// A reply that writes nowhere, for who waits at the bell.
+priv const SILENT: Reply = Reply { packed: 0xFFFF_FFFF }
+
+priv fn start(ask: Ask, to: Option<str>, reply: Reply) -> Option<Transfer> needs { Asking } {
+    if !is_web_address(ask.url) { return .None }
+    mac.pooled({ || {
+        let request = request_of(ask)?
+        let place: Option<mac.Obj> = match to { .Some(path) => .Some(mac.file_url(path)?), .None => .None }
+        let listener = mac.Class.fresh(web_class()?)
+        hang_reply(listener, reply)
+        hang_count(listener, LIMIT, ask.limit)
+        hang_count(listener, CUT, if ask.cut { 1 } else { 0 })
+        if Kettle.bell(0) is .Some(bell) {
+            hang(listener, BELL, bell)
+            mac.Value.release(bell)
+        }
+        if place is .Some(url) { hang(listener, PLACE, url) }
+        if Optional.fresh(Kettle.pots()) is .Some(pot) {
+            hang(listener, BYTES, pot)
+            mac.Value.release(pot)
+        }
+        // The session keeps the listener until its last task ended, and then goes by itself.
+        let session = Web.session(Web.sessions(), setup_of(ask), listener, .None)
+        let task = if to is .None { Web.ask(session, request) } else { Web.fetch(session, request) }
+        let .Some(t) = task else {
+            Web.last_one(session)
+            mac.Value.release(listener)
+            return .None
+        }
+        let held = mac.Value.retain(t)
+        Web.go(held)
+        Web.last_one(session)
+        .Some(Transfer { task: held, listener })
+    } })
+}
+
+priv fn is_web_address(url: str) -> bool {
+    let low = std.text.lower(url)
+    std.text.starts_with(low, "https://") || std.text.starts_with(low, "http://")
+}
+
+priv fn request_of(ask: Ask) -> Option<mac.Obj> needs { Asking } {
+    let request = Web.request(Web.requests(), mac.Value.web_url(mac.Value.url_cls(), mac.ns(ask.url)?)?)
+    Web.set_method(request, mac.ns(ask.method)?)
+    for (name, value) in ask.headers { Web.set_header(request, mac.ns(value)?, mac.ns(name)?) }
+    if !ask.body.is_empty() { Web.set_body(request, mac.data_of(ask.body)) }
+    Web.set_patience(request, sane_wait(ask.patience))
+    .Some(request)
+}
+
+priv fn setup_of(ask: Ask) -> mac.Obj needs { Web } {
+    let setup = if ask.private { Web.forgetful(Web.setups()) } else { Web.usual(Web.setups()) }
+    Web.set_pause(setup, sane_wait(ask.patience))
+    if ask.whole_time > 0.0 { Web.set_whole(setup, sane_wait(ask.whole_time)) }
+    setup
+}
+
+priv fn sane_wait(seconds: f64) -> f64 { if seconds >= 1.0 { std.num.min(seconds, 604_800.0) } else if seconds > 0.0 { 1.0 } else { 60.0 } }
+
+/// The bytes that came since the last time. Empty is no end.
+pub fn Transfer.take(t: Transfer) -> Vec<u8> needs { Asking } {
+    locked(t.listener, { || {
+        hang_count(t.listener, TOLD, 0)
+        let .Some(pot) = hung(t.listener, BYTES) else { return [] }
+        let out = mac.bytes_of(.Some(pot))
+        Kettle.set_length(pot, 0)
+        out
+    } })
+}
+
+/// The number the server answered with, such as 200; 0 before it answered.
+pub fn Transfer.status(t: Transfer) -> i64 needs { Asking } { mac.pooled({ || status_of(t.task) }) }
+
+priv fn status_of(task: mac.Obj) -> i64 needs { Web, mac.Value } {
+    match Web.response(task) { .Some(r) => if mac.Value.is_kind(r, Web.responses()) { Web.status(r) } else { 0 }, .None => 0 }
+}
+
+/// A line of the server's answer above the text, such as "retry-after". Empty without it.
+pub fn Transfer.header(t: Transfer, name: str) -> str needs { Asking } {
+    mac.pooled({ || match Web.response(t.task) {
+        .Some(r) => if mac.Value.is_kind(r, Web.responses()) && mac.ns(name) is .Some(n) { mac.str_of(Web.header(r, n)) } else { "" }
+        .None => ""
+    } })
+}
+
+/// How many bytes came, and how many the server promised (-1 when it did not say).
+pub fn Transfer.progress(t: Transfer) -> (i64, i64) needs { Asking } {
+    locked(t.listener, { || {
+        hang_count(t.listener, TOLD, 0)
+        let expected = match hung(t.listener, EXPECTED) {
+            .Some(n) => mac.Value.i64_of(n)
+            .None => match Web.response(t.task) { .Some(r) => Web.expected(r), .None => -1 }
+        }
+        (count_of(t.listener, COUNTED), expected)
+    } })
+}
+
+/// Nothing more comes: what was taken, with the last `take`, is all.
+pub fn Transfer.ended(t: Transfer) -> bool needs { Asking } { locked(t.listener, { || count_of(t.listener, DONE) != 0 }) }
+
+/// What went wrong, once it ended. A cut answer and a saved file are fine.
+pub fn Transfer.trouble(t: Transfer) -> Option<Trouble> needs { Asking } {
+    mac.pooled({ || locked(t.listener, { || {
+        let text = mac.str_of(hung(t.listener, TROUBLE))
+        trouble_of(count_of(t.listener, CODE), count_of(t.listener, OVER) != 0, count_of(t.listener, CUT) != 0, text)
+    } }) })
+}
+
+priv fn trouble_of(code: i64, over: bool, cut: bool, move text: str) -> Option<Trouble> {
+    if over { return if cut { .None } else { .Some(Trouble { code: TOO_LONG, text: "" }) } }
+    if code == 0 { .None } else { .Some(Trouble { code, text }) }
+}
+
+/// Stops it if it still runs, and lets go of it. No note comes afterwards. Do not use it again.
+pub fn Transfer.end(t: Transfer) needs { Asking } {
+    locked(t.listener, { || hang_reply(t.listener, SILENT) })
+    Web.cancel(t.task)
+    mac.Value.release(t.task)
+    mac.Value.release(t.listener)
+}
+
+// --- For a worker that waits ---
+
+/// All of an answer.
+@derive(Eq, Show)
+pub struct Fetched {
+    /// 0 when no server answered.
+    pub status: i64 = 0
+    pub body: Vec<u8> = []
+    pub trouble: Option<Trouble> = .None
+    /// The header that was asked for with `want`.
+    pub header: str = ""
+}
+
+/// Asks and waits for all of the answer. `stop` is asked ten times a second. Partial bytes stay in
+/// the answer beside the trouble. Waits, so it belongs on a worker.
+pub fn fetch(ask: Ask, stop: || -> bool, want: str = "") -> Fetched needs { Asking } {
+    let .Some(t) = start(ask, .None, SILENT) else { return bad_address() }
+    let body: Vec<u8> = []
+    wait_for(t, stop, { || {
+        for b in t.take() { body.push(b) }
+        true
+    } })
+    let out = Fetched { status: t.status(), trouble: t.trouble(), header: if want == "" { "" } else { t.header(want) }, body }
+    t.end()
+    out
+}
+
+/// Asks and hands every line over as it comes, for answers that are written word by word. `heard`
+/// says whether to go on. When the status is not 200 no line is handed over: the answer's body holds
+/// the server's words. Waits, so it belongs on a worker.
+pub fn fetch_lines(ask: Ask, stop: || -> bool, heard: (str) -> bool, want: str = "") -> Fetched needs { Asking } {
+    let .Some(t) = start(ask, .None, SILENT) else { return bad_address() }
+    let lines = Lines.new()
+    let body: Vec<u8> = []
+    wait_for(t, stop, { || {
+        let bytes = t.take()
+        if t.status() == 200 { return lines.add(bytes, heard) }
+        for b in bytes { body.push(b) }
+        true
+    } })
+    let status = t.status()
+    if status == 200 && t.trouble() is .None { let _ = lines.finish(heard) }
+    let out = Fetched { status, trouble: t.trouble(), header: if want == "" { "" } else { t.header(want) }, body }
+    t.end()
+    out
+}
+
+/// Downloads to the file `to`. `heard` gets the bytes so far and those to come (-1 when unknown) and
+/// says whether to go on. The body of the answer stays empty. Waits, so it belongs on a worker.
+pub fn fetch_file(ask: Ask, to: str, stop: || -> bool, heard: (i64, i64) -> bool) -> Fetched needs { Asking } {
+    let .Some(t) = start(ask, .Some(to.clone()), SILENT) else { return bad_address() }
+    wait_for(t, stop, { || {
+        let (so_far, all) = t.progress()
+        so_far == 0 || heard(so_far, all)
+    } })
+    let out = Fetched { status: t.status(), trouble: t.trouble() }
+    t.end()
+    out
+}
+
+priv fn bad_address() -> Fetched { Fetched { trouble: .Some(Trouble { code: BAD_ADDRESS, text: "" }) } }
+
+/// Calls `take` for each piece until the end; stops the transfer when `stop` or `take` says so.
+priv fn wait_for(t: Transfer, stop: || -> bool, take: || -> bool) needs { Asking } {
+    let stopping = false
+    loop {
+        // Asked before the take: whatever came ahead of the end is then part of this take.
+        let over = t.ended()
+        if !stopping && !take() || !stopping && !over && stop() {
+            stopping = true
+            Web.cancel(t.task)
+        }
+        if over { return }
+        if hung(t.listener, BELL) is .Some(bell) { let _ = Kettle.listen(bell, Kettle.moment(0, 100_000_000)) }
+    }
+}

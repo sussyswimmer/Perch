@@ -1,0 +1,117 @@
+/// Events from the calendars on this Mac. Perch only reads them.
+namespace mac_system
+
+pub shareable extern service Calendars {
+    @objc_class("EKEventStore") fn cls() -> objc.ObjcClass
+    @objc("authorizationStatusForEntityType:") fn allowed(c: objc.ObjcClass, kind: u64) -> i64
+    @objc("predicateForEventsWithStartDate:endDate:calendars:") fn rule(s: mac.Obj, from: mac.Obj, to: mac.Obj, calendars: Option<mac.Obj>) -> mac.Obj
+    @objc("eventsMatchingPredicate:") fn found(s: mac.Obj, rule: mac.Obj) -> Option<mac.Obj>
+    @objc("eventIdentifier") fn id(e: mac.Obj) -> Option<mac.Obj>
+    @objc("title") fn title(e: mac.Obj) -> Option<mac.Obj>
+    @objc("startDate") fn start(e: mac.Obj) -> Option<mac.Obj>
+    @objc("endDate") fn end(e: mac.Obj) -> Option<mac.Obj>
+    @objc("isAllDay") fn all_day(e: mac.Obj) -> bool
+    @objc("calendar") fn calendar(e: mac.Obj) -> Option<mac.Obj>
+    @objc("location") fn place(e: mac.Obj) -> Option<mac.Obj>
+    @objc("notes") fn notes(e: mac.Obj) -> Option<mac.Obj>
+    @objc("URL") fn link(e: mac.Obj) -> Option<mac.Obj>
+    @objc("color") fn color(c: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSColorSpace") fn spaces() -> objc.ObjcClass
+    @objc("sRGBColorSpace") fn plain(c: objc.ObjcClass) -> mac.Obj
+    @objc("colorUsingColorSpace:") fn into(c: mac.Obj, space: mac.Obj) -> Option<mac.Obj>
+    @objc("redComponent") fn red(c: mac.Obj) -> f64
+    @objc("greenComponent") fn green(c: mac.Obj) -> f64
+    @objc("blueComponent") fn blue(c: mac.Obj) -> f64
+}
+
+pub extern service CalendarQuestion {
+    @objc("requestFullAccessToEventsWithCompletion:") fn ask(s: mac.Obj, then: objc.ObjcBlock<fn(bool, Option<mac.Obj>) -> ()>)
+    @objc_block("repeatable") fn on_answer(f: (bool, Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(bool, Option<mac.Obj>) -> ()>
+}
+
+/// For any thread.
+pub layer CalendarReading = { Basic, Optional, Dates, Calendars }
+
+@derive(Copy, Eq, Show)
+pub enum Access { NotAsked, Granted, Denied }
+
+/// Whether Perch may read the calendars. Never asks the person.
+pub fn calendar_access() -> Access needs { Calendars } { access_of(Calendars.allowed(Calendars.cls(), 0)) }
+
+/// 0 is not asked, 3 is all of it. Writing only, and what an employer forbids, are both a no.
+priv fn access_of(status: i64) -> Access { match status { 0 => .NotAsked, 3 => .Granted, _ => .Denied } }
+
+/// The way to the calendars. Make one and keep it: each has its own copy of what it read.
+@derive(Copy, Eq)
+pub struct CalendarStore { priv object: mac.Obj }
+
+pub fn open_calendars() -> Option<CalendarStore> needs { Calendars, Optional } { .Some(CalendarStore { object: Optional.fresh(Calendars.cls())? }) }
+
+pub fn CalendarStore.close(s: CalendarStore) needs { mac.Value } { mac.Value.release(s.object) }
+
+/// Asks the person for the calendars. The answer comes as a `Job` note with `tag`; then read
+/// `calendar_access`. For the loop only.
+pub fn CalendarStore.ask(s: CalendarStore, box: mac.Inbox, tag: u32) needs { CalendarQuestion, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let told = CalendarQuestion.on_answer({ yes, _error =>
+        let _ = box.put(mac.Note { kind: .Job, tag, a: if yes { 1 } else { 0 } })
+    })
+    CalendarQuestion.ask(s.object, told)
+    objc.block_release(move told)
+}
+
+/// Told when something changes in the calendars, by any app. See `hear_notice`.
+pub fn CalendarStore.watch(s: CalendarStore, box: mac.Inbox, tag: u32) -> Option<Ear> needs { Hearing } {
+    hear_notice(CALENDARS_CHANGED, .Some(s.object), box, tag)
+}
+
+/// One event. Times are seconds since 1970.
+@derive(Show)
+pub struct Event {
+    /// The same for every day of an event that repeats; put the start beside it. May be empty.
+    pub id: str
+    pub title: str
+    pub start: f64
+    pub end: f64
+    pub all_day: bool = false
+    pub calendar: str = ""
+    /// The calendar's color: red, green and blue from 0 to 1. `None` for an event without a calendar.
+    pub color: Option<(f64, f64, f64)> = .None
+    pub place: str = ""
+    /// All of the notes; an invitation can have very long ones.
+    pub notes: str = ""
+    pub link: str = ""
+}
+
+/// The events that touch the time from `from` to `to`, the earliest first. None without permission.
+/// A large calendar takes a while, so a worker is the better place; macOS looks at four years at most.
+pub fn CalendarStore.events(s: CalendarStore, from: f64, to: f64) -> Vec<Event> needs { CalendarReading } {
+    if calendar_access() != .Granted || !(to > from) { return [] }
+    mac.pooled({ || {
+        let rule = Calendars.rule(s.object, Dates.at(Dates.cls(), from), Dates.at(Dates.cls(), to), .None)
+        let out: Vec<Event> = []
+        for e in mac.items_of(Calendars.found(s.object, rule)) { if event_of(e) is .Some(event) { out.push(event) } }
+        out.sort_by({ a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } })
+        out
+    } })
+}
+
+priv fn event_of(e: mac.Obj) -> Option<Event> needs { CalendarReading } {
+    let calendar = Calendars.calendar(e)
+    let link = Calendars.link(e)
+    .Some(Event {
+        id: mac.str_of(Calendars.id(e))
+        title: match Calendars.title(e) { .Some(t) => mac.str_of(.Some(t)), .None => "Untitled" }
+        start: Dates.since_1970(Calendars.start(e)?), end: Dates.since_1970(Calendars.end(e)?)
+        all_day: Calendars.all_day(e)
+        calendar: match calendar { .Some(c) => mac.str_of(Calendars.title(c)), .None => "" }
+        color: match calendar { .Some(c) => color_of(c), .None => .None }
+        place: mac.str_of(Calendars.place(e)), notes: mac.str_of(Calendars.notes(e))
+        link: match link { .Some(u) => mac.str_of(mac.Value.url_text(u)), .None => "" }
+    })
+}
+
+priv fn color_of(calendar: mac.Obj) -> Option<(f64, f64, f64)> needs { Calendars } {
+    // A named color has no parts until it is turned into plain ones.
+    let c = Calendars.into(Calendars.color(calendar)?, Calendars.plain(Calendars.spaces()))?
+    .Some((std.num.clamp(Calendars.red(c), 0.0, 1.0), std.num.clamp(Calendars.green(c), 0.0, 1.0), std.num.clamp(Calendars.blue(c), 0.0, 1.0)))
+}

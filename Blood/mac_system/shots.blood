@@ -1,0 +1,69 @@
+/// New screenshots: where macOS saves them, and being told when Spotlight sees one.
+namespace mac_system
+
+/// The folder that screenshots go to: the one chosen in the Screenshot app, or the Desktop when none
+/// is chosen or the chosen one is gone.
+pub fn screenshot_folder() -> str needs { Reading, Urls, std.sys.Fs } {
+    let home = home_folder()
+    let desktop = "${home}/Desktop"
+    let .Some(.Word(text)) = read_setting("com.apple.screencapture", "location") else { return desktop }
+    let path = full_path(text, home)
+    // Follows a link, as the person may have chosen one.
+    let real = std.sys.Fs.resolve(path) catch { _ => return desktop }
+    let facts = std.sys.Fs.stat(real) catch { _ => return desktop }
+    if facts.kind is .Dir { path } else { desktop }
+}
+
+/// A watch over new screenshots anywhere in the home folder. End it with `ShotWatch.end`.
+@derive(Copy, Eq)
+pub struct ShotWatch { priv query: mac.Obj, priv token: mac.Obj, priv news: mac.Obj }
+
+/// What watching needs beside the plain calls; blocks belong to the loop.
+pub layer ShotWork = { Basic, Optional, Spotlight, Dates, Ears, mac.Workspace, mac.Pipe, objc.BlockSys, objc.DarwinBlockRuntime }
+
+/// A picture counts as new for this many seconds: a rebuilt Spotlight index reports old ones too.
+pub const SHOT_IS_NEW: f64 = 120.0
+
+/// Writes a `Job` note with `tag` when Spotlight finds new screenshots; take them with
+/// `ShotWatch.take`. For the loop only.
+pub fn watch_screenshots(box: mac.Inbox, tag: u32) -> Option<ShotWatch> needs { ShotWork } {
+    let query = new_query("kMDItemIsScreenCapture == 1", [])?
+    let name = mac.ns("NSMetadataQueryDidUpdateNotification")?
+    let news = mac.Value.retain(mac.array_of([]))
+    let told = mac.Workspace.on_note({ notice =>
+        if gather_shots(notice, news) { let _ = box.put(mac.Note { kind: .Job, tag }) }
+    })
+    let token = mac.Value.retain(mac.Workspace.observe(Ears.center(Ears.cls()), name, .Some(query), .None, told))
+    objc.block_release(move told)
+    let _ = Spotlight.start(query)
+    .Some(ShotWatch { query, token, news })
+}
+
+/// Puts the paths of the pictures taken just now into `news`, and says whether there were any.
+priv fn gather_shots(notice: Option<mac.Obj>, news: mac.Obj) -> bool needs { Basic, Spotlight, Dates } {
+    let .Some(n) = notice else { return false }
+    let .Some(path_name) = mac.ns("kMDItemPath") else { return false }
+    let .Some(made_name) = mac.ns("kMDItemFSCreationDate") else { return false }
+    let before = mac.Value.count(news)
+    let now = Dates.since_1970(Dates.now(Dates.cls()))
+    for item in mac.items_of(named_entry(Spotlight.more(n), FOUNDATION, c"NSMetadataQueryUpdateAddedItemsKey")) {
+        let .Some(path) = Spotlight.value(item, path_name) else { continue }
+        let .Some(made) = Spotlight.value(item, made_name) else { continue }
+        if now - Dates.since_1970(made) < SHOT_IS_NEW { mac.Value.push(news, path) }
+    }
+    mac.Value.count(news) > before
+}
+
+/// The paths of the new screenshots since the last call. One may also have been seen in the folder.
+pub fn ShotWatch.take(w: ShotWatch) -> Vec<str> needs { Spotlight, Basic } {
+    let out = mac.texts_of(.Some(w.news))
+    Spotlight.empty(w.news)
+    out
+}
+
+/// Ends the watch. Do not use it afterwards.
+pub fn ShotWatch.end(w: ShotWatch) needs { Spotlight, Ears, mac.Value } {
+    Spotlight.stop(w.query)
+    Ears.forget(Ears.center(Ears.cls()), w.token)
+    for o in [w.token, w.query, w.news] { mac.Value.release(o) }
+}

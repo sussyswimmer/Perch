@@ -1,0 +1,32 @@
+/// Facts the kernel keeps under a name.
+namespace mac_system
+
+/// The raw value of a kernel fact, at most `most` bytes. Empty when this macOS lacks it.
+priv fn kernel_bytes(name: std.ffi.CStr, most: u64) -> Vec<u8> needs { Machine } {
+    let out: Vec<u8> = [0u8 for _ in 0..most]
+    let size = most
+    if Machine.named(name, mut out, mut size, .None, 0) != 0 { return [] }
+    out.slice(0, std.num.min(size, most))
+}
+
+priv fn kernel_number(name: std.ffi.CStr) -> Option<u64> needs { Machine } {
+    let bytes = kernel_bytes(name, 8)
+    if bytes.is_empty() { .None } else { .Some(whole_at(bytes, 0, bytes.len())) }
+}
+
+/// The name of this kind of Mac, such as `Mac15,12`.
+pub fn mac_model() -> str needs { Machine } { field_text(kernel_bytes(c"hw.model", 128), 0, 128) }
+
+/// Bytes of memory in this Mac.
+pub fn memory_total() -> u64 needs { Machine } { kernel_number(c"hw.memsize") ?? 0 }
+
+/// How short of memory the Mac is: 1 is normal, 2 is a warning, 4 is critical.
+pub fn memory_pressure() -> i64 needs { Machine } {
+    match kernel_number(c"kern.memorystatus_vm_pressure_level") { .Some(level) => level.to_i64(), .None => 1 }
+}
+
+/// When the Mac started, in seconds since 1970. 0 when the kernel does not say.
+pub fn started_at() -> i64 needs { Machine } {
+    let bytes = kernel_bytes(c"kern.boottime", 16)
+    if bytes.len() < 8 { 0 } else { whole_at(bytes, 0, 8).to_i64() }
+}

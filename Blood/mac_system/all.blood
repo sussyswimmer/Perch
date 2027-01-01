@@ -1,0 +1,18 @@
+/// Everything of this package in two lists. They are written out flat, because a `provide` refuses a
+/// service that comes to it along two ways; the lists of each topic stay for those who need less.
+///
+/// `std.Unsafe` is not in them and is named beside them where a function asks for it. It cannot be in
+/// a list: macOS's private calls are its only use.
+namespace mac_system
+
+/// What may be used on any thread.
+pub layer Work = {
+    mac.Value, mac.Text, mac.Pool, mac.Loader, mac.Class, mac.Pipe, mac.Queue, mac.Kinds, mac.Workspace
+    Announcer, Attributes, Batteries, Broadcasts, Calendars, Dates, Ears, Ejector, Facts, Files, Found, Kettle, Keychain, Lights
+    Machine, Memory, Movers, Names, Optional, Places, Plists, Processes, Radio, Region, Registry, Scripts, Settings
+    Signals, Signatures, Sockets, Spotlight, Tasks, Trash, Urls, Watching, Web, Words, Writers
+    std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live
+}
+
+/// The same and what belongs to the loop: questions to the person, which macOS answers later.
+pub layer All = { Work, CalendarQuestion, PlaceNames, Recycler, objc.BlockSys, objc.DarwinBlockRuntime }

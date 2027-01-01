@@ -1,0 +1,158 @@
+/// The habits of the person's region: marks in numbers, names of days and months, the clock, money
+/// and time zones. Plain values, so that the pure packages can work and be tested without a Mac.
+namespace mac_system
+
+pub shareable extern service Region {
+    @objc_class("NSLocale") fn cls() -> objc.ObjcClass
+    @objc("currentLocale") fn current(c: objc.ObjcClass) -> mac.Obj
+    @objc("localeIdentifier") fn id(l: mac.Obj) -> mac.Obj
+    @objc("languageCode") fn language(l: mac.Obj) -> Option<mac.Obj>
+    @objc("countryCode") fn country(l: mac.Obj) -> Option<mac.Obj>
+    @objc("currencyCode") fn money(l: mac.Obj) -> Option<mac.Obj>
+    @objc("decimalSeparator") fn decimal(l: mac.Obj) -> Option<mac.Obj>
+    @objc("groupingSeparator") fn grouping(l: mac.Obj) -> Option<mac.Obj>
+    @objc("objectForKey:") fn fact(l: mac.Obj, key: mac.Obj) -> Option<mac.Obj>
+    @objc("localizedStringForCountryCode:") fn country_name(l: mac.Obj, code: mac.Obj) -> Option<mac.Obj>
+    @objc("localizedStringForCurrencyCode:") fn money_name(l: mac.Obj, code: mac.Obj) -> Option<mac.Obj>
+    @objc("ISOCountryCodes") fn countries(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("commonISOCurrencyCodes") fn monies(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc_class("NSCalendar") fn calendars() -> objc.ObjcClass
+    @objc("currentCalendar") fn calendar(c: objc.ObjcClass) -> mac.Obj
+    @objc("firstWeekday") fn first_weekday(c: mac.Obj) -> u64
+    @objc("weekdaySymbols") fn weekdays(c: mac.Obj) -> Option<mac.Obj>
+    @objc("shortWeekdaySymbols") fn short_weekdays(c: mac.Obj) -> Option<mac.Obj>
+    @objc("veryShortWeekdaySymbols") fn weekday_letters(c: mac.Obj) -> Option<mac.Obj>
+    @objc("veryShortStandaloneWeekdaySymbols") fn lone_letters(c: mac.Obj) -> Option<mac.Obj>
+    @objc("monthSymbols") fn months(c: mac.Obj) -> Option<mac.Obj>
+    @objc("shortMonthSymbols") fn short_months(c: mac.Obj) -> Option<mac.Obj>
+    @objc("AMSymbol") fn am(c: mac.Obj) -> Option<mac.Obj>
+    @objc("PMSymbol") fn pm(c: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSDateFormatter") fn writers() -> objc.ObjcClass
+    @objc("dateFormatFromTemplate:options:locale:") fn shape(c: objc.ObjcClass, template: mac.Obj, options: u64, locale: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSTimeZone") fn zones() -> objc.ObjcClass
+    @objc("resetSystemTimeZone") fn look_again(c: objc.ObjcClass)
+    @objc("localTimeZone") fn here(c: objc.ObjcClass) -> mac.Obj
+    @objc("timeZoneWithName:") fn zone(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("knownTimeZoneNames") fn zone_names(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("name") fn zone_name(z: mac.Obj) -> mac.Obj
+    @objc("secondsFromGMTForDate:") fn offset(z: mac.Obj, at: mac.Obj) -> i64
+    @objc("nextDaylightSavingTimeTransitionAfterDate:") fn next_change(z: mac.Obj, after: mac.Obj) -> Option<mac.Obj>
+}
+
+/// For any thread.
+pub layer Talking = { Basic, Optional, Dates, Region }
+
+/// Read it at the start, and again when the region, the zone or the clock changes.
+@derive(Eq, Show)
+pub struct Habits {
+    /// Such as "en_US" and "en".
+    pub id: str, pub language: str
+    /// Two letters, such as "US"; may be empty. So may the money, such as "USD".
+    pub country: str, pub money: str
+    /// Inches, pounds and Fahrenheit, as in the United States.
+    pub imperial: bool
+    pub decimal: str, pub grouping: str
+    /// The clock of two times twelve hours.
+    pub twelve: bool
+    /// How a time is written, such as "h:mm a" or "HH:mm", with plain spaces.
+    pub time: str
+    pub am: str, pub pm: str
+    /// 1 is Sunday, 2 is Monday.
+    pub first_weekday: i64
+    /// Sunday first, in all of these. `letters` are for the head of a calendar.
+    pub weekdays: Vec<str>, pub short_weekdays: Vec<str>, pub letters: Vec<str>, pub lone_letters: Vec<str>
+    pub months: Vec<str>, pub short_months: Vec<str>
+    /// Such as "Europe/Amsterdam".
+    pub zone: str
+}
+
+pub fn habits() -> Habits needs { Talking } {
+    mac.pooled({ || {
+        let l = Region.current(Region.cls())
+        let c = Region.calendar(Region.calendars())
+        let time = plain_spaces(shape_of("jmm", l))
+        Habits {
+            id: mac.str_of(.Some(Region.id(l))), language: mac.str_of(Region.language(l))
+            country: mac.str_of(Region.country(l)), money: mac.str_of(Region.money(l))
+            imperial: is_imperial(l)
+            decimal: or_else(mac.str_of(Region.decimal(l)), "."), grouping: mac.str_of(Region.grouping(l))
+            twelve: shape_of("j", l).contains("a")
+            time: or_else(time, "HH:mm")
+            am: mac.str_of(Region.am(c)), pm: mac.str_of(Region.pm(c))
+            first_weekday: std.num.clamp(Region.first_weekday(c), 1, 7).to_i64()
+            weekdays: mac.texts_of(Region.weekdays(c)), short_weekdays: mac.texts_of(Region.short_weekdays(c))
+            letters: mac.texts_of(Region.weekday_letters(c)), lone_letters: mac.texts_of(Region.lone_letters(c))
+            months: mac.texts_of(Region.months(c)), short_months: mac.texts_of(Region.short_months(c))
+            zone: own_zone()
+        }
+    } })
+}
+
+priv fn or_else(move text: str, other: str) -> str { if text == "" { other.clone() } else { text } }
+
+priv fn shape_of(template: str, locale: mac.Obj) -> str needs { Region, mac.Text } {
+    match mac.ns(template) { .Some(t) => mac.str_of(Region.shape(Region.writers(), t, 0, locale)), .None => "" }
+}
+
+/// Only the United States count: Britain measures in miles but not in Fahrenheit.
+priv fn is_imperial(locale: mac.Obj) -> bool needs { Talking } {
+    let .Some(key) = constant(FOUNDATION, c"NSLocaleMeasurementSystem") else { return false }
+    mac.str_of(Region.fact(locale, key)) == "U.S."
+}
+
+/// The thin and the fixed space that macOS puts before "AM" become plain ones.
+pub fn plain_spaces(text: str) -> str { text.replace("\u{202F}", " ").replace("\u{A0}", " ") }
+
+// --- Time zones ---
+
+/// The zone this Mac is in now, also right after it changed.
+pub fn own_zone() -> str needs { Region, mac.Text } {
+    Region.look_again(Region.zones())
+    mac.str_of(.Some(Region.zone_name(Region.here(Region.zones()))))
+}
+
+/// Seconds to add to the world's time for the local time of a zone at a moment (seconds since 1970).
+/// None for a zone macOS does not know.
+pub fn zone_offset(zone: str, at: i64) -> Option<i64> needs { Talking } {
+    mac.pooled({ || .Some(Region.offset(zone_of(zone)?, Dates.at(Dates.cls(), at.to_f64()))) })
+}
+
+/// The next moment the clocks of a zone are moved after `at`. None when they never are.
+pub fn next_zone_change(zone: str, at: f64) -> Option<f64> needs { Talking } {
+    mac.pooled({ || .Some(Dates.since_1970(Region.next_change(zone_of(zone)?, Dates.at(Dates.cls(), at))?)) })
+}
+
+/// An empty name is the zone of this Mac.
+priv fn zone_of(name: str) -> Option<mac.Obj> needs { Region, mac.Text } {
+    if name == "" { .Some(Region.here(Region.zones())) } else { Region.zone(Region.zones(), mac.ns(name)?) }
+}
+
+pub fn zone_names() -> Vec<str> needs { Talking } { mac.pooled({ || mac.texts_of(Region.zone_names(Region.zones())) }) }
+
+// --- Countries and money ---
+
+/// Every country: its two letters and its name as the person's language has it.
+pub fn countries() -> Vec<(str, str)> needs { Talking } {
+    mac.pooled({ || {
+        let l = Region.current(Region.cls())
+        let out: Vec<(str, str)> = []
+        for code in mac.items_of(Region.countries(Region.cls())) {
+            let letters = mac.str_of(.Some(code))
+            out.push((letters.clone(), or_else(mac.str_of(Region.country_name(l, code)), letters)))
+        }
+        out
+    } })
+}
+
+/// The money in common use: its three letters and its name.
+pub fn monies() -> Vec<(str, str)> needs { Talking } {
+    mac.pooled({ || {
+        let l = Region.current(Region.cls())
+        let out: Vec<(str, str)> = []
+        for code in mac.items_of(Region.monies(Region.cls())) {
+            let letters = mac.str_of(.Some(code))
+            out.push((letters.clone(), or_else(mac.str_of(Region.money_name(l, code)), letters)))
+        }
+        out
+    } })
+}

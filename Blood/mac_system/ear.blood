@@ -1,0 +1,81 @@
+/// Notifications inside Perch that macOS's kits send: each becomes a note for the loop. The ones
+/// of sleep, screens and the clock are in `mac_menus`; here are those of the kits of this package.
+namespace mac_system
+
+pub shareable extern service Ears {
+    @objc_class("NSNotificationCenter") fn cls() -> objc.ObjcClass
+    @objc("defaultCenter") fn center(c: objc.ObjcClass) -> mac.Obj
+    @objc("addObserver:selector:name:object:") fn listen(center: mac.Obj, who: mac.Obj, what: objc.ObjcSel, name: Option<mac.Obj>, of: Option<mac.Obj>)
+    @objc("removeObserver:") fn forget(center: mac.Obj, who: mac.Obj)
+    @objc("postNotificationName:object:") fn post(center: mac.Obj, name: mac.Obj, of: Option<mac.Obj>)
+    @objc_class("NSObject") fn root() -> objc.ObjcClass
+    @objc("numberWithUnsignedLongLong:") fn whole(c: objc.ObjcClass, n: u64) -> mac.Obj
+    @objc("unsignedLongLongValue") fn whole_of(n: mac.Obj) -> u64
+    @c_symbol("perch_system_heard") fn heard() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+pub layer Hearing = { Basic, Optional, Ears, mac.Class }
+
+/// Writes the note of the object that was told.
+@c_fn("perch_system_heard")
+pub fn heard(me: mac.Obj, _cmd: objc.ObjcSel, _notice: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, Optional, Ears, mac.Pipe } { let _ = reply_of(me).say(0, 0) }
+}
+
+/// Hangs the way back on an object of one of Perch's own classes.
+priv fn hang_reply(o: mac.Obj, r: Reply) needs { mac.Class, mac.Value, Optional, Ears } {
+    mac.Class.attach(o, Optional.selector(c"perchReply"), Ears.whole(mac.Value.number_cls(), r.packed), 1)
+}
+
+priv fn reply_of(o: mac.Obj) -> Reply needs { mac.Class, mac.Value, Optional, Ears } {
+    match mac.Class.attached(o, Optional.selector(c"perchReply")) {
+        .Some(n) => Reply { packed: Ears.whole_of(n) }
+        .None => Reply { packed: 0xFFFF_FFFF }
+    }
+}
+
+priv fn ear_class() -> Option<objc.ObjcClass> needs { Hearing } {
+    if Optional.class_named(c"PerchSystemEar") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Ears.root(), c"PerchSystemEar", 0) else {
+        // Another thread made it in between.
+        return Optional.class_named(c"PerchSystemEar")
+    }
+    let _ = mac.Class.add_act(made, Optional.selector(c"heard:"), Ears.heard(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// A running watch of one notification.
+@derive(Copy, Eq)
+pub struct Ear { priv object: mac.Obj }
+
+/// Writes a `Job` note with `tag` each time the notification `name` comes, from `of` when that is
+/// given. The note comes on whatever thread macOS sends the notification.
+pub fn hear_notice(name: str, of: Option<mac.Obj>, box: mac.Inbox, tag: u32) -> Option<Ear> needs { Hearing } {
+    mac.pooled({ || {
+        let .Some(cls) = ear_class() else { return .None }
+        let .Some(n) = mac.ns(name) else { return .None }
+        let me = mac.Class.fresh(cls)
+        hang_reply(me, Reply.to(box, tag))
+        Ears.listen(Ears.center(Ears.cls()), me, Optional.selector(c"heard:"), .Some(n), of)
+        .Some(Ear { object: me })
+    } })
+}
+
+/// Ends the watch. Notes already in the inbox still arrive. Do not use the ear afterwards.
+pub fn Ear.end(e: Ear) needs { Ears, mac.Value } {
+    Ears.forget(Ears.center(Ears.cls()), e.object)
+    mac.Value.release(e.object)
+}
+
+/// Says a name to whoever in Perch listens.
+priv fn post_notice(name: str) needs { Ears, mac.Text } {
+    if mac.ns(name) is .Some(n) { Ears.post(Ears.center(Ears.cls()), n, .None) }
+}
+
+/// The heat of the Mac changed: read `thermal_state` again.
+pub const HEAT_CHANGED: str = "NSProcessInfoThermalStateDidChangeNotification"
+/// Low Power Mode went on or off: read `low_power_mode` again.
+pub const POWER_MODE_CHANGED: str = "NSProcessInfoPowerStateDidChangeNotification"
+/// Calendars or reminders changed somewhere: read them again.
+pub const CALENDARS_CHANGED: str = "EKEventStoreChangedNotification"

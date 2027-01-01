@@ -1,0 +1,17 @@
+namespace mac_system
+
+@target(os: "macos")
+test "a notification becomes a note, until the ear is taken away" {
+    provide { Hearing, mac.Pipe, mac.Queue, std.Unsafe } {
+        let box = mac.Inbox.open() catch { _ => return }
+        let ear = hear_notice("PerchTestNotice", .None, box, 9)
+        let .Some(e) = ear else { assert false
+            return }
+        post_notice("PerchTestNotice")
+        assert box.take() == .Some(mac.Note { kind: .Job, tag: 9 })
+        e.end()
+        post_notice("PerchTestNotice")
+        assert box.take() is .None
+        box.close()
+    }
+}

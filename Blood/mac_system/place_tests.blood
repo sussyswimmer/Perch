@@ -1,0 +1,44 @@
+namespace mac_system
+
+test "a place goes through a note to a hundredth of a degree" {
+    let places: Vec<(f64, f64)> = [(52.3702, 4.8952), (-33.8688, 151.2093), (0.0, 0.0), (-89.999, -179.999), (51.5, -0.1278)]
+    for (latitude, longitude) in places {
+        let spot = Spot { latitude, longitude }
+        let note = mac.Note { kind: .Job, tag: 1, a: 2, b: packed_spot(spot) }
+        assert place_news(note) == .Found { spot: spot.rounded() }
+    }
+    assert Spot { latitude: 52.3702, longitude: 4.8952 }.rounded() == Spot { latitude: 52.37, longitude: 4.9 }
+    assert place_news(mac.Note { a: 1 }) == .AccessChanged
+    assert place_news(mac.Note { a: 3 }) == .Lost
+}
+
+test "only full access counts as granted" {
+    assert access_of(0) == .NotAsked && access_of(3) == .Granted && access_of(4) == .Denied && access_of(1) == .Denied
+    assert place_access(0) == .NotAsked && place_access(3) == .Granted && place_access(4) == .Granted && place_access(2) == .Denied
+    assert is_open(2) && !is_open(6) && !is_open(0)
+}
+
+@target(os: "macos")
+test "calendars, places and names answer without a question for the person" {
+    provide { Hearing, Calendars, Dates, Places, Registry, Names, mac.Pipe, mac.Queue, std.Unsafe } {
+        let id = hardware_id() ?? ""
+        assert id.len() == 36
+        assert computer_name() is .Some(_)
+        let _ = local_name()
+        let _ = is_online()
+        let box = mac.Inbox.open() catch { _ => return }
+        let .Some(store) = open_calendars() else { assert false
+            return }
+        if calendar_access() != .Granted { assert store.events(0.0, 86_400.0).is_empty() }
+        let .Some(ear) = store.watch(box, 5) else { assert false
+            return }
+        ear.end()
+        store.close()
+        let .Some(finder) = open_finder(box, 6) else { assert false
+            return }
+        let _ = finder.access()
+        mac.let_run(0.1)
+        finder.end()
+        box.close()
+    }
+}

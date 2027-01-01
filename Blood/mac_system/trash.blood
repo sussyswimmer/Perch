@@ -1,0 +1,49 @@
+/// Moving things to the Trash, from where Finder can put them back. Nothing here deletes.
+namespace mac_system
+
+pub shareable extern service Trash {
+    @objc("trashItemAtURL:resultingItemURL:error:") fn move_there(f: mac.Obj, url: mac.Obj, mut place: Option<mac.Obj>, mut error: Option<mac.Obj>) -> bool
+    @objc_class("NSWorkspace") fn cls() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn shared(c: objc.ObjcClass) -> mac.Obj
+}
+
+pub extern service Recycler {
+    @objc("recycleURLs:completionHandler:") fn recycle(w: mac.Obj, urls: mac.Obj, then: objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>)
+    @objc_block("repeatable") fn on_end(f: (Option<mac.Obj>, Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>
+}
+
+/// What came of moving one thing to the Trash.
+@derive(Eq, Show)
+pub struct Trashed {
+    pub ok: bool = false
+    /// Where it lies now, for putting it back: the Trash may have given it another name. May be
+    /// empty even when it went.
+    pub place: str = ""
+    /// Why not, in macOS's words.
+    pub why: str = ""
+}
+
+/// Moves a file or a folder to the Trash of its disk. Waits, so it belongs on a worker.
+pub fn move_to_trash(path: str) -> Trashed needs { Trash, Urls, Basic } {
+    mac.pooled({ || {
+        let .Some(url) = mac.file_url(path) else { return Trashed {} }
+        let place: Option<mac.Obj> = .None
+        let error: Option<mac.Obj> = .None
+        if Trash.move_there(Urls.files(Urls.files_cls()), url, mut place, mut error) {
+            return Trashed { ok: true, place: match place { .Some(p) => mac.str_of(mac.Value.path_of(p)), .None => "" } }
+        }
+        Trashed { why: match error { .Some(e) => mac.str_of(Urls.reason(e)), .None => "" } }
+    } })
+}
+
+/// What Finder would do: moves the files with its sound, and asks for a password where that is
+/// needed. The end comes as a `Job` note with `tag`: `a` is 1 when all went and 0 when not. For the
+/// loop only.
+pub fn recycle(paths: [str], box: mac.Inbox, tag: u32) needs { Trash, Recycler, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let urls: Vec<mac.Obj> = [u for p in paths if mac.file_url(p) is .Some(u)]
+    let told = Recycler.on_end({ _places, error =>
+        let _ = box.put(mac.Note { kind: .Job, tag, a: if error is .None { 1 } else { 0 } })
+    })
+    Recycler.recycle(Trash.shared(Trash.cls()), mac.array_of(urls), told)
+    objc.block_release(move told)
+}

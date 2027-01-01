@@ -1,0 +1,56 @@
+namespace mac_system
+
+test "only the networks of this Mac are near" {
+    let home = Link { address: [192u8, 168, 1, 20], mask: [255u8, 255, 255, 0] }
+    let tunnel = Link { address: [100u8, 64, 0, 7], mask: [255u8, 255, 255, 255] }
+    let open = Link { address: [10u8, 0, 0, 1], mask: [0u8, 0, 0, 0] }
+    assert is_near([192u8, 168, 1, 99], [home.clone()])
+    assert !is_near([192u8, 168, 2, 99], [home.clone()])
+    assert !is_near([100u8, 64, 0, 8], [home.clone(), tunnel])
+    assert !is_near([8u8, 8, 8, 8], [open])
+    assert !is_near([], [home])
+}
+
+test "an address is read from either kind of structure" {
+    let old: Vec<u8> = [16, 2, 31, 144, 192, 168, 1, 20, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert host_text(address_in(old, .MacOs)) == "192.168.1.20"
+    let new: Vec<u8> = [0u8 for _ in 0..28]
+    new[0] = 28
+    new[1] = 30
+    new[18] = 255
+    new[19] = 255
+    new[20] = 10
+    new[23] = 5
+    assert host_text(address_in(new, .MacOs)) == "10.0.0.5"
+    new[8] = 0xfe
+    new[9] = 0x80
+    assert address_in(new, .MacOs).len() == 16
+    assert address_in([0u8, 0], .MacOs).is_empty()
+}
+
+test "a device calls, is heard and gets its answer" {
+    provide { Serving, std.sys.Net.Live } {
+        let .Open { listener } = listen_on(0) else { assert false
+            return }
+        assert listen_on(listener.port.to_i64()) == .Taken
+        let device = Caller { fd: std.os.into_raw(std.sys.Net.connect(std.sys.SocketAddr.localhost(listener.port), .None)?), host: "" }
+        listener.wait([], [], .None, 2.0)
+        let .Some(caller) = listener.accept() else { assert false
+            return }
+        assert caller.host == "127.0.0.1"
+        assert listener.accept() is .None
+        assert caller.read() == .Nothing
+        assert device.write(std.bytes.of_str("hello")) == 5
+        listener.wait([caller.clone()], [], .None, 2.0)
+        assert caller.read() == .Bytes { bytes: std.bytes.of_str("hello") }
+        assert caller.write(std.bytes.of_str("xhi"), 1) == 2
+        caller.finish()
+        assert device.read() == .Bytes { bytes: std.bytes.of_str("hi") }
+        assert device.read() == .Gone
+        device.hang_up()
+        listener.wait([caller.clone()], [], .None, 2.0)
+        assert caller.read() == .Gone
+        caller.hang_up()
+        listener.end()
+    }
+}

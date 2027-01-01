@@ -1,0 +1,50 @@
+/// What this Mac is called, and the number that is its own.
+namespace mac_system
+
+pub shareable extern service Names {
+    @objc_class("NSHost") fn cls() -> objc.ObjcClass
+    @objc("currentHost") fn current(c: objc.ObjcClass) -> mac.Obj
+    @objc("name") fn name(h: mac.Obj) -> Option<mac.Obj>
+    @objc("localizedName") fn shown(h: mac.Obj) -> Option<mac.Obj>
+    fn local(store: u64) -> Option<mac.Obj> = "SCDynamicStoreCopyLocalHostName"
+    fn road(allocator: u64, @ptr to: [u8]) -> Option<mac.Obj> = "SCNetworkReachabilityCreateWithAddress"
+    fn road_flags(road: mac.Obj, mut flags: u32) -> bool = "SCNetworkReachabilityGetFlags"
+}
+
+/// The UUID of this Mac's board. It must never leave the Mac: send `license.device_id` of it.
+pub fn hardware_id() -> Option<str> needs { Registry, Basic } {
+    mac.pooled({ || {
+        let board = first_service(c"IOPlatformExpertDevice")
+        if board == 0 { return .None }
+        let id = taken_text(property_of(board, "IOPlatformUUID"))
+        let _ = Registry.release(board)
+        if id == "" { .None } else { .Some(id) }
+    } })
+}
+
+/// The name the network has for this Mac. It may ask the network, so it belongs on a worker.
+pub fn network_name() -> Option<str> needs { Names, Basic } { some_text(mac.pooled({ || mac.str_of(Names.name(Names.current(Names.cls()))) })) }
+
+/// The name the person gave this Mac in System Settings, Sharing.
+pub fn computer_name() -> Option<str> needs { Names, Basic } { some_text(mac.pooled({ || mac.str_of(Names.shown(Names.current(Names.cls()))) })) }
+
+/// The name other devices find it by; ".local" goes after it.
+pub fn local_name() -> Option<str> needs { Names, Basic } { some_text(mac.pooled({ || taken_text(Names.local(0)) })) }
+
+priv fn some_text(move text: str) -> Option<str> { if text == "" { .None } else { .Some(text) } }
+
+/// Whether the Mac has a way to the internet now. A way is no promise that a server answers.
+pub fn is_online() -> bool needs { Names, mac.Value } {
+    // The address 0.0.0.0 stands for the way to everywhere: `struct sockaddr_in`, 16 bytes, AF_INET.
+    let anywhere: Vec<u8> = [0u8 for _ in 0..16]
+    anywhere[0] = 16
+    anywhere[1] = 2
+    let .Some(road) = Names.road(0, anywhere) else { return false }
+    let flags = 0u32
+    let known = Names.road_flags(road, mut flags)
+    mac.Value.release(road)
+    known && is_open(flags)
+}
+
+/// 2 is reachable; 4 is that something must be connected first, such as a modem.
+priv fn is_open(flags: u32) -> bool { flags & 2 != 0 && flags & 4 == 0 }

@@ -1,0 +1,158 @@
+/// Settings that a tweak holds while it is on. What they were is on disk before anything changes,
+/// with a script that puts all of it back, and a small helper runs that script when Perch ends
+/// without doing so itself.
+namespace mac_system
+
+/// A setting that is held.
+@derive(Eq, Show)
+pub struct Held {
+    pub id: str
+    pub domain: str
+    pub key: str
+    pub this_mac: bool
+    /// None when it was not set before.
+    pub original: Option<Setting>
+    pub value: Setting
+    /// A program to start again after the change, such as "Dock".
+    pub restart: Option<str>
+}
+
+/// All that is held. One worker at a time has it: move it there and take it back.
+pub struct Keeper {
+    /// Perch's own folder.
+    priv folder: str
+    priv held: Vec<Held>
+    /// Shell lines that undo a change that is not a setting.
+    priv undo: Vec<str>
+    priv guarded: bool
+}
+
+pub layer Keeping = { Reading, Tasks, mac.Pipe, Processes, std.sys.SystemProcess, std.sys.SystemFs }
+
+/// Reads what an earlier run still held. `undo` are the shell lines saved under `tweaks.undo`.
+pub fn Keeper.load(folder: str, undo: [str]) -> Keeper needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$folder/$LIST") catch { _ => "" }
+    Keeper { folder: folder.clone(), held: held_in(text), undo: undo.to_vec(), guarded: false }
+}
+
+priv const LIST: str = "defaults-restore.json"
+priv const SCRIPT: str = "tweaks-restore.sh"
+
+pub fn Keeper.holds(k: Keeper, id: str) -> bool { k.held.any({ h => h.id == id }) }
+
+/// Sets a setting for the tweak `id` and remembers what it was. Calling it again changes nothing.
+/// Waits, so it belongs on a worker.
+pub fn Keeper.hold(mut k: Keeper, id: str, domain: str, key: str, value: Setting, this_mac: bool = false, restart: Option<str> = .None) needs { Keeping } {
+    let now = read_setting(domain, key, this_mac)
+    if !note_held(mut k, Held { id: id.clone(), domain: domain.clone(), key: key.clone(), this_mac, original: now, value: value.clone(), restart: restart.clone() }) { return }
+    // What it was is safe before it changes.
+    k.save()
+    let _ = write_setting(domain, key, .Some(value.clone()), this_mac)
+    if restart is .Some(name) { restart_program(name) }
+}
+
+/// Takes a wish into the list; `h.original` is what is set now. Tells whether to write it.
+priv fn note_held(mut k: Keeper, h: Held) -> bool {
+    for i: u64 in 0..k.held.len() {
+        if k.held[i].id != h.id { continue }
+        // After a crash the helper put the old value back while the entry stayed: it is written again.
+        if k.held[i].value == h.value && h.original == .Some(h.value.clone()) { return false }
+        k.held[i].value = h.value.clone()
+        return true
+    }
+    k.held.push(h.clone())
+    true
+}
+
+/// Puts the setting back as it was, unless it was changed by hand since. Waits, so it belongs on
+/// a worker.
+pub fn Keeper.release(mut k: Keeper, id: str) needs { Keeping } {
+    let .Some(h) = take_held(mut k, id) else { return }
+    k.save()
+    if !still_ours(h, read_setting(h.domain, h.key, h.this_mac)) { return }
+    let _ = write_setting(h.domain, h.key, h.original, h.this_mac)
+    if h.restart is .Some(name) { restart_program(name) }
+}
+
+priv fn take_held(mut k: Keeper, id: str) -> Option<Held> {
+    for i: u64 in 0..k.held.len() { if k.held[i].id == id { return .Some(k.held.remove(i) catch { _ => return .None }) } }
+    .None
+}
+
+priv fn still_ours(h: Held, now: Option<Setting>) -> bool { now is .None || now == .Some(h.value.clone()) }
+
+/// Everything back as it was, for when Perch quits. Perch then also forgets its `tweaks.undo`.
+pub fn Keeper.release_all(mut k: Keeper) needs { Keeping } {
+    for id in k.held.map({ h => h.id.clone() }) { k.release(id) }
+    k.undo = []
+    remove(k.script())
+}
+
+/// Makes sure the helper waits on this run of Perch while anything is held.
+pub fn Keeper.arm(mut k: Keeper) needs { Keeping } { if !k.is_empty() { k.write_script() } }
+
+/// Whether nothing is held at all.
+pub fn Keeper.is_empty(k: Keeper) -> bool { k.held.is_empty() && k.undo.is_empty() }
+priv fn Keeper.script(k: Keeper) -> str { "${k.folder}/$SCRIPT" }
+
+priv fn remove(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) catch { _ => () } }
+
+priv fn Keeper.save(mut k: Keeper) needs { Keeping } {
+    std.sys.Fs.make_dir_all(k.folder) catch { _ => () }
+    let list = "${k.folder}/$LIST"
+    if k.held.is_empty() { remove(list) } else { std.sys.Fs.write_atomic(list, std.bytes.of_str(held_text(k.held))) catch { _ => () } }
+    k.write_script()
+}
+
+priv fn Keeper.write_script(mut k: Keeper) needs { Keeping } {
+    if k.is_empty() { remove(k.script())
+        return }
+    let text = undo_script(k.held, k.undo)
+    std.sys.Fs.write_atomic(k.script(), std.bytes.of_str(text)) catch { _ => () }
+    if !k.guarded { k.guarded = guard("perch-tweaks-watchdog", TWEAKS_GUARD, k.script(), "/usr/bin:/bin:/usr/sbin:/sbin") }
+}
+
+/// Waits for Perch to end. If the lines are still there then, Perch did not quit normally.
+pub const TWEAKS_GUARD: str = "pid=\"$$1\"\nscript=\"$$2\"\nwhile kill -0 \"$$pid\" 2>/dev/null; do sleep 2; done\n[ -f \"$$script\" ] || exit 0\n/bin/sh \"$$script\"\nrm -f \"$$script\"\nexit 0"
+
+/// Starts a shell helper that outlives Perch. It gets Perch's process id as `$$1` and `file` as
+/// `$$2`, and nothing of Perch's surroundings but `path` to find its tools. False when it did not start.
+pub fn guard(name: str, script: str, file: str, path: str) -> bool needs { Tasks, mac.Pipe, Basic, Processes } {
+    let how = Start {
+        program: "/bin/sh"
+        args: ["-c", script.clone(), name.clone(), "${own_pid()}", file.clone()]
+        environment: [("PATH", path.clone())]
+        only: true
+    }
+    match start_child(how) {
+        .Ok { value } => { value.end()
+            true }
+        .Err { .. } => false
+    }
+}
+
+/// Text made safe to give to a shell as one word.
+pub fn shell_quoted(text: str) -> str { "'${std.text.replace(text, "'", "'\\''")}'" }
+
+/// The lines that put everything back: the settings, the other changes, then the programs to
+/// start again.
+pub fn undo_script(held: [Held], undo: [str]) -> str {
+    let lines: Vec<str> = [undo_line(h) for h in held]
+    let others = undo.to_vec()
+    others.sort()
+    lines.append_cloned(others)
+    let names: Vec<str> = []
+    for h in held { if h.restart is .Some(name) && !names.contains(name) { names.push(name.clone()) } }
+    names.sort()
+    for name in names { lines.push("killall ${shell_quoted(name)} 2>/dev/null") }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn undo_line(h: Held) -> str {
+    let place = "${shell_quoted(h.domain)} ${shell_quoted(h.key)}"
+    let host = if h.this_mac { "-currentHost " } else { "" }
+    match h.original {
+        .Some(was) => "defaults ${host}write $place ${std.text.join(setting_words(was).map({ w => shell_quoted(w) }), " ")}"
+        .None => "defaults ${host}delete $place 2>/dev/null"
+    }
+}

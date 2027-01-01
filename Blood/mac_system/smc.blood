@@ -1,0 +1,117 @@
+/// A read-only client of the System Management Controller, for temperature and fan sensors. Macs
+/// that do not report them simply give nothing.
+namespace mac_system
+
+priv const BLOCK: u64 = 80
+priv const READ: u8 = 5
+priv const KEY_AT: u8 = 8
+priv const ABOUT: u8 = 9
+/// The controller's one entry point; the command byte says what to do.
+priv const ENTRY: u32 = 2
+priv const MOST_KEYS: u64 = 6000
+priv const MOST_SENSORS: u64 = 32
+
+/// A connection to the controller. End it with `close`.
+@derive(Copy, Eq)
+pub struct Smc { priv connection: u32 }
+
+/// Opens the controller, or gives nothing on a Mac without one.
+pub fn Smc.open() -> Option<Smc> needs { Registry, Machine, Memory } {
+    let connection = open_service(c"AppleSMC", 0)
+    if connection == 0 { .None } else { .Some(Smc { connection }) }
+}
+
+pub fn Smc.close(s: Smc) needs { Registry } { let _ = Registry.close(s.connection) }
+
+/// The four letters of a key as the number the controller knows it by.
+priv fn key_code(text: str) -> u32 {
+    let out = 0u32
+    for i: u64 in 0..std.num.min(text.len(), 4) { out = out << 8 | text.byte(i).to_u32() }
+    out
+}
+
+priv fn key_text(code: u32) -> str {
+    let letters: Vec<u8> = [(code >> 24 & 255).to_u8(), (code >> 16 & 255).to_u8(), (code >> 8 & 255).to_u8(), (code & 255).to_u8()]
+    std.text.from_utf8(letters) catch { _ => "" }
+}
+
+/// The question to the controller: 80 bytes with each field at its own offset.
+priv fn block_of(key: u32, command: u8, size: u32, index: u32) -> Vec<u8> {
+    let out: Vec<u8> = [0u8 for _ in 0..BLOCK]
+    for (at, value) in [(0u64, key), (28u64, size), (44u64, index)] {
+        for i: u64 in 0..4 { out[at + i] = (value >> (8 * i).to_u32() & 255).to_u8() }
+    }
+    out[42] = command
+    out
+}
+
+priv fn Smc.ask(s: Smc, key: u32, command: u8, size: u32, index: u32) -> Option<Vec<u8>> needs { Registry } {
+    let out: Vec<u8> = [0u8 for _ in 0..BLOCK]
+    let filled = BLOCK
+    if Registry.call(s.connection, ENTRY, block_of(key, command, size, index), BLOCK, mut out, mut filled) != 0 { return .None }
+    if out[40] == 0 { .Some(out) } else { .None }
+}
+
+priv fn high_first(bytes: [u8], count: u64) -> u32 {
+    let out = 0u32
+    for i: u64 in 0..count { out = out << 8 | bytes[i].to_u32() }
+    out
+}
+
+/// A sensor's bytes as a number, for the encodings the sensors use.
+pub fn sensor_value(kind: str, bytes: [u8]) -> Option<f64> {
+    let count = bytes.len()
+    match kind {
+        "flt " => if count >= 4 { .Some(std.f32.from_bits(u32_at(bytes, 0)).to_f64()) } else { .None }
+        "sp78" => if count >= 2 {
+            let raw = high_first(bytes, 2).to_f64()
+            .Some((if raw >= 32768.0 { raw - 65536.0 } else { raw }) / 256.0)
+        } else { .None }
+        "fpe2" => if count >= 2 { .Some(high_first(bytes, 2).to_f64() / 4.0) } else { .None }
+        "ui8 " => if count >= 1 { .Some(bytes[0].to_f64()) } else { .None }
+        "ui16" => if count >= 2 { .Some(high_first(bytes, 2).to_f64()) } else { .None }
+        "ui32" => if count >= 4 { .Some(high_first(bytes, 4).to_f64()) } else { .None }
+        _ => .None
+    }
+}
+
+/// What the sensor `key` says now.
+pub fn Smc.value(s: Smc, key: str) -> Option<f64> needs { Registry } {
+    let code = key_code(key)
+    let .Some(about) = s.ask(code, ABOUT, 0, 0) else { return .None }
+    let size = u32_at(about, 28)
+    if size == 0 || size > 32 { return .None }
+    let .Some(data) = s.ask(code, READ, size, 0) else { return .None }
+    sensor_value(key_text(u32_at(about, 32)), data.slice(48, 48 + size.to_u64()))
+}
+
+/// Readings outside this range come from sensors that are off or broken.
+pub fn sane_heat(degrees: f64) -> bool { degrees > 15.0 && degrees < 125.0 }
+
+priv fn about_processor(key: str) -> bool {
+    key.starts_with("Tp") || key.starts_with("Te") || match key { "TC0P" | "TC0D" | "TC0E" | "TC0F" => true, _ => false }
+}
+
+/// The processor's temperature sensors. Their names differ from chip to chip, so every key is listed
+/// once. That takes a while, so it belongs on a worker.
+pub fn Smc.heat_keys(s: Smc) -> Vec<str> needs { Registry } {
+    let all = s.value("#KEY") ?? 0.0
+    let count = if all > 0.0 { std.num.min(all, MOST_KEYS.to_f64()).to_u64() } else { 0 }
+    let out: Vec<str> = []
+    for index in 0..count {
+        let .Some(block) = s.ask(0, KEY_AT, 0, index.to_u32()) else { continue }
+        let key = key_text(u32_at(block, 0))
+        if !about_processor(key) { continue }
+        if s.value(key) is .Some(now) && sane_heat(now) { out.push(move key) }
+        if out.len() >= MOST_SENSORS { break }
+    }
+    out
+}
+
+/// The mean of the sensors that answer sensibly, in degrees Celsius.
+pub fn mean_heat(readings: [f64]) -> Option<f64> {
+    let sum = 0.0
+    let count: f64 = 0.0
+    for one in readings { if sane_heat(one) { sum += one; count += 1.0 } }
+    if count == 0.0 { .None } else { .Some(sum / count) }
+}

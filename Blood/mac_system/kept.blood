@@ -1,0 +1,66 @@
+/// The list of held settings as text. The same shape as the Swift Perch wrote, so that an update
+/// in the middle of a held tweak still knows what to put back.
+namespace mac_system
+
+pub fn held_text(held: [Held]) -> str {
+    "[${std.text.join([held_entry(h) for h in held], ",")}]"
+}
+
+priv fn quoted_json(text: str) -> str { std.json.encode(text) }
+
+priv fn held_entry(h: Held) -> str {
+    let parts: Vec<str> = [
+        "\"id\":${quoted_json(h.id)}", "\"domain\":${quoted_json(h.domain)}", "\"key\":${quoted_json(h.key)}",
+        "\"currentHost\":${h.this_mac}", "\"value\":${setting_text(h.value)}",
+    ]
+    if h.original is .Some(was) { parts.push("\"original\":${setting_text(was)}") }
+    if h.restart is .Some(name) { parts.push("\"restart\":${quoted_json(name)}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+priv fn setting_text(v: Setting) -> str {
+    let (name, value) = match v {
+        .Flag(on) => ("bool", "$on")
+        .Whole(value) => ("int", "$value")
+        .Number(value) => ("double", "$value")
+        .Word(text) => ("string", quoted_json(text))
+        .Words(texts) => ("strings", "[${std.text.join([quoted_json(t) for t in texts], ",")}]")
+    }
+    "{\"$name\":{\"_0\":$value}}"
+}
+
+/// The held settings in a saved text. A text that is not whole gives none.
+pub fn held_in(text: str) -> Vec<Held> {
+    let doc = std.json.Doc.parse(text) catch { _ => return [] }
+    let root = doc.root()
+    let out: Vec<Held> = []
+    for i: u64 in 0..root.len() {
+        let .Some(one) = root.at(i) else { return [] }
+        let .Some(h) = held_from(one) else { return [] }
+        out.push(h)
+    }
+    out
+}
+
+priv fn held_from(n: std.json.DocNode) -> Option<Held> {
+    .Some(Held {
+        id: n.get("id")?.as_str()?
+        domain: n.get("domain")?.as_str()?
+        key: n.get("key")?.as_str()?
+        this_mac: n.get("currentHost")?.as_bool()?
+        original: match n.get("original") { .Some(o) => setting_from(o), .None => .None }
+        value: setting_from(n.get("value")?)?
+        restart: match n.get("restart") { .Some(r) => r.as_str(), .None => .None }
+    })
+}
+
+priv fn setting_from(n: std.json.DocNode) -> Option<Setting> {
+    if n.get("bool") is .Some(v) { return .Some(.Flag { on: v.get("_0")?.as_bool()? }) }
+    if n.get("int") is .Some(v) { return .Some(.Whole { value: v.get("_0")?.as_i64()? }) }
+    if n.get("double") is .Some(v) { return .Some(.Number { value: v.get("_0")?.as_f64()? }) }
+    if n.get("string") is .Some(v) { return .Some(.Word { text: v.get("_0")?.as_str()? }) }
+    let list = n.get("strings")?.get("_0")?
+    let texts: Vec<str> = []
+    for i: u64 in 0..list.len() { texts.push(list.at(i)?.as_str()?) }
+    .Some(.Words { texts })
+}

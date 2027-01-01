@@ -1,0 +1,126 @@
+/// All the readings of the monitor at one moment.
+namespace mac_system
+
+/// What the Mac does now. Numbers that a Mac does not tell are None.
+@derive(Eq, Show)
+pub struct Snapshot {
+    /// From 0 to 1: all cores together, and each.
+    pub cpu: f64 = 0.0
+    pub cores: Vec<f64> = []
+    /// Bytes.
+    pub memory_used: u64 = 0
+    pub memory_total: u64 = 0
+    pub gpu: Option<f64> = .None
+    /// Degrees Celsius.
+    pub temperature: Option<f64> = .None
+    /// Turns each minute of each fan, and the most the first one does.
+    pub fans: Vec<f64> = []
+    pub fan_most: f64 = 0.0
+    /// 0 nominal, 1 fair, 2 serious, 3 critical.
+    pub thermal: i64 = 0
+    /// Bytes on the disk with the home folder.
+    pub disk_free: i64 = 0
+    pub disk_total: i64 = 0
+    pub power: Option<Power> = .None
+    pub flow: Flow = Flow {}
+    /// The apps that hold the most memory, and that work the most.
+    pub top_memory: Vec<AppLoad> = []
+    pub top_work: Vec<AppLoad> = []
+}
+
+/// The sensors, looked for once: listing them takes a while.
+@derive(Eq)
+priv struct Sensors { smc: Option<Smc> = .None, heat: Vec<str> = [], fans: i64 = 0, fan_most: f64 = 0.0 }
+
+/// What one reading needs of the one before. Give it to a worker with each call and take it back
+/// with the answer; end it with `Sampler.end`.
+@derive(Eq)
+pub struct Sampler {
+    priv host: u32 = 0
+    priv ticks: Ticks = Ticks {}
+    priv carried: Carried = Carried {}
+    priv sensors: Option<Sensors> = .None
+    priv use: AppUse = AppUse {}
+    priv tick: f64 = 0.0
+    priv count: u64 = 0
+    priv last: Snapshot = Snapshot {}
+}
+
+/// For any worker.
+pub layer Sensing = { Basic, Machine, Registry, Batteries, Processes, Urls, std.sys.Clock.Live }
+
+pub fn sampler() -> Sampler needs { Sensing } {
+    Sampler { host: host_port(), tick: kernel_tick(), last: Snapshot { memory_total: memory_total() } }
+}
+
+/// Every how many readings the disk and the battery are asked: they change slowly.
+priv const SLOW: u64 = 8
+
+/// Takes one reading. Rates count from the reading before, so the first one has none. `apps` are
+/// the names and paths of the open apps; without them the apps' numbers stay as they were.
+/// The first call looks for the sensors and takes longer. For a worker.
+pub fn Sampler.sample(mut s: Sampler, apps: [(str, str)]) -> Snapshot needs { Sensing } {
+    mac.pooled({ || s.read_fast() })
+    s.read_sensors()
+    if s.count % SLOW == 0 { mac.pooled({ || s.read_slow() }) }
+    if !apps.is_empty() { s.read_apps(apps) }
+    s.count += 1
+    s.last.clone()
+}
+
+priv fn seconds_now() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1e9 }
+
+pub fn Sampler.read_fast(mut s: Sampler) needs { Sensing } {
+    let ticks = read_ticks(s.host)
+    let busy = busy_between(s.ticks, ticks)
+    s.ticks = ticks
+    s.last.cpu = busy.total
+    s.last.cores = busy.cores
+    s.last.memory_used = read_memory_used(s.host)
+    s.last.gpu = gpu_load()
+    s.last.thermal = thermal_state()
+    let now = carried(interfaces(), seconds_now())
+    s.last.flow = flow_between(s.carried, now)
+    s.carried = now
+}
+
+priv fn find_sensors() -> Sensors needs { Registry, Machine, Memory } {
+    let .Some(smc) = Smc.open() else { return Sensors {} }
+    let fans = smc.value("FNum") ?? 0.0
+    Sensors {
+        smc: .Some(smc)
+        heat: smc.heat_keys()
+        // No Mac has more than a few fans; a broken answer must not keep the worker here.
+        fans: std.num.clamp(fans, 0.0, 16.0).to_i64()
+        fan_most: if fans > 0.0 { smc.value("F0Mx") ?? 0.0 } else { 0.0 }
+    }
+}
+
+pub fn Sampler.read_sensors(mut s: Sampler) needs { Sensing } {
+    if s.sensors is .None { s.sensors = .Some(find_sensors()) }
+    let .Some(found) = s.sensors.clone() else { return }
+    let .Some(smc) = found.smc else { return }
+    s.last.temperature = mean_heat([v for key in found.heat if smc.value(key) is .Some(v)])
+    s.last.fans = [v for i in 0..found.fans if smc.value("F${i}Ac") is .Some(v)]
+    s.last.fan_most = found.fan_most
+}
+
+pub fn Sampler.read_slow(mut s: Sampler) needs { Sensing } {
+    let disk = space_at(home_folder())
+    s.last.disk_free = disk.important ?? 0
+    s.last.disk_total = disk.total ?? 0
+    s.last.power = read_power()
+}
+
+pub fn Sampler.read_apps(mut s: Sampler, apps: [(str, str)]) needs { Sensing } {
+    let use = read_app_use(apps, seconds_now())
+    s.last.top_memory = top_memory(apps, use)
+    if top_work(apps, s.use, use, s.tick) is .Some(work) { s.last.top_work = work }
+    s.use = use
+}
+
+/// Closes the connection to the sensors.
+pub fn Sampler.end(mut s: Sampler) needs { Registry } {
+    if s.sensors is .Some(found) && found.smc is .Some(smc) { smc.close() }
+    s.sensors = .None
+}

@@ -1,0 +1,63 @@
+/// The registry of hardware, and the drivers that answer through it.
+namespace mac_system
+
+pub shareable extern service Registry {
+    fn matching(name: std.ffi.CStr) -> Option<mac.Obj> = "IOServiceMatching"
+    fn service(port: u32, matching: mac.Obj) -> u32 = "IOServiceGetMatchingService"
+    fn services(port: u32, matching: mac.Obj, mut list: u32) -> i32 = "IOServiceGetMatchingServices"
+    fn next(list: u32) -> u32 = "IOIteratorNext"
+    fn release(entry: u32) -> i32 = "IOObjectRelease"
+    fn property(entry: u32, key: mac.Obj, allocator: Option<mac.Obj>, options: u32) -> Option<mac.Obj> = "IORegistryEntryCreateCFProperty"
+    fn properties(entry: u32, mut out: Option<mac.Obj>, allocator: Option<mac.Obj>, options: u32) -> i32 = "IORegistryEntryCreateCFProperties"
+    fn open(service: u32, task: u32, kind: u32, mut connection: u32) -> i32 = "IOServiceOpen"
+    fn close(connection: u32) -> i32 = "IOServiceClose"
+    fn call(connection: u32, selector: u32, @ptr input: [u8], input_size: u64, @ptr mut output: [u8], mut output_size: u64) -> i32 = "IOConnectCallStructMethod"
+    fn set_parameter(connection: u32, key: mac.Obj, mut value: u32, size: u32) -> i32 = "IOHIDSetParameter"
+}
+
+/// The first driver of a class, or 0. Whoever gets one releases it.
+priv fn first_service(name: std.ffi.CStr) -> u32 needs { Registry } {
+    // Asking takes the matching table over, so there is nothing to release.
+    match Registry.matching(name) { .Some(table) => Registry.service(0, table), .None => 0 }
+}
+
+/// Opens a driver for calls, or 0. End it with `Registry.close`.
+priv fn open_service(name: std.ffi.CStr, kind: u32) -> u32 needs { Registry, Machine, Memory } {
+    let service = first_service(name)
+    if service == 0 { return 0 }
+    let connection = 0u32
+    let said = Registry.open(service, own_task(), kind, mut connection)
+    let _ = Registry.release(service)
+    if said == 0 { connection } else { 0 }
+}
+
+/// One property of a driver. The caller releases it.
+priv fn property_of(entry: u32, key: str) -> Option<mac.Obj> needs { Registry, mac.Text } {
+    let .Some(name) = mac.ns(key) else { return .None }
+    Registry.property(entry, name, .None, 0)
+}
+
+/// How busy the graphics processor is, from 0 to 1. None when no driver tells.
+pub fn gpu_load() -> Option<f64> needs { Registry, Basic } {
+    mac.pooled({ || busiest_gpu() })
+}
+
+priv fn busiest_gpu() -> Option<f64> needs { Registry, Basic } {
+    let .Some(table) = Registry.matching(c"IOAccelerator") else { return .None }
+    let list = 0u32
+    if Registry.services(0, table, mut list) != 0 { return .None }
+    let best: Option<f64> = .None
+    loop {
+        let one = Registry.next(list)
+        if one == 0 { break }
+        if property_of(one, "PerformanceStatistics") is .Some(facts) {
+            if entry_real(.Some(facts), "Device Utilization %") is .Some(percent) {
+                best = .Some(std.num.max(best ?? 0.0, std.num.min(percent / 100.0, 1.0)))
+            }
+            mac.Value.release(facts)
+        }
+        let _ = Registry.release(one)
+    }
+    let _ = Registry.release(list)
+    best
+}

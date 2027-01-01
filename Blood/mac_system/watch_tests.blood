@@ -1,0 +1,39 @@
+namespace mac_system
+
+@target(os: "macos")
+test "a change in a folder and in a tree is told, and not after the end" {
+    provide { Basic, Urls, Watching, mac.Pipe, mac.Queue, std.Unsafe, std.sys.SystemFs } {
+        let folder = "${temporary_folder()}/perch-watch-test"
+        std.sys.Fs.remove_tree(folder) catch { _ => () }
+        std.sys.Fs.make_dir_all("${folder}/in") catch { _ => return }
+        let box = mac.Inbox.open() catch { _ => return }
+        let trees = mac.Inbox.open() catch { _ => return }
+        let .Some(one) = watch_folder(folder, box, 5) else { assert false
+            return }
+        let .Some(all) = watch_tree([folder.clone()], trees, 6, 0.05) else { assert false
+            return }
+        std.sys.Fs.write("${folder}/new", [1]) catch { _ => return }
+        assert heard_within(box) == .Some(5)
+        assert heard_within(trees) == .Some(6)
+        one.end()
+        all.end()
+        mac.let_run(0.1)
+        for _ in 0..50 { if box.take() is .None { break } }
+        std.sys.Fs.write("${folder}/newer", [1]) catch { _ => return }
+        mac.let_run(0.2)
+        assert box.take() is .None
+        assert watch_folder("${folder}/none", box, 7) is .None
+        std.sys.Fs.remove_tree(folder) catch { _ => () }
+        box.close()
+        trees.close()
+    }
+}
+
+/// The mark of the next note, waited for at most four seconds.
+priv fn heard_within(box: mac.Inbox) -> Option<u32> needs { mac.Pipe, mac.Queue, std.Unsafe } {
+    for _ in 0..200 {
+        if box.take() is .Some(note) { return .Some(note.tag) }
+        mac.let_run(0.02)
+    }
+    .None
+}

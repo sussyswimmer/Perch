@@ -1,0 +1,41 @@
+namespace mac_system
+
+@target(os: "macos")
+test "a helper hears, answers and quits when the pipe closes" {
+    provide { Tasks, mac.Pipe, Basic, mac.Queue, std.sys.Clock.Live } {
+        let got = start_child(Start { program: "/bin/cat", feed: true, answers: true })
+        let .Ok { value: cat } = got else { assert false
+            return }
+        assert cat.pid > 1 && cat.runs() && cat.ended() is .None
+        assert cat.hear() is .Some(nothing) && nothing.is_empty()
+        assert cat.tell(std.bytes.of_str("hello\n"))
+        let heard: Vec<u8> = []
+        for _ in 0..200 {
+            if cat.hear() is .Some(more) { heard.append_cloned(more) }
+            if heard.len() >= 6 { break }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        assert heard == std.bytes.of_str("hello\n")
+        cat.hang_up()
+        for _ in 0..200 { if cat.runs() { std.sys.Clock.sleep(std.time.millis(10)) } }
+        assert cat.ended() == .Some(0)
+        assert !cat.tell(std.bytes.of_str("more\n"))
+        cat.end()
+    }
+}
+
+@target(os: "macos")
+test "a program that cannot start says why, and names reach it" {
+    provide { Tasks, mac.Pipe, Basic, std.sys.Clock.Live } {
+        let bad = start_child(Start { program: "/nowhere/tool" })
+        assert bad is .Err { error } && error != ""
+        let how = Start {
+            program: "/bin/sh", args: ["-c", "printf '%s|%s' \"$$MINE\" \"$${HOME:+home}\""], environment: [("MINE", "x y")], answers: true,
+        }
+        let .Ok { value: told } = start_child(how) else { assert false
+            return }
+        for _ in 0..200 { if told.runs() { std.sys.Clock.sleep(std.time.millis(10)) } }
+        assert told.hear() == .Some(std.bytes.of_str("x y|home"))
+        told.end()
+    }
+}

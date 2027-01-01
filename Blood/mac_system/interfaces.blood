@@ -1,0 +1,139 @@
+/// The network interfaces of this Mac: their addresses and what they carried.
+namespace mac_system
+
+/// One entry of the system's list. An interface has one entry for each address and one for its link.
+@derive(Eq, Show)
+pub struct Interface {
+    pub name: str
+    pub up: bool = false
+    /// True for the Mac's own loopback, which nobody else can reach.
+    pub own: bool = false
+    /// An address such as `192.168.1.20`, for the entries that carry one.
+    pub address: str = ""
+    pub link: bool = false
+    /// Bytes received and sent so far, for link entries. 32 bits wide: they roll over.
+    pub received: u32 = 0
+    pub sent: u32 = 0
+}
+
+priv const UP: u32 = 1
+priv const LOOPBACK: u32 = 8
+priv const INET: u64 = 2
+
+/// Where each system keeps the family of an address, which family means "link", and where the
+/// counters of a link begin. Linux is here so that the walk over the list is tested there too.
+@derive(Copy)
+priv struct Shape { family_at: u64, family_wide: u64, link: u64, received_at: u64, sent_at: u64 }
+
+priv fn shape(os: std.os.Os) -> Shape {
+    if os == .Linux { Shape { family_at: 0, family_wide: 2, link: 17, received_at: 8, sent_at: 12 } }
+    else { Shape { family_at: 1, family_wide: 1, link: 18, received_at: 40, sent_at: 44 } }
+}
+
+priv fn four(bytes: [u8], at: u64) -> str {
+    if at + 4 > bytes.len() { return "" }
+    "${bytes[at]}.${bytes[at + 1]}.${bytes[at + 2]}.${bytes[at + 3]}"
+}
+
+/// One entry of the list, from its 56 bytes.
+priv fn interface_of(entry: [u8], how: Shape) -> Interface needs { Memory } {
+    let flags = u32_at(entry, 16)
+    let out = Interface { name: text_at(whole_at(entry, 8, 8), 64), up: flags & UP != 0, own: flags & LOOPBACK != 0 }
+    let address = bytes_at(whole_at(entry, 24, 8), 8)
+    let family = whole_at(address, how.family_at, how.family_wide)
+    if address.is_empty() { return out }
+    if family == INET { out.address = four(address, 4) }
+    if family == how.link {
+        let counters = bytes_at(whole_at(entry, 48, 8), 48)
+        out.link = !counters.is_empty()
+        out.received = u32_at(counters, how.received_at)
+        out.sent = u32_at(counters, how.sent_at)
+    }
+    out
+}
+
+/// Every interface, in the system's order.
+pub fn interfaces() -> Vec<Interface> needs { Machine, Memory } {
+    let first = 0u64
+    if Machine.interfaces(mut first) != 0 { return [] }
+    let how = shape(std.os.target())
+    let out: Vec<Interface> = []
+    let at = first
+    loop {
+        if at == 0 { break }
+        let entry = bytes_at(at, 56)
+        out.push(interface_of(entry, how))
+        at = whole_at(entry, 0, 8)
+    }
+    Machine.end_interfaces(first)
+    out
+}
+
+/// The address others on the local network reach this Mac at: that of `en0`, else the last one of
+/// the `en` interfaces that are up. Empty when there is none.
+pub fn local_address(list: [Interface]) -> str {
+    let found = ""
+    for one in list {
+        if one.address == "" || !one.up || one.own || !one.name.starts_with("en") { continue }
+        found = one.address.clone()
+        if one.name == "en0" { break }
+    }
+    found
+}
+
+/// The address the launcher shows: `en0`, else the first `en` interface by name, else the first by
+/// name of any kind but the Mac's own.
+pub fn shown_address(list: [Interface]) -> str {
+    let firsts: std.BTreeMap<str, str> = std.BTreeMap.new()
+    for one in list {
+        if one.address == "" || !one.up || one.own || firsts.contains(one.name) { continue }
+        firsts.insert(one.name.clone(), one.address.clone())
+    }
+    if firsts.get_cloned("en0") is .Some(main) { return main }
+    let any = ""
+    for (name, address) in firsts.entries_cloned() {
+        if name.starts_with("en") { return address.clone() }
+        if any == "" { any = address.clone() }
+    }
+    any
+}
+
+/// The counters of the physical links at one moment, by name. A VPN tunnel is left out: it would
+/// count the same bytes twice.
+@derive(Eq, Show)
+pub struct Carried {
+    /// Seconds of a clock that never goes back.
+    pub at: f64 = 0.0
+    pub links: Vec<(str, u32, u32)> = []
+}
+
+pub fn carried(list: [Interface], at: f64) -> Carried {
+    let out = Carried { at }
+    for one in list {
+        if one.link && (one.name.starts_with("en") || one.name.starts_with("pdp_ip")) {
+            out.links.push((one.name.clone(), one.received, one.sent))
+        }
+    }
+    out
+}
+
+/// Bytes each second, in and out.
+@derive(Copy, Eq, Show)
+pub struct Flow { pub down: f64 = 0.0, pub up: f64 = 0.0 }
+
+/// The network's speed between two readings. None yet on the first one, or when they are too close.
+pub fn flow_between(old: Carried, new: Carried) -> Flow {
+    let elapsed = new.at - old.at
+    if old.links.is_empty() || elapsed <= 0.2 { return Flow {} }
+    let down: u64 = 0
+    let up: u64 = 0
+    for (name, received, sent) in new.links {
+        for (was, before_in, before_out) in old.links {
+            if name != was { continue }
+            down += received.wrapping_sub(before_in).to_u64()
+            up += sent.wrapping_sub(before_out).to_u64()
+            break
+        }
+    }
+    Flow { down: down.to_f64() / elapsed, up: up.to_f64() / elapsed }
+}

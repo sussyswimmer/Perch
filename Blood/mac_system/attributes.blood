@@ -1,0 +1,53 @@
+/// The notes macOS hangs on a file beside its bytes.
+namespace mac_system
+
+pub shareable extern service Attributes {
+    fn size(@ptr path: [u8], @ptr name: [u8], out: u64, count: std.ffi.CSize, at: u32, how: i32) -> i64 = "getxattr"
+    fn read(@ptr path: [u8], @ptr name: [u8], @ptr mut out: [u8], count: std.ffi.CSize, at: u32, how: i32) -> i64 = "getxattr"
+    fn write(@ptr path: [u8], @ptr name: [u8], @ptr bytes: [u8], count: std.ffi.CSize, at: u32, how: i32) -> i32 = "setxattr"
+    fn remove(@ptr path: [u8], @ptr name: [u8], how: i32) -> i32 = "removexattr"
+}
+
+/// Nobody hangs more than this on a file that Perch reads.
+priv const MOST: i64 = 1_048_576
+
+/// What hangs on a file under a name, or `None` when nothing does.
+pub fn attribute(path: str, name: str) -> Option<Vec<u8>> needs { Attributes } {
+    let file = c_text(path)
+    let key = c_text(name)
+    let size = Attributes.size(file, key, 0, std.ffi.CSize.from_u64(0), 0, 0)
+    if size < 0 || size > MOST { return .None }
+    if size == 0 { return .Some([]) }
+    let out: Vec<u8> = [0u8 for _ in 0..size]
+    let room = std.ffi.CSize.from_u64(out.len())
+    // Another length means that it changed between the two calls.
+    if Attributes.read(file, key, mut out, room, 0, 0) == size { .Some(out) } else { .None }
+}
+
+/// Hangs bytes on a file, or takes them off with `None`. Keep what `attribute` gave to undo it.
+pub fn set_attribute(path: str, name: str, bytes: Option<Vec<u8>>) -> bool needs { Attributes } {
+    let file = c_text(path)
+    let key = c_text(name)
+    match bytes {
+        .Some(b) => Attributes.write(file, key, b, std.ffi.CSize.from_u64(b.len()), 0, 0) == 0
+        .None => Attributes.remove(file, key, 0) == 0 || attribute(path, name) is .None
+    }
+}
+
+/// Whether AirDrop delivered a file: it signs the note that says where a file came from.
+pub fn came_from_airdrop(path: str) -> bool needs { Attributes } {
+    match attribute(path, "com.apple.quarantine") { .Some(note) => airdrop_signed(note), .None => false }
+}
+
+/// The note is fields with ";" between them; the third names the app that wrote it.
+priv fn airdrop_signed(note: [u8]) -> bool {
+    let fields = std.text.from_utf8_lossy(note).split(";")
+    if fields.len() <= 2 { return false }
+    let agent = fields[2].lower()
+    agent.contains("sharingd") || agent.contains("airdrop")
+}
+
+/// Whether macOS marked a picture as a screenshot.
+pub fn is_screenshot(path: str) -> bool needs { Attributes } {
+    attribute(path, "com.apple.metadata:kMDItemIsScreenCapture") is .Some(_)
+}

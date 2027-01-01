@@ -1,0 +1,36 @@
+/// Disk images: opening one where nobody sees it, to take out what is in it.
+namespace mac_system
+
+priv const HDIUTIL: str = "/usr/bin/hdiutil"
+
+/// Mounts an image without showing it in Finder, and says where. `None` when it does not open, as
+/// with one that asks for a license or a password. Give the place to `close_image` when done. Waits,
+/// so it belongs on a worker.
+pub fn open_image(path: str) -> Option<str> needs { Basic, Plists, std.sys.Process } {
+    let ran = run(HDIUTIL, ["attach", "-nobrowse", "-readonly", "-noautoopen", "-plist", path.clone()])
+    if ran.status != 0 { return .None }
+    mount_in(ran.out)
+}
+
+/// The first place named in what `hdiutil attach -plist` says.
+priv fn mount_in(said: str) -> Option<str> needs { Basic, Plists } {
+    mac.pooled({ || {
+        let whole = plist_of(std.bytes.of_str(said))?
+        for part in mac.items_of(mac.entry(.Some(whole), "system-entities")) {
+            let place = mac.entry_text(.Some(part), "mount-point")
+            if place != "" { return .Some(place) }
+        }
+        .None
+    } })
+}
+
+/// Takes an image out again. Waits, so it belongs on a worker.
+pub fn close_image(place: str) -> bool needs { std.sys.Process } { run(HDIUTIL, ["detach", place.clone(), "-quiet"]).status == 0 }
+
+pub shareable extern service Plists {
+    @objc_class("NSPropertyListSerialization") fn cls() -> objc.ObjcClass
+    @objc("propertyListWithData:options:format:error:") fn read(c: objc.ObjcClass, data: mac.Obj, options: u64, format: u64, error: Option<mac.Obj>) -> Option<mac.Obj>
+}
+
+/// What a property list holds, of either kind, or nothing when it is none.
+priv fn plist_of(bytes: [u8]) -> Option<mac.Obj> needs { Plists, mac.Value } { Plists.read(Plists.cls(), mac.data_of(bytes), 0, 0, .None) }

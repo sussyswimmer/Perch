@@ -1,0 +1,54 @@
+namespace mac_system
+
+test "the special spaces before AM become plain" {
+    assert plain_spaces("3:00\u{202F}PM\u{A0}x") == "3:00 PM x"
+    assert or_else("", ".") == "." && or_else(",", ".") == ","
+}
+
+@target(os: "macos")
+test "the habits of the region are whole" {
+    provide { Talking } {
+        let h = habits()
+        assert h.id != "" && h.decimal != "" && h.zone != ""
+        assert h.weekdays.len() == 7 && h.short_weekdays.len() == 7 && h.letters.len() == 7 && h.months.len() == 12
+        assert h.first_weekday >= 1 && h.first_weekday <= 7
+        assert h.twelve == h.time.contains("a")
+        assert zone_offset("Asia/Tokyo", 1_700_000_000) == .Some(32_400)
+        assert zone_offset("Europe/Amsterdam", 1_700_000_000) == .Some(3600)
+        assert zone_offset("No/Where", 0) is .None
+        assert next_zone_change("Asia/Tokyo", 1_700_000_000.0) is .None
+        assert next_zone_change("Europe/Amsterdam", 1_700_000_000.0) == .Some(1_711_846_800.0)
+        assert zone_names().len() > 300 && countries().len() > 200 && monies().len() > 100
+    }
+}
+
+@target(os: "macos")
+test "dates go to text and back" {
+    provide { Writing } {
+        let at = 1_750_430_400.0
+        assert date_text(at, .Fixed { pattern: "yyyy-MM-dd 'at' HH.mm.ss" }, "Asia/Tokyo") == "2025-06-20 at 23.40.00"
+        assert read_date("2025-06-20T14:40", .Fixed { pattern: "yyyy-MM-dd'T'HH:mm" }, "GMT") == .Some(at)
+        assert read_date("nothing", .Fixed { pattern: "yyyy-MM-dd" }) is .None
+        assert date_text(at, .IsoDay, "GMT") == "2025-06-20"
+        assert date_text(at, .IsoTime) == "2025-06-20T14:40:00Z"
+        assert read_date("2025-06-20T14:40:00Z", .IsoTime) == .Some(at)
+        for look in [DateLook.Style { day: 2, time: 1 }, DateLook.Parts { template: DAY_AND_TIME }, DateLook.Pattern { pattern: "EEEE" }] { assert date_text(at, look) != "" }
+        assert ago_text(at - 86_400.0 * 3.0, at) != "" && ago_text(at, at, true) != ""
+        assert spoken_minutes(192) != "" && size_text(1_000_000) != ""
+        assert number_text(1234567.0).len() >= 7 && number_text(0.125, 2) != number_text(0.125, 3)
+    }
+}
+
+@target(os: "macos")
+test "names sort as in Finder, and words are found" {
+    provide { Wording } {
+        assert finder_order("file 2", "file 10") == .Less && plain_order("b", "A") == .Greater
+        assert has_words("The Caf\u{e9}", "caf") && !has_words("one", "two")
+        assert plain_letters("Caf\u{e9}") == "cafe"
+        assert date_in("january 5 2031 at 3 pm") is .Some(_)
+        assert date_in("buy two pears") is .None
+        // A Mac without dictionaries answers with nothing, which is fine too.
+        let _ = meaning_of("bird")
+        assert meaning_of("") is .None
+    }
+}

@@ -1,0 +1,90 @@
+/// How busy the processor is, how much memory is used, and what the network carries.
+///
+/// The kernel gives counters that only grow. A rate is the difference between two readings, so each
+/// reading here takes the one before it.
+namespace mac_system
+
+pub shareable extern service Machine {
+    fn host() -> u32 = "mach_host_self"
+    @c_symbol("mach_task_self_") fn task() -> std.ffi.Ptr<u32>
+    fn processors(host: u32, kind: i32, mut count: u32, mut info: u64, mut words: u32) -> i32 = "host_processor_info"
+    fn give_back(task: u32, address: u64, size: u64) -> i32 = "vm_deallocate"
+    fn statistics(host: u32, kind: i32, @ptr mut out: [u32], mut words: u32) -> i32 = "host_statistics64"
+    fn page_size(host: u32, mut size: u64) -> i32 = "host_page_size"
+    fn named(name: std.ffi.CStr, @ptr mut out: [u8], mut size: u64, new: Option<std.ffi.Ptr<u8>>, new_size: u64) -> i32 = "sysctlbyname"
+    fn interfaces(mut list: u64) -> i32 = "getifaddrs"
+    fn end_interfaces(list: u64) = "freeifaddrs"
+}
+
+priv const LOAD_INFO: i32 = 2
+priv const MEMORY_INFO: i32 = 4
+priv const STATES: u64 = 4
+priv const IDLE: u64 = 2
+/// The size of `vm_statistics64`, in words.
+priv const MEMORY_WORDS: u64 = 40
+
+/// Processor time so far: four counters for each core (user, system, idle, nice).
+@derive(Eq, Show)
+pub struct Ticks { pub words: Vec<u32> = [] }
+
+/// Shares from 0 to 1: of all cores together, and of each.
+@derive(Eq, Show)
+pub struct Busy { pub total: f64 = 0.0, pub cores: Vec<f64> = [] }
+
+/// How busy the cores were between two readings. The counters are 32 bits wide and roll over.
+pub fn busy_between(old: Ticks, new: Ticks) -> Busy {
+    let count = new.words.len() / STATES
+    if old.words.len() != new.words.len() { return Busy { cores: [0.0 for _ in 0..count] } }
+    let out = Busy {}
+    let busy = 0.0
+    let all = 0.0
+    for core in 0..count {
+        let sum = 0.0
+        for k in 0..STATES { sum += new.words[core * STATES + k].wrapping_sub(old.words[core * STATES + k]).to_f64() }
+        let idle = new.words[core * STATES + IDLE].wrapping_sub(old.words[core * STATES + IDLE]).to_f64()
+        out.cores.push(if sum > 0.0 { (sum - idle) / sum } else { 0.0 })
+        busy += sum - idle
+        all += sum
+    }
+    out.total = if all > 0.0 { busy / all } else { 0.0 }
+    out
+}
+
+priv fn own_task() -> u32 needs { Machine, Memory } { u32_at(bytes_at(Machine.task().raw(), 4), 0) }
+
+/// The name under which this process asks the kernel about the machine. Ask once and keep it: every
+/// call adds one more reference that is never given back.
+pub fn host_port() -> u32 needs { Machine } { Machine.host() }
+
+/// The processor's counters now.
+pub fn read_ticks(host: u32) -> Ticks needs { Machine, Memory } {
+    let count = 0u32
+    let info = 0u64
+    let words = 0u32
+    if Machine.processors(host, LOAD_INFO, mut count, mut info, mut words) != 0 || info == 0 { return Ticks {} }
+    let bytes = bytes_at(info, words.to_u64() * 4)
+    let _ = Machine.give_back(own_task(), info, words.to_u64() * 4)
+    let full = std.num.min(words.to_u64(), count.to_u64() * STATES)
+    Ticks { words: [u32_at(bytes, i * 4) for i in 0..full] }
+}
+
+/// Memory in use, counted as Activity Monitor does: what apps hold, what the system keeps fixed, and
+/// what is compressed. The numbers are `vm_statistics64` in words.
+pub fn memory_used(words: [u32], page: u64) -> u64 {
+    if words.len() < 36 { return 0 }
+    let wired = words[3].to_u64()
+    let purgeable = words[22].to_u64()
+    let compressed = words[32].to_u64()
+    let own = words[35].to_u64()
+    (if own > purgeable { own - purgeable } else { 0 }) * page + (wired + compressed) * page
+}
+
+/// Bytes of memory in use now, or 0 when the kernel does not say.
+pub fn read_memory_used(host: u32) -> u64 needs { Machine } {
+    let words: Vec<u32> = [0u32 for _ in 0..MEMORY_WORDS]
+    let count = MEMORY_WORDS.to_u32()
+    if Machine.statistics(host, MEMORY_INFO, mut words, mut count) != 0 { return 0 }
+    let page = 0u64
+    let _ = Machine.page_size(host, mut page)
+    memory_used(words, page)
+}

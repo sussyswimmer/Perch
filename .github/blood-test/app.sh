@@ -36,33 +36,30 @@ open -a TextEdit; sleep 3; open -a Finder; sleep 1
 S=$(at Safari || at "Launchpad" || true); echo "Safari at ${S:-nowhere}"
 if [ -n "$S" ]; then
   read -r X Y <<<"$S"
-  puppet move "$X" "$Y"; sleep 1; shot hover
+  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover
   puppet rclick "$X" "$Y"; sleep 1.2; shot menu; puppet key esc; sleep 0.6
   check "runs after a menu" pgrep -x Perch
   puppet click "$X" "$Y"; for i in $(seq 1 20); do pgrep -x Safari >/dev/null && break; sleep 0.5; done
   check "a click opens the app" pgrep -x Safari
-  sleep 3; shot opened; osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1
+  sleep 3; shot opened
+  # Above the bar the dock's window is clear. A click there belongs to what is below.
+  W=$(puppet windows Perch | grep 'layer 20' | head -1); echo "window: $W"; puppet windows Safari
+  read -r WX WY WW WH <<<"$(sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' <<<"$W")"
+  open -a Finder; sleep 1; echo "front before: $(puppet front)"; puppet click $((WX+WW/2)) $((WY+10)); sleep 1; shot through
+  F=$(puppet front); echo "front after a click above the bar: $F"
+  [ "$F" = Safari ] && pass "clicks above the bar go through" || fail "clicks above the bar go through"
+  osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; sleep 1
   cp "$L" out/before-drag.json; puppet drag "$X" "$Y" $((X+190)) "$Y" 1.2 0.6; sleep 1.5; shot dragged
   cmp -s "$L" out/before-drag.json && fail "a drag changes the order" || pass "a drag changes the order"
   puppet key esc; sleep 0.4
 fi
-# Above the bar the dock's window is clear. A click there belongs to what is below.
-W=$(puppet windows Perch | grep 'layer 20' | head -1); echo "window: $W"
-read -r WX WY WW WH <<<"$(sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' <<<"$W")"
-if [ -n "${WH:-}" ]; then
-  open -a TextEdit; sleep 1; osascript -e 'tell application "TextEdit" to make new document' -e 'tell application "TextEdit" to set bounds of window 1 to {100, 60, 1700, 1060}' >/dev/null 2>&1
-  open -a Finder; sleep 1; puppet click $((WX+WW/2)) $((WY+10)); sleep 1; echo "front after a click above the bar: $(puppet front)"
-  [ "$(puppet front)" = TextEdit ] && pass "clicks above the bar go through" || fail "clicks above the bar go through"
-  shot through
-fi
-
 section "hiding itself"
 defaults write dev.perch.Perch autohide -bool true
 osascript -e 'tell application id "dev.perch.Perch" to quit'; sleep 2
 pgrep -x Perch >/dev/null && fail "quits" || pass "quits"
 until_same 6 "a quit puts the system Dock back"
 start "runs again"; puppet move 400 300; sleep 2; puppet windows Perch; shot hidden
-SZ=$(puppet screens | head -1); echo "$SZ"; H=$(sed -E 's/.*frame: ?|.*\(([0-9.]+), ([0-9.]+)\).*/\2/' <<<"$SZ"); H=${H%.*}
+H=$(puppet screens | sed -nE 's/^[^(]*\(([^)]*)\).*/\1/p' | head -1 | awk -F', ' '{print int($4)}'); echo "screen height ${H:-unknown}"
 puppet move 960 $((${H:-1080}-1)); sleep 1.5; shot shown; puppet windows Perch
 defaults delete dev.perch.Perch autohide
 

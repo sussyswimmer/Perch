@@ -1,0 +1,40 @@
+namespace mac_system
+
+test "the sensors' number formats" {
+    assert sensor_value("flt ", [0u8, 0u8, 104u8, 66u8]) == .Some(58.0)
+    assert sensor_value("sp78", [58u8, 128u8]) == .Some(58.5)
+    assert sensor_value("sp78", [255u8, 0u8]) == .Some(-1.0)
+    assert sensor_value("fpe2", [28u8, 192u8]) == .Some(1840.0)
+    assert sensor_value("ui8 ", [2u8]) == .Some(2.0)
+    assert sensor_value("ui16", [1u8, 0u8]) == .Some(256.0)
+    assert sensor_value("ui32", [0u8, 0u8, 9u8, 130u8]) == .Some(2434.0)
+    assert sensor_value("flt ", [0u8]) is .None
+    assert sensor_value("hex_", [0u8, 0u8]) is .None
+}
+
+test "a question holds each field at its place" {
+    let block = block_of(key_code("Tp01"), 5, 4, 258)
+    assert block.len() == 80
+    assert block.slice(0, 4) == [49u8, 48u8, 112u8, 84u8]
+    assert block[28] == 4 && block[42] == 5 && block[44] == 2 && block[45] == 1
+    assert key_text(key_code("Tp01")) == "Tp01"
+    assert key_code("F") == 70
+}
+
+test "only sensible temperatures count" {
+    assert mean_heat([40.0, 60.0, 0.0, 129.0]) == .Some(50.0)
+    assert mean_heat([0.0]) is .None
+    assert about_processor("Tp09") && about_processor("TC0P") && !about_processor("TC1P")
+}
+
+@target(os: "macos")
+test "the graphics processor and the sensors answer or are absent" {
+    provide { Registry, Machine, Basic } {
+        if gpu_load() is .Some(share) { assert share >= 0.0 && share <= 1.0 }
+        if Smc.open() is .Some(smc) {
+            assert smc.value("NoSu") is .None
+            for key in smc.heat_keys() { assert about_processor(key) }
+            smc.close()
+        }
+    }
+}

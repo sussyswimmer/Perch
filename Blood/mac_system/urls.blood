@@ -1,0 +1,74 @@
+/// What macOS knows of a file or a volume beyond its bytes.
+namespace mac_system
+
+pub shareable extern service Urls {
+    @objc("resourceValuesForKeys:error:") fn facts(url: mac.Obj, keys: mac.Obj, error: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("setResourceValue:forKey:error:") fn set_fact(url: mac.Obj, value: Option<mac.Obj>, key: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc_class("NSFileManager") fn files_cls() -> objc.ObjcClass
+    @objc("defaultManager") fn files(c: objc.ObjcClass) -> mac.Obj
+    @objc("mountedVolumeURLsIncludingResourceValuesForKeys:options:") fn volumes(f: mac.Obj, keys: mac.Obj, options: u64) -> Option<mac.Obj>
+    @objc("localizedDescription") fn reason(error: mac.Obj) -> Option<mac.Obj>
+    @objc("URLByStandardizingPath") fn standard(url: mac.Obj) -> Option<mac.Obj>
+    @objc("URLByResolvingSymlinksInPath") fn resolved(url: mac.Obj) -> Option<mac.Obj>
+    fn home() -> mac.Obj = "NSHomeDirectory"
+    fn user() -> mac.Obj = "NSUserName"
+    fn temporary() -> mac.Obj = "NSTemporaryDirectory"
+}
+
+/// The person's home folder.
+pub fn home_folder() -> str needs { Urls, Basic } { mac.pooled({ || mac.str_of(.Some(Urls.home())) }) }
+
+pub fn user_name() -> str needs { Urls, Basic } { mac.pooled({ || mac.str_of(.Some(Urls.user())) }) }
+
+/// The folder for files that may go at any time, without a slash at the end.
+pub fn temporary_folder() -> str needs { Urls, Basic } {
+    let path = mac.pooled({ || mac.str_of(.Some(Urls.temporary())) })
+    std.text.strip_suffix(path, "/") catch { _ => path }
+}
+
+/// A path without "..", "." and doubled slashes, so that two names of one place can be compared.
+pub fn standard_path(path: str) -> str needs { Urls, Basic } {
+    mac.pooled({ || match mac.file_url(path) { .Some(u) => mac.str_of(mac.Value.path_of(Urls.standard(u) ?? u)), .None => path.clone() } })
+}
+
+/// The same with every link on the way followed. Reads the disk.
+pub fn resolved_path(path: str) -> str needs { Urls, Basic } {
+    mac.pooled({ || match mac.file_url(path) { .Some(u) => mac.str_of(mac.Value.path_of(Urls.resolved(u) ?? u)), .None => path.clone() } })
+}
+
+/// A path as people write it: "~" is the home folder.
+pub fn full_path(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { "${home}${path[1..]}" } else { path.clone() }
+}
+
+/// Whether a path is a folder or is inside it, both written in the standard way.
+pub fn is_inside(path: str, folder: str) -> bool { path == folder || path.starts_with("${folder}/") }
+
+/// The facts named by Foundation's own constants, as a table. Names this macOS lacks are left out.
+priv fn facts_of(url: mac.Obj, keys: [std.ffi.CStr]) -> Option<mac.Obj> needs { Urls, Basic } {
+    let names: Vec<mac.Obj> = [k for c in keys if constant(FOUNDATION, c) is .Some(k)]
+    Urls.facts(url, mac.array_of(names), .None)
+}
+
+priv fn fact(table: Option<mac.Obj>, key: std.ffi.CStr) -> Option<mac.Obj> needs { Basic } { named_entry(table, FOUNDATION, key) }
+
+priv fn fact_number(table: Option<mac.Obj>, key: std.ffi.CStr) -> Option<i64> needs { Basic } {
+    match fact(table, key) { .Some(n) => .Some(mac.Value.i64_of(n)), .None => .None }
+}
+
+priv fn fact_yes(table: Option<mac.Obj>, key: std.ffi.CStr) -> Option<bool> needs { Basic } {
+    match fact(table, key) { .Some(n) => .Some(mac.Value.bool_of(n)), .None => .None }
+}
+
+/// Seconds since 1970 of a date; nothing for none.
+priv fn fact_time(table: Option<mac.Obj>, key: std.ffi.CStr) -> Option<f64> needs { Basic, Dates } {
+    match fact(table, key) { .Some(d) => .Some(Dates.since_1970(d)), .None => .None }
+}
+
+pub shareable extern service Dates {
+    @objc_class("NSDate") fn cls() -> objc.ObjcClass
+    @objc("dateWithTimeIntervalSince1970:") fn at(c: objc.ObjcClass, seconds: f64) -> mac.Obj
+    @objc("date") fn now(c: objc.ObjcClass) -> mac.Obj
+    @objc("timeIntervalSince1970") fn since_1970(d: mac.Obj) -> f64
+}

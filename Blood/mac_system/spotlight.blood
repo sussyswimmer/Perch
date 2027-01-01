@@ -1,0 +1,103 @@
+/// Files that Spotlight knows: by name, used lately, and when one was last opened.
+namespace mac_system
+
+pub shareable extern service Spotlight {
+    @objc_class("NSMetadataQuery") fn cls() -> objc.ObjcClass
+    @objc("setPredicate:") fn set_rule(q: mac.Obj, rule: mac.Obj)
+    @objc("setSortDescriptors:") fn set_order(q: mac.Obj, order: mac.Obj)
+    @objc("setSearchScopes:") fn set_scopes(q: mac.Obj, scopes: mac.Obj)
+    @objc("startQuery") fn start(q: mac.Obj) -> bool
+    @objc("stopQuery") fn stop(q: mac.Obj)
+    @objc("disableUpdates") fn hold(q: mac.Obj)
+    @objc("resultCount") fn count(q: mac.Obj) -> u64
+    @objc("resultAtIndex:") fn at(q: mac.Obj, ix: u64) -> mac.Obj
+    @objc("valueForAttribute:") fn value(item: mac.Obj, name: mac.Obj) -> Option<mac.Obj>
+    @objc("userInfo") fn more(notice: mac.Obj) -> Option<mac.Obj>
+    @objc("removeAllObjects") fn empty(list: mac.Obj)
+    @objc_class("NSPredicate") fn rule_cls() -> objc.ObjcClass
+    @objc("predicateWithFormat:argumentArray:") fn rule(c: objc.ObjcClass, text: mac.Obj, with: mac.Obj) -> mac.Obj
+    @objc_class("NSSortDescriptor") fn order_cls() -> objc.ObjcClass
+    @objc("sortDescriptorWithKey:ascending:") fn order(c: objc.ObjcClass, key: mac.Obj, rising: bool) -> mac.Obj
+    fn item_at(allocator: u64, url: mac.Obj) -> Option<mac.Obj> = "MDItemCreateWithURL"
+    fn item_value(item: mac.Obj, name: mac.Obj) -> Option<mac.Obj> = "MDItemCopyAttribute"
+}
+
+/// What to look for in the home folder.
+@derive(Eq, Show)
+pub enum Looking {
+    /// Files with this in their name, the newest change first.
+    Named { text: str }
+    /// Files that were opened since this time, in seconds since 1970, the last one first.
+    OpenedSince { at: f64 }
+}
+
+/// A search that runs or has ended. Close it with `FileSearch.end`.
+@derive(Copy, Eq)
+pub struct FileSearch { priv query: mac.Obj, priv ear: Ear }
+
+/// Starts a search of the home folder, apps left out. Once all is found a `Job` note with `tag`
+/// comes: take the files with `FileSearch.found`, then end the search. For the loop only.
+pub fn search_files(what: Looking, box: mac.Inbox, tag: u32) -> Option<FileSearch> needs { Hearing, Spotlight, Dates } {
+    mac.pooled({ || {
+        let (rule, with, order) = match what {
+            .Named(text) => ("kMDItemDisplayName CONTAINS[cd] %@ AND kMDItemContentTypeTree != 'com.apple.application-bundle'", mac.ns(text)?, "kMDItemFSContentChangeDate")
+            .OpenedSince(at) => ("kMDItemLastUsedDate >= %@ AND kMDItemContentTypeTree != 'com.apple.application-bundle' AND kMDItemContentTypeTree != 'public.folder'", Dates.at(Dates.cls(), at), "kMDItemLastUsedDate")
+        }
+        let query = new_query(rule, [with])?
+        let falling = Spotlight.order(Spotlight.order_cls(), mac.ns(order)?, false)
+        Spotlight.set_order(query, mac.array_of([falling]))
+        let .Some(ear) = hear_notice("NSMetadataQueryDidFinishGatheringNotification", .Some(query), box, tag) else {
+            mac.Value.release(query)
+            return .None
+        }
+        let _ = Spotlight.start(query)
+        .Some(FileSearch { query, ear })
+    } })
+}
+
+/// A query over the home folder. Whoever gets it releases it.
+priv fn new_query(rule: str, with: [mac.Obj]) -> Option<mac.Obj> needs { Spotlight, Optional, Basic } {
+    let text = mac.ns(rule)?
+    let home = constant(FOUNDATION, c"NSMetadataQueryUserHomeScope")?
+    let query = Optional.fresh(Spotlight.cls())?
+    Spotlight.set_rule(query, Spotlight.rule(Spotlight.rule_cls(), text, mac.array_of(with)))
+    Spotlight.set_scopes(query, mac.array_of([home]))
+    .Some(query)
+}
+
+/// The first `limit` paths, without what is hidden or in a Library. Only the first results are
+/// looked at, four times as many, so that a common name does not hold up the loop.
+pub fn FileSearch.found(s: FileSearch, limit: i64) -> Vec<str> needs { Spotlight, Basic } {
+    mac.pooled({ || {
+        Spotlight.hold(s.query)
+        let out: Vec<str> = []
+        let .Some(name) = mac.ns("kMDItemPath") else { return out }
+        let most = std.num.min(Spotlight.count(s.query), std.num.clamp(limit, 0, 100_000).to_u64() * 4)
+        for i: u64 in 0..most {
+            if out.len().to_i64() >= limit { break }
+            let path = mac.str_of(Spotlight.value(Spotlight.at(s.query, i), name))
+            if worth_showing(path) { out.push(path) }
+        }
+        out
+    } })
+}
+
+priv fn worth_showing(path: str) -> bool { path != "" && !path.contains("/Library/") && !last_part(path).starts_with(".") }
+
+/// Ends the search and lets go of what it found. Do not use it afterwards.
+pub fn FileSearch.end(s: FileSearch) needs { Spotlight, Ears, mac.Value } {
+    Spotlight.stop(s.query)
+    s.ear.end()
+    mac.Value.release(s.query)
+}
+
+/// When a file or an app was last opened, in seconds since 1970. `None` when Spotlight does not know.
+pub fn last_opened(path: str) -> Option<f64> needs { Spotlight, Dates, Basic } {
+    mac.pooled({ || {
+        let item = Spotlight.item_at(0, mac.file_url(path)?)?
+        defer mac.Value.release(item)
+        let when = Spotlight.item_value(item, mac.ns("kMDItemLastUsedDate")?)?
+        defer mac.Value.release(when)
+        .Some(Dates.since_1970(when))
+    } })
+}

@@ -1,0 +1,9 @@
+namespace mac_system
+
+test "the words for the defaults tool" {
+    assert setting_words(.Flag { on: true }) == ["-bool", "true"]
+    assert setting_words(.Whole { value: -1 }) == ["-int", "-1"]
+    assert setting_words(.Number { value: 0.25 }) == ["-float", "0.25"]
+    assert setting_words(.Word { text: "a b" }) == ["-string", "a b"]
+    assert setting_words(.Words { texts: ["a", "b"] }) == ["-array", "a", "b"]
+}

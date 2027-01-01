@@ -6,7 +6,6 @@ on:
     paths: ['Blood/**', '.github/workflows/blood-spike.yml', '.github/blood-test/**']
 permissions:
   contents: read
-concurrency: { group: blood-mac, cancel-in-progress: true }
 jobs:
   mac:
     strategy:
@@ -32,9 +31,9 @@ jobs:
           for p in mac mac_*; do
             [ -d "$p" ] || continue
             echo "=== $p ($(date +%T))"
-            perl -e 'alarm 300; exec @ARGV' blood test "$p/" > "$RUNNER_TEMP/$p.txt" 2>&1; code=$?
-            grep -v '^skipped' "$RUNNER_TEMP/$p.txt" | tail -40
-            [ $code = 0 ] && echo "PASS $p" || { echo "FAIL $p ($code)"; bad=1; }
+            perl -e 'alarm 300; exec @ARGV' blood test "$p/" > "$RUNNER_TEMP/$p.txt" 2>&1 && code=0 || code=$?
+            grep -v '^skipped' "$RUNNER_TEMP/$p.txt" | tail -60 || true
+            if [ $code = 0 ]; then echo "PASS $p"; else echo "FAIL $p ($code)"; bad=1; fi
           done
           exit $bad
       - name: The app, on a screen

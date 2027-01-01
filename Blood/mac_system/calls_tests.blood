@@ -1,0 +1,244 @@
+/// Every call and every name that this package gives macOS as text, asked of macOS itself. A wrong
+/// letter in one of them compiles and links, and then stops Perch when it is used.
+namespace mac_system
+
+shareable extern service Roll {
+    @objc("instancesRespondToSelector:") fn of_objects(c: objc.ObjcClass, s: objc.ObjcSel) -> bool
+    @objc("respondsToSelector:") fn of_class(c: objc.ObjcClass, s: objc.ObjcSel) -> bool
+}
+
+/// The calls of an object of each class.
+const OBJECT_CALLS: [(str, str); 34] = [
+    ("EKEventStore", "predicateForEventsWithStartDate:endDate:calendars: eventsMatchingPredicate:")
+    ("EKEvent", "eventIdentifier title startDate endDate isAllDay calendar location notes URL")
+    ("EKCalendar", "color title")
+    ("NSColor", "colorUsingColorSpace: redComponent greenComponent blueComponent")
+    ("NSError", "localizedDescription code")
+    ("NSHost", "name localizedName")
+    ("NSNotification", "object userInfo")
+    ("NSNotificationCenter", "addObserver:selector:name:object: removeObserver: postNotificationName:object:")
+    ("NSNumber", "unsignedLongLongValue")
+    ("NSFileManager", "contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:")
+    ("NSFileManager", "enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:")
+    ("NSFileManager", "moveItemAtURL:toURL:error: removeItemAtURL:error: trashItemAtURL:resultingItemURL:error:")
+    ("NSFileManager", "copyItemAtPath:toPath:error: moveItemAtPath:toPath:error: setAttributes:ofItemAtPath:error:")
+    ("NSFileManager", "contentsEqualAtPath:andPath: mountedVolumeURLsIncludingResourceValuesForKeys:options:")
+    ("NSURL", "lastPathComponent resourceValuesForKeys:error: setResourceValue:forKey:error:")
+    ("NSURL", "URLByStandardizingPath URLByResolvingSymlinksInPath")
+    ("UTType", "conformsToType: identifier localizedDescription")
+    ("NSMutableURLRequest", "setHTTPMethod: setValue:forHTTPHeaderField: setHTTPBody: setTimeoutInterval:")
+    ("NSHTTPURLResponse", "statusCode expectedContentLength valueForHTTPHeaderField:")
+    ("NSMutableData", "appendData: setLength: subdataWithRange:")
+    ("CLLocationManager", "setDelegate: setDesiredAccuracy: authorizationStatus requestWhenInUseAuthorization requestLocation")
+    ("CLLocationManager", "stopUpdatingLocation")
+    ("CLLocation", "coordinate initWithLatitude:longitude:")
+    ("CLGeocoder", "reverseGeocodeLocation:completionHandler: cancelGeocode")
+    ("CLPlacemark", "locality name")
+    ("NSAppleScript", "initWithSource: executeAndReturnError:")
+    ("NSAppleEventDescriptor", "stringValue data aeDesc")
+    ("NSMetadataQuery", "setPredicate: setSortDescriptors: setSearchScopes: startQuery stopQuery disableUpdates resultCount resultAtIndex:")
+    ("NSMetadataItem", "valueForAttribute:")
+    ("CWWiFiClient", "interface")
+    ("CWInterface", "powerOn interfaceName setPower:error:")
+    ("NSDistributedNotificationCenter", "postNotificationName:object:userInfo:deliverImmediately:")
+    ("NSWorkspace", "recycleURLs:completionHandler: unmountAndEjectDeviceAtURL:error:")
+    ("NSTextCheckingResult", "range date")
+]
+
+/// The calls of the classes themselves.
+const CLASS_CALLS: [(str, str); 32] = [
+    ("EKEventStore", "authorizationStatusForEntityType: new")
+    ("NSColorSpace", "sRGBColorSpace")
+    ("NSTask", "new")
+    ("NSPipe", "new")
+    ("NSFileHandle", "fileHandleWithNullDevice")
+    ("NSProcessInfo", "processInfo")
+    ("NSLocale", "localeWithLocaleIdentifier: currentLocale ISOCountryCodes commonISOCurrencyCodes")
+    ("NSByteCountFormatter", "stringFromByteCount:countStyle:")
+    ("NSHost", "currentHost")
+    ("NSNotificationCenter", "defaultCenter")
+    ("NSNumber", "numberWithUnsignedLongLong:")
+    ("UTType", "typeWithFilenameExtension: typeWithIdentifier:")
+    ("NSMutableURLRequest", "requestWithURL:")
+    ("NSURLSessionConfiguration", "defaultSessionConfiguration ephemeralSessionConfiguration")
+    ("NSURLSession", "sessionWithConfiguration:delegate:delegateQueue:")
+    ("NSPropertyListSerialization", "propertyListWithData:options:format:error:")
+    ("NSCalendar", "currentCalendar")
+    ("NSDateFormatter", "dateFormatFromTemplate:options:locale: new")
+    ("NSTimeZone", "resetSystemTimeZone localTimeZone timeZoneWithName: knownTimeZoneNames")
+    ("CLLocation", "alloc")
+    ("CLGeocoder", "new")
+    ("NSAppleScript", "alloc")
+    ("NSAppleEventDescriptor", "descriptorWithBundleIdentifier:")
+    ("NSPredicate", "predicateWithFormat:argumentArray:")
+    ("NSSortDescriptor", "sortDescriptorWithKey:ascending:")
+    ("NSMetadataQuery", "new")
+    ("CWWiFiClient", "sharedWiFiClient")
+    ("NSDistributedNotificationCenter", "defaultCenter")
+    ("NSWorkspace", "sharedWorkspace")
+    ("NSFileManager", "defaultManager")
+    ("NSDate", "dateWithTimeIntervalSince1970: date")
+    ("NSDataDetector", "dataDetectorWithTypes:error:")
+]
+
+priv fn selector_of(call: str) -> objc.ObjcSel needs { Optional } {
+    provide { std.mem.Arena } { Optional.selector(std.ffi.CStr.from_str(call) catch { _ => c"" }) }
+}
+
+/// The calls of `calls` that `owner` does not have, each with the name of its class.
+priv fn lacking(owner: str, calls: str, of_class: bool) -> Vec<str> needs { Roll, Optional } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(owner) catch { _ => return [owner.clone()] }
+        let .Some(cls) = Optional.class_named(name) else { return [owner.clone()] }
+        ["${owner} ${call}" for call in calls.split(" ") if !(if of_class { Roll.of_class(cls, selector_of(call)) } else { Roll.of_objects(cls, selector_of(call)) })]
+    }
+}
+
+@target(os: "macos")
+test "every object has the calls this package makes" {
+    provide { Roll, Optional } {
+        let wrong: Vec<str> = []
+        for (owner, calls) in OBJECT_CALLS { for w in lacking(owner, calls, false) { wrong.push(w.clone()) } }
+        assert wrong == []
+    }
+}
+
+@target(os: "macos")
+test "every class has the calls this package makes" {
+    provide { Roll, Optional } {
+        let wrong: Vec<str> = []
+        for (owner, calls) in CLASS_CALLS { for w in lacking(owner, calls, true) { wrong.push(w.clone()) } }
+        assert wrong == []
+    }
+}
+
+/// The calls of `calls` that this object does not have. Some classes show a face only, and the object
+/// that macOS gives is of another class, so the object itself is asked.
+priv fn missing(o: Option<mac.Obj>, calls: str) -> Vec<str> needs { Optional } {
+    let .Some(object) = o else { return [calls.clone()] }
+    [call.clone() for call in calls.split(" ") if !Optional.knows(object, selector_of(call))]
+}
+
+@target(os: "macos")
+test "the objects macOS gives have the calls this package makes" {
+    provide { Work, std.Unsafe } {
+        mac.pooled({ || {
+            let locale = Region.current(Region.cls())
+            assert missing(.Some(locale), "localeIdentifier languageCode countryCode currencyCode decimalSeparator groupingSeparator objectForKey:") == []
+            assert missing(.Some(locale), "localizedStringForCountryCode: localizedStringForCurrencyCode:") == []
+            let calendar = Region.calendar(Region.calendars())
+            assert missing(.Some(calendar), "firstWeekday weekdaySymbols shortWeekdaySymbols veryShortWeekdaySymbols veryShortStandaloneWeekdaySymbols") == []
+            assert missing(.Some(calendar), "monthSymbols shortMonthSymbols AMSymbol PMSymbol") == []
+            assert missing(.Some(Region.here(Region.zones())), "name secondsFromGMTForDate: nextDaylightSavingTimeTransitionAfterDate:") == []
+            let info = Facts.info(Facts.cls())
+            assert missing(.Some(info), "environment systemUptime operatingSystemVersion thermalState isLowPowerModeEnabled") == []
+            assert missing(mac.ns("Perch"), "length localizedStandardCompare: localizedCaseInsensitiveCompare: localizedCaseInsensitiveContainsString: stringByFoldingWithOptions:locale:") == []
+            assert missing(.Some(Dates.at(Dates.cls(), 0.0)), "timeIntervalSince1970") == []
+            assert missing(Words.finder(Words.finders(), 8, .None), "firstMatchInString:options:range:") == []
+            assert missing(.Some(mac.array_of([])), "lastObject removeAllObjects") == []
+        } })
+    }
+}
+
+/// Makes one, asks it, and lets it go.
+priv fn made_lacks(c: objc.ObjcClass, calls: str) -> Vec<str> needs { Optional, mac.Value } {
+    let o = Optional.fresh(c)
+    let out = missing(o, calls)
+    if o is .Some(object) { mac.Value.release(object) }
+    out
+}
+
+@target(os: "macos")
+test "the objects this package makes have the calls it makes" {
+    provide { Work, std.Unsafe } {
+        mac.pooled({ || {
+            assert made_lacks(Region.writers(), "setLocale: setTimeZone: setDateStyle: setTimeStyle: setDateFormat: setLocalizedDateFormatFromTemplate: stringFromDate: dateFromString:") == []
+            assert made_lacks(Writers.iso_cls(), "setTimeZone: setFormatOptions: stringFromDate: dateFromString:") == []
+            assert made_lacks(Writers.ago_cls(), "setUnitsStyle: setDateTimeStyle: localizedStringForDate:relativeToDate:") == []
+            assert made_lacks(Writers.span_cls(), "setAllowedUnits: setUnitsStyle: stringFromTimeInterval:") == []
+            assert made_lacks(Writers.number_cls(), "setNumberStyle: setMaximumFractionDigits: setUsesGroupingSeparator: stringFromNumber:") == []
+            assert made_lacks(Tasks.cls(), "setExecutableURL: setArguments: setEnvironment: setCurrentDirectoryURL: setStandardInput: setStandardOutput: setStandardError:") == []
+            assert made_lacks(Tasks.cls(), "launchAndReturnError: processIdentifier isRunning terminationStatus terminate") == []
+            assert made_lacks(Tasks.pipe_cls(), "fileHandleForReading fileHandleForWriting") == []
+        } })
+    }
+}
+
+/// A session with a task that is made and never started, so nothing leaves this Mac.
+priv fn web_lacks() -> Option<Vec<str>> needs { Work } {
+    let setup = Web.forgetful(Web.setups())
+    let out = missing(.Some(setup), "setTimeoutIntervalForRequest: setTimeoutIntervalForResource:")
+    let session = Web.session(Web.sessions(), setup, mac.array_of([]), .None)
+    for call in missing(.Some(session), "finishTasksAndInvalidate dataTaskWithRequest: downloadTaskWithRequest:") { out.push(call.clone()) }
+    let address = mac.Value.web_url(mac.Value.url_cls(), mac.ns("http://127.0.0.1:9/")?)?
+    let task = Web.ask(session, Web.request(Web.requests(), address))?
+    for call in missing(.Some(task), "resume cancel response countOfBytesReceived") { out.push(call.clone()) }
+    Web.cancel(task)
+    Web.last_one(session)
+    .Some(out)
+}
+
+@target(os: "macos")
+test "a session, its task and a file handle have the calls this package makes" {
+    provide { Work, std.Unsafe } {
+        mac.pooled({ || {
+            assert web_lacks() == .Some([])
+            assert missing(.Some(Tasks.nowhere(Tasks.file_cls())), "fileDescriptor closeAndReturnError:") == []
+        } })
+    }
+}
+
+/// The names that kits have for their texts.
+const FOUNDATION_NAMES: [std.ffi.CStr; 32] = [
+    c"NSURLIsDirectoryKey", c"NSURLIsPackageKey", c"NSURLIsSymbolicLinkKey", c"NSURLIsRegularFileKey", c"NSURLFileSizeKey"
+    c"NSURLTotalFileAllocatedSizeKey", c"NSURLFileAllocatedSizeKey", c"NSURLCreationDateKey", c"NSURLContentModificationDateKey"
+    c"NSURLAddedToDirectoryDateKey", c"NSURLContentTypeKey", c"NSURLLocalizedTypeDescriptionKey", c"NSURLLinkCountKey"
+    c"NSURLFileResourceIdentifierKey", c"NSURLIsExcludedFromBackupKey", c"NSLocaleMeasurementSystem", c"NSFilePosixPermissions"
+    c"NSFileModificationDate", c"NSAppleScriptErrorNumber", c"NSAppleScriptErrorMessage", c"NSMetadataQueryUpdateAddedItemsKey"
+    c"NSMetadataQueryUserHomeScope", c"NSURLVolumeAvailableCapacityForImportantUsageKey", c"NSURLVolumeAvailableCapacityKey"
+    c"NSURLVolumeTotalCapacityKey", c"NSURLVolumeNameKey", c"NSURLVolumeIsInternalKey", c"NSURLVolumeIsEjectableKey"
+    c"NSURLVolumeIsRootFileSystemKey", c"NSURLVolumeLocalizedNameKey", c"NSURLVolumeIsRemovableKey", c"NSMetadataQueryDidFinishGatheringNotification"
+]
+const SECURITY_NAMES: [std.ffi.CStr; 11] = [
+    c"kSecClassGenericPassword", c"kSecClass", c"kSecAttrService", c"kSecAttrAccount", c"kSecReturnAttributes", c"kSecReturnData"
+    c"kSecMatchLimitOne", c"kSecMatchLimit", c"kSecValueData", c"kSecAttrLabel", c"kSecAttrAccessible"
+]
+const CORE_NAMES: [std.ffi.CStr; 5] = [
+    c"kCFRunLoopCommonModes", c"kCFPreferencesAnyApplication", c"kCFPreferencesCurrentUser", c"kCFPreferencesCurrentHost", c"kCFPreferencesAnyHost"
+]
+
+@target(os: "macos")
+test "every name this package looks up is there" {
+    provide { Basic } {
+        for name in FOUNDATION_NAMES { assert constant(FOUNDATION, name) is .Some(_) }
+        for name in SECURITY_NAMES { assert constant(SECURITY, name) is .Some(_) }
+        for name in CORE_NAMES { assert constant(CORE_FOUNDATION, name) is .Some(_) }
+    }
+}
+
+@target(os: "macos")
+test "the notifications this package listens for have these names" {
+    provide { Basic } {
+        assert mac.str_of(constant(FOUNDATION, c"NSProcessInfoThermalStateDidChangeNotification")) == HEAT_CHANGED
+        assert mac.str_of(constant(FOUNDATION, c"NSProcessInfoPowerStateDidChangeNotification")) == POWER_MODE_CHANGED
+        assert mac.str_of(constant(c"/System/Library/Frameworks/EventKit.framework/EventKit", c"EKEventStoreChangedNotification")) == CALENDARS_CHANGED
+    }
+}
+
+@target(os: "macos")
+test "a broadcast brings its text" {
+    provide { BroadcastWork, mac.Queue, std.Unsafe } {
+        let box = mac.Inbox.open() catch { _ => return }
+        let heard = hear_broadcast("dev.perch.test.broadcast", box, 12)
+        assert heard is .Some(_)
+        announce_facts("dev.perch.test.broadcast", [("name", "x")])
+        // It travels through another program of macOS, so it may take a moment, or not come at all
+        // where nobody is logged in.
+        for _ in 0..20 { if box.take() is .None { mac.let_run(0.05) } else { break } }
+        if heard is .Some(b) {
+            assert b.texts() == []
+            b.end()
+        }
+        box.close()
+    }
+}

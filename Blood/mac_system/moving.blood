@@ -1,0 +1,77 @@
+/// Copying, moving and swapping whole files and folders.
+namespace mac_system
+
+pub shareable extern service Movers {
+    fn swap(@ptr a: [u8], @ptr b: [u8], flags: u32) -> i32 = "renamex_np"
+    fn allowed(@ptr path: [u8], how: i32) -> i32 = "access"
+    @objc("copyItemAtPath:toPath:error:") fn copy(f: mac.Obj, from: mac.Obj, to: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc("moveItemAtPath:toPath:error:") fn move_to(f: mac.Obj, from: mac.Obj, to: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc("setAttributes:ofItemAtPath:error:") fn set_facts(f: mac.Obj, facts: mac.Obj, path: mac.Obj, error: Option<mac.Obj>) -> bool
+    @objc("contentsEqualAtPath:andPath:") fn same(f: mac.Obj, a: mac.Obj, b: mac.Obj) -> bool
+}
+
+/// For any worker.
+pub layer Moving = { Basic, Urls, Dates, Movers }
+
+/// Two files or folders on one disk change places in one step, so nobody ever sees neither. False
+/// when they did not.
+pub fn swap_places(a: str, b: str) -> bool needs { Movers } {
+    // A path with a zero byte in it becomes empty, and macOS says no to that.
+    Movers.swap(c_text(a), c_text(b), 2) == 0
+}
+
+/// Copies a file or a folder with everything in it, links as links. Nothing may be at `to` yet. Gives
+/// macOS's words when it failed. Waits, so it belongs on a worker.
+pub fn copy_item(from: str, to: str) -> Option<str> needs { Moving } {
+    with_paths(from, to, { a, b, out => {
+        let error: Option<mac.Obj> = .None
+        let done = Movers.copy(Urls.files(Urls.files_cls()), a, b, mut error)
+        if !done { out.push(why(error)) }
+    } })
+}
+
+/// Moves a file or a folder, also to another disk. The rest is as with `copy_item`.
+pub fn move_item(from: str, to: str) -> Option<str> needs { Moving } {
+    with_paths(from, to, { a, b, out => {
+        let error: Option<mac.Obj> = .None
+        let done = Movers.move_to(Urls.files(Urls.files_cls()), a, b, mut error)
+        if !done { out.push(why(error)) }
+    } })
+}
+
+priv fn why(error: Option<mac.Obj>) -> str needs { Urls, mac.Text } { match error { .Some(e) => mac.str_of(Urls.reason(e)), .None => "" } }
+
+priv fn with_paths(from: str, to: str, work: (mac.Obj, mac.Obj, mut Vec<str>) -> ()) -> Option<str> needs { Moving } {
+    mac.pooled({ || {
+        let .Some(a) = mac.ns(from) else { return .Some("") }
+        let .Some(b) = mac.ns(to) else { return .Some("") }
+        let out: Vec<str> = []
+        work(a, b, mut out)
+        if out.is_empty() { .None } else { .Some(out[0].clone()) }
+    } })
+}
+
+pub fn can_write(path: str) -> bool needs { Movers } { Movers.allowed(c_text(path), 2) == 0 }
+
+pub fn can_run(path: str) -> bool needs { Movers } { Movers.allowed(c_text(path), 1) == 0 }
+
+/// Who may read and write a file, such as 0o600: only the person.
+pub fn set_mode(path: str, mode: i64) -> bool needs { Moving } { set_file_fact(path, c"NSFilePosixPermissions", { || mac.int(mode) }) }
+
+/// When a file says it was changed, in seconds since 1970.
+pub fn set_changed(path: str, at: f64) -> bool needs { Moving } { set_file_fact(path, c"NSFileModificationDate", { || Dates.at(Dates.cls(), at) }) }
+
+priv fn set_file_fact(path: str, key: std.ffi.CStr, value: || -> mac.Obj) -> bool needs { Moving } {
+    mac.pooled({ || {
+        let .Some(k) = constant(FOUNDATION, key) else { return false }
+        let .Some(p) = mac.ns(path) else { return false }
+        let facts = mac.Value.new_dict(mac.Value.dict_cls())
+        mac.Value.put(facts, value(), k)
+        Movers.set_facts(Urls.files(Urls.files_cls()), facts, p, .None)
+    } })
+}
+
+/// Whether two files hold the same bytes. Waits, so it belongs on a worker.
+pub fn same_contents(a: str, b: str) -> bool needs { Moving } {
+    mac.pooled({ || if mac.ns(a) is .Some(x) && mac.ns(b) is .Some(y) { Movers.same(Urls.files(Urls.files_cls()), x, y) } else { false } })
+}

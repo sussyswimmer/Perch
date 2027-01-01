@@ -1,0 +1,23 @@
+/// What a callback of macOS gets back: where to write its note, and with which mark. All of it is
+/// in the one number that such a callback is given, so there is no memory to keep alive.
+namespace mac_system
+
+@derive(Copy, Eq, Show)
+pub struct Reply { pub packed: u64 }
+
+/// `extra` is a small number of the caller's own, such as a file descriptor.
+pub fn Reply.to(box: mac.Inbox, tag: u32, extra: i32 = 0) -> Reply {
+    // A descriptor of Perch is far below 65536: macOS allows an app a few thousand.
+    Reply { packed: tag.to_u64() << 32 | small(box.writer) << 16 | small(extra) }
+}
+
+priv fn small(n: i32) -> u64 { if n < 0 || n > 0xFFFF { 0xFFFF } else { n.to_u64() } }
+
+pub fn Reply.extra(r: Reply) -> i32 { (r.packed & 0xFFFF).to_i32() }
+
+/// Writes a `Job` note with the mark. Safe from any thread. False when the pipe is full.
+pub fn Reply.say(r: Reply, a: i64, b: i64) -> bool needs { mac.Pipe } {
+    let writer = (r.packed >> 16 & 0xFFFF).to_i32()
+    if writer == 0xFFFF { return false }
+    mac.Inbox { reader: -1, writer }.put(mac.Note { kind: .Job, tag: (r.packed >> 32).to_u32(), a, b })
+}

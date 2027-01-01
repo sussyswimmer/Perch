@@ -1,0 +1,18 @@
+namespace mac_system
+
+@target(os: "macos")
+test "a secret can be saved, changed, read and forgotten" {
+    provide { Keychain, Basic } {
+        let service = "dev.perch.Perch.test"
+        assert !has_secret(service, "nobody")
+        assert read_secret(service, "nobody") is .None
+        assert forget_secret(service, "nobody")
+        // A Mac without an open Keychain, as some that run tests, cannot save.
+        if !save_secret(service, "somebody", "first", "Perch test") { return }
+        assert has_secret(service, "somebody")
+        assert save_secret(service, "somebody", "second")
+        assert read_secret(service, "somebody") == .Some("second")
+        assert forget_secret(service, "somebody")
+        assert !has_secret(service, "somebody")
+    }
+}

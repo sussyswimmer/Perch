@@ -1,0 +1,157 @@
+/// Programs that run to their end. Everything here waits, so it belongs on a worker.
+///
+/// For a program that stays open beside Perch, see child.blood.
+namespace mac_system
+
+/// How a program ended.
+@derive(Eq, Show)
+pub struct Ran {
+    /// The exit status, or the signal that ended it. -1 when it did not start.
+    pub status: i64 = -1
+    /// What it wrote. Empty when that is not text.
+    pub out: str = ""
+    /// Why it did not start, in macOS's words.
+    pub why: str = ""
+    /// True when its time was up and it was stopped.
+    pub late: bool = false
+}
+
+/// Bytes of output that are kept from a program whose text goes to a person.
+pub const TALK: u64 = 200_000
+/// How long a program that was asked to stop may take to do so.
+priv const GRACE: f64 = 3.0
+
+priv fn exit_status(how: std.sys.Exit) -> i64 {
+    match how {
+        .Code { code } => code.to_i64()
+        .Signal { number } => number.to_i64()
+        .Unknown => -1
+    }
+}
+
+/// Why macOS would not start a program, as it says it in an alert.
+priv fn why_not_started(e: std.sys.IoError, program: str) -> str {
+    let name = last_part(program)
+    match e.kind {
+        .NotFound => "The file “${name}” doesn’t exist."
+        .Denied => "You don’t have permission to run “${name}”."
+        kind => std.sys.IoKind.message(kind)
+    }
+}
+
+/// The name at the end of a path.
+pub fn last_part(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    let out = ""
+    for p in parts { if p != "" { out = p.clone() } }
+    out
+}
+
+priv fn command(program: str, args: [str], folder: str) -> std.sys.Command {
+    let out = std.sys.command(program)
+    for a in args { std.sys.arg(mut out, a) }
+    if folder != "" { std.sys.in_dir(mut out, folder) }
+    out
+}
+
+/// Runs a program to its end and keeps what it writes to its output; its complaints are dropped.
+/// There is no time limit: these are macOS's own short tools.
+pub fn run(program: str, args: [str]) -> Ran needs { std.sys.Process } {
+    let (ran, bytes) = run_raw(program, args)
+    Ran { out: std.text.from_utf8(bytes) catch { _ => "" }, ..ran }
+}
+
+/// The same for output that is not text, such as a binary property list.
+pub fn run_raw(program: str, args: [str]) -> (Ran, Vec<u8>) needs { std.sys.Process } {
+    let cmd = command(program, args, "")
+    cmd.stderr = .Null
+    let got = std.sys.run_bytes(cmd, 0) catch { e => return (Ran { why: why_not_started(e, program) }, []) }
+    (Ran { status: exit_status(got.status) }, got.stdout.clone())
+}
+
+/// Runs a program and keeps its output and its complaints together, in the order it wrote them, up
+/// to `most` bytes. After `limit` seconds it is asked to end, and what it wrote until then is kept.
+pub fn run_within(program: str, args: [str], limit: f64, most: u64 = TALK) -> Ran needs { std.sys.Process, std.sys.Clock, Signals } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(command(program, args, ""), options) catch { e => return Ran { why: why_not_started(e, program) } }
+    let (bytes, late) = read_until(mut child, limit, most)
+    let status = end_child(move child, late)
+    Ran { status, out: std.text.from_utf8_lossy(bytes), late }
+}
+
+/// Runs a program from `folder` with nothing to read and nobody to read it. With a `limit` above
+/// 0 it is asked to end after that many seconds.
+pub fn run_quietly(program: str, args: [str], folder: str, limit: f64 = 0.0) -> Ran needs { std.sys.Process, std.sys.Clock, Signals } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(command(program, args, folder), options) catch { e => return Ran { why: why_not_started(e, program) } }
+    if limit <= 0.0 { return Ran { status: end_child(move child, false) } }
+    let on_time = child.wait_within(nanos(limit)) catch { _ => .None }
+    match on_time {
+        .Some(how) => { let _ = child.close_exit() catch { _ => how }; Ran { status: exit_status(how) } }
+        .None => Ran { status: end_child(move child, true), late: true }
+    }
+}
+
+priv fn nanos(seconds: f64) -> u64 {
+    if seconds > 0.0 { std.num.min(seconds * 1e9, 1e18).to_u64() } else { 0 }
+}
+
+/// What the child writes until it closes its output. When the time is up it gets the signal to end
+/// and a moment to say its last words; true says that this happened.
+priv fn read_until(mut child: std.sys.IoChild, limit: f64, most: u64) -> (Vec<u8>, bool) needs { std.sys.Clock, Signals } {
+    let kept: std.bytes.Bytes = std.bytes.Bytes.new()
+    let ends = std.sys.Clock.now() + nanos(limit)
+    let late = false
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= ends {
+            if late { break }
+            late = true
+            let _ = Signals.kill(child.pid().to_i32(), 15)
+            ends = now + nanos(GRACE)
+            continue
+        }
+        let part: std.bytes.Bytes = std.bytes.Bytes.new()
+        // Nothing by now is not the end: the clock decides that above.
+        let got: std.Result<u64, std.sys.IoError> = try child.read_stdout_within(mut part, ends - now)
+        let count = match got { .Ok { value } => value, .Err { error } => if error.kind is .TimedOut { continue } else { 0 } }
+        if count == 0 { break }
+        // What is past the limit is read all the same: a full pipe would hold the program up.
+        let room = most - std.num.min(kept.len(), most)
+        kept.push_bytes(part.view_range(0, std.num.min(room, part.len())))
+    }
+    (kept.into_vec(), late)
+}
+
+/// Waits for the child's end. One that was asked to stop and does not is stopped for good.
+priv fn end_child(move child: std.sys.IoChild, late: bool) -> i64 needs { std.sys.Process, Signals } {
+    let held: std.sys.IoChild = move child
+    if !late { return exit_status(held.wait() catch { _ => .Unknown }) }
+    let _ = Signals.kill(held.pid().to_i32(), 15)
+    let how = held.wait_within(nanos(GRACE)) catch { _ => .None }
+    held.abort()
+    match how { .Some(h) => exit_status(h), .None => 9 }
+}
+
+pub shareable extern service Signals {
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+}
+
+/// Asks a process to end (`force` false), or ends it at once. False when it is not ours to end.
+pub fn stop_process(pid: i32, force: bool) -> bool needs { Signals } {
+    // 0 and below name groups of processes, Perch's own among them.
+    pid > 1 && Signals.kill(pid, if force { 9 } else { 15 }) == 0
+}
+
+/// True while a process lives and is ours to signal.
+pub fn is_running(pid: i32) -> bool needs { Signals } { pid > 0 && Signals.kill(pid, 0) == 0 }
+
+/// Waits until a process is gone, at most `seconds`. True when it is.
+pub fn wait_gone(pid: i32, seconds: f64) -> bool needs { Signals, std.sys.Clock } {
+    let ends = std.sys.Clock.now() + nanos(seconds)
+    loop {
+        if !is_running(pid) { return true }
+        if std.sys.Clock.now() >= ends { return false }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
