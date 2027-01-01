@@ -11,6 +11,14 @@ pub enum Job {
     /// Puts the system Dock away again when something brought it back.
     WatchSystemDock { dragging: bool }
     Notes(notes_mac.Job)
+    /// Makes the pixels of a picture; answered with `Answer.Painted` under the same number.
+    Paint { number: u64, want: film.Want }
+}
+
+/// What a worker has to say.
+pub enum Answer {
+    Say(core.Msg)
+    Painted { number: u64, picture: Option<mac_screen.Picture> }
 }
 
 /// The ways to the workers. The jobs of one feature go to one worker, so they are done in the order
@@ -47,14 +55,19 @@ fn Lanes.close(move l: Lanes) {
 }
 
 /// Takes jobs until there are no more. Each answer goes back to the loop, and a note wakes it.
-fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<core.Msg>, box: mac.Inbox) needs { Worker } {
+fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker } {
     while true {
         let job = jobs.recv() catch { _ => return }
         mac.pooled() {
-            perform(job, box, { move msg =>
-                let _ = answers.send(move msg)
+            if job is .Paint { number, want } {
+                let _ = answers.send(.Painted { number, picture: painted(want) })
                 let _ = box.put(mac.Note { kind: .Job })
-            })
+            } else {
+                perform(job, box, { move msg =>
+                    let _ = answers.send(.Say(move msg))
+                    let _ = box.put(mac.Note { kind: .Job })
+                })
+            }
         }
         let mark = mark_of(job)
         if mark != 0 { let _ = box.put(mac.Note { kind: .Job, tag: mark }) }
@@ -79,6 +92,7 @@ fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker } {
             mac_windows.SystemDock.keep_hidden()
             mac_windows.SystemDock.note_if_showing(dragging)
         }
+        .Paint { .. } => {}
         .Notes(j) => notes_mac.work(j, door(core.NOTES, box), { move m => tell(.Notes(move m)) })
     }
 }

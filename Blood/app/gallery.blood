@@ -1,0 +1,117 @@
+/// The pictures in the windows: asks the workers for the ones that are wanted and new, hands them to
+/// the window library, and takes back what nobody wants any more.
+namespace perch
+
+/// Every picture is made for a screen with two pixels to the point.
+priv const SHARP: f64 = 2.0
+
+/// A picture that hangs in a window, or is on its way.
+struct Hung {
+    number: u64
+    win: core.Win
+    /// The window's number. A window that was closed has taken its pictures with it.
+    host: u64
+    want: film.Want
+    id: Option<ui.ImageId> = Option.None
+    w: f64 = 0.0
+    h: f64 = 0.0
+    done: bool = false
+}
+
+struct Gallery {
+    hung: Vec<Hung> = []
+    last: u64 = 0
+    /// The pictures changed since they were last told to the state.
+    changed: bool = false
+}
+
+/// The pixels of a picture, for a worker.
+fn painted(want: film.Want) -> Option<mac_screen.Picture> needs { Worker } {
+    let (w, h) = ((want.w * SHARP).round().to_u64(), (want.h * SHARP).round().to_u64())
+    let fill = want.fit == .Fill
+    match want.source {
+        .File { path } => mac_screen.picture_for(path, w, h, fill)
+        .Icon { path } => mac_screen.file_icon(path, std.num.max(w, h))
+        .Held { number, .. } => {
+            let held: Option<mac_screen.Picture> = .None
+            let _ = std.hot.try_with_box<mac_screen.Picture, ()>(number, { p => held = .Some(p.clone()) })
+            let Option.Some(p) = held else { return .None }
+            mac_screen.placed(p, w, h, fill)
+        }
+    }
+}
+
+/// Brings the gallery in line with what the windows want now.
+fn Gallery.see(mut g: Gallery, mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, lanes: Lanes) needs { Loop } {
+    let all = core.wanted(s)
+    let keep = [handle_of(r, h.win) == h.host && needed(h, all, g.hung) for h in g.hung]
+    let old = std.mem.replace(mut g.hung, [])
+    let at: u64 = 0
+    for h in move old {
+        at += 1
+        if keep[at - 1] { g.hung.push(move h); continue }
+        if handle_of(r, h.win) != h.host { g.changed = true; continue }
+        if h.id is .Some(id) { r.with_window(h.win) { mut w => w.release_image(id) }; g.changed = true }
+    }
+    for (win, wants) in all {
+        let host = handle_of(r, win)
+        if host == 0 { continue }
+        for want in wants {
+            if g.hung.any({ h => h.win == win && h.want == want }) { continue }
+            g.last += 1
+            g.hung.push(Hung { number: g.last, win, host, want: want.clone() })
+            lanes.send(g.last.to_u32(), .Paint { number: g.last, want: want.clone() })
+        }
+    }
+    g.tell(mut s, mut r)
+}
+
+/// A picture stays while it is wanted, and while the one that takes its place is not there yet.
+priv fn needed(h: Hung, all: [(core.Win, Vec<film.Want>)], hung: [Hung]) -> bool {
+    for (win, wants) in all {
+        if win != h.win { continue }
+        if wants.any({ w => w == h.want }) { return true }
+        let Option.Some(next) = wants.find({ w => w.name == h.want.name }) else { return false }
+        return h.id is .Some(_) && !hung.any({ o => o.win == win && o.want == next && o.done })
+    }
+    false
+}
+
+/// A worker's answer.
+fn Gallery.take(mut g: Gallery, number: u64, picture: Option<mac_screen.Picture>, mut r: runner.Runner<core.Win, core.Msg>) needs { Loop } {
+    for h in mut g.hung {
+        if h.number != number { continue }
+        h.done = true
+        if picture is .Some(p) && handle_of(r, h.win) == h.host {
+            let id = ui.ImageId.none()
+            r.with_window(h.win) { mut w => id = w.upload_image(p.rgba, p.width, p.height) }
+            if !id.is_none() { h.id = .Some(id) }
+            h.w = p.width.to_f64() / SHARP
+            h.h = p.height.to_f64() / SHARP
+            g.changed = true
+        }
+        return
+    }
+}
+
+/// Lets the windows know which pictures they have.
+priv fn Gallery.tell(mut g: Gallery, mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>) {
+    if !g.changed { return }
+    g.changed = false
+    let all: Vec<(core.Win, film.Pictures)> = []
+    for h in g.hung {
+        let Option.Some(id) = h.id else { continue }
+        let one = film.Shown { name: h.want.name.clone(), id, w: h.w, h: h.h }
+        let found = false
+        for i in 0..all.len() {
+            if all[i].0 != h.win { continue }
+            found = true
+            // The later one of two with the same name is the new one.
+            all[i].1.shown.retain({ o => o.name != one.name })
+            all[i].1.shown.push(one.clone())
+        }
+        if !found { all.push((h.win, film.Pictures { shown: [one] })) }
+    }
+    s.pictures = move all
+    r.invalidate_all()
+}

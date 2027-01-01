@@ -1,0 +1,24 @@
+namespace world
+
+fn on_screen() -> World {
+    let w = World.new(0.0)
+    w.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 } }]
+    w.bar.rect = place.Rect { x: 400.0, y: 6.0, w: 600.0, h: 80.0 }
+    w.bar.spots = [Spot { id: "a", rect: place.Rect { x: 410.0, y: 14.0, w: 56.0, h: 56.0 } }]
+    w
+}
+
+test "a popover stands over its tile and stays on the screen" {
+    let w = on_screen()
+    let Option.Some(r) = w.popover_place(.Spot("a"), 100.0, 50.0) else { assert false; return }
+    assert r.x == 388.0 && r.y > 86.0 && r.w == 100.0 && r.h == 50.0
+    let Option.Some(wide) = w.popover_place(.Spot("a"), 1000.0, 50.0) else { assert false; return }
+    assert wide.x == 8.0
+    assert w.popover_place(.Spot("gone"), 100.0, 50.0) is .None
+}
+
+test "a popover hangs under what is at the top" {
+    let w = on_screen()
+    let Option.Some(r) = w.popover_place(.Under(place.Rect { x: 1400.0, y: 870.0, w: 30.0, h: 20.0 }), 200.0, 100.0) else { assert false; return }
+    assert r.y + r.h == 862.0 && r.x + r.w == 1432.0
+}

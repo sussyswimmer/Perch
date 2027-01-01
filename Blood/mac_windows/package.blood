@@ -15,7 +15,7 @@ Package {
             "CFRunLoopGetMain", "CFRunLoopAddSource", "CFRunLoopRemoveSource", "kCFRunLoopDefaultMode",
             "CGWindowListCopyWindowInfo", "CGWindowLevelForKey", "CGMainDisplayID", "CGDisplayBounds", "CGDisplayIsBuiltin", "CGGetDisplaysWithPoint",
             "NSHomeDirectory", "getpid",
-            "NSEvent", "mouseLocation", "pressedMouseButtons",
+            "NSEvent", "mouseLocation", "pressedMouseButtons", "CGEventSourceCounterForEventType",
             "NSScreen", "screens", "mainScreen", "frame", "visibleFrame", "safeAreaInsets", "auxiliaryTopLeftArea",
             "auxiliaryTopRightArea", "backingScaleFactor", "maximumFramesPerSecond", "localizedName", "deviceDescription",
             "NSRunningApplication", "runningApplicationWithProcessIdentifier:", "runningApplicationsWithBundleIdentifier:", "isTerminated",

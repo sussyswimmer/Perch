@@ -7,6 +7,10 @@ fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
         .Set(change) => s.prefs.apply(move change)
         .Run(id) => s.run(id)
         .Notes { new } => s.to_notes(if new { .ShowNew } else { .Toggle })
+        .Popover { name, by, w, h } => s.toggle_popover(name, by, w, h)
+        .SizePopover { name, w, h } => if s.world.popover.clone() is .Some(p) && p.name == name { s.put_popover(name, p.by, w, h) }
+        .ClosePopover { name } => if name == "" || s.world.shows(name) { s.close_popover() }
+        .Redraw => s.redraw = true
         .Quit => s.asks.push(.Quit)
         other => s.asks.push(.Shared(move other))
     }

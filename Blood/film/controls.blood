@@ -194,3 +194,12 @@ pub fn menu_box<Msg>(mut v: ui.View<Msg>, key: str, name: str, text: str, on: Gr
     if fit.enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
     v.describe_label(name)
 }
+
+/// The round of a popover's corners.
+pub const SHEET_RADIUS: f32 = 12.0
+
+/// The ground of a popover, which fills its clear window.
+pub fn sheet<M: std.Storable>(mut v: ui.View<M>, key: str, body: |mut ui.View<M>| -> ()) {
+    let look = v.style(ui.Style { bg: .Some(GROUND.fill()), border_w: 1.0, border: .Some(GROUND.white(STRONG)), radius: SHEET_RADIUS, squircle: true, clip_children: true })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: look }) { mut v => body(mut v) }
+}

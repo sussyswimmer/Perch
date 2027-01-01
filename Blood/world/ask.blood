@@ -32,6 +32,15 @@ pub enum Ask {
     /// "area", "window", "screen", "text", "record" and the like.
     Capture { what: str }
     Shelve { files: Vec<str> }
+    /// Opens the feature's popover `name`, or closes it when it is the open one. A click that has just
+    /// closed it by being outside does not open it again.
+    Popover { name: str, by: Anchor, w: f64, h: f64 }
+    /// Gives the open popover `name` another size.
+    SizePopover { name: str, w: f64, h: f64 }
+    /// Closes the popover `name`, or whichever is open when the name is empty.
+    ClosePopover { name: str }
+    /// Draws the windows again. Only needed in answer to `News.Pointer`.
+    Redraw
     Quit
     Relaunch
 }

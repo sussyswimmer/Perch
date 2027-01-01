@@ -50,6 +50,10 @@ pub struct State {
     pub left_at: f64 = 0.0
     /// Something that belongs to the bar is open above it, so it stays.
     pub held: bool = false
+    /// The id of the piece under the pointer, or empty.
+    pub over: str = ""
+    /// The id of the tile that files are held over and that would take them, or empty.
+    pub aim: str = ""
 }
 
 pub fn State.new(move l: layout.Layout) -> State { State { layout: move l, bundles: std.Map.new(), names: std.Map.new() } }
@@ -109,6 +113,13 @@ pub enum Msg {
     Pull { dx: f64, dy: f64 }
     LetGo
     Cancel
+    /// The pointer came to another piece, or to none.
+    Over { id: str }
+    /// Something is held over the bar, at a point of its window from the upper left. `files` is false
+    /// when there is no file with it.
+    Aimed { x: f64, y: f64, files: bool }
+    /// It was taken away again.
+    AimLost
     /// Something dropped on the bar, at a point of its window from the upper left. Apps count as files.
     Dropped { x: f64, y: f64, files: Vec<str>, folders: Vec<str>, link: str }
 
@@ -144,6 +155,8 @@ pub enum Ask {
     Settings { pane: str }
     CustomizeIcon { path: str }
     ResetIcon { path: str }
+    /// Files were let go over a tile that has a use for them.
+    DroppedOn { tile: layout.Tile, files: Vec<str> }
     /// Puts files on the shelf.
     Shelve { files: Vec<str> }
     /// Moves the bar over the edge of the screen, or below it.

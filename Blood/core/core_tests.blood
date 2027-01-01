@@ -82,3 +82,71 @@ test "an id nobody knows does nothing" {
         assert s.asks.is_empty()
     }
 }
+
+/// A dock with a clock on a known screen.
+fn with_clock() -> State needs { layout.Ids } {
+    let s = State.new(prefs.Table.new(), layout.first(["/Applications/Mail.app"]))
+    let _ = s.dock.layout.add(layout.Tile { id: "clock", ..layout.Tile.new(.DigitalClock) })
+    s.world.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 } }]
+    s.say(.News(.Started))
+    s
+}
+
+fn State.point(mut s: State, x: f64, y: f64, clicks: u64) needs { layout.Ids } { s.say(.Pointer { x, y, pressed: false, clicks }) }
+
+test "the features know where the bar and its tiles are" {
+    provide { Counting } {
+        let s = with_clock()
+        let bar = s.world.bar.clone()
+        assert bar.rect.y > 0.0 && (bar.rect.x + bar.rect.w / 2.0 - 720.0).abs() < 1.0
+        let Option.Some(spot) = bar.spot("clock") else { assert false; return }
+        assert spot.kind == .DigitalClock && spot.rect.h == bar.side
+        assert spot.rect.y > bar.rect.y && spot.rect.y + spot.rect.h < bar.rect.y + bar.rect.h
+        s.say(.Dock(.Over { id: "clock" }))
+        assert s.world.bar.under() is .Some(o) && o.id == "clock"
+        assert !s.world.bar.busy
+        s.say(.Dock(.Edit(true)))
+        assert s.world.bar.busy
+    }
+}
+
+test "a popover hangs over its tile, and a click beside it closes it" {
+    provide { Counting } {
+        let s = with_clock()
+        let spot = s.world.bar.spot("clock") ?? world.Spot {}
+        s.wish(.Popover { name: "x", by: .Spot("clock"), w: 200.0, h: 100.0 })
+        let Option.Some(p) = s.world.popover.clone() else { assert false; return }
+        assert (p.rect.x + 100.0 - spot.rect.x - spot.rect.w / 2.0).abs() < 0.01
+        assert p.rect.y > s.world.bar.rect.y + s.world.bar.rect.h && s.dock.held && s.needs_pointer()
+        // The click that opened it may be counted only now.
+        s.point(spot.rect.x, spot.rect.y, 5)
+        assert s.world.shows("x")
+        s.point(p.rect.x + 10.0, p.rect.y + 10.0, 6)
+        assert s.world.shows("x")
+        s.world.here.now = 100.0
+        s.point(spot.rect.x, spot.rect.y, 7)
+        assert !s.world.shows("x") && !s.dock.held
+        // That click was on the tile: its own message comes a moment later.
+        s.world.here.now = 100.1
+        s.wish(.Popover { name: "x", by: .Spot("clock"), w: 200.0, h: 100.0 })
+        assert !s.world.shows("x")
+        s.world.here.now = 101.0
+        s.wish(.Popover { name: "x", by: .Spot("clock"), w: 200.0, h: 100.0 })
+        assert s.world.shows("x")
+        s.wish(.SizePopover { name: "x", w: 200.0, h: 300.0 })
+        assert s.world.popover is .Some(q) && q.rect.h == 300.0
+        s.say(.Dock(.Remove { id: "clock" }))
+        assert s.world.popover is .None
+    }
+}
+
+test "a look at the pointer draws nothing again by itself" {
+    provide { Counting } {
+        let s = with_clock()
+        s.redraw = false
+        s.point(5.0, 500.0, 1)
+        assert !s.redraw
+        s.say(.Dock(.Over { id: "clock" }))
+        assert s.redraw
+    }
+}

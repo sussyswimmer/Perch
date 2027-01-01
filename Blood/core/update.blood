@@ -4,7 +4,7 @@ namespace core
 priv const ROUNDS: i64 = 4
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layout.Ids } {
-    s.turns += 1
+    if !(msg is .Pointer { .. }) { s.redraw = true }
     match move msg {
         .Dock(m) => s.to_dock(move m)
         .Notes(m) => s.to_notes(move m)
@@ -14,7 +14,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         .Second => s.to_dock(.Second)
         .Woken => {}
         .LookAtApps => s.asks.push(.LookAtApps)
-        .LookAtPointer => s.asks.push(.LookAtPointer)
+        .Pointer { x, y, pressed, clicks } => s.look_at_pointer(x, y, pressed, clicks)
         .LooksSaved => { s.prefs.set_flag(prefs.FILM_MOVED, true); s.prefs.set_flag(prefs.SOFT_MOVED, true) }
         .Quit => cmds.quit()
     }
@@ -23,10 +23,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         s.heard = s.prefs.version
         s.hear(.Settings)
     }
+    s.see_bar()
+    if s.redraw { s.turns += 1 }
 }
 
 /// Tells every feature what is new.
-priv fn State.hear(mut s: State, news: world.News) needs { layout.Ids } {
+fn State.hear(mut s: State, news: world.News) needs { layout.Ids } {
     match news {
         .Started => { s.hear_apps(); s.hear_screens(); s.dock.still = s.world.still }
         .Apps | .Front => s.hear_apps()
@@ -48,7 +50,7 @@ priv fn State.hear_screens(mut s: State) needs { layout.Ids } {
     s.to_dock(.Screen { w: all.w.to_f32(), h: all.h.to_f32() })
 }
 
-priv fn State.to_dock(mut s: State, move m: dock.Msg) needs { layout.Ids } {
+fn State.to_dock(mut s: State, move m: dock.Msg) needs { layout.Ids } {
     let out: Vec<dock.Ask> = []
     dock.update(mut s.dock, move m, mut s.prefs, s.world.now(), mut out)
     for ask in move out {
@@ -64,6 +66,7 @@ priv fn State.to_dock(mut s: State, move m: dock.Msg) needs { layout.Ids } {
             .Settings { pane } => s.wish(.Settings { pane: move pane })
             .CustomizeIcon { path } => s.wish(.IconPicker { path: move path })
             .Shelve { files } => s.wish(.Shelve { files: move files })
+            .DroppedOn { tile, files } => if tile.kind == .Shelf { s.wish(.Shelve { files: move files }) }
             .QuitPerch => s.wish(.Quit)
             other => s.asks.push(.Dock(move other))
         }

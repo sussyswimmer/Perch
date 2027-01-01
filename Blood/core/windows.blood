@@ -6,19 +6,34 @@ pub fn shell(s: State, mut sh: runner.Shell<Win, Msg>) {
     let x = (s.dock.screen.w - size.w) / 2.0
     sh.window_with(.Dock, "Perch", runner.WindowSpec { kind: .OverlayHud { size, origin: .Some(runner.Point.new(x, 0.0)) } })
     sh.every("apps", std.time.seconds(3), .LookAtApps)
-    if s.dock.needs_pointer(s.prefs) { sh.every("pointer", std.time.millis(120), .LookAtPointer) }
     if s.dock.needs_seconds() { sh.every("second", std.time.seconds(1), .Second) }
+    if s.world.popover is .Some(p) {
+        let at = runner.Point.new(p.rect.x.to_f32(), p.rect.y.to_f32())
+        sh.window_with(.Popover, "Perch", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: p.rect.w.to_f32(), h: p.rect.h.to_f32() }, origin: .Some(at) } })
+    }
     notes.windows(s.notes, s.world, mut sh, { w => .Notes(w) }, { move m => .Notes(move m) })
 }
 
 pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
     match win {
         .Dock => dock.view(s.dock, s.prefs, mut v, { move m => .Dock(move m) }, { move one, move t, mut v => tile(s, one, t, mut v) })
+        .Popover => popover(s, mut v)
         .Notes(w) => notes.draw(w, s.notes, s.world, mut v, { move m => .Notes(move m) })
     }
+}
+
+/// The pictures the windows would like to show.
+pub fn wanted(_s: State) -> Vec<(Win, Vec<film.Want>)> {
+    let all: Vec<(Win, Vec<film.Want>)> = []
+    all
 }
 
 /// A tile on the bar. Each kind is drawn by the package it belongs to.
 priv fn tile(_s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<Msg>) {
     t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) })
+}
+
+/// What the open popover shows. Its name says whose it is.
+priv fn popover(s: State, mut v: ui.View<Msg>) {
+    film.sheet(mut v, "popover", { mut _v => {} })
 }

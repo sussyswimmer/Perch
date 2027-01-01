@@ -266,3 +266,55 @@ test "only the bar takes clicks, and above it what the pointer brought up" {
     s.editing = true
     assert s.solid(p).0.y == headroom(p, s.icon_size(p)) - 28.0
 }
+
+priv fn clicking(s: Seen, mut v: ui.View<Msg>) {
+    view(s.dock, prefs.Table.new(), mut v, { move m => m }, { move one, move t, mut v =>
+        t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) })
+        v.on_click(Msg.Copy { text: one.id.clone() })
+    })
+}
+
+test "a tile has its own clicks, and the bar knows what the pointer is on" {
+    let s = Seen { dock: with([icon("a", SAFARI), tile("w", .DigitalClock, .Medium)]) }
+    let p = prefs.Table.new()
+    let size = s.dock.window_size(p)
+    let w = ui.Scene.open<Msg>(256, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let (pieces, bar, _) = s.dock.pieces(p)
+    assert [one.id.clone() for one in pieces] == ["a", "w"] && pieces[0].path == SAFARI && pieces[1].kind == .DigitalClock
+    let at = pieces[1].rect
+    let (x, y) = (at.x + 20.0, at.y + 20.0)
+    assert x < bar.x + bar.w && y < bar.y + bar.h
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, clicking)
+    w.input_with(mut s, .Move { x, y }, clicking, heard)
+    assert s.dock.over == "w"
+    w.input_with(mut s, .Down { x, y }, clicking, heard)
+    w.input_with(mut s, .Up { x, y }, clicking, heard)
+    assert s.asks == [Ask.Copy { text: "w" }]
+    w.input_with(mut s, .Move { x: pieces[0].rect.x + 5.0, y }, clicking, heard)
+    assert s.dock.over == "a"
+    w.input_with(mut s, .Move { x, y: 2.0 }, clicking, heard)
+    assert s.dock.over == ""
+}
+
+priv fn corner(one: Piece) -> (f64, f64) { (one.rect.x.to_f64() + 3.0, one.rect.y.to_f64() + 3.0) }
+
+test "files go to the tile they are let go over" {
+    let s = with([icon("a", SAFARI), tile("t", .Trash, .Compact), tile("g", .AppGroup, .Compact), tile("c", .DigitalClock, .Medium)])
+    let p = prefs.Table.new()
+    let (pieces, _, _) = s.pieces(p)
+    let (x, y) = corner(pieces[1])
+    assert told(mut s, .Aimed { x, y, files: true }).is_empty() && s.aim == "t"
+    let _ = told(mut s, .Aimed { x, y, files: false })
+    assert s.aim == ""
+    let _ = told(mut s, .Aimed { x, y, files: true })
+    let asks = told(mut s, .Dropped { x, y, files: ["/a.txt"], folders: ["/b"], link: "" })
+    assert s.aim == "" && asks.len() == 1
+    assert (asks[0] is .DroppedOn { tile, files } && tile.id == "t" && files == ["/a.txt", "/b"])
+    let (x, y) = corner(pieces[2])
+    assert told(mut s, .Dropped { x, y, files: [SAFARI.clone(), MAIL.clone(), SAFARI.clone(), "/a.txt"], folders: [], link: "" }).contains(Ask.SaveLayout)
+    assert s.layout.tile("g") is .Some(g) && g.paths == .Some([SAFARI.clone(), MAIL.clone()])
+    let (x, y) = corner(pieces[3])
+    let _ = told(mut s, .Aimed { x, y, files: true })
+    assert s.aim == ""
+}

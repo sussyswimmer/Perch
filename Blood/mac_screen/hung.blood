@@ -1,0 +1,47 @@
+/// Pictures made to the very size they are shown at.
+namespace mac_screen
+
+/// A picture from a file, scaled for a place of so many pixels. `fill` covers the place and cuts off
+/// what hangs over; otherwise all of the picture is there, as large as fits. Never made larger.
+pub fn picture_for(path: str, width: u64, height: u64, fill: bool) -> Option<Picture> needs { Work } {
+    if width == 0 || height == 0 { return .None }
+    let longest = std.num.max(width, height)
+    let need = if fill && facts_of(path) is .Some(f) && f.width > 0 && f.height > 0 {
+        let most = covering(f.width.to_f64(), f.height.to_f64(), width.to_f64(), height.to_f64())
+        std.f64.max(most.width, most.height).ceil().to_u64()
+    } else { longest }
+    let Option.Some(whole) = read_picture(path, need) else { return .None }
+    placed(whole, width, height, fill)
+}
+
+/// The same for a picture that is there already.
+pub fn placed(p: Picture, width: u64, height: u64, fill: bool) -> Option<Picture> needs { Work } {
+    if !p.is_sound() || width == 0 || height == 0 { return .None }
+    if fill {
+        let part = part_shown(p.width, p.height, width, height)
+        let Option.Some(cut) = p.cut(part.0, part.1, part.2, part.3) else { return .None }
+        if cut.width <= width { return .Some(move cut) }
+        return sized(cut, width, height, .High)
+    }
+    let at = inside(p.width.to_f64(), p.height.to_f64(), width.to_f64(), height.to_f64())
+    let (w, h) = (std.num.max(at.width.round().to_u64(), 1), std.num.max(at.height.round().to_u64(), 1))
+    if w >= p.width && h >= p.height { return .Some(p.clone()) }
+    sized(p, w, h, .High)
+}
+
+/// The middle part of a picture that has the shape of its place: x, y, width, height.
+fn part_shown(width: u64, height: u64, in_width: u64, in_height: u64) -> (u64, u64, u64, u64) {
+    if width * in_height > height * in_width {
+        let w = std.num.clamp(height * in_width / in_height, 1, width)
+        return ((width - w) / 2, 0, w, height)
+    }
+    let h = std.num.clamp(width * in_height / in_width, 1, height)
+    (0, (height - h) / 2, width, h)
+}
+
+test "the middle of a picture fills its place" {
+    assert part_shown(400, 100, 50, 50) == (150, 0, 100, 100)
+    assert part_shown(100, 400, 100, 50) == (0, 175, 100, 50)
+    assert part_shown(80, 60, 40, 30) == (0, 0, 80, 60)
+    assert part_shown(3, 1, 1, 100) == (1, 0, 1, 1)
+}

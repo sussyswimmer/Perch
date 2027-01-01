@@ -1,0 +1,81 @@
+/// The bar as the other features see it, and the popovers that hang on it. All rectangles are in
+/// AppKit's system.
+namespace world
+
+/// A piece of the bar. An open app without a tile of its own has its path as its id.
+@derive(Eq, Show)
+pub struct Spot {
+    pub id: str = ""
+    pub kind: layout.Kind = .App
+    /// The app, folder or the like it stands for, or empty.
+    pub path: str = ""
+    pub rect: place.Rect = place.Rect {}
+}
+
+@derive(Eq, Show)
+pub struct Bar {
+    /// Where the bar stands while it is up, without the gap below it.
+    pub rect: place.Rect = place.Rect {}
+    /// The round of its corners.
+    pub radius: f64 = 0.0
+    /// The side of an icon. Everything in the bar is measured by it.
+    pub side: f64 = 56.0
+    pub look: Option<layout.Look> = Option.None
+    pub spots: Vec<Spot> = []
+    /// The id of the piece under the pointer, or empty.
+    pub over: str = ""
+    /// The id of the tile files are held over, or empty.
+    pub aim: str = ""
+    /// The bar is below the edge of the screen.
+    pub away: bool = false
+    /// The dock is edited, or a piece of it is in the hand: nothing opens over it meanwhile.
+    pub busy: bool = false
+}
+
+pub fn Bar.spot(b: Bar, id: str) -> Option<Spot> { if id == "" { .None } else { b.spots.find({ s => s.id == id }) } }
+
+/// The piece under the pointer.
+pub fn Bar.under(b: Bar) -> Option<Spot> { b.spot(b.over) }
+
+/// What a popover hangs on: a piece of the bar, or a part of the screen.
+@derive(Eq, Show)
+pub enum Anchor {
+    Spot(str)
+    At(place.Rect)
+    /// The same with the popover below it, as under the notch.
+    Under(place.Rect)
+}
+
+@derive(Eq, Show)
+pub struct Popover {
+    pub name: str
+    pub by: Anchor
+    /// Where it is on the screen.
+    pub rect: place.Rect
+}
+
+/// True while the feature's popover is open.
+pub fn World.shows(w: World, name: str) -> bool { if w.popover is .Some(p) { p.name == name } else { false } }
+
+/// The gap between a popover and what it hangs on, and the least one to the edge of the screen.
+priv const GAP: f64 = 8.0
+priv const EDGE: f64 = 8.0
+
+/// Where a popover of this size goes: in the middle over what it hangs on, and wholly on the screen.
+/// `.None` when its piece of the bar is gone.
+pub fn World.popover_place(w: World, by: Anchor, wide: f64, high: f64) -> Option<place.Rect> {
+    let on = place.Rect {}
+    let below = false
+    match by {
+        .Spot(id) => {
+            if w.bar.spot(id) is .Some(s) { on = place.Rect { y: w.bar.rect.y, h: w.bar.rect.h, ..s.rect } } else { return .None }
+        }
+        .At(r) => on = r
+        .Under(r) => { on = r; below = true }
+    }
+    let middle = on.x + on.w / 2.0
+    let all = (place.display_at(w.displays, middle, on.y + on.h / 2.0) ?? w.first_display()).frame
+    let y = if below { on.y - GAP - high } else { on.y + on.h + GAP }
+    let x = (middle - wide / 2.0).min(all.x + all.w - EDGE - wide).max(all.x + EDGE)
+    .Some(place.Rect { x, y: y.min(all.y + all.h - high).max(all.y), w: wide, h: high })
+}

@@ -11,11 +11,6 @@ fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut des
                 if still != s.world.still { s.world.still = still; round.heard.push(.News(.Still)) }
                 if see_apps(mut s.world) { round.heard.push(.News(.Apps)) }
             }
-            .LookAtPointer => {
-                let at = mac_windows.Mouse.place(mac_windows.Mouse.cls())
-                s.world.pointer = place.Point { x: at.x, y: at.y }
-                round.heard.push(.Dock(.Pointer { x: at.x, y: at.y }))
-            }
             .Menu(entries) => if choose(entries, { items => mac_menus.menu_at_pointer(items) }) is .Some(msg) { round.heard.push(msg) }
             .MenuIn { win, x, y, entries } => {
                 let host = handle_of(r, win)

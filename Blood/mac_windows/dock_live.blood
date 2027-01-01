@@ -5,6 +5,18 @@ pub shareable extern service Mouse {
     @objc_class("NSEvent") fn cls() -> objc.ObjcClass
     @objc("mouseLocation") fn place(c: objc.ObjcClass) -> objc.CgPoint
     @objc("pressedMouseButtons") fn buttons(c: objc.ObjcClass) -> u64
+    fn count(state: i32, kind: u32) -> u32 = "CGEventSourceCounterForEventType"
+}
+
+/// The mouse as it is now: where, whether a button is down, and how often one went down since login.
+@derive(Copy, Eq, Show)
+pub struct MouseNow { pub x: f64, pub y: f64, pub pressed: bool, pub clicks: u64 }
+
+pub fn mouse_now() -> MouseNow needs { Mouse } {
+    let at = Mouse.place(Mouse.cls())
+    // The left button, the right one, and any other.
+    let clicks = Mouse.count(0, 1).to_u64() + Mouse.count(0, 3).to_u64() + Mouse.count(0, 25).to_u64()
+    MouseNow { x: at.x, y: at.y, pressed: Mouse.buttons(Mouse.cls()) != 0, clicks }
 }
 
 pub layer SystemDock.Live: SystemDock needs { DockDesk, Lists, Shared, Shown, Mouse, mac.Value, mac.Text, mac.Pool, std.sys.Clock, std.sys.Fs } {

@@ -100,6 +100,9 @@ pub fn update(mut s: State, move msg: Msg, mut p: prefs.Table, now: f64, mut out
         .Pull { dx, dy } => s.pull(p, dx, dy, mut out)
         .LetGo => if s.let_go(mut out) is .Some(click) { update(mut s, move click, mut p, now, mut out) }
         .Cancel => s.drag = .None
+        .Over { id } => s.over = move id
+        .Aimed { x, y, files } => s.aim = if files && s.taker(p, x, y) is .Some(t) { t.id } else { "" }
+        .AimLost => s.aim = ""
         .Dropped { x, y, files, folders, link } => s.dropped(p, x, y, files, folders, link, mut out)
 
         .Select(i) => { s.layout.select(i); s.changed(mut out) }
@@ -124,8 +127,39 @@ priv fn State.add_link(mut s: State, to: str, label: Option<str>, mut out: Vec<A
     if s.layout.add(layout.Tile { path: .Some(to.clone()), label: label.clone(), ..layout.Tile.new(.Link) }) { s.changed(mut out) }
 }
 
-/// Takes what was dropped: an app's icon opens it, and the bar gives it a place.
+/// How many apps a group has room for.
+priv const GROUP_ROOM: u64 = 9
+
+/// The tile at a point of the window, if it has a use for files.
+fn State.taker(s: State, p: prefs.Table, x: f64, y: f64) -> Option<layout.Tile> {
+    if s.piece_at(p, x, y) is .Some(one) && one.what is .Tile(t) {
+        match t.kind { .Trash | .Folder | .Downloads | .Shelf | .AppGroup => return .Some(t), _ => {} }
+    }
+    .None
+}
+
+/// Puts apps into the group they were let go over.
+priv fn State.fill_group(mut s: State, id: str, files: [str], mut out: Vec<Ask>) {
+    let Option.Some(t) = s.layout.tile(id) else { return }
+    let paths = t.paths.clone() ?? []
+    for f in files { if f.ends_with(".app") && !paths.contains(f) && paths.len() < GROUP_ROOM { paths.push(f.clone()) } }
+    if t.paths == .Some(paths.clone()) { return }
+    s.layout.replace(layout.Tile { paths: .Some(paths), ..t })
+    s.changed(mut out)
+}
+
+/// Takes what was dropped: an app's icon opens it, a tile that takes files gets them, and the bar gives
+/// the rest a place.
 priv fn State.dropped(mut s: State, p: prefs.Table, x: f64, y: f64, files: [str], folders: [str], link: str, mut out: Vec<Ask>) needs { layout.Ids } {
+    s.aim = ""
+    if !(files.is_empty() && folders.is_empty()) && s.taker(p, x, y) is .Some(t) {
+        if t.kind == .AppGroup { s.fill_group(t.id, files, mut out) } else {
+            let all: Vec<str> = [f.clone() for f in files]
+            for f in folders { all.push(f.clone()) }
+            out.push(.DroppedOn { tile: t, files: all })
+        }
+        return
+    }
     if s.piece_at(p, x, y) is .Some(one) && one.what is .App(path) && path != "" && !(files.is_empty() && folders.is_empty()) {
         let all: Vec<str> = [f.clone() for f in files]
         for f in folders { all.push(f.clone()) }

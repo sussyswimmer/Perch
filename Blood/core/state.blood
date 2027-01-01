@@ -4,6 +4,8 @@ namespace core
 @derive(Copy, Eq, Show)
 pub enum Win {
     Dock
+    /// The one popover there can be. The feature it belongs to draws it.
+    Popover
     Notes(notes.Win)
 }
 
@@ -19,7 +21,16 @@ pub struct State {
     pub notes: notes.State = notes.State {}
     /// What the services still have to do, in order.
     pub asks: Vec<Ask> = []
-    /// Counts the messages, so the app sees whether anything can have changed.
+    /// The pictures each window has. The app fills them in.
+    pub pictures: Vec<(Win, film.Pictures)> = []
+    /// Something was drawn that is not true any more. The app sees to it.
+    pub redraw: bool = false
+    /// The popover that was closed last, and when: the click that closed it can be one on its button.
+    closed: str = ""
+    closed_at: f64 = 0.0
+    /// The clicks counted when the open popover was opened, once they are known.
+    clicks: Option<u64> = Option.None
+    /// Counts the messages that changed something to see, so the app sees whether anything can have changed.
     pub turns: u64 = 0
     /// The state of the settings the features have been told of.
     heard: u64
@@ -28,6 +39,12 @@ pub struct State {
 pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State {
     let heard = p.version
     State { prefs: move p, world: world.World.new(0.0), dock: dock.State.new(move l), heard }
+}
+
+/// The pictures a window has.
+pub fn State.pictures_of(s: State, win: Win) -> film.Pictures {
+    for (w, all) in s.pictures { if w == win { return all.clone() } }
+    film.Pictures {}
 }
 
 /// True while the system Dock has to stay away.
@@ -50,15 +67,14 @@ pub enum Msg {
     LooksSaved
     /// Time to read the open apps again: one can start to show in the Dock without any notice.
     LookAtApps
-    LookAtPointer
+    /// Where the pointer is, in AppKit's system, whether a button is down, and how often one went down.
+    Pointer { x: f64, y: f64, pressed: bool, clicks: u64 }
     Quit
 }
 
 @derive(Eq, Show)
 pub enum Ask {
     LookAtApps
-    /// Answered with `.Dock(.Pointer)`.
-    LookAtPointer
     /// What only the dock asks for. What others ask for as well comes as one of the wishes below.
     Dock(dock.Ask)
     Notes(notes.Ask)
