@@ -13,9 +13,11 @@ read -r bx by <<<"$box"; puppet click $((bx + 60)) $((by + 90)); sleep 1
 echo "copied for the check" | pbcopy; sleep 2
 puppet move 960 300; puppet move 960 5; sleep 1.5; shot notch-open; puppet windows Perch; tree 140
 seen Widgets --exact && pass "the notch opens under the pointer" || fail "the notch opens under the pointer"
+# The middle of the thing with that name at the top of the screen: an app in the bar may have the same name.
+top() { puppet find "$1" --exact 2>/dev/null | sed -nE 's/.*\[(-?[0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/p' | awk '$2 < 60 { print int($1 + $3 / 2), int($2 + $4 / 2); exit }'; }
 # tab NAME WHAT X: a click on the tab shows what it holds. X is where it lies, for a tab without a name.
 tab() {
-  local p x y; p=$(where "$1" --exact); [ -n "$p" ] && pass "the tab $1 has a name" || { fail "the tab $1 has a name"; p="$3 30"; }
+  local p x y; p=$(top "$1"); [ -n "$p" ] && pass "the tab $1 has a name" || { fail "the tab $1 has a name"; p="$3 30"; }
   read -r x y <<<"$p"; puppet click "$x" "$y"; sleep 1.2; shot "notch-$1"
   seen "$2" && pass "the tab $1 opens" || { fail "the tab $1 opens: no $2"; tree 90; }
 }

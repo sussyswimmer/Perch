@@ -359,7 +359,8 @@ fn shell(s: core.State, desk: Desk, mut sh: runner.Shell<core.Win, core.Msg>) {
 
 /// True when an assistant started this copy to talk to the one that runs: with `--mcp`.
 priv fn asks_for_desk() -> bool needs { std.sys.Env } {
-    let i: u64 = 1
+    // The name of the program is not among the arguments: the first of them is number 0.
+    let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(one) { if one == "--mcp" { return true }; i += 1 }
     false
 }
