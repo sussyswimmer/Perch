@@ -25,8 +25,11 @@ struct Gallery {
     changed: bool = false
 }
 
+/// What a worker draws with, found when it is first needed: it takes a tenth of a second.
+struct Brush { gpu: Option<mac_views.Gpu> = Option.None, looked: bool = false }
+
 /// The pixels of a picture, for a worker.
-fn painted(want: film.Want) -> Option<mac_screen.Picture> needs { Worker } {
+fn painted(want: film.Want, mut brush: Brush) -> Option<mac_screen.Picture> needs { Worker } {
     let (w, h) = ((want.w * SHARP).round().to_u64(), (want.h * SHARP).round().to_u64())
     let fill = want.fit == .Fill
     match want.source {
@@ -38,7 +41,21 @@ fn painted(want: film.Want) -> Option<mac_screen.Picture> needs { Worker } {
             let Option.Some(p) = held else { return .None }
             mac_screen.placed(p, w, h, fill)
         }
+        .Lines(lines) => lined(lines, w, h, mut brush)
     }
+}
+
+priv fn lined(l: film.Lines, w: u64, h: u64, mut brush: Brush) -> Option<mac_screen.Picture> needs { Worker } {
+    if !brush.looked { brush.looked = true; brush.gpu = mac_views.gpu() }
+    let Option.Some(g) = brush.gpu else { return .None }
+    let shape: mac_views.LineShape = if l.shape == .Rise { .Rise } else { .Level }
+    let spec = mac_views.LineSpec { shape, size: l.size, x: l.x, y: l.y, lines: l.lines, gap: l.gap, speed: l.speed, rest: l.rest, mirror: l.mirror, inked: l.inked, light: .Still }
+    let Option.Some(bytes) = mac_views.lines_picture(spec, g, w, h, SHARP) else { return .None }
+    let strong = l.strengths()
+    let ink: u8 = if l.inked { 0 } else { 255 }
+    // The ink is all white or all black, so only its strength is taken over.
+    for i in 0..bytes.len() { bytes[i] = if i % 4 == 3 { strong[bytes[i].to_u64()] } else { ink } }
+    .Some(mac_screen.Picture { width: w, height: h, rgba: move bytes })
 }
 
 /// Brings the gallery in line with what the windows want now.
@@ -60,7 +77,9 @@ fn Gallery.see(mut g: Gallery, mut s: core.State, mut r: runner.Runner<core.Win,
             if g.hung.any({ h => h.win == win && h.want == want }) { continue }
             g.last += 1
             g.hung.push(Hung { number: g.last, win, host, want: want.clone() })
-            lanes.send(g.last.to_u32(), .Paint { number: g.last, want: want.clone() })
+            // All fields of lines go to one worker, so only one looks for the graphics processor.
+            let lane = if want.source is .Lines(_) { 0u32 } else { g.last.to_u32() }
+            lanes.send(lane, .Paint { number: g.last, want: want.clone() })
         }
     }
     g.tell(mut s, mut r)

@@ -22,7 +22,7 @@ const MARK_DROP: u32 = 3
 const MARK_SYSTEM_DOCK: u32 = 4
 
 /// What a worker may use.
-pub layer Worker = { mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, std.sys.Fs, notes_mac.Work }
+pub layer Worker = { mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs, notes_mac.Work }
 
 /// What the loop may use as well.
 pub layer Loop = {

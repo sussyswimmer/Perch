@@ -11,6 +11,8 @@ pub enum Source {
     /// Pixels the feature's Mac half holds under a number. `serial` tells two apart that had the same
     /// number one after the other.
     Held { number: u64, serial: u64 }
+    /// The lines of the film, see `lines_wanted`.
+    Lines(Lines)
 }
 
 @derive(Copy, Eq, Show)

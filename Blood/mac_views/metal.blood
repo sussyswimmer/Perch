@@ -25,7 +25,9 @@ struct Clear { red: f64 = 0.0, green: f64 = 0.0, blue: f64 = 0.0, alpha: f64 = 0
 @repr(C) @derive(Copy, Eq)
 struct Rate { least: f32, most: f32, liked: f32 }
 
-pub extern service Metals {
+/// Shared with the workers: a device, its queue and its pipelines may be used from any thread, and a
+/// frame's buffer, target and encoder stay with the one that made them.
+pub shareable extern service Metals {
     fn device() -> Option<mac.Obj> = "MTLCreateSystemDefaultDevice"
     @objc("newCommandQueue") fn queue(d: mac.Obj) -> Option<mac.Obj>
     @objc("newLibraryWithSource:options:error:") fn library(d: mac.Obj, source: mac.Obj, options: Option<mac.Obj>, problem: u64) -> Option<mac.Obj>

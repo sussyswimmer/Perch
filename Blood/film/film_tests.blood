@@ -136,3 +136,9 @@ test "buttons, the switch and the segments answer a click, and a button that is 
     click(mut w, mut sh, mut s, root.child("size").child("segment").index(2))
     assert s.picked == 2
 }
+
+test "lines are laid on weaker than they look, for the window mixes in light" {
+    let steps = Lines {}.strengths()
+    assert steps.len() == 256 && steps[0] == 0 && steps[255] == 255
+    assert steps[128] < 100 && steps[128] > 20 && steps[64] < steps[128]
+}

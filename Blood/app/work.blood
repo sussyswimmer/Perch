@@ -56,11 +56,12 @@ fn Lanes.close(move l: Lanes) {
 
 /// Takes jobs until there are no more. Each answer goes back to the loop, and a note wakes it.
 fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker } {
+    let brush = Brush {}
     while true {
         let job = jobs.recv() catch { _ => return }
         mac.pooled() {
             if job is .Paint { number, want } {
-                let _ = answers.send(.Painted { number, picture: painted(want) })
+                let _ = answers.send(.Painted { number, picture: painted(want, mut brush) })
                 let _ = box.put(mac.Note { kind: .Job })
             } else {
                 perform(job, box, { move msg =>
