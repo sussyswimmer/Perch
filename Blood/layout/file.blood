@@ -94,12 +94,18 @@ pub fn Layout.to_json(l: Layout) -> str {
     })
 }
 
+/// The tiles a first layout has besides the apps. Copies from before 0.3 had a switch for each.
+@derive(Copy, Eq, Show)
+pub struct Extras { pub shortcuts: bool = false, pub shelf: bool = false, pub trash: bool = true }
+
 /// The layout of a first launch: a plain dock like the one macOS starts with. `apps` are those of
 /// the Mac's own Dock. Widgets are left for the user to add.
-pub fn first(apps: [str]) -> Layout needs { Ids } {
+pub fn first(apps: [str], more: Extras = Extras {}) -> Layout needs { Ids } {
     let tiles = solo_tiles(apps)
+    if more.shortcuts { tiles.push(Tile.new(.Shortcuts)) }
+    if more.shelf { tiles.push(Tile.new(.Shelf)) }
     tiles.push(Tile.new(.Downloads))
-    tiles.push(Tile.new(.Trash))
+    if more.trash { tiles.push(Tile.new(.Trash)) }
     Layout { spaces: [Space { id: Ids.next(), tiles, pinned: [], look: palette("Dark") }], current: 0, displays: std.BTreeMap.new() }
 }
 

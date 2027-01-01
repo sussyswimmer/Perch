@@ -4,6 +4,7 @@ Package {
     version: "0.1.0"
     deps: [
         Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "prefs" }
     ]
     ffi: Ffi {
         symbols: [
@@ -28,6 +29,11 @@ Package {
             "IOPSCopyPowerSourcesInfo", "IOServiceMatching", "IOServiceGetMatchingService", "IORegistryEntryCreateCFProperty",
             "AudioObjectGetPropertyData", "NSScreen", "screens", "frame", "NSEvent", "mouseLocation",
             "processIdentifier", "localizedName", "bundleIdentifier", "bundleURL", "path",
+            "NSArray", "NSDictionary", "persistentDomainForName:", "CFGetTypeID", "CFBooleanGetTypeID", "CFNumberIsFloatType",
+            "NSBundle", "bundleWithPath:", "mainBundle", "NSFileManager", "defaultManager", "displayNameAtPath:", "fileExistsAtPath:",
+            "URLForApplicationWithBundleIdentifier:", "NSWorkspaceOpenConfiguration", "configuration", "setActivates:",
+            "openApplicationAtURL:configuration:completionHandler:", "localizedDescription",
+            "blood_mac_nswindow", "setLevel:", "level", "setCollectionBehavior:", "setActivationPolicy:",
             "activationPolicy", "isActive", "isHidden", "activateWithOptions:", "terminate", "forceTerminate", "hide", "unhide",
         ]
         macos: Link { frameworks: ["AppKit", "ApplicationServices", "IOKit", "CoreAudio"] }

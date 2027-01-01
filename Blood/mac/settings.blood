@@ -1,0 +1,67 @@
+/// The settings table, read from and written to the user's defaults.
+namespace mac
+
+pub shareable extern service Kinds {
+    @objc("persistentDomainForName:") fn domain(d: Obj, name: Obj) -> Option<Obj>
+    fn type_of(o: Obj) -> u64 = "CFGetTypeID"
+    fn bool_type() -> u64 = "CFBooleanGetTypeID"
+    fn is_float(o: Obj) -> bool = "CFNumberIsFloatType"
+}
+
+priv fn value_of(o: Obj) -> Option<prefs.Value> needs { Kinds, Value, Text } {
+    if Kinds.type_of(o) == Kinds.bool_type() { return .Some(.Flag { on: Value.bool_of(o) }) }
+    if Value.is_kind(o, Value.number_cls()) {
+        return .Some(if Kinds.is_float(o) { .Number { value: Value.f64_of(o) } } else { .Whole { value: Value.i64_of(o) } })
+    }
+    if Value.is_kind(o, Value.string_cls()) { return .Some(.Word { text: str_of(.Some(o)) }) }
+    if Value.is_kind(o, Value.data_cls()) { return .Some(.Bytes { bytes: bytes_of(.Some(o)) }) }
+    if Value.is_kind(o, Value.list_cls()) {
+        for one in items_of(.Some(o)) { if !Value.is_kind(one, Value.string_cls()) { return .None } }
+        return .Some(.Words { texts: texts_of(.Some(o)) })
+    }
+    if Value.is_kind(o, Value.table_cls()) {
+        let pairs: Vec<(str, str)> = []
+        for key in items_of(.Some(Value.keys(o))) {
+            let .Some(one) = Value.get(o, key) else { continue }
+            if !Value.is_kind(one, Value.string_cls()) { return .None }
+            pairs.push((str_of(.Some(key)), str_of(.Some(one))))
+        }
+        return .Some(.Pairs { pairs: move pairs })
+    }
+    .None
+}
+
+priv fn object_of(v: prefs.Value) -> Option<Obj> needs { Value, Text } {
+    match v {
+        .Flag(on) => .Some(yes_no(on))
+        .Number(value) => .Some(real(value))
+        .Whole(value) => .Some(int(value))
+        .Word(text) => ns(text)
+        .Words(texts) => .Some(array_of([o for t in texts if ns(t) is .Some(o)]))
+        .Pairs(pairs) => {
+            let d = Value.new_dict(Value.dict_cls())
+            for (key, text) in pairs { if ns(key) is .Some(k) && ns(text) is .Some(t) { Value.put(d, t, k) } }
+            .Some(d)
+        }
+        .Bytes(bytes) => .Some(data_of(bytes))
+    }
+}
+
+/// Everything saved under `domain`, an app's bundle identifier. Values of a shape Perch never
+/// wrote are left out of the table and stay as they are on disk.
+pub fn load_settings(domain: str) -> prefs.Table needs { Defaults, Kinds, Value, Text } {
+    let t = prefs.Table.new()
+    let .Some(name) = ns(domain) else { return t }
+    let .Some(all) = Kinds.domain(Defaults.standard(Defaults.cls()), name) else { return t }
+    for key in items_of(.Some(Value.keys(all))) {
+        if Value.get(all, key) is .Some(o) && value_of(o) is .Some(v) { t.load(str_of(.Some(key)), v.clone()) }
+    }
+    t
+}
+
+/// Saves the settings that changed since the last call.
+pub fn save_settings(into: Option<Obj>, mut t: prefs.Table) needs { Defaults, Value, Text } {
+    for key in t.take_changes() {
+        save(into, key, match t.saved(key) { .Some(v) => object_of(v), .None => .None })
+    }
+}

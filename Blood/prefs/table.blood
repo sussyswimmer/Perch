@@ -1,0 +1,142 @@
+/// The settings as they are now, in memory.
+namespace prefs
+
+@derive(Eq, Show) pub struct Flag { pub key: str, pub fallback: bool }
+@derive(Eq, Show) pub struct Number { pub key: str, pub fallback: f64 }
+@derive(Eq, Show) pub struct Whole { pub key: str, pub fallback: i64 }
+@derive(Eq, Show) pub struct Word { pub key: str, pub fallback: str }
+
+/// A saved value in one of the forms the user's defaults can hold.
+@derive(Eq, Show)
+pub enum Value {
+    Flag { on: bool }
+    Number { value: f64 }
+    Whole { value: i64 }
+    Word { text: str }
+    Words { texts: Vec<str> }
+    Pairs { pairs: Vec<(str, str)> }
+    /// JSON and other data, as it was written.
+    Bytes { bytes: Vec<u8> }
+}
+
+/// A key that is missing has its default, and a default is never written down: a later version may
+/// then choose a better one.
+pub struct Table {
+    priv saved: std.Map<str, Value>
+    priv changed: Vec<str>
+    /// Goes up with every change, so a cache knows when it is out of date.
+    pub version: u64
+}
+
+pub fn Table.new() -> Table { Table { saved: std.Map.new(), changed: [], version: 0 } }
+
+/// Takes over a value read from the user's defaults. It is not written back.
+pub fn Table.load(mut t: Table, key: str, move value: Value) {
+    t.saved.insert(key.clone(), move value)
+    t.version += 1
+}
+
+/// The saved value, if there is one.
+pub fn Table.saved(t: Table, key: str) -> Option<Value> { t.saved.get_cloned(key) }
+pub fn Table.has(t: Table, key: str) -> bool { t.saved.contains(key) }
+
+pub fn Table.flag(t: Table, p: Flag) -> bool {
+    match t.saved.get_cloned(p.key) {
+        .Some(.Flag { on }) => on
+        .Some(.Whole { value }) => value != 0
+        .Some(.Number { value }) => value != 0.0
+        .Some(.Word { text }) => match text.lower() { "1" | "yes" | "true" => true, _ => false }
+        _ => p.fallback
+    }
+}
+
+pub fn Table.number(t: Table, p: Number) -> f64 {
+    match t.saved.get_cloned(p.key) {
+        .Some(.Number { value }) => value
+        .Some(.Whole { value }) => value.to_f64()
+        .Some(.Flag { on }) => if on { 1.0 } else { 0.0 }
+        .Some(.Word { text }) => std.num.parse_f64(text) ?? p.fallback
+        _ => p.fallback
+    }
+}
+
+pub fn Table.whole(t: Table, p: Whole) -> i64 {
+    match t.saved.get_cloned(p.key) {
+        .Some(.Whole { value }) => value
+        .Some(.Number { value }) => value.to_i64()
+        .Some(.Flag { on }) => if on { 1 } else { 0 }
+        .Some(.Word { text }) => std.num.parse_i64(text) ?? p.fallback
+        _ => p.fallback
+    }
+}
+
+pub fn Table.word(t: Table, p: Word) -> str {
+    match t.saved.get_cloned(p.key) { .Some(.Word { text }) => text.clone(), _ => p.fallback.clone() }
+}
+
+/// A list kept as an array.
+pub fn Table.words(t: Table, key: str) -> Vec<str> {
+    match t.saved.get_cloned(key) { .Some(.Words { texts }) => texts.clone(), _ => [] }
+}
+
+/// A table of text to text.
+pub fn Table.pairs(t: Table, key: str) -> Vec<(str, str)> {
+    match t.saved.get_cloned(key) { .Some(.Pairs { pairs }) => pairs.clone(), _ => [] }
+}
+
+/// The text of a value kept as data, for the settings Perch writes as JSON.
+pub fn Table.json(t: Table, key: str) -> Option<str> {
+    match t.saved.get_cloned(key) {
+        .Some(.Bytes { bytes }) => try { std.text.from_utf8(bytes.clone())? }
+        .Some(.Word { text }) => .Some(text.clone())
+        _ => .None
+    }
+}
+
+/// Writes `value`. A value that is already there is left alone.
+pub fn Table.put(mut t: Table, key: str, move value: Value) {
+    if t.saved.get_cloned(key) is .Some(old) && old == value { return }
+    t.saved.insert(key.clone(), move value)
+    t.mark(key)
+}
+
+pub fn Table.set_flag(mut t: Table, p: Flag, on: bool) { t.put(p.key, .Flag { on }) }
+pub fn Table.set_number(mut t: Table, p: Number, value: f64) { t.put(p.key, .Number { value }) }
+pub fn Table.set_whole(mut t: Table, p: Whole, value: i64) { t.put(p.key, .Whole { value }) }
+pub fn Table.set_word(mut t: Table, p: Word, text: str) { t.put(p.key, .Word { text: text.clone() }) }
+pub fn Table.set_json(mut t: Table, key: str, text: str) { t.put(key, .Bytes { bytes: std.bytes.of_str(text) }) }
+pub fn Table.flip(mut t: Table, p: Flag) { t.set_flag(p, !t.flag(p)) }
+
+/// Back to the default.
+pub fn Table.forget(mut t: Table, key: str) {
+    if !t.saved.contains(key) { return }
+    let _ = t.saved.remove(key)
+    t.mark(key)
+}
+
+priv fn Table.mark(mut t: Table, key: str) {
+    t.version += 1
+    if !t.changed.contains(key) { t.changed.push(key.clone()) }
+}
+
+/// The keys written since the last call, for the app to save. A key with no saved value was
+/// forgotten and is to be removed.
+pub fn Table.take_changes(mut t: Table) -> Vec<str> {
+    let out = move t.changed
+    t.changed = []
+    out
+}
+
+/// A list kept as text with commas, as the panel's hidden tabs are.
+pub fn split_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split(",") { let p = part.trim(); if p != "" { out.push(p.clone()) } }
+    out
+}
+
+/// A list kept as text with one entry on a line.
+pub fn split_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split("\n") { let p = part.trim(); if p != "" { out.push(p.clone()) } }
+    out
+}

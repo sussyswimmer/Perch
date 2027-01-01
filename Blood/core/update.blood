@@ -1,0 +1,18 @@
+namespace core
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Dock(m) => s.to_dock(move m)
+        .Second => s.to_dock(.Second)
+        .Woken => {}
+        .LookAtApps => s.asks.push(.LookAtApps)
+        .LooksSaved => { s.prefs.set_flag(prefs.FILM_MOVED, true); s.prefs.set_flag(prefs.SOFT_MOVED, true) }
+        .Quit => cmds.quit()
+    }
+}
+
+priv fn State.to_dock(mut s: State, move m: dock.Msg) {
+    let out: Vec<dock.Ask> = []
+    dock.update(mut s.dock, move m, mut s.prefs, s.now, mut out)
+    for ask in out { s.asks.push(.Dock(ask.clone())) }
+}

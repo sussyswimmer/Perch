@@ -1,0 +1,156 @@
+/// The bar as it is drawn.
+namespace dock
+
+pub const PAD_X: f32 = 10.0
+pub const PAD_TOP: f32 = 8.0
+pub const PAD_BOTTOM: f32 = 11.0
+/// Room beside the bar, for an icon that grows at its end.
+pub const MARGIN_X: f32 = 24.0
+/// Width of a bar with nothing in it.
+priv const EMPTY_BAR: f64 = 230.0
+/// The widest name above an icon.
+priv const BUBBLE: f32 = 260.0
+
+/// Room above the bar for an icon that grows and for its name.
+pub fn headroom(p: prefs.Table, h: f64) -> f32 {
+    ((if p.flag(prefs.MAGNIFY) { h * (p.number(prefs.MAGNIFY_SCALE) - 1.0) } else { 0.0 }) + 36.0).to_f32()
+}
+
+/// The bar's own width.
+pub fn bar_width(places: [Place]) -> f32 {
+    if places.is_empty() { return EMPTY_BAR.to_f32() + 2.0 * PAD_X }
+    let end = places[places.len() - 1]
+    (end.x + end.w).to_f32() + PAD_X
+}
+
+/// The size of the window: the bar and the room around it.
+pub fn State.window_size(s: State, p: prefs.Table) -> ui.Size {
+    let h = s.icon_size(p)
+    ui.Size {
+        w: (bar_width(s.places(p, h)) + 2.0 * MARGIN_X).min(s.screen.w)
+        h: headroom(p, h) + bar_height(h) + p.number(prefs.BOTTOM_GAP).to_f32()
+    }
+}
+
+priv fn bar_height(h: f64) -> f32 { h.to_f32() + PAD_TOP + PAD_BOTTOM }
+
+/// The bar's color: one grey in the quiet looks, one or two colors in the vivid ones.
+priv fn bar_style(look: layout.Look, h: f64) -> ui.Style {
+    let full = layout.Rgb.hex(look.bar_hex)
+    let top = if look.is_vivid() { full } else { full.greyed() }
+    let under = film.Ground { color: top }
+    let ink = if top.luminance() > 0.5 { film.BLACK } else { film.WHITE }
+    let s = ui.Style {
+        bg: .Some(under.fill()), radius: (look.radius * h / 56.0).to_f32(), squircle: true
+        border_w: 1.0, border: .Some(under.ink(ink, look.border.clamp(0.0, 0.4)))
+    }
+    if look.is_vivid() && look.bar_hex2 is .Some(low) {
+        s.gradient = .Some(ui.Gradient { from: under.fill(), to: film.paint(layout.Rgb.hex(low)), vertical: true })
+    }
+    s
+}
+
+/// A box that puts its content `x` from the left and `y` from the top of the window.
+priv fn at(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } } }
+
+/// Draws the dock. `tile` draws every tile that is neither an app nor a gap.
+pub fn view<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let h = s.icon_size(p)
+    let look = s.layout.space().look
+    let t = film.Tile.new(look, h)
+    let places = s.places(p, h)
+    let top = headroom(p, h)
+    let wide = bar_width(places)
+    let size = s.window_size(p)
+    let left = (size.w - wide) / 2.0
+    v.stack("dock", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let bar = v.style(bar_style(look, h))
+        v.col("under", at(left, top)) { mut v =>
+            v.rect("bar", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: bar_height(h) }, style: bar })
+            v.on_right_click(wrap(.Menu { id: "" }))
+        }
+        if places.is_empty() {
+            v.row("empty", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: top + bar_height(h) }, align: .Center, justify: .Center, pad: ui.Insets { top } }) { mut v =>
+                t.text(mut v, "words", "Right-click here to add widgets", 12.0, t.shade(0.7), .Medium)
+            }
+        }
+        // The growing icon goes last, so that it lies over its neighbours.
+        let over: Option<u64> = .None
+        v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: top + PAD_TOP + h.to_f32() + PAD_BOTTOM }, gap: p.number(prefs.SPACING).to_f32(), align: .End, pad: ui.Insets { left: left + PAD_X, bottom: 0.0 } }) { mut v =>
+            let i: u64 = 0
+            for place in places {
+                match place.what {
+                    .App(path) => if s.icon(p, t, place.id, path, mut v, wrap) { over = .Some(i) }
+                    .Gap(g) => s.gap(t, place.id, g, place.w.to_f32(), mut v)
+                    .Divider => divider(t, mut v)
+                    .Nothing => v.row(place.id, ui.Box { w: .Fixed { pt: EMPTY_ROW.to_f32() }, h: .Fixed { pt: h.to_f32() + PAD_BOTTOM } }) { mut v =>
+                        t.text(mut v, "words", "Drop an app here", 11.0, t.shade(0.7), .Medium)
+                    }
+                    .Tile(one) => v.col(place.id, ui.Box { w: .Fixed { pt: place.w.to_f32() }, h: .Fixed { pt: h.to_f32() + PAD_BOTTOM } }) { mut v => tile(one.clone(), t.clone(), mut v) }
+                }
+                i += 1
+            }
+        }
+        if over is .Some(i) && !s.editing && places[i].what is .App(path) {
+            let middle = left + (places[i].x + places[i].w / 2.0).to_f32()
+            let grown = if p.flag(prefs.MAGNIFY) { h * (p.number(prefs.MAGNIFY_SCALE) - 1.0) } else { 0.0 }
+            bubble(s.name(path), middle, size.w, top + PAD_TOP - grown.to_f32() - 30.0, mut v)
+        }
+    }
+}
+
+/// The line before the open apps that have no place in the dock.
+priv fn divider<M>(t: film.Tile, mut v: ui.View<M>) {
+    let line = v.style(ui.Style { bg: .Some(t.bar.ink(t.ink(), 0.25)) })
+    v.row("divider", ui.Box { w: .Fixed { pt: DIVIDER.to_f32() }, h: .Fixed { pt: t.h.to_f32() + PAD_BOTTOM }, align: .Center, justify: .Center, pad: ui.Insets { bottom: PAD_BOTTOM } }) { mut v =>
+        v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: (t.h * 0.72).to_f32() }, style: line })
+    }
+}
+
+priv fn State.gap<M>(s: State, t: film.Tile, key: str, g: layout.Gap, w: f32, mut v: ui.View<M>) {
+    let edge = if s.editing { ui.Style { border_w: 1.0, border: .Some(t.bar.ink(t.ink(), 0.4)), radius: 6.0 } } else { ui.Style {} }
+    let look = v.style(edge)
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: t.h.to_f32() + PAD_BOTTOM } }) { mut v =>
+        v.row("room", ui.Box { w: .Fill, h: .Fixed { pt: t.h.to_f32() }, align: .Center, justify: .Center, style: look }) { mut v =>
+            if g is .Line {
+                let line = v.style(ui.Style { bg: .Some(t.bar.ink(t.ink(), 0.28)) })
+                v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: (t.h * 0.72).to_f32() }, style: line })
+            }
+        }
+    }
+}
+
+/// An app: its icon, growing under the pointer, and a dot while it runs. True while the pointer is on it.
+priv fn State.icon<M>(s: State, p: prefs.Table, t: film.Tile, key: str, path: str, mut v: ui.View<M>, wrap: |move Msg| -> M) -> bool {
+    let side = t.h.to_f32()
+    let over = false
+    v.col(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side + PAD_BOTTOM }, align: .Center, gap: 3.0 }) { mut v =>
+        let id = v.scope_id().child("icon")
+        over = v.is_hovered(id)
+        let grown = if over && p.flag(prefs.MAGNIFY) { p.number(prefs.MAGNIFY_SCALE).to_f32() } else { 1.0 }
+        let scale = v.spring("grow", grown, motion.REFLOW)
+        let faded: f32 = if s.is_launching(path) { 0.45 } else { 1.0 }
+        let place = v.style(ui.Style { opacity: faded, pressed_opacity: .Some(0.6), scale, anchor_y: 1.0 })
+        v.icon_styled("icon", path, ui.Size { w: side, h: side }, ui.IconSpec { kind: .File, tint: .Native {} }, place)
+        v.on_click(wrap(.Open { path: path.clone() }))
+        v.on_right_click(wrap(.Menu { id: key.clone() }))
+        v.describe_label(s.name(path))
+        if s.app(path) is .Some(_) {
+            let ink = t.bar.ink(t.ink(), if s.is_front(path) { 0.95 } else { 0.55 })
+            let dot = v.style(ui.Style { bg: .Some(ink), radius: 2.0 })
+            v.rect("dot", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 4.0 }, style: dot })
+        }
+    }
+    over
+}
+
+/// A name centred on `middle`, kept inside the window.
+priv fn bubble<M>(name: str, middle: f32, room: f32, y: f32, mut v: ui.View<M>) {
+    let x = (middle - BUBBLE / 2.0)
+    v.col("name", at(x.max(0.0), y.max(0.0))) { mut v =>
+        v.row("line", ui.Box { w: .Fixed { pt: BUBBLE + x.min(0.0) * 2.0 - (x + BUBBLE - room).max(0.0) * 2.0 }, h: .Hug, justify: .Center }) { mut v =>
+            let pane = v.style(film.pane_style(film.LIFTED, film.RADIUS_S, ui.Insets.xy(9.0, 4.0)))
+            v.row("pane", ui.Box { w: .Hug, h: .Hug, style: pane }) { mut v => film.words(mut v, "name", name, 12.0, film.LIFTED, 1.0, .Medium) }
+        }
+    }
+}

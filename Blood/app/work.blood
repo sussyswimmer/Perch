@@ -1,0 +1,32 @@
+/// What the features ask for, done with the services of the Mac.
+namespace perch
+
+/// A job for a worker.
+pub enum Job {
+    Ask(core.Ask)
+    /// Writes the layout; `copies` are kept first, from the file's text before the change.
+    SaveLayout { dir: str, json: str, original: str, copies: Vec<str>, moved: bool }
+}
+
+/// Takes jobs until there are no more. Each answer goes back to the loop, and a note wakes it.
+fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<core.Msg>, box: mac.Inbox) needs { Worker } {
+    while true {
+        let job = jobs.recv() catch { _ => return }
+        let back = mac.pooled() { perform(job) }
+        for msg in back {
+            if answers.send(msg.clone()) is .Err(_) { return }
+        }
+        let _ = box.put(mac.Note { kind: .Job })
+    }
+}
+
+fn perform(job: Job) -> Vec<core.Msg> needs { Worker } {
+    match job {
+        .Ask(.Dock(.Learn { path })) => [.Dock(.Known { path: path.clone(), bundle_id: mac.bundle_id_of(path), name: mac.shown_name(path) })]
+        .Ask(_) => []
+        .SaveLayout { dir, json, original, copies, moved } => {
+            layout.keep(dir, original, copies)
+            if layout.save(dir, json) && moved { [.LooksSaved] } else { [] }
+        }
+    }
+}

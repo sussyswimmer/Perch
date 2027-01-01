@@ -6,6 +6,11 @@ namespace mac
 @repr(transparent) @derive(Copy, Eq)
 pub struct Obj { priv raw: u64 }
 
+/// A handle as a number, to carry it in a `Note`. Retain it first.
+pub fn Obj.number(o: Obj) -> i64 { o.raw.to_i64() }
+
+pub fn Obj.of(number: i64) -> Option<Obj> { if number == 0 { .None } else { .Some(Obj { raw: number.to_u64() }) } }
+
 pub shareable extern service Text {
     @objc_class("NSString") fn cls() -> objc.ObjcClass
     @objc("stringWithUTF8String:") fn make(c: objc.ObjcClass, s: std.ffi.CStr) -> Option<Obj>

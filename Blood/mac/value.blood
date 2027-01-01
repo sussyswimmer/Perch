@@ -41,6 +41,8 @@ pub shareable extern service Value {
     @objc("absoluteString") fn url_text(url: Obj) -> Option<Obj>
 
     @objc_class("NSString") fn string_cls() -> objc.ObjcClass
+    @objc_class("NSArray") fn list_cls() -> objc.ObjcClass
+    @objc_class("NSDictionary") fn table_cls() -> objc.ObjcClass
 }
 
 pub fn array_of(items: [Obj]) -> Obj needs { Value } {

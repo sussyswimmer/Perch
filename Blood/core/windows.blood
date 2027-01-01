@@ -1,0 +1,21 @@
+namespace core
+
+/// The windows that are open now, where they are, and what wakes the app.
+pub fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    let size = s.dock.window_size(s.prefs)
+    let x = (s.dock.screen.w - size.w) / 2.0
+    sh.window_with(.Dock, "Perch", ui.app.WindowSpec { kind: .OverlayHud { size, origin: .Some(ui.app.Point.new(x, 0.0)) } })
+    sh.every("apps", std.time.seconds(3), .LookAtApps)
+    if s.dock.needs_seconds() { sh.every("second", std.time.seconds(1), .Second) }
+}
+
+pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
+    match win {
+        .Dock => dock.view(s.dock, s.prefs, mut v, { move m => .Dock(move m) }, { move one, move t, mut v => tile(s, one, t, mut v) })
+    }
+}
+
+/// A tile on the bar. Each kind is drawn by the package it belongs to.
+priv fn tile(_s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<Msg>) {
+    t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) })
+}

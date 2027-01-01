@@ -1,3 +1,173 @@
 namespace perch
 
-pub fn main() -> u8 { 0 }
+const BUNDLE_ID: str = "dev.perch.Perch"
+/// How long changes to the layout are gathered before they are written.
+const SAVE_DELAY: f64 = 0.4
+/// When a layout that was changed for this version is written. A launch that fails before then
+/// leaves the old file.
+const MOVE_DELAY: f64 = 3.5
+
+/// What a worker may use.
+pub layer Worker = {
+    mac.Apps, mac.Value, mac.Text, mac.Pipe, mac.Pool, std.sys.Fs
+}
+
+/// What the loop may use as well.
+pub layer Loop = {
+    Worker, objc.BlockSys, objc.BlockRuntime, mac.Workspace, mac.Defaults, mac.Kinds, mac.Windows, std.sys.Clock, std.sys.Env, std.tasks.Tasks, layout.Ids, ui.WindowHost
+}
+
+fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1e9 }
+
+fn open_apps() -> core.Msg needs { mac.Workspace, mac.Text } {
+    let front = ""
+    let list: Vec<dock.Running> = []
+    for app in mac.running_apps() {
+        if app.active { front = app.bundle_id.clone() }
+        list.push(dock.Running { pid: app.pid, name: app.name.clone(), bundle_id: app.bundle_id.clone(), path: app.path.clone(), hidden: app.hidden })
+    }
+    .Dock(.Apps { running: move list, front })
+}
+
+/// What the loop keeps for itself.
+struct Desk {
+    dir: str
+    saved_in: Option<mac.Obj>
+    /// The layout file's text before its first change, and the names to keep it under.
+    original: str
+    copies: Vec<str>
+    /// When the layout is to be written; 0 for no change.
+    save_at: f64 = 0.0
+    /// The next save also settles that the looks are this version's.
+    moved: bool = false
+    raised: bool = false
+    /// The apps macOS has been asked to open and has not answered for, by their number.
+    opening: std.Map<u32, str> = std.Map.new()
+    opened: u32 = 0
+}
+
+/// Hands the features' asks to the workers, and does those the loop must do itself. What fails at
+/// once goes into `heard`.
+fn hand_out(mut s: core.State, mut desk: Desk, box: mac.Inbox, jobs: std.sync.Channel<Job>, mut heard: Vec<core.Msg>) needs { Loop } {
+    let asks = std.mem.replace(mut s.asks, [])
+    for ask in asks {
+        match ask {
+            .LookAtApps => heard.push(open_apps())
+            .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.now + SAVE_DELAY }
+            .Dock(.Open { path, bundle_id }) => {
+                desk.opened += 1
+                if mac.open_app(path, bundle_id, desk.opened, box) is .Some(detail) {
+                    heard.push(.Dock(.Failed { path: path.clone(), detail }))
+                } else {
+                    desk.opening.insert(desk.opened, path.clone())
+                }
+            }
+            _ => { let _ = jobs.send(.Ask(ask.clone())) }
+        }
+    }
+}
+
+/// Gives the layout to a worker when it is due. `now` writes it whatever the time.
+fn save_layout(s: core.State, mut desk: Desk, jobs: std.sync.Channel<Job>, now: bool) {
+    if desk.save_at == 0.0 || (!now && s.now < desk.save_at) { return }
+    desk.save_at = 0.0
+    defer desk.moved = false
+    let _ = jobs.send(.SaveLayout { dir: desk.dir.clone(), json: s.dock.layout.to_json(), original: std.mem.replace(mut desk.original, ""), copies: std.mem.replace(mut desk.copies, []), moved: desk.moved })
+}
+
+/// What the loop does after every turn of the windows: reads what macOS and the workers answered,
+/// lets the features take it in, and does what they ask for.
+fn turn(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, box: mac.Inbox, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<core.Msg>) needs { Loop } {
+    let heard: Vec<core.Msg> = []
+    let apps_changed = false
+    while box.take() is .Some(note) {
+        match note.kind {
+            .AppLaunched | .AppQuit | .AppActivated | .AppHidden | .AppShown => apps_changed = true
+            .Opened => {
+                let why = mac.why_not(note)
+                if desk.opening.remove(note.tag) is .Some(path) && why is .Some(detail) { heard.push(.Dock(.Failed { path, detail })) }
+            }
+            _ => {}
+        }
+    }
+    if apps_changed { heard.push(open_apps()) }
+    while answers.try_recv() is .Ok(msg) { heard.push(move msg) }
+    hand_out(mut s, mut desk, box, jobs, mut heard)
+    while !heard.is_empty() {
+        let none = ui.Cmds.new<core.Msg>()
+        for msg in std.mem.replace(mut heard, []) { core.update(mut s, msg.clone(), mut none) }
+        r.invalidate_all()
+        hand_out(mut s, mut desk, box, jobs, mut heard)
+    }
+    save_layout(s, mut desk, jobs, false)
+    mac.save_settings(desk.saved_in, mut s.prefs)
+    if !desk.raised && r.is_open(.Dock) { desk.raised = mac.make_dock(r.window_handle(.Dock)) }
+}
+
+/// The app's windows, and what else wakes the loop.
+fn shell(s: core.State, desk: Desk, box: mac.Inbox, mut sh: ui.app.Shell<core.Win, core.Msg>) {
+    core.shell(s, mut sh)
+    sh.fd(box.reader, .Woken)
+    if desk.save_at != 0.0 { sh.every("save", std.time.millis(200), .Woken) }
+}
+
+fn run() -> u8 needs { Loop } {
+    let box = mac.Inbox.open() catch { _ => return 1 }
+    let id = mac.own_bundle_id()
+    let table = mac.load_settings(if id == "" { BUNDLE_ID } else { id })
+    let dir = "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Perch"
+    let moved = layout.Moved { film: table.flag(prefs.FILM_MOVED), soft: table.flag(prefs.SOFT_MOVED) }
+    let found = layout.load(dir, moved, seconds().to_i64(), { name => is_zone(name) }, || first_layout(table))
+    let save_at = if found.fresh { seconds() + SAVE_DELAY } else if found.changed { seconds() + MOVE_DELAY } else { 0.0 }
+    let s = core.State.new(move table, move found.layout)
+    let desk = Desk { dir: dir.clone(), saved_in: if id == "" { .None } else { mac.defaults() }, original: move found.original, copies: move found.copies, save_at, moved: save_at != 0.0 }
+    if mac.first_screen() is .Some((w, h)) { s.dock.screen = ui.Size { w: w.to_f32(), h: h.to_f32() } }
+    s.now = seconds()
+    mac.watch_workspace(box)
+    mac.be_accessory()
+
+    let jobs = std.sync.Channel.new<Job>(0)
+    let answers = std.sync.Channel.new<core.Msg>(0)
+    scope {
+        let one = fork { work(jobs, answers, box) }
+        let two = fork { work(jobs, answers, box) }
+        let three = fork { work(jobs, answers, box) }
+        let r = ui.app.Runner.open<core.Win, core.Msg>()
+        defer r.close()
+        let none = ui.Cmds.new<core.Msg>()
+        core.update(mut s, open_apps(), mut none)
+        while r.next(mut s, { s, mut sh => shell(s, desk, box, mut sh) }, core.draw, { mut s, move m, mut c => s.now = seconds(); core.update(mut s, move m, mut c) }) {
+            s.now = seconds()
+            mac.pooled() { turn(mut s, mut r, mut desk, box, jobs, answers) }
+        }
+        save_layout(s, mut desk, jobs, true)
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move answers)
+    0
+}
+
+/// The apps kept by an early version, or those of the system Dock.
+fn first_layout(t: prefs.Table) -> layout.Layout needs { mac.Defaults, mac.Value, mac.Text, mac.Apps, layout.Ids } {
+    let apps = t.words(prefs.PINNED)
+    if apps.is_empty() { apps = mac.dock_apps() }
+    layout.first(apps, layout.Extras { shortcuts: t.flag(prefs.SHOW_SHORTCUTS), shelf: t.flag(prefs.SHOW_SHELF), trash: t.flag(prefs.SHOW_TRASH) })
+}
+
+/// True for the name of a time zone, as macOS lists them.
+fn is_zone(name: str) -> bool needs { std.sys.Fs } {
+    if name == "" || name.contains("..") || name.starts_with("/") { return false }
+    std.sys.Fs.exists("/usr/share/zoneinfo/${name}") catch { _ => false }
+}
+
+pub fn main() -> u8 {
+    provide {
+        mac.Apps, mac.Value, mac.Text, mac.Pipe, mac.Pool, mac.Workspace, mac.Defaults, mac.Kinds, mac.Windows
+        objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime
+        std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, layout.Ids = layout.Ids.Live, ui.WindowHost
+    } { run() }
+}

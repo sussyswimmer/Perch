@@ -1,0 +1,60 @@
+/// What each event does to the dock.
+namespace dock
+
+/// How long an app that was asked to open stays dimmed when it never comes.
+pub const LAUNCH_PATIENCE: f64 = 12.0
+
+priv fn State.learn(s: State, mut out: Vec<Ask>) {
+    for p in s.placed() { if !s.bundles.contains(p) { out.push(.Learn { path: p.clone() }) } }
+}
+
+/// Puts a layout in place of the one shown.
+pub fn State.show(mut s: State, move l: layout.Layout, mut out: Vec<Ask>) {
+    s.layout = move l
+    s.learn(mut out)
+}
+
+priv fn State.settle_launches(mut s: State, now: f64) {
+    let left = [(p.clone(), until) for (p, until) in s.launching if now < until && !(s.app(p) is .Some(_))]
+    s.launching = move left
+}
+
+pub fn State.is_launching(s: State, path: str) -> bool { s.launching.any() { l => l.0 == path } }
+
+/// `now` is the time in seconds, from any fixed start.
+pub fn update(mut s: State, move msg: Msg, mut _p: prefs.Table, now: f64, mut out: Vec<Ask>) {
+    match move msg {
+        .Apps { running, front } => {
+            s.running = move running
+            s.front = move front
+            s.settle_launches(0.0)
+            s.learn(mut out)
+        }
+        .Known { path, bundle_id, name } => {
+            s.bundles.insert(path.clone(), move bundle_id)
+            s.names.insert(move path, move name)
+        }
+        .Open { path } => {
+            if !(s.app(path) is .Some(_)) && !s.is_launching(path) { s.launching.push((path.clone(), now + LAUNCH_PATIENCE)) }
+            out.push(.Open { bundle_id: s.bundle(path), path: move path })
+        }
+        .Failed { path, detail } => {
+            s.launching.retain() { l => l.0 != path }
+            out.push(.Tell { symbol: "exclamationmark.triangle.fill", title: "Could not open ${s.name(path)}", detail, seconds: 5.0 })
+        }
+        .Menu { .. } => {}
+        .Edit(on) => s.editing = on
+        .Screen { w, h } => s.screen = ui.Size { w, h }
+        .Second => s.settle_launches(now)
+    }
+}
+
+/// An app's name as Finder shows it, without the ending.
+pub fn State.name(s: State, path: str) -> str {
+    let parts = std.text.split(path, "/")
+    let full = s.names.get_cloned(path) ?? parts[parts.len() - 1].clone()
+    full.strip_suffix(".app") ?? full
+}
+
+/// True while something on the bar changes with time alone.
+pub fn State.needs_seconds(s: State) -> bool { !s.launching.is_empty() }

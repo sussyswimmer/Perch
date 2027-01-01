@@ -20,6 +20,8 @@ pub enum Kind {
     Picked
     /// A background job ended: `a` is the job's number, `b` the handle of its result.
     Job
+    /// An app asked for with `tag` is open, or `b` is the handle of the error.
+    Opened
 }
 
 @repr(C) @derive(Copy, Eq, Show)

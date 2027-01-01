@@ -3,7 +3,7 @@ name: Blood on a Mac
 on:
   push:
     branches: [claude/nifty-goodall-6ubort]
-    paths: ['Blood/mac/**', 'Blood/app/**', '.github/workflows/blood-spike.yml']
+    paths: ['Blood/**', '.github/workflows/blood-spike.yml']
 permissions:
   contents: read
 concurrency: { group: blood-mac, cancel-in-progress: true }
@@ -30,3 +30,22 @@ jobs:
           sw_vers; blood --version
           time blood test mac/ 2>&1 | tail -80
           exit "${PIPESTATUS[0]}"
+      - name: The app, on a screen
+        if: always()
+        run: |
+          mkdir -p out
+          bash Blood/build.sh 2>&1 | tail -40 || exit 1
+          APP="$PWD/Blood/build/Perch.app"; SUP="$HOME/Library/Application Support/Perch"
+          start() { open -a "$APP" --stdout out/log.txt --stderr out/err.txt; sleep 5; pgrep -x Perch >/dev/null && echo "PASS runs" || echo "FAIL not running"; }
+          shot() { perl -e 'alarm 15; exec @ARGV' screencapture -x "out/$1.png" && sips -Z 1400 "out/$1.png" >/dev/null; }
+          start; shot first
+          ls -la "$SUP"; head -c 1500 "$SUP/layout.json"; echo; defaults read dev.perch.Perch || true
+          open -a TextEdit; sleep 4; shot textedit
+          ps -o %cpu=,rss= -p "$(pgrep -x Perch)"; sleep 20; ps -o %cpu=,rss=,time= -p "$(pgrep -x Perch)"
+          osascript -e 'tell application id "dev.perch.Perch" to quit'; sleep 2
+          pgrep -x Perch && echo "FAIL still running after quit" || echo "PASS quits"
+          cat out/log.txt out/err.txt 2>/dev/null | tail -40
+          for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips; do [ -f "$f" ] && { echo "FAIL crash"; cp "$f" out/; head -c 6000 "$f"; }; done; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.os }}', path: out, if-no-files-found: ignore, retention-days: 3 }

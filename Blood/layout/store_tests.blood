@@ -1,0 +1,37 @@
+namespace layout
+
+const DIR: str = "/Perch"
+
+priv fn open(now: i64 = 5) -> Found needs { Ids, std.sys.Fs } {
+    load(DIR, Moved {}, now, { _ => true }, || first(["/Applications/Safari.app"]))
+}
+
+test "a layout that was saved comes back the same" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        let a = open()
+        assert a.fresh
+        assert save(DIR, a.layout.to_json())
+        let b = open()
+        assert !b.fresh && !b.changed
+        assert b.layout == a.layout
+    }
+}
+
+test "a file that cannot be read is moved aside and never lost" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        assert save(DIR, "not a layout")
+        let a = open(77)
+        assert a.fresh
+        assert std.sys.Fs.read_text("/Perch/layout-unreadable-77.json")? == "not a layout"
+        assert !std.sys.Fs.exists("/Perch/layout.json")?
+    }
+}
+
+test "the file from before a change is kept once" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        assert save(DIR, "{}")
+        keep(DIR, "first", [ROWS_COPY])
+        keep(DIR, "second", [ROWS_COPY])
+        assert std.sys.Fs.read_text("${DIR}/${ROWS_COPY}")? == "first"
+    }
+}

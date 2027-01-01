@@ -1,0 +1,37 @@
+namespace pictures
+
+const APPS: [(str, str, str); 5] = [
+    ("Finder", "com.apple.finder", "/System/Library/CoreServices/Finder.app")
+    ("Safari", "com.apple.Safari", "/Applications/Safari.app")
+    ("Mail", "com.apple.mail", "/System/Applications/Mail.app")
+    ("Notes", "com.apple.Notes", "/System/Applications/Notes.app")
+    ("Music", "com.apple.Music", "/System/Applications/Music.app")
+]
+
+/// A dock with five apps, three of them open.
+fn demo() -> core.State needs { layout.Ids } {
+    let paths: Vec<str> = []
+    for (_, _, path) in APPS { paths.push(path.clone()) }
+    let s = core.State.new(prefs.Table.new(), layout.first(paths))
+    let i: i32 = 0
+    for (name, id, path) in APPS {
+        s.dock.names.insert(path.clone(), name.clone())
+        s.dock.bundles.insert(path.clone(), id.clone())
+        if i < 3 { s.dock.running.push(dock.Running { pid: 100 + i, name: name.clone(), bundle_id: id.clone(), path: path.clone() }) }
+        i += 1
+    }
+    s.dock.front = "com.apple.Safari"
+    s
+}
+
+fn run(dir: str) -> u8 needs { ui.WindowHost, layout.Ids } {
+    let s = demo()
+    let r = ui.app.Runner.open_headless<core.Win, core.Msg>()
+    defer r.close()
+    for _ in 0..3 { let _ = r.next(mut s, core.shell, core.draw, core.update) }
+    let saved = false
+    r.with_window(.Dock) { mut w => saved = w.screenshot("${dir}/dock.png") }
+    if saved { 0 } else { 1 }
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Random = std.sys.Random.Live, layout.Ids = layout.Ids.Live } { run(".") } }

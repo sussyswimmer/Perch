@@ -1,0 +1,41 @@
+/// What the window library cannot set: the dock's level, and how it lives with Spaces.
+namespace mac
+
+pub extern service Windows {
+    fn of_host(host: u64) -> Option<Obj> = "blood_mac_nswindow"
+    @objc("setLevel:") fn set_level(w: Obj, level: i64)
+    @objc("level") fn level(w: Obj) -> i64
+    @objc("setCollectionBehavior:") fn set_behavior(w: Obj, bits: u64)
+    @objc_class("NSScreen") fn screen_cls() -> objc.ObjcClass
+    @objc("screens") fn screens(c: objc.ObjcClass) -> Obj
+    @objc("frame") fn frame(o: Obj) -> objc.CgRect
+    @objc_class("NSApplication") fn app_cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn app(c: objc.ObjcClass) -> Obj
+    @objc("setActivationPolicy:") fn set_policy(app: Obj, policy: i64) -> bool
+}
+
+/// The system Dock's own level.
+priv const DOCK_LEVEL: i64 = 20
+priv const ALL_SPACES: u64 = 1
+priv const STATIONARY: u64 = 16
+priv const NOT_IN_CYCLE: u64 = 64
+
+/// Puts a window where the system keeps its Dock: over every app, on every Space, out of
+/// full-screen ones and out of the window switcher. False when the window is not there.
+pub fn make_dock(host: u64) -> bool needs { Windows } {
+    let .Some(w) = Windows.of_host(host) else { return false }
+    Windows.set_level(w, DOCK_LEVEL)
+    Windows.set_behavior(w, ALL_SPACES | STATIONARY | NOT_IN_CYCLE)
+    true
+}
+
+/// The size of the screen with the menu bar.
+pub fn first_screen() -> Option<(f64, f64)> needs { Windows, Value } {
+    let all = items_of(.Some(Windows.screens(Windows.screen_cls())))
+    if all.is_empty() { return .None }
+    let f = Windows.frame(all[0])
+    .Some((f.size.width, f.size.height))
+}
+
+/// Keeps Perch out of the Dock and the app switcher, even outside its bundle.
+pub fn be_accessory() needs { Windows } { let _ = Windows.set_policy(Windows.app(Windows.app_cls()), 1) }

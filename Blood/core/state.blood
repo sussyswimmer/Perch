@@ -1,0 +1,35 @@
+namespace core
+
+/// Every window Perch can show.
+@derive(Copy, Eq, Show)
+pub enum Win { Dock }
+
+pub struct State {
+    pub prefs: prefs.Table
+    pub dock: dock.State
+    /// Seconds since 1970. The loop sets it before every message.
+    pub now: f64 = 0.0
+    /// What the services still have to do, in order.
+    pub asks: Vec<Ask> = []
+}
+
+pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State { State { prefs: move p, dock: dock.State.new(move l) } }
+
+@derive(Eq, Show)
+pub enum Msg {
+    Dock(dock.Msg)
+    Second
+    /// Something is waiting in the inbox. The loop reads it after this turn.
+    Woken
+    /// The layout is saved with the looks of this version, so they need not be moved again.
+    LooksSaved
+    /// Time to read the open apps again: one can start to show in the Dock without any notice.
+    LookAtApps
+    Quit
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    LookAtApps
+    Dock(dock.Ask)
+}

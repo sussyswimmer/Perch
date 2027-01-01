@@ -1,0 +1,68 @@
+/// What the dock knows, hears and asks for.
+namespace dock
+
+/// One open app.
+@derive(Eq, Show)
+pub struct Running {
+    pub pid: i32
+    pub name: str
+    pub bundle_id: str
+    /// The app's own place, past any link.
+    pub path: str
+    pub hidden: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum ItemKind { App, Gap, Divider }
+
+/// One piece of the row of apps.
+@derive(Eq, Show)
+pub struct Item {
+    pub id: str
+    pub kind: ItemKind
+    pub path: str = ""
+    pub pinned: bool = false
+    pub gap: layout.Gap = .Medium
+}
+
+pub struct State {
+    pub layout: layout.Layout
+    pub running: Vec<Running> = []
+    pub front: str = ""
+    /// Apps asked to open that are not there yet, with the time they stop being dimmed.
+    pub launching: Vec<(str, f64)> = []
+    /// The bundle identifier of each path asked about so far; empty for one that has none.
+    pub bundles: std.Map<str, str>
+    pub names: std.Map<str, str>
+    pub screen: ui.Size = ui.Size { w: 1440.0, h: 900.0 }
+    pub editing: bool = false
+    /// Music is playing, so its tile is worth showing.
+    pub playing: bool = false
+}
+
+pub fn State.new(move l: layout.Layout) -> State { State { layout: move l, bundles: std.Map.new(), names: std.Map.new() } }
+
+@derive(Eq, Show)
+pub enum Msg {
+    /// The open apps, each time one comes or goes.
+    Apps { running: Vec<Running>, front: str }
+    /// What a path turned out to be.
+    Known { path: str, bundle_id: str, name: str }
+    Open { path: str }
+    /// An app did not open.
+    Failed { path: str, detail: str }
+    Menu { id: str }
+    Edit(bool)
+    Screen { w: f32, h: f32 }
+    /// A second has passed.
+    Second
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Reads the bundle identifier and the name of a path.
+    Learn { path: str }
+    Open { path: str, bundle_id: str }
+    SaveLayout
+    Tell { symbol: str, title: str, detail: str, seconds: f64 }
+}

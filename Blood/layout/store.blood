@@ -1,0 +1,45 @@
+/// The layout on disk: `layout.json` in Perch's folder in Application Support.
+namespace layout
+
+pub const FILE: str = "layout.json"
+
+/// A layout as it was found on disk.
+pub struct Found {
+    pub layout: Layout
+    /// The file's text and the names to keep it under, for `keep` before the first save.
+    pub original: str = ""
+    pub copies: Vec<str> = []
+    /// True when reading changed the layout: save it a few seconds after launch, and only then
+    /// say in the settings that the looks were moved.
+    pub changed: bool = false
+    /// True for a layout that was not there before. The looks need no move then.
+    pub fresh: bool = false
+}
+
+/// Reads the layout in `dir`. A file this version cannot read is moved aside, never written over.
+/// `start` makes the layout of a first launch.
+pub fn load(dir: str, moved: Moved, now: i64, is_zone: |str| -> bool, start: || -> Layout) -> Found needs { Ids, std.sys.Fs } {
+    let path = "${dir}/${FILE}"
+    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+    if text != "" && read(text, moved, is_zone) is .Some(o) {
+        return Found { layout: move o.layout, original: move text, copies: move o.copies, changed: o.changed }
+    }
+    std.sys.Fs.rename(path, "${dir}/layout-unreadable-${now}.json") catch { _ => {} }
+    Found { layout: start(), fresh: true }
+}
+
+/// Keeps the file as it was, under each name that has no copy yet.
+pub fn keep(dir: str, original: str, copies: [str]) needs { std.sys.Fs } {
+    for name in copies {
+        let to = "${dir}/${name}"
+        let there = std.sys.Fs.exists(to) catch { _ => true }
+        if !there { std.sys.Fs.write_atomic(to, std.bytes.of_str(original)) catch { _ => {} } }
+    }
+}
+
+/// Writes the layout in one step, so a crash leaves the old file or the new one.
+pub fn save(dir: str, json: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    std.sys.Fs.write_atomic("${dir}/${FILE}", std.bytes.of_str(json)) catch { _ => return false }
+    true
+}

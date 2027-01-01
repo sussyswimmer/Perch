@@ -1,5 +1,5 @@
 /// Perch, a custom Dock for macOS, in Blood.
 Workspace {
-    members: ["app", "film", "layout", "mac"]
+    members: ["app", "core", "dock", "film", "layout", "mac", "pictures", "prefs"]
     toolchain: "0.0.30"
 }

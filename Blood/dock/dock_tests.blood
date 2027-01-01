@@ -1,0 +1,116 @@
+namespace dock
+
+const SAFARI: str = "/Applications/Safari.app"
+const MAIL: str = "/System/Applications/Mail.app"
+const NOTES: str = "/System/Applications/Notes.app"
+
+priv fn tile(id: str, kind: layout.Kind, size: layout.Size = .Compact) -> layout.Tile { layout.Tile { id: id.clone(), kind, size } }
+
+priv fn icon(id: str, path: str) -> layout.Tile { layout.Tile { path: .Some(path.clone()), ..tile(id, .App) } }
+
+priv fn with(move tiles: Vec<layout.Tile>, move pinned: Vec<str> = []) -> State {
+    State.new(layout.Layout {
+        spaces: [layout.Space { id: "one", tiles: move tiles, pinned: move pinned, look: layout.palette("Graphite") }]
+        current: 0, displays: std.BTreeMap.new()
+    })
+}
+
+priv fn app(path: str, id: str) -> Running { Running { pid: 7, name: "An app", bundle_id: id.clone(), path: path.clone() } }
+
+priv fn told(mut s: State, move msg: Msg, now: f64 = 0.0) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    let p = prefs.Table.new()
+    update(mut s, move msg, mut p, now, mut out)
+    out
+}
+
+test "an open app with no place follows the last tile, after a divider" {
+    let p = prefs.Table.new()
+    let s = with([icon("a", SAFARI), tile("c", .DigitalClock, .Medium)])
+    let asks = told(mut s, .Apps { running: [app(SAFARI, "safari"), app(MAIL, "mail")], front: "mail" })
+    // A path not seen before is looked up once.
+    assert asks == [Ask.Learn { path: SAFARI.clone() }]
+    assert s.loose(false).is_empty()
+    assert [i.id.clone() for i in s.loose(true)] == [MAIL.clone()]
+    p.set_flag(prefs.SHOW_RUNNING, true)
+    assert [q.id.clone() for q in s.places(p, 50.0)] == ["a", "c", "divider:running", MAIL.clone()]
+}
+
+test "an app is known by its identifier when its path is a link" {
+    let s = with([icon("a", SAFARI)])
+    let _ = told(mut s, .Known { path: SAFARI.clone(), bundle_id: "com.apple.Safari", name: "Safari.app" })
+    let _ = told(mut s, .Apps { running: [app("/System/Cryptexes/App/Safari.app", "com.apple.Safari")], front: "com.apple.Safari" })
+    assert s.app(SAFARI) is .Some(_)
+    assert s.is_front(SAFARI)
+    assert s.unplaced().is_empty()
+    assert s.name(SAFARI) == "Safari"
+    assert s.name(MAIL) == "Mail"
+}
+
+test "open apps collect in the Active Apps tile, and the bar keeps its width" {
+    let s = with([tile("r", .ActiveApps, .Medium)])
+    let _ = told(mut s, .Apps { running: [app(MAIL, "mail")], front: "" })
+    assert s.loose(true).is_empty()
+    assert s.unplaced().len() == 1
+}
+
+test "an app in a group has its place already" {
+    let s = with([layout.Tile { paths: .Some([MAIL.clone()]), ..tile("g", .AppGroup) }])
+    let _ = told(mut s, .Apps { running: [app(MAIL, "mail"), app(NOTES, "notes")], front: "" })
+    assert [i.path.clone() for i in s.unplaced()] == [NOTES.clone()]
+}
+
+test "the old row keeps its gaps and drops what is listed twice" {
+    let s = with([tile("row", .Apps, .Wide)], [SAFARI.clone(), "spacer:line:1", SAFARI.clone(), "spacer:2"])
+    let row = s.row(false)
+    assert [i.kind for i in row] == [ItemKind.App, ItemKind.Gap, ItemKind.Gap]
+    assert row[1].gap == .Line && row[2].gap == .Medium
+    assert gap_width(.Line, 20.0) == 6.0
+    assert gap_width(.Small, 50.0) == 10.0
+}
+
+test "the icon size shrinks in whole points until the bar fits" {
+    let p = prefs.Table.new()
+    let s = with([icon("t${i}", "/Applications/${i}.app") for i in 0..10])
+    assert s.icon_size(p) == 52.0
+    let many = with([icon("t${i}", "/Applications/${i}.app") for i in 0..30])
+    // 1440 - 80 - 29 gaps of 8 leaves 1128 for 30 icons.
+    assert many.icon_size(p) == 37.0
+    let places = many.places(p, 37.0)
+    assert bar_width(places).to_f64() == 20.0 + 30.0 * 37.0 + 29.0 * 8.0
+    assert many.window_size(p).w <= 1440.0
+    let crowd = with([icon("t${i}", "/Applications/${i}.app") for i in 0..90])
+    assert crowd.icon_size(p) == 24.0
+}
+
+test "a click dims an app until it is there, or for twelve seconds" {
+    let s = with([icon("a", MAIL)])
+    assert told(mut s, .Open { path: MAIL.clone() }, 100.0) == [Ask.Open { path: MAIL.clone(), bundle_id: "" }]
+    assert s.is_launching(MAIL)
+    let _ = told(mut s, .Second, 111.0)
+    assert s.is_launching(MAIL)
+    let _ = told(mut s, .Second, 112.0)
+    assert !s.is_launching(MAIL)
+    let _ = told(mut s, .Open { path: MAIL.clone() }, 200.0)
+    let _ = told(mut s, .Apps { running: [app(MAIL, "mail")], front: "" })
+    assert !s.is_launching(MAIL)
+    // One that is open is only brought forward.
+    let _ = told(mut s, .Open { path: MAIL.clone() }, 300.0)
+    assert !s.is_launching(MAIL)
+}
+
+test "an app that fails to open says so and is no longer dimmed" {
+    let s = with([icon("a", MAIL)])
+    let _ = told(mut s, .Open { path: MAIL.clone() }, 1.0)
+    let asks = told(mut s, .Failed { path: MAIL.clone(), detail: "It was moved or deleted" })
+    assert asks == [Ask.Tell { symbol: "exclamationmark.triangle.fill", title: "Could not open Mail", detail: "It was moved or deleted", seconds: 5.0 }]
+    assert !s.is_launching(MAIL)
+}
+
+test "a music tile hides while nothing plays, when that is asked for" {
+    let s = with([tile("m", .Music, .Medium), tile("c", .DigitalClock, .Medium)])
+    assert s.visible(false).len() == 2
+    assert s.visible(true).len() == 1
+    s.editing = true
+    assert s.visible(true).len() == 2
+}
