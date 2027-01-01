@@ -33,12 +33,13 @@ jobs:
       - name: The app, on a screen
         if: always()
         run: |
-          mkdir -p out
+          set +e; mkdir -p out
           bash Blood/build.sh 2>&1 | tail -40 || exit 1
           APP="$PWD/Blood/build/Perch.app"; SUP="$HOME/Library/Application Support/Perch"
           start() { open -a "$APP" --stdout out/log.txt --stderr out/err.txt; sleep 5; pgrep -x Perch >/dev/null && echo "PASS runs" || echo "FAIL not running"; }
           shot() { perl -e 'alarm 15; exec @ARGV' screencapture -x "out/$1.png" && sips -Z 1400 "out/$1.png" >/dev/null; }
           start; shot first
+          sample Perch 2 -file out/sample.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' out/sample.txt | cut -c1-170 | head -90
           ls -la "$SUP"; head -c 1500 "$SUP/layout.json"; echo; defaults read dev.perch.Perch || true
           open -a TextEdit; sleep 4; shot textedit
           ps -o %cpu=,rss= -p "$(pgrep -x Perch)"; sleep 20; ps -o %cpu=,rss=,time= -p "$(pgrep -x Perch)"
