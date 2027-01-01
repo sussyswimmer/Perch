@@ -89,6 +89,7 @@ Package {
             "submenu", "superview", "systemRedColor", "systemStatusBar", "tag", "terminate:", "title", "toolTip",
             "type", "typeWithFilenameExtension:", "typeWithIdentifier:", "unregisterAndReturnError:",
             "unregisterDraggedTypes", "window", "windowNumber", "windowNumberAtPoint:belowWindowWithWindowNumber:",
+            "windowWithWindowNumber:",
             "writeObjects:",
         ]
         macos: Link { frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "UniformTypeIdentifiers", "ServiceManagement", "UserNotifications"] }

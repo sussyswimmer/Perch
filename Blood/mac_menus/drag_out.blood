@@ -9,6 +9,8 @@ pub extern service Carrying {
     @objc("setDraggingFrame:contents:") fn set_picture(item: mac.Obj, move at: objc.CgRect, picture: Option<mac.Obj>)
     @objc("beginDraggingSessionWithItems:event:source:") fn begin(v: mac.Obj, items: mac.Obj, press: mac.Obj, source: mac.Obj) -> Option<mac.Obj>
     @objc("iconForFile:") fn icon(workspace: mac.Obj, path: mac.Obj) -> Option<mac.Obj>
+    /// By its number and not by its host: the tests have no window library that knows hosts.
+    @objc("windowWithWindowNumber:") fn window(app: mac.Obj, number: i64) -> Option<mac.Obj>
     @objc("postEvent:atStart:") fn post(app: mac.Obj, event: mac.Obj, first: bool)
     @objc("copy") fn copy(image: mac.Obj) -> mac.Obj
     @objc("autorelease") fn let_go_soon(o: mac.Obj) -> mac.Obj
@@ -49,7 +51,7 @@ pub fn end_body(me: mac.Obj, _cmd: objc.ObjcSel, _session: mac.Obj, move _at: ob
         let tag = mac.recall(me, c"perchMark").to_u32()
         let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
         if tag != 0 { hand_over(box, tag, if done != 0 { 1 } else { 0 }, .None) }
-        let_go_of_button(mac.recall(me, c"perchHost").to_u64())
+        let_go_of_button(mac.recall(me, c"perchWindow"))
         // macOS still holds the source while it says this, so it goes a moment later.
         let _ = Carrying.let_go_soon(me)
     }
@@ -57,10 +59,12 @@ pub fn end_body(me: mac.Obj, _cmd: objc.ObjcSel, _session: mac.Obj, move _at: ob
 
 /// Tells the window that the button is up. macOS keeps that to itself when a drag out of the window
 /// ends, and the window would go on waiting for it: the next click would be lost.
-priv fn let_go_of_button(host: u64) needs { Carrying, Own, Basic, mac.Windows } {
-    let .Some(w) = mac.Windows.of_host(host) else { return }
-    let up = Own.press(Basic.event_cls(), LEFT_UP, Own.mouse_in(w), 0, 0.0, Own.number(w), .None, 0, 1, 0.0f32)
-    if up is .Some(e) { Carrying.post(mac.Windows.app(mac.Windows.app_cls()), e, false) }
+priv fn let_go_of_button(window: i64) needs { Carrying, Own, Basic, mac.Windows } {
+    if window <= 0 { return }
+    let app = the_app()
+    let .Some(w) = Carrying.window(app, window) else { return }
+    let up = Own.press(Basic.event_cls(), LEFT_UP, Own.mouse_in(w), 0, 0.0, window, .None, 0, 1, 0.0f32)
+    if up is .Some(e) { Carrying.post(app, e, false) }
 }
 
 priv fn source_class() -> Option<objc.ObjcClass> needs { CarryWork } {
@@ -145,7 +149,7 @@ pub fn drag_out(host: u64, what: Cargo, tag: u32, box: mac.Inbox) -> bool needs 
     let .Some(w) = mac.Windows.of_host(host) else { return false }
     let .Some(v) = Basic.content(w) else { return false }
     let .Some(press) = press_in(w) else { return false }
-    let .Some(source) = drag_source(host, tag, box) else { return false }
+    let .Some(source) = drag_source(Own.number(w), tag, box) else { return false }
     let items = pack(what, Dropping.convert(v, Own.mouse_in(w), .None))
     let list = mac.array_of(items)
     for i in items { mac.Value.release(i) }
@@ -155,11 +159,11 @@ pub fn drag_out(host: u64, what: Cargo, tag: u32, box: mac.Inbox) -> bool needs 
 }
 
 /// The object macOS asks what may be done with the drag. It lets itself go at the end of the drag.
-fn drag_source(host: u64, tag: u32, box: mac.Inbox) -> Option<mac.Obj> needs { CarryWork } {
+fn drag_source(window: i64, tag: u32, box: mac.Inbox) -> Option<mac.Obj> needs { CarryWork } {
     let .Some(cls) = source_class() else { return .None }
     let made = mac.Class.fresh(cls)
     mac.remember(made, c"perchWriter", box.writer.to_i64())
     mac.remember(made, c"perchMark", tag.to_i64())
-    mac.remember(made, c"perchHost", host.to_i64())
+    mac.remember(made, c"perchWindow", window)
     .Some(made)
 }
