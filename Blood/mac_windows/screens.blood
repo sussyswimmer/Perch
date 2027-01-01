@@ -32,7 +32,7 @@ pub shareable extern service Shown {
 }
 
 /// Every display, the one with the menu bar first. For the loop only.
-pub fn displays() -> Vec<Display> needs { Screens, Shown, Shared, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
+pub fn displays() -> Vec<place.Display> needs { Screens, Shown, Shared, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
     mac.pooled() {
         [read_display(s) for s in mac.items_of(.Some(Screens.all(Screens.cls())))]
     }
@@ -48,10 +48,10 @@ pub fn key_display() -> u32 needs { Screens, mac.Value, mac.Text, mac.Pool } {
 }
 
 /// The size of the display with the menu bar. Any thread.
-pub fn main_bounds() -> Rect needs { Shown } { rect_of(Shown.bounds(Shown.main())) }
+pub fn main_bounds() -> place.Rect needs { Shown } { rect_of(Shown.bounds(Shown.main())) }
 
 /// Where a display is, in the top-left system. Any thread.
-pub fn display_bounds(id: u32) -> Rect needs { Shown } { rect_of(Shown.bounds(id)) }
+pub fn display_bounds(id: u32) -> place.Rect needs { Shown } { rect_of(Shown.bounds(id)) }
 
 /// The display under a point of the top-left system. None when the point is on no display, so that the
 /// caller can stay with the one it had. Any thread.
@@ -74,18 +74,18 @@ pub fn display_uuid(id: u32) -> str needs { Shown, Shared, mac.Loader, mac.Text,
     }
 }
 
-pub fn rect_of(r: objc.CgRect) -> Rect { Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height } }
+pub fn rect_of(r: objc.CgRect) -> place.Rect { place.Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height } }
 
 priv fn number_of(s: mac.Obj) -> u32 needs { Screens, mac.Value, mac.Text } {
     let id = mac.entry_int(Screens.facts(s), "NSScreenNumber") ?? 0
     if id > 0 && id <= 0xFFFFFFFF { id.to_u32() } else { 0 }
 }
 
-priv fn read_display(s: mac.Obj) -> Display needs { Screens, Shown, Shared, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
+priv fn read_display(s: mac.Obj) -> place.Display needs { Screens, Shown, Shared, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
     let id = number_of(s)
     let frames = Screens.frames(s)
     let scale = Screens.scale(s)
-    Display {
+    place.Display {
         id
         uuid: display_uuid(id)
         name: mac.str_of(Screens.name(s))
@@ -101,4 +101,4 @@ priv fn read_display(s: mac.Obj) -> Display needs { Screens, Shown, Shared, mac.
 }
 
 /// macOS answers with an empty rectangle for a display without a camera housing.
-priv fn if_any(r: objc.CgRect) -> Option<Rect> { if r.size.width > 0.0 && r.size.height > 0.0 { .Some(rect_of(r)) } else { .None } }
+priv fn if_any(r: objc.CgRect) -> Option<place.Rect> { if r.size.width > 0.0 && r.size.height > 0.0 { .Some(rect_of(r)) } else { .None } }

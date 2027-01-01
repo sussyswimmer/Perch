@@ -31,7 +31,7 @@ pub struct WindowRow {
     pub title: str = ""
     /// 0 for an ordinary window.
     pub layer: i64 = 0
-    pub frame: Rect = Rect {}
+    pub frame: place.Rect = place.Rect {}
     /// 1 when macOS does not say.
     pub alpha: f64 = 1.0
     pub on_screen: bool = false
@@ -92,8 +92,8 @@ priv fn read_row(row: mac.Obj, k: RowKeys) -> WindowRow needs { mac.Value, mac.T
         title: text_in(row, k.title)
         layer: whole_at(row, k.layer, -1)
         frame: match mac.Value.get(row, k.bounds) {
-            .Some(b) => Rect { x: real_at(b, k.x, 0.0), y: real_at(b, k.y, 0.0), w: real_at(b, k.w, 0.0), h: real_at(b, k.h, 0.0) }
-            .None => Rect {}
+            .Some(b) => place.Rect { x: real_at(b, k.x, 0.0), y: real_at(b, k.y, 0.0), w: real_at(b, k.w, 0.0), h: real_at(b, k.h, 0.0) }
+            .None => place.Rect {}
         }
         alpha: real_at(row, k.alpha, 1.0)
         on_screen: whole_at(row, k.shown, 0) != 0

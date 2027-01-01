@@ -55,7 +55,7 @@ pub fn raise_window(w: Element, pid: i32) needs { Reach, AppReach } {
 /// for a macOS that does not give one. `wanted` is asked again and again while it waits; it says
 /// false when the user has chosen something else since. Takes up to two and a half seconds, and the
 /// time the app needs to answer. Waits, so it belongs on a worker.
-pub fn bring_window(pid: i32, number: u32, title: str, frame: Rect, wanted: || -> bool) -> Brought needs { Reach, AppReach, Lists, std.sys.Clock } {
+pub fn bring_window(pid: i32, number: u32, title: str, frame: place.Rect, wanted: || -> bool) -> Brought needs { Reach, AppReach, Lists, std.sys.Clock } {
     if try_raise(pid, number, title, frame) { return .Raised }
     bring_to_front(pid)
     let _ = activate_app(pid, false)
@@ -80,7 +80,7 @@ pub fn bring_window(pid: i32, number: u32, title: str, frame: Rect, wanted: || -
     .Fetched
 }
 
-priv fn try_raise(pid: i32, number: u32, title: str, frame: Rect) -> bool needs { Reach, AppReach } {
+priv fn try_raise(pid: i32, number: u32, title: str, frame: place.Rect) -> bool needs { Reach, AppReach } {
     mac.pooled() {
         let .Some(w) = find_window(pid, number, title, frame) else { return false }
         raise_window(w, pid)
@@ -89,7 +89,7 @@ priv fn try_raise(pid: i32, number: u32, title: str, frame: Rect) -> bool needs 
 }
 
 /// Without the app, which was brought forward before.
-priv fn try_raise_only(pid: i32, number: u32, title: str, frame: Rect) -> bool needs { Reach } {
+priv fn try_raise_only(pid: i32, number: u32, title: str, frame: place.Rect) -> bool needs { Reach } {
     mac.pooled() {
         let .Some(w) = find_window(pid, number, title, frame) else { return false }
         w.raise()

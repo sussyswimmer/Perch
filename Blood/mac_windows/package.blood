@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "mac", allow_ffi: true }
+        Dep { name: "place" }
     ]
     ffi: Ffi {
         symbols: [

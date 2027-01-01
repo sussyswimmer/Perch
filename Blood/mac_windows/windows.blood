@@ -17,7 +17,7 @@ pub struct WindowFacts {
     /// "AXStandardWindow" for what people call a window.
     pub subrole: str = ""
     /// In the top-left system.
-    pub frame: Option<Rect> = Option.None
+    pub frame: Option<place.Rect> = Option.None
     pub minimized: bool = false
     pub full_screen: bool = false
     /// The one of the app's windows that its menus work on.
@@ -70,7 +70,7 @@ pub struct Likeness { pub title: Option<str> = Option.None, pub place: Option<(f
 /// Which of these windows is the one with that title at that place: first both, then the place, then
 /// the title. Place and title cannot tell apart two windows that fill the same place, such as two
 /// profiles of a browser: the first one listed wins, and that is the one in front already.
-pub fn pick_window(all: [Likeness], title: str, frame: Rect) -> Option<u64> {
+pub fn pick_window(all: [Likeness], title: str, frame: place.Rect) -> Option<u64> {
     for i in 0..all.len() { if all[i].has_title(title) && all[i].is_near(frame) { return .Some(i) } }
     for i in 0..all.len() { if all[i].is_near(frame) { return .Some(i) } }
     for i in 0..all.len() { if all[i].has_title(title) { return .Some(i) } }
@@ -78,13 +78,13 @@ pub fn pick_window(all: [Likeness], title: str, frame: Rect) -> Option<u64> {
 }
 
 priv fn Likeness.has_title(w: Likeness, title: str) -> bool { match w.title { .Some(t) => t == title, .None => false } }
-priv fn Likeness.is_near(w: Likeness, frame: Rect) -> bool { match w.place { .Some((x, y)) => (x - frame.x).abs() < 4.0 && (y - frame.y).abs() < 4.0, .None => false } }
+priv fn Likeness.is_near(w: Likeness, frame: place.Rect) -> bool { match w.place { .Some((x, y)) => (x - frame.x).abs() < 4.0 && (y - frame.y).abs() < 4.0, .None => false } }
 
 /// One window of an app. With the window server's number the answer is exact. Without one (0), and for
 /// windows that gave none, the place and the title decide. When every window gave a number and none is
 /// the one asked for, that window is on another Space, and the answer is `None`: a guess would be
 /// another window.
-pub fn find_window(pid: i32, number: u32, title: str, frame: Rect) -> Option<Element> needs { Reach } {
+pub fn find_window(pid: i32, number: u32, title: str, frame: place.Rect) -> Option<Element> needs { Reach } {
     let left: Vec<Element> = []
     for w in windows_of(pid, 0.0) {
         let its = if number == 0 { 0u32 } else { w.number() }

@@ -1,7 +1,7 @@
 /// The decisions about windows that need no Mac.
 namespace mac_windows
 
-priv const PLACE: Rect = Rect { x: 40.0, y: 60.0, w: 800.0, h: 600.0 }
+priv const PLACE: place.Rect = place.Rect { x: 40.0, y: 60.0, w: 800.0, h: 600.0 }
 
 priv fn like(title: str, x: f64, y: f64) -> Likeness { Likeness { title: .Some(title.clone()), place: .Some((x, y)) } }
 
@@ -36,8 +36,8 @@ test "only windows of ordinary size count as windows of an app" {
     assert !is_window_of(row(1, 7), 8)
     assert !is_window_of(WindowRow { layer: 25, ..row(1, 7) }, 7)
     assert !is_window_of(WindowRow { alpha: 0.0, ..row(1, 7) }, 7)
-    assert !is_window_of(WindowRow { frame: Rect { w: 120.0, ..PLACE }, ..row(1, 7) }, 7)
-    assert !is_window_of(WindowRow { frame: Rect { h: 80.0, ..PLACE }, ..row(1, 7) }, 7)
+    assert !is_window_of(WindowRow { frame: place.Rect { w: 120.0, ..PLACE }, ..row(1, 7) }, 7)
+    assert !is_window_of(WindowRow { frame: place.Rect { h: 80.0, ..PLACE }, ..row(1, 7) }, 7)
 }
 
 test "the window in front leaves out Perch and everything above windows" {

@@ -3,9 +3,12 @@
 /// macOS has two systems. AppKit counts upwards from the bottom left of the main display.
 /// Accessibility, the window list and events count downwards from its top left. Each function here
 /// says which one it means; `flip` goes between them.
-namespace mac_windows
+namespace place
 
 /// A place and a size in points.
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
 @derive(Copy, Eq, Show)
 pub struct Rect {
     pub x: f64 = 0.0

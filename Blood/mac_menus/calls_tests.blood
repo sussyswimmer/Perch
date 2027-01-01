@@ -197,7 +197,8 @@ test "each notice of this app and of the workspace bears the name AppKit has for
         let wrong: Vec<str> = []
         for (_, voice, name) in WATCHED {
             // The notices of any app have no name in AppKit.
-            if voice != .Everywhere && text_behind(name) != name { wrong.push("${name} is ${text_behind(name)}") }
+            let called = if name.starts_with("kCFTimeZone") { "NSSystemTimeZoneDidChangeNotification" } else { name.clone() }
+            if voice != .Everywhere && text_behind(called) != name { wrong.push("${name} is ${text_behind(name)}") }
         }
         if !wrong.is_empty() { std.test.fail_msg(joined(wrong)) }
     }

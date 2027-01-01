@@ -1,0 +1,26 @@
+/// How the notes of macOS find the feature they are for.
+namespace mac
+
+/// A feature's way into the inbox. Every feature has a number, its area, and marks of its own below it.
+@derive(Copy, Eq)
+pub struct Door { pub box: Inbox, pub area: u32 }
+
+/// The tag to give to a service for the feature's own mark `mark`, which is below 16 million.
+pub fn Door.tag(d: Door, mark: u32) -> u32 { (d.area << 24) | (mark & 0xFFFFFF) }
+
+/// Wakes the loop with a note of the feature's own.
+pub fn Door.knock(d: Door, mark: u32, a: i64 = 0, b: i64 = 0) -> bool needs { Pipe } { d.box.put(Note { kind: .Job, tag: d.tag(mark), a, b }) }
+
+pub fn Note.area(n: Note) -> u32 { n.tag >> 24 }
+pub fn Note.mark(n: Note) -> u32 { n.tag & 0xFFFFFF }
+
+/// What a feature's hands give back: messages for the feature, and work for other threads. Jobs of one
+/// feature run one after the other, in order, so each must end within a second or so; what takes
+/// longer goes to `long` and may run beside others.
+pub struct Out<M, J> {
+    pub heard: Vec<M> = []
+    pub jobs: Vec<J> = []
+    pub long: Vec<J> = []
+}
+
+pub fn Out.new<M, J>() -> Out<M, J> { Out {} }

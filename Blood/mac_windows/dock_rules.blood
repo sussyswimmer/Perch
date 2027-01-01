@@ -146,7 +146,7 @@ pub fn ticket_text(kept: DockKept, pid: u32) -> str {
 
 /// True when this row of the window list is the Dock covering the main screen. The Dock keeps no
 /// such window on screen while it is hidden, so it is the sign that the Dock is showing.
-pub fn is_dock_over(w: WindowRow, screen: Rect, dock_layer: i64) -> bool {
+pub fn is_dock_over(w: WindowRow, screen: place.Rect, dock_layer: i64) -> bool {
     w.owner == "Dock" && w.layer == dock_layer && (w.frame.w - screen.w).abs() < 2.0 && (w.frame.h - screen.h).abs() < 2.0
 }
 

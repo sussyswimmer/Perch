@@ -59,7 +59,7 @@ if [ -n "$S" ]; then
   puppet key esc; sleep 0.4
   # From another app, while the dock's window is turned away.
   mkdir -p "$HOME/probe/Box"; open "$HOME/probe"; sleep 2; puppet windows Finder
-  B=$(puppet center Box --exact || true); echo "folder at ${B:-nowhere}"; cp "$L" out/before-drop.json
+  B=$(AXAPP=com.apple.finder puppet center Box --exact || true); echo "folder at ${B:-nowhere}"; cp "$L" out/before-drop.json
   if [ -n "$B" ]; then puppet drag $B $((X+30)) "$Y" 1.5 0.8; sleep 2; shot dropped; fi
   grep -q 'probe' "$L" && pass "a folder from Finder drops on the dock" || { fail "a folder from Finder drops on the dock"; head -c 1500 "$L"; }
 fi

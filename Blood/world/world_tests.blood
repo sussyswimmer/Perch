@@ -1,0 +1,28 @@
+namespace world
+
+priv fn two_apps() -> World {
+    let w = World.new(1000.0)
+    w.apps = [App { pid: 7, name: "Safari", bundle_id: "com.apple.Safari" }, App { pid: 9, name: "tool" }]
+    w.front = 7
+    w
+}
+
+test "the app in front is one of the open ones" {
+    let w = two_apps()
+    assert (w.front_app() is .Some(a) && a.name == "Safari")
+    w.front = 8
+    assert w.front_app() is .None
+    assert w.runs("com.apple.Safari") && !w.runs("com.apple.mail")
+    // A program without a bundle is not "the app without an id".
+    assert !w.runs("")
+}
+
+test "without a screen there is still one to place a window on" {
+    let w = two_apps()
+    assert w.first_display().visible.w == 1440.0
+    w.displays = [place.Display { id: 1, frame: place.Rect { w: 100.0, h: 100.0 } }, place.Display { id: 2, frame: place.Rect { x: 100.0, w: 100.0, h: 100.0 } }]
+    w.pointer = place.Point { x: 150.0, y: 50.0 }
+    assert w.display_at_pointer().id == 2
+    w.pointer = place.Point { x: 500.0, y: 50.0 }
+    assert w.display_at_pointer().id == 1
+}

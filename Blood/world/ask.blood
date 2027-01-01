@@ -1,0 +1,42 @@
+/// What a feature may ask of the rest of Perch and of macOS, whichever feature it is.
+namespace world
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// A short notice: in the notch when it is on, else beside the dock. `source` names the feature, so
+    /// that a later notice of the same one takes the place of the first.
+    Tell { source: str, symbol: str, title: str, detail: str, seconds: f64 }
+    /// Opens a file, a folder or an address the way the Finder would.
+    OpenPath(str)
+    OpenAddress(str)
+    OpenWith { files: Vec<str>, app: str }
+    /// Opens an app, or brings it to the front. With an empty path the bundle id decides.
+    OpenApp { path: str, bundle_id: str }
+    Reveal(Vec<str>)
+    Copy(str)
+    /// Plays one of the system's sounds, such as "Tink".
+    Sound(str)
+    /// Lets VoiceOver say something.
+    Say(str)
+    Set(prefs.Change)
+    /// One of the things the launcher can start, by its id.
+    Run(str)
+    Settings { pane: str }
+    Launcher { page: str, text: str }
+    Notes { new: bool }
+    Calculator { text: str }
+    Cleaner { page: str }
+    Player
+    Library { presets: bool }
+    IconPicker { path: str }
+    /// "area", "window", "screen", "text", "record" and the like.
+    Capture { what: str }
+    Shelve { files: Vec<str> }
+    Quit
+    Relaunch
+}
+
+/// A notice with the usual length.
+pub fn tell(source: str, symbol: str, title: str, detail: str = "") -> Ask {
+    .Tell { source: source.clone(), symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds: 3.0 }
+}

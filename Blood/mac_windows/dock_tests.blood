@@ -90,11 +90,11 @@ test "the ticket has five lines" {
 }
 
 test "the Dock is on screen when its window covers the main display" {
-    let screen = Rect { w: 1512.0, h: 982.0 }
+    let screen = place.Rect { w: 1512.0, h: 982.0 }
     let row = WindowRow { owner: "Dock", layer: 20, frame: screen }
     assert is_dock_over(row, screen, 20)
-    assert is_dock_over(WindowRow { frame: Rect { w: 1511.0, h: 983.5 }, ..row.clone() }, screen, 20)
-    assert !is_dock_over(WindowRow { frame: Rect { w: 1510.0, h: 982.0 }, ..row.clone() }, screen, 20)
+    assert is_dock_over(WindowRow { frame: place.Rect { w: 1511.0, h: 983.5 }, ..row.clone() }, screen, 20)
+    assert !is_dock_over(WindowRow { frame: place.Rect { w: 1510.0, h: 982.0 }, ..row.clone() }, screen, 20)
     assert !is_dock_over(WindowRow { owner: "Finder", ..row.clone() }, screen, 20)
     assert !is_dock_over(WindowRow { layer: 18, ..row.clone() }, screen, 20)
 }

@@ -57,12 +57,15 @@ extern service MixerAsk {
 
 @target(os: "macos")
 test "a tap on nothing is made, looked at and ended" {
-    provide { Hal, Mixer, Taps, mac.Loader, mac.Value, mac.Class, mac.Text, objc.Runtime, std.Unsafe } {
+    provide { mac.Queue, Hal, Mixer, Taps, mac.Loader, mac.Value, mac.Class, mac.Text, objc.Runtime, std.Unsafe } {
         // A Mac without a sound device refuses the tap, and then there is nothing to end.
         if can_mix() && make_tap([]) is .Some(tap) {
             assert text_of(tap, TAP_UID) is .Some(uid) && uid != ""
             assert is_plain(tap)
             end_tap(tap)
+            // macOS can take a moment to put it away.
+            let left: i64 = 100
+            while left > 0 && text_of(tap, TAP_UID) is .Some(_) { mac.let_run(0.02); left -= 1 }
             assert text_of(tap, TAP_UID) is .None
         }
     }

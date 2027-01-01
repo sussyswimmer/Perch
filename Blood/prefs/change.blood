@@ -1,0 +1,27 @@
+/// A change to one setting, as a value: what a switch in the settings sends.
+namespace prefs
+
+@derive(Eq, Show)
+pub enum Change {
+    Put { key: str, value: Value }
+    /// Back to the default.
+    Forget { key: str }
+}
+
+pub fn turn(p: Flag, on: bool) -> Change { .Put { key: p.key.clone(), value: .Flag { on } } }
+pub fn number(p: Number, value: f64) -> Change { .Put { key: p.key.clone(), value: .Number { value } } }
+pub fn whole(p: Whole, value: i64) -> Change { .Put { key: p.key.clone(), value: .Whole { value } } }
+pub fn word(p: Word, text: str) -> Change { .Put { key: p.key.clone(), value: .Word { text: text.clone() } } }
+pub fn words(key: str, texts: [str]) -> Change { .Put { key: key.clone(), value: .Words { texts: [t.clone() for t in texts] } } }
+pub fn json(key: str, text: str) -> Change { .Put { key: key.clone(), value: .Bytes { bytes: std.bytes.of_str(text) } } }
+pub fn forget(key: str) -> Change { .Forget { key: key.clone() } }
+
+/// The change that turns a switch over from how it stands now.
+pub fn Table.turned(t: Table, p: Flag) -> Change { turn(p, !t.flag(p)) }
+
+pub fn Table.apply(mut t: Table, move change: Change) {
+    match move change {
+        .Put { key, value } => t.put(key, move value)
+        .Forget { key } => t.forget(key)
+    }
+}

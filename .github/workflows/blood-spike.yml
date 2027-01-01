@@ -28,7 +28,7 @@ jobs:
         working-directory: Blood
         run: |
           sw_vers; blood --version; bad=0
-          for p in mac mac_*; do
+          for p in mac mac_* *_mac; do
             [ -d "$p" ] || continue
             echo "=== $p ($(date +%T))"
             perl -e 'alarm 300; exec @ARGV' blood test "$p/" > "$RUNNER_TEMP/$p.txt" 2>&1 && code=0 || code=$?

@@ -1,0 +1,11 @@
+/// What every feature may know of the Mac and may ask of the others. Pure.
+Package {
+    name: "world"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+    ]
+}

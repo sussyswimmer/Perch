@@ -60,7 +60,8 @@ const WATCHED: [(Event, Voice, str); 21] = [
     (.SaverStopped, .Everywhere, "com.apple.screensaver.didstop")
     (.AppearanceChanged, .Everywhere, "AppleInterfaceThemeChangedNotification")
     (.ClockChanged, .Here, "NSSystemClockDidChangeNotification")
-    (.ZoneChanged, .Here, "NSSystemTimeZoneDidChangeNotification")
+    // Foundation calls it NSSystemTimeZoneDidChangeNotification, and this is what the name stands for.
+    (.ZoneChanged, .Here, "kCFTimeZoneSystemTimeZoneDidChangeNotification")
     (.DayChanged, .Here, "NSCalendarDayChangedNotification")
 ]
 

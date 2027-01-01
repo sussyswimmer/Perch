@@ -1,0 +1,84 @@
+/// The facts the features share. The app keeps them; a feature only reads them.
+namespace world
+
+/// An open app.
+@derive(Eq, Show)
+pub struct App {
+    pub pid: i32 = 0
+    pub name: str = ""
+    /// Empty for a program outside a bundle.
+    pub bundle_id: str = ""
+    pub path: str = ""
+    pub hidden: bool = false
+}
+
+pub struct World {
+    /// The time, the zone and how the place writes dates and numbers. `here.now` is set before every
+    /// message.
+    pub here: almanac.Here
+    /// The screens as macOS lists them: the first one has the menu bar.
+    pub displays: Vec<place.Display> = []
+    /// Where the pointer was last seen, in AppKit's system. Only kept up while someone asks for it.
+    pub pointer: place.Point = place.Point {}
+    pub apps: Vec<App> = []
+    /// The process number of the app in front, or 0.
+    pub front: i32 = 0
+    /// The person wants less motion.
+    pub still: bool = false
+    pub dark: bool = true
+    pub locked: bool = false
+    /// The displays sleep, so nothing needs to be drawn or looked up.
+    pub asleep: bool = false
+    /// The person's folder, and Perch's own in it.
+    pub home: str = ""
+    pub dir: str = ""
+    /// Perch's version, such as "2.4.1".
+    pub version: str = ""
+    /// The first number of the version of macOS.
+    pub system: i64 = 15
+    /// Who the license is made out to, once there is one.
+    pub owner: Option<str> = Option.None
+    /// Made-up content for pictures: nothing is written and nobody is asked.
+    pub demo: bool = false
+}
+
+/// A world with the clock at `now`, in which nothing is known yet.
+pub fn World.new(now: f64) -> World {
+    World { here: almanac.Here { now, zone: time.TimeZone.utc(), zone_name: "UTC", dates: almanac.DateStyle.en_us(), numbers: almanac.NumberStyle {} } }
+}
+
+/// Seconds since 1970.
+pub fn World.now(w: World) -> f64 { w.here.now }
+
+pub fn World.app(w: World, pid: i32) -> Option<App> { w.apps.find({ a => a.pid == pid }) }
+
+pub fn World.front_app(w: World) -> Option<App> { w.app(w.front) }
+
+/// True while an app with this bundle id is open.
+pub fn World.runs(w: World, bundle_id: str) -> bool { bundle_id != "" && w.apps.any({ a => a.bundle_id == bundle_id }) }
+
+/// The screen with the menu bar, or one of the usual size while none is known.
+pub fn World.first_display(w: World) -> place.Display {
+    if !w.displays.is_empty() { return w.displays[0].clone() }
+    let all = place.Rect { w: 1440.0, h: 900.0 }
+    place.Display { frame: all, visible: place.Rect { h: 875.0, ..all } }
+}
+
+/// The screen under the pointer, else the first.
+pub fn World.display_at_pointer(w: World) -> place.Display { place.display_at(w.displays, w.pointer.x, w.pointer.y) ?? w.first_display() }
+
+/// A change every feature is told of. What is new is in the `World` by then.
+@derive(Copy, Eq, Show)
+pub enum News {
+    /// Once, when everything is there.
+    Started
+    Apps, Front, Displays, Space
+    Sleep, Wake, Locked, Unlocked
+    /// The day, the clock, the zone or the way dates are written.
+    Day
+    Dark, Still
+    /// A setting was changed, whoever did it.
+    Settings
+    /// The last message there is: what is not saved yet has to be asked for now.
+    Quitting
+}

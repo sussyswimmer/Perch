@@ -20,15 +20,15 @@ pub fn progress(seconds: f64) -> f64 {
 }
 
 /// The frame after a time, in whole points.
-pub fn on_the_way(from: Rect, to: Rect, seconds: f64) -> Rect {
+pub fn on_the_way(from: place.Rect, to: place.Rect, seconds: f64) -> place.Rect {
     let k = progress(seconds)
-    Rect { x: mix(from.x, to.x, k), y: mix(from.y, to.y, k), w: mix(from.w, to.w, k), h: mix(from.h, to.h, k) }
+    place.Rect { x: mix(from.x, to.x, k), y: mix(from.y, to.y, k), w: mix(from.w, to.w, k), h: mix(from.h, to.h, k) }
 }
 
 priv fn mix(a: f64, b: f64, k: f64) -> f64 { (a + (b - a) * k).round() }
 
 /// True when what is left is less than a point on each side.
-pub fn has_arrived(at: Rect, to: Rect) -> bool {
+pub fn has_arrived(at: place.Rect, to: place.Rect) -> bool {
     (at.x - to.x).abs() < 1.0 && (at.y - to.y).abs() < 1.0 && (at.w - to.w).abs() < 1.0 && (at.h - to.h).abs() < 1.0
 }
 
@@ -38,7 +38,7 @@ pub enum Part { Place, Size }
 /// What changes in a step, in the order it has to be set. A growing window moves first and a
 /// shrinking one shrinks first, so that between the two calls it never reaches past where it started
 /// or will end.
-pub fn parts_of(last: Rect, next: Rect, sizes: bool) -> Vec<Part> {
+pub fn parts_of(last: place.Rect, next: place.Rect, sizes: bool) -> Vec<Part> {
     let moves = next.x != last.x || next.y != last.y
     let resizes = sizes && (next.w != last.w || next.h != last.h)
     let out: Vec<Part> = []
@@ -59,14 +59,14 @@ pub shareable service Traveller {
     /// The seconds it may take to answer; 0 is macOS's own limit.
     fn patience(w: Element, seconds: f64)
     /// Sets the whole frame and gives the one the window took.
-    fn land(w: Element, to: Rect) -> Option<Rect>
+    fn land(w: Element, to: place.Rect) -> Option<place.Rect>
 }
 
 pub layer Traveller.Live: Traveller needs { Ax, Shared, mac.Text, mac.Pool } {
     fn move_to(w: Element, x: f64, y: f64) -> Said { mac.pooled() { w.set_place(x, y) } }
     fn resize_to(w: Element, width: f64, height: f64) -> Said { mac.pooled() { w.set_size(width, height) } }
     fn patience(w: Element, seconds: f64) { w.set_limit(seconds) }
-    fn land(w: Element, to: Rect) -> Option<Rect> {
+    fn land(w: Element, to: place.Rect) -> Option<place.Rect> {
         mac.pooled() {
             w.set_frame(to)
             w.frame()
@@ -88,12 +88,12 @@ pub enum Way {
 @derive(Copy, Eq, Show)
 pub enum Landing {
     /// With the frame the window took, which can be another one than was asked for.
-    Landed { frame: Option<Rect> }
+    Landed { frame: Option<place.Rect> }
     TakenOver
 }
 
 /// The whole way of one window. `way` is asked before each step.
-pub fn travel(w: Element, from: Rect, to: Rect, tick: f64, way: || -> Way) -> Landing needs { Traveller, std.sys.Clock } {
+pub fn travel(w: Element, from: place.Rect, to: place.Rect, tick: f64, way: || -> Way) -> Landing needs { Traveller, std.sys.Clock } {
     Traveller.patience(w, STEP_PATIENCE)
     let start = clock()
     let last = from
@@ -119,7 +119,7 @@ pub fn travel(w: Element, from: Rect, to: Rect, tick: f64, way: || -> Way) -> La
 }
 
 /// One step. False when the app did not answer, or the window is gone.
-priv fn step(w: Element, last: Rect, next: Rect, mut sizes: bool) -> bool needs { Traveller } {
+priv fn step(w: Element, last: place.Rect, next: place.Rect, mut sizes: bool) -> bool needs { Traveller } {
     let answered = true
     for part in parts_of(last, next, sizes) {
         let answer = match part { .Place => Traveller.move_to(w, next.x, next.y), .Size => Traveller.resize_to(w, next.w, next.h) }
@@ -135,7 +135,7 @@ pub shareable service Glider {
     /// Takes a window from one frame to another, in the top-left system. With `animated` off it is set
     /// at once. Waits for a glide that is still running, which then ends quickly, and for the window
     /// to arrive: half a second at most, if the app answers. So it belongs on a worker.
-    fn glide(w: Element, from: Rect, to: Rect, animated: bool, frames_per_second: i64) -> Landing
+    fn glide(w: Element, from: place.Rect, to: place.Rect, animated: bool, frames_per_second: i64) -> Landing
 }
 
 /// The glide asked for last, and its window.
@@ -145,7 +145,7 @@ pub layer Glider.Live: Glider needs { Traveller, mac.Value, std.sys.Clock } {
     let newest: std.sync.Mutex<Newest> = std.sync.Mutex.new(Newest { ticket: 0, window: .None })
     let turn: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
 
-    fn glide(w: Element, from: Rect, to: Rect, animated: bool, frames_per_second: i64) -> Landing {
+    fn glide(w: Element, from: place.Rect, to: place.Rect, animated: bool, frames_per_second: i64) -> Landing {
         let ticket = newest.with { mut n => take_ticket(mut n, w) }
         let landing = turn.with { mut _busy => go(newest, ticket, w, from, to, if animated { tick_of(frames_per_second) } else { 0.0 }) }
         newest.with { mut n => n.finish(ticket) }
@@ -154,7 +154,7 @@ pub layer Glider.Live: Glider needs { Traveller, mac.Value, std.sys.Clock } {
 }
 
 /// The glide whose turn it is. Without a tick the frame is set at once.
-priv fn go(newest: std.sync.Mutex<Newest>, ticket: u64, w: Element, from: Rect, to: Rect, tick: f64) -> Landing needs { Traveller, mac.Value, std.sys.Clock } {
+priv fn go(newest: std.sync.Mutex<Newest>, ticket: u64, w: Element, from: place.Rect, to: place.Rect, tick: f64) -> Landing needs { Traveller, mac.Value, std.sys.Clock } {
     let first = newest.with { mut n => n.way(ticket, w) }
     if first == .Leave { return .TakenOver }
     if tick <= 0.0 { return .Landed { frame: Traveller.land(w, to) } }

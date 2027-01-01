@@ -13,13 +13,13 @@ test "the displays have a size, a number and a name that stays" {
             assert d.uuid == display_uuid(d.id)
             assert d.visible.h <= d.frame.h
             // The same place, asked of the window server, which counts from the top.
-            assert flip(d.frame, main_height(all)).is_close(display_bounds(d.id))
+            assert place.flip(d.frame, place.main_height(all)).is_close(display_bounds(d.id))
         }
         assert main_bounds().w == all[0].frame.w && main_bounds().h == all[0].frame.h
         let b = main_bounds()
         assert display_under(b.x + b.w / 2.0, b.y + b.h / 2.0) == .Some(all[0].id) && display_under(-1e6, -1e6) is .None
         let keys = key_display()
-        assert keys == 0 || display_with(all, keys) is .Some(_)
+        assert keys == 0 || place.display_with(all, keys) is .Some(_)
         // A display that is not there is a question too.
         let _ = display_uuid(0xFFFFFFF0)
     }
@@ -94,7 +94,7 @@ test "Accessibility answers with the permission and refuses without it" {
             }
         }
         if !trusted {
-            assert windows_of(pid, PATIENCE).is_empty() && find_window(pid, 0, "", Rect {}) is .None
+            assert windows_of(pid, PATIENCE).is_empty() && find_window(pid, 0, "", place.Rect {}) is .None
             assert selected_text(pid) == "" && is_typing() && is_panel_in_front(pid)
             assert !wake_app(pid)
         }

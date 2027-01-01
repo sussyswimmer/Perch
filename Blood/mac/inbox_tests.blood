@@ -36,3 +36,11 @@ test "neither end of the inbox waits, and a program Perch starts does not get th
         box.close()
     }
 }
+
+test "a tag names the feature and its own mark" {
+    let d = Door { box: Inbox { reader: 0, writer: 0 }, area: 41 }
+    let n = Note { tag: d.tag(70000) }
+    assert n.area() == 41 && n.mark() == 70000
+    // A mark that is too large cannot reach into another area.
+    assert Note { tag: d.tag(0x1000001) }.area() == 41
+}

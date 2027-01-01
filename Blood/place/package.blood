@@ -1,0 +1,5 @@
+/// Rectangles and displays in the two systems macOS counts in. Pure.
+Package {
+    name: "place"
+    version: "0.1.0"
+}

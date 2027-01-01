@@ -157,3 +157,34 @@ test "a key the app asked for comes as a note and any other stays with the text"
         close_desk(b.window)
     }
 }
+
+/// TEMPORARY: what Undo leaves behind, with and without rich text.
+@target(os: "macos")
+test "zz what Undo does to a chip" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let said = ""
+        for rich in [false, true] {
+            let box = mac.Inbox.open()?
+            defer box.close()
+            let .Some(b) = make_bed(box) else { assert false; return }
+            Typing.flip(b.desk.text, sel(c"setRichText:"), rich)
+            caret_to_line(b.view, 0)
+            let _ = type_text(b.view, " + 50")
+            mac.let_run(0.02)
+            let .Some(u) = Typing.undo(b.desk.text) else { assert false; return }
+            for step in ["before", "undo", "redo", "undo"] {
+                if step == "undo" { Bench.undo(u) }
+                if step == "redo" { Bench.redo(u) }
+                let raw = whole_text(Typing.string(b.desk.text)).replace(CHIP_MARK, "<M>").replace("\n", "|")
+                let version = in_sheet<i64>(b.home, { mut s => s.version }) ?? -1
+                let marks = in_sheet<u64>(b.home, { mut s => s.marks.len() }) ?? 99
+                let kept = in_sheet<u64>(b.home, { mut s => s.chips.len() }) ?? 99
+                let out = (sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }).text.replace("\n", "|")
+                said.push("rich ${rich} ${step}: raw ${raw}; version ${version} marks ${marks} kept ${kept}; out ${out}\n")
+            }
+            remove(b.view)
+            close_desk(b.window)
+        }
+        std.test.fail_msg(said)
+    }
+}
