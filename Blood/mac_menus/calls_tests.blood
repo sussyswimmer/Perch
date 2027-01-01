@@ -165,19 +165,26 @@ fn joined(all: [str]) -> str {
     out
 }
 
-/// The text behind a name of AppKit or of what AppKit is built on, or nothing when it has none.
-fn text_behind(name: str) -> str needs { mac.Loader, mac.Text, std.Unsafe } {
+extern service Reading { fn copy(@ptr mut into: [u8], from: u64, count: u64) -> u64 = "memcpy" }
+
+/// The text behind a name of AppKit or of what AppKit is built on, or what is wrong with the name.
+fn text_behind(name: str) -> str needs { mac.Loader, mac.Text, Reading } {
     provide { std.mem.Arena } {
-        let text = std.ffi.CStr.from_str(name) catch { _ => return "" }
+        let text = std.ffi.CStr.from_str(name) catch { _ => return "no text" }
         let at = mac.symbol(c"/System/Library/Frameworks/AppKit.framework/AppKit", text)
-        if at == 0 { return "" }
-        mac.str_of(std.ffi.Ptr.from_raw<Option<mac.Obj>>(at).read())
+        if at == 0 { return "not known" }
+        // What lies there is the address of the text.
+        let bytes: Vec<u8> = [0u8 for _ in 0..8]
+        let _ = Reading.copy(mut bytes, at, 8)
+        let number: u64 = 0
+        for i in 0..8 { number = number | bytes[i].to_u64() << (8 * i) }
+        mac.str_of(mac.Obj.of(number.to_i64()))
     }
 }
 
 @target(os: "macos")
 test "the texts behind AppKit's names are the ones this package writes" {
-    provide { mac.Loader, mac.Text, std.Unsafe } {
+    provide { mac.Loader, mac.Text, Reading } {
         let wrong: Vec<str> = []
         for (name, ours) in NAMES { if text_behind(name) != ours { wrong.push("${name} is ${text_behind(name)}") } }
         if !wrong.is_empty() { std.test.fail_msg(joined(wrong)) }
@@ -186,7 +193,7 @@ test "the texts behind AppKit's names are the ones this package writes" {
 
 @target(os: "macos")
 test "each notice of this app and of the workspace bears the name AppKit has for it" {
-    provide { mac.Loader, mac.Text, std.Unsafe } {
+    provide { mac.Loader, mac.Text, Reading } {
         let wrong: Vec<str> = []
         for (_, voice, name) in WATCHED {
             // The notices of any app have no name in AppKit.

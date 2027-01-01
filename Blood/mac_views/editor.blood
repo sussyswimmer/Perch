@@ -47,6 +47,8 @@ struct Sheet {
     painted: Vec<u64> = []
     /// Where the chips stand.
     marks: Vec<u64> = []
+    /// Which chips stood in each text the sheet had lately, for Undo.
+    chips: Vec<Chipped> = []
     /// How long the text is.
     total: u64 = 0
     version: i64 = 0

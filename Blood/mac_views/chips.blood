@@ -117,3 +117,23 @@ fn landed(stored: str, lines: [SheetLine], here: u64) -> (str, Vec<Chip>) {
 fn unlinked(text: str, chips: [Chip], lines: [SheetLine]) -> str {
     filled(text, [if c.shown == NO_ANSWER { "" } else { plain_of(lines, c.id) } for c in chips])
 }
+
+/// A text by its number, and the lines its chips were for, in order.
+@derive(Eq, Show)
+struct Chipped { sum: u64, ids: Vec<str> }
+
+/// How many texts are remembered. Each step of typing is one.
+const TEXTS_KEPT: u64 = 1000
+
+/// Remembers the chips of a text, as the newest. A text that was there before has only its new ones.
+fn keep_chips(mut all: Vec<Chipped>, sum: u64, ids: [str]) {
+    all.retain({ c => c.sum != sum })
+    if all.len() >= TEXTS_KEPT { let _ = all.remove(0) catch { _ => return } }
+    all.push(Chipped { sum, ids: ids.to_vec() })
+}
+
+/// The chips a text had when it was last there, if it had `count` of them.
+fn chips_then(all: [Chipped], sum: u64, count: u64) -> Option<Vec<str>> {
+    for c in all { if c.sum == sum && c.ids.len() == count { return .Some(c.ids.clone()) } }
+    .None
+}

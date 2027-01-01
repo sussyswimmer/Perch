@@ -78,3 +78,14 @@ test "a line is colored again when its text, its kind or a stretch changes" {
     // The answer is drawn beside the text, so it does not count.
     assert sum == paint_sum(5, SheetLine { answer: .Some("1"), paint: [Paint { at: 0, count: 4, part: .Soft }] })
 }
+
+test "the chips of a text come back with it, each text once and the oldest forgotten" {
+    let all: Vec<Chipped> = []
+    keep_chips(mut all, 1, ["a"])
+    keep_chips(mut all, 2, ["a", "b"])
+    keep_chips(mut all, 1, ["c"])
+    assert all.len() == 2 && chips_then(all, 1, 1) == .Some(["c".clone()])
+    assert chips_then(all, 2, 1) is .None && chips_then(all, 3, 1) is .None
+    for i in 0..TEXTS_KEPT { keep_chips(mut all, 10 + i, ["d"]) }
+    assert all.len() == TEXTS_KEPT && chips_then(all, 2, 2) is .None && chips_then(all, 10, 1) is .Some(_)
+}

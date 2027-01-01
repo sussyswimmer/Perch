@@ -36,7 +36,7 @@ open -a TextEdit; sleep 3; open -a Finder; sleep 1
 S=$(at Safari || at "Launchpad" || true); echo "Safari at ${S:-nowhere}"
 if [ -n "$S" ]; then
   read -r X Y <<<"$S"
-  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover; sleep 3; shot hover_later; echo "--- trace"; uniq -c out/err.txt | tail -12
+  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover
   # The window turns away from the mouse above the bar, and must still hear that the pointer left.
   for d in 30 60 120 300; do puppet move "$X" $((Y-d)); sleep 0.1; done; sleep 0.6; shot left
   puppet move "$X" "$Y"; sleep 0.5
@@ -51,12 +51,18 @@ if [ -n "$S" ]; then
   open -a Finder; sleep 1; echo "front before: $(puppet front)"; puppet click $((WX+WW/2)) $((WY+10)); sleep 1; shot through
   F=$(puppet front); echo "front after a click above the bar: $F"
   [ "$F" = Safari ] && pass "clicks above the bar go through" || fail "clicks above the bar go through"
+  # Back from the clear part, without leaving the window's rectangle in between.
+  for d in 60 40 20 0; do puppet move "$X" $((Y-d)); sleep 0.05; done; sleep 0.8; shot back
   osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; sleep 1
   cp "$L" out/before-drag.json; puppet drag "$X" "$Y" $((X+190)) "$Y" 1.2 0.6; sleep 1.5; shot dragged
   cmp -s "$L" out/before-drag.json && fail "a drag changes the order" || pass "a drag changes the order"
   puppet key esc; sleep 0.4
+  # From another app, while the dock's window is turned away.
+  mkdir -p "$HOME/probe/Box"; open "$HOME/probe"; sleep 2; puppet windows Finder
+  B=$(puppet center Box --exact || true); echo "folder at ${B:-nowhere}"; cp "$L" out/before-drop.json
+  if [ -n "$B" ]; then puppet drag $B $((X+30)) "$Y" 1.5 0.8; sleep 2; shot dropped; fi
+  grep -q 'probe' "$L" && pass "a folder from Finder drops on the dock" || { fail "a folder from Finder drops on the dock"; head -c 1500 "$L"; }
 fi
-cp out/err.txt out/err_pointer.txt; uniq -c out/err.txt | tail -60; grep -c far out/err.txt; grep -c near out/err.txt
 section "hiding itself"
 defaults write dev.perch.Perch autohide -bool true
 osascript -e 'tell application id "dev.perch.Perch" to quit'; sleep 2
