@@ -23,3 +23,16 @@ test "a full pipe refuses a note and does not block" {
         assert box.take() == .Some(Note { a: 0 })
     }
 }
+
+// Apple silicon passes what follows a C function's `...` in another place than its named parameters.
+// Declared without the dots, `fcntl` takes whatever lies there and the loop then waits on an empty pipe.
+test "neither end of the inbox waits, and a program Perch starts does not get them" {
+    provide { Pipe } {
+        let box = Inbox.open()?
+        for fd in [box.reader, box.writer] {
+            assert (Pipe.control(fd, F_GETFL, 0)? & nonblock(std.os.target())) != 0
+            assert (Pipe.control(fd, F_GETFD, 0)? & FD_CLOEXEC) != 0
+        }
+        box.close()
+    }
+}

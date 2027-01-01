@@ -37,7 +37,7 @@ pub struct Ends { pub reader: i32 = 0, pub writer: i32 = 0 }
 
 pub shareable extern service Pipe {
     fn open(mut ends: Ends) -> i32 fails { std.os.Errno } = "pipe"
-    fn control(fd: i32, cmd: i32, arg: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn control(fd: i32, cmd: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl"
     fn put(fd: i32, note: Note, n: std.ffi.CSize) -> i64 = "write"
     fn take(fd: i32, mut note: Note, n: std.ffi.CSize) -> i64 = "read"
     fn close(fd: i32) -> i32 = "close"
@@ -49,7 +49,9 @@ priv const NOTE_BYTES: u64 = 24
 @derive(Copy, Eq)
 pub struct Inbox { pub reader: i32, pub writer: i32 }
 
+priv const F_GETFD: i32 = 1
 priv const F_SETFD: i32 = 2
+priv const F_GETFL: i32 = 3
 priv const F_SETFL: i32 = 4
 priv const FD_CLOEXEC: i32 = 1
 
