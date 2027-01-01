@@ -11,9 +11,22 @@ Package {
             "NSString", "stringWithUTF8String:", "UTF8String",
             "NSWorkspace", "sharedWorkspace", "notificationCenter", "runningApplications", "frontmostApplication",
             "addObserverForName:object:queue:usingBlock:",
-            "count", "objectAtIndex:", "processIdentifier", "localizedName", "bundleIdentifier", "bundleURL", "path",
+            "retain", "release", "isKindOfClass:", "description", "isEqual:", "alloc",
+            "NSMutableArray", "array", "addObject:", "count", "objectAtIndex:",
+            "NSMutableDictionary", "dictionary", "setObject:forKey:", "objectForKey:", "allKeys",
+            "NSNumber", "numberWithLongLong:", "numberWithDouble:", "numberWithBool:", "longLongValue", "doubleValue", "boolValue",
+            "NSData", "dataWithBytes:length:", "length", "getBytes:length:",
+            "NSURL", "fileURLWithPath:", "URLWithString:", "absoluteString",
+            "NSUserDefaults", "standardUserDefaults", "initWithSuiteName:", "removeObjectForKey:", "removePersistentDomainForName:",
+            "NSObject", "new", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject", "tag", "respondsToSelector:", "perch_target_fire", "perch_target_allow",
+            "@indirect", "dlopen", "dlsym", "dispatch_get_global_queue", "dispatch_async_f", "kCFRunLoopDefaultMode", "CFRunLoopRunInMode",
+            "NSMenu", "NSMenuItem", "addItem:", "setTarget:", "setAction:", "setTag:", "performActionForItemAtIndex:", "perch_test_job",
+            "AXIsProcessTrusted", "AXUIElementCreateSystemWide", "AXUIElementCopyAttributeValue",
+            "IOPSCopyPowerSourcesInfo", "IOServiceMatching", "IOServiceGetMatchingService", "IORegistryEntryCreateCFProperty",
+            "AudioObjectGetPropertyData", "NSScreen", "screens", "frame", "NSEvent", "mouseLocation",
+            "processIdentifier", "localizedName", "bundleIdentifier", "bundleURL", "path",
             "activationPolicy", "isActive", "isHidden", "activateWithOptions:", "terminate", "forceTerminate", "hide", "unhide",
         ]
-        macos: Link { frameworks: ["AppKit"] }
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "IOKit", "CoreAudio"] }
     }
 }

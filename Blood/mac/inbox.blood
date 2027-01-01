@@ -16,6 +16,8 @@ pub enum Kind {
     SpaceChanged
     WillSleep
     DidWake
+    /// A menu item or button: `tag` is the target's mark, `a` the sender's own tag.
+    Picked
     /// A background job ended: `a` is the job's number, `b` the handle of its result.
     Job
 }

@@ -1,0 +1,45 @@
+/// The target of menus, buttons and notifications. Each call it gets becomes one note, so the
+/// app's own code never runs inside a callback.
+namespace mac
+
+pub extern service Target {
+    @objc_class("NSObject") fn root() -> objc.ObjcClass
+    @objc("tag") fn sender_tag(sender: Obj) -> i64
+    @c_symbol("perch_target_fire") fn fire() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> ()>
+    @c_symbol("perch_target_allow") fn allow() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> bool>
+}
+
+/// Writes `Picked` with the target's own mark and the sender's `tag`.
+@c_fn("perch_target_fire")
+pub fn target_fire(me: Obj, _cmd: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Class, Value, objc.Runtime, Target, Pipe } {
+        let picked = match sender {
+            .Some(s) => if Class.responds(s, objc.Runtime.sel_register(c"tag")) { Target.sender_tag(s) } else { 0 }
+            .None => 0
+        }
+        let box = Inbox { reader: -1, writer: recall(me, c"perchWriter").to_i32() }
+        let _ = box.put(Note { kind: .Picked, tag: recall(me, c"perchMark").to_u32(), a: picked })
+    }
+}
+
+/// Menus ask this before they open. Perch turns its items on and off itself.
+@c_fn("perch_target_allow")
+pub fn target_allow(_me: Obj, _cmd: objc.ObjcSel, _item: Option<Obj>) -> bool { true }
+
+priv fn target_class() -> Option<objc.ObjcClass> needs { Target, Class, objc.Runtime } {
+    if known_class(c"PerchTarget") is .Some(c) { return .Some(c) }
+    let .Some(made) = Class.pair(Target.root(), c"PerchTarget", 0) else { return .None }
+    let _ = Class.add_act(made, objc.Runtime.sel_register(c"fire:"), Target.fire(), c"v@:@")
+    let _ = Class.add_ask(made, objc.Runtime.sel_register(c"validateMenuItem:"), Target.allow(), c"B@:@")
+    Class.register(made)
+    .Some(made)
+}
+
+/// A target that writes `Picked` notes marked `mark`. It lives until the app quits.
+pub fn target(box: Inbox, mark: u32) -> Option<Obj> needs { Target, Class, Value, objc.Runtime } {
+    let .Some(cls) = target_class() else { return .None }
+    let made = Class.fresh(cls)
+    remember(made, c"perchWriter", box.writer.to_i64())
+    remember(made, c"perchMark", mark.to_i64())
+    .Some(made)
+}

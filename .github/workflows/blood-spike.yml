@@ -1,13 +1,14 @@
-# Temporary: proves that a Blood program can draw a dock bar on Apple silicon. Removed before merge.
-name: Blood spike
+# Temporary: runs the Blood port's Mac-only tests on Apple silicon. Replaced before merge.
+name: Blood on a Mac
 on:
   push:
     branches: [claude/nifty-goodall-6ubort]
-    paths: ['.github/blood-spike/**', '.github/workflows/blood-spike.yml']
+    paths: ['Blood/mac/**', 'Blood/app/**', '.github/workflows/blood-spike.yml']
 permissions:
   contents: read
+concurrency: { group: blood-mac, cancel-in-progress: true }
 jobs:
-  spike:
+  mac:
     strategy:
       fail-fast: false
       matrix: { os: [macos-15, macos-26] }
@@ -19,29 +20,13 @@ jobs:
       - name: Blood 0.0.30
         run: |
           set -e
-          curl -sSfL -o blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz
-          echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  blood.tgz" | shasum -a 256 -c
-          mkdir -p tc && tar xzf blood.tgz -C tc
-          dirname "$(find "$PWD/tc" -name blood -type f -perm +111 | head -1)" >> "$GITHUB_PATH"
-      - name: Build
-        working-directory: .github/blood-spike
+          curl -sSfL -o "$RUNNER_TEMP/blood.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz
+          echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $RUNNER_TEMP/blood.tgz" | shasum -a 256 -c
+          mkdir -p "$RUNNER_TEMP/tc" && tar xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/tc"
+          dirname "$(find "$RUNNER_TEMP/tc" -name blood -type f -perm +111 | head -1)" >> "$GITHUB_PATH"
+      - name: Tests of the mac package
+        working-directory: Blood
         run: |
-          sw_vers; clang --version | head -1; blood --version
-          time blood build dockspike.main -o dock
-          ls -la dock; otool -L dock | head -40
-          mkdir -p Spike.app/Contents/MacOS && cp dock Spike.app/Contents/MacOS/ && cp Info.plist Spike.app/Contents/
-          codesign -s - -f Spike.app
-      - name: Run
-        working-directory: .github/blood-spike
-        shell: bash {0}
-        run: |
-          mkdir -p out
-          open -n Spike.app --stdout out/out.txt --stderr out/err.txt
-          sleep 8
-          screencapture -x out/screen.png; ls -la out
-          ps -o pid,%cpu,rss,command -A | grep -i 'Spike.app' | grep -v grep
-          sleep 16; cat out/out.txt out/err.txt
-          cp ~/Library/Logs/DiagnosticReports/dock*.ips out/ 2>/dev/null; true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: 'spike-${{ matrix.os }}', path: .github/blood-spike/out, retention-days: 5 }
+          sw_vers; blood --version
+          time blood test mac/ 2>&1 | tail -80
+          exit "${PIPESTATUS[0]}"
