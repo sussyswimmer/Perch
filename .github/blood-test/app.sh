@@ -134,6 +134,7 @@ pgrep -x Perch >/dev/null && fail "ends on SIGTERM" || pass "ends on SIGTERM"
 until_same 6 "SIGTERM puts the system Dock back"
 . .github/blood-test/mouse.sh
 . .github/blood-test/notch.sh
+. .github/blood-test/launcher.sh
 cat out/log.txt out/err.txt 2>/dev/null | tail -40
 git show FETCH_HEAD:.github/app-test/stack.py > out/stack.py
 for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips; do [ -f "$f" ] && { fail crash; cp "$f" out/; python3 out/stack.py "$f"; }; done
