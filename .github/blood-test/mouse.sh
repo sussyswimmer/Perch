@@ -1,7 +1,8 @@
 # Temporary: read by app.sh. The pointer comes to the bar while another app is in front: the icon under
-# it grows, and its name is over it. Twice, as the bar turns away in between.
+# it grows, and its name is over it. Twice, as the bar turns away in between. With the first layout, as
+# the one of features.sh has no tile of Finder's own.
 section "the pointer on the bar"
-stop || true; open -a Finder; sleep 1; puppet move 400 300
+stop || true; rm -f "$L"; open -a Finder; sleep 1; puppet move 400 300
 "$APP/Contents/MacOS/Perch" >/dev/null 2>&1 &
 sleep 6; P=$(where Finder --exact); read -r X Y <<<"${P:-960 1034}"
 still="$((X-10)),$((Y-40)),20,12"; screencapture -x -R "$still" out/still.png

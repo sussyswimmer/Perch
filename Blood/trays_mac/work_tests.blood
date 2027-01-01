@@ -102,13 +102,16 @@ test "a smaller picture lies beside the original, which stays as it was" {
         defer { std.test.TempDir.close_quiet(move place) }
         let dir = place.path().clone()
         // TIFF without any packing is large, so that a smaller copy is sure to be smaller.
+        // By way of a JPEG, as a picture with see-through parts would stay a PNG.
         picture("$dir/a.png", 600, false)
-        assert mac_screen.convert_picture("$dir/a.png", "$dir/Team.tiff", .Tiff)
+        assert mac_screen.convert_picture("$dir/a.png", "$dir/a.jpg", .Jpeg) && mac_screen.convert_picture("$dir/a.jpg", "$dir/Team.tiff", .Tiff)
         std.sys.Fs.remove("$dir/a.png")?
+        std.sys.Fs.remove("$dir/a.jpg")?
         let before = std.sys.Fs.read("$dir/Team.tiff")?
         put("$dir/Team small.jpg", "theirs")
         let .Some(r) = smaller("$dir/Team.tiff") else { assert false; return }
-        assert r.path == .Some("$dir/Team small 2.jpg") && r.problem == "" && r.before == before.len().to_i64() && r.after > 0 && r.after < r.before
+        if r.path != .Some("$dir/Team small 2.jpg") { std.test.fail_msg("made ${r.path ?? "nothing"}, ${r.before} then ${r.after} bytes: ${r.problem}") }
+        assert r.problem == "" && r.before == before.len().to_i64() && r.after > 0 && r.after < r.before
         assert std.sys.Fs.read("$dir/Team.tiff")? == before && text_in("$dir/Team small.jpg") == "theirs"
         put("$dir/Bad.png", "no picture")
         assert smaller("$dir/Bad.png") is .Some(bad) && bad.problem == NO_PICTURE && bad.path is .None
