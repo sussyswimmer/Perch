@@ -63,6 +63,11 @@ pub fn make_class() -> Option<objc.ObjcClass> needs { Work } {
 
 priv fn desk() -> Option<mac.Obj> needs { Finder } { Finder.desk(Finder.desk_cls()) }
 
+/// The folder that holds all others.
+fn every_folder() -> Option<mac.Obj> needs { Finder, mac.Value, mac.Text } {
+    if mac.file_url("/") is .Some(root) { .Some(Finder.set_of(Finder.set_cls(), root)) } else { .None }
+}
+
 /// `init`: says for which folders Finder should ask. That is every folder, so the menu is there wherever a
 /// right click lands.
 @c_fn("perch_finder_started")
@@ -71,7 +76,8 @@ pub fn started(me: mac.Obj, _cmd: objc.ObjcSel) -> Option<mac.Obj> {
         // There is an object of the class, so there is the class.
         let .Some(own) = mac.known_class(class_name()) else { return .None }
         let .Some(ready) = Finder.super_init(me, own) else { return .None }
-        if desk() is .Some(d) && mac.file_url("/") is .Some(root) { Finder.watch(d, Finder.set_of(Finder.set_cls(), root)) }
+        // Only a process that Finder started has a desk.
+        if desk() is .Some(d) && every_folder() is .Some(all) { Finder.watch(d, all) }
         .Some(ready)
     }
 }

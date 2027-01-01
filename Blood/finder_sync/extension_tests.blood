@@ -96,21 +96,27 @@ test "without Perch, and away from files and folders, there is no menu" {
     }
 }
 
-/// The framework is made for Finder's own process, where `init` runs with Finder at the other end. Here
-/// nobody is, and it still has to give an object and remember the folder.
+/// Only a process that Finder started has a desk, so here `init` has nobody to tell its folders. It still has
+/// to give an object of our class.
 @target(os: "macos")
-test "started, it asks Finder for every folder" {
+test "it starts without Finder, and asks for every folder" {
     provide { Work, Look, mac.Pool } {
         mac.pooled({ || {
             let .Some(made) = make_class() else { assert false; return }
             let .Some(ours) = Look.start(Finder.alloc(made)) else { assert false; return }
             assert mac.Value.is_kind(ours, made)
-            let .Some(d) = desk() else { assert false; return }
-            let .Some(set) = Look.folders(d) else { assert false; return }
-            let paths = [mac.str_of(mac.Value.path_of(u)) for u in mac.items_of(.Some(Look.all(set)))]
-            assert paths == ["/"]
+            let .Some(all) = every_folder() else { assert false; return }
+            assert folders_of(all) == ["/"]
+            if desk() is .Some(d) {
+                let .Some(told) = Look.folders(d) else { assert false; return }
+                assert folders_of(told) == ["/"]
+            }
         } })
     }
+}
+
+priv fn folders_of(set: mac.Obj) -> Vec<str> needs { Work, Look } {
+    [mac.str_of(mac.Value.path_of(u)) for u in mac.items_of(.Some(Look.all(set)))]
 }
 
 @target(os: "macos")
