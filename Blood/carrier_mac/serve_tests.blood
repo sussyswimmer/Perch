@@ -88,6 +88,25 @@ fn House.round(mut h: House) needs { Kitchen, Pantry } {
     for m in move news { h.news.push(move m) }
 }
 
+/// Goes round until this is so, five seconds at most. On a Mac what one end of a line does reaches the
+/// other a moment later, even on the same computer.
+fn House.comes_to(mut h: House, so: |House| -> bool) -> bool needs { Kitchen, Pantry, Line } {
+    for _ in 0..250 {
+        if so(h) { return true }
+        h.round()
+    }
+    so(h)
+}
+
+/// Whether the server hangs up, now or within five seconds. For a server that goes round no more.
+fn Phone.is_let_go(p: Phone) -> bool needs { Line, std.sys.Clock } {
+    for _ in 0..500 {
+        if p.read() == .Gone { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
 /// Sends this, and gives back all that comes until the server hangs up.
 fn House.ask(mut h: House, request: str) -> str needs { Kitchen, Pantry, Line } {
     let device = h.calls()
@@ -197,11 +216,10 @@ test "a picture that breaks off leaves nothing behind" {
         let device = h.calls()
         let head = std.bytes.of_str("POST /send?k=${KEY} HTTP/1.1\r\nContent-Length: 90\r\n\r\nPICTURE")
         assert device.write(head) == head.len()
-        for _ in 0..3 { h.round() }
-        assert h.files("temp").len() == 1
+        assert h.comes_to({ h => h.files("temp").len() == 1 })
         device.hang_up()
-        for _ in 0..3 { h.round() }
-        assert h.files("temp").is_empty() && h.s.guests.is_empty() && h.news.len() == 1
+        assert h.comes_to({ h => h.s.guests.is_empty() })
+        assert h.files("temp").is_empty() && h.news.len() == 1
         h.end()
     }
 }
@@ -211,14 +229,13 @@ test "switched off in the middle of a picture, it lets go of everything" {
         let Option.Some(h) = house("off") else { assert false; return }
         let device = h.calls()
         let _ = device.write(std.bytes.of_str("POST /send?k=${KEY} HTTP/1.1\r\nContent-Length: 90\r\n\r\nPICTURE"))
-        for _ in 0..3 { h.round() }
-        assert h.files("temp").len() == 1
+        assert h.comes_to({ h => h.files("temp").len() == 1 })
         let _ = std.hot.try_with_box_mut<Desk, ()>(h.s.post.desk, { mut d => d.stop = true })
         let _ = h.s.post.wake.put(mac.Note { kind: .Job, tag: 0, a: 0, b: 0 })
         assert !h.s.round(5.0, { move _m => () })
         h.s.close_down()
         assert h.files("temp").is_empty()
-        assert device.read() == .Gone
+        assert device.is_let_go()
         device.hang_up()
         std.sys.Fs.remove_tree(h.root)?
     }
@@ -252,16 +269,14 @@ test "one device has eight places, and a head without an end is hung up on" {
     provide { Lit, Stand, Line } {
         let Option.Some(h) = house("places") else { assert false; return }
         let devices = [h.calls() for _ in 0..9]
-        for _ in 0..3 { h.round() }
+        assert h.comes_to({ _ => devices[8].read() == .Gone })
         assert h.s.guests.len() == 8
-        assert devices[8].read() == .Gone
         let long = std.bytes.of_str("GET /?k=${std.text.repeat("x", 40_000)}")
         let sent: u64 = 0
         for _ in 0..50 { if sent < long.len() { sent += devices[0].write(long, sent) }; h.round() }
-        assert h.s.guests.len() == 7
+        assert h.comes_to({ h => h.s.guests.len() == 7 })
         for d in devices { d.hang_up() }
-        for _ in 0..3 { h.round() }
-        assert h.s.guests.is_empty()
+        assert h.comes_to({ h => h.s.guests.is_empty() })
         h.end()
     }
 }
