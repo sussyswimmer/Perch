@@ -78,6 +78,39 @@ test "a window turns away from the pointer over its clear part, and back to it o
     }
 }
 
+extern service Queue {
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(app: mac.Obj, kinds: u64, until: Option<mac.Obj>, mode: mac.Obj, take: bool) -> Option<mac.Obj>
+}
+
+@target(os: "macos")
+test "a window that turns to the pointer hears where it is, and the moves that go to its net" {
+    provide { Child, Pointer, Queue, Kin, All, std.Unsafe } {
+        let app = the_app()
+        let .Some(p) = follow_pointer() else { assert false; return }
+        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(200.0, 0.0, 300.0, 120.0), 0, 2, false)
+        Child.set_ends_closed(w, false)
+        let .Some((_, h)) = mac.first_screen() else { assert false; return }
+        let .Some(mode) = mac.ns("kCFRunLoopDefaultMode") else { assert false; return }
+        let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 100.0 })
+        p.give(5, w, Shape { solid: [Area { x: 0.0, y: 60.0, width: 300.0, height: 60.0 }], drops: Takes { links: true }.kinds() })
+        assert turns(p, w, true)
+        for _ in 0..50 { if Queue.next(app, 1 << 5, .None, mode, true) is .None { break } }
+        let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 30.0 })
+        assert turns(p, w, false)
+        let .Some(first) = Queue.next(app, 1 << 5, .None, mode, true) else { std.test.fail_msg("no move after turning to the pointer"); return }
+        assert Own.number(first) == Own.number(w)
+        // What the net hears is passed on; what the window hears itself is not sent again.
+        let nets = mac.items_of(Kin.children(w))
+        assert nets.len() == 1
+        pass_on(p.list, Own.number(w))
+        pass_on(p.list, Own.number(nets[0]))
+        let .Some(second) = Queue.next(app, 1 << 5, .None, mode, true) else { std.test.fail_msg("the move of the net was not passed on"); return }
+        assert Own.number(second) == Own.number(w)
+        p.stop()
+        mac.Value.release(w)
+    }
+}
+
 extern service Kin { @objc("childWindows") fn children(w: mac.Obj) -> Option<mac.Obj> }
 
 @target(os: "macos")

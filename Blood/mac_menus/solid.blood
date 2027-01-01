@@ -23,10 +23,15 @@ pub extern service Passing {
     @objc("addTrackingArea:") fn watch(v: mac.Obj, spot: mac.Obj)
     @objc("removeTrackingArea:") fn unwatch(v: mac.Obj, spot: mac.Obj)
     @objc_class("NSResponder") fn hearer_cls() -> objc.ObjcClass
+    @objc("windowWithWindowNumber:") fn numbered(app: mac.Obj, number: i64) -> Option<mac.Obj>
+    @objc("postEvent:atStart:") fn post(app: mac.Obj, event: mac.Obj, first: bool)
 }
 
 /// The pointer moves, with a button held or without, or comes to a place macOS watches, or leaves it.
 priv const MOVES: u64 = 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9
+
+/// The pointer moved with no button held.
+priv const MOVED: u64 = 5
 
 /// A button goes down: the left one, the right one, another one.
 priv const PRESSES: u64 = 1 << 1 | 1 << 3 | 1 << 25
@@ -75,6 +80,7 @@ pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Ba
     let near = Passing.on_own() { e =>
         if PRESSES & 1 << Basic.event_type(e) != 0 { press(list, Own.number(e)) }
         look(list)
+        if Basic.event_type(e) == MOVED { pass_on(list, Own.number(e)) }
         .Some(e)
     }
     let own = Passing.own(Basic.event_cls(), MOVES | PRESSES, near)
@@ -212,9 +218,34 @@ fn look(list: u64) needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Run
             let next = Own.alpha(w) <= 0.0 || lets_through(all[i].shape, at.x - f.x, f.y + f.height - at.y, all[i].held, now)
             if next == now { continue }
             Own.set_ignores_mouse(w, next)
-            if next { tell_left(w) }
+            if next { tell_left(w) } else if !down { tell_over(w) }
         }
     }
+}
+
+/// Gives a move to the window that is under the pointer. macOS chooses who hears of the moves when the
+/// pointer comes to a place, before the window turned to it, and keeps to that until a button goes
+/// down: until then the moves arrive for the net below, or for the app behind. What another window of
+/// Perch hears is its own, as it lies above.
+priv fn pass_on(list: u64, to: i64) needs { mac.Windows, Passing, Own, Basic } {
+    let at = Basic.mouse(Basic.event_cls())
+    let found = std.hot.try_with_box<Vec<Clear>, Option<mac.Obj>>(list) { all =>
+        if Passing.numbered(the_app(), to) is .Some(heard) && !all.any({ c => c.nets.contains(heard) }) { return .None }
+        for c in all {
+            if Passing.turned_away(c.window) { continue }
+            let f = area(mac.Windows.frame(c.window))
+            let (x, y) = (at.x - f.x, f.y + f.height - at.y)
+            if is_solid(c.shape.solid, x, y) || is_solid(c.shape.kept, x, y) { return .Some(c.window) }
+        }
+        .None
+    } ?? .None
+    if found is .Some(w) { tell_over(w) }
+}
+
+/// Tells a window where the pointer is on it. First in the queue, so that no later leaving is overtaken.
+priv fn tell_over(w: mac.Obj) needs { mac.Windows, Passing, Own, Basic } {
+    let move_there = Own.press(Basic.event_cls(), MOVED, Own.mouse_in(w), 0, 0.0, Own.number(w), .None, 0, 0, 0.0f32)
+    if move_there is .Some(e) { Passing.post(the_app(), e, true) }
 }
 
 /// A window that no longer gets the mouse would not hear that the pointer left either, and would go

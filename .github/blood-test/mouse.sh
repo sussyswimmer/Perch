@@ -1,15 +1,15 @@
-# Temporary: read by app.sh. Which mouse events reach the bar while another app is in front.
-section "mouse moves"
-clang -dynamiclib -fobjc-arc -framework AppKit -o bin/trace.dylib .github/blood-test/mouse_trace.m 2>&1 | grep -A4 error: || true
-open -a Finder; sleep 1
-for v in 0 1 2 3; do
-  stop || true; puppet move 400 300
-  PERCH_TRACE="$PWD/out/trace-$v.txt" PERCH_TRACE_VARIANT=$v DYLD_INSERT_LIBRARIES="$PWD/bin/trace.dylib" "$APP/Contents/MacOS/Perch" >/dev/null 2>&1 &
-  sleep 6; P=$(where Finder --exact); read -r X Y <<<"${P:-960 1034}"
-  still="$((X-10)),$((Y-40)),20,12"; screencapture -x -R "$still" "out/still-$v.png"
-  puppet move $((X+70)) "$Y"; sleep 0.3; puppet move "$X" "$Y"; sleep 1; screencapture -x -R "$still" "out/grown-$v.png"; shot "moves-$v"
-  cmp -s "out/still-$v.png" "out/grown-$v.png" && echo "variant $v: nothing grew" || echo "variant $v: the icon grew"
-  puppet move 400 300; sleep 0.5
-  awk '$2=="type"{n[$3" on "$5" "$6]++} END{for(k in n) print "  type " k ": " n[k]}' "out/trace-$v.txt" | sort; grep -v 'type 5 ' "out/trace-$v.txt" | tail -12
+# Temporary: read by app.sh. The pointer comes to the bar while another app is in front: the icon under
+# it grows, and its name is over it. Twice, as the bar turns away in between.
+section "the pointer on the bar"
+stop || true; open -a Finder; sleep 1; puppet move 400 300
+"$APP/Contents/MacOS/Perch" >/dev/null 2>&1 &
+sleep 6; P=$(where Finder --exact); read -r X Y <<<"${P:-960 1034}"
+still="$((X-10)),$((Y-40)),20,12"; screencapture -x -R "$still" out/still.png
+for n in 1 2; do
+  puppet move $((X+70)) "$Y"; sleep 0.3; puppet move "$X" "$Y"; sleep 1
+  screencapture -x -R "$still" "out/grown-$n.png"; shot "pointer-$n"
+  cmp -s out/still.png "out/grown-$n.png" && echo "FAIL the icon under the pointer grows, time $n" || echo "PASS the icon under the pointer grows, time $n"
+  puppet move 400 300; sleep 0.7; screencapture -x -R "$still" "out/shrunk-$n.png"
+  cmp -s out/still.png "out/shrunk-$n.png" && echo "PASS it goes back when the pointer leaves, time $n" || echo "FAIL it goes back when the pointer leaves, time $n"
 done
 stop || true
