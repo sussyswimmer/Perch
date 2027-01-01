@@ -376,7 +376,7 @@ fn run() -> u8 needs { Loop } {
         if desk.passage is .Some(p) { p.stop() }
         save_layout(s, mut desk, lanes, true)
         mac.save_settings(desk.saved_in, mut s.prefs)
-        Lanes.close(move lanes)
+        Lanes.close(move lanes, s.hides_system_dock())
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)
         std.tasks.Task.join_ok(move three)

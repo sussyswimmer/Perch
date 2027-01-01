@@ -210,10 +210,9 @@ pub shareable service SystemDock {
     fn restore(user_asked: bool)
     /// To be called before Perch restarts: the Dock stays hidden for the new copy, and `end` leaves it.
     fn leave_hidden()
-    /// Tells it what the settings say at the quit. Does not wait.
-    fn quitting(hiding: bool)
-    /// The last call of a quit: puts the Dock back, and nothing hides it after that.
-    fn end()
+    /// The last call of a quit: puts the Dock back, and nothing hides it after that. `hiding` is what
+    /// the settings say then.
+    fn end(hiding: bool)
     /// True while the Dock carries every setting Perch hides it with.
     fn is_hidden() -> bool
     /// Writes a line to ~/Library/Logs/Perch.log when the Dock stays on screen although it should be

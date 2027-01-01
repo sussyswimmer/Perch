@@ -20,19 +20,14 @@ pub fn mouse_now() -> MouseNow needs { Mouse } {
 }
 
 pub layer SystemDock.Live: SystemDock needs { DockDesk, Lists, Shared, Shown, Mouse, mac.Value, mac.Text, mac.Pool, std.sys.Clock, std.sys.Fs } {
+    // Its only state: with a second one Blood 0.0.30 refuses the loop of the app.
     let memory: std.sync.Mutex<DockMemory> = std.sync.Mutex.new(DockMemory {})
-    /// Apart from the memory, which a worker can hold for a second or two.
-    let hiding: std.sync.Mutex<bool> = std.sync.Mutex.new(true)
 
     fn hide() -> bool { memory.with { mut m => hide_dock(mut m) } }
     fn keep_hidden() { memory.with { mut m => keep_dock_hidden(mut m) } }
     fn restore(user_asked: bool) { memory.with { mut m => restore_dock(mut m, user_asked) } }
     fn leave_hidden() { memory.with { mut m => leave_dock_hidden(mut m) } }
-    fn quitting(wanted: bool) { hiding.with { mut h => h = wanted } }
-    fn end() {
-        let wanted = hiding.with { mut h => h }
-        memory.with { mut m => end_dock(mut m, wanted) }
-    }
+    fn end(hiding: bool) { memory.with { mut m => end_dock(mut m, hiding) } }
     fn is_hidden() -> bool { DockDesk.read().is_hidden() }
     fn note_if_showing(dragging: bool) { memory.with { mut m => note_showing(mut m, dragging) } }
 }

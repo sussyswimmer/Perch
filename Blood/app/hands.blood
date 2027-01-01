@@ -116,7 +116,6 @@ fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
     clocks_mac.end(mut h.clocks, s.clocks)
     outside_mac.end(mut h.outside, s.outside)
     music_mac.end(mut h.music, s.music)
-    mac_windows.SystemDock.quitting(s.hides_system_dock())
 }
 
 /// A hot key was pressed. The person's own shortcuts belong to the settings, the rest are ids of

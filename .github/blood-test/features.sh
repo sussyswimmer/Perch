@@ -102,7 +102,8 @@ defaults delete $D magnify 2>/dev/null
 
 section "menu bar, links, awake"
 # From macOS 26 on the system draws the icon, so it is no window of Perch: only its name tells where it is.
-P=$(where Perch --role AXMenuBarItem); echo "item at ${P:-nowhere}"; puppet find --role AXMenuBarItem 2>/dev/null | head -4
+# Its own menu has an item "Perch" too, so the role of an icon in the menu bar is asked for.
+P=$(puppet ax dev.perch.Perch 4 | sed -nE 's/.*AXMenuExtra desc="Perch" \[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/p' | awk 'NR==1{print int($1+$3/2), int($2+$4/2)}'); echo "item at ${P:-nowhere}"
 if [ -n "$P" ]; then
   A=$(count_windows); puppet click $P; sleep 1.5; puppet windows Perch; shot panel; tree 220
   [ "$(count_windows)" -gt "$A" ] && pass "the menu bar icon opens the panel" || fail "the menu bar icon opens the panel"

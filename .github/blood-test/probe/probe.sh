@@ -17,7 +17,7 @@ open -a TextEdit; sleep 2; open -a Finder; sleep 1; puppet move 400 300
 for m in plain turned nets; do
   echo; echo "=== panel $m"; panel $m 700 500 300 100 "out/panel-$m.txt" & sleep 1.5; onto 800 550 "panel-$m"; wait; sum "out/panel-$m.txt"
 done
-APP="$PWD/Blood/build/Perch.app"; [ -d "$APP" ] || exit 0
+APP="$PWD/Blood/build/Perch.app"; [ -x "$APP/Contents/MacOS/Perch" ] || { echo "Perch was not built, so only the panels were asked"; exit 1; }
 echo; echo "=== Perch, as it comes"; rm -rf "$HOME/Library/Application Support/Perch"; defaults delete dev.perch.Perch 2>/dev/null
 PERCH_TRACE="$PWD/out/perch.txt" DYLD_INSERT_LIBRARIES="$PWD/bin/recorder.dylib" "$APP/Contents/MacOS/Perch" > out/log.txt 2>&1 & sleep 7
 puppet windows Perch; P=$(puppet center Safari --role AXButton || echo "960 1034"); echo "Safari at $P"; read -r X Y <<<"$P"
