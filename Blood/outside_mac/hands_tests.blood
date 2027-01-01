@@ -36,12 +36,19 @@ test "access has the same three answers" {
     assert known_access(.NotAsked) == .NotAsked && known_access(.Granted) == .Granted && known_access(.Denied) == .Denied
 }
 
-priv layer Both = { Work, Loop }
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+priv layer Both = { Work, Loop, NoWindows }
 
 /// Only reads, and writes into a folder of its own. It asks macOS for no leave and the network for nothing.
 @target(os: "macos")
 test "a Mac tells its switches, its habits and its calendars" {
     provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
         let box = mac.Inbox.open()?
         defer box.close()
         let door = mac.Door { box, area: 12 }
@@ -64,6 +71,7 @@ test "a Mac tells its switches, its habits and its calendars" {
         for job in out.jobs { work(job, door, { move m => told.push(move m) }) }
         for job in out.long { work(job, door, { move m => told.push(move m) }) }
         assert told[0] is .Habits(r) && r.first_day >= 1 && r.first_day <= 7 && r.first_week >= 1 && r.first_week <= 7
+            && r.weekend.len() >= 1 && r.weekend.len() <= 2 && r.weekend.all({ d => d >= 1 && d <= 7 })
         assert told[1] is .Switches(known) && known.len() == 11
         assert told[2] is .Switches(some) && some.len() == 2
         assert told[3] is .AppsNamed(apps) && apps.len() == 1 && apps[0].name == "Safari"

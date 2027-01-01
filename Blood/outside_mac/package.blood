@@ -16,7 +16,7 @@ Package {
         Dep { name: "world", caps: [.Fs] }
     ]
     ffi: Ffi {
-        symbols: ["NSCalendar", "currentCalendar", "minimumDaysInFirstWeek"]
+        symbols: ["blood_mac_nswindow", "NSCalendar", "currentCalendar", "minimumDaysInFirstWeek", "component:fromDate:", "isDateInWeekend:"]
         macos: Link { frameworks: ["Foundation"] }
     }
 }

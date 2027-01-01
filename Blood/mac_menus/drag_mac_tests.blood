@@ -174,12 +174,12 @@ test "the source of a drag allows a copy only, and tells the end" {
         let box = mac.Inbox.open()?
         defer box.close()
         for (done, told) in [(1u64, 1i64), (0u64, 0i64)] {
-            let .Some(source) = drag_source(33, box) else { assert false; return }
+            let .Some(source) = drag_source(0, 33, box) else { assert false; return }
             assert StandIn.mask(source, source, 0) == 1 && StandIn.mask(source, source, 1) == 1
             StandIn.end(source, source, objc.CgPoint.new(0.0, 0.0), done)
             assert box.take() == .Some(mac.Note { kind: .Job, tag: 33, a: told })
         }
-        let .Some(quiet) = drag_source(0, box) else { assert false; return }
+        let .Some(quiet) = drag_source(0, 0, box) else { assert false; return }
         StandIn.end(quiet, quiet, objc.CgPoint.new(0.0, 0.0), 1)
         assert box.take() is .None
     }

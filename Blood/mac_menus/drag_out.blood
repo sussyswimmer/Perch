@@ -9,6 +9,7 @@ pub extern service Carrying {
     @objc("setDraggingFrame:contents:") fn set_picture(item: mac.Obj, move at: objc.CgRect, picture: Option<mac.Obj>)
     @objc("beginDraggingSessionWithItems:event:source:") fn begin(v: mac.Obj, items: mac.Obj, press: mac.Obj, source: mac.Obj) -> Option<mac.Obj>
     @objc("iconForFile:") fn icon(workspace: mac.Obj, path: mac.Obj) -> Option<mac.Obj>
+    @objc("postEvent:atStart:") fn post(app: mac.Obj, event: mac.Obj, first: bool)
     @objc("copy") fn copy(image: mac.Obj) -> mac.Obj
     @objc("autorelease") fn let_go_soon(o: mac.Obj) -> mac.Obj
     fn add_mask(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj, i64) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
@@ -16,6 +17,9 @@ pub extern service Carrying {
     @c_symbol("perch_menus_out_mask") fn mask_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj, i64) -> u64>
     @c_symbol("perch_menus_out_end") fn end_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj, move objc.CgPoint, u64) -> ()>
 }
+
+/// The kind of event that lets the left button go.
+priv const LEFT_UP: u64 = 2
 
 /// What dragging out needs of macOS.
 pub layer CarryWork = {
@@ -41,13 +45,22 @@ pub fn mask_body(_me: mac.Obj, _cmd: objc.ObjcSel, _session: mac.Obj, _where_to:
 
 @c_fn("perch_menus_out_end")
 pub fn end_body(me: mac.Obj, _cmd: objc.ObjcSel, _session: mac.Obj, move _at: objc.CgPoint, done: u64) {
-    provide { Carrying, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+    provide { CarryWork } {
         let tag = mac.recall(me, c"perchMark").to_u32()
         let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
         if tag != 0 { hand_over(box, tag, if done != 0 { 1 } else { 0 }, .None) }
+        let_go_of_button(mac.recall(me, c"perchHost").to_u64())
         // macOS still holds the source while it says this, so it goes a moment later.
         let _ = Carrying.let_go_soon(me)
     }
+}
+
+/// Tells the window that the button is up. macOS keeps that to itself when a drag out of the window
+/// ends, and the window would go on waiting for it: the next click would be lost.
+priv fn let_go_of_button(host: u64) needs { Carrying, Own, Basic, mac.Windows } {
+    let .Some(w) = mac.Windows.of_host(host) else { return }
+    let up = Own.press(Basic.event_cls(), LEFT_UP, Own.mouse_in(w), 0, 0.0, Own.number(w), .None, 0, 1, 0.0f32)
+    if up is .Some(e) { Carrying.post(mac.Windows.app(mac.Windows.app_cls()), e, false) }
 }
 
 priv fn source_class() -> Option<objc.ObjcClass> needs { CarryWork } {
@@ -132,7 +145,7 @@ pub fn drag_out(host: u64, what: Cargo, tag: u32, box: mac.Inbox) -> bool needs 
     let .Some(w) = mac.Windows.of_host(host) else { return false }
     let .Some(v) = Basic.content(w) else { return false }
     let .Some(press) = press_in(w) else { return false }
-    let .Some(source) = drag_source(tag, box) else { return false }
+    let .Some(source) = drag_source(host, tag, box) else { return false }
     let items = pack(what, Dropping.convert(v, Own.mouse_in(w), .None))
     let list = mac.array_of(items)
     for i in items { mac.Value.release(i) }
@@ -142,10 +155,11 @@ pub fn drag_out(host: u64, what: Cargo, tag: u32, box: mac.Inbox) -> bool needs 
 }
 
 /// The object macOS asks what may be done with the drag. It lets itself go at the end of the drag.
-fn drag_source(tag: u32, box: mac.Inbox) -> Option<mac.Obj> needs { CarryWork } {
+fn drag_source(host: u64, tag: u32, box: mac.Inbox) -> Option<mac.Obj> needs { CarryWork } {
     let .Some(cls) = source_class() else { return .None }
     let made = mac.Class.fresh(cls)
     mac.remember(made, c"perchWriter", box.writer.to_i64())
     mac.remember(made, c"perchMark", tag.to_i64())
+    mac.remember(made, c"perchHost", host.to_i64())
     .Some(made)
 }

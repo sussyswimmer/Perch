@@ -11,7 +11,7 @@ extern service Roll {
 /// to ask and are tried in the other tests.
 const OBJECT_CALLS: [(str, str); 53] = [
     ("NSApplication", "currentEvent activateIgnoringOtherApps: mainMenu setMainMenu: sendAction:to:from:")
-    ("NSApplication", "activationPolicy isActive deactivate terminate: effectiveAppearance")
+    ("NSApplication", "activationPolicy isActive deactivate terminate: effectiveAppearance postEvent:atStart:")
     ("NSAppearance", "bestMatchFromAppearancesWithNames:")
     ("NSWorkspace", "isVoiceOverEnabled accessibilityDisplayShouldReduceMotion iconForFile:")
     ("NSEvent", "type modifierFlags charactersIgnoringModifiers")

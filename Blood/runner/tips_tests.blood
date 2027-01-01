@@ -10,6 +10,7 @@ priv fn shown(draw: |mut ui.View<u8>| -> ()) -> Vec<TipPart> needs { ui.WindowHo
     for _ in 0..3 {
         let _ = r.next(mut state, |_, mut shell| shell.window_with(.Only, "Tips", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: 200.0, h: 100.0 }, origin: .Some(runner.Point.new(0.0, 0.0)) } }), |_, _, mut v| draw(mut v), |mut _, move _, mut _| {})
     }
+    assert r.shown().len() == 1 && r.shown()[0] == Win.Only
     r.tips(.Only)
 }
 

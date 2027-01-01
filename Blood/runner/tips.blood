@@ -6,6 +6,11 @@ namespace runner
 @derive(Eq)
 pub struct TipPart { pub place: ui.Rect, pub text: str }
 
+/// The windows that are open now.
+pub fn Runner.shown<WinId: std.Copy, Msg>(r: runner.Runner<WinId, Msg>) -> Vec<WinId> {
+    [r.slot_id(i) for i in 0..r.live.len()]
+}
+
 /// Every part of the window that has a tip, cut to what is seen of it: a row scrolled out of sight
 /// has none. In the order of the view, so a part comes after the part that holds it.
 pub fn Runner.tips<WinId: std.Eq, Msg>(r: runner.Runner<WinId, Msg>, id: WinId) -> Vec<TipPart> {

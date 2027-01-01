@@ -54,7 +54,7 @@ Package {
             "perch_menus_test_board", "perch_menus_test_offer", "perch_menus_test_place", "perch_menus_test_source",
             "performActionForItemAtIndex:", "performClick:", "performDragOperation:",
             "performFeedbackPattern:performanceTime:", "performWindowDragWithEvent:", "performWithItems:",
-            "popUpMenuPositioningItem:atLocation:inView:", "postNotificationName:object:",
+            "popUpMenuPositioningItem:atLocation:inView:", "postEvent:atStart:", "postNotificationName:object:",
             "postNotificationName:object:userInfo:deliverImmediately:", "prepareForDragOperation:",
             "pressedMouseButtons", "proc_name", "processIdentifier", "processInfo", "processName", "redComponent",
             "registerAndReturnError:", "registerForDraggedTypes:", "registeredDraggedTypes", "releaseGlobally",

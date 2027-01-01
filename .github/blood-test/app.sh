@@ -121,6 +121,8 @@ else fail "the notes open"; puppet windows Perch; cat out/err.txt; fi
 defaults delete dev.perch.Perch launcher.enabled
 pgrep -x Perch >/dev/null || start "runs after the notes"
 
+. .github/blood-test/features.sh
+
 section "rest and crash"
 ps -o %cpu=,rss= -p "$(pid)"; sleep 15; ps -o %cpu=,rss=,time= -p "$(pid)"
 sample Perch 2 -file out/sample.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' out/sample.txt | cut -c1-150 | head -40

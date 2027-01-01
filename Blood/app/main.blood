@@ -70,6 +70,8 @@ struct Desk {
     /// The next save also settles that the looks are this version's.
     moved: bool = false
     raised: bool = false
+    /// The dock is off the screen because its switch is off.
+    dock_out: bool = false
     /// The apps macOS has been asked to open and has not answered for, by their number.
     opening: std.Map<u32, str> = std.Map.new()
     opened: u32 = 0
@@ -258,6 +260,11 @@ fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) need
         let (always, kept) = s.dock.solid(s.prefs)
         let _ = p.set(host, mac_menus.Shape { solid: [area(always)], kept: [area(kept)], drops: takes().kinds() })
     }
+    let out = !s.prefs.flag(prefs.DOCK_ENABLED)
+    if out != desk.dock_out {
+        desk.dock_out = out
+        let _ = if out { mac_menus.take_out(host) } else { mac_menus.bring_front(host) }
+    }
     // A new size puts the window back over the edge, also while it is to stay below.
     if s.dock.hidden && mac_menus.frame_of(host) is .Some(f) && f.y >= 0.0 && mac_menus.alpha_of(host) == .Some(0.0) {
         let _ = mac_menus.set_frame(host, mac_menus.Area { y: 0.0 - f.height, ..f })
@@ -294,7 +301,7 @@ fn see_to_card(s: core.State, host: u64, mut desk: Desk) needs { Loop } {
 fn see_to_tips(r: runner.Runner<core.Win, core.Msg>, mut desk: Desk) needs { Loop } {
     // A window that was closed and opened again has none.
     if desk.tipped.any({ one => one.host != handle_of(r, one.win) }) { desk.tipped = [one.clone() for one in desk.tipped if one.host == handle_of(r, one.win)] }
-    for win in [core.Win.Dock, .Popover, .Hover(.Card), .Library(.Library), .Library(.Icon), .Settings(.Window)] {
+    for win in r.shown() {
         let host = handle_of(r, win)
         if host == 0 { continue }
         let tips = r.tips(win)
