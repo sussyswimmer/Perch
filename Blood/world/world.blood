@@ -28,6 +28,13 @@ pub struct World {
     pub bar: Bar = Bar {}
     /// The one open popover.
     pub popover: Option<Popover> = Option.None
+    /// What the features told about themselves, see `Fact`.
+    pub media: Media = Media {}
+    pub live: Vec<Live> = []
+    pub card: Option<str> = Option.None
+    pub tab: Option<str> = Option.None
+    pub notch_tiles: Vec<layout.Kind> = []
+    pub awake: Option<f64> = Option.None
     pub apps: Vec<App> = []
     /// The process number of the app in front, or 0.
     pub front: i32 = 0
@@ -97,6 +104,8 @@ pub enum News {
     Pointer
     /// A popover was opened, moved or closed.
     Popover
+    /// A feature told something new about itself: see `Fact`.
+    Facts
     /// A setting was changed, whoever did it.
     Settings
     /// The last message there is: what is not saved yet has to be asked for now.

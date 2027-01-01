@@ -27,6 +27,8 @@ pub enum Ask {
     Calculator { text: str }
     Cleaner { page: str }
     Player
+    /// Tells the player what to do. The music feature answers it.
+    Media(MediaAct)
     Library { presets: bool }
     IconPicker { path: str }
     /// "area", "window", "screen", "text", "record" and the like.
@@ -39,11 +41,17 @@ pub enum Ask {
     SizePopover { name: str, w: f64, h: f64 }
     /// Closes the popover `name`, or whichever is open when the name is empty.
     ClosePopover { name: str }
+    /// Lets the other features know something, see `Fact`.
+    Publish(Fact)
     /// Draws the windows again. Only needed in answer to `News.Pointer`.
     Redraw
     Quit
     Relaunch
 }
+
+/// What anyone may do to the track that is playing.
+@derive(Copy, Eq, Show)
+pub enum MediaAct { Toggle, Next, Back, Seek(f64), Volume(f64), Shuffle, Repeat, Love, Open }
 
 /// A notice with the usual length.
 pub fn tell(source: str, symbol: str, title: str, detail: str = "") -> Ask {

@@ -22,3 +22,18 @@ test "a popover hangs under what is at the top" {
     let Option.Some(r) = w.popover_place(.Under(place.Rect { x: 1400.0, y: 870.0, w: 30.0, h: 20.0 }), 200.0, 100.0) else { assert false; return }
     assert r.y + r.h == 862.0 && r.x + r.w == 1432.0
 }
+
+test "a fact is news once" {
+    let w = on_screen()
+    let on = Fact.Live { source: "music", live: .Some(Live { source: "music", left: 26.0, right: 24.0 }) }
+    assert w.learn(on) && !w.learn(on) && w.live.len() == 1
+    assert w.learn(.Live { source: "music", live: .None }) && w.live.is_empty()
+    assert !w.learn(.Live { source: "music", live: .None })
+    assert w.learn(.Notch { tab: .Some("home"), tiles: [.Cpu] }) && w.shows_tile([.Cpu, .Ram]) && !w.shows_tile([.Disk])
+}
+
+test "a track runs on while it plays" {
+    let m = Media { loaded: true, playing: true, length: 100.0, at: 90.0, as_of: 10.0 }
+    assert m.now_at(15.0) == 95.0 && m.now_at(60.0) == 100.0
+    assert Media { playing: false, ..m }.now_at(60.0) == 90.0
+}
