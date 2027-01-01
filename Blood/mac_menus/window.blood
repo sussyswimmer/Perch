@@ -1,6 +1,6 @@
 /// What macOS can do with Perch's own windows beyond what the window library offers.
 ///
-/// Each function takes the host handle of a window (`ui.app`). It answers false, and does nothing,
+/// Each function takes the host handle of a window (`runner`). It answers false, and does nothing,
 /// while there is no such window: before it is made, after it is closed, and in a test without a
 /// screen. All of it is for the loop only.
 namespace mac_menus

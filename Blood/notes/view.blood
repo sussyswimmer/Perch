@@ -28,10 +28,10 @@ pub struct Gaps {
 pub enum Win { Pad }
 
 /// The window while it is open, and the timer of the next save.
-pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: ui.app.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
     if s.open {
-        let kind = ui.app.WindowKind.FloatingPanel { size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
-        sh.window_with(win(.Pad), "Notes", ui.app.WindowSpec { kind, theme: .Dark })
+        let kind = runner.WindowKind.FloatingPanel { size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
+        sh.window_with(win(.Pad), "Notes", runner.WindowSpec { kind, theme: .Dark })
         sh.on_close(wrap(.Close))
     }
     if s.save_at != 0.0 { sh.every("notes save", std.time.millis(200), wrap(.Tick)) }

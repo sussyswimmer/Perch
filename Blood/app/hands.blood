@@ -13,7 +13,7 @@ struct Round {
 fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
 
 /// The window's number for macOS, or 0 while it is not open.
-fn handle_of(r: ui.app.Runner<core.Win, core.Msg>, win: core.Win) -> u64 { if r.is_open(win) { r.window_handle(win) } else { 0 } }
+fn handle_of(r: runner.Runner<core.Win, core.Msg>, win: core.Win) -> u64 { if r.is_open(win) { r.window_handle(win) } else { 0 } }
 
 fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> Hands {
     let out = mac.Out.new<notes.Msg, notes_mac.Job>()
@@ -23,13 +23,13 @@ fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) ->
 }
 
 /// Brings what macOS shows in line with the state.
-fn Hands.keep(mut h: Hands, s: core.State, r: ui.app.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
+fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
     let out = mac.Out.new<notes.Msg, notes_mac.Job>()
     notes_mac.keep(mut h.notes, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut out)
     from_notes(move out, lanes, mut round)
 }
 
-fn Hands.take_notes(mut h: Hands, ask: notes.Ask, s: core.State, r: ui.app.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
+fn Hands.take_notes(mut h: Hands, ask: notes.Ask, s: core.State, r: runner.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
     let out = mac.Out.new<notes.Msg, notes_mac.Job>()
     notes_mac.take(mut h.notes, ask, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut out)
     from_notes(move out, lanes, mut round)

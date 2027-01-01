@@ -3,7 +3,7 @@ namespace perch
 
 /// Does what the features ask for, or hands it to the workers. What is answered at once goes into
 /// `round`.
-fn hand_out(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
+fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
     for ask in std.mem.replace(mut s.asks, []) {
         match ask {
             .LookAtApps => {

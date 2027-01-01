@@ -56,7 +56,7 @@ fn noting() -> core.State needs { layout.Ids } {
 }
 
 fn draw(win: core.Win, path: str, mut s: core.State) -> bool needs { ui.WindowHost, layout.Ids } {
-    let r = ui.app.Runner.open_headless<core.Win, core.Msg>()
+    let r = runner.Runner.open_headless<core.Win, core.Msg>()
     defer r.close()
     for _ in 0..3 { let _ = r.next(mut s, core.shell, core.draw, core.update) }
     let saved = false

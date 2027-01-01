@@ -29,7 +29,7 @@ jobs:
         run: |
           sw_vers; blood --version; bad=0
           for p in mac mac_* *_mac; do
-            [ -d "$p" ] || continue
+            ls "$p"/*_tests.blood >/dev/null 2>&1 || { echo "no tests: $p"; continue; }
             echo "=== $p ($(date +%T))"
             perl -e 'alarm 300; exec @ARGV' blood test "$p/" > "$RUNNER_TEMP/$p.txt" 2>&1 && code=0 || code=$?
             grep -v '^skipped' "$RUNNER_TEMP/$p.txt" | tail -60 || true

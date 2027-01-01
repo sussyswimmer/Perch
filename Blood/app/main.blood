@@ -82,7 +82,7 @@ fn see_to_system_dock(s: core.State, mut desk: Desk, lanes: Lanes) {
 }
 
 /// Reads what macOS and the workers said since the last turn.
-fn listen(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, answers: std.sync.Channel<core.Msg>, mut round: Round) needs { Loop } {
+fn listen(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, answers: std.sync.Channel<core.Msg>, mut round: Round) needs { Loop } {
     let apps_changed = false
     while desk.box.take() is .Some(note) {
         if hands.note(note, s, desk.box, lanes, mut round) { continue }
@@ -134,7 +134,7 @@ fn dropped(note: mac.Note) -> Option<core.Msg> needs { mac.Value, mac.Text, std.
 
 /// What the loop does after every turn of the windows: lets the features take in what was heard,
 /// does what they ask for, and brings the windows in line with them.
-fn turn(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, answers: std.sync.Channel<core.Msg>) needs { Loop } {
+fn turn(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, answers: std.sync.Channel<core.Msg>) needs { Loop } {
     let round = Round {}
     listen(mut s, mut r, mut desk, mut hands, lanes, answers, mut round)
     settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
@@ -151,7 +151,7 @@ fn turn(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: D
 }
 
 /// Lets the features answer until nobody has anything to say.
-fn settle(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
+fn settle(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
     hand_out(mut s, mut r, mut desk, mut hands, lanes, mut round)
     while !round.heard.is_empty() {
         let none = ui.Cmds.new<core.Msg>()
@@ -185,7 +185,7 @@ fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) need
 }
 
 /// The app's windows, and what else wakes the loop.
-fn shell(s: core.State, desk: Desk, mut sh: ui.app.Shell<core.Win, core.Msg>) {
+fn shell(s: core.State, desk: Desk, mut sh: runner.Shell<core.Win, core.Msg>) {
     core.shell(s, mut sh)
     sh.fd(desk.box.reader, .Woken)
     if s.hides_system_dock() { sh.every("system dock", std.time.seconds(2), .Woken) }
@@ -223,7 +223,7 @@ fn run() -> u8 needs { Loop } {
         let four = fork { work(fourth, answers, box) }
         let long = fork { work(slow, answers, box) }
         let longer = fork { work(slow, answers, box) }
-        let r = ui.app.Runner.open<core.Win, core.Msg>()
+        let r = runner.Runner.open<core.Win, core.Msg>()
         defer r.close()
         let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), long: slow.sink() }
         let round = Round {}
