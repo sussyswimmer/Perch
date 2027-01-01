@@ -1,0 +1,258 @@
+/// What the loop's half keeps in mind: what it holds is given back once, and nothing goes on while the
+/// launcher is closed. The tests for macOS itself run only there.
+namespace palette_mac
+
+priv fn none_out() -> mac.Out<palette.Msg, Job> { mac.Out.new<palette.Msg, Job>() }
+
+priv fn no_door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 } }
+
+priv fn with_front(pid: i32, id: str, now: f64) -> world.World {
+    let w = world.World.new(now)
+    w.apps = [world.App { pid, name: "One", bundle_id: id.clone() }]
+    w.front = pid
+    w
+}
+
+test "the keys of macOS are looked at when the launcher opens, and while and after they may be changed" {
+    let h = Hands.new()
+    assert !h.keys_may_differ(false, with_front(5, "test.one", 1000.0))
+    assert h.keys_may_differ(true, with_front(5, "test.one", 1000.0)) && !h.keys_may_differ(true, with_front(5, "test.one", 1100.0))
+    assert !h.keys_may_differ(false, with_front(5, "test.one", 1100.0))
+    assert h.keys_may_differ(false, with_front(6, SETTINGS, 1200.0))
+    assert !h.keys_may_differ(false, with_front(6, SETTINGS, 1201.0)) && h.keys_may_differ(false, with_front(6, SETTINGS, 1200.0 + SETTINGS_WAIT))
+    assert h.keys_may_differ(false, with_front(5, "test.one", 1204.0)) && !h.keys_may_differ(false, with_front(5, "test.one", 1300.0))
+}
+
+test "a keyboard without names has those of the US one" {
+    assert keyboard_of([]) == launcher.Keyboard.us()
+    assert keyboard_of(["q"]) == launcher.Keyboard { typed: ["q"] }
+}
+
+fn lies_there(box: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(box, { _p => true }) ?? false }
+
+test "the picture of a file is given back once, and one nobody waits for is thrown away" {
+    let h = Hands.new()
+    h.asked = [Asked { number: 7, path: "/a/one.png" }]
+    let out = none_out()
+    let box = boxed(mac_screen.Picture {})
+    let late = boxed(mac_screen.Picture {})
+    assert box != 0 && late != 0
+    h.hold(7, box, mut out)
+    assert out.heard.len() == 1 && out.heard[0] is .Glanced { path, held } && path == "/a/one.png" && held == world.Held { number: box, serial: 7 }
+    h.hold(7, late, mut out)
+    assert out.heard.len() == 1 && !lies_there(late) && lies_there(box)
+    h.let_go(box + 1)
+    assert lies_there(box)
+    h.let_go(box)
+    h.let_go(box)
+    assert !lies_there(box) && h.pictures.is_empty()
+}
+
+test "only an item of a menu that Perch still holds is pressed" {
+    let h = Hands.new()
+    assert h.item(0) is .None && h.item(4096) is .None
+    h.items = [4096]
+    assert h.item(4096) is .Some(item) && item.number() == 4096
+    assert h.item(4097) is .None && h.item(0) is .None
+    h.items = []
+    assert h.item(4096) is .None
+}
+
+test "an old search is not taken for the one that runs, and the marks stay apart" {
+    assert is_running(mark_of(9), .Some(mark_of(9))) && !is_running(mark_of(8), .Some(mark_of(9))) && !is_running(mark_of(9), .None)
+    assert mark_of(0) == SEARCHES && mark_of(0xFFFF_FFFF_FFFF_FFFF) < SEARCHES + ROUND && SEARCHES + ROUND <= 0xFF_FFFF
+    let h = Hands.new()
+    h.last = ROUND - 1
+    assert PICTURES + h.number() < SEARCHES && h.number() == 1 && CHANGED < PICTURES
+}
+
+test "what macOS allows is told as it is" {
+    assert known_access(.NotAsked) == .NotAsked && known_access(.Granted) == .Granted && known_access(.Denied) == .Denied
+}
+
+// On a Mac
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+/// The services of the loop and of a worker, each once.
+layer Everything = {
+    mac_menus.All, mac_input.All, mac_windows.ForWorkers, mac_screen.Work, mac_screen.Panel, mac_sound.Chime, mac_system.All
+    Bars, Dice, OnMac, OnSystem, NoWindows, layout.Ids.Live, std.sys.Random.Live
+}
+
+priv fn take_one(mut h: Hands, act: palette.Act, s: palette.State) -> mac.Out<palette.Msg, Job> needs { Loop } {
+    let out = none_out()
+    take(mut h, .Act(act.clone()), s, prefs.Table.new(), world.World.new(1767961800.5), no_door(), 0, mut out)
+    out
+}
+
+@target(os: "macos")
+test "nothing is searched while the launcher is closed, and the answer says so at once" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let h = Hands.new()
+        let out = take_one(mut h, .FindFiles { id: 3, text: "perch", limit: 8, recent: false }, palette.State {})
+        assert out.heard.len() == 1 && out.heard[0] is .Files { id, paths } && id == 3 && paths.is_empty() && out.jobs.is_empty() && out.long.is_empty() && h.search is .None
+        let _ = take_one(mut h, .StopFiles, palette.State {})
+        end(mut h, palette.State {})
+    }
+}
+
+@target(os: "macos")
+test "a new search ends the one before, and none outlives the launcher" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 14 }
+        let (p, w, s) = (prefs.Table.new(), world.World.new(1767961800.5), palette.State {})
+        s.shown = true
+        let (h, out) = (Hands.new(), none_out())
+        for id in [3u64, 4] { take(mut h, .Act(.FindFiles { id, text: "perch", limit: 8, recent: id == 4 }), s, p, w, door, 0, mut out) }
+        assert h.search is .Some(one) && one.id == 4 && out.heard.is_empty()
+        take(mut h, .Act(.StopFiles), s, p, w, door, 0, mut out)
+        assert h.search is .None
+        take(mut h, .Act(.FindFiles { id: 5, text: "perch", limit: 8, recent: false }), s, p, w, door, 0, mut out)
+        s.shown = false
+        keep(mut h, s, p, w, door, 0, mut out)
+        assert h.search is .None
+        end(mut h, s)
+    }
+}
+
+@target(os: "macos")
+test "the folder is watched only while new disk images are wanted, and a watch that comes too late is ended" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 14 }
+        let (h, out) = (Hands.new(), none_out())
+        h.keep_downloads(true, "/tmp/perch-palette-test", door, mut out)
+        h.keep_downloads(true, "/tmp/perch-palette-test", door, mut out)
+        assert out.jobs.len() == 1 && out.jobs[0] is .WatchDownloads { number, folder } && number == h.images && folder == "/tmp/perch-palette-test/Downloads"
+        h.keep_downloads(false, "/tmp/perch-palette-test", door, mut out)
+        assert h.images == 0 && h.folder == 0 && out.jobs.len() == 1
+        let .Some(watch) = mac_system.watch_folder("/tmp", box, door.tag(CHANGED)) else { assert false; return }
+        let held = std.hot.try_box_new_shared<Folder>(Folder { watch }) catch { _ => 0u64 }
+        note(mut h, mac.Note { kind: .Job, tag: door.tag(WATCHED), a: 1, b: held.to_i64() }, palette.State {}, world.World.new(1000.0), door, mut out)
+        assert h.folder == 0 && std.hot.try_with_box<Folder, bool>(held, { _f => true }) is .None
+        // Without a watch nothing that changed is told.
+        note(mut h, mac.Note { kind: .Job, tag: door.tag(CHANGED) }, palette.State {}, world.World.new(1000.0), door, mut out)
+        assert out.heard.is_empty()
+        end(mut h, palette.State {})
+    }
+}
+
+@target(os: "macos")
+test "the clipboard is read only for the link cleaner, and only once for each copy" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let (h, out, p, w, door) = (Hands.new(), none_out(), prefs.Table.new(), world.World.new(1000.0), no_door())
+        p.set_flag(prefs.FILES_CLEAN_URL, false)
+        take(mut h, .Act(.LookAtClipboard), palette.State {}, p, w, door, 0, mut out)
+        p.set_flag(prefs.FILES_CLEAN_URL, true)
+        note(mut h, mac.Note { kind: .Job, tag: door.tag(COUNTED), a: 0, b: 41 }, palette.State {}, w, door, mut out)
+        take(mut h, .Act(.LookAtClipboard), palette.State {}, p, w, door, 0, mut out)
+        assert out.jobs.len() == 2 && out.jobs[0] is .LookAtClipboard { last, read } && last == -1 && !read
+        assert out.jobs[1] is .LookAtClipboard { last, read } && last == 41 && read
+        end(mut h, palette.State {})
+    }
+}
+
+@target(os: "macos")
+test "an entry of a menu that is gone presses nothing" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let h = Hands.new()
+        let gone = launcher.MenuEntry { id: "0.Save", title: "Save", path: "File", keys: "", element: 4096 }
+        let out = take_one(mut h, .Press(gone), palette.State {})
+        assert out.heard.is_empty() && out.jobs.is_empty() && out.long.is_empty()
+        end(mut h, palette.State {})
+    }
+}
+
+@target(os: "macos")
+test "without the calendars the answer is an empty list, and nothing asks for them" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let h = Hands.new()
+        let out = take_one(mut h, .ReadCalendar { from: 0.0, to: 10.0 }, palette.State {})
+        assert out.heard.len() == 1 && out.heard[0] is .Events(all) && all.is_empty() && h.store is .None && h.ear is .None
+        end(mut h, palette.State {})
+    }
+}
+
+@target(os: "macos")
+test "a newer answer makes the older one give way, and both stay in order" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let h = Hands.new()
+        let out = none_out()
+        for text in ["5 km", "5 km in"] {
+            take(mut h, .Act(.Answer { typed: text.clone(), dated: .None }), palette.State {}, prefs.Table.new(), world.World.new(1767961800.5), no_door(), 0, mut out)
+        }
+        assert out.jobs.len() == 2 && out.jobs[0] is .Answer { halt, .. } && halt.is_raised()
+        assert out.jobs[1] is .Answer { halt, typed, .. } && !halt.is_raised() && typed == "5 km in"
+        end(mut h, palette.State {})
+        assert out.jobs[1] is .Answer { halt, .. } && halt.is_raised()
+    }
+}
+
+@target(os: "macos")
+test "what macOS says of its keys, its menu bar and this program can be read" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let keys = read_keys()
+        assert !keys.keyboard.typed.is_empty()
+        let h = Hands.new()
+        h.keys = keys.clone()
+        let one = near(h)
+        assert one.me > 1 && one.menus >= 0 && one.held == keys.held && one.keyboard == keys.keyboard
+    }
+}
+
+/// Only looks. It asks macOS for no leave and the network for nothing, and it changes nothing.
+@target(os: "macos")
+test "a Mac tells of its apps, windows, files, processes and of what is typed" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 14 }
+        let p = prefs.Table.new()
+        let w = world.World.new(1767961800.5)
+        w.home = mac_system.home_folder()
+        let s = palette.State {}
+        let out = none_out()
+        let h = start(p, w, door, mut out)
+        // The launcher is closed: no window is dressed, nothing is watched and nothing is asked again.
+        keep(mut h, s, p, w, door, 0, mut out)
+        assert !out.again && h.window == 0 && h.search is .None && h.ear is .None && h.store is .None
+        out = none_out()
+        let asks: Vec<palette.Act> = [
+            .ReadApps, .ReadWindows, .ReadEmoji, .ReadPorts, .ReadProcesses, .ReadHiddenFiles, .LookAt { paths: ["~", "/gone/a.txt"] }
+            .ReadFacts { path: "/Applications" }, .Answer { typed: "time in tokyo", dated: .None }, .RunTool { id: "uuid" }, .AskToQuit { pid: 1, parent: 0 }
+        ]
+        for act in asks { take(mut h, .Act(act.clone()), s, p, w, door, 0, mut out) }
+        assert out.heard.is_empty() && out.long.len() == 5 && out.jobs.len() == 6
+        let told: Vec<palette.Msg> = []
+        for job in out.long { work(job, door, { move m => told.push(move m) }) }
+        for job in out.jobs { work(job, door, { move m => told.push(move m) }) }
+        assert told.len() == 11
+        assert told[0] is .Apps(apps) && apps.any({ a => a.path == "/System/Applications/Calculator.app" })
+        assert told[1] is .Windows(windows) && windows.len() <= 48 && windows.all({ one => one.app != "" })
+        assert told[2] is .Emojis(emojis) && emojis.len() > 1000
+        assert told[3] is .PortList(_) && told[4] is .Task(.List(list)) && list.contains("launchd")
+        assert told[5] is .HiddenFiles(_)
+        assert told[6] is .There { asked, found } && asked.len() == 2 && found == ["~"]
+        assert told[7] is .Facts(facts) && facts.path == "/Applications" && facts.kind != "" && facts.size == "" && facts.changed != ""
+        assert told[8] is .Answered { typed, answer } && typed == "time in tokyo" && answer is .Some(_)
+        assert told[9] is .ToolDone(done) && done.copy is .Some(id) && id.len() == 36
+        assert told[10] is .Task(.Replied { pid, reply }) && pid == 1 && reply == .NoApp
+        end(mut h, s)
+    }
+}

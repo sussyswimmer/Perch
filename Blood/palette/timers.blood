@@ -1,0 +1,9 @@
+/// The clock of the launcher: notices that end, steps that wait, and searches that start a moment later.
+namespace palette
+
+/// Runs only while something waits for it.
+pub fn timers<W: std.Copy + std.Eq, M: std.Storable>(s: State, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    // A clock for the clipboard alone need not run faster than it is looked at.
+    if s.tools.is_waiting() && !s.is_waiting() { sh.every("palette clipboard", std.time.millis(600), wrap(.Tick)) }
+    if s.is_waiting() { sh.every("palette", std.time.millis(50), wrap(.Tick)) }
+}

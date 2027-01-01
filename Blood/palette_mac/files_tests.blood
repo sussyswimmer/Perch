@@ -1,0 +1,77 @@
+/// Installing from a disk image, step by step against a made-up Mac, and what is read of files.
+namespace palette_mac
+
+@derive(Copy)
+struct Desk { opens: bool = true, there: bool = false, runs: bool = false, trashes: bool = true, copies: bool = true }
+
+service Done { fn all() -> Vec<str> }
+
+layer NoMac(desk: Desk, inside_it: Vec<str>): Steps, Done {
+    let seen: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    fn open(image: str) -> Option<str> { seen.with { mut all => all.push("open ${image}") }; if desk.opens { .Some("/Volumes/x") } else { .None } }
+    fn close(place: str) { seen.with { mut all => all.push("close ${place}") } }
+    fn inside(_place: str) -> Vec<str> { inside_it.clone() }
+    fn is_there(_path: str) -> bool { desk.there }
+    fn is_running(_path: str) -> bool { desk.runs }
+    fn trash(path: str) -> bool { seen.with { mut all => all.push("trash ${path}") }; desk.trashes }
+    fn copy(from: str, to: str) -> bool { seen.with { mut all => all.push("copy ${from} ${to}") }; desk.copies }
+    fn all() -> Vec<str> { seen.with { mut all => all.clone() } }
+}
+
+priv const IMAGE: str = "/Users/one/Downloads/One.dmg"
+
+/// What came of it, and every step that changed something.
+fn tried(desk: Desk, inside: Vec<str>, trash: bool) -> (palette.Landed, Vec<str>) {
+    provide { NoMac(desk, inside.clone()) } { (install(IMAGE, trash), Done.all()) }
+}
+
+priv fn one_app() -> Vec<str> { ["/Volumes/x/One.app", "/Volumes/x/Applications", "/Volumes/x/Read me.txt"] }
+
+test "an app is copied to Applications and the image is closed" {
+    let (came, steps) = tried(Desk {}, one_app(), false)
+    assert came == palette.Landed.Done { app: "One", trashed: false }
+    assert steps == ["open ${IMAGE}", "copy /Volumes/x/One.app /Applications/One.app", "close /Volumes/x"]
+}
+
+test "the image goes to the Trash only when that was asked for and the app landed" {
+    let (came, steps) = tried(Desk {}, one_app(), true)
+    assert came == palette.Landed.Done { app: "One", trashed: true } && steps.any({ s => s == "trash ${IMAGE}" })
+    assert steps[steps.len() - 1] == "close /Volumes/x"
+    let (failed, after) = tried(Desk { copies: false }, one_app(), true)
+    assert failed == palette.Landed.NotCopied("One") && !after.any({ s => s.starts_with("trash") }) && after.any({ s => s == "close /Volumes/x" })
+}
+
+test "an app that runs is not replaced" {
+    let (came, steps) = tried(Desk { there: true, runs: true }, one_app(), true)
+    assert came == palette.Landed.Running("One") && steps == ["open ${IMAGE}", "close /Volumes/x"]
+}
+
+test "the app that is there goes to the Trash before the new one comes, and nothing is copied when it cannot" {
+    let (came, steps) = tried(Desk { there: true }, one_app(), false)
+    assert came == palette.Landed.Done { app: "One", trashed: false }
+    assert steps == ["open ${IMAGE}", "trash /Applications/One.app", "copy /Volumes/x/One.app /Applications/One.app", "close /Volumes/x"]
+    let (kept, after) = tried(Desk { there: true, trashes: false }, one_app(), true)
+    assert kept == palette.Landed.Kept("One") && after == ["open ${IMAGE}", "trash /Applications/One.app", "close /Volumes/x"]
+}
+
+test "an image without an app or with several changes nothing" {
+    let (none, steps) = tried(Desk {}, ["/Volumes/x/Read me.txt"], true)
+    assert none == palette.Landed.NoApp && steps == ["open ${IMAGE}", "close /Volumes/x"]
+    let (many, after) = tried(Desk {}, ["/Volumes/x/One.app", "/Volumes/x/Two.app"], true)
+    assert many == palette.Landed.ManyApps && after == ["open ${IMAGE}", "close /Volumes/x"]
+    let (shut, only) = tried(Desk { opens: false }, one_app(), true)
+    assert shut == palette.Landed.NotOpened && only == ["open ${IMAGE}"]
+}
+
+priv fn file(name: str, modified: Option<f64>) -> mac_system.FileFacts { mac_system.FileFacts { path: "/d/${name}", name: name.clone(), modified } }
+
+test "the newest disk image is the first, and hidden and other files are left out" {
+    let files = [file("old.dmg", .Some(10.0)), file("note.txt", .Some(90.0)), file(".half.dmg", .Some(95.0)), file("New.DMG", .Some(50.0)), file("undated.dmg", .None)]
+    assert images_in(files) == ["/d/New.DMG", "/d/old.dmg", "/d/undated.dmg"]
+    assert images_in([]).is_empty()
+}
+
+test "a path may begin with the home folder's sign" {
+    assert full_path("~", "/Users/one") == "/Users/one" && full_path("~/a b.txt", "/Users/one") == "/Users/one/a b.txt"
+    assert full_path("/tmp/~/x", "/Users/one") == "/tmp/~/x" && full_path("~two/x", "/Users/one") == "~two/x"
+}

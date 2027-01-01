@@ -1,0 +1,259 @@
+/// The processes of this Mac and the ports they listen on: what is running, and how each is ended.
+namespace palette
+
+@derive(Eq, Show)
+pub struct Process {
+    pub id: i32
+    pub parent: i32 = 1
+    pub name: str
+    pub path: str = ""
+    pub user: str = ""
+    /// Part of one core, 1 for all of it.
+    pub load: f64 = 0.0
+    /// Bytes.
+    pub memory: i64 = 0
+}
+
+pub const PROCESS_ARGUMENTS: [str; 2] = ["-axo", "pid=,ppid=,pcpu=,rss=,user=,comm="]
+pub const PORT_ARGUMENTS: [str; 5] = ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]
+
+/// Ending one of these would end the session, or Perch itself.
+priv const GUARDED: [str; 5] = ["loginwindow", "WindowServer", "launchd", "kernel_task", "Perch"]
+/// Rows that are looked at without a search, and rows that are drawn.
+priv const LISTED: u64 = 60
+pub const DRAWN: u64 = 40
+/// Seconds until the lists are read again after something was ended.
+priv const SETTLE: f64 = 0.6
+
+pub struct Tasks {
+    pub list: Vec<Process> = []
+    pub ports: Vec<launcher.Port> = []
+    pub query: str = ""
+    /// What the last try to end something came to.
+    pub note: Option<str> = .None
+    /// The lists are being read. `read` is true once they were.
+    pub loading: bool = false
+    pub read: bool = false
+    /// Which of the two lists are still on their way.
+    pub wants_list: bool = false
+    pub wants_ports: bool = false
+    pub again_at: f64 = 0.0
+    /// The process that is being ended, for the sentence about it.
+    pub under_way: Option<Process> = .None
+    /// The launcher asked for it and tells it in a notice. The app of the port.
+    pub tell: Option<str> = .None
+    /// The port that is to be free once the lists are here.
+    pub frees: Option<i64> = .None
+}
+
+pub enum TaskMsg {
+    /// The page came into sight, and its button to read again.
+    Look
+    Typed(str)
+    Quit(i32)
+    ForceQuit(i32)
+    ForceQuitTree(i32)
+    Restart(i32)
+    /// The process that listens on this port is asked to quit.
+    Free(launcher.Port)
+    List(str)
+    Ports(str)
+    Replied { pid: i32, reply: Reply }
+    Signalled { pid: i32, signal: Signal, sent: bool }
+    TreeKilled { pid: i32, count: i64 }
+    Reopening { pid: i32, found: bool }
+}
+
+pub fn Tasks.is_waiting(t: Tasks) -> bool { t.again_at > 0.0 }
+
+/// The rows of `ps`, those that use the most of the processor first.
+pub fn processes_in(text: str) -> Vec<Process> {
+    let out: Vec<Process> = []
+    for line in std.text.split(text, "\n") {
+        let parts = columns(line, 6)
+        if parts.len() < 6 { continue }
+        let id = std.num.parse_i64(parts[0]) catch { _ => continue }
+        let parent = std.num.parse_i64(parts[1]) catch { _ => continue }
+        let load = std.num.parse_f64(parts[2]) catch { _ => 0.0 }
+        let memory = std.num.parse_i64(parts[3]) catch { _ => 0 }
+        let path = launcher.trim(parts[5])
+        let name = launcher.file_name(path)
+        out.push(Process { id: id.to_i32(), parent: parent.to_i32(), name, path, user: parts[4].clone(), load: load / 100.0, memory: memory * 1024 })
+    }
+    out.sort_by({ a, b => if a.load != b.load { if b.load > a.load { Ordering.Greater } else { Ordering.Less } } else { b.memory.cmp(a.memory) } })
+    out
+}
+
+/// The line in at most `most` parts, cut at runs of spaces. The last part keeps its spaces.
+priv fn columns(line: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = std.text.trim_start(line)
+    while rest != "" {
+        if out.len() + 1 == most { out.push(rest.clone()); return out }
+        let Some(at) = place_of(rest, " ") else { out.push(rest.clone()); return out }
+        out.push(rest[0..at].clone())
+        rest = std.text.trim_start(rest[at..rest.len()])
+    }
+    out
+}
+
+/// What `lsof` says of the ports that are listened on. Each port of a process once, the lowest first.
+pub fn ports_in(text: str) -> Vec<launcher.Port> {
+    let out: Vec<launcher.Port> = []
+    let pid: i32 = 0
+    let command = ""
+    for line in std.text.split(text, "\n") {
+        if line.is_empty() { continue }
+        let value = line[1..line.len()]
+        if line.starts_with("p") { pid = (std.num.parse_i64(value) catch { _ => 0 }).to_i32() }
+        if line.starts_with("c") { command = value.clone() }
+        if !line.starts_with("n") { continue }
+        let Some(colon) = last_place_of(value, ":") else { continue }
+        let port = std.num.parse_i64(value[colon + 1..value.len()]) catch { _ => continue }
+        if out.any({ p => p.port == port && p.pid == pid }) { continue }
+        out.push(launcher.Port { port, pid, command: command.clone(), address: value[0..colon].clone() })
+    }
+    out.sort_by({ a, b => a.port.cmp(b.port) })
+    out
+}
+
+/// The processes the search leaves. At most `DRAWN` of them are drawn.
+pub fn Tasks.found(t: Tasks) -> Vec<Process> {
+    let typed = launcher.lower(launcher.trim(t.query))
+    if typed == "" { return t.list[0..std.num.min(LISTED, t.list.len())].to_vec() }
+    [p.clone() for p in t.list if launcher.lower(p.name).contains(typed) || "${p.id}" == typed || launcher.lower(p.path).contains(typed)]
+}
+
+/// True for what may not be ended.
+pub fn Process.is_guarded(p: Process, own: i32) -> bool { p.id <= 1 || p.id == own || has(GUARDED, p.name) }
+
+/// Everything a process started, the last of each line first, then the process itself.
+pub fn Tasks.tree(t: Tasks, pid: i32) -> Vec<i32> {
+    let out: Vec<i32> = []
+    add_children(mut out, t.list, pid, 0)
+    out
+}
+
+priv fn add_children(mut out: Vec<i32>, list: [Process], pid: i32, depth: u32) {
+    if depth < 64 { for p in list { if p.parent == pid && p.id != pid && !out.contains(p.id) { add_children(mut out, list, p.id, depth + 1) } } }
+    out.push(pid)
+}
+
+/// `own` is Perch's process.
+pub fn Tasks.update(mut t: Tasks, move msg: TaskMsg, own: i32, now: f64, mut out: Vec<Ask>) {
+    match move msg {
+        .Look => t.look(mut out)
+        .Typed(text) => t.query = text
+        .Quit(pid) => if t.process(pid) is .Some(p) { t.quit(p, own, mut out) }
+        .ForceQuit(pid) => if t.allowed(pid, own) is .Some(p) { act(mut out, .Send { pid: p.id, signal: .Kill }) }
+        .ForceQuitTree(pid) => if t.allowed(pid, own) is .Some(p) {
+            let all = t.tree(p.id)
+            let named = [id for id in all if !(id <= 1 || t.list.any({ one => one.id == id && has(GUARDED, one.name) }))]
+            act(mut out, .KillTree { pid, pids: named })
+        }
+        .Restart(pid) => if t.allowed(pid, own) is .Some(p) { act(mut out, .Reopen { pid: p.id }) }
+        .Free(port) => {
+            // The owner may have changed since the row was drawn, so the lists are read first.
+            t.frees = .Some(port.port)
+            t.under_way = .Some(Process { id: port.pid, name: port.command.clone() })
+            t.look(mut out)
+        }
+        .List(text) => { t.list = processes_in(text); t.wants_list = false; t.arrived(own, mut out) }
+        .Ports(text) => { t.ports = ports_in(text); t.wants_ports = false; t.arrived(own, mut out) }
+        .Replied { pid, reply } => {
+            let Some(p) = t.process(pid) else { return }
+            match reply {
+                .Asked => t.ended(p, "Asked ${p.name} to quit.", now, mut out)
+                .Refused => t.ended(p, "${p.name} could not be asked to quit. Force Quit ends it, without saving.", now, mut out)
+                .NoApp => act(mut out, .Send { pid, signal: .Quit })
+            }
+        }
+        .Signalled { pid, signal, sent } => {
+            let Some(p) = t.process(pid) else { return }
+            let note = if !sent { "${p.name} belongs to ${p.user}, and macOS did not let Perch stop it." } else if signal == Signal.Kill { "Force quit ${p.name}." } else { "Asked ${p.name} to quit." }
+            t.ended(p, note, now, mut out)
+        }
+        .TreeKilled { pid, count } => {
+            let Some(p) = t.process(pid) else { return }
+            t.ended(p, "Force quit ${p.name} and what it started: ${count} of ${t.tree(pid).len()}.", now, mut out)
+        }
+        .Reopening { pid, found } => {
+            let Some(p) = t.process(pid) else { return }
+            if found { t.ended(p, "Restarting ${p.name}.", now, mut out); return }
+            if t.note is .None { t.note = .Some("${p.name} is not an app, so there is nothing to open again.") }
+        }
+    }
+}
+
+pub fn Tasks.tick(mut t: Tasks, now: f64, mut out: Vec<Ask>) {
+    if t.again_at > 0.0 && now >= t.again_at { t.again_at = 0.0; t.look(mut out) }
+}
+
+priv fn Tasks.look(mut t: Tasks, mut out: Vec<Ask>) {
+    if t.loading { return }
+    t.loading = true
+    t.wants_list = true
+    t.wants_ports = true
+    act(mut out, .ReadProcesses)
+    act(mut out, .ReadPorts)
+}
+
+/// One of the two lists is here.
+priv fn Tasks.arrived(mut t: Tasks, own: i32, mut out: Vec<Ask>) {
+    if !t.loading || t.wants_list || t.wants_ports { return }
+    t.loading = false
+    t.read = true
+    let Some(port) = t.frees else { return }
+    t.frees = .None
+    let Some(asked) = t.under_way.clone() else { return }
+    let here = t.ports.any({ p => p.port == port && p.pid == asked.id })
+    if here && t.process(asked.id) is .Some(p) { t.quit(p, own, mut out); return }
+    t.say("The process on port ${port} is gone.", mut out)
+}
+
+priv fn Tasks.process(t: Tasks, pid: i32) -> Option<Process> { t.list.find({ p => p.id == pid }) }
+
+/// The process, unless it is one that is left alone. Then the note says so.
+priv fn Tasks.allowed(mut t: Tasks, pid: i32, own: i32) -> Option<Process> {
+    let p = t.process(pid)?
+    if !p.is_guarded(own) { return .Some(p) }
+    t.note = .Some(left_alone(p.name))
+    .None
+}
+
+priv fn left_alone(name: str) -> str { "${name} is left alone: stopping it would end your session or Perch itself." }
+
+priv fn Tasks.quit(mut t: Tasks, p: Process, own: i32, mut out: Vec<Ask>) {
+    if p.is_guarded(own) { t.say(left_alone(p.name), mut out); return }
+    act(mut out, .AskToQuit { pid: p.id, parent: p.parent })
+}
+
+priv fn Tasks.ended(mut t: Tasks, p: Process, note: str, now: f64, mut out: Vec<Ask>) {
+    t.again_at = now + SETTLE
+    t.say(note, mut out)
+}
+
+/// The note, and the notice when the launcher asked and its window is gone.
+priv fn Tasks.say(mut t: Tasks, note: str, mut out: Vec<Ask>) {
+    t.note = .Some(note.clone())
+    if t.tell.take() is .Some(_) { notice(mut out, launcher.port_notice(note), 3.0) }
+}
+
+/// Fixed lists for the pictures Perch takes of itself.
+pub fn demo_tasks() -> Tasks {
+    let p: fn(i32, str, str, f64, i64) -> Process = { id, name, path, load, memory => Process { id, name: name.clone(), path: path.clone(), user: "you", load, memory } }
+    Tasks {
+        list: [
+            p(612, "Safari", "/Applications/Safari.app/Contents/MacOS/Safari", 0.42, 1_300_000_000)
+            p(701, "node", "/opt/homebrew/bin/node", 0.18, 410_000_000)
+            p(544, "Music", "/System/Applications/Music.app/Contents/MacOS/Music", 0.06, 320_000_000)
+            p(388, "Finder", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", 0.01, 240_000_000)
+        ]
+        ports: [
+            launcher.Port { port: 3000, pid: 701, command: "node", address: "*" }
+            launcher.Port { port: 5432, pid: 820, command: "postgres", address: "127.0.0.1" }
+            launcher.Port { port: 8080, pid: 904, command: "python3", address: "127.0.0.1" }
+        ]
+        read: true
+    }
+}

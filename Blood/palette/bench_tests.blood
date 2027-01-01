@@ -1,0 +1,102 @@
+/// What the tests stand on: a launcher with a small Mac around it, and readers for what it asked.
+namespace palette
+
+/// Ids in order: new-1, new-2.
+layer Ids.Counting: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
+/// `held` is the next answer of `update`, `out` what was asked since the last look.
+struct Bench { s: State, b: Beside, p: prefs.Table, w: world.World, out: Vec<Ask> = [] }
+
+const SAFARI: str = "/Applications/Safari.app"
+const MAIL: str = "/System/Applications/Mail.app"
+const LINK: str = "11111111-1111-1111-1111-111111111111"
+
+fn plain(code: u32) -> Key { Key { code } }
+fn with(code: u32, mods: u32) -> Key { Key { code, mods } }
+
+/// Perch is 7, Safari is in front, Mail is hidden, and a browser for Spotlight's key.
+fn closed() -> Bench {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.LAUNCHER_ENABLED, true)
+    let w = world.World.new(1_000_000.0)
+    w.home = "/Users/ann"
+    w.apps = [
+        world.App { pid: 7, name: "Perch", bundle_id: "app.perch.Perch", path: "/Applications/Perch.app" }
+        world.App { pid: 50, name: "Safari", bundle_id: "com.apple.Safari", path: SAFARI }
+        world.App { pid: 60, name: "Mail", bundle_id: "com.apple.mail", path: MAIL, hidden: true }
+        world.App { pid: 70, name: "Finder", bundle_id: "com.apple.finder", path: "/System/Library/CoreServices/Finder.app" }
+        world.App { pid: 80, name: "Kept", bundle_id: "app.kept", path: "/Applications/Kept.app" }
+    ]
+    w.front = 50
+    let b = Beside { me: 7, menus: 50, trusted: true, history: true, keep: ["app.perch.Perch", "app.kept"] }
+    let t = Bench { s: State {}, b, p, w }
+    t.s.links = [launcher.Shortcut { id: LINK, keyword: "g", name: "Google", url: "https://www.google.com/search?q={query}" }]
+    t
+}
+
+/// The launcher is open on its root, with two apps known.
+fn open() -> Bench needs { layout.Ids } {
+    let t = closed()
+    t.s.pool.apps = [launcher.App { path: SAFARI, name: "Safari" }, launcher.App { path: MAIL, name: "Mail" }]
+    t.s.apps_at = t.w.now()
+    t.s.emoji = launcher.all_emoji(std.BTreeMap.new())
+    t.send(.Show)
+    t.out = []
+    t
+}
+
+fn Bench.send(mut t: Bench, move msg: Msg) needs { layout.Ids } { update(mut t.s, move msg, t.b, t.p, t.w, mut t.out) }
+
+/// What was asked by one message alone.
+fn Bench.ask(mut t: Bench, move msg: Msg) -> Vec<Ask> needs { layout.Ids } {
+    t.out = []
+    t.send(move msg)
+    std.mem.replace(mut t.out, [])
+}
+
+/// What comes `seconds` later.
+fn Bench.wait(mut t: Bench, seconds: f64) -> Vec<Ask> needs { layout.Ids } { t.w.here.now += seconds; t.ask(.Tick) }
+
+fn Bench.picks(t: Bench) -> str { if t.s.picked() is .Some(r) { r.id.clone() } else { "" } }
+
+fn Bench.ids(t: Bench) -> Vec<str> { [r.id.clone() for r in t.s.rows] }
+
+fn acts(out: [Ask]) -> Vec<Act> { let all: Vec<Act> = []; for a in out { if a is .Act(one) { all.push(one.clone()) } }; all }
+fn shares(out: [Ask]) -> Vec<world.Ask> { let all: Vec<world.Ask> = []; for a in out { if a is .Shared(one) { all.push(one.clone()) } }; all }
+fn clip_asks(out: [Ask]) -> Vec<ClipAsk> { let all: Vec<ClipAsk> = []; for a in out { if a is .Clip(one) { all.push(one.clone()) } }; all }
+fn chat_asks(out: [Ask]) -> Vec<ChatAsk> { let all: Vec<ChatAsk> = []; for a in out { if a is .Chat(one) { all.push(one.clone()) } }; all }
+fn note_asks(out: [Ask]) -> Vec<NoteAsk> { let all: Vec<NoteAsk> = []; for a in out { if a is .Note(one) { all.push(one.clone()) } }; all }
+fn told_of(out: [Ask]) -> Vec<(u64, str, bool)> { let all: Vec<(u64, str, bool)> = []; for a in out { if a is .Did { id, outcome } { all.push((id, outcome.text.clone(), outcome.failed)) } }; all }
+fn same(what: str, got: str, want: str) needs { std.test.Asserts } { if got != want { std.test.fail_msg("${what}\n  got  ${got}\n  want ${want}") } }
+
+/// The titles of the notices.
+fn notices(out: [Ask]) -> Vec<str> { let all: Vec<str> = []; for a in shares(out) { if a is .Tell { source: _, symbol: _, title, detail: _, seconds: _ } { all.push(title.clone()) } }; all }
+/// Everything that is saved, by its key.
+fn saves(out: [Ask]) -> Vec<str> { let all: Vec<str> = []; for a in shares(out) { if a is .Set(change) { all.push(key_of(change)) } }; all }
+fn key_of(c: prefs.Change) -> str { match c { .Put { key, value: _ } => key.clone(), _ => "" } }
+
+/// A question as text: its title, whether Return alone is kept from the first answer, and the answers.
+fn questions(out: [Ask]) -> Vec<str> {
+    let all: Vec<str> = []
+    for a in out { if a is .Question { ask, quiet } { all.push("${ask.title}${if quiet { " [quiet]" } else { "" }} ${std.text.join([x.title.clone() for x in ask.answers], "/")}") } }
+    all
+}
+
+/// Presses an answer of the first question in `out`.
+fn Bench.press(mut t: Bench, move out: Vec<Ask>, at: u64) -> Vec<Ask> needs { layout.Ids } {
+    for a in move out {
+        match move a {
+            .Question { ask, quiet: _ } => {
+                let i: u64 = 0
+                for x in move ask.answers { if i == at { return if x.msg is .Some(_) { t.ask(x.msg ?? .Nothing) } else { [] } }; i += 1 }
+            }
+            _ => {}
+        }
+    }
+    []
+}
+
+fn key_ids(out: [Ask]) -> Vec<str> { let all: Vec<str> = []; for a in out { if a is .Keys { head: _, keys } { for k in keys { all.push(k.id.clone()) } } }; all }

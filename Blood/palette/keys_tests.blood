@@ -1,0 +1,176 @@
+namespace palette
+
+/// The name of the message a key becomes, with what it holds.
+priv fn to(t: Bench, k: Key) -> str {
+    let Some(m) = t.s.route(k, t.b, t.w) else { return "field" }
+    match m {
+        .Escape => "escape", .Back => "back", .Tab => "tab", .Submit => "submit", .Send => "send", .PasteAnswer => "paste answer"
+        .TogglePanel => "toggle panel", .ClosePanel => "close panel", .StopRecording => "stop recording", .Beep => "beep", .Nothing => "nothing"
+        .Step { back } => if back { "step back" } else { "step" }
+        .Across { down } => if down { "across down" } else { "across up" }
+        .PanelStep { back } => if back { "panel back" } else { "panel step" }
+        .PanelFilter(f) => "filter ${f}"
+        .Perform(r) => "perform ${r.id}"
+        .Recorded(c) => "recorded ${c.code} ${c.mods}"
+        .Do(d) => "do ${d}"
+        _ => "other"
+    }
+}
+
+test "on the root: arrows, Tab, Escape, and Return does the first action" {
+    provide { Ids.Counting } {
+        let t = open()
+        same("down", to(t, plain(DOWN)), "step")
+        same("up", to(t, with(UP, launcher.SHIFT)), "step back")
+        same("left belongs to the field", to(t, plain(LEFT)), "field")
+        same("tab", to(t, plain(launcher.TAB)), "tab")
+        same("shift tab", to(t, with(launcher.TAB, launcher.SHIFT)), "field")
+        same("escape", to(t, plain(launcher.ESCAPE)), "escape")
+        same("return", to(t, plain(launcher.RETURN)), "do Deed.Perform")
+        same("enter", to(t, plain(launcher.KEYPAD_ENTER)), "do Deed.Perform")
+        same("command k", to(t, with(KEY_K, launcher.COMMAND)), "toggle panel")
+        same("a letter", to(t, Key { code: 0, text: "a" }), "field")
+        same("delete stays on the root", to(t, plain(launcher.DELETE)), "field")
+    }
+}
+
+test "the digits run the quick commands only while nothing is typed" {
+    provide { Ids.Counting } {
+        let t = open()
+        same("1", to(t, with(18, launcher.COMMAND)), "perform page.clipboard")
+        same("2", to(t, with(19, launcher.COMMAND)), "perform page.files")
+        t.send(.Typed("zzzzqq"))
+        same("typed", to(t, with(18, launcher.COMMAND)), "field")
+        t.send(.Typed("  "))
+        same("only space", to(t, with(18, launcher.COMMAND)), "perform page.clipboard")
+        t.send(.OpenNamed { page: "windows", text: "" })
+        same("on a page", to(t, with(18, launcher.COMMAND)), "field")
+    }
+}
+
+test "Return on a page with nothing to pick goes nowhere" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "windows", text: "" })
+        same("return", to(t, plain(launcher.RETURN)), "nothing")
+        same("delete in the empty field", to(t, plain(launcher.DELETE)), "back")
+        t.send(.Typed("a"))
+        same("delete in a word", to(t, plain(launcher.DELETE)), "field")
+    }
+}
+
+test "the emoji lie in rows, so the arrows go four ways" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "emoji", text: "" })
+        same("down", to(t, plain(DOWN)), "across down")
+        same("up", to(t, plain(UP)), "across up")
+        same("left", to(t, plain(LEFT)), "step back")
+        same("right", to(t, plain(RIGHT)), "step")
+        same("right in the text", to(t, with(RIGHT, launcher.COMMAND)), "field")
+    }
+}
+
+test "a form keeps all keys but Escape and Command Return" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Do(.NewLink))
+        same("escape", to(t, plain(launcher.ESCAPE)), "back")
+        same("return", to(t, plain(launcher.RETURN)), "field")
+        same("command return", to(t, with(launcher.RETURN, launcher.COMMAND)), "submit")
+        same("command k", to(t, with(KEY_K, launcher.COMMAND)), "field")
+    }
+}
+
+test "in a conversation Return sends and Command Return pastes" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.b.chat.name = "Helper"
+        t.send(.Tab)
+        assert t.s.chatting
+        same("return", to(t, plain(launcher.RETURN)), "send")
+        same("shift return", to(t, with(launcher.RETURN, launcher.SHIFT)), "send")
+        same("command return", to(t, with(launcher.RETURN, launcher.COMMAND)), "paste answer")
+        same("escape", to(t, plain(launcher.ESCAPE)), "back")
+        same("down", to(t, plain(DOWN)), "field")
+    }
+}
+
+test "words that are asked for end with Return or Escape" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Do(.Alias("app.${SAFARI}")))
+        same("return", to(t, plain(launcher.RETURN)), "submit")
+        same("escape", to(t, plain(launcher.ESCAPE)), "back")
+        same("tab", to(t, plain(launcher.TAB)), "field")
+    }
+}
+
+test "the list of actions takes every key" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("safari"))
+        t.send(.TogglePanel)
+        assert t.s.panel is .Some(_)
+        same("down", to(t, plain(DOWN)), "panel step")
+        same("up", to(t, plain(UP)), "panel back")
+        same("escape", to(t, plain(launcher.ESCAPE)), "close panel")
+        same("command k", to(t, with(KEY_K, launcher.COMMAND)), "close panel")
+        same("return", to(t, plain(launcher.RETURN)), "do Deed.Perform")
+        same("a letter", to(t, Key { code: 12, text: "q" }), "filter q")
+        t.send(.PanelFilter("zzz"))
+        same("return with nothing there", to(t, plain(launcher.RETURN)), "nothing")
+        same("delete", to(t, plain(launcher.DELETE)), "filter zz")
+        t.send(.PanelFilter(""))
+        same("delete with nothing typed", to(t, plain(launcher.DELETE)), "filter ")
+        same("an arrow writes nothing", to(t, Key { code: LEFT, text: "\u{F702}" }), "nothing")
+        same("an unknown key with Command", to(t, Key { code: 5, mods: launcher.COMMAND, text: "g" }), "nothing")
+    }
+}
+
+test "the key of an action works with and without the list of actions" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("safari"))
+        let list = t.s.actions(t.b, t.w)
+        let tried: u64 = 0
+        for a in list {
+            let Some(k) = a.key else { continue }
+            tried += 1
+            let code = k.code
+            let now = to(t, with(code, k.mods))
+            same("${a.title}", now, "do ${a.deed}")
+            if code == launcher.RETURN && k.mods == 0 { continue }
+            t.send(.TogglePanel)
+            same("${a.title} in the list", to(t, with(code, k.mods)), "do ${a.deed}")
+            t.send(.TogglePanel)
+        }
+        assert tried > 2
+    }
+}
+
+test "while a hot key is recorded nothing else passes" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Do(.RecordKey("app.${SAFARI}")))
+        same("escape", to(t, plain(launcher.ESCAPE)), "stop recording")
+        same("a letter alone", to(t, Key { code: 0, text: "a" }), "beep")
+        same("with control and option", to(t, with(0, launcher.CONTROL | launcher.OPTION)), "recorded 0 ${launcher.CONTROL | launcher.OPTION}")
+        // Keys of an input method are not its own here.
+        same("composing", to(t, Key { code: 0, text: "a", composing: true }), "beep")
+    }
+}
+
+test "an input method keeps its keys" {
+    provide { Ids.Counting } {
+        let t = open()
+        for code in [launcher.RETURN, launcher.ESCAPE, DOWN] { same("composing", to(t, Key { code, composing: true }), "field") }
+    }
+}
+
+test "a key does nothing while the launcher is away" {
+    provide { Ids.Counting } {
+        let t = closed()
+        assert t.ask(.Key(plain(launcher.ESCAPE))).is_empty()
+    }
+}

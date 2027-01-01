@@ -1,0 +1,77 @@
+/// The guards in front of everything that ends a program, and what the commands tell afterwards.
+namespace palette_mac
+
+priv const ME: i32 = 321
+
+service Stopped { fn all() -> Vec<str> }
+
+/// Stops nothing and keeps whom it was asked to stop. A process named in `stays` may not be stopped.
+layer NoStopper(stays: i32): Stopper, Stopped {
+    let seen: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    fn stop(pid: i32, force: bool) -> bool {
+        seen.with { mut all => all.push(if force { "kill ${pid}" } else { "quit ${pid}" }) }
+        pid != stays
+    }
+    fn all() -> Vec<str> { seen.with { mut all => all.clone() } }
+}
+
+test "the first process, groups of processes and Perch itself are never stopped" {
+    for pid in [0i32, 1, -1, -40, ME] { assert !may_stop(pid, ME) }
+    assert may_stop(2, ME) && may_stop(ME + 1, ME)
+    provide { NoStopper(0) } {
+        for force in [true, false] { for pid in [0i32, 1, -1, -40, ME] { assert !signal(pid, ME, force) } }
+        assert Stopped.all().is_empty()
+        assert signal(500, ME, false) && signal(500, ME, true) && Stopped.all() == ["quit 500", "kill 500"]
+    }
+}
+
+test "a process with its children is stopped in the given order, without Perch, and what stays is not counted" {
+    provide { NoStopper(44) } {
+        assert stop_all([42, 43, 1, ME, 0, 44, -7], ME) == 2
+        assert Stopped.all() == ["kill 42", "kill 43", "kill 44"]
+    }
+}
+
+test "only an app with a Quit of its own is asked, and the Finder never" {
+    let app = mac_windows.OpenApp { pid: 90, name: "One", bundle_id: "test.one", path: "/Applications/One.app", kind: .Regular }
+    assert can_be_asked(app, 1) && can_be_asked(app, 77)
+    assert !can_be_asked(mac_windows.OpenApp { bundle_id: "com.apple.finder", ..app.clone() }, 1)
+    // An app in the menu bar that macOS started, and a helper that another app started.
+    let bar = mac_windows.OpenApp { kind: .Accessory, ..app.clone() }
+    assert can_be_asked(bar, 1) && !can_be_asked(bar, 77)
+    assert !can_be_asked(mac_windows.OpenApp { path: "/usr/libexec/one", ..bar.clone() }, 1)
+    assert !can_be_asked(mac_windows.OpenApp { kind: .Background, ..app.clone() }, 1)
+}
+
+test "a switch tells how it is afterwards, also when it could not be turned" {
+    assert turned(.Some(true), { on => !on }) == .Some(false)
+    assert turned(.Some(false), { on => on }) == .Some(true)
+    assert turned(.Some(true), { _ => false }) == .Some(true)
+    assert turned(.Some(false), { _ => false }) == .Some(false)
+    assert turned(.None, { _ => true }) is .None
+}
+
+test "disks that stay are told by their names" {
+    let some = eject_all(["/Volumes/One", "/Volumes/Two Words", "/Volumes/Three"], { d => d != "/Volumes/Two Words" })
+    assert some is .Ejected { count, failed } && count == 3 && failed == ["Two Words"]
+    let none = eject_all([], { _ => false })
+    assert none is .Ejected { count, failed } && count == 0 && failed.is_empty()
+}
+
+test "the rates come from one address with nothing added" {
+    let ask = rates_ask()
+    assert ask.url == "https://open.er-api.com/v6/latest/USD" && ask.method == "GET"
+    assert ask.headers.is_empty() && ask.body.is_empty() && ask.patience == 10.0
+}
+
+test "an event without a name, a number or a color stays without" {
+    let bare = of_calendar(mac_system.Event { id: "", title: "", start: 10.0, end: 20.0 })
+    assert bare.id is .None && bare.title is .None && bare.color == "" && bare.start == 10.0 && bare.end == 20.0
+    let whole = of_calendar(mac_system.Event { id: "a", title: "Tea", start: 1.0, end: 2.0, all_day: true, calendar: "Home", color: .Some((1.0, 0.0, 0.5)), place: "Here", notes: "n", link: "https://example.com" })
+    assert whole.id == .Some("a") && whole.title == .Some("Tea") && whole.all_day && whole.calendar == "Home" && whole.color == "#FF0080"
+    assert whole.place == "Here" && whole.notes == "n" && whole.url == "https://example.com"
+}
+
+test "a color outside its bounds is cut to them" {
+    assert color_text(.Some((-0.2, 1.4, 0.0))) == "#00FF00" && color_text(.None) == ""
+}

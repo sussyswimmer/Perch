@@ -1,0 +1,414 @@
+/// What the launcher, the quick commands and the tools do through macOS. `Hands` is kept by the loop;
+/// `work` runs on a worker.
+///
+/// What a worker makes for the loop comes in a box whose number a note brings. Every box belongs to
+/// `Hands` from then on, so that none is left behind.
+namespace palette_mac
+
+pub layer Loop = {
+    mac_menus.All, mac_input.Posts, mac_input.Layouts, mac_screen.Work, mac_screen.Panel, mac_windows.ForWorkers, mac_sound.Chime
+    mac_system.Hearing, mac_system.Spotlight, mac_system.Calendars, mac_system.CalendarQuestion, mac_system.Dates, mac_system.Processes
+    mac_system.Private, mac_system.Watching, mac.Tap, objc.BlockSys, objc.DarwinBlockRuntime, Bars, layout.Ids, std.Unsafe
+}
+
+/// The marks of the notes.
+priv const LAYOUT: u32 = 1
+priv const LOST: u32 = 2
+priv const ACCESS: u32 = 3
+priv const CALENDARS: u32 = 4
+const MENUS: u32 = 5
+const PICTURE: u32 = 6
+const WATCHED: u32 = 7
+const CHANGED: u32 = 8
+const COUNTED: u32 = 9
+/// From here on a mark is a number: of a picture of a file, and of a search. So what an old one still
+/// says is never taken for the answer of the next.
+const PICTURES: u32 = 0x10_0000
+const SEARCHES: u32 = 0x50_0000
+/// The numbers start over after this many.
+const ROUND: u32 = 0x3F_FFFF
+
+priv const LAYOUT_CHANGED: str = "com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"
+const SETTINGS: str = "com.apple.systempreferences"
+/// How long between two looks at the keys of macOS while they may be changed. `keep` runs about this often.
+const SETTINGS_WAIT: f64 = 3.0
+/// Files that were opened in the last seven days are the recent ones.
+priv const RECENT: f64 = 604_800.0
+/// The size of the picture of a file, in points, and how fine it is.
+priv const GLANCE_WIDTH: f64 = 420.0
+priv const GLANCE_HEIGHT: f64 = 260.0
+priv const GLANCE_SCALE: f64 = 2.0
+
+struct Asked { number: u32, path: str }
+
+@derive(Copy)
+struct Search { id: u64, mark: u32, limit: u64, query: mac_system.FileSearch }
+
+pub struct Hands {
+    keys: Keys
+    layouts: Option<mac_menus.Watch> = Option.None
+    /// The app that was in front, and whether that was System Settings, where the keys of macOS change.
+    front: i32 = 0
+    in_settings: bool = false
+    /// When the keys were looked at last.
+    looked: f64 = 0.0
+    shown: bool = false
+
+    /// The launcher's window once it has its place and its level, or 0.
+    window: u64 = 0
+    frame: place.Rect = place.Rect {}
+    wants_keys: bool = false
+    focus: u64 = 0
+    lost: Option<mac_menus.Watch> = Option.None
+
+    search: Option<Search> = Option.None
+    /// The items of the menus that the launcher lists.
+    items: Vec<u64> = []
+    /// The way to the calendars, from the first time someone looks at them.
+    store: Option<mac_system.CalendarStore> = Option.None
+    ear: Option<mac_system.Ear> = Option.None
+    last: u32 = 0
+    asked: Vec<Asked> = []
+    /// The boxes of the pictures of files that are shown.
+    pictures: Vec<u64> = []
+    /// The watch over Downloads: its number, and its box once it runs.
+    images: u32 = 0
+    folder: u64 = 0
+    /// The count of the clipboard at the last look, or -1.
+    count: i64 = -1
+    /// What the newest of each was told with, so that an older one gives way.
+    answering: mac.Halt = mac.Halt {}
+    going: mac.Halt = mac.Halt {}
+    /// Quick Look was opened from here.
+    looks: bool = false
+}
+
+fn Hands.new() -> Hands { Hands { keys: Keys.none() } }
+
+fn Hands.number(mut h: Hands) -> u32 { h.last = h.last % ROUND + 1; h.last }
+
+pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<palette.Msg, Job>) -> Hands needs { Loop } {
+    let h = Hands.new()
+    h.keys = read_keys()
+    h.layouts = .Some(mac_menus.listen(LAYOUT_CHANGED, door.tag(LAYOUT), door.box))
+    h
+}
+
+/// Brings what macOS does in line with what the launcher says. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: palette.State, p: prefs.Table, w: world.World, door: mac.Door, host: u64, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    if h.keys_may_differ(s.shown, w) { h.look_at_keys(mut out) }
+    h.keep_window(s, door, host, mut out)
+    if !s.shown { h.end_search() }
+    if s.menus.is_empty() && s.later.is_empty() { h.let_go_items() }
+    h.keep_ear(s.shown, door)
+    h.keep_downloads(palette.watches_images(p) && !w.demo, w.home, door, mut out)
+}
+
+// Keys
+
+/// macOS does not tell when somebody changes one of its keys. They are looked at when the launcher
+/// opens, every few seconds while System Settings is in front, and once more after that.
+fn Hands.keys_may_differ(mut h: Hands, shown: bool, w: world.World) -> bool {
+    let opened = shown && !h.shown
+    let was = h.in_settings
+    h.shown = shown
+    if w.front != h.front {
+        h.front = w.front
+        h.in_settings = if w.front_app() is .Some(app) { app.bundle_id == SETTINGS } else { false }
+    }
+    let differ = opened || (was && !h.in_settings) || (h.in_settings && w.now() - h.looked >= SETTINGS_WAIT)
+    if differ { h.looked = w.now() }
+    differ
+}
+
+priv fn Hands.look_at_keys(mut h: Hands, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    let now = read_keys()
+    if now == h.keys { return }
+    h.keys = move now
+    out.heard.push(.SystemKeys)
+}
+
+// The window
+
+/// The launcher's window lies over every app and every Space and takes the keys without bringing Perch
+/// to the front. It leaves the screen as soon as the launcher is closed, so that what is typed next
+/// goes to the app that was in front.
+priv fn Hands.keep_window(mut h: Hands, s: palette.State, door: mac.Door, host: u64, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    let wanted = if s.shown { host } else { 0 }
+    if wanted != h.window {
+        if h.window != 0 { h.leave_window() }
+        if wanted != 0 { h.dress(wanted, s, door); out.heard.push(.Dressed) }
+    }
+    if !s.shown { return }
+    // The window is not there yet, or macOS does not show it yet, and then it cannot have the keys.
+    if wanted == 0 || (h.wants_keys && (!s.dressed || !mac_menus.is_showing(wanted))) { out.again = true; return }
+    if s.frame != h.frame { h.put(wanted, s.frame) }
+    if s.focus != h.focus { h.focus = s.focus; h.wants_keys = h.wants_keys || !mac_menus.has_keys(wanted) }
+    if !h.wants_keys { return }
+    h.wants_keys = false
+    let _ = mac_menus.front_with_keys(wanted)
+}
+
+priv fn Hands.dress(mut h: Hands, host: u64, s: palette.State, door: mac.Door) needs { Loop } {
+    h.window = host
+    h.focus = s.focus
+    h.wants_keys = true
+    let _ = mac_menus.set_level(host, mac_menus.LEVEL_MODAL)
+    let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.TRANSIENT | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+    let _ = mac_menus.set_non_activating(host, true)
+    let _ = mac_menus.set_takes_keys(host, true)
+    let _ = mac_menus.set_movable(host, false, false)
+    let _ = mac_menus.set_entrance(host, .None)
+    // The pane draws its own shadow.
+    let _ = mac_menus.set_shadow(host, false)
+    let _ = mac_menus.set_hides_when_inactive(host, false)
+    let _ = mac_menus.set_look(host, .Dark)
+    h.put(host, s.frame)
+    h.lost = .Some(mac_menus.watch_mac([.WindowLostKeys], door.tag(LOST), door.box))
+}
+
+priv fn Hands.put(mut h: Hands, host: u64, to: place.Rect) needs { Loop } {
+    h.frame = to
+    let _ = mac_menus.set_frame(host, mac_menus.Area { x: to.x, y: to.y, width: to.w, height: to.h })
+}
+
+priv fn Hands.leave_window(mut h: Hands) needs { Loop } {
+    if h.lost is .Some(one) { one.stop() }
+    h.lost = .None
+    let _ = mac_menus.take_out(h.window)
+    h.window = 0
+    h.wants_keys = false
+}
+
+/// Clicking into another window closes the launcher. A question of Perch has the keys only while it is
+/// up, and by then the launcher has them again.
+priv fn Hands.lost_keys(h: Hands, n: mac.Note, s: palette.State, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    if h.window == 0 || !s.shown || h.wants_keys || mac_menus.window_of(n) != mac_menus.window_number(h.window) { return }
+    if !mac_menus.has_keys(h.window) { out.heard.push(.KeysLost) }
+}
+
+// What the launcher asks for
+
+/// Does one thing that was asked.
+pub fn take(mut h: Hands, ask: palette.Ask, s: palette.State, p: prefs.Table, w: world.World, door: mac.Door, _host: u64, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    // The app answers the others: they belong to other features, or to all of them.
+    let .Act(act) = ask else { return }
+    match act {
+        .FindFiles { id, text, limit, recent } => h.find_files(id, text, limit, recent, s.shown, w, door, mut out)
+        .StopFiles => h.end_search()
+        .LookAtCalendars { force } => {
+            let now = access()
+            if now == .Granted { h.open_store() }
+            out.heard.push(.Calendars { access: now, force })
+        }
+        .AskForCalendars => {
+            h.open_store()
+            if h.store is .Some(store) { store.ask(door.box, door.tag(ACCESS)) } else { out.heard.push(.CalendarAsked(access())) }
+        }
+        .ReadCalendar { from, to } => if h.store is .Some(store) { out.long.push(.Events { store, from, to }) } else { out.heard.push(.Events([])) }
+        .Answer { typed, dated } => {
+            h.answering.raise()
+            h.answering = mac.Halt.new()
+            out.jobs.push(.Answer { typed: typed.clone(), dated: dated.clone(), here: w.here.clone(), halt: h.answering })
+        }
+        .Glance { path } => h.glance(path, door)
+        .LetGo(held) => h.let_go(held.number)
+        .Paste => out.jobs.push(.Paste { key: paste_key() })
+        .PastePlain => out.jobs.push(.PastePlain { key: paste_key() })
+        .QuickLook { path } => if mac_screen.show_file(path) { h.looks = true }
+        .Press(entry) => if h.item(entry.element) is .Some(item) {
+            // The job has its own hold on the item: the list may be gone before it runs.
+            let _ = mac.Value.retain(item)
+            out.long.push(.Press { item, title: entry.title.clone() })
+        }
+        .Activate(window) => {
+            h.going.raise()
+            h.going = mac.Halt.new()
+            out.long.push(.Activate { window: window.clone(), halt: h.going })
+        }
+        .AskForAccess { why } => ask_for_access(why)
+        .Beep => mac_sound.beep()
+        .ShowDesktop => if !mac_system.show_desktop() { out.heard.push(.DesktopFailed) }
+        // Nothing is read that the link cleaner has no use for.
+        .LookAtClipboard => out.jobs.push(.LookAtClipboard { last: h.count, read: p.flag(prefs.FILES_CLEAN_URL) })
+        .RunTool { id } => out.jobs.push(.Tool { id: id.clone(), new_id: layout.Ids.next() })
+        .ReadImages => out.jobs.push(.ReadImages { folder: downloads(w.home) })
+        // These wait for other apps, for the network or for a disk.
+        .ReadApps | .ReadEmoji | .ReadMenus { .. } | .ReadWindows | .ReadPorts | .ReadProcesses | .FetchRates | .ReadSelected { .. } => out.long.push(.Do(act.clone()))
+        .Script { .. } | .WiFi | .Bluetooth | .Eject | .Reopen { .. } | .Install { .. } => out.long.push(.Do(act.clone()))
+        // One after the other, in the order they were asked for.
+        .ReadFacts { .. } | .LookAt { .. } | .ReadCopied { .. } | .Copy { .. } | .QuitApp { .. } | .QuitApps { .. } => out.jobs.push(.Do(act.clone()))
+        .HideApps { .. } | .ShowApps { .. } | .Trash { .. } | .KeyboardSettings | .Process { .. } | .Lock | .ReadHiddenFiles => out.jobs.push(.Do(act.clone()))
+        .AskToQuit { .. } | .Send { .. } | .KillTree { .. } | .ReplaceLink { .. } | .ClearClipboard { .. } => out.jobs.push(.Do(act.clone()))
+        .OpenImage { .. } | .PressReturn => out.jobs.push(.Do(act.clone()))
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, s: palette.State, _w: world.World, door: mac.Door, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    if n.kind != .Job || n.area() != door.area { return }
+    match n.mark() {
+        LAYOUT => { let _ = mac_menus.heard(n); h.look_at_keys(mut out) }
+        LOST => h.lost_keys(n, s, mut out)
+        ACCESS => out.heard.push(.CalendarAsked(access()))
+        CALENDARS => if s.shown { out.heard.push(.CalendarChanged) }
+        MENUS => h.hold_items(n.b.to_u64(), mut out)
+        PICTURE => h.hold(n.a.to_u32(), n.b.to_u64(), mut out)
+        WATCHED => h.watching(n.a.to_u32(), n.b.to_u64())
+        CHANGED => if h.folder != 0 { out.heard.push(.Tool(.LookForImages)) }
+        COUNTED => h.count = n.b
+        _ => h.numbered(n, mut out)
+    }
+}
+
+priv fn Hands.numbered(mut h: Hands, n: mac.Note, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    let mark = n.mark()
+    if mark >= SEARCHES { h.gathered(mark, mut out); return }
+    if mark < PICTURES { return }
+    // Copying the pixels is work for a worker.
+    let number = mark - PICTURES
+    if h.asked.any({ one => one.number == number }) { out.jobs.push(.Keep { number, note: n }) } else { mac_screen.let_go(n) }
+}
+
+/// Ends every watch and lets go of what is held. Nothing outside Perch was changed that stays.
+pub fn end(mut h: Hands, _s: palette.State) needs { Loop } {
+    if h.layouts is .Some(one) { one.stop() }
+    h.layouts = .None
+    if h.window != 0 { h.leave_window() }
+    h.end_search()
+    h.let_go_items()
+    // The store stays: a worker may still be reading from it, and Perch ends right after.
+    h.end_ear()
+    for box in h.pictures { free(box) }
+    h.pictures = []
+    h.asked = []
+    h.end_downloads()
+    h.answering.raise()
+    h.going.raise()
+    if h.looks { mac_screen.hide_file() }
+}
+
+/// The key with the V of Command V. Keyboards without one have it where it is on the US keyboard.
+priv fn paste_key() -> u16 needs { Loop } { mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V }
+
+/// Explains first, then lets macOS ask. What needs it starts by itself once it is given.
+priv fn ask_for_access(why: str) needs { Loop } {
+    if mac_windows.is_trusted() { return }
+    let said = mac_menus.ask(mac_menus.Question {
+        title: "Perch needs Accessibility for this"
+        detail: why.clone()
+        buttons: [mac_menus.button("Continue"), mac_menus.button("Not Now")]
+    })
+    if said.yes() { let _ = mac_windows.ask_for_trust() }
+}
+
+// Files
+
+fn downloads(home: str) -> str { "${home}/Downloads" }
+
+fn mark_of(search: u64) -> u32 { SEARCHES + (search % ROUND.to_u64()).to_u32() }
+
+/// Whether the search that says something is the one that runs.
+fn is_running(mark: u32, search: Option<u32>) -> bool { search == .Some(mark) }
+
+priv fn Hands.find_files(mut h: Hands, id: u64, text: str, limit: u64, recent: bool, shown: bool, w: world.World, door: mac.Door, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    h.end_search()
+    let what: mac_system.Looking = if recent { .OpenedSince { at: w.now() - RECENT } } else { .Named { text: text.clone() } }
+    let begun: Option<mac_system.FileSearch> = if shown { mac_system.search_files(what, door.box, door.tag(mark_of(id))) } else { .None }
+    if begun is .Some(query) { h.search = .Some(Search { id, mark: mark_of(id), limit, query }) } else { out.heard.push(.Files { id, paths: [] }) }
+}
+
+priv fn Hands.gathered(mut h: Hands, mark: u32, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    if h.search is .Some(one) && is_running(mark, .Some(one.mark)) {
+        out.heard.push(.Files { id: one.id, paths: one.query.found(one.limit.to_i64()) })
+        h.end_search()
+    }
+}
+
+priv fn Hands.end_search(mut h: Hands) needs { Loop } {
+    if h.search is .Some(one) { one.query.end() }
+    h.search = .None
+}
+
+priv fn Hands.glance(mut h: Hands, path: str, door: mac.Door) needs { Loop } {
+    if h.asked.any({ one => one.path == path }) { return }
+    let number = h.number()
+    if mac_screen.glance(path, GLANCE_WIDTH, GLANCE_HEIGHT, GLANCE_SCALE, door.tag(PICTURES + number), door.box) { h.asked.push(Asked { number, path: path.clone() }) }
+}
+
+/// Keeps the box of a picture and tells of it. The launcher gives it back when it no longer shows it.
+fn Hands.hold(mut h: Hands, number: u32, box: u64, mut out: mac.Out<palette.Msg, Job>) {
+    let path = if h.asked.find({ one => one.number == number }) is .Some(one) { one.path.clone() } else { "" }
+    h.asked.retain({ one => one.number != number })
+    if path == "" || box == 0 { free(box); return }
+    h.pictures.push(box)
+    out.heard.push(.Glanced { path, held: world.Held { number: box, serial: number.to_u64() } })
+}
+
+/// A box is freed once, and only one that came from here.
+fn Hands.let_go(mut h: Hands, box: u64) {
+    if !h.pictures.any({ one => one == box }) { return }
+    free(box)
+    h.pictures.retain({ one => one != box })
+}
+
+/// New files in Downloads are told of only while new disk images are wanted.
+fn Hands.keep_downloads(mut h: Hands, wanted: bool, home: str, door: mac.Door, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    if wanted == (h.images != 0) { return }
+    if !wanted { h.end_downloads(); return }
+    h.images = h.number()
+    out.jobs.push(.WatchDownloads { number: h.images, folder: downloads(home) })
+}
+
+/// The watch began; `box` is 0 when it did not. One that came too late is ended.
+priv fn Hands.watching(mut h: Hands, number: u32, box: u64) needs { Loop } {
+    if number != h.images || h.images == 0 { end_folder(box); return }
+    end_folder(h.folder)
+    h.folder = box
+}
+
+priv fn Hands.end_downloads(mut h: Hands) needs { Loop } {
+    end_folder(h.folder)
+    h.folder = 0
+    h.images = 0
+}
+
+// Menus
+
+/// The item behind an entry, while Perch still holds it. The number of any other would be anything.
+fn Hands.item(h: Hands, element: u64) -> Option<mac.Obj> {
+    if element == 0 || !h.items.any({ one => one == element }) { return .None }
+    mac.Obj.of(element.to_i64())
+}
+
+priv fn Hands.hold_items(mut h: Hands, box: u64, mut out: mac.Out<palette.Msg, Job>) {
+    let taken = std.hot.try_with_box<Menus, (i32, Vec<launcher.MenuEntry>)>(box, { m => (m.pid, m.entries.clone()) })
+    let _ = std.hot.try_box_drop<Menus>(box)
+    let .Some((pid, entries)) = taken else { return }
+    for e in entries { h.items.push(e.element) }
+    out.heard.push(.Menus { pid, entries: entries.clone() })
+}
+
+priv fn Hands.let_go_items(mut h: Hands) needs { Loop } {
+    for one in h.items { if mac.Obj.of(one.to_i64()) is .Some(item) { mac.Value.release(item) } }
+    h.items = []
+}
+
+// Calendars
+
+priv fn access() -> launcher.Access needs { Loop } { known_access(mac_system.calendar_access()) }
+
+fn known_access(a: mac_system.Access) -> launcher.Access { match a { .NotAsked => .NotAsked, .Granted => .Granted, .Denied => .Denied } }
+
+priv fn Hands.open_store(mut h: Hands) needs { Loop } { if h.store is .None { h.store = mac_system.open_calendars() } }
+
+/// Changes by other apps are heard only while the launcher shows.
+priv fn Hands.keep_ear(mut h: Hands, shown: bool, door: mac.Door) needs { Loop } {
+    if !shown { h.end_ear(); return }
+    if h.ear is .Some(_) { return }
+    if h.store is .Some(store) { h.ear = store.watch(door.box, door.tag(CALENDARS)) }
+}
+
+priv fn Hands.end_ear(mut h: Hands) needs { Loop } {
+    if h.ear is .Some(one) { one.end() }
+    h.ear = .None
+}

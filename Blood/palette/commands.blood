@@ -1,0 +1,120 @@
+/// The quick commands: what each asks of the Mac, the question before those that cannot be undone,
+/// and what is said afterwards.
+namespace palette
+
+/// Runs a quick command. With `asks`, one that cannot be undone is confirmed first. `answer` is the
+/// number of an AI model's wish, which is told how it ended.
+fn State.run_command(mut s: State, id: str, asks: bool, answer: Option<u64>, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    let Some(command) = launcher.find_command(s.commands, id) else { return }
+    // Who is in front is read before the question, which brings Perch to the front.
+    let pids = launcher.in_front(some(w.front), some(b.menus), b.me)
+    if asks && command.confirm is .Some(q) {
+        let no: Option<Msg> = if answer is .Some(number) { Option.Some(Msg.Declined { command: id.clone(), answer: number }) } else { .None }
+        out.push(.Question { ask: question(q, .Confirmed { command: id.clone(), pids, answer }, no), quiet: true })
+        return
+    }
+    s.carry_out(command, pids, answer, b, w, mut out)
+}
+
+priv fn some(pid: i32) -> Option<i32> { if pid > 0 { .Some(pid) } else { .None } }
+
+/// The question was answered with yes.
+fn State.confirmed(mut s: State, id: str, pids: [i32], answer: Option<u64>, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    if launcher.find_command(s.commands, id) is .Some(command) { s.carry_out(command, pids, answer, b, w, mut out) }
+}
+
+priv fn State.carry_out(mut s: State, command: launcher.QuickCommand, pids: [i32], answer: Option<u64>, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    let apps = [a.clone() for a in w.apps if a.pid != b.me]
+    match command.doing {
+        .QuitAll => {
+            let going = [a.pid for a in apps if launcher.can_quit(if a.bundle_id == "" { .None } else { .Some(a.bundle_id.clone()) }, b.keep)]
+            act(mut out, .QuitApps { pids: going })
+        }
+        .HideOthers => act(mut out, .HideApps { pids: [a.pid for a in apps if a.pid != w.front] })
+        .Unhide => act(mut out, .ShowApps { pids: [a.pid for a in apps if a.hidden] })
+        // Who answers this tells it too, with the sentence that fits what it came to.
+        .KeepAwake => shared(mut out, .Run("awake"))
+        .Other => out.push(.Command { id: command.id.clone(), front: pids.to_vec() })
+        _ => do_on_mac(command.doing, mut out)
+    }
+    if answer is .Some(number) { s.named_done("cmd.${command.id}", number, w, mut out) }
+}
+
+priv fn do_on_mac(doing: launcher.Doing, mut out: Vec<Ask>) {
+    match doing {
+        .Script(source, failure) => act(mut out, .Script { source: source.clone(), failure: failure.clone() })
+        .Process(path, args) => act(mut out, .Process { path: path.clone(), args: args.clone() })
+        .Open(path) => shared(mut out, .OpenPath(path.clone()))
+        .Lock => act(mut out, .Lock)
+        .WiFi => act(mut out, .WiFi)
+        .Bluetooth => act(mut out, .Bluetooth)
+        .Eject => act(mut out, .Eject)
+        .HiddenFiles => act(mut out, .ReadHiddenFiles)
+        .Desktop => act(mut out, .ShowDesktop)
+        _ => {}
+    }
+}
+
+/// The Finder's setting was read: it is turned over, and the Finder starts again.
+fn turn_hidden_files(showing: bool, mut out: Vec<Ask>) {
+    for doing in launcher.hidden_files(showing) { do_on_mac(doing, mut out) }
+    notice(mut out, launcher.hidden_files_changed(showing), launcher.NOTICE_TIME)
+}
+
+fn told(mut out: Vec<Ask>, n: launcher.Notice) { notice(mut out, n, launcher.NOTICE_TIME) }
+
+// For an AI model
+
+/// Runs an entry by the name a model gave it. It hears how that ended, also when it was refused.
+fn State.run_named(mut s: State, number: u64, name: str, asks: bool, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.read_entries(b, p, w)
+    let entry = match launcher.named_entry(launcher.model_entries(s.pool.entries), name) {
+        .Refused(why) => { out.push(.Did { id: number, outcome: why.clone() }); return }
+        .Run(e) => e.clone()
+    }
+    match entry.target.clone() {
+        .Command(id) => { s.run_command(id, asks, .Some(number), b, w, mut out); return }
+        .Tile(id) => {
+            if !b.trusted {
+                act(mut out, .AskForAccess { why: launcher.WHY_WINDOWS.clone() })
+                out.push(.Did { id: number, outcome: launcher.no_window_moved() })
+                return
+            }
+            s.hide(mut out)
+            s.move_window(id, w)
+        }
+        .Feature(id) => shared(mut out, .Run(id))
+        .Action(id) => { let _ = s.builtin(id, b, p, w, mut out) }
+        // It counts and answers itself, once the file was looked for.
+        .Quicklink(link, _) => { s.open_link(link, "", .Some(number), w, mut out); return }
+        _ => { out.push(.Did { id: number, outcome: entry.not_run() }); return }
+    }
+    s.named_done(entry.id, number, w, mut out)
+}
+
+priv fn State.named_done(mut s: State, entry: str, number: u64, w: world.World, mut out: Vec<Ask>) {
+    for e in s.every.clone() {
+        if e.id != entry { continue }
+        s.count_use(e.id, w, mut out)
+        out.push(.Did { id: number, outcome: e.done() })
+        return
+    }
+}
+
+fn State.declined(s: State, command: str, number: u64, mut out: Vec<Ask>) {
+    for e in s.every { if e.id == "cmd.${command}" { out.push(.Did { id: number, outcome: e.declined() }); return } }
+}
+
+fn State.open_named_app(mut s: State, number: u64, name: str, w: world.World, mut out: Vec<Ask>) {
+    match launcher.named_app(s.pool.apps, name) {
+        .Refused(why) => {
+            if s.pool.apps.is_empty() { s.apps_at = w.now(); act(mut out, .ReadApps) }
+            out.push(.Did { id: number, outcome: why.clone() })
+        }
+        .Run(app) => {
+            shared(mut out, .OpenPath(app.path.clone()))
+            s.count_use("app.${app.path}", w, mut out)
+            out.push(.Did { id: number, outcome: app.opened() })
+        }
+    }
+}

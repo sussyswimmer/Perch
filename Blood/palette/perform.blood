@@ -1,0 +1,420 @@
+/// What the rows and their actions do.
+namespace palette
+
+// Seconds until something goes to the app in front, once the launcher is gone.
+priv const TO_WINDOW: f64 = 0.12
+priv const TO_MENU: f64 = 0.1
+priv const TO_PASTE: f64 = 0.15
+priv const TO_FILM: f64 = 0.2
+/// Seconds of a notice that says what was copied, and of one about a port or an undone change.
+priv const SHORT: f64 = 2.0
+priv const LONG: f64 = 3.0
+priv const TOOL: f64 = 2.5
+/// Seconds the button says "Copied".
+priv const COPIED: f64 = 1.2
+
+fn notice(mut out: Vec<Ask>, n: launcher.Notice, seconds: f64) {
+    shared(mut out, .Tell { source: "launcher", symbol: n.symbol.clone(), title: n.title.clone(), detail: n.detail.clone(), seconds })
+}
+
+fn State.say(mut s: State, text: str, w: world.World) { s.toast = .Some(Toast { text: text.clone(), until: w.now() + launcher.LINE_TIME }) }
+
+priv fn State.after(mut s: State, seconds: f64, w: world.World, move ask: Ask) { s.later.push(Later { at: w.now() + seconds, ask }) }
+
+/// True when the launcher may work with other apps. Otherwise macOS asks.
+priv fn may(b: Beside, why: str, mut out: Vec<Ask>) -> bool {
+    if !b.trusted { act(mut out, .AskForAccess { why: why.clone() }) }
+    b.trusted
+}
+
+fn State.move_window(mut s: State, id: str, w: world.World) { s.after(TO_WINDOW, w, .Shared(.Run("tile.${id}"))) }
+
+/// Runs a row: what Return does with it.
+fn State.perform(mut s: State, row: launcher.Row, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if row.id.starts_with("app.") || s.pool.entries.any({ e => e.id == row.id }) { s.count_use(row.id, w, mut out) }
+    match row.target.clone() {
+        .Open(path) => { s.hide(mut out); shared(mut out, .OpenPath(path)) }
+        .Command(id) => { s.hide(mut out); s.run_command(id, true, .None, b, w, mut out) }
+        .Tile(id) => {
+            s.hide(mut out)
+            // A moment for the window that was in use to be the one in front again.
+            if may(b, launcher.WHY_WINDOWS, mut out) { s.move_window(id, w) }
+        }
+        .Feature(id) => { s.hide(mut out); s.after(TO_WINDOW, w, .Shared(.Run(id))) }
+        .Page(page) => { s.show(b, p, w, mut out); s.open(page, b, p, w, mut out) }
+        .Quicklink(link, words) => {
+            if words is .None && link.url.contains(launcher.QUERY) { s.show(b, p, w, mut out); s.ask_words(link) } else { s.open_link(link, words ?? "", .None, w, mut out) }
+        }
+        .Web(address) => { s.hide(mut out); shared(mut out, .OpenAddress(address)) }
+        .Clip(clip) => { s.hide(mut out); out.push(.Clip(.Copy { id: clip.id.clone(), paste: true })) }
+        .Emoji(char, _) => {
+            s.memory.used_emoji(char)
+            s.save_emoji(mut out)
+            s.hide(mut out)
+            s.after(TO_WINDOW, w, .Clip(.Insert(char)))
+        }
+        .Answer(answer) => {
+            s.hide(mut out)
+            if answer.copy == "" { return }
+            act(mut out, .Copy { text: answer.copy.clone(), own: false, concealed: false })
+            notice(mut out, answer.notice(), LONG)
+        }
+        .Ask(question) => s.ask(question, b, mut out)
+        .Ai(command) => s.ask_about(command, b, p, w, mut out)
+        .Event(event) => s.show_event(event, mut out)
+        .Menu(entry) => { s.hide(mut out); s.after(TO_MENU, w, .Act(.Press(entry))) }
+        .Window(window) => { s.hide(mut out); act(mut out, .Activate(window)) }
+        .Note(id) => { s.hide(mut out); out.push(.Note(.Show(id))) }
+        .Action(id) => { let _ = s.builtin(id, b, p, w, mut out) }
+    }
+}
+
+fn State.count_use(mut s: State, id: str, w: world.World, mut out: Vec<Ask>) { s.memory.used(id, w.now()); s.save_uses(mut out) }
+
+/// One of the launcher's own commands. False when there is none with this id.
+fn State.builtin(mut s: State, id: str, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) -> bool {
+    if id.starts_with("util.") { s.hide(mut out); act(mut out, .RunTool { id: launcher.after(id, 5) }); return true }
+    if id.starts_with("timer.") {
+        let seconds = std.num.parse_i64(launcher.after(id, 6)) catch { _ => return false }
+        s.hide(mut out)
+        out.push(.Countdown { seconds, spoken: launcher.spoken(seconds) })
+        return true
+    }
+    if id.starts_with("port.") { s.ask_port(launcher.after(id, 5), w, mut out); return true }
+    if id.starts_with("tally.sheet.") { s.hide(mut out); out.push(.Sheet(.Show(launcher.after(id, 12)))); return true }
+    match id {
+        "tally.open" => { s.hide(mut out); out.push(.Sheet(.Open)) }
+        "tally.new" => { s.hide(mut out); out.push(.Sheet(.New)) }
+        "notes.toggle" => { s.hide(mut out); shared(mut out, .Notes { new: false }) }
+        "notes.new" => { s.hide(mut out); shared(mut out, .Notes { new: true }) }
+        "film" => { s.hide(mut out); s.after(TO_FILM, w, .Film) }
+        "quicklink.new" => { s.show(b, p, w, mut out); s.show_form(.None, mut out) }
+        "ai.undo" => { s.hide(mut out); out.push(.Chat(.Undo)) }
+        "settings" => s.open_settings(mut out)
+        "chat" => {
+            if !b.chat.is_on() { return true }
+            s.show(b, p, w, mut out)
+            s.start_chat(mut out)
+            out.push(.Chat(.Forget))
+        }
+        "swoop.ask" => { s.hide(mut out); s.after(TO_WINDOW, w, .Swoop(.Ask)) }
+        "swoop.query" => { let words = s.typed(); s.hide(mut out); s.after(TO_WINDOW, w, .Swoop(.Query(words))) }
+        "swoop.stop" => { s.hide(mut out); out.push(.Swoop(.Stop)) }
+        "files.query" => {
+            let words = s.query.clone()
+            s.open(.Files, b, p, w, mut out)
+            s.typed_text(words, b, p, w, mut out)
+        }
+        _ => return false
+    }
+    true
+}
+
+fn State.open_settings(mut s: State, mut out: Vec<Ask>) { s.hide(mut out); shared(mut out, .Settings { pane: "launcher" }) }
+
+// The actions of a row
+
+fn State.do_deed(mut s: State, move deed: launcher.Deed, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.panel = .None
+    match move deed {
+        .Perform => if s.picked() is .Some(row) { s.perform(row, b, p, w, mut out) }
+        .Settings => s.open_settings(mut out)
+        .Reveal(path) => { s.hide(mut out); shared(mut out, .Reveal([path])) }
+        .Peek(path) => { s.hide(mut out); act(mut out, .QuickLook { path }) }
+        .Quit(path) => {
+            act(mut out, .QuitApp { path: path.clone() })
+            s.pool.running = [r.clone() for r in s.pool.running if r != path]
+            let name = s.app_name(path, w) ?? launcher.file_name(path)
+            s.refresh(b, p, w)
+            s.say(launcher.quit_note(name), w)
+        }
+        .Trash(path) => act(mut out, .Trash { path })
+        .Copy(text, note) => s.copy_out(text, note, mut out)
+        .Browse(address) => { s.hide(mut out); shared(mut out, .OpenAddress(address)) }
+        .Search(text) => if text != "" { s.typed_text(text, b, p, w, mut out); s.focus += 1 }
+        .EditLink(link) => s.show_form(.Some(link), mut out)
+        .DeleteLink(id) => {
+            s.links = [l.clone() for l in s.links if l.id != id]
+            s.save_links(mut out)
+            s.forget_row("link.${id}", b, p, w, mut out)
+            s.refresh(b, p, w)
+            s.say(launcher.LINK_DELETED, w)
+        }
+        .NewLink => s.show_form(.None, mut out)
+        .CopyClip(id) => { s.hide(mut out); out.push(.Clip(.Copy { id, paste: false })) }
+        .PinClip(id) => { out.push(.Clip(.Pin(id))); out.push(.Lists) }
+        .DeleteClip(id) => { out.push(.Clip(.Delete(id))); out.push(.Lists) }
+        .ClearClips => {
+            let q = launcher.clear_clips_question()
+            out.push(.Question { ask: question(q, .ClipsConfirmed, .None), quiet: true })
+        }
+        .ClipsOn => {
+            out.push(.Clip(.TurnOn))
+            out.push(.Lists)
+            s.say(launcher.HISTORY_ON, w)
+        }
+        .NextFilter => { s.filter = s.filter.next(); s.at = 0; s.rebuild(b, p, w) }
+        .CopyEmoji(char) => {
+            s.memory.used_emoji(char)
+            s.save_emoji(mut out)
+            s.copy_out(char, "${char} copied", mut out)
+        }
+        .ShowEvent(event) => s.show_event(event, mut out)
+        .QuitWindow(pid) => {
+            act(mut out, .QuitApps { pids: [pid] })
+            s.windows = [o.clone() for o in s.windows if o.pid != pid]
+            s.refresh(b, p, w)
+        }
+        .CopyNote(id) => for n in s.lists.notes.clone() { if n.id == id { s.copy_out(n.text, launcher.NOTE_COPIED, mut out); return } }
+        .DeleteNote(id) => {
+            out.push(.Note(.Delete(id)))
+            out.push(.Lists)
+            s.say(launcher.NOTE_DELETED, w)
+        }
+        .NewNote => { s.hide(mut out); shared(mut out, .Notes { new: true }) }
+        .NewSheet => { s.hide(mut out); out.push(.Sheet(.New)) }
+        .AskCalendar => { s.hide(mut out); act(mut out, .AskForCalendars) }
+        .CalendarPrivacy => { s.hide(mut out); shared(mut out, .OpenAddress(launcher.CALENDAR_PRIVACY.clone())) }
+        .ReadCalendar => act(mut out, .LookAtCalendars { force: true })
+        .AllowMenus => { s.hide(mut out); act(mut out, .AskForAccess { why: launcher.WHY_MENUS.clone() }) }
+        .Star(id) => {
+            s.memory.toggle_favorite(id)
+            s.save_favorites(mut out)
+            s.refresh(b, p, w)
+            s.say(launcher.star_note(s.memory.is_favorite(id)), w)
+        }
+        .Alias(id) => s.start_prompt(launcher.alias_prompt(s.title_of(id), s.memory.aliases.get_cloned(id)), .Alias(id))
+        .RecordKey(id) => {
+            s.recording = .Some(Recording { id: id.clone(), title: s.title_of(id) })
+            out.push(.PauseKeys(true))
+        }
+        .RemoveKey(id) => s.set_key(id, .None, b, p, w, mut out)
+        .Disable(id) => {
+            s.set_command(id, false, b, p, w, mut out)
+            s.refresh(b, p, w)
+            s.say(launcher.DISABLED, w)
+        }
+    }
+}
+
+/// The question with its button and "Cancel". `no` comes when it was cancelled.
+fn question(q: launcher.Question, move yes: Msg, move no: Option<Msg>) -> film.Question<Msg> {
+    film.Question { title: q.question.clone(), detail: q.detail.clone(), answers: [film.Answer { title: q.button.clone(), msg: .Some(yes), danger: true }, film.Answer { title: "Cancel", msg: no }] }
+}
+
+/// Copies a text of a row, closes the launcher and says what was copied. The history leaves it out.
+priv fn State.copy_out(mut s: State, text: str, note: str, mut out: Vec<Ask>) {
+    if text == "" { return }
+    act(mut out, .Copy { text: text.clone(), own: true, concealed: false })
+    s.hide(mut out)
+    notice(mut out, launcher.copied_notice(note), SHORT)
+}
+
+priv fn State.show_event(mut s: State, event: launcher.Event, mut out: Vec<Ask>) {
+    s.hide(mut out)
+    shared(mut out, .OpenAddress(event.calendar_address()))
+}
+
+fn State.trashed(mut s: State, path: str, moved: bool, b: Beside, p: prefs.Table, w: world.World) {
+    if moved {
+        s.files = [f.clone() for f in s.files if (f.path() ?? "") != path]
+        s.refresh(b, p, w)
+    }
+    s.say(launcher.trash_note(moved), w)
+}
+
+fn State.tool_done(mut s: State, done: launcher.Done, mut out: Vec<Ask>) {
+    if done.copy is .Some(text) { act(mut out, .Copy { text: text.clone(), own: done.concealed, concealed: done.concealed }) }
+    notice(mut out, done.notice(), TOOL)
+}
+
+// Ports
+
+priv fn State.ask_port(mut s: State, id: str, w: world.World, mut out: Vec<Ask>) {
+    let Some(port) = launcher.find_port(s.ports, id) else { s.say(launcher.NO_PORT, w); return }
+    s.hide(mut out)
+    // Return confirms this one: the process is asked, as Quit does.
+    let q = launcher.Question { ..port.question() }
+    let asked = film.Question { title: q.question, detail: q.detail, calm: true, answers: [film.Answer { title: q.button, msg: Option.Some(Msg.PortConfirmed { port: port.port, pid: port.pid }) }, film.Answer { title: "Cancel" }] }
+    out.push(.Question { ask: asked, quiet: false })
+}
+
+fn State.free_port(mut s: State, port: i64, pid: i32, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    for one in s.ports.clone() {
+        if one.port != port || one.pid != pid { continue }
+        s.tasks.tell = .Some(one.command.clone())
+        s.tasks.update(.Free(one.clone()), b.me, w.now(), mut out)
+        return
+    }
+}
+
+// Quicklinks
+
+priv fn State.ask_words(mut s: State, link: launcher.Shortcut) { s.start_prompt(launcher.words_prompt(link), .Words(link.clone())) }
+
+/// Opens a quicklink. First what is copied is read when the link has a place for it, then a file is
+/// looked for. `answer` is the number of an AI model's wish that waits.
+fn State.open_link(mut s: State, link: launcher.Shortcut, words: str, answer: Option<u64>, w: world.World, mut out: Vec<Ask>) {
+    if link.url.contains("{clipboard}") { act(mut out, .ReadCopied { why: .Link { link: link.clone(), words: words.clone(), answer } }); return }
+    s.link_with(link, words, "", answer, false, w, mut out)
+}
+
+fn State.link_with(mut s: State, link: launcher.Shortcut, words: str, copied: str, answer: Option<u64>, looked: bool, w: world.World, mut out: Vec<Ask>) {
+    let missing = if looked { s.missing() } else { [] }
+    let found = provide { Known(w.home.clone(), missing) } { link.link(words, { => copied.clone() }) }
+    if found is .Some(.File(path)) && !looked {
+        s.looks_for = path.clone()
+        s.after_look = .Some(.Link { link: link.clone(), words: words.clone(), copied: copied.clone(), answer })
+        act(mut out, .LookAt { paths: [path.clone()] })
+        return
+    }
+    let entry = s.every.find({ e => e.id == "link.${link.id}" })
+    let Some(target) = found else {
+        if answer is .Some(id) && entry is .Some(e) { out.push(.Did { id, outcome: e.not_opened() }) } else { s.say(launcher.NO_LINK, w) }
+        return
+    }
+    s.count_use("link.${link.id}", w, mut out)
+    s.hide(mut out)
+    shared(mut out, match target { .Web(address) => .OpenAddress(address), .File(path) => .OpenPath(path) })
+    if answer is .Some(id) && entry is .Some(e) { out.push(.Did { id, outcome: e.done() }) }
+}
+
+/// The form for a new quicklink, or for one that is changed.
+priv fn State.show_form(mut s: State, editing: Option<launcher.Shortcut>, mut out: Vec<Ask>) {
+    s.panel = .None
+    s.form = .Some(Filling { form: launcher.quicklink_form(editing, { => .None }), editing: editing.clone() })
+    // The cursor stands in the first field at once.
+    s.focus += 1
+    if editing is .None { act(mut out, .ReadCopied { why: .Form }) }
+}
+
+/// The copied link goes into a new form, as long as nothing was typed there.
+priv fn State.form_copied(mut s: State, text: str) {
+    let Some(filling) = s.form.clone() else { return }
+    if filling.editing is .Some(_) || filling.form != launcher.quicklink_form(.None, { => .None }) { return }
+    s.form = .Some(Filling { form: launcher.quicklink_form(.None, { => .Some(text.clone()) }) })
+}
+
+fn State.copied(mut s: State, why: Why, text: str, w: world.World, mut out: Vec<Ask>) {
+    match why {
+        .Form => s.form_copied(text)
+        .Link { link, words, answer } => s.link_with(link, words, text, answer, false, w, mut out)
+        .Clean => s.tools.clean(text, mut out)
+    }
+}
+
+fn State.submit(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    if s.form is .Some(_) { s.submit_form(false, b, p, w, mut out); return }
+    let Some(asked) = s.prompt.take() else { return }
+    let text = s.typed()
+    s.query = asked.before.clone()
+    match asked.wanted {
+        .Alias(id) => {
+            s.memory.set_alias(text, id)
+            s.save_aliases(mut out)
+            s.say(launcher.alias_note(text), w)
+        }
+        .Words(link) => if text != "" { s.open_link(link, text, .None, w, mut out) }
+    }
+    s.refresh(b, p, w)
+}
+
+priv fn State.submit_form(mut s: State, looked: bool, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let Some(filling) = s.form.clone() else { return }
+    let link = launcher.Shortcut { id: "", keyword: "", name: "", url: filling.form.value("url") }
+    if !looked && provide { Known(w.home.clone(), []) } { link.link("", { => "" }) } is .Some(.File(path)) {
+        s.looks_for = path.clone()
+        s.after_look = .Some(.Submit)
+        act(mut out, .LookAt { paths: [path.clone()] })
+        return
+    }
+    let fresh = layout.Ids.next()
+    let missing = s.missing()
+    let links = s.links.clone()
+    let error = provide { Known(w.home.clone(), missing) } { launcher.save_quicklink(mut links, filling.form, filling.editing, { => fresh.clone() }) }
+    if error is .Some(_) { filling.form.error = error; s.form = .Some(filling); return }
+    s.links = links
+    s.save_links(mut out)
+    s.close_form(b, p, w)
+    s.say(launcher.SAVED, w)
+}
+
+/// The Mac looked for files.
+fn State.looked_for(mut s: State, asked: [str], found: [str], b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    for path in asked { if !s.looked.contains(path) { s.looked.push(path.clone()) } }
+    s.there = [t.clone() for t in s.there if !has(asked, t)]
+    for path in found { s.there.push(path.clone()) }
+    let waited: Option<AfterLook> = if has(asked, s.looks_for) { s.after_look.take() } else { .None }
+    match move waited {
+        .Some(.Submit) => s.submit_form(true, b, p, w, mut out)
+        .Some(.Link { link, words, copied, answer }) => s.link_with(link, words, copied, answer, true, w, mut out)
+        .None => { s.read_entries(b, p, w); s.refresh(b, p, w) }
+    }
+}
+
+// Hot keys of rows
+
+fn State.stop_recording(mut s: State, mut out: Vec<Ask>) { if s.recording.take() is .Some(_) { out.push(.PauseKeys(false)) } }
+
+// The AI model
+
+priv fn State.start_chat(mut s: State, mut out: Vec<Ask>) {
+    s.stop_search(mut out)
+    s.panel = .None
+    s.chatting = true
+    s.rows = []
+    s.at = 0
+    s.query = ""
+    s.focus += 1
+}
+
+fn State.ask(mut s: State, question: str, b: Beside, mut out: Vec<Ask>) {
+    let text = launcher.trim(question)
+    if text == "" || !b.chat.is_on() { return }
+    s.start_chat(mut out)
+    out.push(.Chat(.Ask(text)))
+}
+
+/// A command of the model for the selected text of the app in front.
+priv fn State.ask_about(mut s: State, command: launcher.AskCommand, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !b.chat.is_on() { return }
+    s.show(b, p, w, mut out)
+    if !b.trusted { s.hide(mut out); act(mut out, .AskForAccess { why: launcher.WHY_SELECTION.clone() }); return }
+    let Some(app) = s.front.clone() else { s.say(launcher.NO_SELECTION, w); return }
+    act(mut out, .ReadSelected { pid: app.pid, command: command.clone() })
+}
+
+fn State.selected(mut s: State, command: launcher.AskCommand, text: Option<str>, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    if !s.shown || !b.chat.is_on() { return }
+    let Some(words) = text else { s.say(launcher.NO_SELECTION, w); return }
+    s.start_chat(mut out)
+    out.push(.Chat(.AskAbout(command.question(words))))
+}
+
+fn State.send(mut s: State, b: Beside, mut out: Vec<Ask>) {
+    let text = s.typed()
+    if text == "" || b.chat.busy || !b.chat.is_on() { return }
+    s.query = ""
+    out.push(.Chat(if b.chat.continuing { .Send(text) } else { .Ask(text) }))
+}
+
+fn State.paste_answer(mut s: State, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    if b.chat.busy || b.chat.last == "" { act(mut out, .Beep); return }
+    act(mut out, .Copy { text: b.chat.last.clone(), own: true, concealed: false })
+    s.hide(mut out)
+    if b.trusted { s.after(TO_PASTE, w, .Act(.Paste)) } else { notice(mut out, launcher.paste_notice(), LONG) }
+}
+
+fn State.copy_answer(mut s: State, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    if b.chat.busy || b.chat.last == "" { return }
+    act(mut out, .Copy { text: b.chat.last.clone(), own: true, concealed: false })
+    s.copied_until = w.now() + COPIED
+}
+
+fn State.tab(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.picked() is .Some(row) && row.target is .Quicklink(link, .None) && link.url.contains(launcher.QUERY) { s.ask_words(link); return }
+    if s.page is .Some(_) || !b.chat.is_on() { return }
+    let text = s.typed()
+    if text == "" { let _ = s.builtin("chat", b, p, w, mut out); return }
+    s.ask(if text.starts_with("?") { launcher.after(text, 1) } else { text }, b, mut out)
+}

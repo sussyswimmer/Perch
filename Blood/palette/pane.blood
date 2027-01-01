@@ -1,0 +1,169 @@
+/// The page of the launcher in the settings: its key, the quicklinks, and what it lists.
+namespace palette
+
+priv const CARD: film.Ground = film.RAISED
+
+/// The whole page "launcher". `turn` switches one of the features `launcher` and `launcher.clipboard`.
+/// `recorder` draws the field that records a key; the id it gets is that of a row of the launcher.
+/// `answers` and `snippets` are the cards of the assistant and of the clipboard that stand on this page.
+pub fn pane<M: std.Storable>(
+    s: State, b: Beside, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M,
+    recorder: |str, Option<launcher.Combo>, mut ui.View<M>| -> (), answers: |mut ui.View<M>| -> (), snippets: |mut ui.View<M>| -> ()
+) {
+    let on = p.flag(prefs.LAUNCHER_ENABLED)
+    film.form(mut v, "form") { mut v =>
+        film.card(mut v, "launcher", "", { mut v =>
+            film.toggle_row(mut v, "on", "Use the launcher", "", on, turn("launcher", !on))
+            key_line(s.key_state(b, p), mut v, { move m => wrap(move m) })
+            if on {
+                let clips = p.flag(prefs.LAUNCHER_CLIPBOARD)
+                film.toggle_row(mut v, "clipboard", "Search the clipboard history", "", clips, turn("launcher.clipboard", !clips))
+            }
+        })
+        if on || w.demo {
+            answers(mut v)
+            v.scope("links", { move m => wrap(move m) }, { mut v => s.links_card(w, mut v) })
+            v.scope("commands", { move m => wrap(move m) }, { mut v => s.commands_card(p, mut v) })
+            s.kept_card(mut v, { move m => wrap(move m) }, { id, combo, mut v => recorder(id, combo, mut v) })
+            v.scope("off", { move m => wrap(move m) }, { mut v => s.off_card(mut v) })
+        }
+        snippets(mut v)
+    }
+}
+
+/// Which keys open the launcher now, and what to do about Spotlight.
+priv fn key_line<M: std.Storable>(state: KeyState, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match state {
+        .Ours => film.plain_row(mut v, "key") { mut v => info(mut v, "state", "Opens with \u{2318} Space", false) }
+        .Spotlight => film.plain_row(mut v, "key") { mut v =>
+            info(mut v, "state", "Spotlight has \u{2318} Space, so this opens with \u{2325} Space", true)
+            film.button(mut v, "guide", "Hand Over \u{2318} Space\u{2026}", CARD, film.ButtonSpec {}, wrap(.Guide))
+        }
+        .Free => film.plain_row(mut v, "key") { mut v =>
+            info(mut v, "state", "Spotlight\u{2019}s \u{2318} Space is off in System Settings", true)
+            film.button(mut v, "settings", "Open Keyboard Settings", CARD, film.ButtonSpec {}, wrap(.KeyboardSettings))
+        }
+        .Nothing => {}
+    }
+}
+
+/// A line that explains something, or one that warns.
+priv fn info<M>(mut v: ui.View<M>, key: str, text: str, warns: bool) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        film.symbol(mut v, "symbol", if warns { "exclamationmark.triangle.fill" } else { "info.circle" }, 10.5, CARD, if warns { 1.0 } else { film.SECONDARY })
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(CARD.ink(film.INK, film.SECONDARY)), font: film.type_of(11.5) }))
+    }
+}
+
+priv fn State.links_card(s: State, w: world.World, mut v: ui.View<Msg>) {
+    film.card(mut v, "links", "Quicklinks", { mut v =>
+        for i in 0..s.links.len() { link_row(s.links[i], i, s.link_problem(s.links[i], w), mut v) }
+        film.plain_row(mut v, "buttons") { mut v =>
+            v.row("row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                film.button(mut v, "add", "Add a Quicklink", CARD, film.ButtonSpec {}, .AddLink)
+                film.button(mut v, "restore", "Restore the Standard Ones", CARD, film.ButtonSpec {}, .StandardLinks)
+            }
+        }
+        film.plain_row(mut v, "help") { mut v => film.words(mut v, "text", "{query} = typed words \u{b7} {clipboard} = last copy", 11.5, CARD, film.SECONDARY) }
+    })
+}
+
+priv fn link_row(one: launcher.Shortcut, at: u64, problem: Option<str>, mut v: ui.View<Msg>) {
+    film.plain_row(mut v, "link ${one.id}") { mut v =>
+        v.col("all", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            v.row("fields", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                link_field(mut v, "keyword", "Keyword", "key", one.keyword, pt(52.0), mono(12.0), { move text => .ChangeLink { at, part: .Keyword, text: move text } })
+                link_field(mut v, "name", "Name", "Name", one.name, pt(92.0), film.type_of(13.0), { move text => .ChangeLink { at, part: .Name, text: move text } })
+                link_field(mut v, "address", "Link", "https://\u{2026}{query}", one.url, .Fill, mono(11.5), { move text => .ChangeLink { at, part: .Address, text: move text } })
+                less(mut v, "remove", "Remove ${if one.name == "" { "this quicklink" } else { one.name }}", .RemoveLink(at))
+            }
+            if problem is .Some(text) { info(mut v, "problem", text, true) }
+        }
+    }
+}
+
+priv fn link_field(mut v: ui.View<Msg>, key: str, name: str, hint: str, value: str, wide: ui.Sizing, font: ui.Font, send: |move str| -> Msg) {
+    let well = film.WELL
+    let look = v.style(ui.Style {
+        radius: film.control_radius(24.0), squircle: true, pad: ui.Insets.xy(7.0, 0.0), font, caret_ink: .Some(film.paint(film.INK)), bg: .Some(well.fill())
+        color: .Some(if value == "" { well.white(film.LABEL) } else { film.paint(film.INK) }), border_w: 1.0, border: .Some(well.white(film.HAIRLINE))
+        hover_border: .Some(well.white(film.STRONG)), transition: film.ease()
+    })
+    v.field(key, hint, value, ui.FieldSpec { w: wide, h: pt(24.0), style: look }, { move text => send(move text) })
+    v.describe_label(name)
+}
+
+/// A square button with a minus.
+priv fn less<M: std.Storable>(mut v: ui.View<M>, key: str, name: str, move msg: M) {
+    let look = ui.Style { radius: film.RADIUS_XS, squircle: true, hover_bg: .Some(CARD.white(film.HOVER)), pressed_bg: .Some(CARD.white(film.SELECTED)), transition: film.ease() }
+    let g = v.open_row(key, ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(22.0, 22.0) })
+    film.symbol(mut v, "symbol", "minus", 12.0, CARD, film.SECONDARY)
+    v.end(move g)
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+/// The pages that have a switch here, as `launcher.Page` writes them. The clipboard's stands above and
+/// that of the notes below them.
+priv const PAGES: [(str, str); 7] = [
+    ("page.emoji", "Search Emoji & Symbols"), ("page.files", "Search Files"), ("page.schedule", "My Schedule"), ("page.menu", "Search Menu Items")
+    ("page.windows", "Switch Windows"), ("page.quicklinks", "Search Quicklinks"), ("page.sheets", "Search Sheets")
+]
+
+/// A switch does nothing while what it belongs to is off, and can not be pressed then.
+priv fn State.commands_card(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    let on = p.flag(prefs.LAUNCHER_ENABLED)
+    let answers = on && p.flag(prefs.AI_ENABLED)
+    let row: fn(str, str, bool, bool, mut ui.View<Msg>) = { id, title, is_on, enabled, mut v => film.toggle_row(mut v, id, title, "", is_on, .SetCommand { id: id.clone(), on: !is_on }, enabled) }
+    film.card(mut v, "commands", "Commands", { mut v =>
+        for (id, title) in PAGES { row(id, title, s.memory.is_on(id), on, mut v) }
+        row("notes", "Floating notes", s.memory.is_on("notes"), on, mut v)
+        row("windows.manage", "Window commands in the launcher", s.memory.is_on("windows.manage"), on, mut v)
+        row("utilities", "Timer, generators, ports and text tools", s.memory.is_on("utilities"), on, mut v)
+        row("ai.commands", "AI commands on selected text", s.memory.is_on("ai.commands"), answers, mut v)
+        row("ai.control", "AI can act on this Mac", s.memory.is_on("ai.control"), answers, mut v)
+        // What is kept is whether it asks, so this one is on while that is off.
+        let asks = s.memory.is_on("ai.asks")
+        film.toggle_row(mut v, "ai.asks", "Do everything without asking", "", !asks, .SetCommand { id: "ai.asks", on: !asks }, answers && s.memory.is_on("ai.control"))
+    })
+}
+
+priv fn State.kept_card<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M, recorder: |str, Option<launcher.Combo>, mut ui.View<M>| -> ()) {
+    let kept = s.kept()
+    if kept.is_empty() { return }
+    film.card(mut v, "kept", "Favorites, Aliases and Hot Keys", { mut v =>
+        for one in kept { kept_row(one, mut v, { move m => wrap(move m) }, { id, combo, mut v => recorder(id, combo, mut v) }) }
+        if s.key_note is .Some(text) { film.plain_row(mut v, "note") { mut v => film.words(mut v, "text", text, 11.5, CARD, film.SECONDARY); v.describe_live_polite() } }
+    })
+}
+
+priv fn kept_row<M: std.Storable>(one: Kept, mut v: ui.View<M>, wrap: |move Msg| -> M, recorder: |str, Option<launcher.Combo>, mut ui.View<M>| -> ()) {
+    film.plain_row(mut v, "kept ${one.id}") { mut v =>
+        v.row("names", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let room: f32 = 284.0
+            if one.star {
+                v.row("star", ui.Box { w: .Hug, h: .Hug }) { mut v => film.symbol(mut v, "symbol", "star.fill", 10.0, CARD, film.SECONDARY) }
+                v.describe_label("Favorite")
+                room -= 21.0
+            }
+            if one.alias is .Some(alias) { room -= v.measure_text(alias, mono(11.0)) + 8.0 }
+            let font = film.type_of(13.0)
+            typed(mut v, "title", cut_line(mut v, one.title, font, room), film.paint(film.INK), font)
+            if one.alias is .Some(alias) { typed(mut v, "alias", alias, CARD.ink(film.INK, film.SECONDARY), mono(11.0)); v.describe_label("Alias $alias") }
+        }
+        v.row("controls", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            recorder(one.id, one.combo, mut v)
+            less(mut v, "forget", "Forget the favorite, alias and hot key of ${one.title}", wrap(.ForgetRow(one.id.clone())))
+        }
+    }
+}
+
+priv fn State.off_card(s: State, mut v: ui.View<Msg>) {
+    let off = s.switched_off()
+    if off.is_empty() { return }
+    film.card(mut v, "off", "Switched-Off Commands", { mut v =>
+        for (id, title) in off {
+            film.row(mut v, "off $id", title, "", { mut v => film.button(mut v, "on", "Turn On", CARD, film.ButtonSpec {}, .SetCommand { id: id.clone(), on: true }); v.describe_label("Turn On $title") })
+        }
+    })
+}

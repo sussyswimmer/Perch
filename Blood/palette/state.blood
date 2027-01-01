@@ -1,0 +1,432 @@
+/// What the launcher knows, what can happen to it, and what it asks for.
+namespace palette
+
+/// The answers of the chosen AI model, as the launcher needs them.
+@derive(Eq, Show)
+pub struct Chat {
+    /// The name of who answers. Empty when AI answers are off.
+    pub name: str = ""
+    /// The name with the model, for the bottom of the window.
+    pub source: str = ""
+    /// Something was asked.
+    pub asked: bool = false
+    /// An answer is being written.
+    pub busy: bool = false
+    /// The model is working on the Mac. Hiding the launcher does not end that.
+    pub acting: bool = false
+    /// The last whole answer, or nothing.
+    pub last: str = ""
+    /// The next question belongs to this conversation.
+    pub continuing: bool = false
+}
+
+pub fn Chat.is_on(c: Chat) -> bool { c.name != "" }
+
+/// A key that something else of Perch has.
+@derive(Eq, Show)
+pub struct Taken { pub combo: launcher.Combo, pub title: str }
+
+/// What the rest of Perch gives the launcher with every message. Made new each time.
+pub struct Beside {
+    pub chat: Chat = Chat {}
+    /// The clipboard history is on.
+    pub history: bool = false
+    /// The calculator has a window with sheets.
+    pub sheets: bool = false
+    pub film: bool = false
+    pub undo: bool = false
+    pub swoop: bool = false
+    /// The places a window can go to, `feature.X` for the rest, and commands that others add.
+    pub places: Vec<launcher.Feature> = []
+    pub features: Vec<launcher.Feature> = []
+    pub more: Vec<launcher.QuickCommand> = []
+    /// Bundle ids of apps that "Quit All Apps" leaves alone.
+    pub keep: Vec<str> = []
+    /// The process numbers of Perch itself, and of the app whose menus are in the menu bar.
+    pub me: i32 = 0
+    pub menus: i32 = 0
+    /// Perch has Accessibility.
+    pub trusted: bool = false
+    pub keyboard: launcher.Keyboard = launcher.Keyboard.us()
+    /// The keys macOS holds for itself now.
+    pub held: Vec<launcher.Combo> = []
+    /// The keys the rest of Perch has. Not those the launcher asked for.
+    pub others: Vec<Taken> = []
+}
+
+/// Long lists of others. Sent in answer to `Ask.Lists`, and when one changes while the launcher shows.
+pub struct Lists {
+    pub clips: Vec<launcher.Clip> = []
+    pub notes: Vec<launcher.Note> = []
+    pub sheets: Vec<launcher.Sheet> = []
+}
+
+/// A key that was pressed while the launcher has the keys.
+@derive(Eq, Show)
+pub struct Key {
+    pub code: u32
+    /// `launcher.COMMAND` and the like.
+    pub mods: u32 = 0
+    /// What the key writes, or nothing.
+    pub text: str = ""
+    /// An input method is in the middle of a word: every key is its own.
+    pub composing: bool = false
+}
+
+/// Words that are asked for in the search bar.
+@derive(Eq, Show)
+pub enum Wanted { Alias(str), Words(launcher.Shortcut) }
+
+@derive(Eq, Show)
+pub struct Prompting {
+    pub prompt: launcher.Prompt
+    pub wanted: Wanted
+    /// What was in the search bar before.
+    pub before: str
+}
+
+@derive(Eq, Show)
+pub struct Filling {
+    pub form: launcher.Form
+    pub editing: Option<launcher.Shortcut> = .None
+}
+
+/// The list of actions over the window.
+@derive(Eq, Show)
+pub struct Panel { pub filter: str = "", pub at: u64 = 0 }
+
+/// A row waits for its hot key.
+@derive(Eq, Show)
+pub struct Recording { pub id: str, pub title: str }
+
+/// A line at the bottom of the window, until then.
+@derive(Eq, Show)
+pub struct Toast { pub text: str, pub until: f64 }
+
+/// Something to be asked for at a later time.
+pub struct Later { pub at: f64, pub ask: Ask }
+
+/// A hot key that was just given, until the system had its say.
+@derive(Eq, Show)
+pub struct NewKey { pub id: str, pub combo: launcher.Combo, pub before: Option<launcher.Combo> }
+
+pub struct State {
+    // Kept between starts
+    pub memory: launcher.Memory = launcher.Memory.new()
+    pub links: Vec<launcher.Shortcut> = []
+    pub rates: launcher.Rates = launcher.Rates.new()
+
+    // Lists
+    /// The commands and apps that can be found now, those that are switched off left out.
+    pub pool: launcher.Pool = launcher.Pool { entries: [], apps: [], running: [] }
+    /// Every command, those that are switched off too.
+    pub every: Vec<launcher.Entry> = []
+    pub commands: Vec<launcher.QuickCommand> = []
+    pub apps_at: f64 = 0.0
+    pub emoji: Vec<launcher.Emoji> = []
+    pub reads_emoji: bool = false
+    pub lists: Lists = Lists {}
+    pub schedule: launcher.Schedule = launcher.Schedule.new()
+    pub menus: Vec<launcher.MenuEntry> = []
+    pub windows: Vec<launcher.Window> = []
+    pub ports: Vec<launcher.Port> = []
+    pub ports_at: f64 = 0.0
+    /// Paths of quicklinks that were looked for, and those that are there.
+    pub looked: Vec<str> = []
+    pub there: Vec<str> = []
+
+    // The window
+    pub shown: bool = false
+    /// The Mac half gave the window its look, so it can be seen.
+    pub dressed: bool = false
+    /// Where the window opened, in AppKit's system.
+    pub frame: place.Rect = place.Rect {}
+    /// Grows each time the search field has to take the keys.
+    pub focus: u64 = 0
+    /// Grows each time the field lost the cursor to a click. Apart from `focus`, which also brings the
+    /// window to the front: a window that lost the keys to another one must not take them back.
+    pub cursor: u64 = 0
+    /// How far the list is scrolled, and the list of actions.
+    pub slid: f32 = 0.0
+    pub actions_slid: f32 = 0.0
+    /// The app that was in front, where things are pasted.
+    pub front: Option<world.App> = .None
+    pub page: Option<launcher.Page> = .None
+    pub query: str = ""
+    pub rows: Vec<launcher.Row> = []
+    pub at: u64 = 0
+    pub filter: launcher.ClipFilter = .Recent
+    pub files: Vec<launcher.Row> = []
+    /// The page waits for its list.
+    pub loading: bool = false
+    pub prompt: Option<Prompting> = .None
+    pub form: Option<Filling> = .None
+    pub panel: Option<Panel> = .None
+    pub recording: Option<Recording> = .None
+    pub toast: Option<Toast> = .None
+    pub chatting: bool = false
+    /// Until when the button says that the answer was copied.
+    pub copied_until: f64 = 0.0
+    pub facts: Option<Facts> = .None
+    /// The file `facts` are about, or were asked for.
+    pub facts_for: str = ""
+    /// What is in that file, as a picture.
+    pub glance: Option<world.Held> = .None
+
+    // What is under way
+    /// The number of the last search for files, and when the next one starts. 0: none waits.
+    pub search: u64 = 0
+    pub search_at: f64 = 0.0
+    pub answer: Option<launcher.Answer> = .None
+    pub answer_for: str = ""
+    pub later: Vec<Later> = []
+    /// The key that opens the launcher now, or nothing while it is off.
+    pub combo: Option<launcher.Combo> = .None
+    pub keys_sent: Vec<HotKey> = []
+    pub new_key: Option<NewKey> = .None
+    /// What was said about the last hot key, for Settings.
+    pub key_note: Option<str> = .None
+    /// A form or a link waits for the answer of `Act.LookAt`.
+    pub after_look: Option<AfterLook> = .None
+    /// The path it waits for. An answer about others changes nothing for it.
+    pub looks_for: str = ""
+
+    /// The tab or the page of the panel in the menu bar that can be seen.
+    pub panel_tab: Option<str> = .None
+    pub tasks: Tasks = Tasks {}
+    pub tools: Tools = Tools {}
+}
+
+@derive(Eq, Show)
+pub enum AfterLook {
+    Submit
+    Link { link: launcher.Shortcut, words: str, copied: str, answer: Option<u64> }
+}
+
+/// A hot key the launcher wants. Its press comes back as `Msg.Hotkey(id)`.
+@derive(Eq, Show)
+pub struct HotKey { pub id: str, pub combo: launcher.Combo, pub title: str }
+
+/// The name of the key that opens the launcher, and what the names of the keys of rows start with.
+pub const LAUNCHER_KEY: str = "launcher"
+pub const ROW_KEY: str = "launcheritem."
+
+pub enum Msg {
+    News(world.News)
+    /// Something that waited may be due. Only while `s.is_waiting()`.
+    Tick
+    Lists(Lists)
+    /// Something in `Beside` changed: the answer grew, a part was switched.
+    Changed
+
+    // The window
+    Toggle
+    Show
+    Hide
+    /// The window has its look and its place.
+    Dressed
+    /// The list, or the list of actions, was scrolled to there.
+    Slide(f32)
+    SlideActions(f32)
+    /// Another part of Perch opens a page by its name, or the root with a text.
+    OpenNamed { page: str, text: str }
+    /// Another window took the keys.
+    KeysLost
+    Key(Key)
+    Typed(str)
+    /// The field lost the cursor. It gets it back, so that the next key still goes to the list.
+    LostCursor
+    FieldTyped { id: str, text: str }
+    /// The button at the left of the search bar: one step out, whatever is typed.
+    Back
+    /// Takes away what is typed, then the page, then the launcher.
+    Escape
+    Tab
+    /// A row was clicked.
+    Pick(u64)
+    Select(u64)
+    Step { back: bool }
+    Across { down: bool }
+    /// The button with the name of the first action.
+    First
+    TogglePanel
+    ClosePanel
+    PanelStep { back: bool }
+    PanelFilter(str)
+    Do(launcher.Deed)
+    Perform(launcher.Row)
+    /// Another part of Perch runs a quick command by its id, "volumeup" or "lock", also while the
+    /// launcher is switched off. What cannot be undone is asked first. An id nobody knows does nothing.
+    Run(str)
+    Submit
+    Settings
+    CopyAnswer
+    PasteAnswer
+    Continue
+    Send
+    StopAnswer
+    Recorded(launcher.Combo)
+    StopRecording
+    /// A key that does nothing here, and one that must not do anything else.
+    Beep
+    Nothing
+
+    /// The tab or the page of the panel that can be seen now, or nothing. The same one twice is no news.
+    PanelTab(Option<str>)
+
+    // Hot keys
+    Hotkey(str)
+    /// The system did not give this key.
+    KeyRefused(str)
+    /// The keys macOS holds changed.
+    SystemKeys
+
+    // Questions
+    Confirmed { command: str, pids: Vec<i32>, answer: Option<u64> }
+    Declined { command: str, answer: u64 }
+    PortConfirmed { port: i64, pid: i32 }
+    ClipsConfirmed
+    KeyboardSettings
+
+    // Settings
+    Guide
+    SetCommand { id: str, on: bool }
+    AddLink
+    ChangeLink { at: u64, part: LinkPart, text: str }
+    RemoveLink(u64)
+    StandardLinks
+    KeyRow { id: str, combo: Option<launcher.Combo> }
+    ForgetRow(str)
+
+    // For an AI model that works on the Mac
+    RunNamed { id: u64, name: str, asks: bool }
+    OpenNamedApp { id: u64, name: str }
+
+    // Answers of the Mac
+    Apps(Vec<launcher.App>)
+    Emojis(Vec<launcher.Emoji>)
+    Files { id: u64, paths: Vec<str> }
+    Menus { pid: i32, entries: Vec<launcher.MenuEntry> }
+    Windows(Vec<launcher.Window>)
+    Calendars { access: launcher.Access, force: bool }
+    CalendarAsked(launcher.Access)
+    /// The calendars changed in another app.
+    CalendarChanged
+    Events(Vec<launcher.CalendarEvent>)
+    PortList(str)
+    Sums { text: str, sum: Option<launcher.Sum>, dated: Option<launcher.Sum> }
+    Answered { typed: str, answer: Option<launcher.Answer> }
+    Facts(Facts)
+    Glanced { path: str, held: world.Held }
+    Rates(Option<str>)
+    There { asked: Vec<str>, found: Vec<str> }
+    Copied { why: Why, text: str }
+    Selected { command: launcher.AskCommand, text: Option<str> }
+    /// The clipboard has this count after something of Perch's own was put on it.
+    Wrote(i64)
+    ToolDone(launcher.Done)
+    Trashed { path: str, moved: bool }
+    ScriptFailed(str)
+    LockFailed
+    WiFi(Option<bool>)
+    Bluetooth(Option<bool>)
+    Ejected { count: u64, failed: Vec<str> }
+    HiddenFiles(bool)
+    DesktopFailed
+
+    Task(TaskMsg)
+    /// The button at the end of a process: the ways to end it.
+    StopMenu(i32)
+    Tool(ToolMsg)
+}
+
+@derive(Copy, Eq, Show)
+pub enum LinkPart { Keyword, Name, Address }
+
+/// What the launcher asks of the rest of Perch.
+pub enum Ask {
+    Shared(world.Ask)
+    /// A question over everything. With `quiet` Return alone does not press the first answer.
+    Question { ask: film.Question<Msg>, quiet: bool }
+    /// A list of choices at the pointer.
+    Menu(Vec<film.Entry<Msg>>)
+    Act(Act)
+    /// What the calculator makes of a text: `.Sums`.
+    Sum { text: str }
+    /// The lists of clips, notes and sheets: `.Lists`.
+    Lists
+    Clip(ClipAsk)
+    Note(NoteAsk)
+    Sheet(SheetAsk)
+    Chat(ChatAsk)
+    /// These are all the keys whose id starts with `head`, in the place of those before.
+    Keys { head: str, keys: Vec<HotKey> }
+    /// While a key is recorded, no hot key of Perch may fire.
+    PauseKeys(bool)
+    /// Starts a countdown in the timer, in the place of one that runs. The timer tells it, with the
+    /// time as `spoken`, or that a focus session has the timer to itself.
+    Countdown { seconds: i64, spoken: str }
+    Swoop(SwoopAsk)
+    Film
+    /// One of the commands in `Beside.more`, by its id. `front` are the processes that were in front
+    /// before its question.
+    Command { id: str, front: Vec<i32> }
+    /// The answer for `.RunNamed` and `.OpenNamedApp`.
+    Did { id: u64, outcome: launcher.Outcome }
+}
+
+@derive(Eq, Show)
+pub enum ClipAsk {
+    /// Into the app in front, or only copied with a notice.
+    Copy { id: str, paste: bool }
+    Pin(str)
+    Delete(str)
+    /// The question was answered.
+    Clear
+    TurnOn
+    /// Writes the text into the app in front, or copies it with a notice.
+    Insert(str)
+}
+
+@derive(Eq, Show)
+pub enum NoteAsk { Show(str), Delete(str) }
+
+@derive(Eq, Show)
+pub enum SheetAsk { Open, New, Show(str) }
+
+@derive(Eq, Show)
+pub enum ChatAsk {
+    /// The launcher shows, or is gone.
+    Opened, Closed
+    /// A new conversation begins.
+    Ask(str)
+    /// About text of another app: no tools.
+    AskAbout(str)
+    Send(str)
+    Continue, Stop, Forget, Undo
+}
+
+@derive(Eq, Show)
+pub enum SwoopAsk { Ask, Query(str), Stop }
+
+/// True while something waits for its time, and `Msg.Tick` has to come about every 50 milliseconds.
+/// The looks at the clipboard have a slower clock of their own.
+pub fn State.is_waiting(s: State) -> bool {
+    !s.later.is_empty() || s.search_at > 0.0 || s.toast is .Some(_) || s.copied_until > 0.0 || s.tasks.is_waiting()
+}
+
+/// When this grew, the field `field_id` has to take the keys.
+pub fn State.field_calls(s: State) -> u64 { s.focus + s.cursor }
+
+/// The row that is picked.
+pub fn State.picked(s: State) -> Option<launcher.Row> { if s.at < s.rows.len() { .Some(s.rows[s.at].clone()) } else { .None } }
+
+/// The typed text without the space around it.
+fn State.typed(s: State) -> str { launcher.trim(s.query) }
+
+fn act(mut out: Vec<Ask>, move a: Act) { out.push(.Act(move a)) }
+fn shared(mut out: Vec<Ask>, move a: world.Ask) { out.push(.Shared(move a)) }
+
+fn has(list: [str], one: str) -> bool { list.any({ x => x == one }) }
+fn place_of(text: str, part: str) -> Option<u64> { .Some(std.text.find(text, part) catch { _ => return .None }) }
+fn last_place_of(text: str, part: str) -> Option<u64> { .Some(std.text.rfind(text, part) catch { _ => return .None }) }

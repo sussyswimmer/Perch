@@ -1,0 +1,312 @@
+/// What the window shows, as data. The views draw this and add nothing of their own.
+namespace palette
+
+/// Keys with a word beside them.
+@derive(Eq, Show)
+pub struct Hint { pub text: str, pub keys: Vec<str> }
+
+/// The search bar.
+@derive(Eq, Show)
+pub struct Bar {
+    /// A button "Back" (tip "Back  esc") in the place of Perch's mark.
+    pub back: bool
+    /// The title and the symbol of what is asked for, before the field.
+    pub asks: Option<(str, str)> = .None
+    /// False while a form shows.
+    pub field: bool = true
+    pub placeholder: str = ""
+    pub hint: Option<Hint> = .None
+    /// The button for the kinds of clips: its text. It does `.Do(.NextFilter)`, tip "⌘P shows another kind".
+    pub filter: Option<str> = .None
+    /// The kind for who cannot see it: "Kind of clip: Code".
+    pub filter_label: str = ""
+}
+
+/// What is under the search bar.
+@derive(Eq, Show)
+pub enum Body {
+    /// The conversation, drawn by who keeps it.
+    Chat
+    Form(launcher.Form)
+    Empty { title: str, detail: str, loading: bool }
+    /// Emoji in groups.
+    Grid(Vec<Group>)
+    /// A narrow list with a detail beside it, or a list alone.
+    List { split: bool }
+}
+
+/// Emoji under one name: `count` rows from `first` on.
+@derive(Eq, Show)
+pub struct Group { pub title: str, pub first: u64, pub count: u64 }
+
+/// One row of the list.
+@derive(Eq, Show)
+pub struct Line {
+    pub id: str
+    /// The name over the row, when a group begins with it.
+    pub head: Option<str> = .None
+    pub icon: launcher.Icon
+    pub title: str
+    pub detail: str = ""
+    pub alias: Option<str> = .None
+    pub star: bool = false
+    /// Its hot key, written out.
+    pub key: str = ""
+    /// ⌘ with this digit runs it.
+    pub number: Option<u64> = .None
+    pub kind: str = ""
+    pub running: bool = false
+    pub picked: bool = false
+    pub label: str
+    /// A sum or a conversion, drawn as a tall row: what was asked, the answer, and what is under it.
+    pub answer: Option<(str, str, str)> = .None
+}
+
+/// The left end of the bottom bar.
+@derive(Eq, Show)
+pub enum Place {
+    Toast(str)
+    /// A symbol, a name, and something fainter after it.
+    Here { symbol: str, title: str, more: str }
+    /// Perch's mark, a button "Launcher Settings" for `.Settings`.
+    Mark
+}
+
+@derive(Eq, Show)
+pub struct Button { pub title: str, pub keys: Vec<str> = [], pub strong: bool = false, pub does: Press }
+
+/// What a button of the bottom bar does: `Press.msg`.
+@derive(Copy, Eq, Show)
+pub enum Press { Stop, Send, PasteAnswer, CopyAnswer, Continue, Submit, First, Actions }
+
+pub fn Press.msg(x: Press) -> Msg {
+    match x {
+        .Stop => .StopAnswer
+        .Send => .Send
+        .PasteAnswer => .PasteAnswer
+        .CopyAnswer => .CopyAnswer
+        .Continue => .Continue
+        .Submit => .Submit
+        .First => .First
+        .Actions => .TogglePanel
+    }
+}
+
+/// The list of actions over the window.
+@derive(Eq, Show)
+pub struct Actions {
+    /// The title of the picked row, or nothing.
+    pub title: Option<str>
+    pub list: Vec<launcher.Action>
+    pub at: u64
+    pub filter: str
+}
+
+/// What the page shows beside its list.
+@derive(Eq, Show)
+pub enum Detail {
+    Nothing
+    /// Drawn by who keeps the clips, from its id.
+    Clip(str)
+    /// A large picture of the file, then the facts.
+    File { path: str, facts: Vec<(str, str)> }
+    /// `call` is the host of the video call.
+    Event { title: str, time: str, call: Option<str>, notes: str, facts: Vec<(str, str)> }
+    Note { text: str, facts: Vec<(str, str)> }
+}
+
+/// The most letters of a note that are drawn.
+priv const LONGEST: u64 = 12_000
+
+pub fn State.bar(s: State, b: Beside) -> Bar {
+    let bar = Bar { back: s.page is .Some(_) || s.chatting || s.form is .Some(_) || s.prompt is .Some(_), field: s.form is .None, placeholder: s.placeholder(b) }
+    if s.chatting || s.form is .Some(_) { return bar }
+    if s.prompt is .Some(asked) {
+        bar.asks = .Some((asked.prompt.title.clone(), asked.prompt.symbol.clone()))
+        bar.hint = .Some(Hint { text: asked.prompt.verb.clone(), keys: ["↩"] })
+    } else if s.page == Option.Some(launcher.Page.Clipboard) {
+        bar.filter = .Some(if s.filter == launcher.ClipFilter.Recent { "All Types" } else { s.filter.title() })
+        bar.filter_label = "Kind of clip: ${s.filter.title()}"
+    } else if s.page is .None && b.chat.is_on() && !s.query.starts_with("?") {
+        bar.hint = .Some(Hint { text: "Ask ${b.chat.name}", keys: ["⇥"] })
+    }
+    bar
+}
+
+priv fn State.placeholder(s: State, b: Beside) -> str {
+    if s.prompt is .Some(asked) { return asked.prompt.placeholder.clone() }
+    if s.chatting {
+        if !b.chat.asked { return "Ask ${b.chat.name} anything" }
+        return if b.chat.continuing { "Reply to ${b.chat.name}" } else { "Ask something else" }
+    }
+    if s.page is .Some(page) { return page.info().placeholder.clone() }
+    "Search for apps or commands…"
+}
+
+pub fn State.body(s: State, b: Beside, w: world.World) -> Body {
+    if s.chatting { return .Chat }
+    if s.form is .Some(filling) { return .Form(filling.form.clone()) }
+    if s.rows.is_empty() {
+        let note = launcher.empty_note(s.scene(b, w))
+        return .Empty { title: note.title, detail: note.detail, loading: s.loading }
+    }
+    if s.page is .Some(page) {
+        if page == .Emoji { return .Grid(s.groups()) }
+        return .List { split: page.info().split }
+    }
+    .List { split: false }
+}
+
+priv fn State.groups(s: State) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for i in 0..s.rows.len() {
+        let n = out.len()
+        if n > 0 && out[n - 1].title == s.rows[i].section { out[n - 1].count += 1 } else { out.push(Group { title: s.rows[i].section.clone(), first: i, count: 1 }) }
+    }
+    out
+}
+
+/// Every row of the list. `split` leaves out what has no room there.
+pub fn State.lines(s: State, b: Beside, split: bool) -> Vec<Line> {
+    let root = s.page is .None
+    let quick = if root && s.query == "" { launcher.quick_rows(s.pool) } else { [] }
+    let out: Vec<Line> = []
+    for i in 0..s.rows.len() {
+        let r = s.rows[i].clone()
+        let begins = i == 0 || s.rows[i - 1].section != r.section
+        let told = r.detail != "" && r.detail != r.title && r.detail != r.kind && !split
+        let key: Option<launcher.Combo> = if root { s.memory.hotkeys.get_cloned(r.id) } else { .None }
+        let answer: Option<(str, str, str)> = if r.target is .Answer(a) { .Some((s.typed(), a.text.clone(), a.detail.clone())) } else { .None }
+        out.push(Line {
+            id: r.id.clone(), head: if begins { .Some(r.section.clone()) } else { .None }, icon: r.icon.clone(), title: r.title.clone()
+            detail: if told { r.detail.clone() } else { "" }
+            alias: if root { s.memory.aliases.get_cloned(r.id) } else { .None }
+            star: root && r.section != "Favorites" && s.memory.is_favorite(r.id)
+            key: if key is .Some(c) { c.display(b.keyboard) } else { "" }
+            number: launcher.quick_number(quick, r.id), kind: r.kind.clone(), running: r.running, picked: i == s.at
+            label: if answer is .Some(a) { "${s.query} is ${a.1}" } else { "${r.title}${after_comma(r.kind)}${after_comma(r.detail)}" }, answer
+        })
+    }
+    out
+}
+
+priv fn after_comma(text: str) -> str { if text == "" { "" } else { ", ${text}" } }
+
+/// The bottom bar, from its left end.
+pub fn State.place(s: State, b: Beside) -> Place {
+    if s.toast is .Some(t) { return .Toast(t.text.clone()) }
+    if s.chatting { return .Here { symbol: "sparkles", title: "AI Chat", more: b.chat.source.clone() } }
+    if s.form is .Some(f) { return .Here { symbol: f.form.symbol.clone(), title: f.form.title.clone(), more: "" } }
+    let Some(page) = s.page else { return .Mark }
+    let info = page.info()
+    let title = if page == .Emoji && s.picked() is .Some(row) { "${info.title} – ${row.title}" } else { info.title.clone() }
+    .Here { symbol: info.symbol.clone(), title, more: "" }
+}
+
+/// The buttons at the right end of the bottom bar.
+pub fn State.buttons(s: State, b: Beside, w: world.World) -> Vec<Button> {
+    if s.chatting {
+        if b.chat.busy { return [Button { title: "Stop", strong: true, does: .Stop }] }
+        let typed = s.typed() != ""
+        let out: Vec<Button> = []
+        out.push(if typed || b.chat.last == "" { Button { title: "Ask", keys: ["↩"], strong: typed, does: .Send } } else { Button { title: "Paste Answer", keys: ["⌘", "↩"], strong: true, does: .PasteAnswer } })
+        if b.chat.last != "" {
+            out.push(Button { title: if s.copied_until > 0.0 { "Copied" } else { "Copy" }, does: .CopyAnswer })
+            out.push(Button { title: if b.chat.continuing { "In Chat" } else { "Continue in Chat" }, does: .Continue })
+        }
+        return out
+    }
+    if s.form is .Some(f) { return [Button { title: f.form.submit.clone(), keys: ["⌘", "↩"], strong: true, does: .Submit }] }
+    if s.prompt is .Some(_) { return [] }
+    let out: Vec<Button> = []
+    if launcher.return_action(s.actions(b, w)) is .Some(a) { out.push(Button { title: a.title.clone(), keys: ["↩"], strong: true, does: .First }) }
+    out.push(Button { title: "Actions", keys: ["⌘", "K"], strong: s.panel is .Some(_), does: .Actions })
+    out
+}
+
+/// The list of actions, while it is open.
+pub fn State.action_list(s: State, b: Beside, w: world.World) -> Option<Actions> {
+    let panel = s.panel.clone()?
+    let title: Option<str> = if s.picked() is .Some(row) { .Some(row.title.clone()) } else { .None }
+    .Some(Actions { title, list: launcher.matching_actions(s.actions(b, w), panel.filter), at: panel.at, filter: panel.filter })
+}
+
+/// The card over the list while a row waits for its hot key, or nothing.
+pub fn State.recording_text(s: State) -> Option<str> { if s.recording is .Some(r) { .Some("Press the hot key for “${r.title}”") } else { .None } }
+
+/// What the page shows beside its list, for the row that is picked. Facts come as name and value.
+pub fn State.detail(s: State, w: world.World) -> Detail {
+    let Some(row) = s.picked() else { return .Nothing }
+    match row.target {
+        .Clip(clip) => .Clip(clip.id.clone())
+        .Open(path) => {
+            let known = if s.facts is .Some(f) && f.path == path { f.clone() } else { Facts { path: path.clone() } }
+            .File { path: path.clone(), facts: filled([
+                ("Name", launcher.file_name(path)), ("Where", launcher.place_in(path, w.home)), ("Kind", known.kind), ("Size", known.size), ("Created", known.created), ("Changed", known.changed)
+            ]) }
+        }
+        .Event(event) => {
+            let call: Option<str> = if event.link is .Some(link) { .Some(host_of(launcher.lower(link))) } else { .None }
+            .Event {
+                title: event.title.clone(), time: "${launcher.day_name(w.here, event.start)}, ${launcher.when(w.here, event)}", call, notes: event.notes.clone()
+                facts: filled([("Calendar", event.calendar.clone()), ("Place", launcher.swapped(event.place, "\n", ", "))])
+            }
+        }
+        .Note(id) => {
+            for n in s.lists.notes {
+                if n.id != id { continue }
+                let changed = almanac.date_text(n.date, w.here.zone, w.here.dates, w.here.dates.both)
+                return .Note { text: launcher.first(n.text, LONGEST), facts: filled([("Changed", changed), ("Characters", "${launcher.count(n.text)}")]) }
+            }
+            .Nothing
+        }
+        _ => .Nothing
+    }
+}
+
+priv fn filled(facts: [(str, str)]) -> Vec<(str, str)> { [(f.0.clone(), f.1.clone()) for f in facts if f.1 != ""] }
+
+// The settings of the launcher
+
+/// What is said under the switch about the keys.
+@derive(Copy, Eq, Show)
+pub enum KeyState {
+    /// "Opens with ⌘ Space"
+    Ours
+    /// A warning "Spotlight has ⌘ Space, so this opens with ⌥ Space", a button "Hand Over ⌘ Space…" for `.Guide`.
+    Spotlight
+    /// A warning "Spotlight’s ⌘ Space is off in System Settings", a button "Open Keyboard Settings" for `.KeyboardSettings`.
+    Free
+    Nothing
+}
+
+pub fn State.key_state(s: State, b: Beside, p: prefs.Table) -> KeyState {
+    let held = b.held.any({ c => c == launcher.SPOTLIGHT })
+    if p.flag(prefs.LAUNCHER_ENABLED) { return if s.combo == Option.Some(launcher.SPOTLIGHT) { .Ours } else { .Spotlight } }
+    if held { .Nothing } else { .Free }
+}
+
+/// A row that has a star, an alias or a hot key.
+@derive(Eq, Show)
+pub struct Kept { pub id: str, pub title: str, pub star: bool, pub alias: Option<str>, pub combo: Option<launcher.Combo> }
+
+/// Everything with a star, an alias or a hot key, by its title.
+pub fn State.kept(s: State) -> Vec<Kept> {
+    let ids = s.memory.favorites.clone()
+    for (id, _) in s.memory.aliases.entries_cloned() { if !ids.contains(id) { ids.push(id.clone()) } }
+    for (id, _) in s.memory.hotkeys.entries_cloned() { if !ids.contains(id) { ids.push(id.clone()) } }
+    let out = [Kept { id: id.clone(), title: s.title_of(id), star: s.memory.is_favorite(id), alias: s.memory.aliases.get_cloned(id), combo: s.memory.hotkeys.get_cloned(id) } for id in ids]
+    out.sort_by({ a, b => a.title.cmp(b.title) })
+    out
+}
+
+priv const HEADS: [str; 6] = ["cmd.", "act.", "link.", "tile.", "feature.", "ai."]
+/// These have a switch of their own.
+priv const SWITCHES: [str; 4] = ["ai.commands", "ai.control", "ai.asks", "ai.noask"]
+
+/// The single commands that are switched off: id and title. "Turn On" is `.SetCommand { id, on: true }`.
+pub fn State.switched_off(s: State) -> Vec<(str, str)> {
+    let ids = [id.clone() for id in s.memory.disabled if HEADS.any({ h => id.starts_with(h) }) && !has(SWITCHES, id)]
+    ids.sort()
+    [(id.clone(), s.title_of(id)) for id in ids]
+}

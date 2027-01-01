@@ -1,0 +1,198 @@
+/// Three pages of the panel in the menu bar: the processes, the ports and the disk images.
+namespace palette
+
+/// What a page has across: the panel's 360 less 12 on each side.
+pub const PANEL_PAGE: f32 = 336.0
+priv const PLATE: film.Ground = film.RAISED
+/// A reading that is high is brighter.
+priv const WARN: f64 = 0.86
+/// Part of one core from which a process is called busy.
+priv const BUSY: f64 = 0.8
+/// The bytes of a megabyte and of a gigabyte, as in the gauges of the panel.
+priv const MB: f64 = 1048576.0
+priv const GB: f64 = 1073741824.0
+
+/// "processes", "ports" or "images", as high as it needs to be. The panel scrolls it. `switch_card` draws the
+/// switch of a feature as a card of the panel, by its id.
+pub fn panel_page<M: std.Storable>(name: str, s: State, mut v: ui.View<M>, wrap: |move Msg| -> M, switch_card: |str, mut ui.View<M>| -> ()) {
+    v.col(name, ui.Box { w: pt(PANEL_PAGE), h: .Hug, gap: 12.0 }) { mut v =>
+        match name {
+            "processes" => v.scope("page", { move m => wrap(move m) }, { mut v => processes_page(s.tasks, mut v) })
+            "ports" => v.scope("page", { move m => wrap(move m) }, { mut v => ports_page(s.tasks, mut v) })
+            "images" => {
+                v.scope("page", { move m => wrap(move m) }, { mut v => images_page(s.tools, mut v) })
+                switch_card("tool.dmgInstall", mut v)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What the page wants to be tall. The panel's window gets its size before anything in it is laid out. How
+/// often a note breaks into lines is a guess; the panel scrolls what is left over.
+pub fn panel_page_height(name: str, s: State) -> f64 {
+    match name {
+        "processes" => 32.0 + note_high(s.tasks.note) + 12.0 + card_high(std.num.min(s.tasks.found().len(), DRAWN), 36.0)
+        "ports" => note_high(s.tasks.note) + HEADING + card_high(s.tasks.ports.len(), 38.0)
+        "images" => {
+            let rows = s.tools.images.len().to_f64()
+            let card = if rows == 0.0 { 34.0 } else { 20.0 + rows * 24.0 + (rows - 1.0) * 9.0 }
+            HEADING + card + note_high(s.tools.image_note) + 12.0 + SWITCH_CARD
+        }
+        _ => 0.0
+    }
+}
+
+/// A heading and the room under it. The card of a switch.
+priv const HEADING: f64 = 22.0
+priv const SWITCH_CARD: f64 = 50.0
+
+/// A note and the room between it and what is next to it.
+priv fn note_high(note: Option<str>) -> f64 {
+    let .Some(text) = note else { return 0.0 }
+    12.0 + 14.0 * std.num.max((launcher.count(text).to_f64() * 5.6 / 310.0).ceil(), 1.0)
+}
+
+priv fn card_high(rows: u64, row: f64) -> f64 { if rows == 0 { 34.0 } else { 8.0 + rows.to_f64() * (row + 2.0) - 2.0 } }
+
+priv fn processes_page(t: Tasks, mut v: ui.View<Msg>) {
+    let well = film.WELL
+    v.row("search", ui.Box { w: .Fill, h: pt(32.0), gap: 7.0, align: .Center, style: v.style(film.pane_style(well, film.RADIUS_M, ui.Insets.xy(10.0, 0.0))) }) { mut v =>
+        film.symbol(mut v, "symbol", "magnifyingglass", 11.0, well, film.LABEL)
+        v.decorative()
+        film.field(mut v, "field", "Find a process by name or number", "Find a process by name or number", t.query, film.FieldSpec { height: 30.0, size: 13.0, bare: true }, { move text => .Task(.Typed(move text)) })
+    }
+    if t.note is .Some(text) { note_line(mut v, "note", text) }
+    let found = t.found()
+    plate(mut v, "list") { mut v =>
+        if found.is_empty() { empty(mut v, if t.loading { "Reading\u{2026}" } else { "Nothing has that name." }) }
+        for p in found[0..std.num.min(DRAWN, found.len())] { process_row(p, mut v) }
+    }
+}
+
+priv fn process_row(p: Process, mut v: ui.View<Msg>) {
+    let load = "${(p.load * 100.0).round().to_i64()}%"
+    let figures = ui.Font { tabular_digits: true, ..film.type_of(12.0, .Semibold) }
+    let room = PANEL_PAGE - 24.0 - 22.0 - 20.0 - v.measure_text(load, figures)
+    v.row("process ${p.id}", ui.Box { w: .Fill, h: pt(36.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            let font = film.type_of(13.0, .Medium)
+            typed(mut v, "name", cut_line(mut v, p.name, font, room), film.paint(film.INK), font)
+            film.words(mut v, "more", "No. ${p.id}  \u{b7}  ${memory_text(p.memory.to_f64())}", 11.0, PLATE, film.LABEL)
+        }
+        typed(mut v, "load", load, PLATE.white(if p.load >= BUSY { WARN } else { film.SECONDARY }), figures)
+        let look = ui.Style { radius: film.RADIUS_S, squircle: true, hover_bg: .Some(PLATE.white(film.HOVER)), pressed_bg: .Some(PLATE.white(film.SELECTED)), transition: film.ease() }
+        v.row("stop", ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(22.0, 22.0) }) { mut v => film.symbol(mut v, "symbol", "ellipsis.circle", 13.0, PLATE, film.SECONDARY) }
+        v.on_click(.StopMenu(p.id))
+        v.describe_label("Stop ${p.name}")
+    }
+}
+
+/// How a process can be ended. Nothing here asks again, as in the menu of the Mac app.
+fn stop_menu(id: i32) -> Vec<film.Entry<Msg>> {
+    [
+        film.item("Quit", .Task(.Quit(id)))
+        film.item("Force Quit", .Task(.ForceQuit(id)))
+        film.item("Force Quit with What It Started", .Task(.ForceQuitTree(id)))
+        .Line
+        film.item("Quit and Open Again", .Task(.Restart(id)))
+    ]
+}
+
+fn memory_text(bytes: f64) -> str {
+    let gb = bytes / GB
+    if gb >= 100.0 { return "${gb.round().to_i64()} GB" }
+    if gb >= 1.0 {
+        let tenths = (gb * 10.0).round().to_i64()
+        return "${tenths / 10}.${tenths % 10} GB"
+    }
+    "${(bytes / MB).round().to_i64()} MB"
+}
+
+priv fn ports_page(t: Tasks, mut v: ui.View<Msg>) {
+    if t.note is .Some(text) { note_line(mut v, "note", text) }
+    section(mut v, "listening", "Listening") { mut v =>
+        plate(mut v, "list") { mut v =>
+            if t.ports.is_empty() { empty(mut v, if t.loading { "Reading\u{2026}" } else { "No open ports" }) }
+            for p in t.ports { port_row(p, mut v) }
+        }
+    }
+}
+
+priv fn port_row(p: launcher.Port, mut v: ui.View<Msg>) {
+    let open = p.address == "*"
+    v.row("port ${p.port} ${p.pid}", ui.Box { w: .Fill, h: pt(38.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.row("number", ui.Box { w: pt(52.0), h: .Hug }) { mut v => typed(mut v, "text", "${p.port}", film.paint(film.INK), ui.Font { tabular_digits: true, ..film.type_of(13.0, .Semibold) }) }
+        v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            let font = film.type_of(13.0, .Medium)
+            typed(mut v, "name", cut_line(mut v, p.command, font, PANEL_PAGE - 24.0 - 52.0 - 8.0 - 60.0), film.paint(film.INK), font)
+            typed(mut v, "reach", if open { "Open to the network" } else { "This Mac only" }, PLATE.white(if open { WARN } else { film.LABEL }), film.type_of(11.0))
+        }
+        small_button(mut v, "stop", "Stop", "Stop ${p.command} on port ${p.port}", true, .Task(.Free(p.clone())))
+    }
+}
+
+priv fn images_page(t: Tools, mut v: ui.View<Msg>) {
+    section(mut v, "downloads", "In Downloads") { mut v =>
+        v.col("list", ui.Box { w: .Fill, h: .Hug, gap: 9.0, style: v.style(film.pane_style(PLATE, film.RADIUS_L, ui.Insets.all(10.0))) }) { mut v =>
+            if t.images.is_empty() { note_line(mut v, "empty", "No disk images", "shippingbox") }
+            for path in t.images { image_row(path, t.installing, mut v) }
+        }
+    }
+    if t.image_note is .Some(text) { note_line(mut v, "note", text) }
+}
+
+priv fn image_row(path: str, installing: Option<str>, mut v: ui.View<Msg>) {
+    let name = launcher.file_name(path)
+    let title = if installing == Option.Some(path.clone()) { "Installing\u{2026}" } else { "Install" }
+    let wide = v.measure_text(title, film.type_of(11.0, .Medium)) + 22.0
+    v.row("image $path", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        film.symbol(mut v, "symbol", "shippingbox.fill", 13.0, PLATE, film.SECONDARY)
+        v.decorative()
+        let font = film.type_of(13.0, .Medium)
+        v.row("name", ui.Box { w: .Fill, h: .Hug }) { mut v => typed(mut v, "text", cut_line(mut v, name, font, PANEL_PAGE - 20.0 - 34.0 - wide, .Middle), film.paint(film.INK), font) }
+        small_button(mut v, "install", title, "Install $name", installing is .None, .Tool(.Install(path.clone())))
+    }
+}
+
+/// A button of the panel that is as wide as its word.
+priv fn small_button(mut v: ui.View<Msg>, key: str, title: str, label: str, enabled: bool, move msg: Msg) {
+    let look = ui.Style {
+        bg: .Some(PLATE.fill()), radius: film.RADIUS_M, squircle: true, border_w: 1.0, border: .Some(PLATE.white(film.HAIRLINE)), transition: film.ease()
+    }
+    if enabled {
+        look.hover_bg = .Some(PLATE.white(film.HOVER))
+        look.hover_border = .Some(PLATE.white(film.STRONG))
+        look.pressed_bg = .Some(PLATE.white(film.SELECTED))
+    }
+    v.row(key, ui.Box { w: .Hug, h: pt(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(look) }) { mut v =>
+        film.words(mut v, "title", title, 11.0, PLATE, if enabled { 1.0 } else { film.DISABLED.to_f64() }, .Medium)
+    }
+    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_label(label)
+}
+
+@inline
+priv fn section(mut v: ui.View<Msg>, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => film.label(mut v, "label", title, film.GROUND) }
+        body(mut v)
+    }
+}
+
+@inline
+priv fn plate(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: v.style(film.pane_style(PLATE, film.RADIUS_L, ui.Insets.all(4.0))) }) { mut v => body(mut v) }
+}
+
+priv fn empty(mut v: ui.View<Msg>, text: str) {
+    v.col("empty", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(6.0) }) { mut v => note_line(mut v, "note", text) }
+}
+
+/// A line that tells something, with a symbol before it.
+priv fn note_line(mut v: ui.View<Msg>, key: str, text: str, symbol: str = "info.circle") {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 7.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        v.col("mark", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v => film.symbol(mut v, "symbol", symbol, 11.0, film.GROUND, film.SECONDARY); v.decorative() }
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(film.GROUND.ink(film.INK, film.SECONDARY)), font: film.type_of(11.0) }))
+    }
+}

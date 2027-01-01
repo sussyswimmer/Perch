@@ -1,0 +1,119 @@
+/// Files: what is known of one, its picture, the disk images in Downloads and putting an app from one
+/// of them into Applications.
+namespace palette_mac
+
+/// A picture of a file goes to the loop in a box. `free` gives the box back.
+fn boxed(move p: mac_screen.Picture) -> u64 { match std.hot.try_box_new_shared<mac_screen.Picture>(move p) { .Ok(n) => n, .Err(_) => 0 } }
+
+/// The window library may be reading the picture at this moment, and then it cannot be taken away yet.
+fn free(box: u64) {
+    if box == 0 { return }
+    for _ in 0..1000 { if std.hot.try_box_drop<mac_screen.Picture>(box) { return } }
+}
+
+fn facts_of(path: str) -> palette.Facts needs { Work } {
+    let .Some(f) = mac_system.about_file(path) else { return palette.Facts { path: path.clone() } }
+    palette.Facts {
+        path: path.clone()
+        kind: mac_system.kind_of_file(path)
+        size: if !f.folder && f.size is .Some(bytes) { mac_system.size_text(bytes) } else { "" }
+        created: day_and_time(f.created)
+        changed: day_and_time(f.modified)
+    }
+}
+
+priv fn day_and_time(at: Option<f64>) -> str needs { Work } { if at is .Some(t) { mac_system.date_text(t, .Style { day: 2, time: 1 }) } else { "" } }
+
+/// `~` stands for the home folder.
+fn full_path(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    let rest = std.text.strip_prefix(path, "~/") catch { _ => return path.clone() }
+    "${home}/${rest}"
+}
+
+/// The apps of this Mac under the names the Finder shows.
+fn read_apps() -> Vec<launcher.App> needs { Work } {
+    launcher.find_apps(mac_system.home_folder(), { folder => names_in(folder) }, { path => mac.shown_name(path) })
+}
+
+priv fn names_in(folder: str) -> Vec<str> needs { Work } { [mac_system.last_part(p) for p in mac_system.folder_paths(folder, true) ?? []] }
+
+// Disk images
+
+fn has_ending(path: str, ending: str) -> bool { mac_system.last_part(path).ends_with(ending) }
+
+/// The disk images among the files of Downloads, the newest first. One without a date counts as the oldest.
+fn images_in(files: [mac_system.FileFacts]) -> Vec<str> {
+    let found = [(f.path.clone(), f.modified ?? -1.0e12) for f in files if !f.name.starts_with(".") && f.name.lower().ends_with(".dmg")]
+    found.sort_by({ a, b => if a.1 > b.1 { std.Ordering.Less } else if a.1 < b.1 { std.Ordering.Greater } else { std.Ordering.Equal } })
+    [f.0.clone() for f in found]
+}
+
+fn read_images(folder: str) -> Vec<str> needs { Work } { images_in(mac_system.folder_facts(folder) ?? []) }
+
+/// What an installation does, each step on its own, so that a test can take the place of the Mac.
+pub shareable service Steps {
+    /// Opens the image where nobody sees it. Gives where it is.
+    fn open(image: str) -> Option<str>
+    fn close(place: str)
+    /// What lies at the top of the image, without what is hidden.
+    fn inside(place: str) -> Vec<str>
+    fn is_there(path: str) -> bool
+    fn is_running(path: str) -> bool
+    fn trash(path: str) -> bool
+    fn copy(from: str, to: str) -> bool
+}
+
+pub layer OnMac: Steps needs { Reach } {
+    fn open(image: str) -> Option<str> { mac_system.open_image(image) }
+    fn close(place: str) { let _ = mac_system.close_image(place) }
+    fn inside(place: str) -> Vec<str> { mac_system.folder_paths(place) ?? [] }
+    fn is_there(path: str) -> bool { mac.is_there(path) }
+    fn is_running(path: str) -> bool { mac_windows.all_apps().any({ a => a.path == path }) }
+    fn trash(path: str) -> bool { mac_system.move_to_trash(path).ok }
+    fn copy(from: str, to: str) -> bool { mac_system.run("/usr/bin/ditto", [from.clone(), to.clone()]).status == 0 }
+}
+
+/// Puts the app of an image into Applications. The image is closed again whatever happens.
+fn install(image: str, trash: bool) -> palette.Landed needs { Steps } {
+    let .Some(place) = Steps.open(image) else { return .NotOpened }
+    let landed = put_in(Steps.inside(place), trash)
+    if landed is .Done { app: _, trashed: true } { let _ = Steps.trash(image) }
+    Steps.close(place)
+    landed
+}
+
+priv fn put_in(inside: [str], trash: bool) -> palette.Landed needs { Steps } {
+    let apps = [p.clone() for p in inside if has_ending(p, ".app")]
+    if apps.is_empty() { return .NoApp }
+    if apps.len() > 1 { return .ManyApps }
+    let file = mac_system.last_part(apps[0])
+    let name = std.text.strip_suffix(file, ".app") catch { _ => file.clone() }
+    let target = "/Applications/${file}"
+    if Steps.is_there(target) {
+        if Steps.is_running(target) { return .Running(name) }
+        // The app that is there goes to the Trash, where it can be taken back.
+        if !Steps.trash(target) { return .Kept(name) }
+    }
+    if Steps.copy(apps[0], target) { .Done { app: name, trashed: trash } } else { .NotCopied(name) }
+}
+
+// The watch over Downloads
+
+/// The watch over a folder, in its box.
+@derive(Copy)
+struct Folder { watch: mac_system.FolderWatch }
+
+/// Begins to watch the folder and hands the watch to the loop.
+fn watch_downloads(number: u32, folder: str, door: mac.Door) needs { Work } {
+    let .Some(watch) = mac_system.watch_folder(folder, door.box, door.tag(CHANGED)) else { let _ = door.knock(WATCHED, number.to_i64(), 0); return }
+    let box = match std.hot.try_box_new_shared<Folder>(Folder { watch }) { .Ok(n) => n, .Err(_) => 0u64 }
+    if box == 0 { watch.end(); return }
+    if !door.knock(WATCHED, number.to_i64(), box.to_i64()) { end_folder(box) }
+}
+
+fn end_folder(box: u64) needs { mac_system.Watching } {
+    if box == 0 { return }
+    if std.hot.try_with_box<Folder, mac_system.FolderWatch>(box, { one => one.watch }) is .Some(watch) { watch.end() }
+    let _ = std.hot.try_box_drop<Folder>(box)
+}

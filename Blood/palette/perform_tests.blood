@@ -1,0 +1,407 @@
+namespace palette
+
+priv fn row(id: str, move target: launcher.Target) -> launcher.Row { launcher.Row { id: id.clone(), section: "Results", title: "Row", icon: .Glyph("a"), target } }
+
+/// The delays after which something goes to the app in front.
+priv fn waits(t: Bench) -> str { std.text.join(["${((one.at - t.w.now()) * 100.0 + 0.5).to_i64()}" for one in t.s.later], " ") }
+
+test "a file opens, and only things of the pool are counted as used" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.Perform(row("file./tmp/a", .Open("/tmp/a"))))
+        assert shares(out) == [world.Ask.OpenPath("/tmp/a")]
+        assert !t.s.shown
+        let app = t.ask(.Perform(row("app.${MAIL}", .Open(MAIL))))
+        assert saves(app) == ["launcher.uses", "launcher.last"]
+        assert t.s.memory.counts.get_cloned("app.${MAIL}") == Option.Some(1i64)
+    }
+}
+
+test "what goes to the app in front waits until the launcher is gone" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Perform(row("tile.left", .Tile("left"))))
+        same("window", waits(t), "12")
+        assert shares(t.wait(0.1)).is_empty()
+        assert shares(t.wait(0.03)) == [world.Ask.Run("tile.left")]
+        assert !t.s.is_waiting()
+
+        t.send(.Perform(row("feature.picker", .Feature("picker"))))
+        same("feature", waits(t), "12")
+        assert shares(t.wait(0.2)) == [world.Ask.Run("picker")]
+
+        let entry = launcher.MenuEntry { id: "1", title: "Copy", path: "Edit", keys: "", element: 5 }
+        t.send(.Perform(row("menu.1", .Menu(entry.clone()))))
+        same("menu", waits(t), "10")
+        assert acts(t.wait(0.2)) == [Act.Press(entry)]
+
+        t.send(.Perform(row("emoji.x", .Emoji("x", "a name"))))
+        same("emoji", waits(t), "12")
+        assert clip_asks(t.wait(0.2)) == [ClipAsk.Insert("x")]
+        assert t.s.memory.recent_emoji == ["x"]
+    }
+}
+
+test "without Accessibility a window stays where it is and macOS asks" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.b.trusted = false
+        let out = t.ask(.Perform(row("tile.left", .Tile("left"))))
+        assert acts(out).contains(Act.AskForAccess { why: launcher.WHY_WINDOWS.clone() })
+        assert t.s.later.is_empty()
+    }
+}
+
+test "an answer is copied and told, one without a text only closes the launcher" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.Perform(row("answer", .Answer(launcher.Answer { text: "48", detail: "12*4 =", copy: "48" }))))
+        assert acts(out) == [Act.StopFiles, Act.Copy { text: "48", own: false, concealed: false }]
+        assert notices(out) == ["48"]
+        t.send(.Show)
+        let none = t.ask(.Perform(row("answer", .Answer(launcher.Answer { text: "Loading rates…", detail: "", copy: "" }))))
+        assert acts(none) == [Act.StopFiles] && notices(none).is_empty()
+    }
+}
+
+test "a clip is pasted by Return and only copied by its second action" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.lists = Lists { clips: [launcher.Clip { id: "c1", kind: .Text, text: .Some("hello"), date: 999_999.0 }] }
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        assert clip_asks(t.ask(.First)) == [ClipAsk.Copy { id: "c1", paste: true }]
+        assert clip_asks(t.ask(.Do(.CopyClip("c1")))) == [ClipAsk.Copy { id: "c1", paste: false }]
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        let pin = t.ask(.Do(.PinClip("c1")))
+        assert clip_asks(pin) == [ClipAsk.Pin("c1")] && pin.any({ a => a is .Lists }) && t.s.shown
+        assert clip_asks(t.ask(.Do(.DeleteClip("c1")))) == [ClipAsk.Delete("c1")]
+    }
+}
+
+test "the whole history is deleted only after a question that Return does not answer" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        let out = t.ask(.Do(.ClearClips))
+        assert clip_asks(out).is_empty()
+        assert questions(out) == ["Delete the whole clipboard history? [quiet] Delete All/Cancel"]
+        assert t.press(t.ask(.Do(.ClearClips)), 1).is_empty()
+        assert clip_asks(t.press(out, 0)) == [ClipAsk.Clear]
+    }
+}
+
+test "a file goes to the Trash, and stays in the list when it did not" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "files", text: "" })
+        t.send(.Files { id: t.s.search, paths: ["/Users/ann/a.txt", "/Users/ann/b.txt"] })
+        assert acts(t.ask(.Do(.Trash("/Users/ann/a.txt")))) == [Act.Trash { path: "/Users/ann/a.txt" }]
+        t.send(.Trashed { path: "/Users/ann/a.txt", moved: false })
+        assert t.s.rows.len() == 2
+        assert t.s.toast is .Some(a) && a.text == "Could not move it to the Trash"
+        t.send(.Trashed { path: "/Users/ann/a.txt", moved: true })
+        assert t.s.rows.len() == 1
+        assert t.s.toast is .Some(b) && b.text == "Moved to the Trash"
+        t.send(.Nothing)
+        let _ = t.wait(3.0)
+        assert t.s.toast is .None
+    }
+}
+
+test "an app is asked to quit, and its dot goes" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("safari"))
+        assert t.s.rows[0].running
+        assert acts(t.ask(.Do(.Quit(SAFARI)))) == [Act.QuitApp { path: SAFARI }]
+        assert !t.s.rows[0].running && t.s.shown
+        assert t.s.toast is .Some(a) && a.text == "Asked Safari to quit"
+    }
+}
+
+test "quitting the app of a window takes its windows away" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "windows", text: "" })
+        t.send(.Windows([launcher.Window { id: "1", pid: 50, app: "Safari", title: "One", is_window: true }, launcher.Window { id: "2", pid: 60, app: "Mail", title: "", is_window: false }]))
+        assert acts(t.ask(.Do(.QuitWindow(50)))) == [Act.QuitApps { pids: [50] }]
+        assert t.ids() == ["window.2"]
+    }
+}
+
+test "a copied path is kept out of the history" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.Do(.Copy("/tmp/a", "Path copied")))
+        assert acts(out) == [Act.Copy { text: "/tmp/a", own: true, concealed: false }, Act.StopFiles]
+        assert notices(out) == ["Path copied"]
+        assert t.ask(.Do(.Copy("", "Path copied"))).is_empty()
+        assert shares(t.ask(.Wrote(12))) == [world.Ask.Publish(.OwnCopy(12))]
+    }
+}
+
+test "a note opens, is copied and is deleted" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.lists = Lists { notes: [launcher.Note { id: "n1", title: "Milk", text: "Milk\nand eggs", date: 5.0 }] }
+        t.send(.OpenNamed { page: "notes", text: "" })
+        assert note_asks(t.ask(.Do(.DeleteNote("n1")))) == [NoteAsk.Delete("n1")]
+        assert note_asks(t.ask(.First)) == [NoteAsk.Show("n1")]
+        t.send(.Show)
+        assert acts(t.ask(.Do(.CopyNote("n1")))) == [Act.Copy { text: "Milk\nand eggs", own: true, concealed: false }, Act.StopFiles]
+        assert t.ask(.Do(.CopyNote("gone"))).is_empty()
+    }
+}
+
+test "the small tools run away from the launcher, and a password is marked" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert acts(t.ask(.Perform(row("act.util.password", .Action("util.password"))))) == [Act.StopFiles, Act.RunTool { id: "password" }]
+        let out = t.ask(.ToolDone(launcher.Done { note: "Password copied", copy: .Some("not a real one"), concealed: true }))
+        assert acts(out) == [Act.Copy { text: "not a real one", own: true, concealed: true }]
+        assert notices(out) == ["Password copied"]
+        assert acts(t.ask(.ToolDone(launcher.Done { note: "No text", failed: true }))).is_empty()
+    }
+}
+
+test "a countdown goes to the timer, which tells of it" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.Perform(row("timer", .Action("timer.300"))))
+        assert out.any({ a => a is .Countdown { seconds, spoken } && seconds == 300 && spoken == "5 Minute" })
+        assert notices(out).is_empty() && !t.s.shown
+        assert !t.ask(.Perform(row("timer", .Action("timer.soon")))).any({ a => a is .Countdown { seconds: _, spoken: _ } })
+    }
+}
+
+// Ports
+
+priv fn with_port() -> Bench needs { layout.Ids } {
+    let t = open()
+    t.send(.Typed("port 3000"))
+    t.send(.PortList("p701\ncnode\nn*:3000\n"))
+    t
+}
+
+test "the process of a port is asked only after the question" {
+    provide { Ids.Counting } {
+        let t = with_port()
+        let id = t.ids()[0].clone()
+        let out = t.ask(.First)
+        assert !t.s.shown && acts(out) == [Act.StopFiles]
+        assert questions(out) == ["Quit node on port 3000? Quit node/Cancel"]
+        assert t.press(t.ask(.Perform(row(id, .Action("port.3000.701")))), 1).is_empty()
+        // Who has the port now is read again before anything is asked.
+        let yes = t.press(out, 0)
+        assert acts(yes) == [Act.ReadProcesses, Act.ReadPorts]
+        t.send(.Task(.List("701 1 2.0 2048 ann /opt/homebrew/bin/node\n")))
+        let go = t.ask(.PortList("p701\ncnode\nn*:3000\n"))
+        assert acts(go) == [Act.AskToQuit { pid: 701, parent: 1 }]
+        let done = t.ask(.Task(.Replied { pid: 701, reply: .NoApp }))
+        assert acts(done) == [Act.Send { pid: 701, signal: .Quit }]
+        assert notices(t.ask(.Task(.Signalled { pid: 701, signal: .Quit, sent: true }))) == ["Asked node to quit."]
+    }
+}
+
+test "a port that changed hands stops nothing" {
+    provide { Ids.Counting } {
+        let t = with_port()
+        t.send(.PortConfirmed { port: 3000, pid: 701 })
+        t.send(.Task(.List("701 1 2.0 2048 ann /opt/homebrew/bin/node\n900 1 0.0 10 ann /usr/bin/other\n")))
+        let out = t.ask(.PortList("p900\ncother\nn*:3000\n"))
+        assert acts(out).is_empty()
+        assert notices(out) == ["The process on port 3000 is gone."]
+        // An answer for a port nobody listed is nothing.
+        assert t.ask(.PortConfirmed { port: 22, pid: 1 }).is_empty()
+    }
+}
+
+// Quicklinks
+
+test "a quicklink with a place for words asks for them, and goes back to what was typed" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("goo"))
+        let link = t.s.links[0].clone()
+        t.send(.Perform(row("link.${LINK}", .Quicklink(link.clone(), .None))))
+        assert t.s.prompt is .Some(_) && t.s.query == ""
+        t.send(.Typed("blue jays"))
+        let out = t.ask(.Submit)
+        assert shares(out).contains(world.Ask.OpenAddress("https://www.google.com/search?q=blue%20jays"))
+        assert !t.s.shown
+
+        t.send(.Show)
+        t.send(.Typed("goo"))
+        t.send(.Perform(row("link.${LINK}", .Quicklink(link.clone(), .None))))
+        t.send(.Back)
+        assert t.s.prompt is .None && t.s.query == "goo" && t.s.shown
+
+        t.send(.Perform(row("link.${LINK}", .Quicklink(link.clone(), .None))))
+        assert shares(t.ask(.Submit)).is_empty()
+    }
+}
+
+test "a quicklink with words opens, one to a file only when the file is there" {
+    provide { Ids.Counting } {
+        let t = open()
+        let link = t.s.links[0].clone()
+        assert shares(t.ask(.Perform(row("link.${LINK}", .Quicklink(link, .Some("a b")))))).contains(world.Ask.OpenAddress("https://www.google.com/search?q=a%20b"))
+
+        let file = launcher.Shortcut { id: "f", keyword: "d", name: "Docs", url: "~/Documents" }
+        t.send(.Show)
+        assert acts(t.ask(.Perform(row("link.f", .Quicklink(file.clone(), .None))))) == [Act.LookAt { paths: ["/Users/ann/Documents"] }]
+        // An answer about other files is not the one it waits for.
+        assert shares(t.ask(.There { asked: ["/Users/ann/Other"], found: ["/Users/ann/Other"] })).is_empty()
+        let gone = t.ask(.There { asked: ["/Users/ann/Documents"], found: [] })
+        assert shares(gone).is_empty() && t.s.shown
+        assert t.s.toast is .Some(_)
+        t.send(.Perform(row("link.f", .Quicklink(file, .None))))
+        assert shares(t.ask(.There { asked: ["/Users/ann/Documents"], found: ["/Users/ann/Documents"] })).contains(world.Ask.OpenPath("/Users/ann/Documents"))
+    }
+}
+
+test "the copied text is read only for a quicklink that has a place for it" {
+    provide { Ids.Counting } {
+        let t = open()
+        let link = launcher.Shortcut { id: "c", keyword: "c", name: "Copied", url: "https://a.example/?q={clipboard}" }
+        let out = t.ask(.Perform(row("link.c", .Quicklink(link.clone(), .None))))
+        assert acts(out) == [Act.ReadCopied { why: .Link { link: link.clone(), words: "", answer: .None } }]
+        assert shares(t.ask(.Copied { why: .Link { link, words: "", answer: .None }, text: "x y" })).contains(world.Ask.OpenAddress("https://a.example/?q=x%20y"))
+    }
+}
+
+test "the form for a quicklink: the copied link, its faults, and the new link" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert acts(t.ask(.Do(.NewLink))) == [Act.ReadCopied { why: .Form }]
+        t.send(.Copied { why: .Form, text: "https://a.example/x" })
+        assert t.s.form is .Some(f) && f.form.fields[1].value == "https://a.example/x"
+        t.send(.Submit)
+        assert t.s.form is .Some(g) && g.form.error is .Some(_)
+        let fields = [x.id.clone() for x in launcher.quicklink_form(.None, { => .None }).fields]
+        for (at, text) in [(0u64, "Example"), (1, "https://a.example/?q={query}"), (2, "ex")] { t.send(.FieldTyped { id: fields[at].clone(), text: text.clone() }) }
+        // A copied text does not go over what was typed.
+        t.send(.Copied { why: .Form, text: "https://b.example" })
+        let out = t.ask(.Submit)
+        assert t.s.form is .None
+        assert saves(out).contains("launcher.web")
+        assert t.s.links.len() == 2 && t.s.links[1].name == "Example" && t.s.links[1].keyword == "ex"
+        // A keyword that another one has is a fault.
+        t.send(.Do(.NewLink))
+        for (at, text) in [(0u64, "Again"), (1, "https://a.example"), (2, "ex")] { t.send(.FieldTyped { id: fields[at].clone(), text: text.clone() }) }
+        t.send(.Submit)
+        assert t.s.form is .Some(h) && h.form.error is .Some(_)
+        t.send(.Back)
+        assert t.s.form is .None && t.s.links.len() == 2
+    }
+}
+
+test "a quicklink is deleted with its star, its alias and its key" {
+    provide { Ids.Counting } {
+        let t = open()
+        let id = "link.${LINK}"
+        t.send(.Do(.Star(id.clone())))
+        t.send(.Do(.Alias(id.clone())))
+        t.send(.Typed("gg"))
+        t.send(.Submit)
+        t.send(.KeyRow { id: id.clone(), combo: .Some(launcher.Combo.new(5, launcher.CONTROL | launcher.OPTION)) })
+        assert t.s.memory.aliases.get_cloned(id) == Option.Some("gg") && t.s.memory.hotkeys.get_cloned(id) is .Some(_)
+        let out = t.ask(.Do(.DeleteLink(LINK)))
+        assert t.s.links.is_empty() && !t.s.memory.is_favorite(id)
+        assert t.s.memory.aliases.get_cloned(id) is .None && t.s.memory.hotkeys.get_cloned(id) is .None
+        for key in ["launcher.web", "launcher.favorites", "launcher.aliases", "launcher.hotkeys"] { assert saves(out).contains(key) }
+    }
+}
+
+// Events
+
+test "an event opens in Calendar" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.schedule.show_demo(t.w.here)
+        let event = t.s.schedule.events[0].clone()
+        let asks = shares(t.ask(.Perform(row("event.1", .Event(event.clone())))))
+        assert asks == [world.Ask.OpenAddress(event.calendar_address())]
+    }
+}
+
+// The conversation
+
+priv fn with_chat() -> Bench needs { layout.Ids } { let t = open(); t.b.chat.name = "Helper"; t.send(.Changed); t }
+
+test "a question on the root begins a conversation, and Escape forgets it" {
+    provide { Ids.Counting } {
+        let t = with_chat()
+        t.send(.Typed("why is the sky blue"))
+        let out = t.ask(.Tab)
+        assert t.s.chatting && t.s.query == ""
+        assert chat_asks(out) == [ChatAsk.Ask("why is the sky blue")]
+        t.b.chat.continuing = true
+        t.send(.Typed("  and at night? "))
+        assert chat_asks(t.ask(.Send)) == [ChatAsk.Send("and at night?")]
+        assert t.s.query == ""
+        assert chat_asks(t.ask(.Send)).is_empty()
+        t.b.chat.busy = true
+        t.send(.Typed("more"))
+        assert chat_asks(t.ask(.Send)).is_empty()
+        assert chat_asks(t.ask(.StopAnswer)) == [ChatAsk.Stop]
+        assert chat_asks(t.ask(.Back)) == [ChatAsk.Forget]
+        assert !t.s.chatting && t.s.shown
+    }
+}
+
+test "Tab does nothing while no model answers" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("why"))
+        assert chat_asks(t.ask(.Tab)).is_empty() && !t.s.chatting
+    }
+}
+
+test "a conversation ends when the answers are switched off" {
+    provide { Ids.Counting } {
+        let t = with_chat()
+        t.send(.Tab)
+        t.b.chat.name = ""
+        assert chat_asks(t.ask(.Changed)) == [ChatAsk.Forget]
+        assert !t.s.chatting
+    }
+}
+
+test "the last answer is pasted, or only copied without Accessibility" {
+    provide { Ids.Counting } {
+        let t = with_chat()
+        t.send(.Tab)
+        assert acts(t.ask(.PasteAnswer)) == [Act.Beep]
+        t.b.chat.last = "Because of the air."
+        let copy = acts(t.ask(.CopyAnswer))
+        assert copy.len() == 1 && copy[0] is .Copy { text, own: _, concealed: _ } && text == "Because of the air."
+        assert t.s.copied_until > 0.0
+        let out = t.ask(.PasteAnswer)
+        assert !t.s.shown
+        same("copied first", "${acts(out)}", "[Act.Copy { text: Because of the air., own: true, concealed: false }, Act.StopFiles]")
+        same("then pasted", "${waits(t)} ${acts(t.wait(0.2))}", "15 [Act.Paste]")
+        t.send(.Show)
+        t.b.trusted = false
+        assert notices(t.ask(.PasteAnswer)).len() == 1 && t.s.later.is_empty()
+    }
+}
+
+test "a model's command takes the selected text, and says so when there is none" {
+    provide { Ids.Counting } {
+        let t = with_chat()
+        let commands = [r.clone() for r in t.s.every if r.target is .Ai(_)]
+        assert !commands.is_empty()
+        let .Ai(command) = commands[0].target.clone() else { return }
+        t.send(.Perform(row(commands[0].id, .Ai(command.clone()))))
+        assert !t.s.chatting
+        assert acts(t.out).contains(Act.ReadSelected { pid: 50, command: command.clone() })
+        assert chat_asks(t.ask(.Selected { command: command.clone(), text: .Some("Some words") })).any({ a => a is .AskAbout(text) && text.contains("Some words") })
+        assert t.s.shown && t.s.chatting
+        t.send(.Back)
+        assert chat_asks(t.ask(.Selected { command: command.clone(), text: .None })).is_empty()
+        assert t.s.toast is .Some(said) && said.text == "Select some text in an app first"
+        t.b.trusted = false
+        assert acts(t.ask(.Perform(row("ai", .Ai(command))))).contains(Act.AskForAccess { why: launcher.WHY_SELECTION.clone() }) && !t.s.shown
+    }
+}

@@ -1,0 +1,41 @@
+/// Fixed states of the window for the pictures that Perch takes of itself.
+namespace palette
+
+/// "home", "results", "actions", "clipboard", "emoji", "schedule", "notes", "form" or "chat". The
+/// clips and notes come in `lists` from the demos of those features, the conversation from its own.
+pub fn demo(view: str, move lists: Lists, b: Beside, p: prefs.Table, w: world.World) -> State {
+    let s = State { memory: launcher.Memory.new(), links: launcher.standard_shortcuts(), shown: true, lists }
+    s.pool.running = ["/System/Applications/Notes.app", "/System/Applications/Music.app"]
+    s.read_entries(b, p, w)
+    match view {
+        "chat" => s.chatting = true
+        "home" => s.rows = launcher.demo_home(s.every)
+        "clipboard" => {
+            s.page = .Some(.Clipboard)
+            s.rows = launcher.clip_rows(s.lists.clips, .Recent, "", w.here)
+            s.at = if s.rows.len() > 1 { 1 } else { 0 }
+        }
+        "emoji" => {
+            s.page = .Some(.Emoji)
+            s.emoji = launcher.all_emoji(std.BTreeMap.new())
+            s.rows = launcher.emoji_rows(s.emoji, [], "")
+            s.at = 10
+        }
+        "schedule" => {
+            s.page = .Some(.Schedule)
+            s.schedule.show_demo(w.here)
+            s.rows = launcher.event_rows(s.schedule.events, "", w.here)
+        }
+        "notes" => {
+            s.page = .Some(.Notes)
+            s.rows = launcher.note_rows(s.lists.notes, "", w.here)
+        }
+        "form" => s.form = .Some(Filling { form: launcher.demo_form() })
+        _ => {
+            s.query = "no"
+            s.rows = launcher.demo_results()
+            if view == "actions" { s.panel = .Some(Panel {}) }
+        }
+    }
+    s
+}

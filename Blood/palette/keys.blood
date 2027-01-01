@@ -1,0 +1,74 @@
+/// Where each key goes while the launcher has the keys.
+namespace palette
+
+const KEY_K: u32 = 40
+const LEFT: u32 = 123
+const RIGHT: u32 = 124
+const DOWN: u32 = 125
+const UP: u32 = 126
+/// All but Shift.
+priv const HARD: u32 = 6400
+
+priv fn is_return(code: u32) -> bool { code == launcher.RETURN || code == launcher.KEYPAD_ENTER }
+
+/// What a key does, or nothing when it belongs to the field that has the cursor.
+pub fn State.route(s: State, k: Key, b: Beside, w: world.World) -> Option<Msg> {
+    if s.recording is .Some(_) {
+        // Nothing passes while a key is recorded.
+        if k.code == launcher.ESCAPE { return .Some(.StopRecording) }
+        let c = launcher.Combo.new(k.code, k.mods)
+        return .Some(if c.usable() { .Recorded(c) } else { .Beep })
+    }
+    if k.composing { return .None }
+    if s.panel is .Some(panel) { return .Some(s.route_panel(k, panel, b, w)) }
+    let held = k.mods & launcher.MODIFIERS
+    let plain = held == 0
+    let commanded = held == launcher.COMMAND
+    let escape = k.code == launcher.ESCAPE
+    if s.form is .Some(_) {
+        if escape { return .Some(.Back) }
+        return if is_return(k.code) && commanded { .Some(.Submit) } else { .None }
+    }
+    if s.chatting {
+        if escape { return .Some(.Back) }
+        if !is_return(k.code) { return .None }
+        return .Some(if commanded { .PasteAnswer } else { .Send })
+    }
+    if s.prompt is .Some(_) {
+        if escape { return .Some(.Back) }
+        return if is_return(k.code) { .Some(.Submit) } else { .None }
+    }
+    if k.code == KEY_K && commanded { return .Some(.TogglePanel) }
+    if commanded && s.page is .None && s.typed() == "" && launcher.quick_place(k.code) is .Some(n) {
+        let quick = launcher.quick_rows(s.pool)
+        if n < quick.len() { return .Some(.Perform(quick[n].clone())) }
+    }
+    let on_emoji = s.page == Option.Some(launcher.Page.Emoji)
+    match k.code {
+        launcher.ESCAPE => return .Some(.Escape)
+        DOWN => return .Some(if on_emoji { .Across { down: true } } else { .Step { back: false } })
+        UP => return .Some(if on_emoji { .Across { down: false } } else { .Step { back: true } })
+        LEFT => if on_emoji && plain { return .Some(.Step { back: true }) }
+        RIGHT => if on_emoji && plain { return .Some(.Step { back: false }) }
+        launcher.DELETE => if plain && s.query == "" && s.page is .Some(_) { return .Some(.Back) }
+        launcher.TAB => if plain { return .Some(.Tab) }
+        _ => {}
+    }
+    if launcher.pressed_action(s.actions(b, w), k.code, k.mods) is .Some(a) { return .Some(.Do(a.deed)) }
+    if is_return(k.code) { .Some(.Nothing) } else { .None }
+}
+
+/// The list of actions takes every key.
+priv fn State.route_panel(s: State, k: Key, panel: Panel, b: Beside, w: world.World) -> Msg {
+    let held = k.mods & launcher.MODIFIERS
+    let hard = held & HARD != 0
+    let all = s.actions(b, w)
+    let shown = launcher.matching_actions(all, panel.filter)
+    if is_return(k.code) && held == 0 { return if panel.at < shown.len() { .Do(shown[panel.at].deed.clone()) } else { .Nothing } }
+    if k.code == launcher.ESCAPE || (k.code == KEY_K && held == launcher.COMMAND) { return .ClosePanel }
+    if k.code == DOWN { return .PanelStep { back: false } }
+    if k.code == UP { return .PanelStep { back: true } }
+    if k.code == launcher.DELETE { return .PanelFilter(launcher.first(panel.filter, launcher.count(panel.filter) - std.num.min(1, launcher.count(panel.filter)))) }
+    if hard || is_return(k.code) { return if launcher.pressed_action(all, k.code, k.mods) is .Some(a) { .Do(a.deed) } else { .Nothing } }
+    if launcher.is_filter_text(k.text) { .PanelFilter("${panel.filter}${k.text}") } else { .Nothing }
+}

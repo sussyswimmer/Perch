@@ -1,0 +1,123 @@
+/// The page of the launcher in the settings, under the pointer.
+namespace palette
+
+priv fn pane_open() -> Stage needs { layout.Ids } { Stage { t: open(), page: "pane", high: 2400.0 } }
+priv fn rows_of(card: str, within: str = "") -> ui.Id { let top = ui.key("form"); (if within == "" { top } else { top.child(within) }).child(card).child("rows") }
+
+test "with the launcher off only its switch, its key and the snippets are on the page" {
+    provide { Ids.Counting } {
+        let h = pane_open()
+        h.t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+        assert h.click(rows_of("launcher").child("on").child("switch")) == ["turn launcher true"]
+        assert !h.has(rows_of("launcher").child("clipboard")) && !h.has(ui.key("form").child("answers"))
+        assert !h.has(rows_of("links", "links")) && !h.has(rows_of("commands", "commands"))
+        assert h.has(ui.key("form").child("snippets"))
+        // A picture of the page shows all of it.
+        h.t.w.demo = true
+        assert h.has(ui.key("form").child("answers")) && h.has(rows_of("commands", "commands"))
+    }
+}
+
+test "the switches of the launcher and of the clipboard history turn what they name" {
+    provide { Ids.Counting } {
+        let h = pane_open()
+        h.t.p.set_flag(prefs.LAUNCHER_CLIPBOARD, false)
+        assert h.click(rows_of("launcher").child("on").child("switch")) == ["turn launcher false"]
+        assert h.click(rows_of("launcher").child("clipboard").child("switch")) == ["turn launcher.clipboard true"]
+        h.t.p.set_flag(prefs.LAUNCHER_CLIPBOARD, true)
+        assert h.click(rows_of("launcher").child("clipboard").child("switch")) == ["turn launcher.clipboard false"]
+    }
+}
+
+test "the page says which keys open the launcher, and has the button that goes with it" {
+    provide { Ids.Counting } {
+        let h = pane_open()
+        let key = rows_of("launcher").child("key")
+        h.t.s.combo = .Some(launcher.SPOTLIGHT)
+        assert h.words().contains("Opens with \u{2318} Space")
+        assert !h.has(key.child("guide")) && !h.has(key.child("settings"))
+        h.t.s.combo = .None
+        assert h.words().contains("Spotlight has \u{2318} Space, so this opens with \u{2325} Space")
+        assert h.click(key.child("guide")) == ["guide"]
+        h.t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+        assert h.words().contains("Spotlight\u{2019}s \u{2318} Space is off in System Settings")
+        assert h.click(key.child("settings")) == ["keyboard"]
+        h.t.b.held = [launcher.SPOTLIGHT]
+        assert !h.has(key)
+    }
+}
+
+test "a quicklink is changed field by field, taken away, added and brought back" {
+    provide { Ids.Counting } {
+        let h = pane_open()
+        let card = rows_of("links", "links")
+        let fields = card.child("link ${LINK}").child("all").child("fields")
+        h.t.s.links[0].keyword = ""
+        assert h.write(fields.child("keyword"), "gg") == ["0 ${LinkPart.Keyword} gg"]
+        h.t.s.links[0].name = ""
+        assert h.write(fields.child("name"), "Goo") == ["0 ${LinkPart.Name} Goo"]
+        assert h.labels().contains("Remove this quicklink")
+        h.t.s.links[0].name = "Google"
+        assert h.labels().contains("Remove Google")
+        h.t.s.links[0].url = ""
+        assert h.write(fields.child("address"), "https://a.b") == ["0 ${LinkPart.Address} https://a.b"]
+        assert h.click(fields.child("remove")) == ["remove 0"]
+        let row = card.child("buttons").child("row")
+        assert h.click(row.child("add")) == ["add"] && h.click(row.child("restore")) == ["restore"]
+        // What is wrong with one stands under it.
+        h.t.s.links[0].url = "nothing"
+        if h.t.s.link_problem(h.t.s.links[0], h.t.w) is .Some(text) { assert h.words().contains(text) } else { std.test.fail_msg("no problem with a wrong link") }
+    }
+}
+
+test "every command has its switch, and one that needs another can not be turned while that is off" {
+    provide { Ids.Counting } {
+        let h = pane_open()
+        let card = rows_of("commands", "commands")
+        let plain = ["page.emoji", "page.files", "page.schedule", "page.menu", "page.windows", "page.quicklinks", "page.sheets", "notes", "windows.manage", "utilities"]
+        h.t.p.set_flag(prefs.AI_ENABLED, false)
+        for id in plain {
+            let is_on = h.t.s.memory.is_on(id)
+            assert h.click(card.child(id).child("switch")) == ["$id ${!is_on}"]
+        }
+        for id in ["ai.commands", "ai.control", "ai.asks"] { assert h.click(card.child(id).child("switch")) == [] }
+        h.t.p.set_flag(prefs.AI_ENABLED, true)
+        h.t.s.memory.set_on(false, "ai.control")
+        assert h.click(card.child("ai.control").child("switch")) == ["ai.control true"]
+        assert h.click(card.child("ai.asks").child("switch")) == []
+        h.t.s.memory.set_on(true, "ai.control")
+        // What is kept is whether it asks; the switch says the opposite.
+        h.t.s.memory.set_on(true, "ai.asks")
+        assert h.click(card.child("ai.asks").child("switch")) == ["ai.asks false"]
+        h.t.s.memory.set_on(false, "ai.asks")
+        assert h.click(card.child("ai.asks").child("switch")) == ["ai.asks true"]
+    }
+}
+
+test "a row with a star or a key can be given another key and be forgotten" {
+    provide { Ids.Counting } {
+        let h = pane_open()
+        assert !h.has(rows_of("kept"))
+        h.t.send(.Do(.Star(MAIL_ROW)))
+        let kept = h.t.s.kept()
+        assert kept.len() == 1
+        let controls = rows_of("kept").child("kept ${kept[0].id}").child("controls")
+        assert h.has(controls.child("recorder ${kept[0].id} false"))
+        assert h.click(controls.child("forget")) == ["forget ${kept[0].id}"]
+        assert h.labels().contains("Forget the favorite, alias and hot key of ${kept[0].title}")
+        h.t.s.key_note = .Some("Taken")
+        assert h.words().contains("Taken")
+    }
+}
+
+test "a command that was switched off can be switched on again" {
+    provide { Ids.Counting } {
+        let h = pane_open()
+        assert !h.has(rows_of("off", "off"))
+        h.t.s.memory.set_on(false, "cmd.lock")
+        let off = h.t.s.switched_off()
+        assert off.len() == 1
+        assert h.click(rows_of("off", "off").child("off ${off[0].0}").child("controls").child("on")) == ["${off[0].0} true"]
+        assert h.labels().contains("Turn On ${off[0].1}")
+    }
+}

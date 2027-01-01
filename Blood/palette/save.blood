@@ -1,0 +1,57 @@
+/// What the launcher keeps between starts, under the names and in the forms of the Swift app.
+namespace palette
+
+/// Everything that is kept. Read again whenever a setting changed.
+fn State.read(mut s: State, p: prefs.Table) {
+    s.read_memory(p)
+    s.links = launcher.read_shortcuts(std.bytes.of_str(p.json("launcher.web") ?? ""))
+    if s.rates.values.is_empty() {
+        let values: std.Map<str, f64> = std.Map.new()
+        for (code, rate) in p.amounts("rates.values") { values.insert(code.clone(), rate) }
+        s.rates = launcher.Rates { values, time: saved_number(p, "rates.time"), fetched: saved_number(p, "rates.fetched"), ..launcher.Rates.new() }
+    }
+}
+
+fn State.read_memory(mut s: State, p: prefs.Table) {
+    let m = launcher.Memory.new()
+    m.favorites = p.words("launcher.favorites")
+    for (id, alias) in p.pairs("launcher.aliases") { m.aliases.insert(id.clone(), alias.clone()) }
+    m.hotkeys = launcher.read_combos(std.bytes.of_str(p.json("launcher.hotkeys") ?? ""))
+    m.disabled = p.words("launcher.disabled")
+    m.recent_emoji = p.words("launcher.emoji")
+    for (id, uses) in p.counts("launcher.uses") { m.counts.insert(id.clone(), uses) }
+    for (id, at) in p.amounts("launcher.last") { m.last.insert(id.clone(), at) }
+    s.memory = m
+}
+
+priv fn saved_number(p: prefs.Table, key: str) -> f64 { p.number(prefs.Number { key: key.clone(), fallback: 0.0 }) }
+
+priv fn put(mut out: Vec<Ask>, move change: prefs.Change) { shared(mut out, .Set(move change)) }
+
+fn State.save_favorites(s: State, mut out: Vec<Ask>) { put(mut out, prefs.words("launcher.favorites", s.memory.favorites)) }
+fn State.save_disabled(s: State, mut out: Vec<Ask>) { put(mut out, prefs.words("launcher.disabled", s.memory.disabled)) }
+fn State.save_emoji(s: State, mut out: Vec<Ask>) { put(mut out, prefs.words("launcher.emoji", s.memory.recent_emoji)) }
+
+fn State.save_aliases(s: State, mut out: Vec<Ask>) {
+    put(mut out, .Put { key: "launcher.aliases", value: .Pairs { pairs: [(id.clone(), alias.clone()) for (id, alias) in s.memory.aliases.entries_cloned()] } })
+}
+
+fn State.save_uses(s: State, mut out: Vec<Ask>) {
+    put(mut out, prefs.counts("launcher.uses", [(id.clone(), uses) for (id, uses) in s.memory.counts.entries_cloned()]))
+    put(mut out, prefs.amounts("launcher.last", [(id.clone(), at) for (id, at) in s.memory.last.entries_cloned()]))
+}
+
+fn State.save_hotkeys(s: State, mut out: Vec<Ask>) {
+    let saved: std.BTreeMap<str, SavedKey> = std.BTreeMap.new()
+    for (id, c) in s.memory.hotkeys.entries_cloned() { saved.insert(id.clone(), SavedKey { code: c.code, mods: c.mods }) }
+    put(mut out, prefs.json("launcher.hotkeys", std.json.encode(saved)))
+}
+
+fn State.save_links(s: State, mut out: Vec<Ask>) { put(mut out, prefs.json("launcher.web", std.json.encode(s.links))) }
+
+fn State.save_rates(s: State, mut out: Vec<Ask>) {
+    let values = [(code.clone(), s.rates.values.get_cloned(code) ?? 0.0) for code in s.rates.values.keys()]
+    put(mut out, prefs.amounts("rates.values", values))
+    put(mut out, prefs.number(prefs.Number { key: "rates.time", fallback: 0.0 }, s.rates.time))
+    put(mut out, prefs.number(prefs.Number { key: "rates.fetched", fallback: 0.0 }, s.rates.fetched))
+}

@@ -1,0 +1,169 @@
+namespace palette
+
+const OURS: u32 = 6144
+priv fn k(code: u32) -> launcher.Combo { launcher.Combo.new(code, OURS) }
+priv const MAIL_ROW: str = "app.${MAIL}"
+
+/// The first key of each set that was asked for.
+priv fn combos(out: [Ask]) -> Vec<launcher.Combo> { let all: Vec<launcher.Combo> = []; for a in out { if a is .Keys { head: _, keys } { for one in keys { all.push(one.combo) } } }; all }
+
+test "the launcher takes Command Space, or Option Space while Spotlight has it" {
+    provide { Ids.Counting } {
+        let t = closed()
+        assert combos(t.ask(.News(.Started))) == [launcher.SPOTLIGHT]
+        t.b.held = [launcher.SPOTLIGHT]
+        assert combos(t.ask(.SystemKeys)) == [launcher.Combo.new(launcher.SPACE, launcher.OPTION)]
+        // Nothing is asked for twice.
+        assert combos(t.ask(.SystemKeys)).is_empty()
+        t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+        let off = t.ask(.News(.Settings))
+        assert off.any({ a => a is .Keys { head, keys } && head == "launcher" && keys.is_empty() })
+        assert t.s.combo is .None
+    }
+}
+
+test "a launcher that is off reads nothing at the start and answers no key" {
+    provide { Ids.Counting } {
+        let t = closed()
+        t.p = prefs.Table.new()
+        let out = t.ask(.News(.Started))
+        assert !acts(out).contains(Act.ReadApps) && key_ids(out).is_empty()
+        assert t.ask(.Hotkey("launcher")).is_empty() && !t.s.shown
+    }
+}
+
+test "its key opens the launcher and puts it away" {
+    provide { Ids.Counting } {
+        let t = closed()
+        t.send(.News(.Started))
+        t.send(.Hotkey("launcher"))
+        assert t.s.shown
+        t.send(.Hotkey("launcher"))
+        assert !t.s.shown
+    }
+}
+
+test "a row gets a key while its card waits, and no key of Perch fires meanwhile" {
+    provide { Ids.Counting } {
+        let t = open()
+        let begin = t.ask(.Do(.RecordKey(MAIL_ROW)))
+        assert begin.any({ a => a is .PauseKeys(on) && on })
+        assert t.s.recording_text() == Option.Some("Press the hot key for “Mail”")
+        let out = t.ask(.Recorded(k(46)))
+        assert out.any({ a => a is .PauseKeys(on) && !on })
+        assert t.s.recording is .None && saves(out) == ["launcher.hotkeys"]
+        assert key_ids(out) == ["launcher", "launcheritem.${MAIL_ROW}"]
+        assert t.s.toast is .Some(a) && a.text == "Hot key ⌃⌥M set"
+        assert shares(t.ask(.Hotkey("launcheritem.${MAIL_ROW}"))).contains(world.Ask.OpenPath(MAIL))
+        // Given up: nothing changes.
+        t.send(.Show)
+        t.send(.Do(.RecordKey(MAIL_ROW)))
+        let off = t.ask(.StopRecording)
+        assert off.any({ a => a is .PauseKeys(on) && !on }) && saves(off).is_empty()
+        assert saves(t.ask(.Recorded(k(3)))).is_empty()
+    }
+}
+
+test "a key that macOS, Perch or another row has is not given" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.b.held = [launcher.SPOTLIGHT, k(1)]
+        t.b.others = [Taken { combo: k(2), title: "Keep Awake" }]
+        t.send(.SystemKeys)
+        t.send(.KeyRow { id: "app.${SAFARI}", combo: .Some(k(3)) })
+        for (code, note) in [(1u32, "macOS uses ⌃⌥S. Choose another."), (2, "⌃⌥D is the key of Keep Awake"), (3, "⌃⌥F is the key of Safari")] {
+            assert saves(t.ask(.KeyRow { id: MAIL_ROW, combo: .Some(k(code)) })).is_empty()
+            same("note", t.s.key_note ?? "", note)
+        }
+        assert saves(t.ask(.KeyRow { id: MAIL_ROW, combo: .Some(launcher.Combo.new(4, launcher.SHIFT)) })).is_empty()
+        assert t.s.memory.hotkeys.get_cloned(MAIL_ROW) is .None
+    }
+}
+
+test "a key the system refuses makes room for the one before" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.KeyRow { id: MAIL_ROW, combo: .Some(k(46)) })
+        t.send(.KeyRow { id: MAIL_ROW, combo: .Some(k(45)) })
+        // News about a key that was not just chosen changes nothing.
+        assert t.ask(.KeyRefused("launcheritem.cmd.sleep")).is_empty()
+        let out = t.ask(.KeyRefused("launcheritem.${MAIL_ROW}"))
+        assert t.s.memory.hotkeys.get_cloned(MAIL_ROW) == Option.Some(k(46))
+        assert combos(out).contains(k(46)) && !combos(out).contains(k(45))
+        assert t.s.key_note == Option.Some("⌃⌥N cannot be taken")
+        assert t.ask(.KeyRefused("launcheritem.${MAIL_ROW}")).is_empty()
+    }
+}
+
+test "the key of an app that is gone is not held, but kept" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.KeyRow { id: MAIL_ROW, combo: .Some(k(46)) })
+        t.w.apps = [a.clone() for a in t.w.apps if a.path != MAIL]
+        let out = t.ask(.Apps([launcher.App { path: SAFARI, name: "Safari" }]))
+        assert key_ids(out) == ["launcher"]
+        assert t.s.memory.hotkeys.get_cloned(MAIL_ROW) is .Some(_)
+    }
+}
+
+test "Forget takes the star, the alias and the key" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Do(.Star(MAIL_ROW)))
+        t.send(.KeyRow { id: MAIL_ROW, combo: .Some(k(46)) })
+        t.send(.Do(.Alias(MAIL_ROW)))
+        t.send(.Typed("m"))
+        t.send(.Submit)
+        let all = t.s.kept()
+        assert all.len() == 1 && all[0].title == "Mail" && all[0].star && all[0].alias == Option.Some("m") && all[0].combo == Option.Some(k(46))
+        let out = t.ask(.ForgetRow(MAIL_ROW))
+        assert saves(out) == ["launcher.favorites", "launcher.aliases", "launcher.hotkeys"]
+        assert t.s.kept().is_empty()
+    }
+}
+
+test "the way to free Command Space shows once, and only while Spotlight has it" {
+    provide { Ids.Counting } {
+        let t = closed()
+        t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+        t.b.held = [launcher.SPOTLIGHT]
+        t.send(.News(.Started))
+        t.p.set_flag(prefs.LAUNCHER_ENABLED, true)
+        let out = t.ask(.News(.Settings))
+        assert questions(out).len() == 1 && saves(out) == ["launcher.guideShown"]
+        assert acts(t.press(out, 0)) == [Act.KeyboardSettings]
+        // Another setting does not bring it again.
+        assert questions(t.ask(.News(.Settings))).is_empty()
+        t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+        t.send(.News(.Settings))
+        t.p.set_flag(prefs.LAUNCHER_ENABLED, true)
+        t.p.set_flag(prefs.LAUNCHER_GUIDE_SHOWN, true)
+        assert questions(t.ask(.News(.Settings))).is_empty()
+        // The button in Settings always shows it.
+        assert questions(t.ask(.Guide)).len() == 1
+    }
+}
+
+test "the quicklinks in Settings are saved with every letter" {
+    provide { Ids.Counting } {
+        let t = closed()
+        t.send(.News(.Started))
+        let n = t.s.links.len()
+        assert n > 3
+        assert saves(t.ask(.AddLink)) == ["launcher.web"]
+        t.send(.ChangeLink { at: n, part: .Keyword, text: "d" })
+        t.send(.ChangeLink { at: n, part: .Name, text: "Docs" })
+        let out = t.ask(.ChangeLink { at: n, part: .Address, text: "~/Documents" })
+        assert saves(out) == ["launcher.web"]
+        same("looked for", "${acts(out)}", "[Act.LookAt { paths: [/Users/ann/Documents] }]")
+        assert t.s.link_problem(t.s.links[n], t.w) is .None
+        t.send(.There { asked: ["/Users/ann/Documents"], found: [] })
+        assert t.s.link_problem(t.s.links[n], t.w) is .Some(_)
+        t.send(.RemoveLink(n))
+        assert t.s.links.len() == n
+        assert t.ask(.RemoveLink(90)).is_empty() && t.ask(.ChangeLink { at: 90, part: .Name, text: "x" }).is_empty()
+        t.send(.RemoveLink(0))
+        t.send(.StandardLinks)
+        assert t.s.links.len() == n
+    }
+}

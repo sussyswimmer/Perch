@@ -1,0 +1,61 @@
+/// Which windows the page Switch Windows lists.
+namespace palette_mac
+
+priv fn row(id: u32, pid: i32, title: str, x: f64) -> mac_windows.WindowRow {
+    mac_windows.WindowRow { id, pid, title: title.clone(), frame: place.Rect { x, y: 0.0, w: 600.0, h: 400.0 } }
+}
+
+priv fn open(pid: i32, name: str) -> mac_windows.OpenApp { mac_windows.OpenApp { pid, name: name.clone(), kind: .Regular } }
+
+priv fn ids(all: [launcher.Window]) -> Vec<str> { [w.id.clone() for w in all] }
+
+test "windows on the screen come first, then those elsewhere, then apps without one by their names" {
+    let apps = [open(1, "Zeta"), open(2, "Beta"), open(3, "Alpha"), open(4, "")]
+    let front = [row(11, 2, "Here", 0.0)]
+    let all = [row(21, 2, "Far", 50.0), row(11, 2, "Here", 0.0)]
+    let found = listed(front, all, apps, true, { _ => .Some(1) })
+    assert ids(found) == ["w11", "w21", "a4", "a3", "a1"]
+    assert found[0].title == "Here" && found[0].app == "Beta" && found[0].is_window && !found[2].is_window && found[2].app == "App"
+}
+
+test "small, clear and other apps' windows and those on another layer are left out" {
+    let apps = [open(1, "One")]
+    let small = mac_windows.WindowRow { frame: place.Rect { x: 0.0, y: 0.0, w: 119.0, h: 400.0 }, ..row(1, 1, "a", 0.0) }
+    let low = mac_windows.WindowRow { frame: place.Rect { x: 0.0, y: 0.0, w: 600.0, h: 79.0 }, ..row(2, 1, "a", 0.0) }
+    let clear = mac_windows.WindowRow { alpha: 0.0, ..row(3, 1, "a", 0.0) }
+    let above = mac_windows.WindowRow { layer: 25, ..row(4, 1, "a", 0.0) }
+    let front = [small, low, clear, above, row(5, 9, "a", 0.0)]
+    assert ids(listed(front, [], apps, true, { _ => .Some(1) })) == ["a1"]
+}
+
+test "a window elsewhere counts when a Space holds it, and by its title when macOS does not say" {
+    let apps = [open(1, "One")]
+    let all = [row(7, 1, "Tab", 10.0), row(8, 1, "", 20.0), row(9, 1, "Real", 30.0)]
+    assert ids(listed([], all, apps, true, { id => if id == 9 { .Some(1) } else { .Some(0) } })) == ["w9"]
+    assert ids(listed([], all, apps, true, { _ => .None })) == ["w7", "w9"]
+    // Without the permission no window has a title, and then only the Space decides.
+    assert ids(listed([], all, apps, false, { id => if id == 8 { .Some(1) } else { .Some(0) } })) == ["w8"]
+}
+
+test "one that lies exactly on another is its tab when macOS does not say" {
+    let apps = [open(1, "One")]
+    let front = [row(1, 1, "Front", 10.0)]
+    let all = [row(1, 1, "Front", 10.0), row(2, 1, "Behind", 10.0), row(3, 1, "Apart", 11.0)]
+    assert ids(listed(front, all, apps, true, { _ => .None })) == ["w1", "w3"]
+    assert ids(listed(front, all, apps, true, { _ => .Some(1) })) == ["w1", "w2", "w3"]
+}
+
+test "the list has an end" {
+    let apps = [open(i.to_i32(), "App ${i}") for i in 1..30u64]
+    let front = [row(i.to_u32(), 1, "w", i.to_f64()) for i in 0..60u64]
+    let found = listed(front, [], apps, true, { _ => .None })
+    assert found.len() == 48 && found.find({ w => !w.is_window }) is .Some(first) && first.id == "a10"
+}
+
+test "only the row of a window has a number" {
+    let w = launcher.Window { id: "w4294967295", pid: 1, app: "One", title: "", is_window: true }
+    assert window_in(w) == .Some(4294967295)
+    assert window_in(launcher.Window { id: "w4294967296", ..w.clone() }) is .None
+    assert window_in(launcher.Window { id: "w", ..w.clone() }) is .None
+    assert window_in(launcher.Window { id: "a12", is_window: false, ..w.clone() }) is .None
+}

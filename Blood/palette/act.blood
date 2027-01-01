@@ -1,0 +1,162 @@
+/// What the launcher asks of the Mac, each with everything it needs. What comes back is a message.
+namespace palette
+
+/// Why the copied text is read.
+@derive(Eq, Show)
+pub enum Why {
+    /// A link that was just copied is most likely the one to keep as a quicklink.
+    Form
+    /// The quicklink has {clipboard} in it.
+    Link { link: launcher.Shortcut, words: str, answer: Option<u64> }
+    /// Tracking parameters are taken out of a copied link.
+    Clean
+}
+
+/// How a process is ended.
+@derive(Copy, Eq, Show)
+pub enum Signal { Quit, Kill }
+
+/// What `AskToQuit` found.
+@derive(Copy, Eq, Show)
+pub enum Reply { Asked, Refused, NoApp }
+
+/// What is known of a file that is picked.
+@derive(Eq, Show)
+pub struct Facts {
+    pub path: str
+    pub kind: str = ""
+    /// Written the way the Finder does. Empty for a folder.
+    pub size: str = ""
+    /// Dates in the words of the Mac.
+    pub created: str = ""
+    pub changed: str = ""
+}
+
+/// How the installation of a disk image ended.
+@derive(Eq, Show)
+pub enum Landed {
+    NotOpened
+    NoApp
+    ManyApps
+    /// The app that would be replaced is running.
+    Running(str)
+    /// The old app could not be moved to the Trash.
+    Kept(str)
+    NotCopied(str)
+    Done { app: str, trashed: bool }
+}
+
+@derive(Eq, Show)
+pub enum Act {
+    // Lists. Each answers with the message of the same name.
+    /// The apps of this Mac: `.Apps`.
+    ReadApps
+    /// Every emoji with the names of the flags: `.Emojis`.
+    ReadEmoji
+    /// Files with `text` in their name, or those used last when `recent`: `.Files { id, paths }`.
+    /// A new search ends the one before.
+    FindFiles { id: u64, text: str, limit: u64, recent: bool }
+    StopFiles
+    /// The menus of an app: `.Menus { pid, entries }`.
+    ReadMenus { pid: i32 }
+    /// Every window of the apps: `.Windows`.
+    ReadWindows
+    /// Whether Perch may read the calendars, without asking: `.Calendars { access, force }`.
+    LookAtCalendars { force: bool }
+    /// macOS asks the person: `.CalendarAsked(access)`.
+    AskForCalendars
+    /// The events between two times: `.Events`.
+    ReadCalendar { from: f64, to: f64 }
+    /// `/usr/sbin/lsof` with `PORT_ARGUMENTS`: `.PortList(its text)`.
+    ReadPorts
+    /// `/bin/ps` with `PROCESS_ARGUMENTS`: `.Task(.List(its text))`.
+    ReadProcesses
+    /// `launcher.answer_for` without a plain sum, with what macOS knows of dates, places and words:
+    /// `.Answered { typed, answer }`.
+    Answer { typed: str, dated: Option<launcher.Sum> }
+    /// `.Facts`.
+    ReadFacts { path: str }
+    /// A picture of what is in a file, 420 by 260 points at two pixels to a point: `.Glanced`. Nothing
+    /// is told when there is none.
+    Glance { path: str }
+    /// The picture is no longer shown.
+    LetGo(world.Held)
+    /// The address in `launcher.RATES_ADDRESS`, `launcher.RATES_WAIT` seconds at most: `.Rates(its text or nothing)`.
+    FetchRates
+    /// Which of these paths are there: `.There { asked, found }`. `~` stands for the home folder.
+    LookAt { paths: Vec<str> }
+
+    // Text
+    /// The copied text, empty when there is none or a password manager wrote it: `.Copied { why, text }`.
+    ReadCopied { why: Why }
+    /// The selected text of this app: `.Selected { command, text }`.
+    ReadSelected { pid: i32, command: launcher.AskCommand }
+    /// Puts a text on the clipboard: `.Wrote(count)`. `concealed` marks it as a password.
+    Copy { text: str, own: bool, concealed: bool }
+    /// Presses Command V.
+    Paste
+    /// One of `launcher.tools`, with `launcher.run_tool`: `.ToolDone`. Nothing is copied here.
+    RunTool { id: str }
+    /// Paste as plain text: what is copied is put back after 0.6 seconds, unless it changed: `.Tool(.PlainDone(pasted))`.
+    PastePlain
+
+    // Apps, files and windows
+    QuickLook { path: str }
+    /// Every running app at this path is asked to quit.
+    QuitApp { path: str }
+    /// Each of these apps is asked to quit.
+    QuitApps { pids: Vec<i32> }
+    HideApps { pids: Vec<i32> }
+    ShowApps { pids: Vec<i32> }
+    /// `.Trashed { path, moved }`.
+    Trash { path: str }
+    Press(launcher.MenuEntry)
+    Activate(launcher.Window)
+    /// Perch asks for Accessibility when it does not have it, with this reason.
+    AskForAccess { why: str }
+    /// The first of `launcher.KEYBOARD_SETTINGS` that opens.
+    KeyboardSettings
+    Beep
+
+    // Quick commands
+    /// `.ScriptFailed(failure)` when it did.
+    Script { source: str, failure: str }
+    Process { path: str, args: Vec<str> }
+    /// `.LockFailed` when neither way works.
+    Lock
+    /// Turns it over. `.WiFi`, `.Bluetooth`: nothing when it did not work.
+    WiFi
+    Bluetooth
+    /// Every disk `launcher.Volume.can_eject` allows: `.Ejected { count, failed }`.
+    Eject
+    /// Whether the Finder shows them now: `.HiddenFiles(showing)`.
+    ReadHiddenFiles
+    /// `.DesktopFailed` when it did.
+    ShowDesktop
+
+    // Processes. Nothing protected comes here.
+    /// An app that can be asked, asks: `.Task(.Replied { pid, reply })`.
+    AskToQuit { pid: i32, parent: i32 }
+    /// `.Task(.Signalled { pid, signal, sent })`.
+    Send { pid: i32, signal: Signal }
+    /// Kills each, in this order: `.Task(.TreeKilled { pid, count })`.
+    KillTree { pid: i32, pids: Vec<i32> }
+    /// Asks the app to quit, waits up to 8 seconds, opens it again: `.Task(.Reopening { pid, found })` at once.
+    Reopen { pid: i32 }
+
+    // The clipboard and disk images
+    /// Whether the clipboard changed, and what is on it: `.Tool(.Board)`.
+    LookAtClipboard
+    /// Puts the cleaned link in the place of the copied one, if the count is still this. -1: whatever
+    /// the count. `.Tool(.Replaced(count))`, for the history keeps the new text.
+    ReplaceLink { text: str, count: i64 }
+    /// Empties it, if the count is still this: `.Tool(.Replaced(count))` and `.Wrote(count)`.
+    ClearClipboard { count: i64 }
+    /// The disk images in Downloads, the newest first: `.Tool(.Images)`.
+    ReadImages
+    /// `.Tool(.Landed { path, result })`. The image is closed again whatever happens.
+    Install { path: str, trash: bool }
+    /// Opens the image the way the Finder would.
+    OpenImage { path: str }
+    PressReturn
+}

@@ -1,0 +1,326 @@
+namespace palette
+
+priv fn clip(id: str, text: str, pinned: bool = false) -> launcher.Clip { launcher.Clip { id: id.clone(), kind: .Text, text: .Some(text.clone()), date: 999_990.0, pinned } }
+priv fn note(id: str, title: str) -> launcher.Note { launcher.Note { id: id.clone(), title: title.clone(), text: "${title}\nmore", date: 999_000.0 } }
+
+test "opening reads what is missing, asks for the lists, and begins at the top" {
+    provide { Ids.Counting } {
+        let t = closed()
+        let out = t.ask(.Show)
+        assert t.s.shown && t.s.query == "" && t.s.at == 0 && t.s.focus == 1
+        same("asked", "${acts(out)}", "[Act.ReadApps, Act.ReadEmoji, Act.LookAtCalendars { force: false }]")
+        assert chat_asks(out) == [ChatAsk.Opened]
+        assert out.any({ a => a is .Lists })
+        // The app in front is where things are pasted.
+        assert t.s.front is .Some(app) && app.pid == 50
+        // A second time nothing is opened again.
+        assert t.ask(.Show).is_empty()
+        // Apps that were just read stay.
+        t.send(.Apps([launcher.App { path: SAFARI, name: "Safari" }]))
+        t.send(.Hide)
+        assert !acts(t.ask(.Show)).contains(Act.ReadApps)
+        t.send(.Hide)
+        t.w.here.now += 3600.0
+        assert acts(t.ask(.Show)).contains(Act.ReadApps)
+    }
+}
+
+test "the launcher goes away with another window's keys, and nothing waits for it any more" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("report"))
+        assert t.s.is_waiting()
+        let out = t.ask(.KeysLost)
+        assert !t.s.shown && !t.s.is_waiting()
+        assert acts(out) == [Act.StopFiles]
+        assert chat_asks(out) == [ChatAsk.Closed]
+        assert t.ask(.Hide).is_empty()
+    }
+}
+
+test "Escape takes away the text, then the page, then the launcher" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "emoji", text: "cat" })
+        assert t.s.query == "cat" && t.s.page == Option.Some(launcher.Page.Emoji)
+        t.send(.Key(plain(launcher.ESCAPE)))
+        assert t.s.query == "" && t.s.page is .Some(_) && t.s.shown
+        t.send(.Key(plain(launcher.ESCAPE)))
+        assert t.s.page is .None && t.s.shown
+        t.send(.Key(plain(launcher.ESCAPE)))
+        assert !t.s.shown
+    }
+}
+
+test "the back button leaves the page with its text" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "emoji", text: "cat" })
+        t.send(.Back)
+        assert t.s.page is .None && t.s.query == "" && t.s.shown
+    }
+}
+
+test "the arrows go round, and a click runs the row under it" {
+    provide { Ids.Counting } {
+        let t = open()
+        let n = t.s.rows.len()
+        assert n > 3
+        t.send(.Step { back: true })
+        assert t.s.at == n - 1
+        t.send(.Step { back: false })
+        assert t.s.at == 0
+        t.send(.Select(n))
+        assert t.s.at == 0
+        t.send(.Typed("mail"))
+        same("first", t.picks(), "app.${MAIL}")
+        let out = t.ask(.Pick(0))
+        assert shares(out).contains(world.Ask.OpenPath(MAIL))
+        assert !t.s.shown
+    }
+}
+
+// Files
+
+test "files are searched for a moment after the last letter" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("repo"))
+        t.send(.Typed("report"))
+        assert acts(t.wait(0.05)).is_empty()
+        let found = acts(t.wait(0.3))
+        same("search", "${[a.clone() for a in found if a is .FindFiles { id: _, text: _, limit: _, recent: _ }].len()}", "1")
+        assert t.wait(0.3).is_empty() && !t.s.is_waiting()
+        let id = t.s.search
+        t.send(.Files { id: id - 1, paths: ["/Users/ann/old report.txt"] })
+        assert !t.ids().any({ i => i.contains("old report") })
+        t.send(.Files { id, paths: ["/Users/ann/Documents/report.txt"] })
+        assert t.s.rows.any({ r => r.title == "report.txt" && r.detail == "~/Documents" })
+        // The next letter makes the answer old, and keeps the files that still fit.
+        t.send(.Typed("report."))
+        assert t.s.rows.any({ r => r.title == "report.txt" })
+        t.send(.Files { id, paths: ["/Users/ann/other.txt"] })
+        assert !t.s.rows.any({ r => r.title == "other.txt" })
+    }
+}
+
+test "the page with files shows the last used ones and reads what is picked" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "files", text: "" })
+        assert t.s.loading
+        let id = t.s.search
+        assert acts(t.out).contains(Act.FindFiles { id, text: "", limit: launcher.FILES_ON_PAGE, recent: true })
+        let out = t.ask(.Files { id, paths: ["/Users/ann/a.txt", "/Users/ann/b.txt"] })
+        assert !t.s.loading
+        same("facts", "${acts(out)}", "[Act.ReadFacts { path: /Users/ann/a.txt }, Act.Glance { path: /Users/ann/a.txt }]")
+        // One time for one file.
+        assert acts(t.ask(.Nothing)).is_empty()
+        t.send(.Facts(Facts { path: "/Users/ann/a.txt", kind: "Text", size: "1 KB" }))
+        same("next", "${acts(t.ask(.Step { back: false }))}", "[Act.ReadFacts { path: /Users/ann/b.txt }, Act.Glance { path: /Users/ann/b.txt }]")
+        // What was said of the other file is not shown for this one.
+        assert t.s.facts is .None
+    }
+}
+
+test "the switch of the page with files ends the search for files on the root" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.SetCommand { id: "page.files", on: false })
+        t.send(.Typed("report"))
+        assert acts(t.wait(1.0)).is_empty()
+    }
+}
+
+// The pages
+
+test "each page opens by its name with its own rows" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.lists = Lists { clips: [clip("c1", "hello"), clip("c2", "world", true)], notes: [note("n1", "Groceries")], sheets: [launcher.Sheet { id: "s1", title: "Budget", detail: "3 lines" }] }
+        for (name, first) in [("clipboard", "clip.c2"), ("notes", "note.n1"), ("sheets", "sheet.s1"), ("quicklinks", "link.${LINK}")] {
+            t.send(.OpenNamed { page: name.clone(), text: "" })
+            assert t.s.page is .Some(page) && page.name() == name
+            same(name, t.picks(), first)
+        }
+        t.send(.OpenNamed { page: "notes", text: "zzz" })
+        assert t.s.rows.is_empty()
+        t.send(.OpenNamed { page: "no such page", text: "" })
+        assert t.s.shown
+    }
+}
+
+test "the history stays closed while it is off" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.lists = Lists { clips: [clip("c1", "hello")] }
+        t.b.history = false
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        assert t.s.rows.is_empty()
+        assert clip_asks(t.ask(.First)) == [ClipAsk.TurnOn]
+    }
+}
+
+test "the kinds of clips go round" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.lists = Lists { clips: [clip("c1", "hello"), launcher.Clip { id: "c2", kind: .Image, date: 999_999.0 }] }
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        let seen = ""
+        for _ in 0..8 { t.send(.Do(.NextFilter)); seen = "${seen} ${t.s.filter.title()}:${t.s.rows.len()}" }
+        same("kinds", seen, " Text:1 Code:0 Links:0 Images:1 Screenshots:0 Files:0 Colors:0 Recent:2")
+    }
+}
+
+test "the menus are those of the app that was in front, and only with Accessibility" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert acts(t.ask(.OpenNamed { page: "menu", text: "" })).contains(Act.ReadMenus { pid: 50 })
+        assert t.s.loading
+        let entry = launcher.MenuEntry { id: "1", title: "New Tab", path: "File", keys: "⌘T", element: 1 }
+        t.send(.Menus { pid: 60, entries: [entry.clone()] })
+        assert t.s.loading && t.s.rows.is_empty()
+        t.send(.Menus { pid: 50, entries: [entry.clone()] })
+        assert !t.s.loading && t.picks() == "menu.1"
+        // The menus of an app that is no longer looked at are not kept.
+        t.send(.Back)
+        assert t.s.menus.is_empty()
+        t.b.trusted = false
+        assert !acts(t.ask(.OpenNamed { page: "menu", text: "" })).contains(Act.ReadMenus { pid: 50 })
+        same("asks for it", "${acts(t.ask(.First))}", "[Act.StopFiles, Act.AskForAccess { why: ${launcher.WHY_MENUS} }]")
+    }
+}
+
+test "windows are read when their page opens" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert acts(t.ask(.OpenNamed { page: "windows", text: "" })).contains(Act.ReadWindows)
+        let one = launcher.Window { id: "1", pid: 50, app: "Safari", title: "Apple", is_window: true }
+        t.send(.Windows([one.clone()]))
+        assert t.picks() == "window.1"
+        let out = t.ask(.First)
+        assert acts(out) == [Act.StopFiles, Act.Activate(one)]
+        assert !t.s.shown && t.s.windows.is_empty()
+        // An answer that comes late opens nothing.
+        t.send(.Windows([launcher.Window { id: "2", pid: 50, app: "Safari", title: "Late", is_window: true }]))
+        assert t.s.rows.len() < 2 || t.s.page is .Some(_)
+    }
+}
+
+test "the calendar is read only when Perch may" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert acts(t.ask(.OpenNamed { page: "schedule", text: "" })).contains(Act.LookAtCalendars { force: true })
+        assert acts(t.ask(.Calendars { access: .NotAsked, force: true })).is_empty()
+        same("asks for it", "${acts(t.ask(.First))}", "[Act.StopFiles, Act.AskForCalendars]")
+        assert !t.s.shown
+        // The person answered: the page is back.
+        assert acts(t.ask(.CalendarAsked(.Granted))).contains(Act.LookAtCalendars { force: true })
+        assert t.s.shown && t.s.page == Option.Some(launcher.Page.Schedule)
+        let read = acts(t.ask(.Calendars { access: .Granted, force: true }))
+        assert read.len() == 1 && read[0] is .ReadCalendar { from, to } && from <= t.w.now() && to > t.w.now()
+        t.send(.Events([launcher.CalendarEvent { id: .Some("e1"), title: .Some("Review"), start: t.w.now() + 600.0, end: t.w.now() + 1200.0, calendar: "Work" }]))
+        assert t.s.rows.len() == 1 && t.s.rows[0].title == "Review"
+    }
+}
+
+test "nothing moves under an open form when the calendar comes" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Do(.NewLink))
+        let before = t.ids()
+        t.send(.Calendars { access: .Granted, force: true })
+        t.send(.Events([launcher.CalendarEvent { id: .Some("e1"), title: .Some("Call"), start: t.w.now() + 60.0, end: t.w.now() + 1200.0, url: "https://zoom.us/j/1" }]))
+        assert t.ids() == before
+    }
+}
+
+// What is worked out
+
+test "a sum is asked of the calculator, and the Mac only when there is none" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.Typed("12*4"))
+        assert out.any({ a => a is .Sum { text } && text == "12*4" })
+        let after = t.ask(.Sums { text: "12*4", sum: .Some(launcher.Sum { answer: .Some("48") }), dated: .None })
+        assert acts(after).is_empty()
+        assert t.s.rows[0].target is .Answer(a) && a.text == "48" && a.detail == "12*4 ="
+        t.send(.Typed("time in rome"))
+        assert acts(t.ask(.Sums { text: "time in rome", sum: .None, dated: .None })) == [Act.Answer { typed: "time in rome", dated: .None }]
+        // For older words nothing is asked.
+        assert acts(t.ask(.Sums { text: "12*4", sum: .None, dated: .None })).is_empty()
+        t.send(.Answered { typed: "time in par", answer: .Some(launcher.Answer { text: "9:00", detail: "Paris", copy: "9:00" }) })
+        assert t.s.rows.is_empty() || !(t.s.rows[0].target is .Answer(_))
+        t.send(.Answered { typed: "time in rome", answer: .Some(launcher.Answer { text: "9:00", detail: "Rome", copy: "9:00" }) })
+        assert t.s.rows[0].target is .Answer(a) && a.detail == "Rome"
+    }
+}
+
+test "short and long words are not looked up" {
+    provide { Ids.Counting } {
+        let t = open()
+        for typed in ["abc", std.text.repeat("a", 80)] {
+            t.send(.Typed(typed.clone()))
+            assert acts(t.ask(.Sums { text: typed.clone(), sum: .None, dated: .None })).is_empty()
+        }
+    }
+}
+
+test "rates are fetched once for a sum that needs them, and the sum is done again" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("5 usd in eur"))
+        let needs = launcher.Sum { waits_for_rates: true }
+        assert acts(t.ask(.Sums { text: "5 usd in eur", sum: .Some(needs.clone()), dated: .None })) == [Act.FetchRates]
+        assert t.s.rows[0].target is .Answer(a) && a.text == "Loading rates…"
+        assert acts(t.ask(.Sums { text: "5 usd in eur", sum: .Some(needs.clone()), dated: .None })).is_empty()
+        t.send(.Rates(.None))
+        // After a failure it waits a minute.
+        assert acts(t.ask(.Sums { text: "5 usd in eur", sum: .Some(needs.clone()), dated: .None })).is_empty()
+        t.w.here.now += 61.0
+        assert acts(t.ask(.Sums { text: "5 usd in eur", sum: .Some(needs.clone()), dated: .None })) == [Act.FetchRates]
+        let out = t.ask(.Rates(.Some("{\"result\":\"success\",\"rates\":{\"USD\":1.0,\"EUR\":0.9}}")))
+        if !t.s.rates.values.is_empty() {
+            assert out.any({ a => a is .Sum { text } && text == "5 usd in eur" })
+            assert saves(out) == ["rates.values", "rates.time", "rates.fetched"]
+        }
+        assert !t.s.rates.values.is_empty()
+    }
+}
+
+// Ports
+
+test "ports are read for a port that was typed, not with every letter" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert acts(t.ask(.Typed("port 3000"))).contains(Act.ReadPorts)
+        assert !acts(t.ask(.Typed("port 300"))).contains(Act.ReadPorts)
+        t.send(.Typed("port 3000"))
+        t.send(.PortList("p701\ncnode\nn*:3000\n"))
+        assert t.ids().any({ i => i.starts_with("act.port.") || i.starts_with("port.") })
+        t.send(.SetCommand { id: launcher.UTILITIES, on: false })
+        t.w.here.now += 100.0
+        assert !acts(t.ask(.Typed("port 8080"))).contains(Act.ReadPorts)
+    }
+}
+
+// A picture of itself
+
+test "the fixed views have their rows and nothing takes them away" {
+    provide { Ids.Counting } {
+        let t = closed()
+        t.w.demo = true
+        for (view, rows) in [("home", 14u64), ("results", 8), ("actions", 8), ("schedule", 3), ("form", 0), ("chat", 0)] {
+            t.s = demo(view, Lists {}, t.b, t.p, t.w)
+            assert t.s.shown
+            if view != "home" && view != "schedule" { same(view, "${t.s.rows.len()}", "${rows}") } else { assert t.s.rows.len() > 2 }
+            let before = t.ids()
+            t.send(.Apps([]))
+            assert t.ids() == before
+        }
+        t.s = demo("emoji", Lists {}, t.b, t.p, t.w)
+        assert t.s.at == 10 && t.s.rows.len() > 100
+        t.s = demo("clipboard", Lists { clips: [clip("c1", "a"), clip("c2", "b")] }, t.b, t.p, t.w)
+        assert t.s.at == 1
+    }
+}

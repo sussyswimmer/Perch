@@ -1,0 +1,150 @@
+/// The rows of the list and the squares of the emoji. Only what can be seen is drawn.
+namespace palette
+
+/// The rows that can be seen, by their places in the list.
+fn State.seen(s: State) -> Vec<u64> {
+    let (all, _) = spots(s.rows, s.on_grid())
+    [i for i in 0..all.len() if all[i].y + all[i].h > s.slid && all[i].y - HEAD < s.slid + LIST]
+}
+
+/// The lower end of a list is a hard edge over the buttons.
+priv fn State.open_list(s: State, mut v: ui.View<Msg>, wide: f32) -> ui.Group {
+    v.open_stack("list", ui.Box { style: v.style(ui.Style { clip_children: true }), ..sized(wide, LIST) })
+}
+
+/// The wheel moves the list.
+priv fn State.close_list(s: State, move g: ui.Group, mut v: ui.View<Msg>) {
+    let most = s.most()
+    let slid = s.slid
+    v.end(move g)
+    v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+        .Wheel { dx: _, dy, precise: _ } => if most > 0.0 { .Send(.Slide((slid - dy).clamp(0.0, most))) } else { .Pass }
+        _ => .Pass
+    } })
+}
+
+fn State.list(s: State, b: Beside, split: bool, pics: film.Pictures, w: world.World, mut v: ui.View<Msg>) {
+    let wide = if split { BESIDE } else { WIDE }
+    let lines = s.lines(b, split)
+    let (all, _) = spots(s.rows, false)
+    v.col("list place", at(0.0, BAR + RULE)) { mut v =>
+        let g = s.open_list(mut v, wide)
+        for i in s.seen() {
+            let top = all[i].y - s.slid
+            if lines[i].head is .Some(head) { v.col("head ${i}", at(16.0, top - 20.0)) { mut v => film.label(mut v, "name", head, film.GROUND); v.describe_heading() } }
+            v.col("place ${i}", at(8.0, top)) { mut v => if lines[i].answer is .Some(a) { answer_card(lines[i], a, i, wide - 16.0, mut v) } else { list_row(lines[i], i, split, wide - 16.0, pics, w, mut v) } }
+        }
+        s.close_list(move g, mut v)
+    }
+}
+
+/// What a picked row stands on.
+priv fn under_picked(picked: bool) -> film.Ground { if picked { film.GROUND.under(film.INK, film.SELECTED) } else { film.GROUND } }
+
+priv fn list_row(line: Line, n: u64, split: bool, wide: f32, pics: film.Pictures, w: world.World, mut v: ui.View<Msg>) {
+    let on = under_picked(line.picked)
+    let look = ui.Style { bg: if line.picked { .Some(on.fill()) } else { .None }, radius: film.RADIUS_M, squircle: true }
+    let g = v.open_row("row ${line.id}", ui.Box { w: pt(wide), h: pt(ROW), gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(look) })
+    v.stack("icon", sized(22.0, ROW)) { mut v =>
+        v.col("place", at(0.0, 8.0)) { mut v => icon(mut v, "icon", line.icon, line.id, 22.0, pics, w) }
+        if line.running { v.col("running", at(9.5, 32.0)) { mut v => v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(on.ink(film.INK, 0.75)), radius: 1.5 }), ..sized(3.0, 3.0) }) } }
+    }
+    // What stands at the right end, and the room it leaves for the title and the detail.
+    let room = wide - 16.0 - 22.0
+    let (kind_font, key_font, alias_font) = (film.type_of(13.5), film.type_of(12.0, .Medium), mono(11.0, .Medium))
+    if line.kind != "" { room -= v.measure_text(line.kind, kind_font) + 12.0 }
+    let number: Vec<str> = if line.number is .Some(n) { ["⌘", "${n}"] } else { [] }
+    if !number.is_empty() { room -= caps_wide(mut v, number) + 12.0 }
+    if line.key != "" { room -= v.measure_text(line.key, key_font) + 12.0 }
+    if line.star { room -= 24.0 }
+    if line.alias is .Some(alias) { room -= v.measure_text(alias, alias_font) + 22.0 }
+    // The gap before what is at the right never closes.
+    room -= 24.0 + if split { 0.0 } else { 6.0 }
+    let font = film.type_of(14.0)
+    let title = cut_line(mut v, line.title, font, std.num.max(room, 40.0), if split { .End } else { .Middle })
+    typed(mut v, "title", title, film.paint(film.INK), font)
+    room -= v.measure_text(title, font) + 12.0
+    if line.detail != "" && room > 24.0 { typed(mut v, "detail", cut_line(mut v, line.detail, font, room, .Start), on.white(film.LABEL), font) }
+    if line.alias is .Some(alias) {
+        let edge = ui.Style { border_w: 1.0, border: .Some(on.white(film.STRONG)), radius: film.RADIUS_XS, squircle: true }
+        v.row("alias", ui.Box { w: .Hug, h: pt(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(edge) }) { mut v => typed(mut v, "text", alias, on.white(film.SECONDARY), alias_font) }
+        v.describe_label("Alias $alias")
+    }
+    v.spacer("between", .Fill, pt(1.0))
+    if line.star { film.symbol(mut v, "star", "star.fill", 9.0, on, film.LABEL); v.describe_label("Favorite") }
+    if line.key != "" { typed(mut v, "key", line.key, on.white(film.SECONDARY), key_font) }
+    if !number.is_empty() { caps(mut v, "number", number, on, if line.picked { 1.0 } else { 0.7 }) }
+    if line.kind != "" { typed(mut v, "kind", line.kind, on.white(film.LABEL), kind_font) }
+    v.end(move g)
+    v.on_click(.Pick(n))
+    v.describe_label(line.label)
+    if line.picked { v.describe(ui.SELECTED, "") }
+}
+
+/// A sum or a conversion: what was asked at the left, the answer at the right.
+priv fn answer_card(line: Line, a: (str, str, str), n: u64, wide: f32, mut v: ui.View<Msg>) {
+    let on = if line.picked { under_picked(true) } else { film.RAISED }
+    let look = ui.Style { border: .Some(on.white(if line.picked { film.STRONG } else { film.HAIRLINE })), ..film.pane_style(on, film.RADIUS_L) }
+    let g = v.open_row("answer", ui.Box { align: .Center, style: v.style(look), ..sized(wide, ANSWER) })
+    let half = (wide - 34.0) / 2.0
+    answer_half("asked", a.0, "Question", half, on, mut v)
+    v.col("between", ui.Box { w: pt(34.0), h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        let line = ui.Box { w: pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(on.white(film.HAIRLINE)) }) }
+        v.rect("over", line)
+        film.symbol(mut v, "arrow", "arrow.right", 15.0, on, film.SECONDARY, 2u8)
+        v.rect("below", line)
+    }
+    answer_half("answer", a.1, a.2, half, on, mut v)
+    v.end(move g)
+    v.on_click(.Pick(n))
+    v.describe_label(line.label)
+    if line.picked { v.describe(ui.SELECTED, "") }
+}
+
+/// A large text gets smaller until it fits, down to less than half, and is cut then.
+priv fn answer_half(key: str, text: str, below: str, wide: f32, on: film.Ground, mut v: ui.View<Msg>) {
+    v.col(key, ui.Box { w: pt(wide), h: .Fill, gap: 12.0, align: .Center, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        let room = wide - 20.0
+        let size = (26.0 * room / std.num.max(v.measure_text(text, film.type_of(26.0, .Semibold)), 1.0)).clamp(26.0 * 0.45, 26.0)
+        let font = ui.Font { tabular_digits: true, ..film.type_of((size * 2.0).floor() / 2.0, .Semibold) }
+        typed(mut v, "text", cut_line(mut v, text, font, room), film.paint(film.INK), font)
+        if below != "" {
+            let edge = ui.Style { border_w: 1.0, border: .Some(on.white(film.HAIRLINE)), radius: film.RADIUS_S, squircle: true }
+            v.row("below", ui.Box { w: .Hug, h: pt(20.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(edge) }) { mut v =>
+                let small = film.type_of(11.0, .Medium)
+                typed(mut v, "text", cut_line(mut v, below, small, room - 16.0), on.white(film.SECONDARY), small)
+            }
+        }
+    }
+}
+
+/// Emoji as squares in groups.
+fn State.grid(s: State, b: Beside, groups: [Group], pics: film.Pictures, w: world.World, mut v: ui.View<Msg>) {
+    let (all, _) = spots(s.rows, true)
+    v.col("list place", at(0.0, BAR + RULE)) { mut v =>
+        let g = s.open_list(mut v, WIDE)
+        for group in groups {
+            let top = all[group.first].y - s.slid
+            if top < -20.0 || top - 20.0 > LIST { continue }
+            v.row("head ${group.first}", ui.Box { gap: 10.0, ..at(16.0, top - 20.0) }) { mut v =>
+                film.label(mut v, "name", group.title, film.GROUND)
+                v.describe_heading()
+                typed(mut v, "count", "${group.count}", film.GROUND.white(film.LABEL), ui.Font { tabular_digits: true, ..film.type_of(11.0, .Medium) })
+            }
+        }
+        for i in s.seen() {
+            let r = s.rows[i].clone()
+            let picked = i == s.at
+            let on = if picked { under_picked(true) } else { film.RAISED }
+            let look = ui.Style { bg: .Some(on.fill()), radius: film.RADIUS_L, squircle: true }
+            if picked { look.border_w = 2.0; look.border = .Some(film.paint(film.INK)) }
+            v.col("place ${i}", at(all[i].x, all[i].y - s.slid)) { mut v =>
+                v.row("square", ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(square_wide(), SQUARE) }) { mut v => icon(mut v, "icon", r.icon, r.id, 38.0, pics, w) }
+                v.on_click(.Pick(i))
+                v.describe_label(r.title)
+                if picked { v.describe(ui.SELECTED, "") }
+            }
+        }
+        s.close_list(move g, mut v)
+    }
+}

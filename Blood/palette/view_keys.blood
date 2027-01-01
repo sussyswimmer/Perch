@@ -1,0 +1,52 @@
+/// The keys that go to a field of the window. Each is looked at before the field gets it, because most
+/// of them move the list or press something.
+namespace palette
+
+/// F1 to F12.
+priv const FUNCTION_KEYS: [u32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+/// A key whose place on the keyboard is not known. It matches no key that does something.
+priv const SOMEWHERE: u32 = 0xFFFF
+
+/// The code macOS has for a key. What a letter key writes depends on the keyboard layout. A layout of
+/// another script still answers ⌘ with Latin letters, and those lie where they do on the US keyboard.
+/// Digits do too on a layout that needs Shift for them.
+fn code_of(key: ui.KeyIn, keyboard: launcher.Keyboard) -> u32 {
+    match key {
+        .Enter => launcher.RETURN, .Escape => launcher.ESCAPE, .Tab => launcher.TAB, .Backspace => launcher.DELETE, .Space => 49
+        .Left => LEFT, .Right => RIGHT, .Up => UP, .Down => DOWN, .Delete => 117, .Home => 115, .End => 119, .PageUp => 116, .PageDown => 121
+        .F { n } => if n >= 1 && n <= 12 { FUNCTION_KEYS[n.to_u64() - 1] } else { SOMEWHERE }
+        .Char { ch } => {
+            let typed = std.text.from_scalar(ch)
+            let us = launcher.Keyboard.us().typed.find_index({ one => one == typed })
+            let here = keyboard.typed.find_index({ one => one == typed })
+            let first = if ch >= 48 && ch <= 57 { us } else { here }
+            (first ?? us ?? SOMEWHERE.to_u64()).to_u32()
+        }
+        _ => SOMEWHERE
+    }
+}
+
+fn held_of(m: ui.Mods) -> u32 {
+    let held: u32 = 0
+    for (on, bit) in [(m.cmd, launcher.COMMAND), (m.shift, launcher.SHIFT), (m.opt, launcher.OPTION), (m.ctrl, launcher.CONTROL)] { if on { held |= bit } }
+    held
+}
+
+/// Sends a key where it belongs. What nobody wants stays with the field. Put it on a field that was just
+/// made. While an input method is in the middle of a word, no key arrives here.
+fn State.hear_keys(s: State, b: Beside, w: world.World, mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Key).with(.Text).with(.Blur), { move e =>
+        let held = held_of(e.mods)
+        let to = match e.kind {
+            .Key { key, repeat: _ } => s.route(Key { code: code_of(key, b.keyboard), mods: held, text: if key is .Space { " " } else { "" } }, b, w)
+            .Text { text } => {
+                let code = SOMEWHERE
+                if launcher.count(text) == 1 { for ch in text.chars() { code = code_of(.Char { ch }, b.keyboard) } }
+                s.route(Key { code, mods: held, text: text.clone() }, b, w)
+            }
+            .Blur => Option<Msg>.Some(.LostCursor)
+            _ => Option<Msg>.None
+        }
+        if to is .Some(m) { .Send(m) } else { .Pass }
+    })
+}

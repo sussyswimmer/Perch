@@ -1,0 +1,27 @@
+/// The launcher, the quick commands, the processes and the small tools for files, on a Mac.
+Package {
+    name: "palette_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "palette", caps: [.Fs] }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["NSWorkspace", "menuBarOwningApplication", "arc4random_uniform", "blood_mac_nswindow"]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}
