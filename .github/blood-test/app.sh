@@ -36,7 +36,7 @@ open -a TextEdit; sleep 3; open -a Finder; sleep 1
 S=$(at Safari || at "Launchpad" || true); echo "Safari at ${S:-nowhere}"
 if [ -n "$S" ]; then
   read -r X Y <<<"$S"
-  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover; echo "--- trace"; uniq -c out/err.txt | tail -12
+  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover; sleep 3; shot hover_later; echo "--- trace"; uniq -c out/err.txt | tail -12
   # The window turns away from the mouse above the bar, and must still hear that the pointer left.
   for d in 30 60 120 300; do puppet move "$X" $((Y-d)); sleep 0.1; done; sleep 0.6; shot left
   puppet move "$X" "$Y"; sleep 0.5

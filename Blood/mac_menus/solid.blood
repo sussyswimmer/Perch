@@ -43,15 +43,15 @@ fn lets_through(shape: Shape, x: f64, y: f64, pressed: bool, now: bool) -> bool 
 }
 
 /// Starts to follow the pointer. Nothing when macOS refuses. For the loop only.
-pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime, objc.BlockSys, objc.BlockRuntime } {
+pub fn follow_pointer() -> Option<Passage> needs { std.sys.Stdio, mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime, objc.BlockSys, objc.BlockRuntime } {
     let none: Vec<Clear> = []
     let .Ok(list) = std.hot.try_box_new_shared<Vec<Clear>>(move none) else { return .None }
     let far = Passing.on_other() { _ =>
-        let _ = dbg("far")
+        std.sys.Stdio.eprintln("far")
         look(list)
     }
     let near = Passing.on_own() { e =>
-        let _ = dbg("near")
+        std.sys.Stdio.eprintln("near")
         look(list)
         .Some(e)
     }
@@ -68,13 +68,13 @@ pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Ba
 
 /// Tells which parts of a window take clicks; the rest lets them through from now on. Call it again
 /// when they change. False while there is no such window. For the loop only.
-pub fn Passage.set(p: Passage, host: u64, shape: Shape) -> bool needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
+pub fn Passage.set(p: Passage, host: u64, shape: Shape) -> bool needs { std.sys.Stdio, mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
     let .Some(window) = mac.Windows.of_host(host) else { return false }
     p.give(host, window, shape)
     true
 }
 
-fn Passage.give(p: Passage, host: u64, window: mac.Obj, shape: Shape) needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
+fn Passage.give(p: Passage, host: u64, window: mac.Obj, shape: Shape) needs { std.sys.Stdio, mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
     let known = std.hot.try_with_box_mut<Vec<Clear>, bool>(p.list) { mut all =>
         match all.find_index({ c => c.host == host && c.window == window }) {
             .Some(i) => { all[i].shape = shape.clone(); true }
@@ -114,20 +114,22 @@ pub fn Passage.stop(p: Passage) needs { Passing, Basic, Own, mac.Value } {
 }
 
 /// Turns each window to the pointer or away from it.
-priv fn look(list: u64) needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
+priv fn look(list: u64) needs { std.sys.Stdio, mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
     let at = Basic.mouse(Basic.event_cls())
     let pressed = Basic.buttons(Basic.event_cls()) != 0
-    let _ = std.hot.try_with_box<Vec<Clear>, ()>(list) { all =>
+    let done = std.hot.try_with_box<Vec<Clear>, ()>(list) { all =>
         for c in all {
             let f = area(mac.Windows.frame(c.window))
             let now = Passing.turned_away(c.window)
             let next = lets_through(c.shape, at.x - f.x, f.y + f.height - at.y, pressed, now)
-            let _ = dbg("look at ${at.x} ${at.y} in ${f.x} ${f.y} ${f.width} ${f.height} pressed $pressed now $now next $next solid ${c.shape.solid[0].x} ${c.shape.solid[0].y} ${c.shape.solid[0].width} ${c.shape.solid[0].height}")
+            std.sys.Stdio.eprintln("look at ${at.x} ${at.y} in ${f.x} ${f.y} ${f.width} ${f.height} pressed $pressed now $now next $next solid ${c.shape.solid[0].x} ${c.shape.solid[0].y} ${c.shape.solid[0].width} ${c.shape.solid[0].height}")
             if next == now { continue }
             Own.set_ignores_mouse(c.window, next)
             if next { tell_left(c.window) }
+            std.sys.Stdio.eprintln("turned $next, now ${Passing.turned_away(c.window)}")
         }
     }
+    if done is .None { std.sys.Stdio.eprintln("box busy") }
 }
 
 /// A window that no longer gets the mouse would not hear that the pointer left either, and would go

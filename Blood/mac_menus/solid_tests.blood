@@ -24,7 +24,7 @@ test "what shows only under the pointer is reached from the bar, and not from ou
 
 @target(os: "macos")
 test "following the pointer begins and ends" {
-    provide { All } {
+    provide { All, std.sys.Host } {
         let _ = the_app()
         let .Some(p) = follow_pointer() else { assert false; return }
         p.drop(7)
@@ -36,7 +36,7 @@ extern service Pointer { fn warp(move to: objc.CgPoint) -> i32 = "CGWarpMouseCur
 
 /// True once the window lets clicks through, or no longer does. macOS needs a moment to know where a
 /// pointer is that was put somewhere.
-priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { mac.Windows, Passing, Own, Basic, mac.Value, mac.Queue, objc.Runtime, std.Unsafe } {
+priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { mac.Windows, Passing, Own, Basic, mac.Value, mac.Queue, objc.Runtime, std.Unsafe, std.sys.Stdio } {
     for _ in 0..50 {
         look(p.list)
         if Passing.turned_away(w) == away { return true }
@@ -47,7 +47,7 @@ priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { mac.Windows, P
 
 @target(os: "macos")
 test "a window turns away from the pointer over its clear part, and back to it over the bar" {
-    provide { Child, Pointer, All, std.Unsafe } {
+    provide { Child, Pointer, All, std.Unsafe, std.sys.Host } {
         let _ = the_app()
         let .Some(p) = follow_pointer() else { assert false; return }
         let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(200.0, 0.0, 300.0, 120.0), 0, 2, false)

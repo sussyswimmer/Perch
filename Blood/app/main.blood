@@ -20,7 +20,7 @@ const MARK_SYSTEM_DOCK: u32 = 4
 pub layer Worker = { mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, std.sys.Fs }
 
 /// What the loop may use as well.
-pub layer Loop = { Worker, mac_menus.All, mac.Kinds, std.sys.Clock, std.sys.Env, std.tasks.Tasks, layout.Ids, ui.WindowHost }
+pub layer Loop = { Worker, mac_menus.All, mac.Kinds, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.tasks.Tasks, layout.Ids, ui.WindowHost }
 
 /// The services of macOS, each once.
 pub layer Mac = { mac_menus.All, mac_windows.All, mac_screen.Work, mac.Kinds }
