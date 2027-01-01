@@ -1,0 +1,34 @@
+/// What the menu offers and what Perch is told. Nothing here asks macOS, so it is tested anywhere.
+namespace finder_sync
+
+/// The app this extension belongs to.
+pub const PERCH: str = "dev.perch.Perch"
+/// The notice Perch listens for while New File is on. What was chosen stands in its object, since a program
+/// in a sandbox may send nothing else along.
+pub const REQUEST: str = "dev.perch.Perch.newFile"
+
+pub const TITLE: str = "New File"
+pub const SYMBOL: str = "doc.badge.plus"
+
+/// The kinds Perch knows, in the order of the menu: Perch's name for each, and the words in the menu.
+pub const KINDS: [(str, str); 5] = [
+    ("txt", "Text File")
+    ("md", "Markdown")
+    ("swift", "Swift")
+    ("py", "Python")
+    ("empty", "Empty File")
+]
+
+/// Where Finder wants a menu, as macOS counts it. The sidebar is 2 and the button in the toolbar 3.
+pub const ON_ITEMS: u64 = 0
+pub const ON_FOLDER: u64 = 1
+
+/// True for a right click on files or folders, and on the empty part of a folder or the desktop.
+pub fn has_menu(place: u64) -> bool { place == ON_ITEMS || place == ON_FOLDER }
+
+/// What Perch is told: the kind at `place` in the menu, and the whole path of the folder. Nothing for a
+/// place the menu does not have.
+pub fn request(place: i64, folder: str) -> Option<str> {
+    if place < 0 || place >= KINDS.len().to_i64() { return .None }
+    .Some("${KINDS[place.to_u64()].0}|$folder")
+}

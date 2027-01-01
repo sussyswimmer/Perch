@@ -5,6 +5,8 @@ opened() { local i; for i in $(seq 1 20); do [ -n "$(panel)" ] && return 0; slee
 gone() { local i; for i in $(seq 1 20); do [ -z "$(panel)" ] && return 0; sleep 0.2; done; return 1; }
 # ask TEXT: opens the launcher with its hot key and types
 ask() { [ -n "$(panel)" ] || { puppet key opt+space; opened; }; sleep 0.5; puppet type "$1"; sleep 1.5; }
+in_text() { AXAPP=com.apple.TextEdit puppet find "$1" --role AXTextArea >/dev/null 2>&1; }
+choose_clip() { open -a TextEdit; sleep 1; ask "clipboard history"; puppet key return; sleep 1.5; puppet type "$1"; sleep 1; }
 says() { puppet ax $D 20 | grep -q "$1"; }
 
 section "the launcher"
@@ -37,17 +39,16 @@ if opened; then
   puppet key return; sleep 2; [ -e "$HOME/.Trash/keep-me.txt" ] && pass "Return does not empty the Trash" || fail "Return does not empty the Trash"
   puppet key esc; sleep 1; shot launcher-after-question; rm -f "$HOME/.Trash/keep-me.txt"; [ -n "$(panel)" ] && puppet key esc esc; gone
 
-  # A clip goes into the app that is in front.
+  # A clip goes into the app that is in front. Without Accessibility it stays on the clipboard, and Perch says so.
   echo -n "first clip" | pbcopy; sleep 1.5; echo -n "second clip" | pbcopy; sleep 1.5
-  open -a TextEdit; sleep 1; ask "clipboard history"; puppet key return; sleep 1.5; shot launcher-clips; tree 70
-  puppet type "first"; sleep 1; puppet key return; sleep 2; shot launcher-pasted
-  T=$(osascript -e 'tell application "TextEdit" to get text of front document' 2>/dev/null); echo "in TextEdit: '$T'"
-  [[ "$T" == *"first clip"* ]] && pass "a chosen clip is pasted into the app in front" || fail "a chosen clip is pasted into the app in front"
+  choose_clip first; shot launcher-clips; puppet key return; sleep 2; shot launcher-copied
+  [ "$(pbpaste)" = "first clip" ] && pass "a chosen clip is on the clipboard" || fail "a chosen clip is on the clipboard: $(pbpaste)"
+  in_text "first clip" && fail "nothing is typed without Accessibility" || pass "nothing is typed without Accessibility"
   [ -n "$(panel)" ] && puppet key esc esc; gone
 
   sleep 1000 & victim=$!; disown; ask processes; puppet key return; sleep 2; puppet type "sleep"; sleep 1.5; shot launcher-processes; tree 70
   puppet key return; sleep 2; shot launcher-stopped
-  kill -0 $victim 2>/dev/null && { fail "Return stops the chosen program"; kill $victim; } || pass "Return stops the chosen program"
+  puppet windows Perch | grep -v 'layer 20 '; kill -0 $victim 2>/dev/null && { fail "Return stops the chosen program"; kill $victim; } || pass "Return stops the chosen program"
   [ -n "$(panel)" ] && puppet key esc esc; gone
   for word in "switch windows" "emoji" "ports" "disk images"; do ask "$word"; puppet key return; sleep 2; shot "launcher-${word/ /-}"; puppet key esc esc; gone || puppet key esc; done
   puppet key opt+space; opened; puppet key cmd+k; sleep 1; shot launcher-actions; puppet key esc; sleep 0.4
@@ -55,7 +56,12 @@ if opened; then
   # Quitting with the window open.
   stop && pass "quits with the launcher open" || fail "quits with the launcher open"
 else fail "Option-Space opens the launcher"; puppet windows Perch; shot launcher-none; fi
-pgrep -x Perch >/dev/null || start "runs for the settings of the launcher" --run settings; puppet windows Perch; shot launcher-settings
+allow kTCCServiceAccessibility; start "runs with Accessibility"
+echo -n "third clip" | pbcopy; sleep 1.5; echo -n "fourth clip" | pbcopy; sleep 1.5
+choose_clip third; puppet key return; sleep 2; shot launcher-pasted
+in_text "third clip" && pass "a chosen clip is pasted into the app in front" || { fail "a chosen clip is pasted into the app in front"; AXAPP=com.apple.TextEdit puppet find clip; puppet windows Perch; }
+gone; puppet key opt+space; opened && puppet clickon "Launcher Settings" --exact; sleep 2; shot launcher-settings
+puppet windows Perch | grep -q 'layer 0 ' && pass "the button opens the settings of the launcher" || { fail "the button opens the settings of the launcher"; puppet windows Perch; }
 stop || fail "quits after the launcher"
 osascript -e 'tell application "TextEdit" to quit saving no' >/dev/null 2>&1
 defaults delete $D launcher.enabled; defaults delete $D clips.enabled

@@ -1,10 +1,12 @@
 #!/bin/bash
 # Builds Blood/build/Perch.app from the Blood sources. Needs Blood 0.0.30 and Apple Clang 17 or
-# later. The signature is ad-hoc: this build is for trying, not for sharing.
+# later. The signature is ad hoc, which is for trying and not for sharing: macOS forgets what Perch
+# was allowed at every build. PERCH_SIGN_IDENTITY names an identity from your keychain instead.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=build/Perch.app
+ICON=../Resources/AppIcon.icns
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 blood build app/ --release -o "$APP/Contents/MacOS/Perch"
@@ -13,5 +15,43 @@ plutil -replace LSMinimumSystemVersion -string 15.0 "$APP/Contents/Info.plist"
 for one in AppIcon.icns Carrier WhatsNew Intro Cleaner Licenses; do
   if [ -e "../Resources/$one" ]; then cp -R "../Resources/$one" "$APP/Contents/Resources/$one"; fi
 done
-codesign --force --sign - "$APP"
-echo "Built Blood/$APP (ad-hoc signature)"
+
+# The Finder extension that adds New File to Finder's menus. Finder loads it only from inside an
+# app, and only if it is sandboxed.
+APPEX="$APP/Contents/PlugIns/PerchFinder.appex"
+mkdir -p "$APPEX/Contents/MacOS"
+blood build finder_sync/ --release -o "$APPEX/Contents/MacOS/PerchFinder"
+cp ../Resources/PerchFinder-Info.plist "$APPEX/Contents/Info.plist"
+plutil -replace LSMinimumSystemVersion -string 15.0 "$APPEX/Contents/Info.plist"
+
+# The helpers, which are programs of their own: the wheel (Scripts/wheel.sh builds it) and Perch
+# Listen for dictation (Scripts/listen.sh). Without them Perch still builds, and its settings say
+# that the helper is missing.
+WHEEL="$APP/Contents/Helpers/Perch Wheel.app"
+if [ -d "../vendor/Perch Wheel.app" ]; then
+  mkdir -p "$APP/Contents/Helpers"
+  ditto "../vendor/Perch Wheel.app" "$WHEEL"
+  # macOS draws the helper's own icon wherever it shows it; give it the one Perch has now.
+  if [ -f "$ICON" ]; then cp "$ICON" "$WHEEL/Contents/Resources/icon.icns"; fi
+fi
+LISTEN="$APP/Contents/Helpers/PerchListen"
+if [ -f ../vendor/PerchListen ]; then
+  mkdir -p "$APP/Contents/Helpers"
+  cp ../vendor/PerchListen "$LISTEN"
+fi
+
+# Signing goes from the inside out, since each signature covers what lies in it: the programs of
+# the wheel, the wheel, Perch Listen, the extension with its sandbox, and the app around them.
+IDENTITY="${PERCH_SIGN_IDENTITY:-}"
+sign() { codesign --force --sign "${IDENTITY:--}" "$@"; }
+if [ -d "$WHEEL" ]; then
+  for part in "$WHEEL"/Contents/MacOS/* "$WHEEL"/Contents/Frameworks/*.dylib; do
+    # The wheel's own program is signed with the wheel.
+    if [ -f "$part" ] && [ "$(basename "$part")" != PerchWheel ]; then sign "$part"; fi
+  done
+  sign "$WHEEL"
+fi
+if [ -f "$LISTEN" ]; then sign "$LISTEN"; fi
+sign --entitlements ../Resources/PerchFinder.entitlements "$APPEX"
+sign "$APP"
+echo "Built Blood/$APP (signed: ${IDENTITY:-ad hoc})"

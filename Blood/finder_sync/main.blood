@@ -1,0 +1,16 @@
+/// The program of the extension. macOS starts it when Finder wants it, with Finder at the other end.
+namespace finder_sync
+
+priv extern service Start {
+    fn count() -> std.ffi.Ptr<i32> = "_NSGetArgc"
+    fn words() -> std.ffi.Ptr<u64> = "_NSGetArgv"
+    fn hand_over(count: i32, words: u64) -> i32 = "NSExtensionMain"
+}
+
+/// An extension written in Swift starts in `NSExtensionMain` itself, since its class is there before the
+/// first step of the program. Ours is made here first. `NSExtensionMain` then waits for Finder and does not
+/// come back.
+pub fn main() {
+    provide { Work } { let _ = make_class() }
+    provide { std.Unsafe, Start } { let _ = Start.hand_over(Start.count().read(), Start.words().read()) }
+}

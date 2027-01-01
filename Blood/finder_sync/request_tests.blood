@@ -1,0 +1,25 @@
+namespace finder_sync
+
+test "the menu has the kinds of Perch in its order" {
+    assert [k.0.clone() for k in KINDS] == ["txt", "md", "swift", "py", "empty"]
+    assert [k.1.clone() for k in KINDS] == ["Text File", "Markdown", "Swift", "Python", "Empty File"]
+}
+
+test "a right click on items or in a folder has the menu, the sidebar and the toolbar do not" {
+    assert has_menu(ON_ITEMS) && has_menu(ON_FOLDER)
+    assert !has_menu(2) && !has_menu(3) && !has_menu(18446744073709551615)
+}
+
+test "Perch is told the kind and the folder" {
+    assert request(0, "/Users/me/Desktop") == .Some("txt|/Users/me/Desktop")
+    assert request(1, "/") == .Some("md|/")
+    assert request(2, "/a b/Cá Hồi 🐟") == .Some("swift|/a b/Cá Hồi 🐟")
+    assert request(3, "/with|bar") == .Some("py|/with|bar")
+    assert request(4, "/tmp") == .Some("empty|/tmp")
+}
+
+test "an item the menu does not have asks for nothing" {
+    assert request(-1, "/tmp") is .None
+    assert request(5, "/tmp") is .None
+    assert request(std.i64.MIN, "/tmp") is .None && request(std.i64.MAX, "/tmp") is .None
+}

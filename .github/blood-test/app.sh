@@ -18,6 +18,10 @@ stop() { osascript -e 'tell application id "dev.perch.Perch" to quit'; local i; 
 dockkeys() { for k in autohide autohide-delay orientation; do echo "$k=$(defaults read com.apple.dock $k 2>/dev/null || echo unset)"; done | tr '\n' ' '; }
 # until_same SECONDS WHAT: waits until the system Dock has its old values again
 until_same() { local i; for i in $(seq 1 "$1"); do [ "$(dockkeys)" = "$BEFORE" ] && { pass "$2 (after ${i}s)"; return; }; sleep 1; done; fail "$2: $(dockkeys)"; }
+# allow SERVICE: gives Perch a permission of macOS. This Mac is thrown away after the run.
+allow() {
+  sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags) VALUES ('$1', 'dev.perch.Perch', 0, 2, 4, 1, 'UNUSED', 0);" && echo "allowed: $1" || echo "not allowed: $1"
+}
 at() { puppet center "$1" --role AXButton; }
 
 section tools
@@ -135,6 +139,8 @@ until_same 6 "SIGTERM puts the system Dock back"
 . .github/blood-test/mouse.sh
 . .github/blood-test/notch.sh
 . .github/blood-test/launcher.sh
+. .github/blood-test/bar.sh
+. .github/blood-test/finder.sh
 cat out/log.txt out/err.txt 2>/dev/null | tail -40
 git show FETCH_HEAD:.github/app-test/stack.py > out/stack.py
 for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips; do [ -f "$f" ] && { fail crash; cp "$f" out/; python3 out/stack.py "$f"; }; done

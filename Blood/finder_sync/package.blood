@@ -1,0 +1,27 @@
+/// The Finder extension of Perch, a program of its own inside the app: it adds New File to the menu of a
+/// right click on a folder or the desktop, and tells Perch what was chosen. Perch makes the file.
+Package {
+    name: "finder_sync"
+    version: "0.1.0"
+    entry: "finder_sync.main"
+    deps: [
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "perch_finder_started", "perch_finder_menu", "perch_finder_new_file",
+            "NSExtensionMain", "_NSGetArgc", "_NSGetArgv", "class_addMethod",
+            "FIFinderSync", "FIFinderSyncController", "defaultController", "setDirectoryURLs:", "directoryURLs", "targetedURL", "init",
+            "NSSet", "setWithObject:", "allObjects", "NSRunningApplication", "runningApplicationsWithBundleIdentifier:",
+            "NSMenu", "initWithTitle:", "addItem:", "NSMenuItem", "initWithTitle:action:keyEquivalent:", "setTag:", "tag",
+            "setImage:", "setSubmenu:", "NSImage", "imageWithSystemSymbolName:accessibilityDescription:", "alloc", "autorelease",
+            "NSDistributedNotificationCenter", "defaultCenter", "postNotificationName:object:userInfo:deliverImmediately:",
+            // For the tests on a Mac.
+            "menuForMenuKind:", "newFile:", "superclass", "instancesRespondToSelector:", "respondsToSelector:", "numberOfItems", "itemAtIndex:",
+            "title", "action", "target", "submenu", "image", "keyEquivalent", "object", "removeObserver:", "_Block_copy",
+            "NSApplication", "sharedApplication", "sel_getName",
+        ]
+        macos: Link { frameworks: ["FinderSync", "AppKit"] }
+    }
+}

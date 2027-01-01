@@ -1,0 +1,139 @@
+/// The class and its menu, made on a real Mac without Finder. Nothing stays, and Perch is told nothing.
+namespace finder_sync
+
+shareable extern service Look {
+    @objc("superclass") fn parent_of(c: objc.ObjcClass) -> Option<objc.ObjcClass>
+    @objc("instancesRespondToSelector:") fn of_objects(c: objc.ObjcClass, s: objc.ObjcSel) -> bool
+    @objc("respondsToSelector:") fn of_class(c: objc.ObjcClass, s: objc.ObjcSel) -> bool
+    @objc("init") fn start(o: mac.Obj) -> Option<mac.Obj>
+    @objc("menuForMenuKind:") fn ask(o: mac.Obj, place: u64) -> Option<mac.Obj>
+    @objc("newFile:") fn choose(o: mac.Obj, sender: Option<mac.Obj>)
+    @objc("directoryURLs") fn folders(desk: mac.Obj) -> Option<mac.Obj>
+    @objc("allObjects") fn all(set: mac.Obj) -> mac.Obj
+    @objc("numberOfItems") fn count(m: mac.Obj) -> i64
+    @objc("itemAtIndex:") fn at(m: mac.Obj, ix: i64) -> mac.Obj
+    @objc("title") fn title(o: mac.Obj) -> Option<mac.Obj>
+    @objc("action") fn action(i: mac.Obj) -> Option<objc.ObjcSel>
+    @objc("target") fn target(i: mac.Obj) -> Option<mac.Obj>
+    @objc("submenu") fn sub(i: mac.Obj) -> Option<mac.Obj>
+    @objc("image") fn image(i: mac.Obj) -> Option<mac.Obj>
+    @objc("keyEquivalent") fn key(i: mac.Obj) -> Option<mac.Obj>
+    @objc("object") fn about(notice: mac.Obj) -> Option<mac.Obj>
+    @objc("removeObserver:") fn forget(center: mac.Obj, token: mac.Obj)
+    @objc_class("NSApplication") fn main_cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn main_app(c: objc.ObjcClass) -> mac.Obj
+    fn name_of(s: objc.ObjcSel) -> Option<std.ffi.CStr> = "sel_getName"
+}
+
+/// The name of what a line does, or an empty text.
+priv fn act_of(line: mac.Obj) -> str needs { Look } {
+    let .Some(s) = Look.action(line) else { return "" }
+    let .Some(name) = Look.name_of(s) else { return "" }
+    name.to_str() ?? ""
+}
+
+@target(os: "macos")
+test "the class is there under the name in the property list, with its three methods" {
+    provide { Work, Look } {
+        let .Some(made) = make_class() else { assert false; return }
+        assert mac.known_class(c"PerchFinderSync") is .Some(c) && c.same(made)
+        assert Look.parent_of(made) is .Some(p) && p.same(Finder.parent())
+        for s in [c"init", c"menuForMenuKind:", c"newFile:"] { assert Look.of_objects(made, sel(s)) }
+        // Asked for again it is the same class.
+        assert make_class() is .Some(again) && again.same(made)
+    }
+}
+
+@target(os: "macos")
+test "macOS has every call the extension makes" {
+    provide { Work, Look } {
+        assert Look.of_class(Finder.desk_cls(), sel(c"defaultController"))
+        for s in [c"setDirectoryURLs:", c"directoryURLs", c"targetedURL"] { assert Look.of_objects(Finder.desk_cls(), sel(s)) }
+        assert Look.of_class(Finder.app_cls(), sel(c"runningApplicationsWithBundleIdentifier:"))
+        assert Look.of_class(Finder.image_cls(), sel(c"imageWithSystemSymbolName:accessibilityDescription:"))
+        assert Look.of_objects(Finder.everywhere(), sel(c"postNotificationName:object:userInfo:deliverImmediately:"))
+    }
+}
+
+@target(os: "macos")
+test "the menu is New File with the five kinds" {
+    provide { Work, Look, mac.Pool } {
+        mac.pooled({ || {
+            let _ = Look.main_app(Look.main_cls())
+            let .Some(m) = new_file_menu() else { assert false; return }
+            assert mac.str_of(Look.title(m)) == "" && Look.count(m) == 1
+            let line = Look.at(m, 0)
+            assert mac.str_of(Look.title(line)) == "New File" && Look.image(line) is .Some(_)
+            // AppKit gives a line with a menu beside it an action of its own, which opens that menu.
+            assert act_of(line) != "newFile:"
+            let .Some(kinds) = Look.sub(line) else { assert false; return }
+            assert mac.str_of(Look.title(kinds)) == "New File" && Look.count(kinds) == 5
+            for i in 0..KINDS.len() {
+                let one = Look.at(kinds, i.to_i64())
+                assert mac.str_of(Look.title(one)) == KINDS[i].1 && Finder.tag(one) == i.to_i64()
+                assert mac.str_of(Look.key(one)) == "" && Look.target(one) is .None && act_of(one) == "newFile:"
+            }
+        } })
+    }
+}
+
+@target(os: "macos")
+test "without Perch, and away from files and folders, there is no menu" {
+    provide { Work, Look, mac.Pool } {
+        mac.pooled({ || {
+            let .Some(made) = make_class() else { assert false; return }
+            let _ = Look.main_app(Look.main_cls())
+            // Not started: `init` is for Finder's own process.
+            let ours = Finder.alloc(made)
+            assert Look.ask(ours, 2) is .None && Look.ask(ours, 3) is .None
+            let open = is_open(PERCH)
+            assert (Look.ask(ours, ON_ITEMS) is .Some(_)) == open
+            assert (Look.ask(ours, ON_FOLDER) is .Some(_)) == open
+            assert !is_open("dev.perch.no-such-app")
+            // No right click led here, so there is no folder, and choosing does nothing.
+            Look.choose(ours, .None)
+        } })
+    }
+}
+
+/// The framework is made for Finder's own process, where `init` runs with Finder at the other end. Here
+/// nobody is, and it still has to give an object and remember the folder.
+@target(os: "macos")
+test "started, it asks Finder for every folder" {
+    provide { Work, Look, mac.Pool } {
+        mac.pooled({ || {
+            let .Some(made) = make_class() else { assert false; return }
+            let .Some(ours) = Look.start(Finder.alloc(made)) else { assert false; return }
+            assert mac.Value.is_kind(ours, made)
+            let .Some(d) = desk() else { assert false; return }
+            let .Some(set) = Look.folders(d) else { assert false; return }
+            let paths = [mac.str_of(mac.Value.path_of(u)) for u in mac.items_of(.Some(Look.all(set)))]
+            assert paths == ["/"]
+        } })
+    }
+}
+
+@target(os: "macos")
+test "a notice arrives with its words" {
+    provide { Work, Look, mac.Workspace, mac.Pipe, mac.Queue, mac.Pool, objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        // Another name than Perch's own, in case Perch runs here.
+        let .Some(name) = mac.ns("dev.perch.Perch.newFile.test") else { assert false; return }
+        let told = mac.Workspace.on_note() { notice =>
+            let words: Option<mac.Obj> = match notice { .Some(n) => Look.about(n), .None => .None }
+            let _ = box.put(mac.Note { kind: .Job, a: match words { .Some(w) => mac.Value.retain(w).number(), .None => 0 } })
+        }
+        let center = Finder.center(Finder.everywhere())
+        let token = mac.Workspace.observe(center, name, .None, .None, told)
+        tell("dev.perch.Perch.newFile.test", "txt|/tmp/Cá Hồi")
+        let got = box.take()
+        for _ in 0..250 { if got is .None { mac.let_run(0.02); got = box.take() } }
+        Look.forget(center, token)
+        objc.block_release(move told)
+        let .Some(note) = got else { assert false; return }
+        let words = mac.Obj.of(note.a)
+        assert mac.str_of(words) == "txt|/tmp/Cá Hồi"
+        if words is .Some(w) { mac.Value.release(w) }
+    }
+}
