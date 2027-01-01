@@ -21,6 +21,8 @@ pub struct Out<M, J> {
     pub heard: Vec<M> = []
     pub jobs: Vec<J> = []
     pub long: Vec<J> = []
+    /// The feature waits for the windows to catch up and wants to be asked again right after.
+    pub again: bool = false
 }
 
 pub fn Out.new<M, J>() -> Out<M, J> { Out {} }

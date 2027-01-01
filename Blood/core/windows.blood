@@ -8,11 +8,13 @@ pub fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     sh.every("apps", std.time.seconds(3), .LookAtApps)
     if s.dock.needs_pointer(s.prefs) { sh.every("pointer", std.time.millis(120), .LookAtPointer) }
     if s.dock.needs_seconds() { sh.every("second", std.time.seconds(1), .Second) }
+    notes.windows(s.notes, s.world, mut sh, { w => .Notes(w) }, { move m => .Notes(move m) })
 }
 
 pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
     match win {
         .Dock => dock.view(s.dock, s.prefs, mut v, { move m => .Dock(move m) }, { move one, move t, mut v => tile(s, one, t, mut v) })
+        .Notes(w) => notes.draw(w, s.notes, s.world, mut v, { move m => .Notes(move m) })
     }
 }
 

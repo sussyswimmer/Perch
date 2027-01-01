@@ -18,6 +18,8 @@ pub struct World {
     pub here: almanac.Here
     /// The screens as macOS lists them: the first one has the menu bar.
     pub displays: Vec<place.Display> = []
+    /// The number of the display with the window that has the keys, or 0.
+    pub keys_on: u32 = 0
     /// Where the pointer was last seen, in AppKit's system. Only kept up while someone asks for it.
     pub pointer: place.Point = place.Point {}
     pub apps: Vec<App> = []
@@ -64,6 +66,9 @@ pub fn World.first_display(w: World) -> place.Display {
     place.Display { frame: all, visible: place.Rect { h: 875.0, ..all } }
 }
 
+/// The screen with the window that has the keys, which AppKit calls the main one, else the first.
+pub fn World.key_display(w: World) -> place.Display { w.displays.find({ d => d.id == w.keys_on }) ?? w.first_display() }
+
 /// The screen under the pointer, else the first.
 pub fn World.display_at_pointer(w: World) -> place.Display { place.display_at(w.displays, w.pointer.x, w.pointer.y) ?? w.first_display() }
 
@@ -73,7 +78,9 @@ pub enum News {
     /// Once, when everything is there.
     Started
     Apps, Front, Displays, Space
-    Sleep, Wake, Locked, Unlocked
+    /// The Mac goes to sleep or comes back; the displays go dark or come back.
+    Sleep, Wake, ScreensOff, ScreensOn
+    Locked, Unlocked
     /// The day, the clock, the zone or the way dates are written.
     Day
     Dark, Still

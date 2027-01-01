@@ -10,52 +10,87 @@ pub enum Job {
     SystemDock { hide: bool, asked: bool }
     /// Puts the system Dock away again when something brought it back.
     WatchSystemDock { dragging: bool }
+    Notes(notes_mac.Job)
+}
+
+/// The ways to the workers. The jobs of one feature go to one worker, so they are done in the order
+/// they were asked for; what takes long goes to two others and holds nobody up.
+linear struct Lanes {
+    one: std.sync.Sink<Job>
+    two: std.sync.Sink<Job>
+    three: std.sync.Sink<Job>
+    four: std.sync.Sink<Job>
+    long: std.sync.Sink<Job>
+}
+
+/// Puts a job of the feature with this number behind its others. 0 is the app itself.
+fn Lanes.send(l: Lanes, area: u32, move job: Job) {
+    match area % 4 {
+        0 => { let _ = l.one.send(move job) }
+        1 => { let _ = l.two.send(move job) }
+        2 => { let _ = l.three.send(move job) }
+        _ => { let _ = l.four.send(move job) }
+    }
+}
+
+/// False when nobody takes jobs any more.
+fn Lanes.send_long(l: Lanes, move job: Job) -> bool { l.long.send(move job) is .Ok(_) }
+
+/// No job comes after this. The workers end when they have done what is waiting.
+fn Lanes.close(move l: Lanes) {
+    let Lanes { one, two, three, four, long } = move l
+    std.sync.Sink.release(move one)
+    std.sync.Sink.release(move two)
+    std.sync.Sink.release(move three)
+    std.sync.Sink.release(move four)
+    std.sync.Sink.release(move long)
 }
 
 /// Takes jobs until there are no more. Each answer goes back to the loop, and a note wakes it.
 fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<core.Msg>, box: mac.Inbox) needs { Worker } {
     while true {
         let job = jobs.recv() catch { _ => return }
-        let back = mac.pooled() { perform(job) }
-        for msg in back {
-            if answers.send(msg.clone()) is .Err(_) { return }
+        mac.pooled() {
+            perform(job, box, { move msg =>
+                let _ = answers.send(move msg)
+                let _ = box.put(mac.Note { kind: .Job })
+            })
         }
-        let _ = box.put(mac.Note { kind: .Job, tag: mark_of(job) })
+        let mark = mark_of(job)
+        if mark != 0 { let _ = box.put(mac.Note { kind: .Job, tag: mark }) }
     }
 }
 
 priv fn mark_of(job: Job) -> u32 { match job { .SystemDock { .. } | .WatchSystemDock { .. } => MARK_SYSTEM_DOCK, _ => 0 } }
 
-fn perform(job: Job) -> Vec<core.Msg> needs { Worker } {
+fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker } {
     match job {
-        .Ask(.Dock(ask)) => for_dock(ask)
-        .Ask(_) => []
+        .Ask(.Dock(.Learn { path })) => tell(.Dock(.Known { path: path.clone(), bundle_id: mac.bundle_id_of(path), name: mac.shown_name(path) }))
+        .Ask(.Dock(.Hide { pid })) => { let _ = mac_windows.hide_app(pid, true) }
+        .Ask(.Dock(.Quit { pid })) => { let _ = mac_windows.quit_app(pid) }
+        .Ask(.Shared(ask)) => fulfil(ask)
+        .Ask(_) => {}
         .SaveLayout { dir, json, original, copies, moved } => {
             layout.keep(dir, original, copies)
-            if layout.save(dir, json) && moved { [.LooksSaved] } else { [] }
+            if layout.save(dir, json) && moved { tell(.LooksSaved) }
         }
-        .SystemDock { hide, asked } => {
-            if hide { let _ = mac_windows.SystemDock.hide() } else { mac_windows.SystemDock.restore(asked) }
-            []
-        }
+        .SystemDock { hide, asked } => if hide { let _ = mac_windows.SystemDock.hide() } else { mac_windows.SystemDock.restore(asked) }
         .WatchSystemDock { dragging } => {
             mac_windows.SystemDock.keep_hidden()
             mac_windows.SystemDock.note_if_showing(dragging)
-            []
         }
+        .Notes(j) => notes_mac.work(j, door(core.NOTES, box), { move m => tell(.Notes(move m)) })
     }
 }
 
-priv fn for_dock(ask: dock.Ask) -> Vec<core.Msg> needs { Worker } {
+/// What any feature may ask of macOS. The rest belongs to features that are not written yet.
+priv fn fulfil(ask: world.Ask) needs { Worker } {
     match ask {
-        .Learn { path } => return [.Dock(.Known { path: path.clone(), bundle_id: mac.bundle_id_of(path), name: mac.shown_name(path) })]
-        .OpenWith { path, files } => { let _ = mac_windows.open_files(files, path) }
-        .Hide { pid } => { let _ = mac_windows.hide_app(pid, true) }
-        .Quit { pid } => { let _ = mac_windows.quit_app(pid) }
-        .Reveal { path } => { let _ = mac_windows.reveal([path.clone()]) }
-        .OpenAddress { address } => { let _ = mac_windows.open_url(address) }
-        .Copy { text } => { let _ = mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: [] }) }
+        .OpenPath(path) => { let _ = mac_windows.open_path(path) }
+        .OpenAddress(address) => { let _ = mac_windows.open_url(address) }
+        .OpenWith { files, app } => { let _ = mac_windows.open_files(files, app) }
+        .Reveal(paths) => { let _ = mac_windows.reveal(paths) }
+        .Copy(text) => { let _ = mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: [] }) }
         _ => {}
     }
-    []
 }

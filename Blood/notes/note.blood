@@ -1,0 +1,68 @@
+/// A note, and what is shown of it: its title and how many words it has.
+namespace notes
+
+/// Letters a note may have.
+pub const MOST: u64 = 200_000
+
+@derive(Eq, Show)
+pub struct Note {
+    pub id: str
+    pub text: str = ""
+    /// When it was last changed, in seconds since 1970.
+    pub date: f64 = 0.0
+}
+
+/// The first line with something in it, without the signs of a heading.
+pub fn Note.title(n: Note) -> str {
+    for line in n.text.split("\n") {
+        let words = bare(line)
+        if words != "" { return first(words, 60).clone() }
+    }
+    "New Note"
+}
+
+/// True for a note with no letter in it.
+pub fn Note.is_empty(n: Note) -> bool { n.text.trim() == "" }
+
+/// A line without `#` and space at both ends.
+priv fn bare(line: str) -> str {
+    let from: u64 = 0
+    while from < line.len() {
+        let c = line.decode_char(from)
+        if c.c != 35 && !std.text.is_whitespace(c.c) { break }
+        from += c.len
+    }
+    let to = line.len()
+    while to > from {
+        let at = std.text.prev_grapheme(line, to)
+        let c = line.decode_char(at)
+        if c.c != 35 && !std.text.is_whitespace(c.c) { break }
+        to = at
+    }
+    line[from..to].clone()
+}
+
+/// The first `n` letters of `text`.
+pub fn first(text: str, n: u64) -> str {
+    // A letter takes at least one byte.
+    if text.len() <= n { return text.clone() }
+    let at: u64 = 0
+    let left = n
+    while at < text.len() && left > 0 { at = std.text.next_grapheme(text, at); left -= 1 }
+    text[0..at].clone()
+}
+
+/// Words, as the line below the note counts them.
+pub fn word_count(text: str) -> u64 {
+    let n: u64 = 0
+    let inside = false
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.decode_char(at)
+        let gap = std.text.is_whitespace(c.c)
+        if !gap && !inside { n += 1 }
+        inside = !gap
+        at += c.len
+    }
+    n
+}

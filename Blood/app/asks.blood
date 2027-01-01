@@ -2,36 +2,43 @@
 namespace perch
 
 /// Does what the features ask for, or hands it to the workers. What is answered at once goes into
-/// `heard`.
-fn hand_out(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, jobs: std.sync.Channel<Job>, mut heard: Vec<core.Msg>) needs { Loop } {
+/// `round`.
+fn hand_out(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
     for ask in std.mem.replace(mut s.asks, []) {
         match ask {
             .LookAtApps => {
-                s.dock.still = mac_menus.reduces_motion()
-                heard.push(open_apps())
+                let still = mac_menus.reduces_motion()
+                if still != s.world.still { s.world.still = still; round.heard.push(.News(.Still)) }
+                if see_apps(mut s.world) { round.heard.push(.News(.Apps)) }
             }
             .LookAtPointer => {
                 let at = mac_windows.Mouse.place(mac_windows.Mouse.cls())
-                heard.push(.Dock(.Pointer { x: at.x, y: at.y }))
+                s.world.pointer = place.Point { x: at.x, y: at.y }
+                round.heard.push(.Dock(.Pointer { x: at.x, y: at.y }))
             }
-            .Menu(entries) => if choose(entries) is .Some(msg) { heard.push(msg) }
-            .Question(q) => if put(q) is .Some(msg) { heard.push(msg) }
+            .Menu(entries) => if choose(entries, { items => mac_menus.menu_at_pointer(items) }) is .Some(msg) { round.heard.push(msg) }
+            .MenuIn { win, x, y, entries } => {
+                let host = handle_of(r, win)
+                if host != 0 && choose(entries, { items => mac_menus.menu_in_window(host, x, y, items) }) is .Some(msg) { round.heard.push(msg) }
+            }
+            .Question(q) => if put(q) is .Some(msg) { round.heard.push(msg) }
             .Quit => r.request_quit()
-            .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.now + SAVE_DELAY }
+            .Notes(one) => hands.take_notes(one, s, r, desk.box, lanes, mut round)
+            .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.world.now() + SAVE_DELAY }
             .Dock(.Open { path, bundle_id }) => {
                 desk.opened += 1
                 if mac.open_app(path, bundle_id, desk.opened, desk.box) is .Some(detail) {
-                    heard.push(.Dock(.Failed { path: path.clone(), detail }))
+                    round.heard.push(.Dock(.Failed { path: path.clone(), detail }))
                 } else {
                     desk.opening.insert(desk.opened, path.clone())
                 }
             }
             .Dock(.AskLink { id, address, name }) => if ask_link(address, name) is .Some((to, called)) {
-                heard.push(.Dock(.Link { id: id.clone(), address: to, name: called }))
+                round.heard.push(.Dock(.Link { id: id.clone(), address: to, name: called }))
             }
-            .Dock(.ChooseApp { id }) => for path in choose_apps() { heard.push(.Dock(.Chosen { id: id.clone(), path: path.clone() })) }
+            .Dock(.ChooseApp { id }) => for path in choose_apps() { round.heard.push(.Dock(.Chosen { id: id.clone(), path: path.clone() })) }
             .Dock(.Slide { up }) => slide(r.window_handle(.Dock), up, desk.box)
-            _ => { let _ = jobs.send(.Ask(ask.clone())) }
+            _ => lanes.send(0, .Ask(ask.clone()))
         }
     }
 }
@@ -53,10 +60,11 @@ fn menu_items(entries: [film.Entry<core.Msg>], mut sent: Vec<core.Msg>) -> Vec<m
     out
 }
 
-priv fn choose(entries: [film.Entry<core.Msg>]) -> Option<core.Msg> needs { Loop } {
+/// Lets `show` put up the menu, and gives the message of what was chosen.
+priv fn choose(entries: [film.Entry<core.Msg>], show: |[mac_menus.Item]| -> Option<u32>) -> Option<core.Msg> {
     let sent: Vec<core.Msg> = []
     let items = menu_items(entries, mut sent)
-    let .Some(id) = mac_menus.menu_at_pointer(items) else { return .None }
+    let .Some(id) = show(items) else { return .None }
     sent.get_cloned(id.to_u64() - 1)
 }
 

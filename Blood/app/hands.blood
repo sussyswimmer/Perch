@@ -1,0 +1,65 @@
+/// Every feature's half on the Mac, kept together. A new feature gets a line in each function here.
+namespace perch
+
+struct Hands { notes: notes_mac.Hands }
+
+/// What passes between the features' halves and the app: messages, jobs, and whether someone waits
+/// for a window.
+struct Round {
+    heard: Vec<core.Msg> = []
+    again: bool = false
+}
+
+fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
+
+/// The window's number for macOS, or 0 while it is not open.
+fn handle_of(r: ui.app.Runner<core.Win, core.Msg>, win: core.Win) -> u64 { if r.is_open(win) { r.window_handle(win) } else { 0 } }
+
+fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> Hands {
+    let out = mac.Out.new<notes.Msg, notes_mac.Job>()
+    let notes_hands = notes_mac.start(s.prefs, s.world, door(core.NOTES, box), mut out)
+    from_notes(move out, lanes, mut round)
+    Hands { notes: move notes_hands }
+}
+
+/// Brings what macOS shows in line with the state.
+fn Hands.keep(mut h: Hands, s: core.State, r: ui.app.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
+    let out = mac.Out.new<notes.Msg, notes_mac.Job>()
+    notes_mac.keep(mut h.notes, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut out)
+    from_notes(move out, lanes, mut round)
+}
+
+fn Hands.take_notes(mut h: Hands, ask: notes.Ask, s: core.State, r: ui.app.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
+    let out = mac.Out.new<notes.Msg, notes_mac.Job>()
+    notes_mac.take(mut h.notes, ask, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut out)
+    from_notes(move out, lanes, mut round)
+}
+
+/// A note with a feature's number on it. False when it belongs to none.
+fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> bool needs { Loop } {
+    match area_of(n) {
+        core.NOTES => {
+            let out = mac.Out.new<notes.Msg, notes_mac.Job>()
+            notes_mac.note(mut h.notes, n, s.notes, s.world, door(core.NOTES, box), mut out)
+            from_notes(move out, lanes, mut round)
+        }
+        _ => return false
+    }
+    true
+}
+
+fn Hands.end(mut h: Hands, s: core.State) needs { Loop } { notes_mac.end(mut h.notes, s.notes) }
+
+/// The number of the feature a note is for, or 0. What was typed or clicked carries it inside.
+priv fn area_of(n: mac.Note) -> u32 {
+    if mac_input.heard(n) is .Some(said) { return if said is .Watched { mark, .. } { mark.to_u32() } else { 0 } }
+    match n.kind { .Job | .Picked => n.area(), _ => 0 }
+}
+
+priv fn from_notes(move out: mac.Out<notes.Msg, notes_mac.Job>, lanes: Lanes, mut round: Round) {
+    let mac.Out { heard, jobs, long, again } = move out
+    for m in move heard { round.heard.push(.Notes(move m)) }
+    for j in move jobs { lanes.send(core.NOTES, .Notes(move j)) }
+    for j in move long { lanes.send_long(.Notes(move j)) }
+    round.again = round.again || again
+}

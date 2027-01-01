@@ -1,0 +1,64 @@
+/// What the features know of the Mac: read at the start, and again when macOS says it changed.
+namespace perch
+
+/// What is asked for to be told of. Apps, Spaces and sleep come on their own.
+const EVENTS: [mac_menus.Event; 9] = [
+    .ScreensChanged, .ScreensSlept, .ScreensWoke, .ScreenLocked, .ScreenUnlocked, .AppearanceChanged, .ClockChanged, .ZoneChanged, .DayChanged
+]
+
+/// Fills in everything once.
+fn look_around(mut w: world.World, dir: str) needs { Loop } {
+    w.home = std.sys.Env.var("HOME") ?? ""
+    w.dir = dir.clone()
+    w.version = mac.own_version()
+    w.system = mac_system.mac_version().major
+    w.still = mac_menus.reduces_motion()
+    w.dark = mac_menus.is_dark()
+    w.locked = mac_menus.screen_is_locked()
+    see_screens(mut w)
+    see_region(mut w)
+    let _ = see_apps(mut w)
+}
+
+fn see_screens(mut w: world.World) needs { Loop } {
+    w.displays = mac_windows.displays()
+    w.keys_on = mac_windows.key_display()
+}
+
+/// The zone, and how dates and numbers are written.
+fn see_region(mut w: world.World) needs { Loop } {
+    let name = mac_system.own_zone()
+    // A zone that is missing in the files of this Mac keeps the one before.
+    w.here.zone = time.load_system(name) catch { _ => return }
+    w.here.zone_name = name
+    w.here.dates = mac_system.date_style()
+    w.here.numbers = mac_system.number_style()
+}
+
+/// Reads the open apps. True when anything about them changed.
+fn see_apps(mut w: world.World) -> bool needs { mac.Workspace, mac.Text } {
+    let front: i32 = 0
+    let apps: Vec<world.App> = []
+    for app in mac.running_apps() {
+        if app.active { front = app.pid }
+        apps.push(world.App { pid: app.pid, name: app.name.clone(), bundle_id: app.bundle_id.clone(), path: app.path.clone(), hidden: app.hidden })
+    }
+    if front == w.front && apps == w.apps { return false }
+    w.front = front
+    w.apps = move apps
+    true
+}
+
+/// Writes down what an event of the Mac changes, and says which news it is.
+fn take_in(event: mac_menus.Event, mut w: world.World) -> Option<world.News> needs { Loop } {
+    match event {
+        .ScreensChanged => { see_screens(mut w); .Some(.Displays) }
+        .ScreensSlept => { w.asleep = true; .Some(.ScreensOff) }
+        .ScreensWoke => { w.asleep = false; .Some(.ScreensOn) }
+        .ScreenLocked => { w.locked = true; .Some(.Locked) }
+        .ScreenUnlocked => { w.locked = false; .Some(.Unlocked) }
+        .AppearanceChanged => { w.dark = mac_menus.is_dark(); .Some(.Dark) }
+        .ClockChanged | .ZoneChanged | .DayChanged => { see_region(mut w); .Some(.Day) }
+        _ => .None
+    }
+}

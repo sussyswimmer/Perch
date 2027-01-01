@@ -21,6 +21,22 @@ pub fn words<Msg>(mut v: ui.View<Msg>, key: str, text: str, size: f32, on: Groun
     v.text(key, text, v.style(ui.Style { color: .Some(color), font: type_of(size, weight) }))
 }
 
+/// `text` on one line of at most `room` points: cut at a letter, with an ellipsis, when it is longer.
+pub fn fitted<Msg>(mut v: ui.View<Msg>, text: str, size: f32, weight: Weight, room: f32) -> str {
+    let font = type_of(size, weight)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 400 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    // The last cut that fits lies from `low` on and before `high`.
+    let low: u64 = 0
+    let high = cuts.len()
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text("${text[0..cuts[middle]].trim_end()}\u{2026}", font) <= room { low = middle } else { high = middle }
+    }
+    "${text[0..cuts[low]].trim_end()}\u{2026}"
+}
+
 /// A rule across a pane, one pixel of a Retina screen.
 pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, on: Ground) {
     v.rect(key, ui.Box { h: .Fixed { pt: 0.5 }, style: v.style(ui.Style { bg: .Some(on.white(HAIRLINE)) }) })

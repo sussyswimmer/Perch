@@ -1,0 +1,89 @@
+/// The rules of the notes.
+namespace notes
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    // Nothing may be written before the file was read, or it would be lost.
+    if !s.loaded && !(msg is .News(_) | .Loaded(_)) {
+        if is_on(p) { s.waiting.push(move msg) }
+        return
+    }
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Loaded(notes) => if !s.loaded {
+            s.loaded = true
+            s.notes = notes.clone()
+            s.current = s.first_id()
+            for one in std.mem.replace(mut s.waiting, []) { update(mut s, one.clone(), p, w, mut out) }
+        }
+        .Show { id } => if is_on(p) { s.choose(id); s.show(w, mut out) }
+        .ShowNew => if is_on(p) { s.add("", w, mut out); s.show(w, mut out) }
+        .Toggle => if s.open { s.close(w, mut out) } else if is_on(p) { s.show(w, mut out) }
+        .Close => if s.open { s.close(w, mut out) }
+        .Add { text } => s.add(text, w, mut out)
+        .Delete { id } => s.delete(id, w, mut out)
+        .Choose { id } => s.choose(id)
+        .Type { text } => s.put(text, w)
+        .Menu => out.push(.Menu([film.item(n.title(), .Choose { id: n.id.clone() }) for n in s.notes]))
+        .Carry => out.push(.Carry)
+        .Dressed => s.dressed = s.open
+        .Tick => if s.save_at != 0.0 && w.now() >= s.save_at { s.save(w, mut out) }
+    }
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Settings => if !is_on(p) {
+            s.waiting = []
+            if s.open { s.close(w, mut out) }
+        }
+        .Quitting => if s.save_at != 0.0 { s.save(w, mut out) }
+        _ => {}
+    }
+}
+
+priv fn State.first_id(s: State) -> str { if s.notes.is_empty() { "" } else { s.notes[0].id.clone() } }
+
+priv fn State.choose(mut s: State, id: str) { if s.notes.any({ n => n.id == id }) { s.current = id.clone() } }
+
+priv fn State.show(mut s: State, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    if s.shown() is .None { s.add("", w, mut out) }
+    s.open = true
+    out.push(.Front)
+}
+
+priv fn State.close(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.save(w, mut out)
+    s.open = false
+    s.dressed = false
+}
+
+/// A new note in front. An empty one that is there already is used again, so they do not pile up.
+priv fn State.add(mut s: State, text: str, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    if text == "" && s.notes.find({ n => n.is_empty() }) is .Some(n) { s.current = n.id.clone(); return }
+    let id = layout.Ids.next()
+    let _ = s.notes.insert(0, Note { id: id.clone(), text: text.clone(), date: w.now() }) catch { _ => return }
+    s.current = move id
+    s.save(w, mut out)
+}
+
+priv fn State.delete(mut s: State, id: str, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    s.notes.retain({ n => n.id != id })
+    if s.current == id { s.current = s.first_id() }
+    s.save(w, mut out)
+    // The open window always has a note to write in.
+    if s.open && s.current == "" { s.add("", w, mut out) }
+}
+
+priv fn State.put(mut s: State, text: str, w: world.World) {
+    for i in 0..s.notes.len() {
+        if s.notes[i].id != s.current || s.notes[i].text == text { continue }
+        s.notes[i].text = first(text, MOST)
+        s.notes[i].date = w.now()
+        s.save_at = w.now() + SAVE_DELAY
+    }
+}
+
+priv fn State.save(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.save_at = 0.0
+    if !w.demo { out.push(.Save { json: write(s.notes) }) }
+}

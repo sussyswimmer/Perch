@@ -32,7 +32,7 @@ Package {
             "NSArray", "NSDictionary", "persistentDomainForName:", "CFGetTypeID", "CFBooleanGetTypeID", "CFNumberIsFloatType",
             "NSBundle", "bundleWithPath:", "mainBundle", "NSFileManager", "defaultManager", "displayNameAtPath:", "fileExistsAtPath:",
             "URLForApplicationWithBundleIdentifier:", "NSWorkspaceOpenConfiguration", "configuration", "setActivates:",
-            "openApplicationAtURL:configuration:completionHandler:", "localizedDescription",
+            "openApplicationAtURL:configuration:completionHandler:", "localizedDescription", "objectForInfoDictionaryKey:",
             "blood_mac_nswindow", "setLevel:", "level", "setCollectionBehavior:", "setActivationPolicy:",
             "activationPolicy", "isActive", "isHidden", "activateWithOptions:", "terminate", "forceTerminate", "hide", "unhide",
         ]

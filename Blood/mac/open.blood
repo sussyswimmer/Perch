@@ -18,11 +18,19 @@ pub shareable extern service Apps {
     @objc("setActivates:") fn set_activates(how: Obj, on: bool)
     @objc("openApplicationAtURL:configuration:completionHandler:") fn open(w: Obj, url: Obj, how: Obj, done: objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
     @objc_block("repeatable") fn on_open(f: (Option<Obj>, Option<Obj>) -> ()) -> objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>
+    @objc("objectForInfoDictionaryKey:") fn fact(bundle: Obj, key: Obj) -> Option<Obj>
     @objc("localizedDescription") fn why(error: Obj) -> Option<Obj>
 }
 
 /// Perch's own bundle identifier, or nothing for a build outside a bundle.
 pub fn own_bundle_id() -> str needs { Apps, Text } { str_of(Apps.bundle_id(Apps.main_bundle(Apps.bundle_cls()))) }
+
+/// Perch's own version, such as "2.4.1", or nothing for a build outside a bundle.
+pub fn own_version() -> str needs { Apps, Value, Text } {
+    let .Some(key) = ns("CFBundleShortVersionString") else { return "" }
+    let .Some(v) = Apps.fact(Apps.main_bundle(Apps.bundle_cls()), key) else { return "" }
+    str_of(.Some(v))
+}
 
 pub fn bundle_id_of(path: str) -> str needs { Apps, Text } {
     let .Some(p) = ns(path) else { return "" }

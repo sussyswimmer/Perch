@@ -1,0 +1,200 @@
+namespace notes
+
+/// Ids in order: new-1, new-2.
+layer Ids.Counting: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
+priv fn on() -> prefs.Table {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.LAUNCHER_ENABLED, true)
+    p
+}
+
+priv fn told(mut s: State, move msg: Msg, now: f64 = 1000.0) -> Vec<Ask> needs { layout.Ids } { told_with(mut s, move msg, on(), now) }
+
+priv fn told_with(mut s: State, move msg: Msg, p: prefs.Table, now: f64 = 1000.0) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    update(mut s, move msg, p, world.World.new(now), mut out)
+    out
+}
+
+priv fn two() -> State {
+    State {
+        notes: [Note { id: "a", text: "First\nmore", date: 10.0 }, Note { id: "b", text: "Second", date: 5.0 }]
+        current: "a", loaded: true
+    }
+}
+
+test "a note is called by its first line with something in it" {
+    assert Note { id: "a", text: "\n  \n# Groceries #\nmilk" }.title() == "Groceries"
+    assert Note { id: "a", text: " \n##\n" }.title() == "New Note"
+    assert Note { id: "a", text: std.text.repeat("x", 90) }.title() == std.text.repeat("x", 60)
+}
+
+test "words are counted between spaces and lines" {
+    assert word_count("") == 0
+    assert word_count("  one\ttwo\n\nthree ") == 3
+}
+
+test "a wish from before the file was read waits for it, and the file is never written over" {
+    provide { Ids.Counting } {
+        let s = State {}
+        assert told(mut s, .ShowNew).is_empty()
+        assert !s.open
+        let asks = told(mut s, .Loaded([Note { id: "a", text: "Old", date: 1.0 }]))
+        assert s.open
+        assert [n.id.clone() for n in s.notes] == ["new-1", "a"]
+        assert asks == [Ask.Save { json: write(s.notes) }, Ask.Front]
+    }
+}
+
+test "the window opens on the first note, or on the one asked for" {
+    provide { Ids.Counting } {
+        let s = two()
+        assert told(mut s, .Toggle) == [Ask.Front]
+        assert s.open && s.current == "a"
+        let _ = told(mut s, .Show { id: "b" })
+        assert s.current == "b"
+        // A note that is gone leaves the one that was there.
+        let _ = told(mut s, .Show { id: "gone" })
+        assert s.current == "b"
+        assert told(mut s, .Toggle) == [Ask.Save { json: write(s.notes) }]
+        assert !s.open && !s.dressed
+    }
+}
+
+test "with nothing written yet the window starts a note" {
+    provide { Ids.Counting } {
+        let s = State { loaded: true }
+        let _ = told(mut s, .Toggle)
+        assert s.current == "new-1"
+        // An empty note is used again.
+        let _ = told(mut s, .Add { text: "" })
+        assert s.notes.len() == 1
+        let _ = told(mut s, .Add { text: "Kept" })
+        assert s.text() == "Kept"
+    }
+}
+
+test "typing is saved a moment after the last letter" {
+    provide { Ids.Counting } {
+        let s = two()
+        let _ = told(mut s, .Show { id: "a" })
+        assert told(mut s, .Type { text: "First, changed" }, 20.0).is_empty()
+        assert s.notes[0].date == 20.0
+        assert told(mut s, .Tick, 20.5).is_empty()
+        assert told(mut s, .Type { text: "First, changed again" }, 20.5).is_empty()
+        assert told(mut s, .Tick, 20.7).is_empty()
+        assert told(mut s, .Tick, 21.1) == [Ask.Save { json: write(s.notes) }]
+        assert s.save_at == 0.0
+        // The same text again changes nothing.
+        let _ = told(mut s, .Type { text: "First, changed again" }, 30.0)
+        assert s.save_at == 0.0 && s.notes[0].date == 20.5
+    }
+}
+
+test "what was typed last is saved when Perch quits" {
+    provide { Ids.Counting } {
+        let s = two()
+        assert told(mut s, .News(.Quitting)).is_empty()
+        let _ = told(mut s, .Type { text: "Late" })
+        assert told(mut s, .News(.Quitting)) == [Ask.Save { json: write(s.notes) }]
+    }
+}
+
+test "a note longer than the limit is cut" {
+    provide { Ids.Counting } {
+        let s = two()
+        let _ = told(mut s, .Type { text: std.text.repeat("y", MOST + 5) })
+        assert s.notes[0].text.len() == MOST
+    }
+}
+
+test "deleting shows the next note, and the last one leaves an empty one in the open window" {
+    provide { Ids.Counting } {
+        let s = two()
+        let _ = told(mut s, .Show { id: "a" })
+        let _ = told(mut s, .Delete { id: "a" })
+        assert s.current == "b"
+        let _ = told(mut s, .Delete { id: "b" })
+        assert s.current == "new-1" && s.notes.len() == 1
+        let _ = told(mut s, .Close)
+        let _ = told(mut s, .Delete { id: "new-1" })
+        assert s.notes.is_empty() && s.current == ""
+    }
+}
+
+test "switched off, the window goes away and does not come back" {
+    provide { Ids.Counting } {
+        let s = two()
+        let _ = told(mut s, .Toggle)
+        let p = on()
+        p.put("launcher.disabled", .Words { texts: ["clipboard", "notes"] })
+        assert told_with(mut s, .News(.Settings), p) == [Ask.Save { json: write(s.notes) }]
+        assert !s.open
+        assert told_with(mut s, .Toggle, p).is_empty()
+        assert told_with(mut s, .ShowNew, prefs.Table.new()).is_empty()
+        assert !s.open
+    }
+}
+
+test "the file of the Swift app is read, and written the same way" {
+    let json = r#"[
+  {
+    "date" : 820454400.25,
+    "id" : "8E5A0B52-3C0F-4B8E-9C37-0A8C3C0B1D11",
+    "text" : "Ünï\nline \/ two"
+  }
+]"#
+    let .Some(all) = read(json) else { assert false; return }
+    assert all == [Note { id: "8E5A0B52-3C0F-4B8E-9C37-0A8C3C0B1D11", text: "Ünï\nline / two", date: 1798761600.25 }]
+    assert read(write(all)) == .Some(all.clone())
+    // All three parts are needed, and a part from a later version does no harm.
+    assert read(r#"[{"id":"a","text":"b"}]"#) is .None
+    assert read(r#"[{"id":"a","text":"b","date":1,"color":"red"}]"#) is .Some(_)
+}
+
+test "an unreadable file is kept under another name" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live } {
+        std.sys.Fs.make_dir_all("/p")?
+        assert load("/p", 7).is_empty()
+        std.sys.Fs.write("/p/notes.json", std.bytes.of_str("not json"))?
+        assert load("/p", 7).is_empty()
+        assert std.sys.Fs.read_text("/p/notes-unreadable-7.json")? == "not json"
+        assert !std.sys.Fs.exists("/p/notes.json")?
+        let all = [Note { id: "a", text: "x", date: 3.0 }]
+        assert save("/p/new", write(all))
+        assert load("/p/new", 8) == all
+    }
+}
+
+/// A window drawn on paper: what its controls say is kept in `heard`.
+struct Desk { state: State, heard: Vec<Msg> = [] }
+
+fn paint(d: Desk, mut v: ui.View<Msg>) { draw(.Pad, d.state, world.World { demo: true, ..world.World.new(1000.0) }, mut v, { move m => move m }) }
+
+fn keep(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { d.heard.push(move msg); move cmds }
+
+priv fn press(mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, mut d: Desk, x: f32, y: f32) {
+    w.step_with(d, mut sh, ui.OutlineText {}, paint)
+    w.input_with(mut d, .Move { x, y }, paint, keep)
+    w.input_with(mut d, .Down { x, y }, paint, keep)
+    w.input_with(mut d, .Up { x, y }, paint, keep)
+}
+
+test "the buttons of the header answer, and the free part of it carries the window" {
+    let w = ui.Scene.open<Msg>(256, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let d = Desk { state: State.demo(1000.0) }
+    press(mut w, mut sh, mut d, 60.0, 15.0)
+    press(mut w, mut sh, mut d, 220.0, 15.0)
+    press(mut w, mut sh, mut d, SIZE.w - 10.0 - 24.0 - 6.0 - 12.0, 15.0)
+    press(mut w, mut sh, mut d, SIZE.w - 10.0 - 12.0, 15.0)
+    press(mut w, mut sh, mut d, 180.0, SIZE.h - 12.0)
+    assert d.heard == [.Menu, .Carry, .Add { text: "" }, .Delete { id: "n1" }, .Carry]
+    d.heard = []
+    w.input_with(mut d, .Key { key: .Char { ch: 110u32 }, mods: ui.Mods { cmd: true } }, paint, keep)
+    assert d.heard == [.Add { text: "" }]
+}

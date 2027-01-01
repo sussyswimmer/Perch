@@ -1,0 +1,84 @@
+namespace core
+
+layer Counting: layout.Ids { fn next() -> str { "id" } }
+
+fn with_notes() -> State needs { layout.Ids } {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.LAUNCHER_ENABLED, true)
+    let s = State.new(move p, layout.first(["/Applications/Mail.app"]))
+    s.say(.Notes(.Loaded([notes.Note { id: "n", text: "Text" }])))
+    s
+}
+
+priv fn State.say(mut s: State, move m: Msg) needs { layout.Ids } {
+    let none = ui.Cmds.new<Msg>()
+    update(mut s, move m, mut none)
+}
+
+test "a setting that changes reaches the features" {
+    provide { Counting } {
+        let s = with_notes()
+        s.say(.Run("notes.toggle"))
+        assert s.notes.open
+        s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, false)))
+        assert !s.notes.open
+    }
+}
+
+test "the same setting again is no news" {
+    provide { Counting } {
+        let s = with_notes()
+        let before = s.prefs.version
+        s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, true)))
+        assert s.prefs.version == before
+    }
+}
+
+test "the dock learns of the apps and the screen from the world" {
+    provide { Counting } {
+        let s = with_notes()
+        s.world.apps = [world.App { pid: 7, name: "Mail", bundle_id: "com.apple.mail", path: "/Applications/Mail.app" }]
+        s.world.front = 7
+        s.world.displays = [place.Display { frame: place.Rect { w: 1000.0, h: 700.0 } }]
+        s.say(.News(.Started))
+        assert s.dock.front == "com.apple.mail"
+        assert s.dock.running.len() == 1
+        assert s.dock.screen == ui.Size { w: 1000.0, h: 700.0 }
+        s.world.front = 0
+        s.say(.News(.Front))
+        assert s.dock.front == ""
+    }
+}
+
+test "the list of notes opens below the title of their window" {
+    provide { Counting } {
+        let s = with_notes()
+        s.say(.Run("notes.toggle"))
+        s.asks = []
+        s.say(.Notes(.Menu))
+        assert s.asks.len() == 1
+        if s.asks[0] is .MenuIn { win, entries, .. } {
+            assert win == Win.Notes(.Pad)
+            assert entries.len() == 1
+        } else { assert false }
+    }
+}
+
+test "what the dock asks of others goes their way" {
+    provide { Counting } {
+        let s = with_notes()
+        s.asks = []
+        s.say(.Dock(.Copy { text: "https://www.example.com" }))
+        s.say(.Dock(.QuitPerch))
+        assert s.asks == [Ask.Shared(.Copy("https://www.example.com")), .Quit]
+    }
+}
+
+test "an id nobody knows does nothing" {
+    provide { Counting } {
+        let s = with_notes()
+        s.asks = []
+        s.say(.Run("no.such.thing"))
+        assert s.asks.is_empty()
+    }
+}

@@ -2,18 +2,33 @@ namespace core
 
 /// Every window Perch can show.
 @derive(Copy, Eq, Show)
-pub enum Win { Dock }
+pub enum Win {
+    Dock
+    Notes(notes.Win)
+}
+
+/// The features' numbers. A note from macOS carries the number of the one it is for, and the jobs of
+/// one number are done in order. 0 is the app itself.
+pub const NOTES: u32 = 1
 
 pub struct State {
     pub prefs: prefs.Table
+    /// What the features know of the Mac. The app keeps it up, and sets the clock before every message.
+    pub world: world.World
     pub dock: dock.State
-    /// Seconds since 1970. The loop sets it before every message.
-    pub now: f64 = 0.0
+    pub notes: notes.State = notes.State {}
     /// What the services still have to do, in order.
     pub asks: Vec<Ask> = []
+    /// Counts the messages, so the app sees whether anything can have changed.
+    pub turns: u64 = 0
+    /// The state of the settings the features have been told of.
+    heard: u64
 }
 
-pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State { State { prefs: move p, dock: dock.State.new(move l) } }
+pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State {
+    let heard = p.version
+    State { prefs: move p, world: world.World.new(0.0), dock: dock.State.new(move l), heard }
+}
 
 /// True while the system Dock has to stay away.
 pub fn State.hides_system_dock(s: State) -> bool { s.prefs.flag(prefs.DOCK_ENABLED) && s.prefs.flag(prefs.HIDE_NATIVE_DOCK) }
@@ -21,6 +36,13 @@ pub fn State.hides_system_dock(s: State) -> bool { s.prefs.flag(prefs.DOCK_ENABL
 @derive(Eq, Show)
 pub enum Msg {
     Dock(dock.Msg)
+    Notes(notes.Msg)
+    /// Something in `State.world` is new. The app has put it there.
+    News(world.News)
+    /// A change of a setting, from a pane.
+    Set(prefs.Change)
+    /// Starts one of the things the launcher, a key or a link can ask for, by its id.
+    Run(str)
     Second
     /// Something is waiting in the inbox. The loop reads it after this turn.
     Woken
@@ -37,10 +59,15 @@ pub enum Ask {
     LookAtApps
     /// Answered with `.Dock(.Pointer)`.
     LookAtPointer
-    /// What only the dock asks for. Its menus, its questions and its wish to quit are the ones below.
+    /// What only the dock asks for. What others ask for as well comes as one of the wishes below.
     Dock(dock.Ask)
+    Notes(notes.Ask)
+    /// What any feature may ask of macOS, or of a feature that is not written yet.
+    Shared(world.Ask)
     /// Shows a menu at the pointer, and sends the message of what is chosen.
     Menu(Vec<film.Entry<Msg>>)
+    /// The same at a place in a window, from its upper left corner.
+    MenuIn { win: Win, x: f64, y: f64, entries: Vec<film.Entry<Msg>> }
     Question(film.Question<Msg>)
     Quit
 }

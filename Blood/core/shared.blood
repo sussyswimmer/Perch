@@ -1,0 +1,22 @@
+/// What the features ask of each other.
+namespace core
+
+/// Does a wish that another feature answers, and leaves the rest to the app.
+fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
+    match move ask {
+        .Set(change) => s.prefs.apply(move change)
+        .Run(id) => s.run(id)
+        .Notes { new } => s.to_notes(if new { .ShowNew } else { .Toggle })
+        .Quit => s.asks.push(.Quit)
+        other => s.asks.push(.Shared(move other))
+    }
+}
+
+/// Starts what belongs to the id. An id nobody knows does nothing: it can come from a link.
+fn State.run(mut s: State, id: str) needs { layout.Ids } {
+    match id {
+        "notes.toggle" => s.wish(.Notes { new: false })
+        "notes.new" => s.wish(.Notes { new: true })
+        _ => {}
+    }
+}

@@ -12,7 +12,9 @@ check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$what"; el
 section() { echo; echo "=== $* ($(date +%T))"; }
 shot() { perl -e 'alarm 15; exec @ARGV' screencapture -x "out/$1.png" && sips -Z 1600 "out/$1.png" >/dev/null; }
 pid() { pgrep -x Perch | head -1; }
-start() { open -a "$APP" --stdout out/log.txt --stderr out/err.txt; sleep 5; check "${1:-runs}" pgrep -x Perch; }
+# start WHAT [ARGUMENT...]
+start() { local what="${1:-runs}"; shift || true; open -a "$APP" --stdout out/log.txt --stderr out/err.txt --args "$@"; sleep 5; check "$what" pgrep -x Perch; }
+stop() { osascript -e 'tell application id "dev.perch.Perch" to quit'; local i; for i in $(seq 1 20); do pgrep -x Perch >/dev/null || return 0; sleep 0.25; done; return 1; }
 dockkeys() { for k in autohide autohide-delay orientation; do echo "$k=$(defaults read com.apple.dock $k 2>/dev/null || echo unset)"; done | tr '\n' ' '; }
 # until_same SECONDS WHAT: waits until the system Dock has its old values again
 until_same() { local i; for i in $(seq 1 "$1"); do [ "$(dockkeys)" = "$BEFORE" ] && { pass "$2 (after ${i}s)"; return; }; sleep 1; done; fail "$2: $(dockkeys)"; }
@@ -76,6 +78,48 @@ start "runs again"; puppet move 400 300; sleep 2; puppet windows Perch; shot hid
 H=$(puppet screens | sed -nE 's/^[^(]*\(([^)]*)\).*/\1/p' | head -1 | awk -F', ' '{print int($4)}'); echo "screen height ${H:-unknown}"
 puppet move 960 $((${H:-1080}-1)); sleep 1.5; shot shown; puppet windows Perch
 defaults delete dev.perch.Perch autohide
+
+section notes
+N="$SUP/notes.json"
+pad() { puppet windows Perch | grep 'layer 3' | head -1; }
+# box LINE: the window's left, top, width and height
+box() { sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' <<<"$1"; }
+count() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d if isinstance(d,list) else d.get("notes",[])))' "$N" 2>/dev/null || echo 0; }
+stop; rm -f "$N"; defaults write dev.perch.Perch launcher.enabled -bool true
+start "runs for the notes" --run notes.toggle
+W=$(pad); echo "notes: $W"; shot notes
+if [ -n "$W" ]; then
+  pass "the notes open"
+  puppet type "Hello from Blood"; sleep 1.5; shot notes-typed
+  grep -q 'Hello from Blood' "$N" && pass "what is typed is saved" || { fail "what is typed is saved"; cat "$N"; }
+  [ "$(stat -f %Lp "$N")" = 600 ] && pass "only the user can read the notes" || fail "only the user can read the notes: $(stat -f %Lp "$N")"
+  pbcopy </dev/null; puppet key cmd+a; sleep 0.2; puppet key cmd+c; sleep 0.5
+  [ "$(pbpaste)" = "Hello from Blood" ] && pass "select all and copy" || fail "select all and copy: '$(pbpaste)'"
+  puppet key cmd+z; sleep 1; echo "after undo: $(head -c 300 "$N")"; puppet key cmd+shift+z; sleep 1
+  puppet key cmd+n; sleep 0.6; puppet type "Second"; sleep 1.5
+  [ "$(count)" = 2 ] && pass "Command-N makes a note" || { fail "Command-N makes a note"; cat "$N"; }
+  puppet ax dev.perch.Perch 12 | cut -c1-160 | grep -v '^ *$' | tail -30
+  read -r NX NY NW NH <<<"$(box "$W")"
+  puppet drag $((NX+NW/2+20)) $((NY+15)) $((NX+NW/2-180)) $((NY+115)) 1.0 0.3; sleep 0.8; V=$(pad); echo "carried: $V"; shot notes-carried
+  [ -n "$V" ] && [ "$V" != "$W" ] && pass "the notes move by their header" || fail "the notes move by their header"
+  read -r NX NY NW NH <<<"$(box "$V")"
+  C=$(puppet center "New Note" --role AXButton || true); echo "new at ${C:-nowhere}"
+  [ -n "$C" ] && puppet click $C; sleep 0.6; puppet type "Third"; sleep 1.5
+  [ "$(count)" = 3 ] && pass "a button works after that" || { fail "a button works after that"; cat "$N"; }
+  puppet click $((NX+60)) $((NY+15)); sleep 1; puppet windows Perch > out/notes-menu.txt; shot notes-menu
+  grep -q 'layer 101' out/notes-menu.txt && pass "the list of notes opens" || { fail "the list of notes opens"; cat out/notes-menu.txt; }
+  puppet key down down return; sleep 1; shot notes-chosen
+  echo "with the notes open:"; sleep 3; T0=$(ps -o time= -p "$(pid)"); sleep 20; echo "$T0 -> $(ps -o time= -p "$(pid)"), now $(ps -o %cpu=,rss= -p "$(pid)")"
+  puppet move $((NX+18)) $((NY+15)); sleep 0.3; puppet click $((NX+18)) $((NY+15)); sleep 1; shot notes-closed
+  [ -z "$(pad)" ] && pass "the close button closes the notes" || fail "the close button closes the notes: $(pad)"
+  check "runs without the notes" pgrep -x Perch
+  stop || fail "quits after the notes"
+  start "runs for a new note" --run notes.new; U=$(pad); echo "again: $U"
+  [ "$(box "$U")" = "$(box "$V")" ] && pass "the notes come back where they were" || fail "the notes come back where they were"
+  puppet type "Last words"; sleep 0.2; stop; grep -q 'Last words' "$N" && pass "a quit saves the last words" || { fail "a quit saves the last words"; cat "$N"; }
+else fail "the notes open"; puppet windows Perch; cat out/err.txt; fi
+defaults delete dev.perch.Perch launcher.enabled
+pgrep -x Perch >/dev/null || start "runs after the notes"
 
 section "rest and crash"
 ps -o %cpu=,rss= -p "$(pid)"; sleep 15; ps -o %cpu=,rss=,time= -p "$(pid)"
