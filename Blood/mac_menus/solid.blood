@@ -8,10 +8,13 @@
 /// A window that is turned away hears nothing of the pointer, except that it came to one of the
 /// places macOS was asked to watch. So macOS watches the solid parts. A monitor of every move on the
 /// Mac would do the same, and was the first try: with it, the press that follows never reached Perch.
+/// What another app drags does not count as coming to a place, so those drags alone are monitored.
 namespace mac_menus
 
 pub extern service Passing {
     @objc("addLocalMonitorForEventsMatchingMask:handler:") fn own(c: objc.ObjcClass, kinds: u64, f: objc.ObjcBlock<fn(mac.Obj) -> Option<mac.Obj>>) -> Option<mac.Obj>
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:") fn others(c: objc.ObjcClass, kinds: u64, f: objc.ObjcBlock<fn(mac.Obj) -> ()>) -> Option<mac.Obj>
+    @objc_block("repeatable") fn on_other(f: (mac.Obj) -> ()) -> objc.ObjcBlock<fn(mac.Obj) -> ()>
     @objc("removeMonitor:") fn end(c: objc.ObjcClass, monitor: mac.Obj)
     @objc_block("repeatable") fn on_own(f: (mac.Obj) -> Option<mac.Obj>) -> objc.ObjcBlock<fn(mac.Obj) -> Option<mac.Obj>>
     @objc("subviews") fn children(v: mac.Obj) -> mac.Obj
@@ -27,6 +30,9 @@ pub extern service Passing {
 /// The pointer moves, with a button held or without, or comes to a place macOS watches, or leaves it.
 priv const MOVES: u64 = 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9
 
+/// The pointer moves with its button held.
+priv const DRAGS: u64 = 1 << 6
+
 /// Coming and leaving, whichever app is in front, and while something is dragged.
 priv const COMING: u64 = 0x01 | 0x80 | 0x400
 
@@ -41,7 +47,7 @@ priv struct Clear { host: u64, window: mac.Obj, shape: Shape, spots: Vec<mac.Obj
 
 /// Keeps track of every window with clear parts. One is enough for the whole app.
 @derive(Copy, Eq)
-pub struct Passage { priv list: u64, priv own: mac.Obj, priv hearer: mac.Obj }
+pub struct Passage { priv list: u64, priv own: mac.Obj, priv others: Option<mac.Obj>, priv hearer: mac.Obj }
 
 /// True when a point, from the top left of a window, is on one of these parts.
 fn is_solid(parts: [Area], x: f64, y: f64) -> bool {
@@ -59,21 +65,32 @@ pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Ba
     let none: Vec<Clear> = []
     let .Ok(list) = std.hot.try_box_new_shared<Vec<Clear>>(move none) else { return .None }
     let near = Passing.on_own() { e =>
-        look(list)
+        look(list, true)
         .Some(e)
     }
+    let far = Passing.on_other() { _ => look(list, false) }
     let own = Passing.own(Basic.event_cls(), MOVES, near)
-    // macOS holds its own copy until the monitor is taken back.
+    let others = Passing.others(Basic.event_cls(), DRAGS, far)
+    // macOS holds its own copies until the monitors are taken back.
     objc.block_release(move near)
+    objc.block_release(move far)
+    if others is .Some(m) { let _ = mac.Value.retain(m) }
     match own {
         // A plain responder hears of the coming and leaving and does nothing about it: what counts
         // is that the event passes through the queue, where the monitor sees it.
-        .Some(m) => .Some(Passage { list, own: mac.Value.retain(m), hearer: mac.Class.fresh(Passing.hearer_cls()) })
+        .Some(m) => .Some(Passage { list, own: mac.Value.retain(m), others, hearer: mac.Class.fresh(Passing.hearer_cls()) })
         .None => {
+            end_monitor(others)
             let _ = std.hot.try_box_drop<Vec<Clear>>(list)
             .None
         }
     }
+}
+
+priv fn end_monitor(monitor: Option<mac.Obj>) needs { Passing, Basic, mac.Value } {
+    let .Some(m) = monitor else { return }
+    Passing.end(Basic.event_cls(), m)
+    mac.Value.release(m)
 }
 
 /// Tells which parts of a window take clicks; the rest lets them through from now on. Call it again
@@ -97,7 +114,7 @@ fn Passage.give(p: Passage, host: u64, window: mac.Obj, shape: Shape) needs { ma
         let _ = std.hot.try_with_box_mut<Vec<Clear>, ()>(p.list, { mut all => all.push(one.clone()) })
     }
     p.watch(window)
-    look(p.list)
+    look(p.list, true)
 }
 
 /// Lets macOS watch the solid parts of a window, in place of the ones it watched before.
@@ -148,18 +165,19 @@ pub fn Passage.drop(p: Passage, host: u64) needs { Passing, Own, Basic, mac.Valu
 
 /// Stops following the pointer. Call it once. For the loop only.
 pub fn Passage.stop(p: Passage) needs { Passing, Basic, Own, mac.Value } {
-    Passing.end(Basic.event_cls(), p.own)
-    mac.Value.release(p.own)
+    end_monitor(.Some(p.own))
+    end_monitor(p.others)
     let hosts = std.hot.try_with_box<Vec<Clear>, Vec<u64>>(p.list, { all => [c.host for c in all] }) ?? []
     for h in hosts { p.drop(h) }
     let _ = std.hot.try_box_drop<Vec<Clear>>(p.list)
     mac.Value.release(p.hearer)
 }
 
-/// Turns each window to the pointer or away from it.
-priv fn look(list: u64) needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
+/// Turns each window to the pointer or away from it. `own` is false for a drag that began in another
+/// app: over a clear part it is for what lies behind, even when it came across a solid one.
+priv fn look(list: u64, own: bool) needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
     let at = Basic.mouse(Basic.event_cls())
-    let pressed = Basic.buttons(Basic.event_cls()) != 0
+    let pressed = own && Basic.buttons(Basic.event_cls()) != 0
     let _ = std.hot.try_with_box<Vec<Clear>, ()>(list) { all =>
         for c in all {
             let f = area(mac.Windows.frame(c.window))

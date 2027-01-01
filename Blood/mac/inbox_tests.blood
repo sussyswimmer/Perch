@@ -37,6 +37,16 @@ test "neither end of the inbox waits, and a program Perch starts does not get th
     }
 }
 
+test "a flag ends its job, and only that one" {
+    let (one, other) = (Halt.new(), Halt.new())
+    assert !one.is_raised() && !other.is_raised()
+    one.raise()
+    one.raise()
+    assert one.is_raised() && !other.is_raised()
+    other.raise()
+    assert other.is_raised()
+}
+
 test "a tag names the feature and its own mark" {
     let d = Door { box: Inbox { reader: 0, writer: 0 }, area: 41 }
     let n = Note { tag: d.tag(70000) }

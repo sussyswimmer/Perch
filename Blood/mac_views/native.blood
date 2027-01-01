@@ -113,6 +113,29 @@ pub fn fill_in(root: mac.Obj, v: Native, depth: Depth) -> bool needs { Views, ma
     true
 }
 
+/// The gaps between a view and the edges of its window.
+@derive(Copy, Eq, Show)
+pub struct Gaps { pub left: f64 = 0.0, pub top: f64 = 0.0, pub right: f64 = 0.0, pub bottom: f64 = 0.0 }
+
+/// As `put`, for a view that keeps its distance to all four edges and so grows with the window. That
+/// also holds while the user resizes it, when the loop gets no turn. Say it again to change the gaps.
+pub fn put_between(host: u64, v: Native, gaps: Gaps, depth: Depth) -> bool needs { mac.Windows, Views, mac.Value, objc.Runtime } {
+    let .Some(root) = content_of(host) else { return false }
+    put_between_in(root, v, gaps, depth)
+}
+
+/// As `put_between`, for a content view got another way.
+pub fn put_between_in(root: mac.Obj, v: Native, gaps: Gaps, depth: Depth) -> bool needs { Views, mac.Value, objc.Runtime } {
+    let .Some(o) = v.obj() else { return false }
+    let all = Views.bounds(root).size
+    let at = Spot { x: gaps.left, y: gaps.top, width: (all.width - gaps.left - gaps.right).max(0.0), height: (all.height - gaps.top - gaps.bottom).max(0.0) }
+    if !at.sound() { return false }
+    Views.set_springs(o, FILLS)
+    Views.set_frame(o, frame_in(root, at))
+    if Views.parent(o) != .Some(root) { join(root, o, depth) }
+    true
+}
+
 /// Moves a view to where the layout now wants it. Call it only when the place changed. False while
 /// the view is in no window. For the loop only.
 pub fn move_to(v: Native, at: Spot) -> bool needs { Views } {

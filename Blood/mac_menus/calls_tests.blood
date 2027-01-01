@@ -19,7 +19,7 @@ const OBJECT_CALLS: [(str, str); 52] = [
     ("NSWindow", "setHidesOnDeactivate: setAnimationBehavior: setHasShadow: invalidateShadow setMovable: setMovableByWindowBackground:")
     ("NSWindow", "setCanBecomeVisibleWithoutLogin: setFrame:display: setAlphaValue: alphaValue orderFrontRegardless orderOut:")
     ("NSWindow", "orderWindow:relativeTo: makeKeyAndOrderFront: isKeyWindow windowNumber performWindowDragWithEvent: setAppearance:")
-    ("NSWindow", "setFrameAutosaveName: setContentMinSize: setContentMaxSize: center mouseLocationOutsideOfEventStream")
+    ("NSWindow", "setFrameUsingName: setTitlebarAppearsTransparent: setTitleVisibility: standardWindowButton: setFrameAutosaveName: setContentMinSize: setContentMaxSize: center mouseLocationOutsideOfEventStream")
     ("NSWindow", "setAllowsToolTipsWhenApplicationIsInactive: animator frame level setLevel: setCollectionBehavior:")
     ("NSPanel", "setBecomesKeyOnlyIfNeeded:")
     ("NSView", "initWithFrame: addSubview: setFrame: bounds isFlipped layer setWantsLayer: window")

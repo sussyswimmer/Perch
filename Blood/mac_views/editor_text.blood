@@ -19,26 +19,6 @@ fn read_sheet(home: mac.Obj, storage: mac.Obj) needs { EditorWork } {
         s.total = total
         s.version += 1
     }
-    if !marks.is_empty() { mend_chips(home, storage, text_sum(text), marks) }
-}
-
-/// macOS's text view puts a mark back in Undo and Redo without the chip that stood behind it. The
-/// sheet had each of those texts before, so the chips it had then come back too.
-priv fn mend_chips(home: mac.Obj, storage: mac.Obj, sum: u64, marks: [u64]) needs { EditorWork } {
-    let there = [token_at(storage, m) for m in marks]
-    if there.all({ c => c is .Some(_) }) {
-        let ids = [match c { .Some(one) => one.id.clone(), .None => "" } for c in there]
-        let _ = in_sheet<()>(home, { mut s => keep_chips(mut s.chips, sum, ids) })
-        return
-    }
-    let .Some(.Some(ids)) = in_sheet<Option<Vec<str>>>(home, { mut s => chips_then(s.chips, sum, marks.len()) }) else { return }
-    Typing.open(storage)
-    for i in 0..marks.len() {
-        if there[i] is .Some(_) { continue }
-        let shown = in_sheet<str>(home, { mut s => shown_at(s.lines, ids[i], line_at(s.starts, marks[i])) }) ?? NO_ANSWER
-        Typing.add_look(storage, word("NSAttachment"), new_token(Chip { id: ids[i].clone(), shown }), Range { start: marks[i], count: 1 })
-    }
-    Typing.close(storage)
 }
 
 priv fn line_from(old: [SheetLine], at: Option<u64>) -> SheetLine {
@@ -76,7 +56,6 @@ pub fn load_sheet(v: Native, stored: str) needs { EditorWork } {
         s.sums = []
         s.lines = []
         s.painted = []
-        s.chips = []
         s.asked = .None
     }
     read_sheet(home, storage)
@@ -90,6 +69,17 @@ pub fn load_sheet(v: Native, stored: str) needs { EditorWork } {
 
 priv fn say_changed(home: mac.Obj) needs { mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
     line_of(home).say(.Changed, in_sheet<i64>(home, { mut s => s.version }) ?? 0)
+}
+
+/// Undo and Redo change the text without `textDidChange:`. The notice comes for every window of Perch,
+/// so a text that reads the same is left alone.
+@c_fn("perch_sheet_undone")
+pub fn sheet_undone(me: mac.Obj, cmd: objc.ObjcSel, note: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let .Some(storage) = storage_of(me) else { return }
+        let sums = line_sums(whole_text(Typing.string(storage)))
+        if in_sheet<bool>(me, { mut s => s.sums == sums }) != .Some(true) { sheet_changed(me, cmd, note) }
+    }
 }
 
 /// The text as its file has it. Nothing once the editor is gone. For the loop only.

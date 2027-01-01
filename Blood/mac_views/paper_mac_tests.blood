@@ -22,9 +22,17 @@ test "a plain text tells of typing, keeps its lines, hands over the keys asked f
         press_in(w, c"insertNewline:")
         assert next(box, .Changed) is .Some(_)
         std.test.assert_eq("Return makes a line", paper_text(v), "Cá \nBuild review\n\n- one")
+        let .Some(t) = page_of(v) else { assert false; return }
+        mac.let_run(0.02)
+        let .Some(past) = Typing.undo(t) else { assert false; return }
+        while box.take() is .Some(_) {}
+        Bench.undo(past)
+        assert next(box, .Changed) is .Some(_)
+        assert paper_text(v) != "Cá \nBuild review\n\n- one"
+        mac.let_run(0.02)
+        while box.take() is .Some(_) {}
         set_paper(v, "Another note")
         assert box.take() == .None && paper_text(v) == "Another note"
-        let .Some(t) = page_of(v) else { assert false; return }
         if Typing.undo(t) is .Some(u) { assert !Papers.can_undo(u) }
         assert Views.frame(t).size.width > 200.0
         unfocus(v)

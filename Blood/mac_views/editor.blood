@@ -47,8 +47,6 @@ struct Sheet {
     painted: Vec<u64> = []
     /// Where the chips stand.
     marks: Vec<u64> = []
-    /// Which chips stood in each text the sheet had lately, for Undo.
-    chips: Vec<Chipped> = []
     /// How long the text is.
     total: u64 = 0
     version: i64 = 0
@@ -82,6 +80,7 @@ pub extern service Editors {
     @c_symbol("perch_sheet_step") fn step() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
     @c_symbol("perch_sheet_scrolled") fn scrolled() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
     @c_symbol("perch_sheet_changed") fn changed() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_sheet_undone") fn undone() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
     @c_symbol("perch_sheet_moved") fn moved() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
     @c_symbol("perch_sheet_chose") fn chose() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
     @c_symbol("perch_sheet_may") fn may() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, move Range, Option<mac.Obj>) -> bool>
@@ -165,6 +164,7 @@ fn editor_class() -> Option<objc.ObjcClass> needs { EditorWork } {
     let _ = Kinds.add_with(made, sel(c"perchScrolled:"), Editors.scrolled(), c"v@:@")
     let _ = Kinds.add_with(made, sel(c"perchChose:"), Editors.chose(), c"v@:@")
     let _ = Kinds.add_with(made, sel(c"textDidChange:"), Editors.changed(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchUndone:"), Editors.undone(), c"v@:@")
     let _ = Kinds.add_with(made, sel(c"textViewDidChangeSelection:"), Editors.moved(), c"v@:@")
     let _ = Kinds.add_command(made, sel(c"textView:doCommandBySelector:"), Editors.key(), c"B@:@:")
     let _ = Editors.add_change(made, sel(c"textView:shouldChangeTextInRange:replacementString:"), Editors.may(), c"B@:@{_NSRange=QQ}@")
@@ -200,6 +200,7 @@ pub fn editor(spec: EditorSpec, box: mac.Inbox, mark: u32) -> Option<Native> nee
     // Now that it knows what lines with chips are called, it takes them when they are dropped.
     Typing.take_drags(text)
     Fields.set_ear(text, .Some(home))
+    for name in UNDONE { listen(home, c"perchUndone:", name, .None) }
     if Views.content(scroll) is .Some(clip) { listen(home, c"perchScrolled:", "NSViewBoundsDidChangeNotification", .Some(clip)) }
     .Some(native(home))
 }

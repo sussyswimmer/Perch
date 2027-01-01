@@ -6,6 +6,7 @@ extern service Child {
     @objc("processIdentifier") fn pid(task: mac.Obj) -> i32
     @objc_class("NSWindow") fn window_cls() -> objc.ObjcClass
     @objc("initWithContentRect:styleMask:backing:defer:") fn window(a: mac.Obj, move at: objc.CgRect, style: u64, backing: u64, later: bool) -> mac.Obj
+    @objc("isHidden") fn hidden(v: mac.Obj) -> bool
     @objc("setReleasedWhenClosed:") fn set_ends_closed(w: mac.Obj, on: bool)
 }
 
@@ -46,6 +47,24 @@ test "the screen of a Mac at work is not locked, and somebody logged in at a tim
         let found = last_login()
         // 1577836800 is the first second of 2020. A record read from a wrong place would be far off.
         assert found is .None || found is .Some(at) && at > 1_577_836_800 && at < 4_102_444_800
+    }
+}
+
+@target(os: "macos")
+test "a panel gets a close button and keeps its frame, and a place is kept under a name" {
+    provide { Child, All } {
+        let _ = the_app()
+        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(40.0, 50.0, 360.0, 420.0), 0, 2, false)
+        Child.set_ends_closed(w, false)
+        let was = area(mac.Windows.frame(w))
+        give_bar(w)
+        assert area(mac.Windows.frame(w)) == was
+        assert Own.style(w) & (TITLED | CLOSABLE | RESIZABLE | UNDER_BAR) == TITLED | CLOSABLE | RESIZABLE | UNDER_BAR
+        let hidden = [if Own.bar_button(w, which) is .Some(b) { Child.hidden(b) } else { true } for which in [0u64, 1, 2]]
+        assert hidden == [false, true, true]
+        // A window that never had a place under a name stays where it is.
+        assert !Own.recall_frame(w, mac.ns("PerchNeverThere") ?? w) && area(mac.Windows.frame(w)) == was
+        mac.Value.release(w)
     }
 }
 

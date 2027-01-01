@@ -35,4 +35,7 @@ fn listen(o: mac.Obj, call: std.ffi.CStr, name: str, about: Option<mac.Obj>) nee
     Later.listen(Later.center(Later.center_cls()), o, sel(call), word(name), about)
 }
 
+/// What macOS says after Undo and after Redo.
+const UNDONE: [str; 2] = ["NSUndoManagerDidUndoChangeNotification", "NSUndoManagerDidRedoChangeNotification"]
+
 fn stop_listening(o: mac.Obj) needs { Later } { Later.stop_all(Later.center(Later.center_cls()), o) }

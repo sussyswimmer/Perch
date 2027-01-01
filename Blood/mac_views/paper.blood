@@ -31,7 +31,8 @@ pub fn ear_command(me: mac.Obj, _cmd: objc.ObjcSel, _text: Option<mac.Obj>, comm
 }
 
 /// A new text, not yet in a window. Its notes (`Changed`, `Entered`, `Left`, `Pressed`) come to
-/// `box` marked `mark`; read it with `paper_text`. For the loop only.
+/// `box` marked `mark`; read it with `paper_text`. `Changed` also comes when something was undone in
+/// another window, so compare the text. For the loop only.
 pub fn paper(spec: PaperSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs { Papers, Typing, Styles, Fields, Faces, Views, Layers, Kinds, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } {
     let t = Typing.make(Typing.cls(), true)
     dress_paper(t, spec)
@@ -41,6 +42,8 @@ pub fn paper(spec: PaperSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs
     set_field_keys(v, spec.keys)
     set_paper(v, spec.text)
     Fields.set_ear(t, .Some(ear))
+    // Undo and Redo change the text without `textDidChange:`.
+    for name in UNDONE { listen(ear, c"textDidChange:", name, .None) }
     .Some(v)
 }
 

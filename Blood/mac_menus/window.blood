@@ -68,6 +68,11 @@ pub extern service Own {
     @objc_class("NSAppearance") fn look_cls() -> objc.ObjcClass
     @objc("appearanceNamed:") fn look(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
     @objc("setFrameAutosaveName:") fn remember_frame(w: mac.Obj, name: mac.Obj) -> bool
+    @objc("setFrameUsingName:") fn recall_frame(w: mac.Obj, name: mac.Obj) -> bool
+    @objc("setTitlebarAppearsTransparent:") fn set_clear_bar(w: mac.Obj, on: bool)
+    @objc("setTitleVisibility:") fn set_title_shown(w: mac.Obj, kind: i64)
+    @objc("standardWindowButton:") fn bar_button(w: mac.Obj, which: u64) -> Option<mac.Obj>
+    @objc("setHidden:") fn set_hidden(v: mac.Obj, on: bool)
     @objc("setContentMinSize:") fn set_least(w: mac.Obj, move size: objc.CgSize)
     @objc("setContentMaxSize:") fn set_most(w: mac.Obj, move size: objc.CgSize)
     @objc("center") fn center(w: mac.Obj)
@@ -136,6 +141,25 @@ pub fn set_takes_keys(host: u64, on: bool) -> bool needs { mac.Windows, Own, mac
     if !answers(w, c"setAllowsKey:") { return false }
     Own.set_allows_key(w, on)
     true
+}
+
+priv const TITLED: u64 = 1
+priv const CLOSABLE: u64 = 2
+priv const RESIZABLE: u64 = 8
+priv const UNDER_BAR: u64 = 32768
+
+/// Gives a panel the system's close button and rounded frame, and lets the user resize it. What `ui`
+/// draws still fills the whole window, so its first 30 points need room for the button at the left.
+pub fn give_close_button(host: u64) -> bool needs { mac.Windows, Own } { with_window(host) { w => give_bar(w) } }
+
+fn give_bar(w: mac.Obj) needs { mac.Windows, Own } {
+    // A new style keeps the frame, and the bar takes its height from the content.
+    let frame = mac.Windows.frame(w)
+    Own.set_style(w, Own.style(w) | TITLED | CLOSABLE | RESIZABLE | UNDER_BAR)
+    Own.set_clear_bar(w, true)
+    Own.set_title_shown(w, 1)
+    for which in [1u64, 2] { if Own.bar_button(w, which) is .Some(b) { Own.set_hidden(b, true) } }
+    Own.set_frame(w, objc.CgRect.new(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height), true)
 }
 
 /// Takes the keyboard only for a click in a text field. Panels only.
@@ -225,8 +249,16 @@ pub fn set_size_limits(host: u64, least: (f64, f64), most: (f64, f64)) -> bool n
 /// Puts the window in the middle of its screen, a little above the center, as macOS does.
 pub fn center_window(host: u64) -> bool needs { mac.Windows, Own } { with_window(host) { w => Own.center(w) } }
 
-/// Keeps the window's place under `name` in Perch's settings, and puts it where it was last. False
-/// when another window already uses the name.
+/// Puts the window where it was last under this name. False when it never was anywhere: then it is
+/// for the caller to place it.
+pub fn recall_frame(host: u64, name: str) -> bool needs { mac.Windows, Own, mac.Text } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    let .Some(n) = mac.ns(name) else { return false }
+    Own.recall_frame(w, n)
+}
+
+/// Keeps the window's place under `name` in Perch's settings from now on. False when another window
+/// already uses the name.
 pub fn remember_frame(host: u64, name: str) -> bool needs { mac.Windows, Own, mac.Text } {
     let .Some(w) = mac.Windows.of_host(host) else { return false }
     let .Some(n) = mac.ns(name) else { return false }

@@ -66,6 +66,25 @@ test "these tests run where macOS allows windows" {
 }
 
 @target(os: "macos")
+test "a view between gaps grows with its window" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let w = open_desk(400.0, 300.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let v = blur(Blur {})
+        let gaps = Gaps { left: 10.0, top: 39.0, right: 10.0, bottom: 24.0 }
+        assert put_between_in(root, v, gaps, .Over) && place_of(v) == .Some(Spot { x: 10.0, y: 39.0, width: 380.0, height: 237.0 })
+        Views.set_frame(root, objc.CgRect.new(0.0, 0.0, 500.0, 350.0))
+        assert place_of(v) == .Some(Spot { x: 10.0, y: 39.0, width: 480.0, height: 287.0 })
+        assert put_between_in(root, v, Gaps { top: 50.0 }, .Over) && place_of(v) == .Some(Spot { y: 50.0, width: 500.0, height: 300.0 })
+        assert !put_between_in(root, v, Gaps { left: std.f64.NAN }, .Over)
+        mac.Pool.pop(pool)
+        assert leaves(v)
+        close_desk(w)
+    }
+}
+
+@target(os: "macos")
 test "a view is put in from the top left, moved, hidden and taken out for good" {
     provide { std.Unsafe, mac.Queue, Bench, All } {
         let pool = mac.Pool.push()

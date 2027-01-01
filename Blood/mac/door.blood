@@ -24,3 +24,18 @@ pub struct Out<M, J> {
 }
 
 pub fn Out.new<M, J>() -> Out<M, J> { Out {} }
+
+/// Tells one long job to end early. The loop keeps one copy and the job carries the other; it asks
+/// `is_raised` between its steps. One flag serves one job.
+@derive(Copy, Eq, Show)
+pub struct Halt { number: u64 = 0 }
+
+pub fn Halt.new() -> Halt { Halt { number: match std.hot.try_box_new_shared<bool>(true) { .Ok(n) => n, .Err(_) => 0 } } }
+
+/// Ends the job, or frees the flag of one that is over. Saying it twice does no harm.
+pub fn Halt.raise(h: Halt) {
+    // The job holds the flag only while it looks at it, and then it cannot be taken away.
+    for _ in 0..1000 { if std.hot.try_box_drop<bool>(h.number) { return } }
+}
+
+pub fn Halt.is_raised(h: Halt) -> bool { std.hot.try_with_box<bool, bool>(h.number, { on => on }) is .None }

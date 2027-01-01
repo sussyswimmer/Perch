@@ -114,6 +114,34 @@ test "typed text is a new version and its own step in Undo" {
 }
 
 @target(os: "macos")
+test "a chip that was taken out comes back with Undo" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(b) = make_bed(box) else { assert false; return }
+        assert set_sheet_lines(b.view, 1, worked_out())
+        mac.let_run(0.02)
+        Fields.select(b.desk.text, Range { start: 22, count: 9 })
+        assert type_text(b.view, "gone")
+        assert sheet_text(b.view) is .Some(s) && s.text == "roof = 900\nfood = 300\ngone"
+        mac.let_run(0.02)
+        let .Some(u) = Typing.undo(b.desk.text) else { assert false; return }
+        for step in 0..2 {
+            Bench.undo(u)
+            let back = sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }
+            if back.text != stored() { std.test.fail_msg("after Undo $step: ${back.text}") }
+            Bench.redo(u)
+            let again = sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }
+            if !again.text.ends_with("\ngone") { std.test.fail_msg("after Redo $step: ${again.text}") }
+        }
+        mac.Pool.pop(pool)
+        remove(b.view)
+        close_desk(b.window)
+    }
+}
+
+@target(os: "macos")
 test "a chip goes in, is unlinked into plain text and is kept through a paste" {
     provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
         let pool = mac.Pool.push()
@@ -155,36 +183,5 @@ test "a key the app asked for comes as a note and any other stays with the text"
         mac.Pool.pop(pool)
         remove(b.view)
         close_desk(b.window)
-    }
-}
-
-/// TEMPORARY: what Undo leaves behind, with and without rich text.
-@target(os: "macos")
-test "zz what Undo does to a chip" {
-    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
-        let said = ""
-        for rich in [false, true] {
-            let box = mac.Inbox.open()?
-            defer box.close()
-            let .Some(b) = make_bed(box) else { assert false; return }
-            Typing.flip(b.desk.text, sel(c"setRichText:"), rich)
-            caret_to_line(b.view, 0)
-            let _ = type_text(b.view, " + 50")
-            mac.let_run(0.02)
-            let .Some(u) = Typing.undo(b.desk.text) else { assert false; return }
-            for step in ["before", "undo", "redo", "undo"] {
-                if step == "undo" { Bench.undo(u) }
-                if step == "redo" { Bench.redo(u) }
-                let raw = whole_text(Typing.string(b.desk.text)).replace(CHIP_MARK, "<M>").replace("\n", "|")
-                let version = in_sheet<i64>(b.home, { mut s => s.version }) ?? -1
-                let marks = in_sheet<u64>(b.home, { mut s => s.marks.len() }) ?? 99
-                let kept = in_sheet<u64>(b.home, { mut s => s.chips.len() }) ?? 99
-                let out = (sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }).text.replace("\n", "|")
-                said.push("rich ${rich} ${step}: raw ${raw}; version ${version} marks ${marks} kept ${kept}; out ${out}\n")
-            }
-            remove(b.view)
-            close_desk(b.window)
-        }
-        std.test.fail_msg(said)
     }
 }

@@ -38,7 +38,7 @@ extern service Pointer { fn warp(move to: objc.CgPoint) -> i32 = "CGWarpMouseCur
 /// pointer is that was put somewhere.
 priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { mac.Windows, Passing, Own, Basic, mac.Value, mac.Queue, objc.Runtime, std.Unsafe } {
     for _ in 0..50 {
-        look(p.list)
+        look(p.list, true)
         if Passing.turned_away(w) == away { return true }
         mac.let_run(0.02)
     }
