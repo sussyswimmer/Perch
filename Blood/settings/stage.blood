@@ -76,13 +76,12 @@ pub fn State.wall_wanted(_s: State, path: str, w: world.World) -> film.Want {
 
 /// Something on the wallpaper, in a rounded pane with an edge.
 priv fn on_wall<M: std.Storable>(mut v: ui.View<M>, key: str, w: ui.Sizing, h: f32, radius: f32, edge: ui.Color, foot: f32, pics: film.Pictures, body: |mut ui.View<M>| -> ()) {
-    let clip = v.style(ui.Style { bg: .Some(film.paint(layout.Rgb.grey(0.32))), radius, squircle: true, clip_children: true })
-    v.stack(key, ui.Box { w, h: .Fixed { pt: h }, style: clip }) { mut v =>
-        v.col("wall", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v => if film.picture(mut v, "picture", pics, "wall") { v.decorative() } }
-        let place = if foot > 0.0 { ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: foot } } } else { ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center } }
-        v.col("on", place) { mut v => body(mut v) }
-        v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius, squircle: true, border_w: 1.0, border: .Some(edge) }) })
-        v.decorative()
+    v.stack(key, ui.Box { w, h: .Fixed { pt: h } }) { mut v =>
+        film.cut(mut v, film.Cut { radius, edge, fill: .Some(film.paint(layout.Rgb.grey(0.32))) }, { mut v =>
+            v.col("wall", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v => if film.picture(mut v, "picture", pics, "wall") { v.decorative() } }
+            let place = if foot > 0.0 { ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: foot } } } else { ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center } }
+            v.col("on", place) { mut v => body(mut v) }
+        })
     }
 }
 

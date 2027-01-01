@@ -124,13 +124,11 @@ priv fn draw_card<M: std.Storable>(e: Entry, marked: bool, wide: f32, picture: f
     v.stack("art", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
         if has {
             v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                v.stack("cut", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { radius: film.RADIUS_S, squircle: true, clip_children: true }) }) { mut v =>
-                    let _ = film.picture(mut v, "picture", pics, e.id)
-                    v.decorative()
-                    // The edge lies over the picture, whatever color that has there.
-                    let edge = film.Ground { color: layout.Rgb.grey(0.5) }.veil(film.WHITE, film.HAIRLINE)
-                    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(edge) }) })
-                    v.decorative()
+                v.stack("window", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    film.cut(mut v, film.Cut { radius: film.RADIUS_S, edge: film.over_picture(film.HAIRLINE), size: .Hug }, { mut v =>
+                        let _ = film.picture(mut v, "picture", pics, e.id)
+                        v.decorative()
+                    })
                 }
             }
             // Whose window it is, once the picture has taken the place of the icon.
