@@ -1,0 +1,289 @@
+/// What the switcher does through macOS. `Hands` is kept by the loop; `work` runs on a worker. Both need
+/// `std.Unsafe` beside their layer, for asking macOS which Spaces a window is on and what number it has.
+namespace switcher_mac
+
+pub layer Work = { mac_screen.Work, mac_windows.ForWorkers, mac.Pipe }
+pub layer Loop = { mac_menus.All, mac_screen.All, mac_input.All, mac_windows.All }
+
+/// Seconds between two looks at the permission. It can come and go while Perch runs, and a tap that
+/// outlives it can hold up the keyboard.
+priv const LOOK_AGAIN: f64 = 4.0
+/// Marks from here on are answers to the question what can be pictured, all below it are pictures.
+const LISTS: u32 = 0xFFFF00
+
+pub struct Hands {
+    taps: mac_input.Taps
+    /// What the tap was told about the switch, and when the permission is looked at again.
+    on: bool = false
+    look_at: f64 = 0.0
+    /// The panel's window, its size and whether it showed when its shadow was drawn, and how often that is
+    /// still to be drawn: now, and when the window has its new size.
+    panel: u64 = 0
+    size: place.Rect = place.Rect {}
+    shown: bool = false
+    shadow: u8 = 0
+    /// The windows that are pictured next, and the pictures macOS owes.
+    turns: mac_screen.Turns
+    /// What can be pictured, while there is something left to picture.
+    content: Option<mac_screen.Content> = Option.None
+    windows: Vec<mac_screen.ShownWindow> = []
+    /// Pixels a picture is high.
+    high: f64 = 0.0
+    /// The opening the pictures are for.
+    turn: u64 = 0
+    /// Counts the questions what can be pictured. Only the answer to the last one matters.
+    list: u32 = 0
+    /// The pictures Perch has, by the numbers of their boxes.
+    boxes: Vec<u64> = []
+    serial: u64 = 0
+    /// Ends the walk to a window when another one is asked for.
+    halt: Option<mac.Halt> = Option.None
+    /// The list the launcher was given last.
+    listed: Vec<switcher.Entry> = []
+}
+
+pub enum Job {
+    /// Makes pixels of the picture a note brought.
+    Develop { window: u32, note: mac.Note }
+    Bring { entry: switcher.Entry, halt: mac.Halt }
+    Close(switcher.Entry)
+}
+
+fn Hands.new(door: mac.Door) -> Hands { Hands { taps: mac_input.Taps.open(door.box), turns: mac_screen.turns(door.area) } }
+
+pub fn start(p: prefs.Table, w: world.World, door: mac.Door, mut _out: mac.Out<switcher.Msg, Job>) -> Hands needs { Loop, std.Unsafe } {
+    let h = Hands.new(door)
+    h.see_to_tap(p, w)
+    h
+}
+
+/// Brings what macOS shows in line with the state.
+pub fn keep(mut h: Hands, s: switcher.State, p: prefs.Table, w: world.World, door: mac.Door, host: |switcher.Win| -> u64, mut out: mac.Out<switcher.Msg, Job>) needs { Loop, std.Unsafe } {
+    h.see_to_tap(p, w)
+    // Without the tap nobody hears ⌘ let go.
+    if s.is_open() && !w.demo && !h.taps.running() { out.heard.push(.Lost) }
+    h.see_to_panel(s, host, mut out)
+    h.sweep(s.held())
+    if !s.is_open() { h.stop_pictures() }
+    let _ = h.turns.overdue(w.now())
+    h.picture_next(w.now(), door)
+}
+
+pub fn take(mut h: Hands, ask: switcher.Ask, _s: switcher.State, _p: prefs.Table, w: world.World, door: mac.Door, _host: |switcher.Win| -> u64, mut out: mac.Out<switcher.Msg, Job>) needs { Loop, std.Unsafe } {
+    match ask {
+        .Scan { turn, recent } => {
+            let keys = mac_windows.key_display()
+            let screen = w.displays.find({ d => d.id == keys }) ?? w.first_display()
+            let area: Option<place.Rect> = if w.displays.is_empty() { .None } else { .Some(screen.visible) }
+            out.heard.push(.Found(switcher.Found { turn, entries: scan(recent).entries, see: mac_screen.may_see(), front: mac_windows.front_app(), area }))
+        }
+        .Finish { session } => { let _ = h.taps.desk({ mut d => d.switcher.finish(session) }) }
+        .Pictures { turn, windows, high } => {
+            h.ask_for(turn, windows, high)
+            mac.pooled() { mac_screen.look_up(false, false, door.tag(LISTS | h.list), door.box) }
+        }
+        .Bring(e) => h.bring(e, mut out)
+        .Close(e) => out.long.push(.Close(e.clone()))
+        .Quit { pid } => if may_quit(mac_windows.app_with(pid)) { let _ = mac_windows.quit_app(pid) }
+        .Pointer { over } => { let at = mac_windows.mouse_now(); out.heard.push(.PointerAt { over: over.clone(), x: at.x, y: at.y }) }
+        .Hold => if mac_input.modifiers() & mac_input.COMMAND == 0 { out.heard.push(.Released) }
+        .Announce(text) => mac.pooled() { if mac_menus.voice_over_is_on() { mac_menus.say(text, true) } }
+        .Look => out.heard.push(.May { trusted: mac_windows.is_trusted(), see: mac_screen.may_see() })
+        .AllowControl => { let _ = mac.pooled() { mac_windows.ask_for_trust() } }
+        .AllowSight => { let _ = mac.pooled() { mac_screen.ask_to_see() } }
+    }
+}
+
+/// Takes the switcher's own notes, and every note of the event taps.
+pub fn note(mut h: Hands, n: mac.Note, s: switcher.State, w: world.World, door: mac.Door, mut out: mac.Out<switcher.Msg, Job>) needs { Loop, std.Unsafe } {
+    if mac_input.heard(n) is .Some(said) {
+        if said == .Missed && h.on { h.follow(w) }
+        // The letters of Q and W move with the keyboard's layout, and macOS says nothing when it changes.
+        if said is .SwitchBegan { .. } { h.taps.read_keys() }
+        if meant(said) is .Some(msg) { out.heard.push(move msg) }
+        return
+    }
+    if n.area() != door.area { return }
+    if n.b < 0 {
+        if h.ready(s.is_open(), (-1 - n.b).to_u32(), n.a.to_u64()) is .Some(msg) { out.heard.push(move msg) }
+        return
+    }
+    if n.mark() >= LISTS {
+        if !s.is_open() || n.mark() != LISTS | h.list { mac_screen.let_go(n); return }
+        h.end_content()
+        h.content = mac_screen.content_of(n)
+        if h.content is .Some(content) { h.windows = content.windows() } else { h.turns.waiting = [] }
+    } else {
+        let window = h.turns.done(n.tag)
+        if s.is_open() && window is .Some(id) { out.jobs.push(.Develop { window: id, note: n }) } else { mac_screen.let_go(n) }
+    }
+    h.picture_next(w.now(), door)
+}
+
+/// Gives the keys back to macOS and lets go of everything.
+pub fn end(mut h: Hands, _s: switcher.State) needs { Loop, std.Unsafe } {
+    h.taps.close()
+    if h.halt is .Some(halt) { halt.raise() }
+    h.halt = .None
+    h.stop_pictures()
+    h.sweep([])
+}
+
+pub fn work(job: Job, door: mac.Door, tell: |move switcher.Msg|) needs { Work, std.Unsafe, std.sys.Clock } {
+    match job {
+        .Develop { window, note } => {
+            let .Some(picture) = mac_screen.grabbed(note) else { return }
+            let number = std.hot.try_box_new_shared<mac_screen.Picture>(move picture) catch { _ => return }
+            // macOS brings handles, which are never below zero. A full inbox takes no note.
+            if !door.knock(note.mark(), number.to_i64(), -1 - window.to_i64()) { drop_box(number) }
+        }
+        .Bring { entry, halt } => { let _ = bring(entry, { || !halt.is_raised() }) }
+        .Close(e) => mac.pooled() {
+            // Only a window on this Space is found, and only then its card goes.
+            let .Some(window) = mac_windows.find_window(e.pid, e.window ?? 0, e.title, e.frame) else { return }
+            let _ = window.close()
+            tell(.Gone { id: e.id.clone() })
+        }
+    }
+}
+
+/// The open windows for the launcher, in the order of the switcher.
+pub fn list_for_launcher(mut h: Hands) -> Vec<launcher.Window> needs { Loop, std.Unsafe } {
+    h.listed = scan([]).entries
+    [e.as_row() for e in h.listed]
+}
+
+/// Brings a window of that list forward, as its card would. False when it is not on the list.
+pub fn activate(mut h: Hands, row: launcher.Window, mut out: mac.Out<switcher.Msg, Job>) -> bool {
+    let .Some(e) = h.listed.find({ e => e.id == row.id && e.pid == row.pid }) else { return false }
+    h.bring(e, mut out)
+    true
+}
+
+/// A walk that still waits for macOS to reach its Space gives way to the next.
+fn Hands.bring(mut h: Hands, e: switcher.Entry, mut out: mac.Out<switcher.Msg, Job>) {
+    if h.halt is .Some(old) { old.raise() }
+    let halt = mac.Halt.new()
+    h.halt = .Some(halt)
+    out.long.push(.Bring { entry: e.clone(), halt })
+}
+
+/// What a word of the tap means here.
+fn meant(said: mac_input.Said) -> Option<switcher.Msg> {
+    let key: switcher.Key = match said {
+        .SwitchBegan { session, backwards } => return .Some(.Began { session, backwards })
+        .SwitchStep { by } => .Step { by }
+        .SwitchRow { by } => .Row { by }
+        .SwitchCommitted => .Commit
+        .SwitchCancelled => .Cancel
+        .SwitchCloseWindow => .CloseWindow
+        .SwitchQuitApp => .QuitApp
+        .SwitchErase => .Erase
+        .SwitchTyped { typed } => .Typed { text: typed.text() }
+        _ => return .None
+    }
+    .Some(.Key(key))
+}
+
+priv fn Hands.see_to_tap(mut h: Hands, p: prefs.Table, w: world.World) needs { Loop, std.Unsafe } {
+    let on = p.flag(prefs.SWITCHER) && !w.demo
+    if on != h.on {
+        h.on = on
+        let _ = h.taps.desk({ mut d => d.switcher.set(on) })
+        if on { h.taps.read_keys() }
+    } else if !on || w.now() < h.look_at { return }
+    h.follow(w)
+}
+
+/// Starts or stops the tap, after the switch and the permission.
+priv fn Hands.follow(mut h: Hands, w: world.World) needs { Loop, std.Unsafe } {
+    h.look_at = w.now() + LOOK_AGAIN
+    let _ = h.taps.follow()
+}
+
+priv fn Hands.see_to_panel(mut h: Hands, s: switcher.State, host: |switcher.Win| -> u64, mut out: mac.Out<switcher.Msg, Job>) needs { Loop, std.Unsafe } {
+    let panel = if s.is_warm() { host(.Panel) } else { 0 }
+    if panel != h.panel { h.panel = panel; h.size = place.Rect {} }
+    if panel == 0 {
+        if s.is_open() && s.is_warm() { out.again = true }
+        return
+    }
+    if !s.dressed {
+        // Over everything Perch and the apps draw, full-screen apps included.
+        let _ = mac_menus.set_level(panel, mac_menus.LEVEL_POP_UP)
+        let _ = mac_menus.set_spaces(panel, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+        let _ = mac_menus.set_shadow(panel, true)
+        let _ = mac_menus.set_click_through(panel, false)
+        h.size = place.Rect {}
+        out.heard.push(.Dressed)
+    }
+    let size = place.Rect { w: s.plan.w, h: s.plan.h }
+    if h.size != size || h.shown != s.shown { h.size = size; h.shown = s.shown; h.shadow = if s.shown { 2 } else { 0 } }
+    if h.shadow > 0 {
+        h.shadow -= 1
+        let _ = mac_menus.redo_shadow(panel)
+        if h.shadow > 0 { out.again = true }
+    }
+}
+
+/// A new list of windows to picture, the first ones first. What is under way still counts among the four,
+/// and its picture is as good as a new one.
+fn Hands.ask_for(mut h: Hands, turn: u64, windows: [u32], high: f64) {
+    h.turn = turn
+    h.high = high
+    h.turns.waiting = windows.to_vec()
+    h.list = (h.list + 1) & 0xFF
+}
+
+/// Asks for the next pictures, four at a time at most.
+priv fn Hands.picture_next(mut h: Hands, now: f64, door: mac.Door) needs { Loop, std.Unsafe } {
+    let .Some(content) = h.content else { return }
+    while h.turns.next(now) is .Some(turn) {
+        // A window that is gone, or has nothing to show, is left out.
+        if !h.grab(content, turn, door) { let _ = h.turns.done(turn.tag) }
+    }
+    if h.turns.waiting.is_empty() { h.end_content() }
+}
+
+priv fn Hands.grab(h: Hands, content: mac_screen.Content, turn: mac_screen.Turn, door: mac.Door) -> bool needs { Loop, std.Unsafe } {
+    let .Some(size) = h.size_of(turn.key) else { return false }
+    mac.pooled() { mac_screen.grab_window(content, turn.key, mac_screen.Shot { size, hiding: [] }, turn.tag, door.box) }
+}
+
+fn Hands.size_of(h: Hands, window: u32) -> Option<mac_screen.Size> {
+    let .Some(one) = h.windows.find({ x => x.id == window }) else { return .None }
+    mac_screen.card_size(one.at, h.high)
+}
+
+priv fn Hands.end_content(mut h: Hands) needs { mac.Value } {
+    if h.content is .Some(content) { content.end() }
+    h.content = .None
+    h.windows = []
+}
+
+/// No more pictures are asked for. The ones under way are let go when they come.
+priv fn Hands.stop_pictures(mut h: Hands) needs { mac.Value } {
+    h.turns.waiting = []
+    h.end_content()
+}
+
+/// A worker is done with a picture. `number` is its box.
+fn Hands.ready(mut h: Hands, open: bool, window: u32, number: u64) -> Option<switcher.Msg> {
+    if !open { drop_box(number); return .None }
+    h.boxes.push(number)
+    h.serial += 1
+    .Some(.Taken { turn: h.turn, window, picture: world.Held { number, serial: h.serial } })
+}
+
+/// Lets go of the pictures that are not among `held`.
+fn Hands.sweep(mut h: Hands, held: [world.Held]) {
+    if h.boxes.is_empty() { return }
+    for number in h.boxes { if !held.any({ x => x.number == number }) { drop_box(number) } }
+    h.boxes.retain({ number => held.any({ x => x.number == number }) })
+}
+
+priv fn drop_box(number: u64) {
+    if number == 0 { return }
+    // A worker that scales the picture holds it for a moment.
+    for _ in 0..1000 { if std.hot.try_box_drop<mac_screen.Picture>(number) { return } }
+}

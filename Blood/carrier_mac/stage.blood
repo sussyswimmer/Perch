@@ -1,0 +1,115 @@
+/// The window over the whole screen in which an arrival plays, and that lets every click through. For
+/// the loop only.
+namespace carrier_mac
+
+pub extern service Panels {
+    @objc("setLevel:") fn set_level(w: mac.Obj, level: i64)
+    @objc("setCollectionBehavior:") fn set_spaces(w: mac.Obj, bits: u64)
+    @objc("setFrame:display:") fn set_frame(w: mac.Obj, move r: objc.CgRect, now: bool)
+    @objc("snapshot") fn snapshot(v: mac.Obj) -> Option<mac.Obj>
+    @objc("TIFFRepresentation") fn file(picture: mac.Obj) -> Option<mac.Obj>
+}
+
+pub layer Staging = { mac_views.All, Painting, Panels, mac.Pool }
+
+/// No frame, and it does not make Perch the active app.
+priv const BARE: u64 = 128
+priv const BUFFERED: u64 = 2
+/// Over everything, as a screen saver is.
+priv const OVER_ALL: i64 = 1000
+/// On every Space, over full-screen windows, out of Mission Control and of the window switcher.
+priv const EVERYWHERE: u64 = 1 | 256 | 16 | 64
+/// What an arrival needs after its last moment before the window goes.
+const AFTER: f64 = 0.15
+
+/// An arrival on the screen.
+struct Staged { run: i64, panel: mac.Obj, guest: mac_views.Native = mac_views.Native {} }
+
+fn rect(r: place.Rect) -> objc.CgRect { objc.CgRect.new(r.x, r.y, r.w, r.h) }
+
+/// Puts the arrival on the screen and lets it play. Nothing when its clay or glass cannot be drawn.
+fn put_on(r: Ready, tools: Tools) -> Option<Staged> needs { Staging } {
+    mac.pooled() {
+        // What can fail comes first, so that nothing shows for a moment.
+        let guest = mac_views.Native {}
+        if r.style.needs_chip() && !r.screen.still {
+            guest = guest_of(r.style, r.room, r.pictures.photo, r.screen.scale, tools) ?? mac_views.Native {}
+            if guest.number == 0 { return .None }
+        }
+        let (width, height) = (r.screen.frame.w, r.screen.frame.h)
+        let panel = mac_views.Films.init_panel(mac_views.Views.alloc(mac_views.Films.panel_cls()), rect(r.screen.frame), BARE, BUFFERED, false)
+        mac_views.Films.set_released(panel, false)
+        mac_views.Films.set_solid(panel, false)
+        mac_views.Films.set_ground(panel, mac_views.Layers.color(mac_views.Layers.color_cls(), 0.0, 0.0, 0.0, 0.0))
+        mac_views.Films.set_shadow(panel, false)
+        mac_views.Films.set_clickless(panel, true)
+        Panels.set_level(panel, OVER_ALL)
+        Panels.set_spaces(panel, EVERYWHERE)
+        let root = mac_views.Views.init(mac_views.Views.alloc(mac_views.Views.cls()), objc.CgRect.new(0.0, 0.0, width, height))
+        mac_views.Views.set_layered(root, true)
+        mac_views.Films.set_content(panel, root)
+        mac.Value.release(root)
+        Panels.set_frame(panel, rect(r.screen.frame), false)
+        // Its layers have a time only once they are on a screen.
+        mac_views.Films.bring(panel)
+        let staged = Staged { run: r.run, panel, guest }
+        if mac_views.Views.layer(root) is .Some(l) { build(root, l, carrier.arrival(r.style, r.room), r.pictures, r.screen.scale, guest, r.style == .Clay) }
+        .Some(staged)
+    }
+}
+
+priv fn guest_of(style: carrier.Style, room: carrier.Room, photo: i64, scale: f64, tools: Tools) -> Option<mac_views.Native> needs { Staging } {
+    let .Some(gpu) = tools.gpu else { return .None }
+    if style == .Glass { return mac_views.glass_arrival(stage_of(style, room), .Held(photo), gpu, scale) }
+    let .Some(kit) = tools.clay else { return .None }
+    mac_views.clay_arrival(stage_of(style, room), .Held(photo), kit)
+}
+
+priv fn build(root: mac.Obj, top: mac.Obj, s: carrier.Scene, pictures: Pictures, scale: f64, guest: mac_views.Native, clay: bool) needs { Staging } {
+    let now = mac_views.Layers.now()
+    let start = mac_views.Layers.local_time(top, now, .None)
+    mac_views.Layers.begin(mac_views.Layers.batch_cls())
+    mac_views.Layers.set_still(mac_views.Layers.batch_cls(), true)
+    defer mac_views.Layers.commit(mac_views.Layers.batch_cls())
+    mac_views.Layers.set_clips(top, true)
+    let made: Vec<(u32, mac.Obj)> = []
+    for p in s.pieces {
+        if p.shape == .Guest && guest.number != 0 {
+            let _ = mac_views.fill_in(root, guest, .Over)
+            if clay { mac_views.run_clay(guest, now) } else { mac_views.run_glass(guest, now) }
+            continue
+        }
+        let l = layer_of(p, pictures, scale)
+        let above = match made.find({ one => one.0 == p.parent }) { .Some(one) => one.1, .None => top }
+        mac_views.Layers.add(above, l)
+        move_layer(l, p, pictures, start)
+        made.push((p.id, l))
+    }
+}
+
+/// Takes the arrival from the screen, and stops what draws by a clock of its own in it: a window that is
+/// put away keeps its views, so they would not stop by themselves.
+fn Staged.end(s: Staged) needs { Staging } {
+    mac.pooled() {
+        if s.guest.number != 0 { mac_views.remove(s.guest) }
+        mac_views.Films.hide(s.panel, .None)
+        mac.Value.release(s.panel)
+    }
+}
+
+/// One moment of the clay on the small screen, as a picture file, or nothing. It is never in a window.
+fn clay_moment(v: mac_views.Native, at: f64) -> Vec<u8> needs { Staging } {
+    mac.pooled() {
+        let .Some(o) = mac.Obj.of(v.number) else { return [] }
+        mac_views.hold_clay(v, at)
+        let .Some(picture) = Panels.snapshot(o) else { return [] }
+        mac.bytes_of(Panels.file(picture))
+    }
+}
+
+/// The clay for the small screen. Twice its size in points, for a view without a window has one pixel a point.
+fn small_clay(tools: Tools) -> Option<mac_views.Native> needs { Staging } {
+    let .Some(kit) = tools.clay else { return .None }
+    let room = carrier.Room.small(carrier.STAND_WIDE * carrier.SHARP, carrier.STAND_HIGH * carrier.SHARP)
+    mac_views.clay_arrival(stage_of(.Clay, room), .Held(tools.sky), kit)
+}

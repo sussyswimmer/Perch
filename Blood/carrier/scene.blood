@@ -1,0 +1,257 @@
+/// An arrival as layers and what changes on them over time, free of any screen: the Mac half builds
+/// it out of the system's layers, and the small screens in the settings are drawn from it (paint.blood).
+/// Lengths are points and y goes up, as it does for the system's layers.
+namespace carrier
+
+@derive(Copy, Eq, Show)
+pub struct Ink { pub hex: u32 = 0xF4F7FA, pub alpha: f64 = 1.0 }
+
+pub fn ink(hex: u32, alpha: f64 = 1.0) -> Ink { Ink { hex, alpha } }
+
+pub fn Ink.red(c: Ink) -> f64 { ((c.hex >> 16) & 0xFF).to_f64() / 255.0 }
+pub fn Ink.green(c: Ink) -> f64 { ((c.hex >> 8) & 0xFF).to_f64() / 255.0 }
+pub fn Ink.blue(c: Ink) -> f64 { (c.hex & 0xFF).to_f64() / 255.0 }
+
+pub const AMBER: u32 = 0xFFB13B
+pub const PALE: u32 = 0xF4F7FA
+pub const SKY: u32 = 0x56C2FF
+/// The plain screen that stands for the desktop in the settings.
+pub const STAND_IN: u32 = 0x333333
+
+/// The pictures a layer can show, see `art.blood`.
+@derive(Copy, Eq, Show)
+pub enum Art { Photo, Bird, Spark, Disc }
+
+/// One kind of spark of a source. Lengths are points, times seconds.
+@derive(Copy, Eq, Show)
+pub struct Bit {
+    pub art: Art = .Spark
+    pub ink: Ink
+    /// How many there are in a second while the source runs.
+    pub rate: f64
+    pub life: f64
+    pub life_range: f64
+    pub speed: f64
+    pub speed_range: f64
+    /// The way they go, in radians from the right, and how wide they spread.
+    pub toward: f64 = 0.0
+    pub spread: f64 = TURN
+    /// Against the size of the picture, and how that changes in a second.
+    pub size: f64
+    pub size_range: f64
+    pub growth: f64
+    /// How much of the alpha is lost in a second.
+    pub fade: f64
+    pub pull: f64 = 0.0
+    pub spin: f64 = 0.0
+}
+
+pub const TURN: f64 = 2.0 * std.f64.PI
+
+@derive(Eq, Show)
+pub enum Shape {
+    /// Nothing but its fill.
+    Plain
+    /// A picture stretched over it. `part` is the part of the picture, each side from 0 to 1, and with
+    /// `whole` the picture keeps its shape and hangs over.
+    Picture { art: Art, part: place.Rect, whole: bool }
+    /// Lines through points. `dash` goes on and off in turns, and a round end makes dots of short ones.
+    Lines { runs: Vec<Vec<place.Point>>, wide: f64, ink: Ink, round: bool, dash: Vec<f64> }
+    /// An ellipse that stays `inset` inside the layer.
+    Ring { inset: f64, wide: f64, ink: Ink }
+    /// Light from the middle out to the edges, by three inks; the second sits at `middle` of the way.
+    Glow { inner: Ink, mid: Ink, outer: Ink, middle: f64 }
+    /// Inks that go over into each other, evenly, from left to right or from bottom to top.
+    Slope { inks: Vec<Ink>, across: bool }
+    /// Shows what is in it `count` times, each moved and turned on from the one before and later by `delay`.
+    Copies { count: i64, dx: f64, dy: f64, turn: f64, delay: f64 }
+    /// A source of sparks at `x`, `y`, or over the whole layer. With `adds` their light adds up.
+    Sparks { bits: Vec<Bit>, x: f64, y: f64, over: bool, adds: bool }
+    Words { text: str, size: f64 }
+    /// Here the clay or the glass is drawn.
+    Guest
+}
+
+@derive(Copy, Eq, Show)
+pub enum Path {
+    Opacity
+    /// Where its anchor is, and one half of that.
+    Place
+    X
+    Y
+    Scale
+    ScaleX
+    /// Turns in the plane, and about the upright axis.
+    Turn
+    TurnY
+    ShiftX
+    ShiftY
+    /// The width of the line, and how much of it is drawn.
+    Wide
+    Drawn
+    /// How much of its rate a source gives, and where it is.
+    Birth
+    Source
+}
+
+@derive(Copy, Eq, Show)
+pub enum Ease { Out, In, Both, Even }
+
+/// Whether a value also holds before its time and after it.
+@derive(Copy, Eq, Show)
+pub enum Hold { Both, After, Never }
+
+/// A value that goes through others. For a path that is a place both numbers count, else only `x`.
+@derive(Eq, Show)
+pub struct Track {
+    pub path: Path
+    pub values: Vec<place.Point>
+    /// The share of the time at which each is reached; evenly when empty.
+    pub times: Vec<f64> = []
+    pub at: f64
+    pub length: f64
+    pub ease: Ease = .Out
+    pub hold: Hold = .Both
+    /// It is added to the value there is.
+    pub adds: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Piece {
+    pub id: u32 = 0
+    /// The piece it lies in, or 0.
+    pub parent: u32 = 0
+    pub shape: Shape = .Plain
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    /// The point of it that stands at `x`, `y`, as a share of its size.
+    pub ax: f64 = 0.5
+    pub ay: f64 = 0.5
+    pub fill: Option<Ink> = Option.None
+    pub edge: Option<Ink> = Option.None
+    pub corner: f64 = 0.0
+    pub clips: bool = false
+    pub opacity: f64 = 1.0
+    pub turn: f64 = 0.0
+    /// How much of a line is drawn at first.
+    pub drawn: f64 = 1.0
+    /// How far off the eye is that sees what lies in it in depth, or 0.
+    pub eye: f64 = 0.0
+    /// It fades in and out, or changes between two pictures, for as long as it is there.
+    pub beats: Beat = .None
+    pub tracks: Vec<Track> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Beat { None, Twinkle, Flap }
+
+pub const TWINKLE: f64 = 0.6
+pub const FLAP: f64 = 0.24
+
+pub struct Scene { pub wide: f64, pub high: f64, pub pieces: Vec<Piece> = [], last: u32 = 0 }
+
+pub fn Scene.add(mut s: Scene, move p: Piece) -> u32 {
+    s.last += 1
+    p.id = s.last
+    s.pieces.push(move p)
+    s.last
+}
+
+/// Puts it right behind another one that lies in the same piece.
+pub fn Scene.slip(mut s: Scene, move p: Piece, cover: u32) -> u32 {
+    s.last += 1
+    p.id = s.last
+    let at: u64 = 0
+    while at < s.pieces.len() && s.pieces[at].id != cover { at += 1 }
+    s.pieces.insert(at, move p) catch { _ => {} }
+    s.last
+}
+
+pub fn Scene.find(s: Scene, id: u32) -> Option<Piece> { s.pieces.find({ p => p.id == id }) }
+
+fn Scene.give(mut s: Scene, id: u32, move t: Track) {
+    for p in mut s.pieces { if p.id == id { p.tracks.push(move t); return } }
+}
+
+/// A value of a piece that changes: the system's keyframes.
+fn Scene.key(mut s: Scene, id: u32, path: Path, values: [f64], at: f64, length: f64, times: [f64] = [], ease: Ease = .Out, hold: Hold = .Both) {
+    s.give(id, Track { path, values: [place.Point { x: v } for v in values], times: times.to_vec(), at, length, ease, hold })
+}
+
+/// The same for a place.
+fn Scene.lead(mut s: Scene, id: u32, path: Path, values: [place.Point], at: f64, length: f64, times: [f64] = [], ease: Ease = .Out, hold: Hold = .Both) {
+    s.give(id, Track { path, values: values.to_vec(), times: times.to_vec(), at, length, ease, hold })
+}
+
+fn pt(x: f64, y: f64) -> place.Point { place.Point { x, y } }
+
+// What holds at a time.
+
+/// The share of the way after a share of the time.
+pub fn Ease.at(e: Ease, t: f64) -> f64 {
+    let (x1, x2) = match e { .Even => return t, .Out => (0.0f64, 0.58f64), .In => (0.42f64, 1.0f64), .Both => (0.42f64, 0.58f64) }
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    let (low, high) = (0.0f64, 1.0f64)
+    for _ in 0..22 {
+        let s = (low + high) / 2.0
+        let o = 1.0 - s
+        if 3.0 * o * o * s * x1 + 3.0 * o * s * s * x2 + s * s * s < t { low = s } else { high = s }
+    }
+    let s = (low + high) / 2.0
+    s * s * (3.0 - 2.0 * s)
+}
+
+/// What the track gives at a time, or nothing when it has nothing to say then.
+pub fn Track.at(k: Track, t: f64) -> Option<place.Point> {
+    let n = k.values.len()
+    if n == 0 || (t < k.at && k.hold != .Both) || (t > k.at + k.length && k.hold == .Never) { return .None }
+    let share = k.ease.at(if k.length > 0.0 { ((t - k.at) / k.length).clamp(0.0, 1.0) } else { 1.0 })
+    let i: u64 = 1
+    while i < n && share > k.time(i) { i += 1 }
+    if i >= n { return .Some(k.values[n - 1]) }
+    let (from, to) = (k.time(i - 1), k.time(i))
+    let part = if to > from { (share - from) / (to - from) } else { 1.0 }
+    let (a, b) = (k.values[i - 1], k.values[i])
+    .Some(pt(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part))
+}
+
+priv fn Track.time(k: Track, i: u64) -> f64 { if k.times.len() > i { k.times[i] } else { i.to_f64() / std.num.max(k.values.len() - 1, 1u64).to_f64() } }
+
+/// A value of the piece at a time. A later track takes over from an earlier one of the same path.
+pub fn Piece.value(p: Piece, path: Path, t: f64, still: f64) -> f64 {
+    let out = still
+    for k in p.tracks {
+        if k.path != path { continue }
+        if k.at(t) is .Some(v) { out = if k.adds { out + v.x } else { v.x } }
+    }
+    out
+}
+
+/// Where its anchor is at a time.
+pub fn Piece.spot(p: Piece, t: f64) -> place.Point {
+    let out = pt(p.x, p.y)
+    for k in p.tracks {
+        if k.at(t) is .Some(v) {
+            match k.path { .Place => out = v, .X => out.x = v.x, .Y => out.y = v.x, _ => {} }
+        }
+    }
+    out
+}
+
+pub fn Piece.opacity_at(p: Piece, t: f64) -> f64 {
+    let base = p.value(.Opacity, t, p.opacity)
+    if p.beats != .Twinkle { return base }
+    // There and back, for ever.
+    let turn = (t / TWINKLE).abs() % 2.0
+    base * (1.0 - 0.75 * if turn <= 1.0 { turn } else { 2.0 - turn })
+}
+
+/// Where a source of sparks is.
+pub fn Piece.source_at(p: Piece, t: f64) -> place.Point {
+    let out = if p.shape is .Sparks { x, y, .. } { pt(x, y) } else { pt(0.0, 0.0) }
+    for k in p.tracks { if k.path == .Source && k.at(t) is .Some(v) { out = v } }
+    out
+}

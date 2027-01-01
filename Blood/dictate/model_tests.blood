@@ -1,0 +1,133 @@
+namespace dictate
+
+const SUPPORT: str = "/Users/me/Library/Application Support/Perch"
+priv const ZIP: str = "/tmp/model.zip"
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => { let _ = dbg("not written") } }
+}
+
+/// A model folder with all parts. The name of each file holds what it was made from.
+priv fn lay(folder: str, from: str, parts: [str]) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(folder) catch { _ => { let _ = dbg("no folder") } }
+    for part in parts { put("${folder}/${part}", from) }
+}
+
+priv fn prepare() -> str needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("/tmp") catch { _ => {} }
+    std.sys.Fs.make_dir_all(SUPPORT) catch { _ => {} }
+    put(ZIP, "the download")
+    sum_of(ZIP) ?? ""
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+/// Everything in the folder of the speech models.
+priv fn names() -> Vec<str> needs { std.sys.Fs } { [one.name.clone() for one in std.sys.Fs.list(speech_folder(SUPPORT)) catch { _ => [] }] }
+
+test "the sum of a file is the one the world knows" {
+    provide { std.sys.MemFs } {
+        put("/abc", "abc")
+        assert sum_of("/abc") == .Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        put("/empty", "")
+        assert sum_of("/empty") == .Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        assert sum_of("/none") is .None
+    }
+}
+
+test "a model is put in place and then counts as installed" {
+    provide { std.sys.MemFs } {
+        let sum = prepare()
+        assert !is_installed(SUPPORT)
+        let trouble = install(ZIP, SUPPORT, sum, "x1") { zip, to =>
+            assert zip == ZIP && to == "${SUPPORT}/Speech/.unpack-x1"
+            lay("${to}/${MODEL}", "new", PARTS)
+            .Done
+        }
+        assert trouble is .None && is_installed(SUPPORT)
+        assert names() == [MODEL] && read("${model_folder(SUPPORT)}/${PARTS[4]}") == "new"
+    }
+}
+
+test "a download that is not the model is not unpacked" {
+    provide { std.sys.MemFs } {
+        let _ = prepare()
+        let out = install(ZIP, SUPPORT, MODEL_SHA256, "x1", { _, _ => .NotRun("It was unpacked.") })
+        assert out == .Some("The download is not the model Perch expects, so it was thrown away.")
+        assert install("/tmp/none.zip", SUPPORT, MODEL_SHA256, "x1", { _, _ => .NotRun("It was unpacked.") }) == .Some("The download could not be read.")
+        assert names().is_empty()
+    }
+}
+
+test "the old model stays when the new one is not whole" {
+    provide { std.sys.MemFs } {
+        let sum = prepare()
+        lay(model_folder(SUPPORT), "old", PARTS)
+        put("${model_folder(SUPPORT)}/${MARK}", "")
+        assert is_installed(SUPPORT)
+        let missing = install(ZIP, SUPPORT, sum, "x1") { _, to => lay("${to}/${MODEL}", "new", PARTS[0..4]); .Done }
+        assert missing == .Some("The model could not be unpacked.")
+        assert install(ZIP, SUPPORT, sum, "x1", { _, _ => .Refused }) == .Some("The model could not be unpacked.")
+        assert install(ZIP, SUPPORT, sum, "x1", { _, _ => .NotRun("No.") }) == .Some("The model could not be unpacked. No.")
+        assert names() == [MODEL] && is_installed(SUPPORT) && read("${model_folder(SUPPORT)}/${PARTS[0]}") == "old"
+        // And it goes once the new one is there.
+        assert install(ZIP, SUPPORT, sum, "x2", { _, to => lay("${to}/${MODEL}", "new", PARTS); .Done }) is .None
+        assert names() == [MODEL] && read("${model_folder(SUPPORT)}/${PARTS[0]}") == "new"
+    }
+}
+
+test "the old model comes back when the new one cannot be put in place" {
+    provide { std.sys.MemFs } {
+        let sum = prepare()
+        lay(model_folder(SUPPORT), "old", PARTS)
+        put("${model_folder(SUPPORT)}/${MARK}", "")
+        // A folder where the mark has to be written: the last step fails.
+        let out = install(ZIP, SUPPORT, sum, "x1") { _, to =>
+            lay("${to}/${MODEL}", "new", PARTS)
+            std.sys.Fs.make_dir_all("${to}/${MODEL}/${MARK}") catch { _ => {} }
+            .Done
+        }
+        assert (out ?? "").starts_with("The model could not be put in place. ")
+        assert names() == [MODEL] && is_installed(SUPPORT) && read("${model_folder(SUPPORT)}/${PARTS[0]}") == "old"
+    }
+}
+
+test "half a model is no model" {
+    provide { std.sys.MemFs } {
+        let _ = prepare()
+        lay(model_folder(SUPPORT), "old", PARTS)
+        assert !is_installed(SUPPORT)
+        put("${model_folder(SUPPORT)}/${MARK}", "")
+        assert is_installed(SUPPORT)
+        std.sys.Fs.remove("${model_folder(SUPPORT)}/${PARTS[3]}")?
+        assert !is_installed(SUPPORT)
+        remove_model(SUPPORT)
+        assert names().is_empty()
+    }
+}
+
+test "room, shares and sizes" {
+    let w = world.World.new(0.0)
+    assert no_room(.None, w) is .None && no_room(.Some(ROOM_WANTED), w) is .None
+    assert no_room(.Some(900_000_000), w) == .Some("The model needs 1.39 GB free while it unpacks. This Mac has 900 MB.")
+    assert size_text(DOWNLOAD_BYTES, w) == "555 MB" && size_text(INSTALLED_BYTES, w) == "632.3 MB"
+    // The server says nothing of the size, or too little.
+    assert share_of(DOWNLOAD_BYTES / 2, 0) < 0.5 && share_of(DOWNLOAD_BYTES, -1) == 1.0 && share_of(DOWNLOAD_BYTES, DOWNLOAD_BYTES * 2) == 0.5
+    assert step_of(0.0) == 0 && step_of(0.0049) == 0 && step_of(0.005) == 1 && step_of(1.0) == 200
+}
+
+priv fn asks(text: str, cursor: i64) -> bool { asks_for_space(std.utf16.utf8_to_utf16(text), cursor) }
+
+test "a space goes before the words where one is missing" {
+    assert asks("Hello", 5) && asks("Hello.", 6) && asks("7", 1) && asks("He said", 2)
+    assert !asks("Hello ", 6) && !asks("Hello\n", 6) && !asks("a\u{a0}", 2)
+    for c in ["(", "[", "{", "\"", "'", "“", "‘", "/", "-"] { assert !asks("a${c}", 2) }
+    assert asks("a)", 2) && asks("a”", 2)
+    // At the start, past the end and in the middle of a pair there is no character to go by.
+    assert !asks("Hello", 0) && !asks("", 0) && !asks("Hello", 6) && !asks("Hello", -1) && !asks("a😀", 3)
+}
+
+test "words that begin with a mark close up" {
+    assert may_need_space("Hello") && may_need_space("7") && may_need_space("$5") && may_need_space("日本")
+    for words in ["", ".", ", and", "“Hi”", "(a)", "-", "…", "。"] { assert !may_need_space(words) }
+    assert with_space("a", true) == " a" && with_space("a", false) == "a"
+}

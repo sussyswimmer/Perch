@@ -1,0 +1,292 @@
+/// The server with real connections from this computer to itself, and a stand-in for what macOS says
+/// about a picture.
+namespace carrier_mac
+
+/// Made up for the tests.
+const KEY: str = "00112233445566778899aabbccddeeff"
+
+/// The kitchen with the real files, clock and network of this computer.
+layer Lit = { mac_system.Serving, Strokes, mac.Pipe, std.sys.Net.Live, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live }
+
+/// A file that begins with PICTURE counts as a picture, one that begins with HUGE as one with too many
+/// pixels. A folder called `full` is on a disk without room.
+layer Stand: Pantry needs { std.sys.Fs } {
+    fn looked_at(path: str) -> carrier.Seen {
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read(path) catch { _ => Vec.new<u8>() })
+        if std.text.starts_with(text, "HUGE") { return carrier.Seen { ending: .Some("png"), wide: 40_001, tall: 2 } }
+        carrier.Seen { ending: if std.text.starts_with(text, "PICTURE") { .Some("jpeg") } else { .None }, wide: 100, tall: 80 }
+    }
+    fn room(folder: str) -> Option<i64> { .Some(if std.text.ends_with(folder, "/full") { 5 } else { 1_000_000_000_000 }) }
+    fn move_in(from: str, to: str) -> bool {
+        if std.sys.Fs.exists(to) catch { _ => true } { return false }
+        std.sys.Fs.rename(from, to) catch { _ => return false }
+        true
+    }
+    fn icon() -> Vec<u8> { [137u8, 80, 78, 71] }
+}
+
+struct House { s: Server, root: str, news: Vec<carrier.Msg> = [] }
+
+/// A server with folders of its own, on a port that is free.
+fn house(name: str, temp: str = "temp") -> Option<House> needs { Kitchen } {
+    let root = "/tmp/perch-carrier-mac-${name}-${std.sys.Clock.now()}"
+    for f in ["pages", "temp", "full"] { std.sys.Fs.make_dir_all("${root}/${f}") catch { _ => assert false } }
+    std.sys.Fs.write("${root}/pages/index.html", std.bytes.of_str("<p>__MAC__ __KEY__</p>")) catch { _ => assert false }
+    let rules = carrier.Rules { key: KEY.clone(), folder: "${root}/pictures/Perch", look: "courier", mac: "Tom's <Mac>" }
+    let desk = std.hot.try_box_new_shared<Desk>(Desk { rules, offered: carrier.STYLES.to_vec(), zone: time.TimeZone.utc() }) catch { _ => 0 }
+    let post = Post { run: 7, desk, wake: mac.Inbox.open() catch { _ => mac.Inbox { reader: -1, writer: -1 } }, pages: "${root}/pages", temp: "${root}/${temp}", port: 0 }
+    let news: Vec<carrier.Msg> = []
+    let Option.Some(s) = open_up(post, { move m => news.push(move m) }) else { return .None }
+    .Some(House { s, root, news })
+}
+
+fn House.end(mut h: House) needs { Kitchen } {
+    h.s.close_down()
+    std.sys.Fs.remove_tree(h.root) catch { _ => () }
+}
+
+fn House.files(h: House, folder: str) -> Vec<str> needs { Kitchen } {
+    let names = [e.name.clone() for e in std.sys.Fs.list("${h.root}/${folder}") catch { _ => [] }]
+    names.sort()
+    names
+}
+
+/// The other end of the line.
+extern service Line {
+    fn send(fd: i32, @ptr bytes: [u8], n: std.ffi.CSize, flags: i32) -> i64 = "send"
+    fn receive(fd: i32, @ptr mut into: [u8], n: std.ffi.CSize, flags: i32) -> i64 fails { std.os.Errno } = "recv"
+}
+
+@derive(Copy)
+struct Phone { fd: i32 }
+
+fn House.calls(h: House) -> Phone needs { Kitchen } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(h.s.listener.port), .None) catch { _ => return Phone { fd: -1 } }
+    std.sys.Net.set_nonblocking(fd, true) catch { _ => () }
+    Phone { fd: std.os.into_raw(move fd) }
+}
+
+/// How much of it went out from `start` on.
+fn Phone.write(p: Phone, bytes: [u8], start: u64 = 0) -> u64 needs { Line } {
+    let rest = bytes[start..bytes.len()]
+    // A line that is gone must not end the tests.
+    let n = Line.send(p.fd, rest, std.ffi.CSize.from_u64(rest.len()), if std.os.target() == .Linux { 0x4000 } else { 0 })
+    if n > 0 { n.to_u64() } else { 0 }
+}
+
+fn Phone.read(p: Phone) -> mac_system.Piece needs { Line } {
+    let into: Vec<u8> = [0u8 for _ in 0..65_536]
+    let n = Line.receive(p.fd, mut into, std.ffi.CSize.from_u64(65_536), 0) catch { e => return if e.code == std.os.EAGAIN { .Nothing } else { .Gone } }
+    if n <= 0 { .Gone } else { .Bytes { bytes: into.slice(0, n.to_u64()) } }
+}
+
+fn Phone.hang_up(p: Phone) needs { Strokes } { let _ = Strokes.close(p.fd) }
+
+fn House.round(mut h: House) needs { Kitchen, Pantry } {
+    let news: Vec<carrier.Msg> = []
+    let _ = h.s.round(0.02, { move m => news.push(move m) })
+    for m in move news { h.news.push(move m) }
+}
+
+/// Sends this, and gives back all that comes until the server hangs up.
+fn House.ask(mut h: House, request: str) -> str needs { Kitchen, Pantry, Line } {
+    let device = h.calls()
+    let bytes = std.bytes.of_str(request)
+    let sent: u64 = 0
+    let got: Vec<u8> = []
+    for _ in 0..400 {
+        if sent < bytes.len() { sent += device.write(bytes, sent) }
+        h.round()
+        match device.read() {
+            .Bytes { bytes } => for b in bytes { got.push(b) }
+            .Nothing => {}
+            .Gone => break
+        }
+    }
+    device.hang_up()
+    h.round()
+    std.text.from_utf8_lossy(got)
+}
+
+fn sends(name: str, body: str, more: str = "") -> str {
+    "POST /send?k=${KEY}&name=${name}&batch=b1&n=2${more} HTTP/1.1\r\nHost: a\r\nContent-Length: ${body.len()}\r\n\r\n${body}"
+}
+
+fn says(answer: str, status: i64, text: str) -> bool { std.text.starts_with(answer, "HTTP/1.1 ${status} ") && answer.contains(text) }
+
+test "a picture from the phone lies in the folder under its own name, and is told" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("keeps") else { assert false; return }
+        assert h.news == [carrier.Msg.Listens { run: 7, ok: true, problem: "" }]
+        let answer = h.ask(sends("One.HEIC", "PICTURE one"))
+        assert says(answer, 200, "\"name\":\"One.jpeg\"")
+        assert answer.contains("\"style\":\"courier\"")
+        assert h.files("pictures/Perch") == ["One.jpeg"]
+        assert h.files("temp").is_empty()
+        assert h.news[1] == .Arrived(carrier.Arrival { file: "${h.root}/pictures/Perch/One.jpeg", batch: "b1", count: 2, style: "courier" })
+        // A second one of the same name does not take the place of the first.
+        assert says(h.ask(sends("One.HEIC", "PICTURE two")), 200, "\"name\":\"One 2.jpeg\"")
+        assert std.sys.Fs.read_text("${h.root}/pictures/Perch/One.jpeg")? == "PICTURE one"
+        h.end()
+    }
+}
+
+test "a name from outside never chooses the folder" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("names") else { assert false; return }
+        for name in ["..%2F..%2Fevil.jpg", "/etc/evil.jpg", "%2e%2e/evil", "..%5Cevil.jpg", ".evil"] { assert says(h.ask(sends(name, "PICTURE")), 200, ".jpeg") }
+        assert h.files("pictures") == ["Perch"]
+        let made = h.files("pictures/Perch")
+        assert made.len() == 5
+        assert !made.any({ n => std.text.starts_with(n, ".") || n.contains("/") })
+        h.end()
+    }
+}
+
+test "without the key nothing is kept and nothing is told" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("locked") else { assert false; return }
+        for k in ["", "k=", "k=${KEY}0", "k=00112233445566778899aabbccddeefe"] {
+            assert says(h.ask("POST /send?${k} HTTP/1.1\r\nContent-Length: 7\r\n\r\nPICTURE"), 403, "This code is old.")
+            let page = h.ask("GET /?${k} HTTP/1.1\r\n\r\n")
+            assert says(page, 403, "This code is old") && !page.contains(KEY)
+        }
+        assert h.files("temp").is_empty() && h.files("pictures/Perch").is_empty() && h.news.len() == 1
+        h.end()
+    }
+}
+
+test "what is no picture, or too large a one, is not kept" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("unfit") else { assert false; return }
+        assert says(h.ask(sends("a.jpg", "#!/bin/sh")), 415, "That file is not a picture this Mac can read.")
+        assert says(h.ask(sends("a.jpg", "HUGE")), 415, "more pixels")
+        assert h.files("temp").is_empty() && h.files("pictures/Perch").is_empty() && h.news.len() == 1
+        h.end()
+    }
+}
+
+test "a picture without an honest size is not taken" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("sizes") else { assert false; return }
+        let to = "POST /send?k=${KEY} HTTP/1.1\r\n"
+        assert says(h.ask("${to}Transfer-Encoding: chunked\r\n\r\n7\r\nPICTURE\r\n0\r\n\r\n"), 411, "without a size")
+        assert says(h.ask("${to}Content-Length: -7\r\n\r\nPICTURE"), 411, "without a size")
+        assert says(h.ask("${to}Content-Length: 314572801\r\n\r\nPICTURE"), 413, "larger than 300 MB")
+        assert h.files("temp").is_empty() && h.news.len() == 1
+        // More than was named is cut off there, and a second request behind it is not answered.
+        let answer = h.ask("${sends("cut.jpg", "PICTURE")}GET /hello?k=${KEY} HTTP/1.1\r\n\r\n")
+        assert says(answer, 200, "cut.jpeg") && std.text.split(answer, "HTTP/1.1").len() == 2
+        assert std.sys.Fs.read_text("${h.root}/pictures/Perch/cut.jpeg")? == "PICTURE"
+        h.end()
+    }
+}
+
+test "a full disk takes nothing" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("room", "full") else { assert false; return }
+        assert says(h.ask(sends("a.jpg", "PICTURE")), 507, "almost out of disk space")
+        assert h.files("full").is_empty()
+        h.end()
+    }
+}
+
+test "a picture that breaks off leaves nothing behind" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("broken") else { assert false; return }
+        let device = h.calls()
+        let head = std.bytes.of_str("POST /send?k=${KEY} HTTP/1.1\r\nContent-Length: 90\r\n\r\nPICTURE")
+        assert device.write(head) == head.len()
+        for _ in 0..3 { h.round() }
+        assert h.files("temp").len() == 1
+        device.hang_up()
+        for _ in 0..3 { h.round() }
+        assert h.files("temp").is_empty() && h.s.guests.is_empty() && h.news.len() == 1
+        h.end()
+    }
+}
+
+test "switched off in the middle of a picture, it lets go of everything" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("off") else { assert false; return }
+        let device = h.calls()
+        let _ = device.write(std.bytes.of_str("POST /send?k=${KEY} HTTP/1.1\r\nContent-Length: 90\r\n\r\nPICTURE"))
+        for _ in 0..3 { h.round() }
+        assert h.files("temp").len() == 1
+        let _ = std.hot.try_with_box_mut<Desk, ()>(h.s.post.desk, { mut d => d.stop = true })
+        let _ = h.s.post.wake.put(mac.Note { kind: .Job, tag: 0, a: 0, b: 0 })
+        assert !h.s.round(5.0, { move _m => () })
+        h.s.close_down()
+        assert h.files("temp").is_empty()
+        assert device.read() == .Gone
+        device.hang_up()
+        std.sys.Fs.remove_tree(h.root)?
+    }
+}
+
+test "a new key counts from the next request on" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("key") else { assert false; return }
+        assert says(h.ask("GET /hello?k=${KEY} HTTP/1.1\r\n\r\n"), 200, "\"mac\":\"Tom's <Mac>\"")
+        let _ = std.hot.try_with_box_mut<Desk, ()>(h.s.post.desk, { mut d => d.rules.key = "ffeeddccbbaa99887766554433221100" })
+        assert says(h.ask("GET /hello?k=${KEY} HTTP/1.1\r\n\r\n"), 403, "This code is old.")
+        h.end()
+    }
+}
+
+test "the page knows the key and the Mac, and a missing file is said to be missing" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("page") else { assert false; return }
+        assert says(h.ask("GET /?k=${KEY} HTTP/1.1\r\n\r\n"), 200, "<p>Tom&#39;s &lt;Mac&gt; ${KEY}</p>")
+        assert says(h.ask("GET /jetbrains-mono.woff2 HTTP/1.1\r\n\r\n"), 404, "Not here.")
+        assert says(h.ask("GET /icon.png HTTP/1.1\r\n\r\n"), 200, "image/png")
+        assert says(h.ask("GET /../temp/x?k=${KEY} HTTP/1.1\r\n\r\n"), 404, "Not here.")
+        assert says(h.ask("nonsense\r\n\r\n"), 400, "Perch did not understand that request.")
+        std.sys.Fs.remove("${h.root}/pages/index.html")?
+        assert says(h.ask("GET /?k=${KEY} HTTP/1.1\r\n\r\n"), 500, "The Carrier page is missing")
+        h.end()
+    }
+}
+
+test "one device has eight places, and a head without an end is hung up on" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("places") else { assert false; return }
+        let devices = [h.calls() for _ in 0..9]
+        for _ in 0..3 { h.round() }
+        assert h.s.guests.len() == 8
+        assert devices[8].read() == .Gone
+        let long = std.bytes.of_str("GET /?k=${std.text.repeat("x", 40_000)}")
+        let sent: u64 = 0
+        for _ in 0..50 { if sent < long.len() { sent += devices[0].write(long, sent) }; h.round() }
+        assert h.s.guests.len() == 7
+        for d in devices { d.hang_up() }
+        for _ in 0..3 { h.round() }
+        assert h.s.guests.is_empty()
+        h.end()
+    }
+}
+
+test "a port that another app has is named" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("port") else { assert false; return }
+        let port = h.s.listener.port.to_i64()
+        let said: Vec<carrier.Msg> = []
+        assert open_up(Post { port, ..h.s.post.clone() }, { move m => said.push(move m) }) is .None
+        assert said == [carrier.Msg.Listens { run: 7, ok: false, problem: "Another app uses port ${port}. Quit it, then turn this off and on." }]
+        h.end()
+    }
+}
+
+test "old pieces of pictures are swept away, young ones and other files are not" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("sweep") else { assert false; return }
+        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: std.sys.Clock.wall().ns - 3_700_000_000_000 } }
+        for name in ["perch-carrier-old", "perch-carrier-new", "other-old"] {
+            std.sys.Fs.write("${h.root}/temp/${name}", [1u8])?
+            if std.text.ends_with(name, "old") { std.sys.Fs.set_times("${h.root}/temp/${name}", old, old)? }
+        }
+        sweep("${h.root}/temp")
+        assert h.files("temp") == ["other-old", "perch-carrier-new"]
+        h.end()
+    }
+}

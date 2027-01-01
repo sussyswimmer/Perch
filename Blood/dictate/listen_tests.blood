@@ -1,0 +1,183 @@
+namespace dictate
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+priv fn good(id: i64) -> Answer { Answer { id, ok: true } }
+
+test "answers that come in pieces, two at a time and broken" {
+    let f = Framer {}
+    assert f.feed(bytes("{\"id\":1,\"ok\":true,")).is_empty()
+    assert f.feed(bytes("\"ms\":840}")).is_empty()
+    assert f.feed(bytes("\n")) == [Answer { id: 1, ok: true, ms: .Some(840) }]
+    // Two in one go, and the start of a third.
+    let two = f.feed(bytes("{\"id\":2,\"ok\":true,\"text\":\"Hello\"}\n{\"id\":3,\"ok\":false,\"error\":\"No\"}\n{\"id\""))
+    assert two == [Answer { id: 2, ok: true, text: .Some("Hello") }, Answer { id: 3, ok: false, error: .Some("No") }]
+    assert f.feed(bytes(":4,\"ok\":true}\n")) == [good(4)]
+    // Lines that are no answers are passed over, and the next one counts again.
+    let broken = f.feed(bytes("\n\nnoise\n{\"id\":5\n{\"ok\":true}\n{\"id\":\"6\",\"ok\":true}\n{\"id\":7,\"ok\":true}\n"))
+    assert broken == [good(7)]
+    // What an answer may gain later does not matter.
+    assert f.feed(bytes("{\"ms\":1,\"new\":[1,{\"a\":2}],\"ok\":true,\"id\":8}\n")) == [Answer { id: 8, ok: true, ms: .Some(1) }]
+    assert f == Framer {}
+}
+
+test "a letter cut in two by the pipe is whole again" {
+    let f = Framer {}
+    let all = bytes("{\"id\":1,\"ok\":true,\"text\":\"Größe 日本 \\u00e9\\n\"}\n")
+    let out: Vec<Answer> = []
+    for b in all { for a in f.feed([b]) { out.push(a.clone()) } }
+    assert out == [Answer { id: 1, ok: true, text: .Some("Größe 日本 é\n") }]
+}
+
+test "requests are one line each, whatever the path holds" {
+    assert load_line(1, "/Users/me/A \"b\"/Speech") == "{\"id\":1,\"op\":\"load\",\"models\":\"/Users/me/A \\\"b\\\"/Speech\"}\n"
+    let line = text_line(12, "/tmp/a\nb.f32")
+    assert line == "{\"id\":12,\"op\":\"text\",\"audio\":\"/tmp/a\\nb.f32\"}\n"
+}
+
+priv struct Talked { l: Listener = Listener {}, now: f64 = 100.0, steps: Vec<Step> = [] }
+
+priv fn Talked.take(mut t: Talked) -> Vec<Step> { std.mem.replace(mut t.steps, []) }
+priv fn Talked.load(mut t: Talked, asker: Asker) { t.l.load(asker, "/m", t.now, mut t.steps) }
+priv fn Talked.read(mut t: Talked, asker: Asker, audio: str) { t.l.read(asker, "/m", audio, t.now, mut t.steps) }
+priv fn Talked.hear(mut t: Talked, child: u64, text: str) { t.l.heard(child, bytes(text), t.now, mut t.steps) }
+priv fn Talked.at(mut t: Talked, now: f64) { t.now = now; t.l.look(now, mut t.steps) }
+priv fn failed(why: str) -> Answer { Answer { id: 0, ok: false, error: .Some(why.clone()) } }
+
+test "the helper starts when it is needed, loads once, and reads" {
+    let t = Talked {}
+    t.load(.Nobody)
+    assert t.take() == [.Start { child: 1 }, .Send { child: 1, line: load_line(1, "/m") }]
+    t.hear(1, "{\"id\":1,\"ok\":true,\"ms\":3}\n")
+    assert t.take() == [.Answered { asker: .Nobody, answer: Answer { id: 1, ok: true, ms: .Some(3) } }]
+    // It is loaded: nothing is sent for it again.
+    t.load(.Fetched { run: 1 })
+    assert t.take() == [.Answered { asker: .Fetched { run: 1 }, answer: Answer { id: 0, ok: true } }]
+    t.read(.Take { take: 1 }, "/a.f32")
+    assert t.take() == [.Send { child: 1, line: text_line(2, "/a.f32") }]
+    t.hear(1, "{\"id\":2,\"ok\":true,\"text\":\"Hi\"}\n")
+    assert t.take() == [.Answered { asker: .Take { take: 1 }, answer: Answer { id: 2, ok: true, text: .Some("Hi") } }]
+}
+
+test "a recording waits until the model is loaded, and a load that fails ends it" {
+    let t = Talked {}
+    t.read(.Take { take: 1 }, "/a.f32")
+    assert t.take() == [.Start { child: 1 }, .Send { child: 1, line: load_line(1, "/m") }]
+    t.hear(1, "{\"id\":1,\"ok\":true}\n")
+    assert t.take() == [.Send { child: 1, line: text_line(2, "/a.f32") }] && t.l.waits()
+    t.hear(1, "{\"id\":2,\"ok\":true,\"text\":\"Hi\"}\n")
+    let _ = t.take()
+    let u = Talked {}
+    u.read(.Take { take: 1 }, "/a.f32")
+    u.hear(1, "{\"id\":1,\"ok\":false,\"error\":\"The speech model is not loaded.\"}\n")
+    assert u.take()[2] == .Answered { asker: .Take { take: 1 }, answer: Answer { id: 1, ok: false, error: .Some("The speech model is not loaded.") } }
+    assert !u.l.waits() && u.l.loaded == ""
+}
+
+test "an answer given twice or to nobody changes nothing" {
+    let t = Talked {}
+    t.load(.Nobody)
+    let _ = t.take()
+    t.hear(1, "{\"id\":1,\"ok\":true}\n{\"id\":1,\"ok\":true}\n{\"id\":99,\"ok\":true}\n")
+    assert t.take() == [.Answered { asker: .Nobody, answer: good(1) }]
+}
+
+test "a helper that does not answer in time goes, and the next request starts another" {
+    let t = Talked {}
+    t.load(.Nobody)
+    let _ = t.take()
+    assert t.l.due() == 340.0
+    t.at(339.9)
+    assert t.take().is_empty()
+    t.read(.Take { take: 1 }, "/a.f32")
+    let _ = t.take()
+    t.at(340.0)
+    // The one that is late is told so, the other that the helper stopped.
+    assert t.take() == [
+        .Answered { asker: .Nobody, answer: failed(HELPER_LATE) }
+        .Stop { child: 1 }
+        .Answered { asker: .Take { take: 1 }, answer: failed(HELPER_STOPPED) }
+    ]
+    assert !t.l.runs() && t.l.due() == 0.0
+    t.load(.Nobody)
+    assert t.take()[0] == .Start { child: 2 }
+}
+
+test "reading has ninety seconds" {
+    let t = Talked {}
+    t.load(.Nobody)
+    t.hear(1, "{\"id\":1,\"ok\":true}\n")
+    t.read(.Take { take: 1 }, "/a.f32")
+    let _ = t.take()
+    assert t.l.due() == 190.0
+    t.at(190.0)
+    assert t.take()[0] == .Answered { asker: .Take { take: 1 }, answer: failed(HELPER_LATE) }
+}
+
+test "after ten minutes with nothing to do the helper goes" {
+    let t = Talked {}
+    t.load(.Nobody)
+    t.now = 110.0
+    t.hear(1, "{\"id\":1,\"ok\":true}\n")
+    let _ = t.take()
+    assert t.l.due() == 710.0
+    t.at(709.0)
+    assert t.take().is_empty()
+    // Work keeps it, and the ten minutes start again after it.
+    t.read(.Take { take: 1 }, "/a.f32")
+    t.at(711.0)
+    assert t.take() == [.Send { child: 1, line: text_line(2, "/a.f32") }]
+    t.hear(1, "{\"id\":2,\"ok\":true,\"text\":\"\"}\n")
+    let _ = t.take()
+    t.at(1311.0)
+    assert t.take() == [.Stop { child: 1 }]
+    t.load(.Nobody)
+    // A new one knows no model.
+    assert t.take() == [.Start { child: 2 }, .Send { child: 2, line: load_line(3, "/m") }]
+}
+
+test "a helper that dies fails its own requests and no other" {
+    let t = Talked {}
+    t.read(.Take { take: 1 }, "/a.f32")
+    t.hear(1, "{\"id\":1,")
+    let _ = t.take()
+    t.l.gone(1, mut t.steps)
+    assert t.take() == [.Answered { asker: .Take { take: 1 }, answer: failed(HELPER_STOPPED) }]
+    t.load(.Nobody)
+    let _ = t.take()
+    // Late word of the first one: neither its end nor half a line of it touch the second.
+    t.l.gone(1, mut t.steps)
+    t.hear(1, "\"ok\":true}\n{\"id\":2,\"ok\":true}\n")
+    assert t.take().is_empty() && t.l.waits() && t.l.running() == 2
+    t.hear(2, "{\"id\":2,\"ok\":true}\n")
+    assert t.take() == [.Answered { asker: .Nobody, answer: good(2) }]
+}
+
+test "a helper that does not start says why, and one that ended unseen is started again once" {
+    let t = Talked {}
+    t.load(.Nobody)
+    let _ = t.take()
+    t.l.broken(1, not_started("No such file."), mut t.steps)
+    assert t.take() == [.Stop { child: 1 }, .Answered { asker: .Nobody, answer: failed("Perch Listen did not start. No such file.") }]
+    t.read(.Take { take: 1 }, "/a.f32")
+    let _ = t.take()
+    t.l.was_gone(2, t.now, mut t.steps)
+    assert t.take() == [.Start { child: 3 }, .Send { child: 3, line: load_line(3, "/m") }]
+    t.l.was_gone(3, t.now, mut t.steps)
+    assert t.take() == [.Answered { asker: .Take { take: 1 }, answer: failed(HELPER_STOPPED) }]
+    assert !t.l.runs() && !t.l.waits()
+}
+
+test "stopping tells everybody who waits" {
+    let t = Talked {}
+    t.load(.Nobody)
+    t.read(.Other { name: "swoop" }, "/b.f32")
+    let _ = t.take()
+    t.l.stop(mut t.steps)
+    assert t.take() == [
+        .Stop { child: 1 }
+        .Answered { asker: .Nobody, answer: failed(HELPER_STOPPED) }
+        .Answered { asker: .Other { name: "swoop" }, answer: failed(HELPER_STOPPED) }
+    ]
+    t.l.stop(mut t.steps)
+    assert t.take().is_empty()
+}

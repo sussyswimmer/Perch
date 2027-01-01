@@ -1,0 +1,53 @@
+/// The pictures the layers of an arrival show, as macOS holds them. A worker makes them, since the
+/// loop has no time to draw.
+namespace carrier_mac
+
+/// The numbers of pictures of Core Graphics, each owned once.
+@derive(Eq, Show)
+pub struct Pictures {
+    photo: i64 = 0
+    /// The bird with its wings up, and down.
+    birds: Vec<i64> = []
+    spark: i64 = 0
+    disc: i64 = 0
+}
+
+fn Pictures.of(p: Pictures, art: carrier.Art) -> i64 {
+    match art {
+        .Photo => p.photo
+        .Bird => if p.birds.is_empty() { 0 } else { p.birds[0] }
+        .Spark => p.spark
+        .Disc => p.disc
+    }
+}
+
+/// The colours of these pictures are not multiplied by their alpha.
+priv const STRAIGHT: u32 = 3
+
+/// Hands pixels to macOS. 0 when they are none.
+fn held_picture(p: carrier.Pixels) -> i64 needs { mac_screen.Cg, mac.Value, mac.Text, mac.Pool } {
+    if p.wide == 0 || p.high == 0 || p.rgba.len() != p.wide * p.high * 4 { return 0 }
+    mac.pooled() {
+        let .Some(name) = mac.ns("kCGColorSpaceSRGB") else { return 0 }
+        let .Some(space) = mac_screen.Cg.space(name) else { return 0 }
+        defer mac_screen.Cg.release(space)
+        let .Some(from) = mac_screen.Cg.provider(mac.data_of(p.rgba)) else { return 0 }
+        defer mac_screen.Cg.release(from)
+        match mac_screen.Cg.image(p.wide, p.high, 8, 32, p.wide * 4, space, STRAIGHT, from, 0, true, 0) { .Some(o) => o.number(), .None => 0 }
+    }
+}
+
+/// Draws what the arrival in this room needs besides the photo.
+fn Pictures.make(photo: carrier.Pixels, style: carrier.Style, r: carrier.Room, scale: f64) -> Pictures needs { mac_screen.Cg, mac.Value, mac.Text, mac.Pool } {
+    let birds: Vec<i64> = []
+    if style == .Courier && !r.still {
+        let (w, h) = carrier.bird_size(r.u)
+        for tilt in carrier.TIPS { birds.push(held_picture(carrier.bird((w * scale).ceil().to_u64(), (h * scale).ceil().to_u64(), tilt, scale))) }
+    }
+    Pictures { photo: held_picture(photo), birds, spark: held_picture(carrier.light_picture(.Spark)), disc: held_picture(carrier.light_picture(.Disc)) }
+}
+
+fn Pictures.drop(p: Pictures) needs { mac_screen.Cg } {
+    for n in [p.photo, p.spark, p.disc] { if mac.Obj.of(n) is .Some(o) { mac_screen.Cg.release(o) } }
+    for n in p.birds { if mac.Obj.of(n) is .Some(o) { mac_screen.Cg.release(o) } }
+}

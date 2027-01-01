@@ -1,0 +1,222 @@
+/// What dictation does through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+///
+/// The recording, the helper and the words on their way lie in boxes that both share, so that the end
+/// of Perch can switch the microphone off, take the recording from the disk and end the helper, no
+/// matter what a worker is at.
+namespace dictate_mac
+
+/// Where Perch is. Belongs to the main thread.
+pub extern service Bundle { @objc("bundlePath") fn path(bundle: mac.Obj) -> mac.Obj }
+
+/// `std.Unsafe` goes beside it: for the level of the microphone, and for the names of the keys.
+pub layer Loop = {
+    mac_menus.All, mac_input.All, mac_windows.ForWorkers, mac_sound.Consent, RecorderEnd, HelperWork, Bundle, mac.Apps, mac.Text, std.sys.Fs
+}
+
+/// The marks of the notes.
+priv const ASKED: u32 = 1
+priv const SESSION: u32 = 2
+/// From here on a mark is a take whose microphone changed.
+const TAKES: u32 = 0x10_0000
+priv const TAKES_MOST: u32 = 0xF_FFFF
+
+/// How long the keys are left alone before macOS is asked again whether they may be watched.
+priv const LOOK_AGAIN: f64 = 3.0
+
+/// A window of the pill that has its level.
+@derive(Copy, Eq, Show)
+struct Dressed { display: u32, host: u64 }
+
+pub struct Hands {
+    taps: mac_input.Taps
+    deck: u64
+    mouth: u64
+    line: u64
+    /// The helper in the bundle of Perch.
+    program: str = ""
+    /// The key as the tap has it, and whether a take goes on.
+    rules: mac_input.TalkRules = mac_input.TalkRules {}
+    records: bool = false
+    look_at: f64 = 0.0
+    trusted: bool = false
+    /// The last take that was begun.
+    take: u64 = 0
+    /// An answer of the helper is owed.
+    waits: bool = false
+    dressed: Vec<Dressed> = []
+    /// Ends the download that runs.
+    fetch: Option<mac.Halt> = Option.None
+    session: Option<mac_menus.Watch> = Option.None
+}
+
+fn Hands.new(door: mac.Door) -> Hands {
+    Hands { taps: mac_input.Taps.open(door.box), deck: box_of<Deck>(Deck {}), mouth: box_of<Mouth>(Mouth {}), line: box_of<Line>(Line {}) }
+}
+
+priv fn own_bundle() -> str needs { Loop } { mac.pooled() { mac.str_of(.Some(Bundle.path(mac.Apps.main_bundle(mac.Apps.bundle_cls())))) } }
+
+pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut _out: mac.Out<dictate.Msg, Job>) -> Hands needs { Loop } {
+    let h = Hands.new(door)
+    h.program = helper_in(own_bundle())
+    if !w.demo { h.session = .Some(mac_menus.watch_mac([.SessionLeft], door.tag(SESSION), door.box)) }
+    h
+}
+
+/// Brings what macOS does in line with what dictation says. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: dictate.State, p: prefs.Table, w: world.World, _door: mac.Door, host: |dictate.Win| -> u64, mut out: mac.Out<dictate.Msg, Job>) needs { Loop } {
+    h.keep_key(s, rules_for(p, w), w, mut out)
+    h.keep_answers(s.waits(), mut out)
+    h.keep_pills(s, w, host, mut out)
+    if h.fetch is .Some(stop) && !s.model.is_busy() { stop.raise(); h.fetch = .None }
+}
+
+/// The made-up content of the pictures has no key.
+fn rules_for(p: prefs.Table, w: world.World) -> mac_input.TalkRules { if w.demo { mac_input.TalkRules {} } else { mac_input.dictation_rules(p) } }
+
+/// The tap runs only while dictation is on and macOS lets it. macOS says nothing when the permission
+/// changes, so this asks now and then.
+priv fn Hands.keep_key(mut h: Hands, s: dictate.State, rules: mac_input.TalkRules, w: world.World, mut out: mac.Out<dictate.Msg, Job>) needs { Loop } {
+    if h.records != s.listens() {
+        h.records = s.listens()
+        let on = h.records
+        let _ = h.taps.desk({ mut d => d.set_recording(.Dictation, on) })
+    }
+    let changed = rules != h.rules
+    if changed {
+        h.rules = rules
+        let _ = h.taps.desk({ mut d => d.set_talk(.Dictation, rules) })
+    }
+    if !changed && (!rules.on || w.now() < h.look_at) { return }
+    h.look_at = w.now() + LOOK_AGAIN
+    let _ = h.taps.follow()
+    let trusted = mac_windows.is_trusted()
+    if rules.on && trusted != h.trusted { out.heard.push(.Look) }
+    h.trusted = trusted
+}
+
+/// A worker listens to the helper only while an answer is owed.
+fn Hands.keep_answers(mut h: Hands, waits: bool, mut out: mac.Out<dictate.Msg, Job>) needs { mac_input.Threads } {
+    if waits == h.waits { return }
+    h.waits = waits
+    if want_answers(h.mouth, waits) { out.long.push(.Listen { mouth: h.mouth }) }
+}
+
+/// The windows of the pill lie above all others and go along to every space, also over a full screen
+/// app. They are shown once they do.
+priv fn Hands.keep_pills(mut h: Hands, s: dictate.State, w: world.World, host: |dictate.Win| -> u64, mut out: mac.Out<dictate.Msg, Job>) needs { Loop } {
+    if !s.is_up() { h.dressed.clear(); return }
+    let (here, all) = hosts_of(w, host)
+    for one in here {
+        if h.dressed.contains(one) { continue }
+        let _ = mac_menus.set_level(one.host, mac_menus.LEVEL_STATUS)
+        let _ = mac_menus.set_spaces(one.host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+    }
+    h.dressed = here
+    if !all { out.again = true } else if !s.is_dressed() { out.heard.push(.Dressed) }
+}
+
+/// The windows that are there, and whether each display has one.
+fn hosts_of(w: world.World, host: |dictate.Win| -> u64) -> (Vec<Dressed>, bool) {
+    let out: Vec<Dressed> = []
+    for d in w.displays {
+        let n = host(.Pill(d.id))
+        if n != 0 { out.push(Dressed { display: d.id, host: n }) }
+    }
+    let all = out.len() == w.displays.len()
+    (out, all)
+}
+
+/// The key with the V of ⌘V. Keyboards without one have it where it is on the US keyboard.
+priv fn paste_key() -> u16 needs { Loop, std.Unsafe } { mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V }
+
+priv fn microphone() -> dictate.Permission needs { Loop } {
+    match mac_sound.microphone_permission() { .NotAsked => .NotAsked, .Refused => .Refused, .Allowed => .Allowed }
+}
+
+/// The key that is held starts from nothing: it may have been let go unseen. What dictation would be told
+/// of that it knows already.
+priv fn Hands.reset_key(h: Hands) needs { Loop } {
+    let flags = mac_input.modifiers()
+    let _ = h.taps.desk() { mut d =>
+        let unsaid: Vec<mac_input.Act> = []
+        d.dictation.reset(flags, mut unsaid)
+    }
+}
+
+/// Does one thing that was asked.
+pub fn take(mut h: Hands, ask: dictate.Ask, _s: dictate.State, _p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<dictate.Msg, Job>) needs { Loop, std.Unsafe } {
+    // The made-up content of the pictures stays as it is, and asks nobody.
+    if w.demo { return }
+    match ask {
+        .Look => out.jobs.push(.Look { switched: false, support: w.dir.clone(), program: h.program.clone(), microphone: microphone() })
+        .LookSwitchedOn => out.jobs.push(.Look { switched: true, support: w.dir.clone(), program: h.program.clone(), microphone: microphone() })
+        .Record { take } => {
+            h.take = take
+            out.jobs.push(.Record { take, deck: h.deck, tag: door.tag(take_mark(take)) })
+        }
+        .Listen => if level_of(h.deck) is .Some(level) { out.heard.push(.Loud(level)) }
+        .Drop => out.jobs.push(.Drop { deck: h.deck })
+        .Finish { take } => out.jobs.push(.Finish { take, deck: h.deck })
+        .ResetKey => h.reset_key()
+        .RemoveFile { file } => out.jobs.push(.RemoveFile { deck: h.deck, file: file.clone() })
+        .Put { text } => if stand_in_line(h.line, Words { text: text.clone(), paste: paste_key() }) { out.long.push(.Put { line: h.line }) }
+        .StartHelper { child } => out.jobs.push(.StartHelper { child, mouth: h.mouth, program: h.program.clone() })
+        .SendHelper { child, line } => out.jobs.push(.TellHelper { child, mouth: h.mouth, line: line.clone() })
+        .StopHelper { child } => out.jobs.push(.StopHelper { child, mouth: h.mouth })
+        .Room => out.jobs.push(.Room { home: w.home.clone() })
+        .Download { run } => {
+            let stop = mac.Halt.new()
+            if h.fetch is .Some(old) { old.raise() }
+            h.fetch = .Some(stop)
+            out.long.push(.Fetch { run, support: w.dir.clone(), stop })
+        }
+        .StopDownload { .. } => if h.fetch is .Some(stop) { stop.raise(); h.fetch = .None }
+        .RemoveModel => out.jobs.push(.RemoveModel { support: w.dir.clone() })
+        .AskMicrophone => mac_sound.ask_for_microphone(door.box, door.tag(ASKED))
+        .AskTrust => { let _ = mac_windows.ask_for_trust(); out.heard.push(.Look) }
+        .OpenLicense => {
+            let file = "${own_bundle()}/Contents/Resources/Licenses/FluidAudio.txt"
+            if mac.is_there(file) { let _ = mac_windows.open_path(file) }
+        }
+        // The app does these.
+        .Shared(_) | .Menu(_) | .Question(_) | .Heard { .. } => {}
+    }
+}
+
+/// The mark of a take. They start over after a million, and only the last one counts.
+fn take_mark(take: u64) -> u32 { TAKES + (take & TAKES_MOST.to_u64()).to_u32() }
+
+/// What the tap says of the key.
+fn key_said(said: mac_input.Said) -> Option<dictate.Key> {
+    let .Talk { who: .Dictation, what } = said else { return .None }
+    .Some(match what { .Pressed => .Pressed, .Interrupted => .Interrupted, .Released => .Released, .Enter => .Enter, .Cancel => .Cancel })
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: dictate.State, _w: world.World, door: mac.Door, mut out: mac.Out<dictate.Msg, Job>) needs { Loop } {
+    if mac_input.heard(n) is .Some(said) {
+        if key_said(said) is .Some(key) { out.heard.push(.Key { key, microphone: microphone() }) }
+        // macOS ended the tap, or the permission was taken back.
+        if said is .Missed { h.look_at = 0.0; out.again = true }
+        return
+    }
+    if n.kind != .Job || n.area() != door.area { return }
+    match n.mark() {
+        ASKED => out.heard.push(.Look)
+        SESSION => if mac_menus.event_of(n) is .Some(.SessionLeft) { out.heard.push(.Away) }
+        mark => if h.take != 0 && mark == take_mark(h.take) { out.heard.push(.MicrophoneChanged { take: h.take }) }
+    }
+}
+
+/// Ends everything: the tap, the microphone, the helper and the download. A recording for the helper is
+/// taken from the disk, and words that are being pasted are waited for, so that the clipboard is the
+/// person's again.
+pub fn end(mut h: Hands, _s: dictate.State) needs { Loop, std.Unsafe } {
+    h.taps.close()
+    if h.session is .Some(watch) { watch.stop() }
+    h.session = .None
+    if h.fetch is .Some(stop) { stop.raise() }
+    h.fetch = .None
+    close_line(h.line)
+    close_deck(h.deck)
+    close_mouth(h.mouth)
+}

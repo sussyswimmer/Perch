@@ -1,0 +1,36 @@
+/// What the switcher would show, as lines of text without any title of a window.
+namespace switcher
+
+/// What macOS told, beside the list.
+pub struct Facts {
+    pub trusted: bool
+    pub see: bool
+    pub spaces_known: bool
+    /// The size of the screen without the menu bar and the Dock.
+    pub screen_w: f64
+    pub screen_h: f64
+    /// The windows that can be reached on this Space.
+    pub here: Vec<u32>
+}
+
+pub fn Scan.report(s: Scan, f: Facts) -> Vec<str> {
+    let out: Vec<str> = [
+        "accessibility ${allowed(f.trusted)}, screen recording ${allowed(f.see)}"
+        "spaces lookup ${if f.spaces_known { "found" } else { "not found" }}"
+        "on screen ${s.on_screen}, off screen kept ${s.kept} of ${s.off_screen}, apps without a window ${s.bare}"
+    ]
+    for e in s.entries {
+        let .Some(n) = e.window else {
+            out.push("${e.id} ${e.app}, no window")
+            continue
+        }
+        let at = "${e.frame.x.to_i64()},${e.frame.y.to_i64()} ${e.frame.w.to_i64()}x${e.frame.h.to_i64()}"
+        let where = if f.here.contains(n) { "on this Space" } else { "on another Space" }
+        out.push("${e.id} ${e.app} pid ${e.pid} at ${at} title ${std.text.grapheme_count(e.title)} chars, ${where}")
+    }
+    let p = plan(s.entries, f.screen_w, f.screen_h)
+    out.push("panel ${p.w.to_i64()}x${p.h.to_i64()}, ${p.rows.len()} rows, pictures ${p.picture.to_i64()} pt high")
+    out
+}
+
+priv fn allowed(yes: bool) -> str { if yes { "allowed" } else { "not allowed" } }

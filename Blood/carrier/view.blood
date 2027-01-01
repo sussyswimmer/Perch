@@ -1,0 +1,191 @@
+/// What the carrier, the arrivals and the wheel draw: their three panes in the settings. They have no
+/// window of their own; the arrival over the whole screen is made of the system's layers.
+namespace carrier
+
+/// The names the pictures of the panes go by.
+const CODE: str = "carrier code"
+const STAND: str = "portal stand"
+fn card_name(style: Style) -> str { "portal ${style.name()}" }
+
+const CODE_SIDE: f64 = 124.0
+/// A third of what the pane leaves beside its margins, without the edge around the picture.
+const CARD_WIDE: f64 = 135.5
+
+/// The clock of what waits for its time. Nothing runs while nothing does.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if s.wheel.due() is .Some(at) { sh.every("wheel due ${at}", std.time.millis(((at - w.now()) * 1000.0).ceil().max(1.0).to_i64()), wrap(.Tick)) }
+    if s.stage_until is .Some(at) { sh.every("arrival over ${at}", std.time.millis(((at - w.now()) * 1000.0).ceil().max(1.0).to_i64()), wrap(.Tick)) }
+    // The next moment of the small screen is asked for when the one before is there.
+    if s.pane == PORTAL && s.stand.plays is .Some(_) && !w.asleep { sh.every("portal plays ${s.stand.run}", std.time.millis(33), wrap(.Tick)) }
+}
+
+/// The pictures a pane wants.
+pub fn wants(id: str, s: State, p: prefs.Table) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    if id == CARRIER && s.code.picture.number != 0 { out.push(film.Want { name: CODE.clone(), source: .Held { number: s.code.picture.number, serial: s.code.picture.serial }, w: CODE_SIDE, h: CODE_SIDE }) }
+    if id != PORTAL { return out }
+    let still = s.poster(s.stand.plays ?? chosen(p, s.offered())) ?? world.Held {}
+    let now = if s.stand.frame.number != 0 { s.stand.frame } else { still }
+    if now.number != 0 { out.push(film.Want { name: STAND.clone(), source: .Held { number: now.number, serial: now.serial }, w: STAND_WIDE, h: STAND_HIGH }) }
+    for (style, held) in s.posters { out.push(film.Want { name: card_name(style), source: .Held { number: held.number, serial: held.serial }, w: CARD_WIDE, h: CARD_WIDE / 1.6 }) }
+    out
+}
+
+/// A pane of the settings. `turn` turns a switch of the settings by its name, with the question it may
+/// need first. It draws nothing for a pane that is not ours.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    if id == CARRIER { film.form(mut v, CARRIER) { mut v => s.carrier_pane(p, pics, mut v, wrap, turn) } }
+    if id == PORTAL { film.form(mut v, PORTAL) { mut v => s.portal_pane(p, pics, mut v, wrap, turn) } }
+    if id == WHEEL { film.form(mut v, WHEEL) { mut v => s.wheel_pane(p, mut v, wrap, turn) } }
+}
+
+// The carrier.
+
+priv fn State.carrier_pane<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    let on = p.flag(prefs.CARRIER_ENABLED)
+    film.card(mut v, "carrier", "") { mut v =>
+        film.toggle_row(mut v, "enabled", "Receive pictures from a phone", "", on, turn("carrier", !on))
+        if on { s.pairing(p, pics, mut v, wrap) }
+        film.toggle_row(mut v, "shelf", "Put arrivals on the Shelf", "", p.flag(prefs.CARRIER_SHELF), wrap(.TurnShelf))
+        film.row(mut v, "folder", "Save to", "") { mut v =>
+            caption(mut v, "name", s.folder_name(p))
+            film.button(mut v, "change", "Change…", film.RAISED, film.ButtonSpec {}, wrap(.PickFolder))
+        }
+        film.plain_row(mut v, "sample") { mut v =>
+            v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                film.button(mut v, "play", "Play the Arrival", film.RAISED, film.ButtonSpec {}, wrap(.PlaySample))
+                if s.last != "" { caption(mut v, "last", "Last received: ${s.last}") }
+            }
+        }
+    }
+}
+
+priv fn caption<M>(mut v: ui.View<M>, key: str, text: str) { film.words(mut v, key, text, 11.5, film.RAISED, film.SECONDARY) }
+
+/// What the phone needs, or why there is nothing for it.
+priv fn State.pairing<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if s.problem != "" { return film.plain_row(mut v, "problem") { mut v => caption(mut v, "text", s.problem) } }
+    if s.link(p) is .None {
+        // Until the names are read there may well be one.
+        if s.names is .Some(_) { film.plain_row(mut v, "problem") { mut v => caption(mut v, "text", "No network") } }
+        return
+    }
+    film.plain_row(mut v, "pairing") { mut v =>
+        v.row("parts", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Start }) { mut v =>
+            let side: ui.Sizing = .Fixed { pt: CODE_SIDE.to_f32() + 16.0 }
+            v.row("code", ui.Box { w: side, h: side, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(film.paint(layout.Rgb { r: 1.0, g: 1.0, b: 1.0 })), radius: film.RADIUS_M, squircle: true }) }) { mut v =>
+                let _ = film.picture(mut v, "picture", pics, CODE)
+            }
+            v.describe_image("Code that opens the Carrier page on a phone")
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                film.words(mut v, "scan", "Scan with the phone’s camera", 12.0, film.RAISED)
+                caption(mut v, "warning", "Anyone with this code can send pictures here. Unencrypted: trusted wifi only.")
+                v.row("address", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                    film.row_label(mut v, "label", "Use this Mac's address in the code")
+                    film.switch(mut v, "switch", "Use this Mac's address in the code", p.flag(prefs.CARRIER_BY_ADDRESS), film.RAISED, wrap(.TurnAddress))
+                }
+                v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                    film.button(mut v, "copy", "Copy Link", film.RAISED, film.ButtonSpec {}, wrap(.CopyLink))
+                    film.button(mut v, "new", "New Code", film.RAISED, film.ButtonSpec {}, wrap(.NewCode))
+                }
+            }
+        }
+    }
+}
+
+// The arrivals.
+
+priv fn State.portal_pane<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    let all = s.offered()
+    let style = chosen(p, all)
+    let shuffle = p.flag(prefs.PORTAL_SHUFFLE)
+    film.card(mut v, "arrivals", "") { mut v =>
+        film.plain_row(mut v, "choice") { mut v =>
+            v.col("parts", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                v.col("stand", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let edge = ui.Style { bg: .Some(film.paint(layout.Rgb { r: 0.2, g: 0.2, b: 0.2 })), radius: film.RADIUS_M, squircle: true, border_w: 1.0, border: .Some(film.RAISED.white(film.HAIRLINE)), clip_children: true }
+                    v.row("screen", ui.Box { w: .Fixed { pt: STAND_WIDE.to_f32() }, h: .Fixed { pt: STAND_HIGH.to_f32() }, style: v.style(edge) }) { mut v => let _ = film.picture(mut v, "picture", pics, STAND) }
+                    v.on_click(wrap(.Replay))
+                    v.describe_label("Play ${style.title()} in the preview")
+                    film.words(mut v, "title", style.title(), 13.0, film.RAISED, 1.0, .Semibold)
+                }
+                v.col("grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                    for row in 0..(all.len() + 2) / 3 {
+                        v.row("row ${row}", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                            for i in row * 3..std.num.min(row * 3 + 3, all.len()) { style_card(all[i], all[i] == style && !shuffle, pics, mut v, wrap(.Choose(all[i]))) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    film.card(mut v, "when", "") { mut v =>
+        let effect = p.flag(prefs.CARRIER_EFFECT)
+        film.toggle_row(mut v, "shuffle", "A different one each time", "", shuffle, wrap(.TurnShuffle))
+        film.toggle_row(mut v, "effect", "Show each arrival on the whole screen", "", effect, turn("carrier.effect", !effect))
+        film.action_row(mut v, "try", "Try it on this screen", "", "Play on Screen", wrap(.PlayOnScreen))
+    }
+}
+
+/// One arrival to choose: a still picture of it with its name under.
+priv fn style_card<M: std.Storable>(style: Style, picked: bool, pics: film.Pictures, mut v: ui.View<M>, move msg: M) {
+    let on = film.RAISED
+    v.col("card ${style.name()}", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        let edge = ui.Style {
+            radius: film.RADIUS_XS + 4.0, squircle: true, border_w: if picked { 2.0 } else { 1.0 }
+            border: .Some(if picked { film.paint(film.INK) } else { on.white(film.HAIRLINE) })
+            hover_border: .Some(if picked { film.paint(film.INK) } else { on.white(film.STRONG) }), inherit_hover: true, transition: film.ease()
+        }
+        v.row("edge", ui.Box { w: .Fixed { pt: CARD_WIDE.to_f32() + 8.0 }, h: .Fixed { pt: (CARD_WIDE / 1.6).to_f32() + 8.0 }, align: .Center, justify: .Center, style: v.style(edge) }) { mut v =>
+            let _ = film.picture(mut v, "picture", pics, card_name(style), ui.Style { radius: film.RADIUS_XS, squircle: true })
+        }
+        film.words(mut v, "title", style.title(), 12.0, on, if picked { 1.0 } else { film.SECONDARY }, if picked { .Semibold } else { .Regular })
+    }
+    v.on_click(move msg)
+    film.tip(mut v, style.line())
+    v.describe_label(style.title())
+    v.describe(if picked { ui.SELECTED } else { 0u8 }, style.line())
+}
+
+// The wheel.
+
+priv fn State.wheel_pane<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    let on = p.flag(prefs.WHEEL_ENABLED)
+    film.card(mut v, "wheel", "") { mut v =>
+        film.toggle_row(mut v, "enabled", "Wheel while you drag a file", "", on, turn("wheel", !on))
+        if on || s.wheel.status == .Missing { s.wheel_status(mut v, wrap) }
+    }
+    film.card(mut v, "keys", "While You Drag a File") { mut v =>
+        key_row(mut v, "⇧", "Convert", "The formats the file can become: a PNG to JPG or PDF, a MOV to MP4 or GIF, a PDF to pictures or text.")
+        key_row(mut v, "⌘", "Tools", "Compress, remove metadata, take the sound off a video, split or merge PDFs, open an archive.")
+        key_row(mut v, "⌃", "File actions", "AirDrop, a floating shelf, Copy, Move, Copy Path, and Terminal at the folder.")
+    }
+    film.card(mut v, "own", "Keys, Folders and Sounds") { mut v =>
+        film.action_row(mut v, "settings", "Wheel settings", "", "Open…", wrap(.Wheel(.Settings)), s.wheel.status == .Running)
+    }
+}
+
+priv fn State.wheel_status<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if s.wheel.status == .Waiting {
+        return film.action_row(mut v, "status", "Grape.app is open too", "Quit it to use this wheel", "Quit Grape.app", wrap(.Wheel(.QuitGrape)))
+    }
+    let (symbol, text) = match s.wheel.status {
+        .Running => ("checkmark.circle", "On")
+        .Missing => ("exclamationmark.triangle", "Not in this build")
+        .Failed { why } => ("exclamationmark.triangle", why.clone())
+        _ => ("hourglass", "Starting…")
+    }
+    film.plain_row(mut v, "status") { mut v => film.status_line(mut v, "line", symbol, text) }
+}
+
+/// A key held while a file is dragged, and what it brings up.
+priv fn key_row<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, text: str) {
+    film.plain_row(mut v, title) { mut v =>
+        v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Start }) { mut v =>
+            let cap = film.pane_style(film.LIFTED, film.RADIUS_XS)
+            v.row("cap", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(cap) }) { mut v => film.words(mut v, "key", key, 13.0, film.LIFTED, 1.0, .Medium) }
+            v.decorative()
+            film.row_label(mut v, "label", title, text)
+        }
+    }
+}

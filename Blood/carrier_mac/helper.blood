@@ -1,0 +1,92 @@
+/// The wheel: a program of its own in Perch's bundle, which Perch starts, and which lives as long as
+/// the pipe from Perch is open. So it never stays behind, however Perch ends. For the loop only.
+namespace carrier_mac
+
+/// Where it lies in the bundle.
+priv const PROGRAM: str = "Contents/Helpers/Perch Wheel.app/Contents/MacOS/PerchWheel"
+/// What its settings are kept in. They are taken over whole and never read here.
+priv const KEPT: [str; 2] = ["settings.json", "shortcuts.json"]
+
+pub layer Starting = { mac_system.Tasks, mac_system.Processes, mac_system.Memory, mac_windows.ForWorkers, mac_menus.All, mac.Apps, Kinds, std.sys.Fs }
+
+/// One that was started here and has not ended.
+struct Helper { child: mac_system.Child, mark: u32, watch: Option<mac_menus.ExitWatch> }
+
+fn helper_path(bundle: str) -> str { "${bundle}/${PROGRAM}" }
+
+/// Looks which wheels there are besides those of this Perch.
+fn look_around(mine: [Helper]) -> carrier.Sight needs { Starting } {
+    let own = mac.own_bundle_id()
+    let strangers: Vec<carrier.Stranger> = []
+    for id in [carrier.HELPER, carrier.EARLIER] {
+        for app in mac_windows.apps_with_id(id) {
+            if mine.any({ h => h.child.pid == app.pid }) { continue }
+            let parent = mac_system.parent_of(app.pid)
+            let above = if parent > 0 { match mac_windows.app_with(parent) { .Some(a) => a.bundle_id.clone(), .None => "" } } else { "" }
+            strangers.push(carrier.Stranger { pid: app.pid, orphaned: is_orphan(parent, above, own) })
+        }
+    }
+    carrier.Sight { there: is_there(helper_path(own_path())), grape: !mac_windows.apps_with_id(carrier.GRAPE).is_empty(), strangers: move strangers }
+}
+
+/// Whether a wheel has lost the Perch that started it: its parent is no Perch that runs. One whose
+/// parent cannot be read is taken to be in use.
+pub fn is_orphan(parent: i32, above: str, own: str) -> bool { parent > 0 && above != own }
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// The first time, what was set before comes along: the keys, the folders and the shortcuts, from the
+/// wheel's earlier name or else from Grape. A folder that is there is left as it is.
+pub fn adopt_settings(support: str) needs { std.sys.Fs } {
+    let mine = "${support}/${carrier.HELPER}"
+    // When macOS does not say whether it is there, nothing is done.
+    if std.sys.Fs.exists(mine) catch { _ => true } { return }
+    for id in [carrier.EARLIER, carrier.GRAPE] {
+        let old = "${support}/${id}"
+        if !is_there(old) { continue }
+        std.sys.Fs.make_dir_all(mine) catch { _ => return }
+        for name in KEPT {
+            let bytes = std.sys.Fs.read("${old}/${name}") catch { _ => continue }
+            std.sys.Fs.write("${mine}/${name}", bytes) catch { _ => {} }
+        }
+        return
+    }
+}
+
+/// The names are the other program's: with the first it shows no icon in the menu bar and ends with
+/// Perch, and the second is the accent it draws with.
+pub fn surroundings(accent: str) -> Vec<(str, str)> { [("GRAPE_EMBEDDED", "1"), ("GRAPE_HOST_ACCENT", accent.clone())] }
+
+/// Starts one that ends when the pipe to it closes.
+fn start_helper(accent: str, mark: u32, door: mac.Door) -> std.Result<Helper, str> needs { Starting, mac.Pipe } {
+    match mac_system.start_child(mac_system.Start { program: helper_path(own_path()), environment: surroundings(accent), feed: true }) {
+        .Ok { value } => .Ok { value: Helper { child: value, mark, watch: mac_menus.watch_exit(value.pid, door.tag(mark), door.box) } }
+        .Err { error } => .Err { error }
+    }
+}
+
+/// Starts a second one without a pipe. It hands over to the first, which then shows its settings.
+fn start_second(accent: str) needs { Starting, mac.Pipe } {
+    match mac_system.start_child(mac_system.Start { program: helper_path(own_path()), environment: surroundings(accent) }) {
+        .Ok { value } => value.end()
+        .Err { .. } => {}
+    }
+}
+
+/// Lets go of one that has ended.
+fn Helper.drop(h: Helper) needs { Starting } {
+    if h.watch is .Some(w) { w.stop() }
+    h.child.end()
+}
+
+/// Ends these by force, and only when they are wheels still: a number can go to another program.
+fn end_strangers(pids: [i32]) needs { Starting } {
+    for pid in pids {
+        let .Some(app) = mac_windows.app_with(pid) else { continue }
+        if is_wheel(app.bundle_id) { let _ = mac_windows.force_quit_app(pid) }
+    }
+}
+
+pub fn is_wheel(bundle_id: str) -> bool { bundle_id == carrier.HELPER || bundle_id == carrier.EARLIER }
+
+fn quit_grape() needs { Starting } { for app in mac_windows.apps_with_id(carrier.GRAPE) { let _ = mac_windows.quit_app(app.pid) } }

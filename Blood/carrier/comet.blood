@@ -1,0 +1,106 @@
+/// Comet: stars streak past, the picture swoops in tilted with echoes of itself and a tail of sparks that
+/// fall, and where it lands there is a flash, rings, beams and flying pieces.
+namespace carrier
+
+fn Set.comet(mut b: Set) {
+    let (u, wide, high, rest) = (b.r.u, b.r.wide, b.r.high, b.r.rest())
+    let (from, bend) = (pt(wide + 240.0 * u, high * 0.16), pt(wide * 0.56, high * 0.1))
+    let (takeoff, flying) = (0.25f64, 0.9f64)
+    let landed = takeoff + flying
+    let flight = [bent(from, bend, rest, 1.0 - (1.0 - step.to_f64() / 40.0).pow(2.6)) for step in 0..41]
+    b.stars(b.leave, 70.0)
+
+    // The sky runs the other way, fast: lines of different lengths at different speeds.
+    for i in 0..30 {
+        let length = (60.0 + ((i * 47) % 7).to_f64() * 46.0) * u
+        let thick = ((1.5 + (i % 3).to_f64()) * u).max(0.5)
+        let y = high * (0.05 + 0.9 * ((i * 61) % 29).to_f64() / 29.0)
+        let star = b.add(Piece { parent: b.root, x: -length, y, w: length, h: thick, corner: thick / 2.0, fill: .Some(ink(if i % 4 == 0 { SKY } else { PALE }, 0.5)), opacity: 0.0 })
+        let (begins, lasts) = (0.02 + 0.034 * i.to_f64(), 0.42 + 0.07 * (i % 5).to_f64())
+        b.s.key(star, .X, [-length, wide + length], begins, lasts, [], .Even)
+        b.s.key(star, .Opacity, [0.0, 1.0, 1.0, 0.0], begins, lasts, [0.0, 0.1, 0.8, 1.0])
+    }
+
+    // Sparks placed along the way, the same every time.
+    for i in 0..30 {
+        let t = (i + 1).to_f64() / 31.0
+        let point = bent(from, bend, rest, t)
+        let side = (9.0 + (i % 4).to_f64() * 5.0) * u
+        let scatter = ((i * 37) % 23).to_f64() - 11.0
+        let spark = b.add(Piece { parent: b.root, x: point.x + scatter * 1.6 * u, y: point.y + scatter * 2.2 * u, w: side, h: side, fill: .Some(ink([AMBER, PALE, SKY][i % 3])), opacity: 0.0 })
+        let passed = takeoff + flying * (1.0 - (1.0 - t).pow(1.0 / 2.6)) + 0.03
+        b.s.key(spark, .Opacity, [0.0, 1.0, 0.0], passed, 0.7, [0.0, 0.1, 1.0])
+        b.s.key(spark, .Scale, [1.6, 0.2], passed, 0.7)
+    }
+
+    // And sparks that are thrown off and fall, and smoke that stays where it flew.
+    let tail = b.source(from, [
+        bit(AMBER, 150.0, 0.9, 80.0, 11.0, u, Kind { pull: 300.0, spin: 4.0 })
+        bit(PALE, 90.0, 0.7, 60.0, 8.0, u, Kind { pull: 240.0, spin: 4.0 })
+        bit(SKY, 70.0, 1.0, 100.0, 9.0, u, Kind { pull: 260.0, spin: 4.0 })
+        bit(AMBER, 36.0, 0.4, 12.0, 150.0, u, Kind { art: .Disc, alpha: 0.22 })
+    ])
+    let haze = b.source(from, [smoke(0xC9D0DC, 0.2, 44.0, 1.1, 30.0, 80.0, u)], false)
+    for id in [tail, haze] {
+        b.s.lead(id, .Source, flight, takeoff, flying, [], .Even)
+        b.s.key(id, .Birth, [0.0, 1.0, 1.0, 0.0], takeoff, flying, [0.0, 0.03, 0.96, 1.0], .Even)
+    }
+    let glow = b.light(from, 620.0 * u, AMBER, SKY)
+    b.s.lead(glow, .Place, flight, takeoff, flying, [], .Even)
+    b.s.key(glow, .Opacity, [0.0, 1.0, 1.0, 0.0], takeoff, flying + 0.3, [0.0, 0.1, 0.75, 1.0])
+
+    b.landing(rest, landed)
+
+    // Echoes of the picture, each a moment behind it, and the card last.
+    let (cw, ch) = b.r.card()
+    let edge = b.r.edge()
+    let movers: Vec<(u32, f64)> = []
+    for i in [4i64, 3, 2, 1] {
+        let deep = b.deep()
+        let echo = b.add(Piece { parent: deep, shape: .Picture { art: .Photo, part: whole(), whole: true }, clips: true, x: from.x, y: from.y, w: cw - 2.0 * edge, h: ch - 2.0 * edge, opacity: 0.0 })
+        let (wait, strength) = (0.04 * i.to_f64(), 0.42 - 0.08 * i.to_f64())
+        b.s.key(echo, .Opacity, [0.0, strength, strength, 0.0], takeoff + wait, flying, [0.0, 0.1, 0.8, 1.0])
+        movers.push((echo, wait))
+    }
+    let deep = b.deep()
+    b.hang(from, 0.5, deep)
+    movers.push((b.card, 0.0))
+    for (id, wait) in movers {
+        b.s.lead(id, .Place, flight, takeoff + wait, flying, [], .Even)
+        b.s.key(id, .Scale, [0.2, 0.55, 1.12, 1.0], takeoff + wait, flying + 0.12, [0.0, 0.55, 0.9, 1.0])
+        b.s.key(id, .Turn, [-0.55, -0.2, 0.06, 0.0], takeoff + wait, flying + 0.15, [0.0, 0.6, 0.9, 1.0])
+        // Turned a little toward the middle of the screen while it flies, then it rocks flat.
+        b.s.key(id, .TurnY, [-0.25, 0.3, -0.14, 0.05, 0.0], landed - 0.12 + wait, 0.7, [0.0, 0.4, 0.65, 0.85, 1.0])
+    }
+    b.s.key(b.card, .ShiftX, [0.0, 14.0 * u, -11.0 * u, 7.0 * u, -4.0 * u, 0.0], landed, 0.3, [], .Even)
+    b.settle(landed + 0.32)
+}
+
+/// A piece of its own for what turns in depth, drawn as an eye some way off sees it. Among flat pieces
+/// the system would cut such a thing in two along the plane they lie in.
+fn Set.deep(mut b: Set) -> u32 {
+    let p = b.sheet(.Plain)
+    p.eye = DEPTH * b.r.u
+    b.add(move p)
+}
+
+fn Set.landing(mut b: Set, at: place.Point, landed: f64) {
+    let u = b.r.u
+    b.flash(landed - 0.03, 0.3)
+    b.shock(at, AMBER, landed - 0.04, 560.0 * u)
+    b.flare(at, AMBER, landed - 0.04, 1.2)
+    b.shake(landed - 0.02, 16.0, 0.5)
+    b.embers(at, AMBER, landed, 0.45)
+    b.rays(at, 18, 170.0 * u, 520.0 * u, AMBER, landed - 0.03, 0.8)
+    b.ripple(at, 300.0 * u, AMBER, landed - 0.06, 1.5)
+    b.ripple(at, 300.0 * u, PALE, landed + 0.04, 1.9)
+    b.ripple(at, 300.0 * u, SKY, landed + 0.16, 2.4)
+    let _ = b.burst(at, 16.0, (150.0 * u, 470.0 * u), 13.0 * u, AMBER, landed - 0.04, 0.6)
+    let _ = b.burst(at, 9.0, (120.0 * u, 330.0 * u), 9.0 * u, SKY, landed + 0.02)
+    let pieces = b.source(at, [
+        bit(AMBER, 520.0, 1.1, 520.0, 12.0, u, Kind { pull: 620.0, spin: 7.0 })
+        bit(PALE, 380.0, 0.9, 400.0, 9.0, u, Kind { pull: 560.0, spin: 7.0 })
+        bit(SKY, 300.0, 1.2, 600.0, 8.0, u, Kind { pull: 660.0, spin: 7.0 })
+    ], false)
+    b.puff(pieces, landed - 0.02, 0.09)
+}

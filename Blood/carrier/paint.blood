@@ -1,0 +1,430 @@
+/// Draws an arrival at a moment into pixels, without the system's layers: for the small screens in the
+/// settings, and for the tests. It leaves out words, which those screens are too small for.
+namespace carrier
+
+/// The pictures it draws with.
+pub struct Arts {
+    pub photo: Pixels
+    pub birds: Vec<Pixels>
+    /// What the clay or the glass looks like at that moment, as large as the screen.
+    pub guest: Option<Pixels> = Option.None
+}
+
+/// Pictures for a screen that is `wide` by `high` pixels.
+pub fn Arts.small(wide: f64, high: f64) -> Arts {
+    let (w, h) = bird_size(wide.min(high) / 900.0)
+    Arts { photo: sample(240), birds: [bird(dots(w), dots(h), TIPS[0], 1.0), bird(dots(w), dots(h), TIPS[1], 1.0)] }
+}
+
+priv fn dots(side: f64) -> u64 { std.num.max(side.ceil().to_u64(), 1u64) }
+
+/// Takes a point of a piece to a pixel: rows of three, the last for what stands in depth.
+@derive(Copy, Eq, Show)
+struct Way {
+    a: f64 = 1.0
+    b: f64 = 0.0
+    c: f64 = 0.0
+    d: f64 = 0.0
+    e: f64 = 1.0
+    f: f64 = 0.0
+    g: f64 = 0.0
+    h: f64 = 0.0
+    i: f64 = 1.0
+}
+
+/// First `n`, then `m`.
+fn Way.after(m: Way, n: Way) -> Way {
+    Way {
+        a: m.a * n.a + m.b * n.d + m.c * n.g, b: m.a * n.b + m.b * n.e + m.c * n.h, c: m.a * n.c + m.b * n.f + m.c * n.i
+        d: m.d * n.a + m.e * n.d + m.f * n.g, e: m.d * n.b + m.e * n.e + m.f * n.h, f: m.d * n.c + m.e * n.f + m.f * n.i
+        g: m.g * n.a + m.h * n.d + m.i * n.g, h: m.g * n.b + m.h * n.e + m.i * n.h, i: m.g * n.c + m.h * n.f + m.i * n.i
+    }
+}
+
+fn Way.of(m: Way, x: f64, y: f64) -> place.Point {
+    let w = m.g * x + m.h * y + m.i
+    let s = if w.abs() < 0.000001 { 1000000.0 } else { 1.0 / w }
+    pt((m.a * x + m.b * y + m.c) * s, (m.d * x + m.e * y + m.f) * s)
+}
+
+/// The way back, or nothing for a piece seen from its side.
+fn Way.back(m: Way) -> Option<Way> {
+    let (a, b, c) = (m.e * m.i - m.f * m.h, m.c * m.h - m.b * m.i, m.b * m.f - m.c * m.e)
+    let all = m.a * a + m.d * b + m.g * c
+    if all.abs() < 0.0000000001 { return .None }
+    let s = 1.0 / all
+    .Some(Way {
+        a: a * s, b: b * s, c: c * s
+        d: (m.f * m.g - m.d * m.i) * s, e: (m.a * m.i - m.c * m.g) * s, f: (m.c * m.d - m.a * m.f) * s
+        g: (m.d * m.h - m.e * m.g) * s, h: (m.b * m.g - m.a * m.h) * s, i: (m.a * m.e - m.b * m.d) * s
+    })
+}
+
+/// How many pixels a unit is long, on the whole.
+fn Way.scale(m: Way) -> f64 { (m.a * m.e - m.b * m.d).abs().sqrt() / m.i.abs().max(0.000001) }
+
+/// From the inside of a piece to the inside of the one it lies in. It is made larger, turned in the
+/// plane, turned about the upright, and moved, in that order and about its anchor.
+fn Piece.way(p: Piece, t: f64, eye: f64, middle: place.Point) -> Way {
+    let spot = p.spot(t)
+    let scale = p.value(.Scale, t, 1.0)
+    let wide = scale * p.value(.ScaleX, t, 1.0)
+    let (turn, lean) = (p.value(.Turn, t, p.turn), p.value(.TurnY, t, 0.0))
+    let (c, s, cl, sl) = (turn.cos(), turn.sin(), lean.cos(), lean.sin())
+    let (ox, oy) = (p.ax * p.w, p.ay * p.h)
+    let (x, y) = (spot.x + p.value(.ShiftX, t, 0.0), spot.y + p.value(.ShiftY, t, 0.0))
+    // Along the plane before it leans, then the three ways it goes after.
+    let (ax, bx, ay, by) = (c * wide, -s * scale, s * wide, c * scale)
+    let (cx, cy) = (-(ax * ox + bx * oy), -(ay * ox + by * oy))
+    let flat = Way { a: ax * cl, b: bx * cl, c: cx * cl + x, d: ay, e: by, f: cy + y }
+    if eye <= 0.0 { return flat }
+    // What is nearer to the eye is larger, seen from the middle of the piece around it.
+    let (g, h, i) = (ax * sl / eye, bx * sl / eye, 1.0 + cx * sl / eye)
+    Way {
+        a: flat.a + middle.x * (g - 0.0), b: flat.b + middle.x * h, c: flat.c - middle.x + middle.x * i
+        d: flat.d + middle.y * g, e: flat.e + middle.y * h, f: flat.f - middle.y + middle.y * i, g, h, i
+    }
+}
+
+@derive(Copy)
+struct Clip { back: Way, w: f64, h: f64, px: f64 }
+
+struct Canvas { wide: u64, high: u64, rgb: Vec<u8> }
+
+/// What a piece hands on to the ones that lie in it.
+@derive(Copy)
+struct Under { way: Way, alpha: f64, clip: Option<Clip> = Option.None, eye: f64 = 0.0, middle: place.Point = place.Point {} }
+
+/// The scene at a time, `wide` pixels across.
+pub fn paint(s: Scene, t: f64, wide: u64, arts: Arts) -> Pixels {
+    let scale = wide.to_f64() / s.wide
+    let high = std.num.max((s.high * scale).round().to_u64(), 1u64)
+    let c = Canvas { wide, high, rgb: std.Vec.filled(wide * high * 3, 0u8) }
+    let inside: Vec<Vec<u64>> = [[] for _ in 0..s.last + 1]
+    for i in 0..s.pieces.len() { inside[s.pieces[i].parent.to_u64()].push(i) }
+    let top = Under { way: Way { a: scale, e: -scale, f: high.to_f64() }, alpha: 1.0 }
+    for i in inside[0].clone() { c.piece(s, inside, i, t, top, arts) }
+    let rgba = std.Vec.with_capacity<u8>(wide * high * 4)
+    for i in 0..wide * high {
+        rgba.push(c.rgb[i * 3])
+        rgba.push(c.rgb[i * 3 + 1])
+        rgba.push(c.rgb[i * 3 + 2])
+        rgba.push(255u8)
+    }
+    Pixels { wide, high, rgba: move rgba }
+}
+
+fn Canvas.piece(mut c: Canvas, s: Scene, inside: [Vec<u64>], index: u64, t: f64, under: Under, arts: Arts) {
+    let p = s.pieces[index]
+    let alpha = under.alpha * p.opacity_at(t).clamp(0.0, 1.0)
+    if alpha < 0.002 { return }
+    let way = under.way.after(p.way(t, under.eye, under.middle))
+    c.show(p, t, way, alpha, under.clip, arts)
+    let parts = inside[p.id.to_u64()]
+    if parts.is_empty() { return }
+    let clip = if p.clips && way.back() is .Some(back) { Option.Some(Clip { back, w: p.w, h: p.h, px: 1.0 / way.scale().max(0.0001) }) } else { under.clip }
+    let next = Under { way, alpha, clip, eye: p.eye, middle: pt(p.ax * p.w, p.ay * p.h) }
+    if p.shape is .Copies { count, dx, dy, turn, delay } {
+        for i in 0..count {
+            let n = i.to_f64()
+            let (co, si, mx, my) = ((turn * n).cos(), (turn * n).sin(), p.w / 2.0, p.h / 2.0)
+            let moved = Way { a: co, b: -si, c: mx - co * mx + si * my + dx * n, d: si, e: co, f: my - si * mx - co * my + dy * n }
+            for child in parts { c.piece(s, inside, child, t - delay * n, Under { way: way.after(moved), ..next }, arts) }
+        }
+        return
+    }
+    for child in parts { c.piece(s, inside, child, t, next, arts) }
+}
+
+/// The piece itself, without what lies in it.
+fn Canvas.show(mut c: Canvas, p: Piece, t: f64, way: Way, alpha: f64, clip: Option<Clip>, arts: Arts) {
+    if p.fill is .Some(k) {
+        // A whole screen of one ink is drawn so often that it has a short way.
+        if p.corner == 0.0 && way.b == 0.0 && way.d == 0.0 && way.g == 0.0 && clip is .None { c.flat(p, way, k, alpha) } else { c.quad(p, way, clip, Tone.Flat { k, alpha }) }
+    }
+    if p.edge is .Some(k) { c.quad(p, way, clip, Tone.Frame { k, alpha }) }
+    match p.shape {
+        .Picture { art, part, whole } => {
+            if art == .Bird {
+                c.picture(p, way, clip, alpha, arts.birds[if (t / FLAP).floor().to_i64() % 2 == 0 { 0u64 } else { 1u64 }], part)
+            } else { c.picture(p, way, clip, alpha, arts.photo, if whole { filled(part, p.w / p.h.max(0.001), arts.photo) } else { part }) }
+        }
+        .Lines { runs, wide, ink: k, round, dash } => c.lines(runs, p.value(.Drawn, t, p.drawn), wide, k, round, dash, way, alpha, clip)
+        .Ring { inset, wide, ink: k } => c.quad(p, way, clip, Tone.Ring { k, alpha, far: p.w / 2.0 - inset, half: p.value(.Wide, t, wide) / 2.0 })
+        .Glow { inner, mid, outer, middle } => c.quad(p, way, clip, Tone.Glow { inner, mid, outer, middle, alpha })
+        .Slope { inks, across } => if inks.len() > 1 { c.slope(p, way, clip, inks, across, alpha) }
+        .Sparks { bits, over, adds, .. } => c.sparks(p, bits, over, adds, t, way, alpha)
+        .Guest => if arts.guest is .Some(g) { c.picture(p, way, clip, alpha, g, whole()) }
+        _ => {}
+    }
+}
+
+/// The part of a picture that fills a frame, with what hangs over left out.
+priv fn filled(part: place.Rect, frame: f64, picture: Pixels) -> place.Rect {
+    let shape = picture.wide.to_f64() * part.w / (picture.high.to_f64() * part.h).max(1.0)
+    if shape > frame { place.Rect { x: part.x + part.w * (1.0 - frame / shape) / 2.0, w: part.w * frame / shape, ..part } } else { place.Rect { y: part.y + part.h * (1.0 - shape / frame) / 2.0, h: part.h * shape / frame, ..part } }
+}
+
+@derive(Copy)
+enum Tone {
+    Flat { k: Ink, alpha: f64 }
+    Frame { k: Ink, alpha: f64 }
+    Ring { k: Ink, alpha: f64, far: f64, half: f64 }
+    Glow { inner: Ink, mid: Ink, outer: Ink, middle: f64, alpha: f64 }
+}
+
+priv fn within(v: f64, most: u64) -> u64 { v.clamp(0.0, most.to_f64()).to_u64() }
+
+/// The pixels a piece may touch.
+priv fn Canvas.bounds(c: Canvas, way: Way, w: f64, h: f64) -> (u64, u64, u64, u64) {
+    let (left, top, right, low) = (1000000.0f64, 1000000.0f64, -1000000.0f64, -1000000.0f64)
+    for (x, y) in [(0.0f64, 0.0f64), (w, 0.0), (0.0, h), (w, h)] {
+        let q = way.of(x, y)
+        left = left.min(q.x)
+        right = right.max(q.x)
+        top = top.min(q.y)
+        low = low.max(q.y)
+    }
+    (within((left - 1.0).floor(), c.wide), within((top - 1.0).floor(), c.high), within((right + 1.0).ceil(), c.wide), within((low + 1.0).ceil(), c.high))
+}
+
+priv fn Canvas.mix(mut c: Canvas, at: u64, r: f64, g: f64, b: f64, alpha: f64) {
+    if alpha <= 0.0 { return }
+    let a = alpha.min(1.0)
+    let rest = 1.0 - a
+    c.rgb[at] = (r * 255.0 * a + c.rgb[at].to_f64() * rest + 0.5).to_u8()
+    c.rgb[at + 1] = (g * 255.0 * a + c.rgb[at + 1].to_f64() * rest + 0.5).to_u8()
+    c.rgb[at + 2] = (b * 255.0 * a + c.rgb[at + 2].to_f64() * rest + 0.5).to_u8()
+}
+
+/// How much of a pixel lies in a clip.
+priv fn held(clip: Option<Clip>, x: f64, y: f64) -> f64 {
+    let Option.Some(k) = clip else { return 1.0 }
+    let q = k.back.of(x, y)
+    cover(q.x.min(k.w - q.x), k.px) * cover(q.y.min(k.h - q.y), k.px)
+}
+
+/// The share of a pixel `px` units large that lies inside an edge `far` units away.
+priv fn cover(far: f64, px: f64) -> f64 { (far / px + 0.5).clamp(0.0, 1.0) }
+
+priv fn Canvas.flat(mut c: Canvas, p: Piece, way: Way, k: Ink, alpha: f64) {
+    let (from, to) = (way.of(0.0, 0.0), way.of(p.w, p.h))
+    let (x0, x1, y0, y1) = (from.x.min(to.x), from.x.max(to.x), from.y.min(to.y), from.y.max(to.y))
+    let (r, g, b) = (k.red(), k.green(), k.blue())
+    for row in within(y0.floor(), c.high)..within(y1.ceil(), c.high) {
+        let y = row.to_f64()
+        let down = (y1.min(y + 1.0) - y0.max(y)) * k.alpha * alpha
+        for column in within(x0.floor(), c.wide)..within(x1.ceil(), c.wide) {
+            let x = column.to_f64()
+            c.mix((row * c.wide + column) * 3, r, g, b, (x1.min(x + 1.0) - x0.max(x)) * down)
+        }
+    }
+}
+
+priv fn Canvas.quad(mut c: Canvas, p: Piece, way: Way, clip: Option<Clip>, tone: Tone) {
+    let Option.Some(back) = way.back() else { return }
+    let (left, top, right, low) = c.bounds(way, p.w, p.h)
+    let px = 1.0 / way.scale().max(0.0001)
+    // A line thinner than a pixel is drawn a pixel wide and fainter.
+    let (half, thin) = match tone { .Ring { half, .. } => (half.max(px / 2.0), (half * 2.0 / px).min(1.0)), _ => (0.0f64, 1.0f64) }
+    let (mx, my) = (p.w / 2.0, p.h / 2.0)
+    for row in top..low {
+        for column in left..right {
+            let (x, y) = (column.to_f64() + 0.5, row.to_f64() + 0.5)
+            let q = back.of(x, y)
+            let at = (row * c.wide + column) * 3
+            let (dx, dy) = ((q.x - mx).abs(), (q.y - my).abs())
+            match tone {
+                .Flat { k, alpha } => {
+                    let inside = if p.corner > 0.0 {
+                        let (ex, ey) = ((dx - mx + p.corner).max(0.0), (dy - my + p.corner).max(0.0))
+                        cover(p.corner - (ex * ex + ey * ey).sqrt(), px)
+                    } else { cover(mx - dx, px) * cover(my - dy, px) }
+                    if inside > 0.0 { c.mix(at, k.red(), k.green(), k.blue(), k.alpha * alpha * inside * held(clip, x, y)) }
+                }
+                .Frame { k, alpha } => {
+                    let inside = cover(mx - dx, px) * cover(my - dy, px) - cover(mx - 1.0 - dx, px) * cover(my - 1.0 - dy, px)
+                    c.mix(at, k.red(), k.green(), k.blue(), k.alpha * alpha * inside)
+                }
+                .Ring { k, alpha, far, .. } => {
+                    let off = ((dx * dx + dy * dy).sqrt() - far).abs()
+                    if off < half + px { c.mix(at, k.red(), k.green(), k.blue(), k.alpha * alpha * thin * cover(half - off, px)) }
+                }
+                .Glow { inner, mid, outer, middle, alpha } => {
+                    let far = ((dx / mx) * (dx / mx) + (dy / my) * (dy / my)).sqrt()
+                    if far < 1.0 {
+                        let (r, g, b, a) = if far < middle { between(inner, mid, far / middle) } else { between(mid, outer, (far - middle) / (1.0 - middle)) }
+                        c.mix(at, r, g, b, a * alpha)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn Canvas.slope(mut c: Canvas, p: Piece, way: Way, clip: Option<Clip>, inks: [Ink], across: bool, alpha: f64) {
+    let Option.Some(back) = way.back() else { return }
+    let (left, top, right, low) = c.bounds(way, p.w, p.h)
+    let px = 1.0 / way.scale().max(0.0001)
+    let steps = (inks.len() - 1).to_f64()
+    for row in top..low {
+        for column in left..right {
+            let (x, y) = (column.to_f64() + 0.5, row.to_f64() + 0.5)
+            let q = back.of(x, y)
+            let inside = cover(q.x.min(p.w - q.x), px) * cover(q.y.min(p.h - q.y), px)
+            if inside <= 0.0 { continue }
+            let far = (if across { q.x / p.w } else { q.y / p.h }).clamp(0.0, 0.99999) * steps
+            let i = far.to_u64()
+            let (r, g, b, a) = between(inks[i], inks[i + 1], far - i.to_f64())
+            c.mix((row * c.wide + column) * 3, r, g, b, a * alpha * inside * held(clip, x, y))
+        }
+    }
+}
+
+/// `part` of a picture over the whole piece, each side from 0 to 1 and from the bottom left.
+priv fn Canvas.picture(mut c: Canvas, p: Piece, way: Way, clip: Option<Clip>, alpha: f64, from: Pixels, part: place.Rect) {
+    let Option.Some(back) = way.back() else { return }
+    if from.wide == 0 || from.high == 0 { return }
+    let (left, top, right, low) = c.bounds(way, p.w, p.h)
+    let px = 1.0 / way.scale().max(0.0001)
+    let (fw, fh) = (from.wide.to_f64(), from.high.to_f64())
+    for row in top..low {
+        for column in left..right {
+            let (x, y) = (column.to_f64() + 0.5, row.to_f64() + 0.5)
+            let q = back.of(x, y)
+            let inside = cover(q.x.min(p.w - q.x), px) * cover(q.y.min(p.h - q.y), px)
+            if inside <= 0.0 { continue }
+            let sx = ((part.x + part.w * q.x / p.w) * fw - 0.5).clamp(0.0, fw - 1.0)
+            let sy = ((1.0 - part.y - part.h * q.y / p.h) * fh - 0.5).clamp(0.0, fh - 1.0)
+            let (x0, y0) = (sx.to_u64(), sy.to_u64())
+            let (x1, y1) = (std.num.min(x0 + 1, from.wide - 1), std.num.min(y0 + 1, from.high - 1))
+            let (tx, ty) = (sx - x0.to_f64(), sy - y0.to_f64())
+            let (r, g, b, a) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+            for (i, part) in [((y0 * from.wide + x0) * 4, (1.0 - tx) * (1.0 - ty)), ((y0 * from.wide + x1) * 4, tx * (1.0 - ty)), ((y1 * from.wide + x0) * 4, (1.0 - tx) * ty), ((y1 * from.wide + x1) * 4, tx * ty)] {
+                let w = part * from.rgba[i + 3].to_f64()
+                r += w * from.rgba[i].to_f64()
+                g += w * from.rgba[i + 1].to_f64()
+                b += w * from.rgba[i + 2].to_f64()
+                a += w
+            }
+            if a <= 0.0 { continue }
+            let s = 1.0 / (a * 255.0)
+            c.mix((row * c.wide + column) * 3, r * s, g * s, b * s, a / 255.0 * alpha * inside * held(clip, x, y))
+        }
+    }
+}
+
+priv fn Canvas.lines(mut c: Canvas, runs: [Vec<place.Point>], drawn: f64, wide: f64, k: Ink, round: bool, dash: [f64], way: Way, alpha: f64, clip: Option<Clip>) {
+    let scale = way.scale()
+    for run in runs {
+        let all: f64 = 0.0
+        for i in 1..run.len() { all += apart(run[i - 1], run[i]) }
+        let left = all * drawn.clamp(0.0, 1.0)
+        // Where in the pattern of the dashes it is.
+        let (step, rest, on) = (0u64, if dash.is_empty() { all + 1.0 } else { dash[0] }, true)
+        for i in 1..run.len() {
+            let (from, to) = (run[i - 1], run[i])
+            let long = apart(from, to)
+            let gone: f64 = 0.0
+            while gone < long && left > 0.0 {
+                let go = rest.min(long - gone).min(left)
+                if on {
+                    let (a, b) = (gone / long, (gone + go) / long)
+                    c.stroke(way.of(from.x + (to.x - from.x) * a, from.y + (to.y - from.y) * a), way.of(from.x + (to.x - from.x) * b, from.y + (to.y - from.y) * b), wide * scale, k, round, alpha, clip)
+                }
+                gone += go
+                left -= go
+                rest -= go
+                if rest <= 0.000001 {
+                    step += 1
+                    on = !on
+                    rest = if dash.is_empty() { all + 1.0 } else { dash[step % dash.len()].max(0.0001) }
+                }
+            }
+        }
+    }
+}
+
+priv fn apart(a: place.Point, b: place.Point) -> f64 { ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt() }
+
+/// One straight stroke, in pixels.
+priv fn Canvas.stroke(mut c: Canvas, a: place.Point, b: place.Point, wide: f64, k: Ink, round: bool, alpha: f64, clip: Option<Clip>) {
+    let (half, thin) = (wide.max(1.0) / 2.0, wide.min(1.0))
+    let (left, right) = (within((a.x.min(b.x) - half - 1.0).floor(), c.wide), within((a.x.max(b.x) + half + 1.0).ceil(), c.wide))
+    let (top, low) = (within((a.y.min(b.y) - half - 1.0).floor(), c.high), within((a.y.max(b.y) + half + 1.0).ceil(), c.high))
+    let long = apart(a, b)
+    let (ux, uy) = if long > 0.0 { ((b.x - a.x) / long, (b.y - a.y) / long) } else { (1.0f64, 0.0f64) }
+    for row in top..low {
+        for column in left..right {
+            let (x, y) = (column.to_f64() + 0.5 - a.x, row.to_f64() + 0.5 - a.y)
+            let (along, across) = (x * ux + y * uy, (y * ux - x * uy).abs())
+            let inside = if round {
+                let over = (along - long).max(-along).max(0.0)
+                cover(half - (over * over + across * across).sqrt(), 1.0)
+            } else { cover(half - across, 1.0) * (cover(along, 1.0) + cover(long - along, 1.0) - 1.0).max(0.0) }
+            if inside > 0.0 { c.mix((row * c.wide + column) * 3, k.red(), k.green(), k.blue(), k.alpha * alpha * thin * inside * held(clip, column.to_f64() + 0.5, row.to_f64() + 0.5)) }
+        }
+    }
+}
+
+/// A number from 0 to 1 that is always the same for the same spark.
+priv fn chance(seed: u64, which: u64) -> f64 {
+    let n = (seed * 7 + which) % 2147483647
+    for _ in 0..4 {
+        n = (n * 48271 + 11) % 2147483647
+        n = n ^ (n >> 13) ^ (n >> 5)
+    }
+    (n % 100000).to_f64() / 100000.0
+}
+
+/// Half the range to either side.
+priv fn spread(seed: u64, which: u64, range: f64) -> f64 { (chance(seed, which) - 0.5) * range }
+
+priv const STEP: f64 = 1.0 / 60.0
+
+/// Every spark flies by itself from where and when it was made, so a moment can be drawn without those before.
+priv fn Canvas.sparks(mut c: Canvas, p: Piece, bits: [Bit], over: bool, adds: bool, t: f64, way: Way, alpha: f64) {
+    if t <= 0.0 { return }
+    let scale = way.scale()
+    let born: Vec<f64> = [p.value(.Birth, i.to_f64() * STEP, 0.0) for i in 0..(t / STEP).to_u64() + 1]
+    for which in 0..bits.len() {
+        let bit = bits[which]
+        let (due, count) = (0.0f64, 0u64)
+        let oldest = bit.life + bit.life_range
+        for i in 0..born.len() {
+            due += bit.rate * born[i] * STEP
+            while due >= 1.0 {
+                due -= 1.0
+                count += 1
+                let seed = (p.id.to_u64() * 8 + which) * 100003 + count
+                let age = t - i.to_f64() * STEP
+                if age > oldest { continue }
+                if age > bit.life + spread(seed, 1, bit.life_range) { continue }
+                let (side, strength) = ((bit.size + spread(seed, 2, bit.size_range) + bit.growth * age) * bit.art.side().to_f64() * scale, bit.ink.alpha - bit.fade * age)
+                if side <= 0.1 || strength <= 0.0 { continue }
+                let from = if over { pt(chance(seed, 3) * p.w, chance(seed, 4) * p.h) } else { p.source_at(i.to_f64() * STEP) }
+                let (speed, toward) = (bit.speed + spread(seed, 5, bit.speed_range), bit.toward + spread(seed, 6, bit.spread))
+                let q = way.of(from.x + speed * toward.cos() * age, from.y + speed * toward.sin() * age - bit.pull * age * age / 2.0)
+                c.spark(q, side / 2.0, bit.art, bit.ink, strength.min(1.0) * alpha, adds)
+            }
+        }
+    }
+}
+
+priv fn Canvas.spark(mut c: Canvas, q: place.Point, far: f64, art: Art, k: Ink, alpha: f64, adds: bool) {
+    // One that is smaller than a pixel still gives its light to one.
+    let (reach, share) = (far.max(0.75), (far / 0.75).min(1.0))
+    for row in within((q.y - reach).floor(), c.high)..within((q.y + reach).ceil(), c.high) {
+        for column in within((q.x - reach).floor(), c.wide)..within((q.x + reach).ceil(), c.wide) {
+            let (dx, dy) = (column.to_f64() + 0.5 - q.x, row.to_f64() + 0.5 - q.y)
+            let a = art.light((dx * dx + dy * dy).sqrt() / reach) * alpha * share * share
+            if a <= 0.0 { continue }
+            let at = (row * c.wide + column) * 3
+            if adds {
+                c.rgb[at] = (c.rgb[at].to_f64() + k.red() * 255.0 * a).min(255.0).to_u8()
+                c.rgb[at + 1] = (c.rgb[at + 1].to_f64() + k.green() * 255.0 * a).min(255.0).to_u8()
+                c.rgb[at + 2] = (c.rgb[at + 2].to_f64() + k.blue() * 255.0 * a).min(255.0).to_u8()
+            } else { c.mix(at, k.red(), k.green(), k.blue(), a) }
+        }
+    }
+}

@@ -1,0 +1,154 @@
+/// The helper Perch Listen: started, asked, listened to and ended. What it is told and what it says is
+/// decided in `dictate`; here it only goes through the pipes.
+///
+/// A worker listens only while an answer is owed, and sleeps until something comes.
+namespace dictate_mac
+
+/// The helper that runs, as the loop counts them. 0 and `None` when there is none.
+struct Mouth {
+    number: u64 = 0
+    child: Option<mac_system.Child> = Option.None
+    /// An answer is owed.
+    wanted: bool = false
+    /// A worker listens. It goes on for as long as `wanted` says.
+    heard: bool = false
+    /// Perch ends. No helper starts any more.
+    closed: bool = false
+}
+
+/// So long a worker sleeps at most before it looks whether it is still wanted, in milliseconds.
+priv const SLEEP: i32 = 250
+/// And while there is no helper yet, in microseconds.
+priv const BEFORE: u32 = 10_000
+
+pub layer HelperWork = {
+    mac_system.Tasks, mac_system.Basic, mac_system.Sockets, mac_input.Threads, mac.Pipe, mac.Class, objc.Runtime, mac_windows.Ax, std.sys.Fs
+}
+
+/// Where the helper lies in the bundle of Perch.
+fn helper_in(bundle: str) -> str { "${bundle}/Contents/Helpers/PerchListen" }
+
+/// Whether a program lies there that can be started.
+fn is_program(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return false }
+    st.kind == .File && st.mode & 0o111 != 0
+}
+
+/// Starts the helper. What went wrong comes back.
+fn start_helper(mouth: u64, number: u64, program: str) -> Option<dictate.Msg> needs { HelperWork } {
+    let _ = end_helper(mouth, { _ => true })
+    if !is_program(program) { return .Some(.HelperBroken { child: number, why: dictate.HELPER_MISSING }) }
+    match mac_system.start_child(mac_system.Start { program: program.clone(), feed: true, answers: true }) {
+        .Ok { value } => {
+            let kept = held<Mouth, bool>(mouth) { mut m =>
+                if !m.closed { m.number = number; m.child = .Some(value) }
+                !m.closed
+            } ?? false
+            if !kept { value.stop(); value.end() }
+            .None
+        }
+        .Err { error } => .Some(.HelperBroken { child: number, why: dictate.not_started(error) })
+    }
+}
+
+/// Ends the helper when it is the right one.
+fn end_helper(mouth: u64, is_it: |u64| -> bool) -> bool needs { HelperWork } {
+    let gone = held<Mouth, Option<mac_system.Child>>(mouth) { mut m =>
+        if is_it(m.number) { m.number = 0; std.mem.replace(mut m.child, .None) } else { .None }
+    } ?? .None
+    let .Some(child) = gone else { return false }
+    child.stop()
+    child.end()
+    true
+}
+
+/// How a request went.
+@derive(Copy, Eq, Show)
+enum Told { Heard, Deaf, Gone }
+
+/// Tells the helper one line.
+fn tell_helper(mouth: u64, number: u64, line: str) -> Option<dictate.Msg> needs { HelperWork } {
+    let told = held<Mouth, Told>(mouth) { mut m =>
+        let .Some(child) = m.child else { return .Gone }
+        if m.number != number || !child.runs() { return .Gone }
+        if child.tell(std.bytes.of_str(line)) { .Heard } else { .Deaf }
+    } ?? .Gone
+    match told {
+        .Heard => .None
+        .Deaf => .Some(.HelperBroken { child: number, why: dictate.HELPER_DEAF })
+        .Gone => {
+            let _ = end_helper(mouth, { n => n == number })
+            .Some(.HelperWasGone { child: number })
+        }
+    }
+}
+
+/// An answer is owed from now on, or no longer. True when a worker has to be sent.
+fn want_answers(mouth: u64, wanted: bool) -> bool needs { mac_input.Threads } {
+    held<Mouth, bool>(mouth) { mut m =>
+        let first = wanted && !m.heard && !m.closed
+        m.wanted = wanted
+        if first { m.heard = true }
+        first
+    } ?? false
+}
+
+/// What the worker that listens does next.
+@derive(Copy, Eq, Show)
+enum Next {
+    Go
+    /// There is no helper yet, or its last answer has come and the next one is to be started.
+    Wait
+    Sleep { fd: i32 }
+}
+
+fn next_of(mouth: u64, fd: |mac_system.Child| -> i32) -> Next needs { mac_input.Threads } {
+    held<Mouth, Next>(mouth) { mut m =>
+        if !m.wanted || m.closed { m.heard = false; .Go }
+        else if m.child is .Some(child) { .Sleep { fd: fd(child) } } else { .Wait }
+    } ?? .Go
+}
+
+/// Listens to the helper until no answer is owed any more, also to one that comes after it. `tell` gets
+/// what it says, and that it is gone.
+fn listen(mouth: u64, tell: |move dictate.Msg|) needs { HelperWork } {
+    loop {
+        match next_of(mouth, { child => child.answers_fd() }) {
+            .Go => return
+            .Wait => { let _ = mac_input.Threads.rest(BEFORE) }
+            .Sleep { fd } => if is_said(fd) { pass_on(mouth, tell) }
+        }
+    }
+}
+
+priv const TO_READ: i16 = 1
+
+/// Waits for a word. Also true when the other side is gone, which the reading finds out.
+priv fn is_said(fd: i32) -> bool needs { mac_system.Sockets, mac_input.Threads } {
+    let slots: Vec<mac_system.Slot> = [mac_system.Slot { fd, wanted: TO_READ }]
+    let n = mac_system.Sockets.wait(mut slots, 1, SLEEP)
+    // A helper that was ended in this moment leaves a number that says nothing.
+    if n != 0 && slots[0].got & TO_READ == 0 { let _ = mac_input.Threads.rest(BEFORE) }
+    n != 0
+}
+
+/// What was read from a helper.
+struct Piece { child: u64, bytes: Option<Vec<u8>> }
+
+priv fn pass_on(mouth: u64, tell: |move dictate.Msg|) needs { HelperWork } {
+    // Read and told apart: whoever ends the helper does not wait for the loop.
+    let .Some(.Some(piece)) = held<Mouth, Option<Piece>>(mouth, { mut m => match m.child { .Some(c) => .Some(Piece { child: m.number, bytes: c.hear() }), .None => .None } }) else { return }
+    match piece.bytes {
+        .Some(bytes) => if !bytes.is_empty() { tell(.HelperSaid { child: piece.child, bytes: bytes.clone(), trusted: mac_windows.is_trusted() }) }
+        .None => {
+            let _ = end_helper(mouth, { n => n == piece.child })
+            tell(.HelperGone { child: piece.child })
+        }
+    }
+}
+
+/// Perch ends, and the helper with it.
+fn close_mouth(mouth: u64) needs { HelperWork } {
+    let _ = held<Mouth, ()>(mouth, { mut m => m.closed = true })
+    let _ = end_helper(mouth, { _ => true })
+}

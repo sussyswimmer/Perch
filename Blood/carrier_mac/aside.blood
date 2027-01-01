@@ -1,0 +1,90 @@
+/// What is drawn by the graphics chip for the clay and the glass, on a background queue of macOS: the
+/// loop has no time for it, and a worker may not use all that it takes. A note brings the answer.
+namespace carrier_mac
+
+pub extern service Aside { @c_symbol("perch_carrier_aside") fn body() -> std.ffi.CFn<fn(u64) -> ()> }
+
+/// What the drawing needs, given to it where it runs.
+pub layer Drawn = {
+    mac_views.Clays, mac_views.ClayViews, mac_views.Drawing, mac_views.Metals, mac_views.Pixels, mac_views.Memory, mac_views.Layers
+    mac_screen.Cg, mac.Loader, mac.Class, mac.Value, mac.Text, mac.Pool, mac.Pipe, objc.Runtime
+}
+
+/// What the clay and the glass are made with. Made once, and kept as long as Perch runs.
+@derive(Copy, Eq, Show)
+pub struct Tools {
+    gpu: Option<mac_views.Gpu> = Option.None
+    clay: Option<mac_views.ClayKit> = Option.None
+    /// The drawn sky, for the small screens: a picture of Core Graphics.
+    sky: i64 = 0
+}
+
+/// What is to be drawn: the tools themselves, or one moment of the glass on the small screen.
+@derive(Copy, Eq, Show)
+enum Wish { Tools, Glass { into: Into, at: f64, tools: Tools } }
+
+struct Order { wish: Wish, door: mac.Door }
+
+/// A moment of the glass. Its pixels are empty when it could not be drawn.
+struct Moment { into: Into, at: f64, pixels: carrier.Pixels }
+
+/// Passes it to the queue. False when that cannot be.
+fn draw_aside(wish: Wish, door: mac.Door) -> bool needs { mac.Queue, Aside } {
+    let number = std.hot.try_box_new_shared<Order>(Order { wish, door }) catch { _ => 0u64 }
+    if number == 0 { return false }
+    mac.Queue.run(mac.Queue.global(0, 0), number, Aside.body())
+    true
+}
+
+@c_fn("perch_carrier_aside")
+pub fn drawn_aside(number: u64) {
+    provide { Drawn } {
+        let .Some(order) = std.hot.try_box_into_inner<Order>(number) else { return }
+        match order.wish {
+            .Tools => {
+                let box = std.hot.try_box_new_shared<Tools>(made_tools()) catch { _ => 0u64 }
+                if !order.door.knock(TOOLS, box.to_i64()) { let _ = std.hot.try_box_drop<Tools>(box) }
+            }
+            .Glass { into, at, tools } => {
+                let box = std.hot.try_box_new_shared<Moment>(Moment { into, at, pixels: tools.glass(at, wide_of(into)) ?? carrier.Pixels { wide: 0, high: 0, rgba: [] } }) catch { _ => 0u64 }
+                if !order.door.knock(GLASS, box.to_i64()) { let _ = std.hot.try_box_drop<Moment>(box) }
+            }
+        }
+    }
+}
+
+/// The graphics chip with all that is compiled for it, and the clay, which takes a second the first time.
+priv fn made_tools() -> Tools needs { Drawn } {
+    let gpu = mac_views.gpu()
+    Tools { gpu, clay: if gpu is .Some(g) { mac_views.clay_kit(g) } else { Option.None }, sky: held_picture(carrier.sample()) }
+}
+
+fn stage_of(style: carrier.Style, r: carrier.Room) -> mac_views.Stage {
+    let (notch, rest) = (r.notch(), r.rest())
+    let (card_width, card_height) = r.card()
+    mac_views.Stage {
+        width: r.wide, height: r.high, u: r.u, notch_x: notch.x, notch_y: notch.y, rest_x: rest.x, rest_y: rest.y
+        card_width, card_height, edge: r.edge(), leave: r.leave(style)
+    }
+}
+
+/// One moment of the glass on the small screen.
+priv fn Tools.glass(t: Tools, at: f64, wide: u64) -> Option<carrier.Pixels> needs { Drawn } {
+    let .Some(g) = t.gpu else { return .None }
+    if t.sky == 0 { return .None }
+    let room = carrier.Room.small(carrier.STAND_WIDE, carrier.STAND_HIGH)
+    let .Some(made) = mac_views.glass_picture(stage_of(.Glass, room), .Held(t.sky), g, at, wide.to_f64() / room.wide) else { return .None }
+    let (width, height, bytes) = made
+    .Some(carrier.Pixels { wide: width, high: height, rgba: straight(bytes) })
+}
+
+/// Blue, green, red and alpha, multiplied by alpha, as red, green, blue and alpha that are not.
+fn straight(bytes: [u8]) -> Vec<u8> {
+    let out = std.Vec.with_capacity<u8>(bytes.len())
+    for i in 0..bytes.len() / 4 {
+        let a = bytes[i * 4 + 3].to_u32()
+        for k in [2u64, 1, 0] { out.push(if a == 0 { 0u8 } else { std.num.min((bytes[i * 4 + k].to_u32() * 255 + a / 2) / a, 255u32).to_u8() }) }
+        out.push(a.to_u8())
+    }
+    out
+}

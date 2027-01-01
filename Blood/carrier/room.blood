@@ -1,0 +1,322 @@
+/// What every arrival starts from: the dimmed screen, the card with the picture on it, the words, and
+/// where things are. And the parts that more than one of them has.
+namespace carrier
+
+/// How far off the eye is that sees depth, in units.
+const DEPTH: f64 = 900.0
+
+/// The shape of the drawn picture that stands for one of the phone's.
+pub const SAMPLE_ASPECT: f64 = 1.3333333333333333
+
+@derive(Copy, Eq, Show)
+pub struct Room {
+    pub wide: f64
+    pub high: f64
+    /// One nine-hundredth of the shorter side of the screen. Every size is a multiple of it.
+    pub u: f64
+    /// The width of the picture against its height.
+    pub aspect: f64
+    /// How many pictures are on the way, this one among them.
+    pub count: i64 = 1
+    /// From the top of the screen to the middle of the notch.
+    pub drop: f64
+    /// The person wants less motion, so the picture only comes and goes.
+    pub still: bool = false
+    /// Stands the whole on a plain screen, for the settings.
+    pub backdrop: bool = false
+}
+
+pub fn Room.new(wide: f64, high: f64, drop: f64, aspect: f64 = SAMPLE_ASPECT, count: i64 = 1, still: bool = false, backdrop: bool = false) -> Room {
+    Room { wide, high, u: wide.min(high) / 900.0, aspect, count: std.num.max(count, 1), drop, still, backdrop }
+}
+
+/// The room of a small screen in the settings.
+pub fn Room.small(wide: f64, high: f64, still: bool = false) -> Room { Room.new(wide, high, high * NOTCH_HIGH / 2.0, SAMPLE_ASPECT, 1, still, true) }
+
+/// How much of a small screen its notch takes.
+pub const NOTCH_WIDE: f64 = 0.16
+pub const NOTCH_HIGH: f64 = 0.055
+
+/// Seconds until the arrival is over.
+pub fn Room.length(r: Room, style: Style) -> f64 { if r.still { PLAIN_LENGTH } else { style.length() } }
+
+/// The length of the arrival without motion.
+pub const PLAIN_LENGTH: f64 = 3.2
+
+/// When the picture is let go, a second before the end.
+pub fn Room.leave(r: Room, style: Style) -> f64 { if r.still { 2.3 } else { style.length() - 1.0 } }
+
+/// The white edge of the card.
+pub fn Room.edge(r: Room) -> f64 { 7.0 * r.u }
+
+pub fn Room.card(r: Room) -> (f64, f64) {
+    let longest = 330.0 * r.u
+    let (w, h) = if r.aspect >= 1.0 { (longest, (longest / r.aspect).max(110.0 * r.u)) } else { ((longest * r.aspect).max(110.0 * r.u), longest) }
+    (w + 2.0 * r.edge(), h + 2.0 * r.edge())
+}
+
+/// The middle of the notch.
+pub fn Room.notch(r: Room) -> place.Point { pt(r.wide / 2.0, r.high - r.drop) }
+
+/// The middle of the card while it is held up.
+pub fn Room.rest(r: Room) -> place.Point { pt(r.wide / 2.0, r.high / 2.0 + 14.0 * r.u) }
+
+pub fn Room.words(r: Room) -> str { if r.count == 1 { "1 PICTURE FROM YOUR PHONE" } else { "${r.count} PICTURES FROM YOUR PHONE" } }
+
+/// A scene while it is put together.
+struct Set { s: Scene, r: Room, leave: f64, card: u32 = 0, caption: u32 = 0, root: u32 = 0 }
+
+fn whole() -> place.Rect { place.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }
+
+/// The layers of an arrival. Times are seconds from the moment the picture is whole on this Mac.
+pub fn arrival(style: Style, r: Room) -> Scene {
+    let s = staged(style, r)
+    if !r.backdrop { return s }
+    // The small screen has a notch, over everything, with the corners below rounded.
+    let (w, h) = (r.wide * NOTCH_WIDE, r.high * NOTCH_HIGH)
+    let corner = h * 0.45
+    let _ = s.add(Piece { x: r.wide / 2.0, y: r.high + corner, w, h: h + corner, ay: 1.0, corner, fill: .Some(ink(0x000000)) })
+    s
+}
+
+priv fn staged(style: Style, r: Room) -> Scene {
+    let b = Set { s: Scene { wide: r.wide, high: r.high }, r, leave: r.leave(style) }
+    if r.backdrop { let _ = b.screen(0, .Some(ink(STAND_IN))) }
+    // The screen dims a little, so the arrival reads over any window.
+    let veil = b.screen(0, .Some(ink(0x000000)), 0.0)
+    b.s.key(veil, .Opacity, [0.0, 0.38], 0.0, 0.35)
+    b.s.key(veil, .Opacity, [0.38, 0.0], b.leave + 0.3, 0.6, [], .Out, .After)
+    if r.still {
+        b.plain()
+        return b.s
+    }
+    if style == .Courier {
+        b.courier()
+        return b.s
+    }
+    // All of it lies in one piece, so that a hard landing can shake it all at once.
+    b.root = b.screen(0)
+    match style {
+        .Signal => b.signal()
+        .Comet => b.comet()
+        .Clay => {
+            b.add(b.sheet(.Guest))
+            b.say(b.r.rest().y - b.r.card().1 / 2.0 - 10.0 * r.u, CLAY_HELD)
+        }
+        .Glass => {
+            b.add(b.sheet(.Guest))
+            b.say(b.r.rest().y - b.r.card().1 / 2.0, GLASS_HELD)
+        }
+        .Courier => {}
+    }
+    b.s
+}
+
+/// From when on the clay and the glass hold the picture up.
+pub const CLAY_HELD: f64 = 2.32
+pub const GLASS_HELD: f64 = 1.75
+
+fn Set.add(mut b: Set, move p: Piece) -> u32 { b.s.add(move p) }
+
+/// A piece as large as the screen.
+fn Set.sheet(b: Set, move shape: Shape) -> Piece {
+    Piece { parent: b.root, shape: move shape, x: b.r.wide / 2.0, y: b.r.high / 2.0, w: b.r.wide, h: b.r.high }
+}
+
+fn Set.screen(mut b: Set, parent: u32, fill: Option<Ink> = .None, opacity: f64 = 1.0) -> u32 {
+    let p = b.sheet(.Plain)
+    p.parent = parent
+    p.fill = fill
+    p.opacity = opacity
+    b.add(move p)
+}
+
+/// The card: the picture in a white edge, hung by a point of it. More pictures on the way show as sheets
+/// behind the first.
+fn Set.hang(mut b: Set, at: place.Point, ay: f64, parent: u32, opacity: f64 = 1.0) {
+    let (w, h) = b.r.card()
+    let edge = b.r.edge()
+    b.card = b.add(Piece { parent, x: at.x, y: at.y, w, h, ay, opacity })
+    let sheet = Piece { parent: b.card, x: w / 2.0, y: h / 2.0, w, h }
+    if b.r.count > 1 {
+        for turn in [0.075f64, -0.05] { let _ = b.add(Piece { fill: .Some(ink(0xD9D9D9)), edge: .Some(ink(0x000000, 0.14)), turn, ..sheet.clone() }) }
+    }
+    let _ = b.add(Piece { fill: .Some(ink(0xFFFFFF)), ..sheet.clone() })
+    let _ = b.add(Piece { shape: .Picture { art: .Photo, part: whole(), whole: true }, clips: true, w: w - 2.0 * edge, h: h - 2.0 * edge, ..move sheet })
+}
+
+/// The words, with their middle at `y`. On the small screens in the settings they would be a smudge.
+fn Set.write(mut b: Set, y: f64) {
+    let u = b.r.u
+    b.caption = b.add(Piece { parent: b.root, shape: .Words { text: if u < 0.4 { "" } else { b.r.words() }, size: 15.0 * u }, x: b.r.wide / 2.0, y, w: 780.0 * u, h: 24.0 * u, opacity: 0.0 })
+}
+
+/// No flight: the picture shows in the middle, then fades.
+fn Set.plain(mut b: Set) {
+    let (_, h) = b.r.card()
+    let top = pt(b.r.wide / 2.0, b.r.high / 2.0 + h / 2.0)
+    b.hang(top, 1.0, 0, 0.0)
+    b.write(top.y - h - 30.0 * b.r.u)
+    for id in [b.card, b.caption] {
+        b.s.key(id, .Opacity, [0.0, 1.0], 0.1, 0.3)
+        b.s.key(id, .Opacity, [1.0, 0.0], b.leave, 0.4, [], .Out, .After)
+    }
+}
+
+/// The words come up once the card is held, under `y`, and go as it leaves.
+fn Set.say(mut b: Set, y: f64, landed: f64) {
+    b.write(y - 36.0 * b.r.u)
+    b.speak(landed)
+}
+
+fn Set.speak(mut b: Set, landed: f64) {
+    b.s.key(b.caption, .Opacity, [0.0, 1.0], landed + 0.05, 0.25)
+    b.s.key(b.caption, .ShiftY, [-8.0 * b.r.u, 0.0], landed + 0.05, 0.3)
+    b.s.key(b.caption, .Opacity, [1.0, 0.0], b.leave - 0.05, 0.2, [], .Out, .After)
+}
+
+/// For a card that turns about its middle: held up at rest with the words under it, then into the notch.
+fn Set.settle(mut b: Set, landed: f64) {
+    let (u, rest) = (b.r.u, b.r.rest())
+    b.say(rest.y - b.r.card().1 / 2.0, landed)
+    b.s.key(b.card, .ShiftY, [0.0, 6.0 * u, 0.0, -4.0 * u, 0.0], landed, b.leave - landed, [], .Both)
+    b.swallow(rest)
+    let notch = b.r.notch()
+    b.ripple(notch, 70.0 * u, AMBER, b.leave + 0.52, 1.5)
+    let _ = b.burst(notch, 9.0, (14.0 * u, 90.0 * u), 7.0 * u, PALE, b.leave + 0.54, 0.35)
+}
+
+/// The card goes up into the notch from where it was held.
+fn Set.swallow(mut b: Set, held: place.Point) {
+    b.s.lead(b.card, .Place, [held, pt(held.x, held.y - 26.0 * b.r.u), b.r.notch()], b.leave, 0.6, [0.0, 0.28, 1.0], .In, .After)
+    b.s.key(b.card, .Scale, [1.0, 1.03, 0.04], b.leave, 0.6, [0.0, 0.28, 1.0], .In, .After)
+    b.s.key(b.card, .Opacity, [1.0, 1.0, 0.0], b.leave, 0.6, [0.0, 0.8, 1.0], .Out, .After)
+}
+
+/// A thin ring that runs out from a point.
+fn Set.ripple(mut b: Set, at: place.Point, radius: f64, hex: u32, begins: f64, scale: f64) {
+    let id = b.add(Piece { parent: b.root, shape: .Ring { inset: 4.0 * b.r.u, wide: 3.0 * b.r.u, ink: ink(hex) }, x: at.x, y: at.y, w: radius * 2.0, h: radius * 2.0, opacity: 0.0 })
+    b.s.key(id, .Opacity, [0.0, 0.9, 0.0], begins, 0.65, [0.0, 0.15, 1.0])
+    b.s.key(id, .Scale, [0.25, scale], begins, 0.65)
+}
+
+/// A thick ring of light that thins as it runs out.
+fn Set.shock(mut b: Set, at: place.Point, hex: u32, begins: f64, radius: f64) {
+    let id = b.add(Piece { parent: b.root, shape: .Ring { inset: radius * 0.1, wide: radius * 0.16, ink: ink(hex, 0.5) }, x: at.x, y: at.y, w: radius * 2.0, h: radius * 2.0, opacity: 0.0 })
+    b.s.key(id, .Opacity, [0.0, 1.0, 0.0], begins, 0.6, [0.0, 0.1, 1.0])
+    b.s.key(id, .Scale, [0.08, 1.0], begins, 0.6)
+    b.s.key(id, .Wide, [radius * 0.16, radius * 0.01], begins, 0.6)
+}
+
+/// Beams of light that fan out from a point and turn a little.
+fn Set.rays(mut b: Set, at: place.Point, count: i64, near: f64, length: f64, hex: u32, begins: f64, lasting: f64) {
+    let side = (near + length) * 2.0
+    let fan = b.add(Piece { parent: b.root, shape: .Copies { count, dx: 0.0, dy: 0.0, turn: TURN / count.to_f64(), delay: 0.0 }, x: at.x, y: at.y, w: side, h: side, opacity: 0.0 })
+    let beam = b.add(Piece { parent: fan, shape: .Slope { inks: [ink(hex, 0.9), ink(hex, 0.0)], across: true }, x: side / 2.0 + near, y: side / 2.0, w: length, h: 6.0 * b.r.u, ax: 0.0 })
+    b.s.key(fan, .Opacity, [0.0, 1.0, 0.0], begins, lasting, [0.0, 0.15, 1.0])
+    b.s.key(fan, .Turn, [0.0, 0.5], begins, lasting, [], .Even)
+    b.s.key(beam, .ScaleX, [0.2, 1.0], begins, lasting * 0.5)
+}
+
+/// The whole screen lights up for a moment. Once in an arrival at most, and never fully white.
+fn Set.flash(mut b: Set, begins: f64, strength: f64) {
+    let id = b.screen(b.root, .Some(ink(PALE)), 0.0)
+    b.s.key(id, .Opacity, [0.0, strength, 0.0], begins, 0.32, [0.0, 0.2, 1.0])
+}
+
+/// A soft light, brightest in its middle.
+fn Set.light(mut b: Set, at: place.Point, side: f64, inner: u32, outer: u32, strength: f64 = 0.7, half: f64 = 0.28) -> u32 {
+    b.add(Piece { parent: b.root, shape: .Glow { inner: ink(inner, strength), mid: ink(outer, half), outer: ink(outer, 0.0), middle: 0.45 }, x: at.x, y: at.y, w: side, h: side, opacity: 0.0 })
+}
+
+/// What a lens makes of a bright light: a core, a long streak across and a short one up.
+fn Set.flare(mut b: Set, at: place.Point, hex: u32, begins: f64, size: f64) {
+    let u = b.r.u * size
+    for (w, h, strength) in [(1500.0 * u, 12.0 * u, 0.9f64), (12.0 * u, 420.0 * u, 0.7)] {
+        let id = b.add(Piece { parent: b.root, shape: .Glow { inner: ink(0xFFFFFF, strength), mid: ink(hex, strength * 0.6), outer: ink(hex, 0.0), middle: 0.25 }, x: at.x, y: at.y, w, h, opacity: 0.0 })
+        b.s.key(id, .Opacity, [0.0, 1.0, 0.0], begins, 0.55, [0.0, 0.12, 1.0])
+        b.s.key(id, .Scale, [0.15, 1.0, 0.6], begins, 0.55, [0.0, 0.2, 1.0])
+    }
+    let core = b.light(at, 260.0 * u, 0xFFFFFF, hex)
+    b.s.key(core, .Opacity, [0.0, 1.0, 0.0], begins, 0.55, [0.0, 0.12, 1.0])
+    b.s.key(core, .Scale, [0.3, 1.2, 0.8], begins, 0.55, [0.0, 0.2, 1.0])
+}
+
+/// The whole scene jolts, less and less. It adds to whatever else moves and leaves nothing behind.
+fn Set.shake(mut b: Set, begins: f64, strength: f64, lasting: f64) {
+    let steps = std.num.max(8, (lasting * 28.0).to_i64())
+    for (path, share, offset) in [(Path.ShiftX, 1.0f64, 0i64), (Path.ShiftY, 0.6, 1)] {
+        let values: Vec<place.Point> = []
+        for step in 0..steps + 1 {
+            let fade = 1.0 - step.to_f64() / steps.to_f64()
+            let side = if (step + offset) % 2 == 0 { 1.0 } else { -1.0 }
+            let x = if step == 0 || step == steps { 0.0 } else { side * strength * b.r.u * fade * fade * share * (0.7 + 0.1 * ((step * 7) % 4).to_f64()) }
+            values.push(pt(x, 0.0))
+        }
+        b.s.give(b.root, Track { path, values, at: begins, length: lasting, ease: .Even, hold: .Never, adds: true })
+    }
+}
+
+// Sparks.
+
+/// How a kind of spark differs from the plain one. Sizes and speeds are in units.
+struct Kind { art: Art = .Spark, alpha: f64 = 1.0, pull: f64 = 0.0, spin: f64 = 0.0, toward: f64 = 0.0, spread: f64 = TURN }
+
+fn bit(hex: u32, rate: f64, life: f64, speed: f64, side: f64, u: f64, kind: Kind = Kind {}) -> Bit {
+    let size = side * u / 32.0
+    Bit {
+        art: kind.art, ink: ink(hex, kind.alpha), rate, life, life_range: life * 0.35, speed: speed * u, speed_range: speed * u * 0.55
+        toward: kind.toward, spread: kind.spread, size, size_range: size * 0.45, growth: -size / life * 0.6, fade: kind.alpha / life
+        pull: kind.pull * u, spin: kind.spin
+    }
+}
+
+/// A puff of smoke: soft, slow, and larger as it thins.
+fn smoke(hex: u32, alpha: f64, rate: f64, life: f64, speed: f64, side: f64, u: f64) -> Bit {
+    let b = bit(hex, rate, life, speed, side, u, Kind { art: .Disc, alpha })
+    let size = b.size * 0.5
+    Bit { size, size_range: size * 0.3, growth: size / life * 2.2, ..b }
+}
+
+/// A source of sparks. It makes none until its birth rate is raised. `cover` is what it stays behind.
+fn Set.source(mut b: Set, at: place.Point, move bits: Vec<Bit>, adds: bool = true, over: bool = false, cover: u32 = 0) -> u32 {
+    let p = b.sheet(.Sparks { bits: move bits, x: at.x, y: at.y, over, adds })
+    if cover == 0 { b.add(move p) } else { b.s.slip(move p, cover) }
+}
+
+/// The source throws its sparks for a moment.
+fn Set.puff(mut b: Set, id: u32, begins: f64, lasting: f64) {
+    b.s.key(id, .Birth, [0.0, 1.0, 1.0, 0.0], begins, lasting, [0.0, 0.02, 0.98, 1.0], .Even)
+}
+
+/// Sparks thrown out from a point, from one distance to another in the time given.
+fn Set.burst(mut b: Set, at: place.Point, count: f64, reach: (f64, f64), dot: f64, hex: u32, begins: f64, lasting: f64 = 0.5) -> u32 {
+    let u = b.r.u.max(0.0001)
+    let speed = (reach.1 - reach.0) / lasting.max(0.1) / u
+    let id = b.source(at, [
+        bit(hex, count * 50.0, lasting * 1.3, speed, dot / u * 1.4, b.r.u, Kind { pull: 260.0 })
+        bit(0xFFFFFF, count * 20.0, lasting, speed * 0.7, dot / u, b.r.u, Kind { pull: 180.0 })
+    ])
+    b.puff(id, begins, 0.06)
+    id
+}
+
+/// Sparks that hang in the air and sink slowly after something hits.
+fn Set.embers(mut b: Set, at: place.Point, hex: u32, begins: f64, lasting: f64, cover: u32 = 0) {
+    let u = b.r.u
+    let id = b.source(at, [
+        bit(hex, 70.0, 1.7, 150.0, 6.0, u, Kind { pull: 110.0, spin: 2.0 })
+        bit(hex, 30.0, 1.4, 110.0, 16.0, u, Kind { art: .Disc, alpha: 0.5, pull: 80.0 })
+    ], true, false, cover)
+    b.puff(id, begins, lasting)
+}
+
+/// Small stars over the whole screen that sink.
+fn Set.stars(mut b: Set, ends: f64, falling: f64) {
+    let u = b.r.u
+    let id = b.source(pt(b.r.wide / 2.0, b.r.high / 2.0), [
+        bit(PALE, 60.0, 1.3, 0.0, 5.0, u, Kind { alpha: 0.8, pull: falling * 1.5 })
+        bit(SKY, 24.0, 1.6, 0.0, 7.0, u, Kind { alpha: 0.8, pull: falling * 0.8 })
+    ], false, true)
+    b.s.key(id, .Birth, [0.0, 1.0, 1.0, 0.0], 0.0, ends, [0.0, 0.05, 0.95, 1.0], .Even)
+}

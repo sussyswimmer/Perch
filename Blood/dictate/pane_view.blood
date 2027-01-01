@@ -1,0 +1,117 @@
+/// The page of dictation in the settings: the switch, the model, the key, what macOS allows, and
+/// who made what it uses.
+namespace dictate
+
+const MODEL_NAME: str = "Parakeet Ultra"
+
+/// What is used, who made it, and where it lives.
+const CREDITS: [(str, str, str); 3] = [
+    ("Parakeet TDT 0.6B v3", "NVIDIA · CC BY 4.0", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3")
+    ("Parakeet Ultra", "moondream · CC BY 4.0", "https://huggingface.co/moondream/parakeet-ultra")
+    ("Core ML conversion", "FluidInference · CC BY 4.0", "https://huggingface.co/FluidInference/parakeet-ultra-coreml")
+]
+
+/// The page "dictation" of the settings, the whole page with its margins.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if id != "dictation" { return }
+    film.form(mut v, "form") { mut v =>
+        film.card(mut v, "switch", "", { mut v => film.toggle_row(mut v, "dictation", "Dictation", "", is_on(p), wrap(.Turn(!is_on(p)))) })
+        film.card(mut v, "model", "Speech Model", { mut v =>
+            if !s.stand.helper { told(mut v, "helper", "exclamationmark.triangle", "Perch Listen is missing from this copy of Perch.") }
+            model_rows(s, w, mut v, { move m => wrap(move m) })
+        })
+        if is_on(p) || w.demo {
+            film.card(mut v, "key", "Key", { mut v =>
+                film.choice_row(mut v, "hold", "Hold to speak", "", title_of(key_of(p)), wrap(.KeyMenu))
+                if p.flag(prefs.RING_ENABLED) && p.word(prefs.RING_TRIGGER) == p.word(prefs.DICTATION_KEY) { told(mut v, "ring", "exclamationmark.triangle", "The window ring uses this key too.") }
+            })
+            film.card(mut v, "permissions", "Permissions", { mut v =>
+                let fresh = s.stand.microphone == .NotAsked
+                let asked = Permit {
+                    title: "Microphone", given: s.stand.microphone == .Allowed, status: if fresh { "Not asked yet" } else { "" }
+                    action: if fresh { "Allow…" } else { "Open Settings…" }
+                }
+                permit(mut v, asked, wrap(if fresh { .AskMicrophone } else { .OpenMicrophone }))
+                permit(mut v, Permit { title: "Accessibility", given: s.stand.trusted, action: "Allow…" }, wrap(.AskTrust))
+            })
+        }
+        film.card(mut v, "credits", "Credits", { mut v =>
+            for one in CREDITS { credit(one.0, one.1, one.2, mut v, { move m => wrap(move m) }) }
+            film.row(mut v, "FluidAudio", "FluidAudio", "", { mut v =>
+                quiet(mut v, "by", "Apache 2.0")
+                film.button(mut v, "license", "License", film.RAISED, film.ButtonSpec {}, wrap(.OpenLicense))
+            })
+        })
+    }
+}
+
+priv fn credit<M: std.Storable>(title: str, by: str, link: str, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.row(mut v, title, title, "", { mut v =>
+        quiet(mut v, "by", by)
+        film.icon_button(mut v, "open", "arrow.up.right", "Open ${title}", film.RAISED, 22.0, wrap(.OpenAddress(link.clone())))
+        film.tip(mut v, link)
+    })
+}
+
+priv fn quiet<M>(mut v: ui.View<M>, key: str, text: str) { film.words(mut v, key, text, 13.0, film.RAISED, film.SECONDARY) }
+
+priv fn told<M>(mut v: ui.View<M>, key: str, symbol: str, text: str) {
+    let g = film.open_row(mut v, key)
+    film.status_line(mut v, "line", symbol, text)
+    v.end(move g)
+}
+
+priv fn model_rows<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match s.model {
+        .Missing => film.row(mut v, "missing", MODEL_NAME, "", { mut v =>
+            film.number(mut v, "size", size_text(DOWNLOAD_BYTES, w), 13.0, film.RAISED, film.SECONDARY)
+            film.button(mut v, "fetch", "Download", film.RAISED, film.ButtonSpec {}, wrap(.Fetch))
+        })
+        .Downloading(share) => film.row(mut v, "downloading", "Downloading", "", { mut v =>
+            progress(mut v, "bar", share)
+            v.row("share", ui.Box { w: .Fixed { pt: 36.0 }, h: .Hug, justify: .End }) { mut v => film.number(mut v, "text", "${(share * 100.0).floor().to_i64()}%", 13.0, film.RAISED, film.SECONDARY) }
+            film.button(mut v, "cancel", "Cancel", film.RAISED, film.ButtonSpec {}, wrap(.CancelFetch))
+        })
+        .Checking => told(mut v, "checking", "checkmark.shield", "Checking the download")
+        .Preparing => told(mut v, "preparing", "hourglass", "Getting the model ready")
+        .Ready => film.row(mut v, "ready", MODEL_NAME, "", { mut v =>
+            quiet(mut v, "size", "${size_text(INSTALLED_BYTES, w)} on this Mac")
+            film.button(mut v, "remove", "Remove", film.RAISED, film.ButtonSpec {}, wrap(.Remove))
+        })
+        .Failed(text) => {
+            told(mut v, "failed", "exclamationmark.triangle", text)
+            film.action_row(mut v, "again", MODEL_NAME, "", "Try Again", wrap(.Fetch))
+        }
+    }
+}
+
+/// How far something is, as a bar of 150 points.
+priv fn progress<M>(mut v: ui.View<M>, key: str, share: f64) {
+    let part = share.clamp(0.0, 1.0).to_f32()
+    v.row(key, ui.Box { w: .Fixed { pt: 150.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.RAISED.white(0.12)) }) }) { mut v =>
+        if part > 0.0 { v.rect("done", ui.Box { w: .Fixed { pt: (150.0 * part).max(6.0) }, h: .Fill, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.paint(film.INK)) }) }) }
+    }
+    v.describe_range(part, 0.0, 1.0)
+}
+
+priv struct Permit { title: str, given: bool, status: str = "", action: str }
+
+/// What macOS allows or not, with the button that changes it.
+priv fn permit<M: std.Storable>(mut v: ui.View<M>, one: Permit, move msg: M) {
+    let on = film.RAISED
+    let g = film.open_row(mut v, one.title)
+    v.row("words", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.row("mark", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
+            film.symbol(mut v, "symbol", if one.given { "checkmark.circle.fill" } else { "exclamationmark.circle" }, 14.0, on, if one.given { 1.0 } else { film.SECONDARY })
+        }
+        v.row("text", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            film.words(mut v, "title", one.title, 13.0, on)
+            film.words(mut v, "status", if one.status != "" { one.status } else if one.given { "Allowed" } else { "Not allowed" }, 11.0, on, film.SECONDARY)
+        }
+    }
+    if !one.given {
+        film.button(mut v, "allow", one.action, on, film.ButtonSpec { height: 22.0 }, move msg)
+        v.describe_label("${one.action} ${one.title}")
+    }
+    v.end(move g)
+}

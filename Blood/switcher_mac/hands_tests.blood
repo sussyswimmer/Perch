@@ -1,0 +1,148 @@
+/// What the hands send where, and what they make of macOS's answers.
+namespace switcher_mac
+
+priv fn door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 9 } }
+
+priv fn none_out() -> mac.Out<switcher.Msg, Job> { mac.Out.new<switcher.Msg, Job>() }
+
+priv fn safari(n: u32) -> switcher.Entry {
+    switcher.Entry { id: "w${n}", window: .Some(n), pid: 50, app: "Safari", path: "/Applications/Safari.app", bundle_id: "com.apple.Safari", title: "One", frame: place.Rect { x: 10.0, y: 20.0, w: 800.0, h: 600.0 } }
+}
+
+priv fn a_box() -> u64 { std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 } }
+
+priv fn lies_there(box: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(box, { _p => true }) ?? false }
+
+test "every word of the tap becomes the key it stands for, and no other word one" {
+    assert meant(.SwitchBegan { session: 7, backwards: true }) is .Some(.Began { session, backwards }) && session == 7 && backwards
+    let keys: Vec<(mac_input.Said, switcher.Key)> = [
+        (.SwitchStep { by: -1 }, .Step { by: -1 }), (.SwitchRow { by: 1 }, .Row { by: 1 }), (.SwitchCommitted, .Commit), (.SwitchCancelled, .Cancel)
+        (.SwitchCloseWindow, .CloseWindow), (.SwitchQuitApp, .QuitApp), (.SwitchErase, .Erase), (.SwitchTyped { typed: mac_input.Typed.of("é") }, .Typed { text: "é" })
+    ]
+    for (said, key) in keys { assert meant(said) is .Some(.Key(k)) && k == key }
+    for said in [mac_input.Said.Missed, .KeyTyped, .RingCancelled, .HotKey { number: 3 }, .FingersTapped] { assert meant(said) is .None }
+}
+
+test "at most four windows are pictured at once, the nearest to the mark first, also over two openings" {
+    let h = Hands.new(door())
+    h.ask_for(3, [11, 12, 13, 14, 15, 16], 400.0)
+    let asked: Vec<mac_screen.Turn> = []
+    while h.turns.next(1.0) is .Some(t) { asked.push(t) }
+    assert [t.key for t in asked] == [11, 12, 13, 14] && h.turns.waiting == [15, 16]
+    assert asked.all({ t => t.tag >> 24 == 9 && t.tag & 0xFFFFFF < LISTS })
+    // A new opening: what is under way counts on, and nothing of the old list is asked for any more.
+    let before = h.list
+    h.ask_for(4, [21, 22], 300.0)
+    assert h.list != before && h.turns.next(1.1) is .None && h.turns.waiting == [21, 22]
+    assert h.turns.done(asked[0].tag) == .Some(11)
+    assert h.turns.next(1.2) is .Some(t) && t.key == 21 && h.turns.next(1.2) is .None
+    // One that macOS never answers does not hold up the others for good.
+    assert h.turns.overdue(5.1) == [12, 13, 14]
+    assert h.turns.next(5.2) is .Some(u) && u.key == 22
+}
+
+test "a window gets a picture as large as its card, and one without a surface none" {
+    let h = Hands.new(door())
+    h.ask_for(1, [5], 352.0)
+    h.windows = [
+        mac_screen.ShownWindow { id: 5, title: "", at: mac_screen.Area { width: 1440.0, height: 900.0 } }, mac_screen.ShownWindow { id: 6, title: "", at: mac_screen.Area { width: 1.0, height: 900.0 } }
+        mac_screen.ShownWindow { id: 7, title: "", at: mac_screen.Area { width: 4000.0, height: 500.0 } }
+    ]
+    assert h.size_of(5) == .Some(mac_screen.Size { width: 563, height: 352 })
+    assert h.size_of(6) is .None && h.size_of(99) is .None
+    assert h.size_of(7) == .Some(mac_screen.Size { width: 668, height: 83 })
+}
+
+test "a picture is kept as long as a card has it, and one that comes after the end is let go" {
+    let h = Hands.new(door())
+    h.ask_for(6, [5, 8], 352.0)
+    let (one, two, late) = (a_box(), a_box(), a_box())
+    assert one != 0 && two != 0 && late != 0
+    assert h.ready(true, 5, one) is .Some(.Taken { turn, window, picture }) && turn == 6 && window == 5 && picture == world.Held { number: one, serial: 1 }
+    assert h.ready(true, 8, two) is .Some(.Taken { picture, .. }) && picture.serial == 2
+    assert h.ready(false, 5, late) is .None && !lies_there(late)
+    h.sweep([world.Held { number: two, serial: 2 }])
+    assert !lies_there(one) && lies_there(two) && h.boxes == [two]
+    h.sweep([])
+    assert !lies_there(two) && h.boxes.is_empty()
+}
+
+test "a second window asked for ends the walk to the first" {
+    let h = Hands.new(door())
+    let out = none_out()
+    h.bring(safari(5), mut out)
+    h.bring(safari(6), mut out)
+    assert out.long.len() == 2 && out.jobs.is_empty()
+    assert out.long[0] is .Bring { entry, halt } && entry.id == "w5" && halt.is_raised()
+    assert out.long[1] is .Bring { entry, halt } && entry.id == "w6" && !halt.is_raised()
+}
+
+test "the launcher brings forward what it was given, and nothing else" {
+    let h = Hands.new(door())
+    let out = none_out()
+    h.listed = [safari(5), safari(6)]
+    assert activate(mut h, safari(6).as_row(), mut out) && out.long.len() == 1
+    assert out.long[0] is .Bring { entry, .. } && entry == safari(6)
+    // The number of an app that ended can belong to another one by now.
+    assert !activate(mut h, launcher.Window { pid: 51, ..safari(6).as_row() }, mut out) && !activate(mut h, safari(7).as_row(), mut out) && out.long.len() == 1
+}
+
+test "the Finder is not asked to quit, and nobody who has ended" {
+    assert may_quit(.Some(mac_windows.OpenApp { pid: 50, bundle_id: "com.apple.Safari" }))
+    assert !may_quit(.Some(mac_windows.OpenApp { pid: 60, bundle_id: "com.apple.finder" }))
+    assert !may_quit(.None)
+}
+
+test "the walk from the command line says where it ended" {
+    let good = Ended { window: 5, pid: 50, brought: .Fetched, front: 50, focused: .Some(5), top: .Some(5), same: .Some(true) }
+    assert good.is_right() && good.lines() == [
+        "window 5 of pid 50: raised after macOS went to its Space", "app in front: the one asked for", "its window with the keys: the one asked for"
+        "window on top: the one asked for", "title the same in both lists: yes"
+    ]
+    let bad = Ended { window: 5, pid: 50, brought: .App, top: .Some(7) }
+    assert !bad.is_right() && bad.lines() == [
+        "window 5 of pid 50: the app alone", "app in front: another (pid none)", "its window with the keys: another (none)", "window on top: another (7)", "title the same in both lists: not listed"
+    ]
+    assert Ended { brought: .Raised, front: 61, same: .Some(false), ..good }.lines()[0..2].to_vec() == ["window 5 of pid 50: raised on this Space", "app in front: another (pid 61)"]
+    assert window_number("512") == .Some(512) && window_number("w5") is .None && window_number("") is .None && window_number("-1") is .None && window_number("4294967296") is .None
+}
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+priv layer Both = { Work, Loop, NoWindows }
+
+/// Only looks. It asks macOS for no leave, brings nothing forward and takes no key: the switch is off.
+@target(os: "macos")
+test "a Mac lists its windows, and the keys go back at the end" {
+    provide { std.Unsafe, std.sys.Host, Both } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let p = prefs.Table.new()
+        p.set_flag(prefs.SWITCHER, false)
+        let w = world.World.new(1000.0)
+        w.displays = mac_windows.displays()
+        let out = none_out()
+        let h = start(p, w, door, mut out)
+        let s = switcher.State {}
+        assert !h.on && !h.taps.running()
+        take(mut h, .Scan { turn: 1, recent: [] }, s, p, w, door, { _ => 0u64 }, mut out)
+        assert out.heard[0] is .Found(f) && f.turn == 1 && f.entries.len() <= 48 && f.area is .Some(a) && a.w > 0.0
+            && f.entries.all({ e => e.app != "" && e.pid != mac_windows.Shared.me() && (e.window is .None || (e.frame.w >= 120.0 && e.frame.h >= 80.0)) })
+        for ask in [switcher.Ask.Pointer { over: "w1" }, .Look, .Hold, .Finish { session: 1 }, .Announce("Safari"), .Quit { pid: 0 }] { take(mut h, ask, s, p, w, door, { _ => 0u64 }, mut out) }
+        assert out.heard[1] is .PointerAt { over, .. } && over == "w1" && out.heard[2] is .May { .. } && out.heard[3] is .Released
+        keep(mut h, s, p, w, door, { _ => 0u64 }, mut out)
+        assert !out.again && out.jobs.is_empty() && out.long.is_empty()
+        let lines = describe()
+        assert lines.len() >= 4 && lines[0].starts_with("accessibility ") && lines[lines.len() - 1].starts_with("panel ")
+        let (said, code) = go_check("nothing", false)
+        assert said == ["no window nothing"] && code == 2
+        end(mut h, s)
+        assert !h.taps.running() && h.taps.desk({ _d => true }) is .None
+    }
+}

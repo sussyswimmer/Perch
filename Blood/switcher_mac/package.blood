@@ -1,0 +1,21 @@
+/// The window switcher on a Mac: the key tap, the list of windows, their pictures, and the window of
+/// the panel.
+Package {
+    name: "switcher_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "switcher", caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    // The one name is for the tests, which stand in for the window library.
+    ffi: Ffi { symbols: ["blood_mac_nswindow"] }
+}

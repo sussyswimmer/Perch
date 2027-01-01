@@ -1,0 +1,61 @@
+/// The arrivals there are, and which one plays.
+namespace carrier
+
+@derive(Copy, Eq, Show)
+pub enum Style { Courier, Signal, Comet, Clay, Glass }
+
+pub const STYLES: [Style; 5] = [Style.Courier, Style.Signal, Style.Comet, Style.Clay, Style.Glass]
+
+/// Stands for "another one each time" where a name of a style goes.
+pub const SHUFFLE: str = "shuffle"
+
+/// The name it is saved by, and the one the phone knows.
+pub fn Style.name(s: Style) -> str {
+    match s { .Courier => "courier", .Signal => "signal", .Comet => "comet", .Clay => "clay", .Glass => "glass" }
+}
+
+pub fn style_named(name: str) -> Option<Style> {
+    for s in STYLES { if s.name() == name { return .Some(s) } }
+    .None
+}
+
+pub fn Style.title(s: Style) -> str {
+    match s { .Courier => "Courier", .Signal => "Signal", .Comet => "Comet", .Clay => "Clay", .Glass => "Glass" }
+}
+
+pub fn Style.line(s: Style) -> str {
+    match s {
+        .Courier => "The bird flies it in through a gate of dots."
+        .Signal => "A wave crosses a grid of dots, and the picture flies in tile by tile and locks on."
+        .Comet => "It swoops in past streaking stars, trailing sparks, and lands with a flash."
+        .Clay => "A clay envelope drops out of the notch, pops its seal and hands the picture up."
+        .Glass => "A drop of glass drips from the notch with the picture in it and spreads into a pane."
+    }
+}
+
+/// Seconds from the first movement until the picture is gone.
+pub fn Style.length(s: Style) -> f64 {
+    match s { .Courier => 3.2, .Signal => 4.0, .Comet => 4.0, .Clay => 4.2, .Glass => 4.0 }
+}
+
+/// The second that shows what it is, for the small pictures in the settings.
+pub fn Style.poster(s: Style) -> f64 {
+    match s { .Courier => 0.8, .Signal => 0.95, .Comet => 1.02, .Clay => 1.62, .Glass => 1.3 }
+}
+
+/// Whether it is made on the graphics chip. A Mac without one does not offer it.
+pub fn Style.needs_chip(s: Style) -> bool { s == .Clay || s == .Glass }
+
+pub fn offered(has_chip: bool) -> Vec<Style> { [s for s in STYLES if has_chip || !s.needs_chip()] }
+
+/// The one chosen in the settings. A style that was taken out long ago, or that this Mac does not
+/// offer, plays as the bird.
+pub fn chosen(p: prefs.Table, offered: [Style]) -> Style {
+    let style = style_named(p.word(prefs.PORTAL_STYLE)) ?? Style.Courier
+    if offered.any({ s => s == style }) { style } else { .Courier }
+}
+
+/// What the server goes by: the name of the one chosen, or "shuffle".
+pub fn look_of(p: prefs.Table, offered: [Style]) -> str {
+    if p.flag(prefs.PORTAL_SHUFFLE) { SHUFFLE.clone() } else { chosen(p, offered).name() }
+}

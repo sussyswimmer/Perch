@@ -1,0 +1,171 @@
+/// What the carrier, the arrivals and the wheel know, and what may happen to them.
+namespace carrier
+
+/// The panes of the settings that are ours.
+pub const CARRIER: str = "carrier"
+pub const PORTAL: str = "portal"
+pub const WHEEL: str = "wheel"
+
+/// What this Mac is called, and where it can be reached.
+@derive(Eq, Show)
+pub struct Names {
+    /// The name people gave it.
+    pub shown: str = ""
+    /// Its name on the local network, without the ending.
+    pub local: str = ""
+    pub address: str = ""
+    /// The folder the pictures go to, as the Finder calls it, and which one that was.
+    pub folder: str = ""
+    pub of_folder: str = ""
+}
+
+/// The link as a picture a phone can scan.
+@derive(Eq, Show)
+pub struct Code { pub text: str = "", pub picture: world.Held = world.Held {} }
+
+/// The small screen in the pane of the arrivals.
+@derive(Eq, Show)
+pub struct Stand {
+    /// The one that plays there, and since when. At rest it shows the picture of the one chosen.
+    pub plays: Option<Style> = Option.None
+    pub since: f64 = 0.0
+    /// Two plays after one another are not the same one.
+    pub run: i64 = 0
+    /// The moment shown now, and whether the next one is being drawn.
+    pub frame: world.Held = world.Held {}
+    pub drawing: bool = false
+}
+
+pub struct State {
+    pub wheel: Wheel = Wheel {}
+    /// The pane of the settings that can be seen, or "".
+    pub pane: str = ""
+    pub names: Option<Names> = Option.None
+    /// The rules the server was last told. None while it is off.
+    pub rules: Option<Rules> = Option.None
+    /// What an old server still has to say does not count.
+    pub run: i64 = 0
+    pub listening: bool = false
+    /// Why it does not listen, for the pane.
+    pub problem: str = ""
+    pub code: Code = Code {}
+    /// The name of the picture that came last.
+    pub last: str = ""
+    batches: Vec<str> = []
+    shown_at: Option<f64> = Option.None
+    /// This Mac can draw the arrivals that need the graphics chip.
+    pub has_chip: bool = false
+    pub stand: Stand = Stand {}
+    /// The picture of each arrival at rest.
+    pub posters: Vec<(Style, world.Held)> = []
+    /// When the arrival on the screen is over, and the window over everything goes away.
+    pub stage_until: Option<f64> = Option.None
+    asked: Vec<Style> = []
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// The pane of the settings that shows now, or "" when none does.
+    Pane { id: str }
+    Wheel(WheelMsg)
+    Names(Names)
+    /// A new key was drawn.
+    Key { key: str }
+    Listens { run: i64, ok: bool, problem: str }
+    Arrived(Arrival)
+    Code(Code)
+    /// The person picked a folder for the pictures.
+    Folder { path: str }
+    /// Whether this Mac has a graphics chip for the clay and the glass.
+    Chip { there: bool }
+    Poster { style: Style, picture: world.Held }
+    Frame { run: i64, picture: world.Held }
+    /// An arrival stands on the screen and takes this many seconds.
+    Staged { seconds: f64 }
+    /// The time of something has come.
+    Tick
+    // What is done in the panes.
+    NewCode
+    CopyLink
+    PickFolder
+    TurnAddress
+    TurnShelf
+    PlaySample
+    Choose(Style)
+    Replay
+    TurnShuffle
+    PlayOnScreen
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Wheel(WheelAsk)
+    /// Reads what this Mac is called, and answers with `Msg.Names`.
+    Names { folder: str }
+    /// Draws a new key.
+    Key
+    /// Starts the server, or tells the one that runs to go by other rules, or stops it.
+    Listen { run: i64, rules: Rules }
+    Follow { rules: Rules }
+    Hush
+    /// Makes the picture of a link.
+    Code { text: str }
+    /// Lets the person pick the folder for the pictures.
+    PickFolder
+    /// Plays an arrival over the whole screen. Without a file it shows the drawn sky.
+    Play { file: Option<str>, count: i64, style: Style }
+    /// Takes the arrival from the screen.
+    Clear
+    /// Gets the clay and the glass ready, so that the first one does not wait.
+    Warm
+    /// Draws the picture of an arrival at rest, and one moment of one that plays.
+    Poster { style: Style }
+    Frame { run: i64, style: Style, at: f64, still: bool }
+}
+
+/// The small screen in the settings, in points, and how many pixels a point of it has.
+pub const STAND_WIDE: f64 = 352.0
+pub const STAND_HIGH: f64 = 220.0
+pub const SHARP: f64 = 2.0
+
+pub fn State.new() -> State { State {} }
+
+/// Whether a picture that was handed over is still shown or wanted.
+pub fn State.holds(s: State, number: u64) -> bool {
+    number != 0 && (s.code.picture.number == number || s.stand.frame.number == number || s.posters.any({ one => one.1.number == number }))
+}
+
+/// What there is to play on this Mac.
+pub fn State.offered(s: State) -> Vec<Style> { offered(s.has_chip) }
+
+/// The link the phone opens, or nothing when this Mac has no name or address on a network.
+pub fn State.link(s: State, p: prefs.Table) -> Option<str> {
+    let Option.Some(n) = s.names else { return .None }
+    let host = if p.flag(prefs.CARRIER_BY_ADDRESS) { n.address.clone() } else if n.local == "" { "" } else { "${n.local}.local" }
+    if host == "" { return .None }
+    .Some("http://${host}:${PORT}/?k=${p.word(prefs.CARRIER_KEY)}")
+}
+
+/// The folder for the pictures as the pane calls it.
+pub fn State.folder_name(s: State, p: prefs.Table) -> str {
+    let path = p.word(prefs.CARRIER_FOLDER)
+    if path == "" { return "Pictures, Perch" }
+    if s.names is .Some(n) && n.of_folder == path && n.folder != "" { return n.folder.clone() }
+    last_part(path)
+}
+
+/// The picture an arrival has at rest.
+pub fn State.poster(s: State, style: Style) -> Option<world.Held> {
+    for (one, picture) in s.posters { if one == style { return .Some(picture) } }
+    .None
+}
+
+/// Content for a picture of the panes. The pictures themselves are for whoever draws them.
+pub fn State.demo(_now: f64) -> State {
+    State {
+        names: .Some(Names { shown: "A Mac", local: "a-mac", address: "192.168.1.20" }), listening: true, last: "IMG_0412.jpg", has_chip: true
+        wheel: Wheel { status: .Running, pid: .Some(1) }
+    }
+}

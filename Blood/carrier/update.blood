@@ -1,0 +1,219 @@
+/// What follows from what, for the carrier and the arrivals. The wheel's part is in `wheel.blood`.
+namespace carrier
+
+/// The screen is taken at most once in this many seconds, however often a sender starts over.
+const PAUSE: f64 = 3.0
+const MOST_BATCHES: u64 = 24
+/// The small screen stands still again this long after an arrival is over.
+const REST: f64 = 0.1
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now()
+    match msg {
+        .News(n) => s.hear(n, p, w, mut out)
+        .Pane { id } => s.open(id, p, mut out)
+        .Wheel(m) => s.turn(p, mut out) { mut h, mut asks => h.take(m, p.flag(prefs.WHEEL_ENABLED), now, mut asks) }
+        .Names(n) => {
+            s.names = .Some(n.clone())
+            s.apply(p, w, mut out)
+            s.show_code(p, mut out)
+        }
+        .Key { key } => if is_key(key) { out.push(.Shared(.Set(prefs.word(prefs.CARRIER_KEY, key)))) }
+        .Listens { run, ok, problem } => if run == s.run && s.rules.is_some() {
+            s.listening = ok
+            s.problem = problem.clone()
+        }
+        .Arrived(a) => s.arrive(a, p, w, mut out)
+        .Code(c) => if s.code.text == c.text { s.code = c.clone() }
+        .Folder { path } => if path != "" { out.push(.Shared(.Set(prefs.word(prefs.CARRIER_FOLDER, path)))) }
+        .Chip { there } => {
+            s.has_chip = there
+            s.apply(p, w, mut out)
+            s.ready(mut out)
+        }
+        .Poster { style, picture } => {
+            s.posters.retain({ one => one.0 != style })
+            s.posters.push((style, picture))
+        }
+        .Frame { run, picture } => if run == s.stand.run {
+            s.stand.drawing = false
+            if s.stand.plays.is_some() { s.stand.frame = picture }
+        }
+        .Staged { seconds } => s.stage_until = .Some(now + seconds)
+        .Tick => s.tick(p, w, mut out)
+        .NewCode => out.push(.Key)
+        .CopyLink => if s.link(p) is .Some(link) { out.push(.Shared(.Copy(link))) }
+        .PickFolder => out.push(.PickFolder)
+        .TurnAddress => out.push(.Shared(.Set(prefs.turn(prefs.CARRIER_BY_ADDRESS, !p.flag(prefs.CARRIER_BY_ADDRESS)))))
+        .TurnShelf => out.push(.Shared(.Set(prefs.turn(prefs.CARRIER_SHELF, !p.flag(prefs.CARRIER_SHELF)))))
+        .PlaySample => out.push(.Play { file: .None, count: 1, style: s.next_style(p, w) })
+        .Choose(style) => {
+            out.push(.Shared(.Set(prefs.word(prefs.PORTAL_STYLE, style.name()))))
+            out.push(.Shared(.Set(prefs.turn(prefs.PORTAL_SHUFFLE, false))))
+            s.play(style, w, mut out)
+        }
+        .Replay => s.play(chosen(p, s.offered()), w, mut out)
+        .TurnShuffle => out.push(.Shared(.Set(prefs.turn(prefs.PORTAL_SHUFFLE, !p.flag(prefs.PORTAL_SHUFFLE)))))
+        .PlayOnScreen => out.push(.Play { file: .None, count: 1, style: chosen(p, s.offered()) })
+    }
+}
+
+priv fn State.hear(mut s: State, n: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let on = p.flag(prefs.WHEEL_ENABLED)
+    match n {
+        .Started => {
+            if w.demo { return }
+            if p.flag(prefs.CARRIER_ENABLED) { s.look(p, mut out) }
+            if on { s.turn(p, mut out) { mut h, mut asks => h.apply(true, w.now(), mut asks) } }
+        }
+        .Settings => {
+            if w.demo { return }
+            if on != s.wheel.wanted {
+                s.turn(p, mut out) { mut h, mut asks => h.apply(on, w.now(), mut asks) }
+            }
+            s.apply(p, w, mut out)
+            s.show_code(p, mut out)
+        }
+        // Grape came or went.
+        .Apps => if on && !w.demo { s.turn(p, mut out) { mut h, mut asks => h.refresh(true, mut asks) } }
+        // The address may be another one on another network.
+        .Wake => if s.rules.is_some() { s.look(p, mut out) }
+        .Quitting => {
+            s.turn(p, mut out) { mut h, mut asks => h.quit(mut asks) }
+            if s.rules.is_some() { out.push(.Hush) }
+            if s.stage_until.is_some() { s.stage_until = .None; out.push(.Clear) }
+        }
+        _ => {}
+    }
+}
+
+/// Hands the wheel its turn and passes on what it asks for.
+priv fn State.turn(mut s: State, p: prefs.Table, mut out: Vec<Ask>, act: |mut Wheel, mut Vec<WheelAsk>| -> ()) {
+    let asks: Vec<WheelAsk> = []
+    act(mut s.wheel, mut asks)
+    s.wheel.wanted = p.flag(prefs.WHEEL_ENABLED)
+    for one in move asks { out.push(.Wheel(move one)) }
+}
+
+priv fn State.look(s: State, p: prefs.Table, mut out: Vec<Ask>) { out.push(.Names { folder: p.word(prefs.CARRIER_FOLDER) }) }
+
+/// Another pane of the settings shows, or none.
+priv fn State.open(mut s: State, id: str, p: prefs.Table, mut out: Vec<Ask>) {
+    if s.pane == id { return }
+    s.pane = id.clone()
+    // What plays on the small screen ends with the pane.
+    if id != PORTAL { s.stop() }
+    if id == CARRIER { s.look(p, mut out) }
+    if id == WHEEL { s.turn(p, mut out) { mut h, mut asks => h.refresh(p.flag(prefs.WHEEL_ENABLED), mut asks) } }
+    if id == PORTAL { out.push(.Warm); s.ready(mut out) }
+}
+
+/// Asks for the pictures the arrivals have at rest, once.
+priv fn State.ready(mut s: State, mut out: Vec<Ask>) {
+    if s.pane != PORTAL { return }
+    for style in s.offered() {
+        if s.poster(style) is .None && !s.asked.any({ one => one == style }) {
+            s.asked.push(style)
+            out.push(.Poster { style })
+        }
+    }
+}
+
+/// Starts or stops the server to match the settings, or tells it what changed.
+priv fn State.apply(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !p.flag(prefs.CARRIER_ENABLED) || w.demo {
+        if s.rules.is_some() {
+            s.run += 1
+            s.rules = .None
+            s.listening = false
+            s.problem = ""
+            out.push(.Hush)
+        }
+        return
+    }
+    // It answers nobody before it has a key and a name.
+    let key = p.word(prefs.CARRIER_KEY)
+    if !is_key(key) { return out.push(.Key) }
+    let Option.Some(n) = s.names else { return s.look(p, mut out) }
+    if n.of_folder != p.word(prefs.CARRIER_FOLDER) { s.look(p, mut out) }
+    let rules = Rules { key, folder: folder_of(p, w.home), look: look_of(p, s.offered()), mac: if n.shown == "" { "this Mac" } else { n.shown.clone() } }
+    if s.rules is .Some(old) {
+        if old == rules { return }
+        s.rules = .Some(rules.clone())
+        return out.push(.Follow { rules })
+    }
+    s.run += 1
+    s.rules = .Some(rules.clone())
+    out.push(.Listen { run: s.run, rules })
+}
+
+/// Keeps the picture of the link in step with it while the pane shows it.
+priv fn State.show_code(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    if s.pane != CARRIER || !p.flag(prefs.CARRIER_ENABLED) || !is_key(p.word(prefs.CARRIER_KEY)) { return }
+    let text = s.link(p) ?? ""
+    if text == s.code.text { return }
+    s.code = Code { text: text.clone() }
+    if text != "" { out.push(.Code { text }) }
+}
+
+priv fn State.arrive(mut s: State, a: Arrival, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let name = last_part(a.file)
+    s.last = name.clone()
+    if p.flag(prefs.CARRIER_SHELF) { out.push(.Shared(.Shelve { files: [a.file.clone()] })) }
+    // One arrival on the screen for all the pictures the phone sent together.
+    if s.batches.any({ b => b == a.batch }) { return }
+    s.batches.push(a.batch.clone())
+    if s.batches.len() > MOST_BATCHES { let _ = s.batches.remove(0) catch { _ => "" } }
+    let now = w.now()
+    if s.shown_at is .Some(at) && now - at <= PAUSE && now >= at { return }
+    s.shown_at = .Some(now)
+    if p.flag(prefs.CARRIER_EFFECT) { return out.push(.Play { file: .Some(a.file.clone()), count: a.count, style: style_named(a.style) ?? s.next_style(p, w) }) }
+    out.push(.Shared(world.tell("carrier", "photo.on.rectangle", if a.count == 1 { "Picture received" } else { "${a.count} pictures arriving" }, name)))
+}
+
+/// The one a sample shows: the chosen one, or any.
+priv fn State.next_style(s: State, p: prefs.Table, w: world.World) -> Style {
+    let all = s.offered()
+    if !p.flag(prefs.PORTAL_SHUFFLE) { return chosen(p, all) }
+    all[(w.now() * 1000.0).to_u64() % all.len()]
+}
+
+// The small screen.
+
+priv fn State.play(mut s: State, style: Style, w: world.World, mut out: Vec<Ask>) {
+    s.stand.run += 1
+    s.stand.plays = .Some(style)
+    s.stand.since = w.now()
+    s.stand.drawing = true
+    // Until the first moment is there it shows the one at rest.
+    s.stand.frame = world.Held {}
+    out.push(.Frame { run: s.stand.run, style, at: 0.0, still: w.still })
+}
+
+priv fn State.stop(mut s: State) {
+    s.stand.plays = .None
+    s.stand.drawing = false
+    s.stand.frame = world.Held {}
+}
+
+/// How long the one that plays takes.
+fn State.playing_time(s: State, style: Style, w: world.World) -> f64 { (if w.still { PLAIN_LENGTH } else { style.length() }) + REST }
+
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now()
+    if s.wheel.due() is .Some(at) && now >= at {
+        s.turn(p, mut out) { mut h, mut asks => h.take(.Tick, p.flag(prefs.WHEEL_ENABLED), now, mut asks) }
+    }
+    if s.stage_until is .Some(at) && now >= at {
+        s.stage_until = .None
+        out.push(.Clear)
+    }
+    if s.stand.plays is .Some(style) {
+        let at = now - s.stand.since
+        if at >= s.playing_time(style, w) || at < 0.0 { return s.stop() }
+        if !s.stand.drawing {
+            s.stand.drawing = true
+            out.push(.Frame { run: s.stand.run, style, at, still: w.still })
+        }
+    }
+}

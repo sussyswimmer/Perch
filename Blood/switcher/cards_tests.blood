@@ -1,0 +1,86 @@
+namespace switcher
+
+priv fn at(x: f64, y: f64, w: f64, h: f64) -> place.Rect { place.Rect { x, y, w, h } }
+
+priv fn some_apps() -> Vec<App> {
+    [App { pid: 1, name: "Notes", path: "/Notes.app", bundle_id: "com.apple.Notes" }, App { pid: 2, name: "Safari", path: "/Safari.app" }, App { pid: 3, name: "Finder", bundle_id: FINDER }]
+}
+
+priv fn row(id: u32, pid: i32, title: str, frame: place.Rect) -> Row { Row { id, pid, title: title.clone(), frame } }
+
+priv fn ids(s: Scan) -> str {
+    let out = ""
+    for e in s.entries { out = if out == "" { e.id.clone() } else { "${out} ${e.id}" } }
+    out
+}
+
+test "the windows in view come first, then the others by how lately their app was used, then bare apps" {
+    let front = [row(10, 2, "Apple", at(0.0, 0.0, 800.0, 600.0)), row(11, 1, "List", at(0.0, 0.0, 700.0, 600.0))]
+    let all = [row(12, 1, "Minimized", at(5.0, 5.0, 700.0, 600.0)), front[0].clone(), row(13, 2, "Elsewhere", at(9.0, 9.0, 800.0, 600.0)), front[1].clone()]
+    let l = Look.new(some_apps(), front, all, true)
+    assert l.asked() == [12u32, 13]
+    let s = l.list([.Some(1), .Some(1)], [2, 1])
+    assert ids(s) == "w10 w11 w13 w12 a3"
+    assert s.on_screen == 2 && s.off_screen == 2 && s.kept == 2 && s.bare == 1
+    assert ids(l.list([.Some(1), .Some(1)], [])) == "w10 w11 w12 w13 a3"
+}
+
+test "what is no window of an app in the Dock gets no card" {
+    let ok = at(0.0, 0.0, 120.0, 80.0)
+    let bad: Vec<Row> = [
+        Row { layer: 25, ..row(1, 1, "a", ok) }
+        Row { alpha: 0.01, ..row(2, 1, "a", ok) }
+        row(3, 99, "a", ok)
+        row(4, 1, "a", at(0.0, 0.0, 119.0, 80.0))
+        row(5, 1, "a", at(0.0, 0.0, 120.0, 79.0))
+        row(6, 1, "a", ok)
+    ]
+    let s = Look.new(some_apps(), bad, bad, true).list([], [])
+    assert ids(s) == "w6 a3 a2"
+}
+
+test "a window off the screen needs a title, and a Space to be on" {
+    let f = at(0.0, 0.0, 400.0, 300.0)
+    let all = [row(1, 1, "", f), row(2, 1, "Closed but kept", f), row(3, 1, "On another Space", f)]
+    let l = Look.new(some_apps(), [], all, true)
+    assert l.asked() == [2u32, 3]
+    let s = l.list([.Some(0), .Some(1)], [])
+    assert ids(s) == "w3 a3 a2"
+    assert s.off_screen == 3 && s.kept == 1
+}
+
+test "where macOS does not say which Spaces, or titles cannot be read, one frame is one window" {
+    let f = at(0.0, 0.0, 400.0, 300.0)
+    let front = [row(1, 1, "Tab in view", f)]
+    let all = [row(2, 1, "Tab behind", f), row(3, 1, "Other window", at(1.0, 0.0, 400.0, 300.0)), row(4, 1, "Its tab", at(1.9, 0.0, 400.0, 300.0))]
+    let l = Look.new(some_apps(), front, all, true)
+    assert ids(l.list([.None, .None, .None], [])) == "w1 w3 a3 a2"
+    // Two profiles of a browser can fill the same frame.
+    assert ids(l.list([.Some(1), .Some(1), .Some(0)], [])) == "w1 w2 w3 a3 a2"
+    let blind: Vec<Row> = [Row { title: "", ..all[0].clone() }, Row { title: "", ..all[1].clone() }]
+    let l = Look.new(some_apps(), front, blind, false)
+    assert ids(l.list([.Some(1), .Some(1)], [])) == "w1 w3 a3 a2"
+    // Without either sign nothing tells it from a helper.
+    assert ids(l.list([.None, .None], [])) == "w1 a3 a2"
+}
+
+test "no more than 40 windows and 48 cards" {
+    let apps: Vec<App> = []
+    for i in 0..30 { apps.push(App { pid: i.to_i32() + 1, name: "${i + 10}" }) }
+    let front: Vec<Row> = []
+    for i in 0..45 { front.push(row(i.to_u32() + 1, 1, "t", at(i.to_f64(), 0.0, 400.0, 300.0))) }
+    let s = Look.new(move apps, front, front, true).list([], [5, 9])
+    assert s.entries.len() == 48
+    assert s.entries[39].id == "w40" && s.entries[40].id == "a5" && s.entries[41].id == "a9" && s.entries[42].id == "a2"
+    assert s.bare == 29
+}
+
+test "what stands under a card, and what is said of it" {
+    let e = App { pid: 7 }.entry(.None)
+    assert e.app == "App" && e.id == "a7" && !e.is_window() && e.label() == "App" && e.spoken() == "App"
+    let e = some_apps()[0].entry(.Some(row(4, 1, "Shopping", at(1.0, 2.0, 300.0, 200.0))))
+    assert e.label() == "Shopping" && e.spoken() == "Notes, Shopping" && e.may_quit()
+    assert !some_apps()[2].entry(.None).may_quit()
+    let r = e.as_row()
+    assert r.id == "w4" && r.pid == 1 && r.app == "Notes" && r.title == "Shopping" && r.is_window
+}

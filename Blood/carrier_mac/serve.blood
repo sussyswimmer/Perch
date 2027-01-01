@@ -1,0 +1,283 @@
+/// The server the phone talks to: it listens on the local network while the switch is on, and one
+/// worker does all of it. What is allowed and what is answered is decided in `carrier`; here are the
+/// connections and the files.
+namespace carrier_mac
+
+/// What the server needs of the Mac besides the network and the disk. The tests have a stand-in.
+pub service Pantry {
+    /// What the system reads in the file.
+    fn looked_at(path: str) -> carrier.Seen;
+    /// The room on the disk of this folder, as far as the system says it.
+    fn room(folder: str) -> Option<i64>;
+    /// Moves a file to a place where none is. It never replaces one.
+    fn move_in(from: str, to: str) -> bool;
+    /// The icon for the home screen of the phone, as a PNG.
+    fn icon() -> Vec<u8>;
+}
+
+/// Writing to a file that stays open from one piece of a picture to the next.
+pub shareable extern service Strokes {
+    fn write(fd: i32, @ptr bytes: [u8], n: std.ffi.CSize) -> i64 fails { std.os.Errno } = "write"
+    fn close(fd: i32) -> i32 = "close"
+}
+
+/// What the loop tells the worker while it runs. It lies in a box that both can open.
+pub struct Desk {
+    pub rules: carrier.Rules
+    /// What can be played on this Mac, for the change each time.
+    pub offered: Vec<carrier.Style>
+    /// The zone of this Mac: a picture without a name is called after the time it came.
+    pub zone: time.TimeZone
+    pub stop: bool = false
+}
+
+/// One server, from the switch to the switch.
+pub struct Post {
+    pub run: i64
+    /// The box with the `Desk`.
+    pub desk: u64
+    /// A note in here means that the desk changed.
+    pub wake: mac.Inbox
+    /// The folder with the page, and the one for pictures that are still coming.
+    pub pages: str
+    pub temp: str
+    pub port: i64 = carrier.PORT
+}
+
+/// What pieces of pictures are called while they come.
+const PIECE: str = "perch-carrier-"
+const OLD: f64 = 3600.0
+
+struct Guest {
+    caller: mac_system.Caller
+    visit: carrier.Visit
+    /// The file the picture goes to, and its handle while it is written.
+    path: str = ""
+    file: i32 = -1
+    over: bool = false
+}
+
+/// What the requests of one server share.
+struct Shared { looks: carrier.Looks, icon: Vec<u8> = [] }
+
+/// A server that listens.
+struct Server { post: Post, listener: mac_system.Listener, guests: Vec<Guest> = [], shared: Shared }
+
+/// All the server and its pieces need.
+pub layer Kitchen = { mac_system.Serving, Strokes, mac.Pipe, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random }
+
+/// Serves until the desk says stop. `tell` brings news to the loop.
+pub fn serve(post: Post, tell: |move carrier.Msg|) needs { Pantry, Kitchen } {
+    let Option.Some(s) = open_up(post, tell) else { return }
+    while s.round(3600.0, tell) {}
+    s.close_down()
+}
+
+fn open_up(post: Post, tell: |move carrier.Msg|) -> Option<Server> needs { Kitchen } {
+    sweep(post.temp)
+    let problem = match mac_system.listen_on(post.port) {
+        .Open { listener } => {
+            tell(.Listens { run: post.run, ok: true, problem: "" })
+            return .Some(Server { post: post.clone(), listener, shared: Shared { looks: carrier.Looks.new() } })
+        }
+        .Taken => "Another app uses port ${post.port}. Quit it, then turn this off and on."
+        .Refused { why } => "Perch cannot listen on this network (${why})."
+    }
+    tell(.Listens { run: post.run, ok: false, problem })
+    .None
+}
+
+/// Waits for something to happen, `most` seconds at most, and goes on with every device. False when the
+/// server is to stop.
+fn Server.round(mut s: Server, most: f64, tell: |move carrier.Msg|) -> bool needs { Pantry, Kitchen } {
+    let now = clock()
+    s.listener.wait(
+        [g.caller.clone() for g in s.guests if g.visit.stage != .Answer],
+        [g.caller.clone() for g in s.guests if g.visit.stage == .Answer],
+        .Some(s.post.wake.clone()), std.f64.min(soonest(s.guests, now) - now, most),
+    )
+    while s.post.wake.take() is .Some(_) {}
+    let Option.Some(d) = std.hot.try_with_box<Desk, Desk>(s.post.desk, { d => d.clone() }) else { return false }
+    if d.stop { return false }
+    greet(s.listener, mut s.guests)
+    let gone = false
+    for g in mut s.guests {
+        g.over = !g.turn(s.post, d, mut s.shared, tell)
+        gone = gone || g.over
+    }
+    if !gone { return true }
+    let all: Vec<Guest> = []
+    std.mem.swap(mut s.guests, mut all)
+    for g in move all { if g.over { farewell(mut g) } else { s.guests.push(move g) } }
+    true
+}
+
+fn Server.close_down(mut s: Server) needs { Kitchen } {
+    let all: Vec<Guest> = []
+    std.mem.swap(mut s.guests, mut all)
+    for g in move all { farewell(mut g) }
+    s.listener.end()
+}
+
+/// Seconds of a clock that nobody can set.
+priv fn clock() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1e9 }
+
+/// When the first of them has to be hung up on. Nothing is looked at before that without a reason.
+priv fn soonest(guests: [Guest], now: f64) -> f64 {
+    let first = now + 3600.0
+    for g in guests { first = std.f64.min(first, g.visit.ends()) }
+    first
+}
+
+/// Lets in who called, as far as there is a place.
+priv fn greet(listener: mac_system.Listener, mut guests: Vec<Guest>) needs { mac_system.Serving, std.sys.Clock } {
+    while listener.accept() is .Some(caller) {
+        if carrier.has_place([g.visit.host.clone() for g in guests], caller.host) {
+            guests.push(Guest { visit: carrier.Visit.new(caller.host, clock()), caller })
+        } else { caller.hang_up() }
+    }
+}
+
+/// Lets go of a finished or broken request. A picture that did not arrive whole is deleted.
+priv fn farewell(mut g: Guest) needs { mac_system.Serving, Strokes, std.sys.Fs } {
+    g.close()
+    if g.path != "" { std.sys.Fs.remove(g.path) catch { _ => () } }
+    g.caller.hang_up()
+}
+
+priv fn Guest.close(mut g: Guest) needs { Strokes } {
+    if g.file >= 0 { let _ = Strokes.close(g.file) }
+    g.file = -1
+}
+
+/// Goes on with one device. False when it is to be hung up on.
+priv fn Guest.turn(mut g: Guest, post: Post, d: Desk, mut shared: Shared, tell: |move carrier.Msg|) -> bool needs { Pantry, mac_system.Serving, std.sys.Fs, std.sys.Clock, std.sys.Random, Strokes } {
+    let now = clock()
+    if g.visit.is_late(now) { return false }
+    match g.visit.stage {
+        .Head => match g.caller.read(carrier.HEAD_PIECE) {
+            .Nothing => true
+            .Gone => false
+            .Bytes { bytes } => match g.visit.hear(bytes, now) {
+                .More => true
+                .Nonsense => false
+                .Asked { rest } => {
+                    g.answer(rest, post, d, mut shared, tell)
+                    g.send(now)
+                }
+            }
+        }
+        .Body => match g.caller.read(carrier.BODY_PIECE) {
+            .Nothing => true
+            .Gone => false
+            .Bytes { bytes } => {
+                g.keep(bytes, d, mut shared, tell)
+                g.send(now)
+            }
+        }
+        .Answer => g.send(now)
+        .Leaving => !(g.caller.read(carrier.BODY_PIECE) is .Gone)
+    }
+}
+
+/// Sends what fits of the answer, if there is one.
+priv fn Guest.send(mut g: Guest, now: f64) -> bool needs { mac_system.Serving } {
+    if g.visit.stage != .Answer { return true }
+    let count = g.caller.write(g.visit.answer, g.visit.sent)
+    if count < 0 { return false }
+    if g.visit.went(count.to_u64(), now) { g.caller.finish() }
+    true
+}
+
+/// The head of the request is there.
+priv fn Guest.answer(mut g: Guest, rest: [u8], post: Post, d: Desk, mut shared: Shared, tell: |move carrier.Msg|) needs { Pantry, std.sys.Fs, std.sys.Clock, std.sys.Random, Strokes } {
+    let Option.Some(r) = g.visit.asked else { return g.visit.say(carrier.sorry(400, "Perch did not understand that request.")) }
+    match carrier.route(r, d.rules) {
+        .Say(reply) => g.visit.say(reply)
+        .Page => {
+            let text = std.sys.Fs.read_text("${post.pages}/index.html") catch { _ => return g.visit.say(carrier.no_page()) }
+            g.visit.say(carrier.page(text, d.rules.key, d.rules.mac))
+        }
+        .File { name, kind } => {
+            let body = std.sys.Fs.read("${post.pages}/${name}") catch { _ => return g.visit.say(carrier.not_here()) }
+            g.visit.say(carrier.Reply { status: 200, kind, body, keeps: true })
+        }
+        .Icon => {
+            // Anyone may ask for it, as often as they like, so it is drawn once.
+            if shared.icon.is_empty() { shared.icon = Pantry.icon() }
+            g.visit.say(carrier.Reply { status: 200, kind: "image/png", body: shared.icon.clone(), keeps: true })
+        }
+        .Take { length } => {
+            if carrier.without_room(Pantry.room(post.temp), length) is .Some(no) { return g.visit.say(no) }
+            // Nothing the phone sends is part of this name, and a file that is there already is refused.
+            let path = "${post.temp}/${PIECE}${chance(16)}"
+            let file = std.sys.Fs.open(path, .CreateNew) catch { _ => return g.visit.say(carrier.cannot_keep()) }
+            g.path = path
+            g.file = std.os.into_raw(move file)
+            g.visit.expect(length, clock())
+            g.keep(rest, d, mut shared, tell)
+        }
+    }
+}
+
+/// Writes all of it to an open file.
+priv fn written(file: i32, bytes: [u8]) -> bool needs { Strokes } {
+    let done: u64 = 0
+    while done < bytes.len() {
+        let rest = bytes[done..bytes.len()]
+        let count = Strokes.write(file, rest, std.ffi.CSize.from_u64(rest.len())) catch { e => if e.code == std.os.EINTR { continue } else { return false } }
+        if count <= 0 { return false }
+        done += count.to_u64()
+    }
+    true
+}
+
+/// Writes one piece of the picture. After the last one the picture is looked at and put away.
+priv fn Guest.keep(mut g: Guest, bytes: [u8], d: Desk, mut shared: Shared, tell: |move carrier.Msg|) needs { Pantry, std.sys.Fs, std.sys.Clock, std.sys.Random, Strokes } {
+    let count = g.visit.part(bytes.len(), clock())
+    if !written(g.file, bytes[0..count]) { return g.visit.say(carrier.disk_full()) }
+    if g.visit.is_whole() { g.put_away(d, mut shared, tell) }
+}
+
+/// The whole file is here. It is kept only if the system reads it as a picture, and its name ends in
+/// what the picture really is, whatever the phone called it.
+priv fn Guest.put_away(mut g: Guest, d: Desk, mut shared: Shared, tell: |move carrier.Msg|) needs { Pantry, std.sys.Fs, std.sys.Clock, std.sys.Random, Strokes } {
+    g.close()
+    let seen = Pantry.looked_at(g.path)
+    if carrier.unfit(seen) is .Some(no) { return g.visit.say(no) }
+    let Option.Some(r) = g.visit.asked else { return }
+    let folder = d.rules.folder
+    std.sys.Fs.make_dir_all(folder) catch { _ => return g.visit.say(carrier.cannot_save()) }
+    let base = carrier.base_name(r.word("name") ?? "", std.sys.Clock.wall().ns.to_f64() / 1e9, d.zone)
+    let file = carrier.free_path(folder, base, seen.ending ?? "", { path => std.sys.Fs.exists(path) catch { _ => false } })
+    if !Pantry.move_in(g.path, file) { return g.visit.say(carrier.cannot_save()) }
+    g.path = ""
+    // The phone is told which arrival this Mac plays, so both screens show the same one.
+    let batch = carrier.batch_of(r, chance(16))
+    let style = shared.looks.style(d.rules.look, batch, d.offered, any_number())
+    g.visit.say(carrier.received(carrier.last_part(file), style))
+    tell(.Arrived(carrier.Arrival { file, batch, count: carrier.count_of(r), style }))
+}
+
+/// So many random bytes, written out. Without any, the time has to do: the name of a piece must only
+/// be one that is not there yet.
+priv fn chance(count: u64) -> str needs { std.sys.Random, std.sys.Clock } {
+    let bytes = std.sys.Random.bytes(count) catch { _ => return "${std.sys.Clock.now()}" }
+    std.enc.hex_str(bytes)
+}
+
+priv fn any_number() -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let bytes = std.sys.Random.bytes(2) catch { _ => return std.sys.Clock.now() }
+    bytes[0].to_u64() * 256 + bytes[1].to_u64()
+}
+
+/// Deletes pieces of pictures that an earlier run left behind when it ended badly.
+priv fn sweep(folder: str) needs { std.sys.Fs, std.sys.Clock } {
+    let old = std.sys.Clock.wall().ns.to_f64() / 1e9 - OLD
+    for entry in std.sys.Fs.list(folder) catch { _ => [] } {
+        if !std.text.starts_with(entry.name, PIECE) { continue }
+        let path = "${folder}/${entry.name}"
+        let stat = std.sys.Fs.stat(path) catch { _ => continue }
+        if stat.modified.ns.to_f64() / 1e9 < old { std.sys.Fs.remove(path) catch { _ => () } }
+    }
+}

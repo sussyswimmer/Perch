@@ -1,0 +1,106 @@
+/// What takes time: the microphone, the helper, the download, and the words that go into the app in
+/// front. On a worker. Nothing that was said is logged.
+namespace dictate_mac
+
+/// What ends a recording.
+pub layer RecorderEnd = { mac_sound.Ear, mac_sound.Memory, mac_sound.Microphone }
+
+/// `std.Unsafe` goes beside it, for the memory that the recorder shares with macOS.
+pub layer Work = {
+    RecorderEnd, mac_sound.Hal, mac_sound.Problem, HelperWork
+    mac_input.Work, mac_screen.Work, mac_windows.ForWorkers, mac_system.Asking, mac_system.Signals
+    mac.Apps, mac.Text, mac.Value, std.sys.Process, std.sys.Clock, std.sys.Fs, layout.Ids
+}
+
+pub enum Job {
+    /// What the Mac says now. The microphone is asked for on the loop.
+    Look { switched: bool, support: str, program: str, microphone: dictate.Permission }
+    Record { take: u64, deck: u64, tag: u32 }
+    Finish { take: u64, deck: u64 }
+    Drop { deck: u64 }
+    RemoveFile { deck: u64, file: str }
+    StartHelper { child: u64, mouth: u64, program: str }
+    TellHelper { child: u64, mouth: u64, line: str }
+    StopHelper { child: u64, mouth: u64 }
+    /// Hears the helper for as long as an answer is owed.
+    Listen { mouth: u64 }
+    Room { home: str }
+    Fetch { run: u64, support: str, stop: mac.Halt }
+    RemoveModel { support: str }
+    /// Puts in the words that wait in the line.
+    Put { line: u64 }
+}
+
+pub fn work(job: Job, door: mac.Door, tell: |move dictate.Msg|) needs { Work, std.Unsafe } {
+    let word: Option<dictate.Msg> = match job {
+        .Look { switched, support, program, microphone } => {
+            let stand = dictate.Stand { helper: is_program(program), installed: dictate.is_installed(support), trusted: mac_windows.is_trusted(), microphone }
+            .Some(if switched { .SwitchedOn(stand) } else { .Stand(stand) })
+        }
+        .Record { take, deck, tag } => record(deck, take, door.box, tag)
+        .Finish { take, deck } => .Some(finish(deck, take, mac_system.temporary_folder()))
+        .Drop { deck } => { drop_take(deck); .None }
+        .RemoveFile { deck, file } => { forget_file(deck, file); .None }
+        .StartHelper { child, mouth, program } => start_helper(mouth, child, program)
+        .TellHelper { child, mouth, line } => tell_helper(mouth, child, line)
+        .StopHelper { child, mouth } => { let _ = end_helper(mouth, { n => n == child }); .None }
+        .Listen { mouth } => { listen(mouth, tell); .None }
+        .Room { home } => .Some(.Room { free: mac_system.space_at(home).important })
+        .Fetch { run, support, stop } => { fetch(run, support, stop, tell); .None }
+        .RemoveModel { support } => { dictate.remove_model(support); .None }
+        .Put { line } => { put_all(line); .None }
+    }
+    if word is .Some(m) { tell(m.clone()) }
+}
+
+/// Why there is no model in the file, or `None` when it is there. An empty text means that the person
+/// has ended it.
+fn why_no_file(got: mac_system.Fetched, ended: bool) -> Option<str> {
+    if ended { return .Some("") }
+    let .Some(t) = got.trouble else {
+        return if got.status == 200 { .None } else { .Some("The download failed with error ${got.status}.") }
+    }
+    .Some(match t.code {
+        mac_system.CANCELLED => ""
+        mac_system.TOO_LONG => "The download is far larger than Perch, so it was stopped."
+        mac_system.WRONG_STATUS => "The download failed with error ${got.status}."
+        mac_system.NOT_SAVED => "The download could not be saved. ${t.text}"
+        _ => "The download stopped. ${t.text}"
+    })
+}
+
+/// What ditto made of the download.
+fn what_ditto_said(ran: mac_system.Ran) -> dictate.Unpacked {
+    if ran.why != "" { .NotRun(ran.why.clone()) } else if ran.status == 0 { .Done } else { .Refused }
+}
+
+/// Fetches the model, looks at it and puts it in place. The only request that dictation sends, and only
+/// after a click on its button.
+priv fn fetch(run: u64, support: str, stop: mac.Halt, tell: |move dictate.Msg|) needs { Work } {
+    let mark = layout.Ids.next()
+    let zip = "${mac_system.temporary_folder()}/perch-${dictate.MODEL}-${mark}.zip"
+    let ask = mac_system.Ask {
+        url: dictate.MODEL_ADDRESS, headers: [("User-Agent", "Perch/${mac.own_version()}")], limit: dictate.DOWNLOAD_LIMIT, private: true
+    }
+    let step: i64 = 0
+    let got = mac_system.fetch_file(ask, zip, { || stop.is_raised() }) { so_far, all =>
+        let share = dictate.share_of(so_far, all)
+        if dictate.step_of(share) > step {
+            step = dictate.step_of(share)
+            tell(.Progress { run, share })
+        }
+        true
+    }
+    match why_no_file(got, stop.is_raised()) {
+        .Some("") => tell(.FetchCancelled { run })
+        .Some(why) => tell(.NotFetched { run, why: why.clone() })
+        .None => {
+            tell(.Checking { run })
+            let trouble = dictate.install(zip, support, dictate.MODEL_SHA256, mark, { from, to =>
+                what_ditto_said(mac_system.run_quietly("/usr/bin/ditto", ["-x", "-k", from.clone(), to.clone()], ""))
+            })
+            if trouble is .Some(why) { tell(.NotFetched { run, why: why.clone() }) } else { tell(.InPlace { run }) }
+        }
+    }
+    std.sys.Fs.remove(zip) catch { _ => {} }
+}

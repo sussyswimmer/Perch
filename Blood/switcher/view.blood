@@ -1,0 +1,232 @@
+/// The panel: a card for every window, the plate behind the marked one, and the line of keys.
+namespace switcher
+
+@derive(Copy, Eq, Show)
+pub enum Win { Panel }
+
+priv const ON: film.Ground = film.GROUND
+/// The plate stands out around its card so far.
+priv const AROUND: f64 = 8.0
+/// Between a picture and the name below it, and how high the name is.
+priv const NAME_GAP: f32 = 8.0
+priv const NAME: f32 = 18.0
+priv const KEYS: f32 = 12.0
+/// How often is looked whether ⌘ is still down, and at the permissions.
+priv const HOLD_MS: i64 = 200
+priv const LOOK_MS: i64 = 2000
+
+/// The panel, and the timers. The window is made as soon as ⌘ Tab was pressed and stays hidden until the
+/// panel comes, so that the first frame has everything.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.is_warm() && s.plan.w > 0.0 {
+        let r = s.rect()
+        let kind = runner.WindowKind.OverlayHud {
+            size: ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, origin: .Some(runner.Point.new(r.x.to_f32(), r.y.to_f32()))
+            visible: s.shown && (s.dressed || w.demo)
+        }
+        sh.window_with(win(.Panel), "Perch", runner.WindowSpec { kind, theme: .Dark, capacity: 2048 })
+    }
+    if s.alarm.at != 0.0 {
+        // A new number starts the timer anew.
+        let wait = ((s.alarm.at - s.alarm.from) * 1000.0).ceil().max(1.0).to_i64()
+        sh.every("switcher ${s.alarm.number}", std.time.millis(wait), wrap(.Due))
+    }
+    if s.phase == .Open && !w.demo { sh.every("switcher hold", std.time.millis(HOLD_MS), wrap(.Hold)) }
+}
+
+/// The timer for the line about the permissions, for the app to call where the switch can be seen.
+pub fn pane_timer<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if s.in_sight && p.flag(prefs.SWITCHER) { sh.every("switcher permissions", std.time.millis(LOOK_MS), wrap(.Look)) }
+}
+
+/// The side of the icon where a card has no picture, and where it has one.
+priv fn big(picture: f64) -> f64 { (picture * 0.56).round() }
+priv fn small(picture: f64) -> f64 { if picture >= 128.0 { 28.0 } else { 22.0 } }
+
+/// The pictures of the windows, and the icons of their apps in the two sizes.
+pub fn pictures(win: Win, s: State) -> Vec<film.Want> {
+    let wants: Vec<film.Want> = []
+    let high = s.plan.picture
+    // After it went, the cards it had stay painted for a while.
+    for e in (if s.phase == .Open { s.entries.clone() } else { s.last.clone() }) {
+        if e.picture is .Some(held) {
+            wants.push(film.Want { name: e.id.clone(), source: .Held { number: held.number, serial: held.serial }, w: picture_width(e, high), h: high, fit: .Inside })
+        }
+        if e.path == "" { continue }
+        let icon = film.Source.Icon { path: e.path.clone() }
+        want(mut wants, film.Want { name: "big ${e.path}", source: icon.clone(), w: big(high), h: big(high), fit: .Inside })
+        if e.is_window() { want(mut wants, film.Want { name: "small ${e.path}", source: icon, w: small(high), h: small(high), fit: .Inside }) }
+    }
+    wants
+}
+
+/// Two windows of one app share its icon.
+priv fn want(mut wants: Vec<film.Want>, move one: film.Want) { if !wants.any({ x => x.name == one.name }) { wants.push(one) } }
+
+pub fn draw<M: std.Storable>(win: Win, s: State, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if s.phase != .Open { return }
+    let pace = if w.still { ui.Transition.Curve(motion.Spring { duration: 0.1, bounce: 0.0 }) } else { film.ease() }
+    // A new key each time it comes, so that it fades in each time.
+    v.stack("panel ${s.shows}", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { fade_enter: s.shown, transition: pace, ..film.pane_style(ON, film.RADIUS_XL) }) }) { mut v =>
+        s.plate(w, mut v)
+        v.col("cards", ui.Box { w: .Fill, h: .Fill, gap: GAP.to_f32(), pad: ui.Insets { top: PAD.to_f32() } }) { mut v =>
+            for row in s.plan.rows {
+                if row.is_empty() { continue }
+                let first = s.plan.cards[row[0]]
+                v.row_ix(row[0], ui.Box { w: .Fill, h: .Fixed { pt: first.h.to_f32() }, gap: GAP.to_f32(), pad: ui.Insets { left: first.x.to_f32() } }) { mut v =>
+                    for i in row {
+                        if i >= s.entries.len() { continue }
+                        draw_card(s.entries[i], i == s.selection, s.plan.cards[i].w.to_f32(), s.plan.picture, pics, mut v, wrap(.Pick { id: s.entries[i].id.clone() }))
+                    }
+                }
+            }
+        }
+        v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: PAD.to_f32(), right: PAD.to_f32(), bottom: PAD.to_f32() } }) { mut v => s.keys(mut v) }
+    }
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+        let id = match ev.kind { .Move => s.card_at(ev.x.to_f64(), ev.y.to_f64()), _ => "" }
+        if id == s.over { .Pass } else { .Send(wrap(.Over { id })) }
+    })
+}
+
+priv fn State.card_at(s: State, x: f64, y: f64) -> str {
+    for i in 0..std.num.min(s.entries.len(), s.plan.cards.len()) {
+        let c = s.plan.cards[i]
+        if x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h { return s.entries[i].id.clone() }
+    }
+    ""
+}
+
+/// The plate of the marked card, with a white edge. It moves when the mark does.
+priv fn State.plate<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>) {
+    if s.selection >= s.plan.cards.len() { return }
+    let c = s.plan.cards[s.selection]
+    let pace = motion.Token { enter: motion.Spring { duration: 0.25, bounce: 0.1 }, exit: motion.Spring { duration: 0.25, bounce: 0.1 } }
+    // Another name has no place yet, and so the plate is at once where it has to be.
+    let n = if w.still { "${s.jumps} ${s.selection}" } else { "${s.jumps}" }
+    let x = v.spring("x ${n}", (c.x - AROUND).to_f32(), pace)
+    let y = v.spring("y ${n}", (c.y - AROUND).to_f32(), pace)
+    let wide = v.spring("w ${n}", (c.w + AROUND * 2.0).to_f32(), pace)
+    let high = v.spring("h ${n}", (c.h + AROUND * 2.0).to_f32(), pace)
+    let look = ui.Style { bg: .Some(ON.white(film.SELECTED)), radius: film.RADIUS_L, squircle: true, border_w: 2.0, border: .Some(film.paint(film.INK)) }
+    v.col("plate", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.rect("fill", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(look) })
+        v.decorative()
+    }
+}
+
+priv fn draw_card<M: std.Storable>(e: Entry, marked: bool, wide: f32, picture: f64, pics: film.Pictures, mut v: ui.View<M>, move pick: M) {
+    // What a card stands on: the pane, or the plate.
+    let on = if marked { ON.under(film.WHITE, film.SELECTED) } else { ON }
+    let high = picture.to_f32()
+    let g = v.open_col(e.id, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high + NAME_GAP + NAME }, gap: NAME_GAP })
+    let has = e.picture is .Some(_) && pics.has(e.id)
+    v.stack("art", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+        if has {
+            v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.stack("cut", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { radius: film.RADIUS_S, squircle: true, clip_children: true }) }) { mut v =>
+                    let _ = film.picture(mut v, "picture", pics, e.id)
+                    v.decorative()
+                    // The edge lies over the picture, whatever color that has there.
+                    let edge = film.Ground { color: layout.Rgb.grey(0.5) }.veil(film.WHITE, film.HAIRLINE)
+                    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(edge) }) })
+                    v.decorative()
+                }
+            }
+            // Whose window it is, once the picture has taken the place of the icon.
+            let side = small(picture).to_f32()
+            v.col("whose", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: wide - side + 5.0, top: high - side + 5.0 } }) { mut v => icon(e, "small ${e.path}", side, on, pics, mut v) }
+        } else {
+            if e.is_window() {
+                v.rect("frame", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.RAISED.fill()), radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(film.RAISED.white(film.HAIRLINE)) }) })
+                v.decorative()
+            }
+            v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => icon(e, "big ${e.path}", big(picture).to_f32(), on, pics, mut v) }
+        }
+    }
+    v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: NAME }, align: .Center, justify: .Center }) { mut v =>
+        let weight = if marked { film.Weight.Semibold } else { film.Weight.Medium }
+        let text = cut_in_the_middle(mut v, e.label(), 11.5, weight, wide)
+        film.words(mut v, "text", text, 11.5, on, if marked { 1.0 } else { film.SECONDARY }, weight)
+    }
+    v.end(move g)
+    v.describe_label(e.spoken())
+    if marked { v.describe(ui.SELECTED, "") }
+    v.on_click(move pick)
+}
+
+/// The icon of an app, and a plain one for a program that has none.
+priv fn icon<M: std.Storable>(e: Entry, name: str, side: f32, on: film.Ground, pics: film.Pictures, mut v: ui.View<M>) {
+    if e.path == "" {
+        film.symbol(mut v, "icon", "app.fill", (side * 0.7).round(), on, film.LABEL)
+    } else if !film.picture(mut v, "icon", pics, name) {
+        // Its place is kept until it is read.
+        v.rect("icon", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } })
+    }
+    v.decorative()
+}
+
+/// Which app it is, how many there are, and what the keys do.
+priv fn State.keys<M: std.Storable>(s: State, mut v: ui.View<M>) {
+    v.row("keys", ui.Box { w: .Fill, h: .Fixed { pt: KEYS }, gap: 16.0, align: .Center }) { mut v =>
+        if s.selection < s.entries.len() {
+            word(mut v, "app", s.entries[s.selection].app.upper(), true)
+            word(mut v, "count", "${s.selection + 1}/${s.entries.len()}", false)
+        }
+        v.spacer("space", .Fill, .Hug)
+        if s.filter != "" {
+            v.row("filter", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+                word(mut v, "what", "FILTER", false)
+                word(mut v, "text", s.filter.upper(), true)
+            }
+            hint(mut v, "⌫", "ERASE")
+        } else if s.pictures_off {
+            word(mut v, "off", "PICTURES NEED SCREEN RECORDING", false)
+        } else {
+            hint(mut v, "TAB", "NEXT")
+            hint(mut v, "`", "BACK")
+            hint(mut v, "W", "CLOSE")
+            hint(mut v, "Q", "QUIT")
+            hint(mut v, "A–Z", "FILTER")
+        }
+    }
+}
+
+priv fn hint<M: std.Storable>(mut v: ui.View<M>, key: str, verb: str) {
+    v.row(verb, ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+        word(mut v, "key", key, true)
+        word(mut v, "verb", verb, false)
+    }
+}
+
+/// The words of the foot are for the eye only: each card says all of it.
+priv fn word<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, strong: bool) {
+    v.text(key, text, v.style(ui.Style { color: .Some(if strong { film.paint(film.INK) } else { ON.white(film.LABEL) }), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
+    v.decorative()
+}
+
+/// The text on one line of at most `room` points: where it is longer, its middle is left out, because the
+/// end of a title tells as much as its start.
+fn cut_in_the_middle<M>(mut v: ui.View<M>, text: str, size: f32, weight: film.Weight, room: f32) -> str {
+    let font = film.type_of(size, weight)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 600 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    // The last of a very long title is where the cuts stop.
+    let whole = text[0..cuts[cuts.len() - 1]].clone()
+    // So many letters are kept that fit, from both ends, and of an odd number one more at the start.
+    let low: u64 = 0
+    let high = cuts.len()
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text(without_middle(whole, cuts, middle), font) <= room { low = middle } else { high = middle }
+    }
+    without_middle(whole, cuts, low)
+}
+
+priv fn without_middle(text: str, cuts: [u64], keep: u64) -> str {
+    let letters = cuts.len() - 1
+    let tail = keep / 2
+    let head = keep - tail
+    "${text[0..cuts[head]].trim_end()}\u{2026}${text[cuts[letters - tail]..].trim_start()}"
+}

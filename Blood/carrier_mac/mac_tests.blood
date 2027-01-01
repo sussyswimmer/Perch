@@ -1,0 +1,202 @@
+/// The pieces that only a Mac can answer for.
+namespace carrier_mac
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+/// All of it, as the app provides it.
+priv layer Whole = {
+    mac_views.All, mac_menus.All, mac_windows.ForWorkers, mac_screen.Work, mac.Kinds, NoWindows
+    mac_system.Serving, mac_system.Moving, mac_system.Names, mac_system.Basic, mac_system.Signals, mac_system.Tasks, mac_system.Processes, mac_system.Urls
+    Scenery, Panels, Kinds, Chips, Strokes, Aside, mac.Queue
+    std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Random.Live
+}
+
+priv fn screen(still: bool = false) -> Screen { Screen { frame: place.Rect { x: 40.0, y: 40.0, w: 720.0, h: 450.0 }, drop: 16.0, scale: 2.0, still } }
+
+priv fn ready(style: carrier.Style, still: bool, count: i64 = 1) -> Ready needs { Loop } {
+    let photo = carrier.sample(240)
+    let room = carrier.Room.new(720.0, 450.0, 16.0, photo.wide.to_f64() / photo.high.to_f64(), count, still)
+    Ready { run: 1, style, file: .None, count, room, pictures: Pictures.make(photo, style, room, 2.0), screen: screen(still) }
+}
+
+/// A note the test has put into the inbox.
+priv fn next_note(box: mac.Inbox, wait: u64 = 20_000_000_000) -> Option<mac.Note> needs { mac.Pipe, std.sys.Clock } {
+    let ends = std.sys.Clock.now() + wait
+    while std.sys.Clock.now() < ends { if box.take() is .Some(n) { return .Some(n) } }
+    .None
+}
+
+@target(os: "macos")
+test "every arrival that layers can show is built, played and taken away" {
+    provide { std.Unsafe, Whole } {
+        let _ = NoWindows.body()
+        for style in [carrier.Style.Courier, .Signal, .Comet] {
+            for still in [false, true] {
+                let r = ready(style, still, 3)
+                assert r.pictures.photo != 0 && r.pictures.spark != 0 && r.pictures.disc != 0
+                assert r.pictures.birds.len() == if style == .Courier && !still { 2 } else { 0 }
+                let .Some(staged) = put_on(r, Tools {}) else { assert false; return }
+                r.pictures.drop()
+                staged.end()
+            }
+        }
+    }
+}
+
+@target(os: "macos")
+test "clay and glass say so when there is nothing to draw them with, and the comet takes over" {
+    provide { std.Unsafe, Whole } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let (h, out) = (Hands { pages: "", temp: "" }, mac.Out.new<carrier.Msg, Job>())
+        h.run = 1
+        let r = ready(.Glass, false)
+        let number = std.hot.try_box_new_shared<Ready>(move r) catch { _ => 0u64 }
+        note(mut h, mac.Note { kind: .Job, tag: door.tag(READY), a: number.to_i64() }, carrier.State.new(), world.World.new(0.0), door, mut out)
+        assert h.stage is .None && out.heard.is_empty() && out.long.len() == 1
+        assert out.long[0] is .Play { run, style, .. } && run == 1 && style == .Comet
+    }
+}
+
+@target(os: "macos")
+test "an arrival that got ready too late does not show" {
+    provide { std.Unsafe, Whole } {
+        let _ = NoWindows.body()
+        let door = mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 9 }
+        let (h, out) = (Hands { pages: "", temp: "" }, mac.Out.new<carrier.Msg, Job>())
+        h.run = 2
+        let number = std.hot.try_box_new_shared<Ready>(ready(.Comet, false)) catch { _ => 0u64 }
+        note(mut h, mac.Note { kind: .Job, tag: door.tag(READY), a: number.to_i64() }, carrier.State.new(), world.World.new(0.0), door, mut out)
+        assert h.stage is .None && out.heard.is_empty() && out.long.is_empty()
+    }
+}
+
+@target(os: "macos")
+test "clay and glass wait for the graphics chip, which is asked for once" {
+    provide { std.Unsafe, Whole } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let (h, out) = (Hands { pages: "", temp: "" }, mac.Out.new<carrier.Msg, Job>())
+        let (s, w, p) = (carrier.State.new(), world.World.new(0.0), prefs.Table.new())
+        w.displays = [place.Display { frame: place.Rect { w: 1440.0, h: 900.0 }, scale: 2.0 }]
+        take(mut h, .Play { file: .None, count: 1, style: .Glass }, s, p, w, door, mut out)
+        take(mut h, .Poster { style: .Glass }, s, p, w, door, mut out)
+        take(mut h, .Frame { run: 4, style: .Clay, at: 1.0, still: false }, s, p, w, door, mut out)
+        take(mut h, .Poster { style: .Comet }, s, p, w, door, mut out)
+        assert h.waiting.len() == 3 && out.jobs.len() == 1 && out.long.is_empty()
+        let .Some(n) = next_note(box) else { assert false; return }
+        assert n.area() == 9 && n.mark() == TOOLS
+        note(mut h, n, s, w, door, mut out)
+        assert h.waiting.is_empty() && out.long.len() == 1 && out.long[0] is .Play { .. }
+        // Each moment comes once, with a picture of the chip or without one.
+        let chip = (h.tools ?? Tools {}).gpu is .Some(_)
+        if chip {
+            let .Some(glass) = next_note(box) else { assert false; return }
+            assert glass.mark() == GLASS
+            note(mut h, glass, s, w, door, mut out)
+        }
+        assert out.jobs.len() == 3
+        for job in out.jobs { if job is .Painted { style, guest, .. } && style == .Glass { assert (guest is .Drawn(_)) == chip } }
+        mac_views.remove(h.clay)
+        assert next_note(box, 200_000_000) is .None
+    }
+}
+
+@target(os: "macos")
+test "a picture is known by what is in it, and nothing is moved over a file that is there" {
+    provide { std.Unsafe, Whole, Pantry.Mac } {
+        let _ = NoWindows.body()
+        let root = "/tmp/perch-carrier-mac-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all(root)?
+        defer std.sys.Fs.remove_tree(root) catch { _ => {} }
+        std.sys.Fs.write("${root}/a.txt", mac_screen.encode(picture_of(carrier.sample(240)), mac_screen.Writing {}))?
+        std.sys.Fs.write("${root}/b.png", std.bytes.of_str("PNG? no"))?
+        let seen = Pantry.looked_at("${root}/a.txt")
+        assert seen.ending == .Some("png") && seen.wide == 240 && seen.tall > 0
+        assert Pantry.looked_at("${root}/b.png").ending is .None
+        assert !Pantry.move_in("${root}/a.txt", "${root}/b.png")
+        assert std.sys.Fs.read_text("${root}/b.png")? == "PNG? no" && std.sys.Fs.exists("${root}/a.txt")?
+        assert Pantry.move_in("${root}/a.txt", "${root}/c.png")
+        assert Pantry.room(root) is .Some(free) && free > 0
+        assert mac_screen.read_bytes(Pantry.icon(), 0) is .Some(icon) && icon.width == 512
+    }
+}
+
+@target(os: "macos")
+test "a worker answers for the names, the key, the code and a small picture" {
+    provide { std.Unsafe, Whole, Pantry.Mac } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let heard: Vec<carrier.Msg> = []
+        for job in [Job.Names { folder: "/Applications" }, .Key, .Code { text: "http://studio.local:47626/?k=test" }, .Poster { style: .Comet }, .Painted { into: .Poster, style: .Clay, at: 1.0, guest: .None }] {
+            work(job, door, { move m => heard.push(move m) })
+        }
+        assert heard.len() == 5
+        assert heard[0] is .Names(names) && names.folder != "" && names.of_folder == "/Applications"
+        assert heard[1] is .Key { key } && carrier.is_key(key)
+        assert heard[2] is .Code(code) && code.picture.number != 0
+        assert heard[3] is .Poster { style, picture } && style == .Comet && picture.number != 0
+        // Without the chip there is nothing to show of the clay.
+        assert heard[4] is .Poster { style, picture } && style == .Clay && picture.number == 0
+        for _ in 0..2 {
+            let .Some(n) = next_note(box) else { assert false; return }
+            assert n.area() == 9 && n.mark() == PICTURE && std.hot.try_box_drop<mac_screen.Picture>(n.a.to_u64())
+        }
+    }
+}
+
+@target(os: "macos")
+test "the clay and the glass are drawn where there is a chip for them" {
+    provide { std.Unsafe, Whole, Pantry.Mac } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let heard: Vec<carrier.Msg> = []
+        work(.Chip, door, { move m => heard.push(move m) })
+        assert draw_aside(.Tools, door)
+        let .Some(n) = next_note(box) else { assert false; return }
+        let .Some(tools) = std.hot.try_box_into_inner<Tools>(n.a.to_u64()) else { assert false; return }
+        assert tools.sky != 0
+        // The machine of the check may have no chip; then there is no more to see.
+        if !(heard[0] is .Chip { there } && there) || tools.gpu is .None || tools.clay is .None { return }
+        for style in [carrier.Style.Clay, .Glass] {
+            let r = ready(style, false)
+            assert put_on(r, tools) is .Some(staged) && staged.guest.number != 0
+            if put_on(r, tools) is .Some(staged) { staged.end() }
+            r.pictures.drop()
+        }
+        let .Some(v) = small_clay(tools) else { assert false; return }
+        let file = clay_moment(v, carrier.Style.Clay.poster())
+        mac_views.remove(v)
+        assert mac_screen.read_bytes(file, 0) is .Some(p) && p.width >= 704 && p.rgba.len() == p.width * p.height * 4
+        work(.Painted { into: .Poster, style: .Clay, at: carrier.Style.Clay.poster(), guest: .File(file.clone()) }, door, { move m => heard.push(move m) })
+        assert heard[1] is .Poster { picture, .. } && picture.number != 0
+        assert next_note(box) is .Some(given) && given.mark() == PICTURE
+        assert draw_aside(.Glass { into: .Frame { run: 3 }, at: 2.0, tools }, door)
+        let .Some(answer) = next_note(box) else { assert false; return }
+        let .Some(moment) = std.hot.try_box_into_inner<Moment>(answer.a.to_u64()) else { assert false; return }
+        assert moment.into == Into.Frame { run: 3 } && moment.pixels.wide == 704 && moment.pixels.rgba.len() == 704 * moment.pixels.high * 4
+    }
+}
+
+@target(os: "macos")
+test "a wheel that is not in the bundle is not started, and is said to be missing" {
+    provide { std.Unsafe, Whole } {
+        let _ = NoWindows.body()
+        let door = mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 9 }
+        assert start_helper("#FF9F2E", WHEELS + 1, door) is .Err { .. }
+        // Wheels that run on this Mac are only looked at.
+        assert !look_around([]).there
+    }
+}

@@ -1,0 +1,59 @@
+/// What an arrived picture is called. The name from outside never chooses a folder, and no file is
+/// written over.
+namespace carrier
+
+/// A plain name from what the phone sent: no folders, no leading dot, no ending. `now` and `zone` give
+/// the name of a picture that came without one.
+pub fn base_name(sent: str, now: f64, zone: time.TimeZone) -> str {
+    let kept = ""
+    for c in without_ending(last_part(sent)).chars() { if is_kept(c) { std.text.push_char(mut kept, c) } }
+    let name = first_signs(kept.trim(), 80)
+    // Phones often call every picture "image".
+    if name.is_empty() || name.lower() == "image" {
+        return "Picture ${almanac.date_text(now, zone, almanac.DateStyle.en_us(), "yyyy-MM-dd 'at' HH.mm.ss")}"
+    }
+    name
+}
+
+priv fn is_kept(c: std.text.Char) -> bool {
+    std.text.is_alphanumeric(c) || std.text.combining_class(c) != 0 || c == 32 || c == 45 || c == 95 || c == 40 || c == 41
+}
+
+/// What follows the last slash, slashes at the end aside.
+pub fn last_part(path: str) -> str {
+    let parts = [p.clone() for p in path.split("/") if !p.is_empty()]
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+}
+
+/// The name without what follows its last dot. A dot at the very front begins a name and no ending.
+fn without_ending(name: str) -> str {
+    let at = std.text.rfind(name, ".") catch { _ => return name.clone() }
+    if at == 0 || at + 1 == name.len() { name.clone() } else { name[0..at].clone() }
+}
+
+priv fn first_signs(text: str, most: u64) -> str {
+    let at = 0u64
+    let count = 0u64
+    while at < text.len() && count < most {
+        at = std.text.next_grapheme(text, at)
+        count += 1
+    }
+    text[0..at].clone()
+}
+
+/// The first name in `folder` that no file has: "Beach.jpeg", "Beach 2.jpeg" and so on.
+pub fn free_path(folder: str, base: str, ending: str, is_there: |str| -> bool) -> str {
+    let path = "${folder}/${base}.${ending}"
+    let number = 2u64
+    while is_there(path) {
+        path = "${folder}/${base} ${number}.${ending}"
+        number += 1
+    }
+    path
+}
+
+/// Where pictures go. Empty in the settings means the folder in Pictures, which macOS does not ask about.
+pub fn folder_of(p: prefs.Table, home: str) -> str {
+    let own = p.word(prefs.CARRIER_FOLDER)
+    if own.is_empty() { "${home}/Pictures/Perch" } else { own }
+}

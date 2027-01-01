@@ -1,0 +1,56 @@
+/// The letters typed while ⌘ is down.
+namespace switcher
+
+/// Whether the app or the title of this window has the text, whatever the case and the accents.
+pub fn Entry.matches(e: Entry, text: str) -> bool {
+    launcher.holds_any_case(unaccented("${e.app} ${e.title}"), unaccented(text))
+}
+
+/// Past the Latin, Greek and Cyrillic letters the accents are part of the letter.
+priv const WESTERN: u32 = 0x510
+
+/// The text without the accents over and under Western letters.
+priv fn unaccented(text: str) -> str {
+    if text.is_ascii() { return text.clone() }
+    let out = ""
+    let at: u64 = 0
+    let plain = true
+    while at < text.len() {
+        let read = text.decode_char(at)
+        let c = read.c
+        at += read.len
+        if is_mark(c) {
+            // A mark after another letter stays with it.
+            if !plain { std.text.push_char(mut out, c) }
+            continue
+        }
+        let low = bare(c)
+        plain = low < WESTERN
+        std.text.push_char(mut out, if plain { low } else { c })
+    }
+    out
+}
+
+priv fn is_mark(c: std.text.Char) -> bool {
+    if c < 0x300 { return false }
+    match std.text.mark_kind(c) { .Some(.Nonspacing) | .Some(.Enclosing) => true, _ => false }
+}
+
+/// The letter under all the accents of `c`.
+priv fn bare(c: std.text.Char) -> std.text.Char {
+    let at = c
+    loop {
+        match std.text.decompose(at) {
+            .Some(.Single(x)) => { at = x }
+            .Some(.Pair(x, _)) => { at = x }
+            .None => break at
+        }
+    }
+}
+
+/// The text without its last letter, with everything that belongs to that letter.
+priv fn shortened(text: str) -> str {
+    let end = text.len()
+    if end == 0 { return "" }
+    text[0..std.text.prev_grapheme(text, end)].clone()
+}

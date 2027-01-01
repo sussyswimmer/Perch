@@ -1,0 +1,52 @@
+/// The speech model: what it is, where it lies, and what its texts say.
+namespace dictate
+
+pub const MODEL: str = "parakeet-ultra-1"
+pub const MODEL_ADDRESS: str = "https://github.com/sussyswimmer/perch-models/releases/download/parakeet-ultra-1/parakeet-ultra-1.zip"
+/// What the download has to be, to the last byte.
+pub const MODEL_SHA256: str = "1e340738ad600a7460ba74279311863674d18479bb70e0ecdc17539eb3dafb6d"
+pub const DOWNLOAD_BYTES: i64 = 555_020_915
+pub const INSTALLED_BYTES: i64 = 632_322_114
+/// What has to lie in the folder of the model.
+pub const PARTS: [str; 5] = ["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"]
+/// Written last, so that a folder that is only half there does not count.
+pub const MARK: str = ".complete"
+
+/// More than this is not the model, and the download ends.
+pub const DOWNLOAD_LIMIT: i64 = DOWNLOAD_BYTES + 1_000_000
+/// The download and the unpacked model lie side by side for a moment.
+pub const ROOM_WANTED: i64 = DOWNLOAD_BYTES + INSTALLED_BYTES + 200_000_000
+
+@derive(Eq, Show)
+pub enum Model {
+    Missing
+    /// From 0 to 1.
+    Downloading(f64)
+    Checking
+    Preparing
+    Ready
+    Failed(str)
+}
+
+pub fn Model.is_busy(m: Model) -> bool { m is .Downloading(_) | .Checking | .Preparing }
+
+/// The folder of all speech models. `support` is Perch's own folder in Application Support.
+pub fn speech_folder(support: str) -> str { "${support}/Speech" }
+pub fn model_folder(support: str) -> str { "${support}/Speech/${MODEL}" }
+
+pub fn size_text(bytes: i64, w: world.World) -> str {
+    cleaner.size_text(bytes, cleaner.Marks { point: w.here.numbers.decimal.clone(), group: w.here.numbers.grouping.clone() })
+}
+
+/// How much of the download is there. The server may not say how much there will be.
+pub fn share_of(written: i64, total: i64) -> f64 { written.to_f64() / std.num.max(total, DOWNLOAD_BYTES).to_f64() }
+
+/// The step of a share. Word goes to the window only when it moves, not for every few kilobytes.
+pub fn step_of(share: f64) -> i64 { (share * 200.0).floor().to_i64() }
+
+/// Why there is no room for the model, if there is none. `free` is missing when the Mac does not say.
+pub fn no_room(free: Option<i64>, w: world.World) -> Option<str> {
+    let .Some(there) = free else { return .None }
+    if there >= ROOM_WANTED { return .None }
+    .Some("The model needs ${size_text(ROOM_WANTED, w)} free while it unpacks. This Mac has ${size_text(there, w)}.")
+}

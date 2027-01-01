@@ -1,0 +1,231 @@
+namespace dictate_mac
+
+/// A take of so many samples.
+priv fn sound(n: u64) -> Vec<f32> { [0.5f32 for _ in 0..n] }
+
+priv fn size(path: str) -> i64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return -1 }
+    st.len.to_i64()
+}
+
+priv fn put(path: str, mode: u32, text: str) needs { std.sys.Fs } {
+    let file = std.sys.AtomicFile.create(path, mode) catch { _ => return }
+    file.write_all(std.bytes.of_str(text)) catch { _ => {} }
+    std.sys.AtomicFile.commit(move file) catch { _ => {} }
+}
+
+priv fn files_of(deck: u64) -> Vec<str> needs { mac_input.Threads } { held<Deck, Vec<str>>(deck, { mut d => d.files.clone() }) ?? [] }
+
+test "the samples lie in the file as the helper reads them" {
+    assert bytes_of([1.0, -2.0]) == [0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0xC0]
+    assert bytes_of([]).is_empty()
+}
+
+test "a take lies on the disk only until the helper has read it" {
+    provide { mac_input.Threads, std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-dictate")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let (file, other) = ("${place.path()}/a.f32", "${place.path()}/other")
+        let deck = box_of<Deck>(Deck {})
+        // Longer than one piece.
+        let said = keep_take(deck, 3, sound(40_000), file)
+        assert said == .Recorded { take: 3, samples: 40_000, file: file.clone(), trouble: "" }
+        assert size(file) == 160_000 && files_of(deck) == [file.clone()]
+        assert std.sys.Fs.stat(file)?.mode & 0o777 == 0o600
+        // A file that is not from here stays, whatever it is called.
+        put(other, 0o600, "x")
+        forget_file(deck, other)
+        assert size(other) == 1
+        forget_file(deck, file)
+        assert size(file) == -1 && files_of(deck).is_empty()
+    }
+}
+
+test "a short take is not written" {
+    provide { mac_input.Threads, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/t") catch { _ => {} }
+        let deck = box_of<Deck>(Deck {})
+        assert keep_take(deck, 1, sound(dictate.FEWEST_SAMPLES - 1), "/t/a.f32") is .Recorded { take: 1, samples: 4_799, file: "", trouble: "" }
+        assert size("/t/a.f32") == -1 && files_of(deck).is_empty()
+        assert keep_take(deck, 2, sound(dictate.FEWEST_SAMPLES), "/t/a.f32") is .Recorded { take: 2, samples: 4_800, file: "/t/a.f32", trouble: "" }
+    }
+}
+
+test "a take that cannot be written says so" {
+    provide { mac_input.Threads, std.sys.MemFs } {
+        let deck = box_of<Deck>(Deck {})
+        let said = keep_take(deck, 1, sound(5_000), "/nowhere/a.f32")
+        let .Recorded { file, trouble, .. } = said else { assert false; return }
+        assert file == "" && trouble.starts_with("The recording could not be saved for a moment. ") && trouble.ends_with(".")
+        assert files_of(deck).is_empty()
+    }
+}
+
+test "no recording stays on the disk when Perch ends, and none comes after" {
+    provide { mac_input.Threads, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/t") catch { _ => {} }
+        let deck = box_of<Deck>(Deck {})
+        let _ = keep_take(deck, 1, sound(5_000), "/t/a.f32")
+        let _ = keep_take(deck, 2, sound(5_000), "/t/b.f32")
+        clear_files(deck)
+        assert size("/t/a.f32") == -1 && size("/t/b.f32") == -1
+        assert keep_take(deck, 3, sound(5_000), "/t/c.f32") is .Recorded { take: 3, file: "", .. }
+        assert size("/t/c.f32") == -1
+    }
+}
+
+test "the helper is a program in the bundle" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-dictate")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let path = helper_in(place.path())
+        assert path == "${place.path()}/Contents/Helpers/PerchListen" && !is_program(path)
+        std.sys.Fs.make_dir_all("${place.path()}/Contents/Helpers")?
+        put(path, 0o644, "x")
+        assert size(path) == 1 && !is_program(path) && !is_program("${place.path()}/Contents/Helpers")
+        std.sys.Fs.remove(path)?
+        put(path, 0o755, "x")
+        assert is_program(path)
+    }
+}
+
+test "one worker listens, and only while an answer is owed" {
+    provide { mac_input.Threads } {
+        let mouth = box_of<Mouth>(Mouth {})
+        // Nothing is owed.
+        assert next_of(mouth, { _ => 1 }) == .Go && !want_answers(mouth, false)
+        assert want_answers(mouth, true)
+        assert !want_answers(mouth, true) && next_of(mouth, { _ => 1 }) == .Wait
+        // Owed again before the worker looked: it goes on, and no second one comes.
+        assert !want_answers(mouth, false) && !want_answers(mouth, true) && next_of(mouth, { _ => 1 }) == .Wait
+        assert !want_answers(mouth, false) && next_of(mouth, { _ => 1 }) == .Go
+        assert want_answers(mouth, true)
+        let _ = held<Mouth, ()>(mouth, { mut m => m.closed = true })
+        assert next_of(mouth, { _ => 1 }) == .Go && !want_answers(mouth, true)
+    }
+}
+
+priv fn words(text: str) -> Words { Words { text: text.clone(), paste: 9 } }
+priv fn next_words(line: u64) -> str needs { mac_input.Threads } { if next_in_line(line) is .Some(one) { one.text.clone() } else { "" } }
+
+test "one worker puts words in, one after the other" {
+    provide { mac_input.Threads } {
+        let line = box_of<Line>(Line {})
+        assert stand_in_line(line, words("a")) && !stand_in_line(line, words("b"))
+        assert next_words(line) == "a" && next_words(line) == "b"
+        assert !stand_in_line(line, words("c")) && next_words(line) == "c" && next_words(line) == ""
+        assert stand_in_line(line, words("d")) && next_words(line) == "d"
+    }
+}
+
+test "nothing more goes in when Perch ends" {
+    provide { mac_input.Threads } {
+        let line = box_of<Line>(Line {})
+        assert stand_in_line(line, words("a")) && !stand_in_line(line, words("b")) && next_words(line) == "a"
+        close_line(line)
+        assert !set_out(line) && next_words(line) == "" && !stand_in_line(line, words("c"))
+    }
+}
+
+test "Perch does not end before the clipboard is the person's again" {
+    provide { mac_input.Threads, std.tasks.PoolTasks } {
+        let line = box_of<Line>(Line {})
+        assert set_out(line)
+        scope {
+            let worker = fork { let _ = mac_input.Threads.rest(200_000); arrive(line) }
+            close_line(line)
+            assert held<Line, bool>(line, { mut l => l.under_way }) == .Some(false)
+            std.tasks.Task.join_ok(move worker)
+        }
+    }
+}
+
+/// Which way, and how often the clipboard was read for it.
+priv fn way(text: str, full: bool) -> (str, i64) {
+    let reads = 0i64
+    let way = way_for(text, { || { reads += 1; if full { .None } else { let none: Vec<mac_screen.BoardItem> = []; .Some(move none) } } })
+    (match way { .Nothing => "nothing", .Type => "type", .Paste { .. } => "paste" }, reads)
+}
+
+test "short words are typed and the clipboard is left alone" {
+    let long = std.text.repeat("word ", 40)
+    assert way("", false) == ("nothing", 0) && way("Hello there.", false) == ("type", 0)
+    assert way(long, false) == ("paste", 1) && way("One.\nTwo.", false) == ("paste", 1)
+    // What could not be put back is not replaced.
+    assert way(long, true) == ("type", 1)
+}
+
+test "what the person copies while the clipboard is read is what comes back" {
+    let (looks, reads) = (0i64, 0i64)
+    let kept = steady({ || { looks += 1; if looks == 1 { 7 } else { 8 } } }, { || { reads += 1; let read: Vec<i64> = [reads]; .Some(move read) } })
+    assert kept == .Some([2])
+    // A program that copies all the time does not hold the words up for good.
+    let rounds = 0i64
+    let _ = steady({ || { rounds += 1; rounds } }, { || { let none: Option<Vec<str>> = .None; none } })
+    assert rounds <= 10
+}
+
+priv fn got(status: i64, code: i64, text: str) -> mac_system.Fetched {
+    mac_system.Fetched { status, trouble: if code == 0 { .None } else { .Some(mac_system.Trouble { code, text: text.clone() }) } }
+}
+
+test "a download that failed says why" {
+    assert why_no_file(got(200, 0, ""), false) == .None
+    assert why_no_file(got(404, 0, ""), false) == .Some("The download failed with error 404.")
+    assert why_no_file(got(404, mac_system.WRONG_STATUS, ""), false) == .Some("The download failed with error 404.")
+    assert why_no_file(got(200, mac_system.TOO_LONG, ""), false) == .Some("The download is far larger than Perch, so it was stopped.")
+    assert why_no_file(got(200, mac_system.NOT_SAVED, "The disk is full."), false) == .Some("The download could not be saved. The disk is full.")
+    assert why_no_file(got(0, -1009, "The Internet connection appears to be offline."), false) == .Some("The download stopped. The Internet connection appears to be offline.")
+}
+
+test "a download that the person ended is no failure" {
+    assert why_no_file(got(0, mac_system.CANCELLED, "cancelled"), false) == .Some("")
+    // Ended in the moment in which the last piece came.
+    assert why_no_file(got(200, 0, ""), true) == .Some("")
+}
+
+test "only an archive that ditto could unpack is used" {
+    assert what_ditto_said(mac_system.Ran { status: 0 }) == .Done && what_ditto_said(mac_system.Ran { status: 1 }) == .Refused
+    assert what_ditto_said(mac_system.Ran { why: "No such file" }) == .NotRun("No such file")
+}
+
+/// Stands in for Perch Listen: it says back what it is told, and ends at the word "end".
+priv const PARROT: str = r#"#!/bin/sh
+while read -r line; do
+    if [ "$line" = end ]; then exit 0; fi
+    echo "heard $line"
+done
+"#
+
+@target(os: "macos")
+test "the helper is started, told, heard and survived" {
+    provide { mac_system.Tasks, mac_system.Basic, mac_system.Sockets, mac_input.Threads, mac.Pipe, mac.Class, objc.Runtime, mac_windows.Ax, std.Unsafe, std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-dictate")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let program = "${place.path()}/parrot"
+        put(program, 0o755, PARROT)
+        let mouth = box_of<Mouth>(Mouth {})
+        assert tell_helper(mouth, 1, "a\n") is .Some(.HelperWasGone { child: 1 })
+        assert start_helper(mouth, 1, program) is .None
+        assert tell_helper(mouth, 1, "one\n") is .None
+        // Another helper than the one that runs is not told.
+        assert tell_helper(mouth, 2, "two\n") is .Some(.HelperWasGone { child: 2 })
+        assert want_answers(mouth, true)
+        let (said, gone) = ("", 0u64)
+        listen(mouth) { move msg =>
+            match msg {
+                .HelperSaid { child: 1, bytes, .. } => {
+                    said.push(std.text.from_utf8_lossy(bytes))
+                    if said.ends_with("\n") { let _ = tell_helper(mouth, 1, "end\n") }
+                }
+                .HelperGone { child } => { gone = child; let _ = want_answers(mouth, false) }
+                _ => {}
+            }
+        }
+        assert said == "heard one\n" && gone == 1
+        // The next one starts as if nothing had been.
+        assert start_helper(mouth, 2, program) is .None && tell_helper(mouth, 2, "x\n") is .None
+        close_mouth(mouth)
+        assert start_helper(mouth, 3, program) is .None && tell_helper(mouth, 3, "x\n") is .Some(.HelperWasGone { child: 3 })
+    }
+}

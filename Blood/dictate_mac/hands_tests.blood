@@ -1,0 +1,18 @@
+namespace dictate_mac
+
+test "each take has its own mark" {
+    assert take_mark(1) != take_mark(2) && take_mark(1) >= TAKES && take_mark(1) == take_mark(0x10_0001)
+    // A door takes marks below 16 million.
+    assert take_mark(0xF_FFFF) < 16_000_000
+}
+
+test "the pill is shown when each display has its window" {
+    let w = world.World.new(1.0)
+    w.displays = [place.Display { id: 1 }, place.Display { id: 5 }]
+    let (none, all) = hosts_of(w, { _win => 0 })
+    assert none.is_empty() && !all
+    let (one, some) = hosts_of(w, { win => if win is .Pill(5) { 77 } else { 0 } })
+    assert one == [Dressed { display: 5, host: 77 }] && !some
+    let (both, done) = hosts_of(w, { win => match win { .Pill(id) => id.to_u64() + 10 } })
+    assert both == [Dressed { display: 1, host: 11 }, Dressed { display: 5, host: 15 }] && done
+}

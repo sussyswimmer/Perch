@@ -1,0 +1,172 @@
+namespace carrier
+
+/// A wheel on a Mac made of words: `say` is one thing that happens, and gives what it asks for.
+struct Bench { h: Wheel = Wheel {}, on: bool = true, now: f64 = 1000.0 }
+
+fn Bench.say(mut b: Bench, msg: WheelMsg) -> Vec<WheelAsk> {
+    let out: Vec<WheelAsk> = []
+    b.h.take(msg, b.on, b.now, mut out)
+    out
+}
+
+fn Bench.turn(mut b: Bench, on: bool) -> Vec<WheelAsk> {
+    let out: Vec<WheelAsk> = []
+    b.on = on
+    b.h.apply(on, b.now, mut out)
+    out
+}
+
+/// Time passes, and what was due happens.
+fn Bench.wait(mut b: Bench, seconds: f64) -> Vec<WheelAsk> {
+    b.now += seconds
+    b.say(.Tick)
+}
+
+fn alone() -> WheelMsg { .Seen(Sight { there: true }) }
+
+fn running(pid: i32) -> Bench {
+    let b = Bench {}
+    let _ = b.turn(true)
+    let _ = b.say(alone())
+    let _ = b.say(.Started { pid })
+    b
+}
+
+const START: str = PERCH_ORANGE
+
+test "switching on looks first and starts one" {
+    let b = Bench {}
+    assert b.turn(true) == [WheelAsk.Look]
+    assert b.say(alone()) == [WheelAsk.Start { accent: START.clone() }]
+    // A second look while it starts does not start another.
+    assert b.say(alone()).is_empty()
+    assert b.say(.Started { pid: 7 }).is_empty()
+    assert b.h.status == .Running
+    assert b.say(alone()).is_empty()
+    assert b.h.due().is_none()
+}
+
+test "a perch without the wheel says so" {
+    let b = Bench {}
+    let _ = b.turn(true)
+    assert b.say(.Seen(Sight {})).is_empty()
+    assert b.h.status == .Missing
+    // The line stays when the switch goes off again.
+    assert b.turn(false).is_empty()
+    assert b.h.status == .Missing
+}
+
+test "switching off closes the pipe and ends it only when it stays" {
+    let b = running(7)
+    assert b.turn(false) == [WheelAsk.Close { pid: 7 }]
+    assert b.h.status == .Off
+    assert b.wait(3.9).is_empty()
+    assert b.wait(0.1) == [WheelAsk.Stop { pid: 7 }]
+    assert b.wait(9.0).is_empty()
+    let c = running(7)
+    let _ = c.turn(false)
+    assert c.say(.Ended { pid: 7 }).is_empty()
+    assert c.h.due().is_none()
+    assert c.wait(9.0).is_empty()
+}
+
+test "off and on again waits for the first to leave" {
+    let b = running(7)
+    let _ = b.turn(false)
+    assert b.turn(true).is_empty()
+    assert b.say(.Ended { pid: 7 }) == [WheelAsk.Look]
+    assert b.say(alone()) == [WheelAsk.Start { accent: START.clone() }]
+}
+
+test "one that was switched off while it started goes at once" {
+    let b = Bench {}
+    let _ = b.turn(true)
+    let _ = b.say(alone())
+    assert b.turn(false).is_empty()
+    assert b.say(.Started { pid: 7 }) == [WheelAsk.Close { pid: 7 }]
+    assert b.h.status == .Off
+}
+
+test "three stops within a minute are enough" {
+    let b = running(1)
+    for pid in 2i32..4i32 {
+        assert b.say(.Ended { pid: pid - 1 }).is_empty()
+        assert b.wait(0.9).is_empty()
+        assert b.wait(0.1) == [WheelAsk.Look]
+        let _ = b.say(alone())
+        let _ = b.say(.Started { pid })
+    }
+    assert b.say(.Ended { pid: 3 }).is_empty()
+    assert b.h.status is .Failed { .. }
+    assert b.h.due().is_none()
+    // Nothing but the switch starts it again.
+    assert b.say(alone()).is_empty()
+    assert b.turn(true) == [WheelAsk.Look]
+    assert b.h.status == .Off
+}
+
+test "stops far apart do not count" {
+    let b = running(1)
+    for pid in 2i32..9i32 {
+        b.now += 40.0
+        assert b.say(.Ended { pid: pid - 1 }).is_empty()
+        assert b.wait(1.0) == [WheelAsk.Look]
+        let _ = b.say(alone())
+        let _ = b.say(.Started { pid })
+    }
+    assert b.h.status == .Running
+}
+
+test "grape as an app goes first" {
+    let b = running(7)
+    assert b.say(.Seen(Sight { there: true, grape: true })) == [WheelAsk.Close { pid: 7 }]
+    assert b.h.status == .Waiting
+    let _ = b.say(.Ended { pid: 7 })
+    assert b.say(.QuitGrape) == [WheelAsk.QuitGrape]
+    assert b.wait(1.5) == [WheelAsk.Look]
+    assert b.say(alone()) == [WheelAsk.Start { accent: START.clone() }]
+}
+
+test "only an orphan is ended and only after eight seconds" {
+    let b = Bench {}
+    let _ = b.turn(true)
+    let others = Sight { there: true, strangers: [Stranger { pid: 31, orphaned: true }, Stranger { pid: 32, orphaned: false }] }
+    for _ in 0..16 {
+        assert b.say(.Seen(others.clone())).is_empty()
+        assert b.wait(0.5) == [WheelAsk.Look]
+    }
+    assert b.say(.Seen(others.clone())) == [WheelAsk.Kill { pids: [31i32] }]
+    assert b.wait(2.9).is_empty()
+    assert b.wait(0.1) == [WheelAsk.Look]
+    // One that another Perch runs is never ended.
+    let kept = Sight { there: true, strangers: [Stranger { pid: 32, orphaned: false }] }
+    assert b.say(.Seen(kept)).is_empty()
+    assert b.h.pid.is_none()
+}
+
+test "its settings wait until it can be handed to" {
+    let b = running(7)
+    assert b.say(.Settings).is_empty()
+    assert b.wait(2.0) == [WheelAsk.Settings { accent: START.clone() }]
+    assert b.wait(0.6) == [WheelAsk.Front { pid: 7 }]
+    assert b.say(.Settings) == [WheelAsk.Settings { accent: START.clone() }]
+    let off = Bench {}
+    assert off.say(.Settings).is_empty()
+    assert off.h.due().is_none()
+}
+
+test "a start that fails says why" {
+    let b = Bench {}
+    let _ = b.turn(true)
+    let _ = b.say(alone())
+    let _ = b.say(.Refused { why: "no such file" })
+    assert b.h.status == Status.Failed { why: "macOS could not start the wheel: no such file" }
+}
+
+test "a dark accent gives way to orange" {
+    let look = layout.palette("Graphite")
+    look.accent_hex = "1B2A6B"
+    assert accent_of(look) == PERCH_ORANGE
+    look.accent_hex = "9DFF57"
+    assert accent_of(look) == "#9DFF57"
+}

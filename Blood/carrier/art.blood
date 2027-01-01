@@ -1,0 +1,199 @@
+/// The pictures an arrival is made of: the bird of Perch's mark, and a drawn evening sky that stands for
+/// a picture from the phone, so that the settings need no picture of anyone's.
+namespace carrier
+
+/// Pixels, row by row from the top: red, green, blue and alpha, not multiplied by the alpha.
+pub struct Pixels { pub wide: u64 = 0, pub high: u64 = 0, pub rgba: Vec<u8> = [] }
+
+const SKIES: [(f64, u32); 4] = [(0.0, 0xFFB13B), (0.3, 0xE86A5C), (0.72, 0x24376A), (1.0, 0x101A33)]
+
+priv fn to_byte(x: f64) -> u8 { (x.clamp(0.0, 1.0) * 255.0).round().to_u8() }
+
+/// The ink between two others.
+fn between(a: Ink, b: Ink, part: f64) -> (f64, f64, f64, f64) {
+    (a.red() + (b.red() - a.red()) * part, a.green() + (b.green() - a.green()) * part, a.blue() + (b.blue() - a.blue()) * part, a.alpha + (b.alpha - a.alpha) * part)
+}
+
+/// The drawn sky, `wide` pixels across and three quarters of that high.
+pub fn sample(wide: u64 = 880) -> Pixels {
+    let high = wide * 3 / 4
+    let unit = 880.0 / wide.to_f64()
+    let hills: Vec<f64> = [hill((i.to_f64() + 0.5) * unit) for i in 0..wide]
+    let rgba = std.Vec.with_capacity<u8>(wide * high * 4)
+    for row in 0..high {
+        let y = 660.0 - (row.to_f64() + 0.5) * unit
+        let at = y / 660.0
+        let i: u64 = 1
+        while i < 3 && at > SKIES[i].0 { i += 1 }
+        let (r, g, b, _) = between(ink(SKIES[i - 1].1), ink(SKIES[i].1), (at - SKIES[i - 1].0) / (SKIES[i].0 - SKIES[i - 1].0))
+        for column in 0..wide {
+            let x = (column.to_f64() + 0.5) * unit
+            let sun = ((75.0 - ((x - 635.0) * (x - 635.0) + (y - 225.0) * (y - 225.0)).sqrt()) / unit + 0.5).clamp(0.0, 1.0)
+            let ground = ((hills[column] - y) / unit + 0.5).clamp(0.0, 1.0)
+            for (sky, sunny, dark) in [(r, 1.0f64, 0.0431f64), (g, 0.9451, 0.051), (b, 0.8157, 0.0745)] {
+                let lit = sky + (sunny - sky) * sun
+                rgba.push(to_byte(lit + (dark - lit) * ground))
+            }
+            rgba.push(255u8)
+        }
+    }
+    Pixels { wide, high, rgba: move rgba }
+}
+
+/// How high the hill stands, on a picture of 880 by 660.
+priv fn hill(x: f64) -> f64 {
+    let s = x / 880.0
+    for _ in 0..6 { s -= (840.0 * s + 40.0 * s * s * s - x) / (840.0 + 120.0 * s * s) }
+    let o = 1.0 - s
+    o * o * o * 150.0 + 3.0 * o * o * s * 290.0 + 3.0 * o * s * s * 40.0 + s * s * s * 110.0
+}
+
+/// How far the bird is tipped with its wings up and down.
+pub const TIPS: [f64; 2] = [0.14, -0.06]
+
+// The bird on a box of its own, with its belly at the origin and facing right, and the box around it.
+const LEFT: f64 = -22.0
+const RIGHT: f64 = 20.2
+const LOW: f64 = -0.79
+const TOP: f64 = 22.3
+const BEAK: [(f64, f64); 3] = [(13.6, 18.9), (20.2, 16.6), (14.0, 14.2)]
+const TAIL: [(f64, f64); 4] = [(-7.0, 9.4), (-22.0, 13.6), (-19.6, 9.2), (-9.6, 2.0)]
+
+priv fn in_circle(x: f64, y: f64, cx: f64, cy: f64, r: f64) -> bool { (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r }
+
+/// Whether a point lies on the same side of every edge.
+priv fn inside(points: [(f64, f64)], x: f64, y: f64) -> bool {
+    let (left, right) = (false, false)
+    for i in 0..points.len() {
+        let (a, b) = (points[i], points[(i + 1) % points.len()])
+        let side = (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)
+        if side > 0.0 { left = true }
+        if side < 0.0 { right = true }
+    }
+    !(left && right)
+}
+
+priv fn is_bird(x: f64, y: f64) -> bool {
+    if in_circle(x, y, 10.9, 17.6, 1.4) { return false }
+    if in_circle(x, y, 9.4, 16.4, 5.9) || inside(BEAK, x, y) || inside(TAIL, x, y) { return true }
+    let (c, s, dy) = ((0.34f64).cos(), (0.34f64).sin(), y - 7.4)
+    let (along, across) = ((x * c + dy * s) / 12.6, (dy * c - x * s) / 7.4)
+    along * along + across * across <= 1.0
+}
+
+// Perch's mark on its plate: a bar with round ends, and the bird on it.
+const BAR: (f64, f64, f64, f64) = (6.0, 94.0, 32.0, 44.0)
+const STANDS: (f64, f64) = (72.0, 46.4)
+const GROWN: f64 = 1.36
+
+priv fn is_mark(x: f64, y: f64) -> bool {
+    let (left, right, low, high) = BAR
+    let r = (high - low) / 2.0
+    let along = x.clamp(left + r, right - r)
+    in_circle(x, y, along, low + r, r) || is_bird((x - STANDS.0) / GROWN, (y - STANDS.1) / GROWN)
+}
+
+/// The icon a phone puts on its home screen: Perch's own, filling the square, as the phone rounds the
+/// corners itself.
+pub fn icon(side: u64) -> Pixels {
+    let (left, _, low, _) = BAR
+    let (right, top) = (STANDS.0 + RIGHT * GROWN, STANDS.1 + TOP * GROWN)
+    let size = side.to_f64()
+    let scale = size * 0.64 / (right - left)
+    // The mark stands a touch above the middle, as the eye expects.
+    let (mx, my) = ((left + right) / 2.0, (low + top) / 2.0)
+    let (cx, cy) = (size / 2.0, size * (0.5 - 0.015))
+    let rgba = std.Vec.with_capacity<u8>(side * side * 4)
+    for row in 0..side {
+        for column in 0..side {
+            let (x0, y0) = ((column.to_f64() - cx) / scale + mx, (cy - row.to_f64()) / scale + my)
+            let step = 1.0 / scale
+            let hits: f64 = 0.0
+            if x0 + step >= left && x0 <= right && y0 >= low && y0 - step <= top {
+                for i in 0..16 { if is_mark(x0 + ((i % 4).to_f64() + 0.5) * step / 4.0, y0 - ((i / 4).to_f64() + 0.5) * step / 4.0) { hits += 1.0 } }
+            }
+            for (plate, light) in [(22.0f64, 244.0f64), (23.0, 243.0), (25.0, 239.0)] { rgba.push(to_byte((plate + (light - plate) * hits / 16.0) / 255.0)) }
+            rgba.push(255u8)
+        }
+    }
+    Pixels { wide: side, high: side, rgba: move rgba }
+}
+
+/// The bird facing left, the way it flies, tipped by `tilt`, in a picture of this size with a soft shadow.
+/// `sharp` is how many pixels a point has.
+pub fn bird(wide: u64, high: u64, tilt: f64, sharp: f64) -> Pixels {
+    let (w, h) = (wide.to_f64(), high.to_f64())
+    let scale = (w * 0.8 / (RIGHT - LEFT)).min(h * 0.8 / (TOP - LOW))
+    let (c, s) = (tilt.cos(), tilt.sin())
+    let cover = std.Vec.with_capacity<f64>(wide * high)
+    for row in 0..high {
+        for column in 0..wide {
+            let hits: f64 = 0.0
+            for i in 0..16 {
+                // From the picture to the bird: to the middle, mirrored, turned back.
+                let x = w / 2.0 - column.to_f64() - ((i % 4).to_f64() + 0.5) / 4.0
+                let y = h / 2.0 - row.to_f64() - ((i / 4).to_f64() + 0.5) / 4.0
+                if is_bird((x * c + y * s) / scale + (LEFT + RIGHT) / 2.0, (y * c - x * s) / scale + (LOW + TOP) / 2.0) { hits += 1.0 }
+            }
+            cover.push(hits / 16.0)
+        }
+    }
+    // The system blurs by half of what it is told, which three passes of a box come near to.
+    let shade = cover.clone()
+    let reach = std.num.max((2.5 * sharp * 0.94).round().to_i64() / 2, 1)
+    for _ in 0..3 {
+        shade = blurred(shade, wide, high, reach, true)
+        shade = blurred(shade, wide, high, reach, false)
+    }
+    let rgba = std.Vec.with_capacity<u8>(wide * high * 4)
+    for i in 0..cover.len() {
+        let (top, under) = (cover[i], shade[i] * 0.4 * (1.0 - cover[i]))
+        let all = top + under
+        let part = if all > 0.0 { top / all } else { 0.0 }
+        for tone in [244.0f64, 243.0, 239.0] { rgba.push(to_byte(tone / 255.0 * part)) }
+        rgba.push(to_byte(all))
+    }
+    Pixels { wide, high, rgba: move rgba }
+}
+
+/// Each value becomes the mean of the ones around it, along a row or a column.
+priv fn blurred(from: [f64], wide: u64, high: u64, reach: i64, along: bool) -> Vec<f64> {
+    let out = std.Vec.with_capacity<f64>(from.len())
+    for row in 0..high.to_i64() {
+        for column in 0..wide.to_i64() {
+            let sum: f64 = 0.0
+            for d in -reach..reach + 1 {
+                let (x, y) = if along { (column + d, row) } else { (column, row + d) }
+                if x >= 0 && y >= 0 && x < wide.to_i64() && y < high.to_i64() { sum += from[(y * wide.to_i64() + x).to_u64()] }
+            }
+            out.push(sum / (2 * reach + 1).to_f64())
+        }
+    }
+    out
+}
+
+/// How bright the picture of a spark is at a share of the way from its middle to its edge: a hot middle
+/// and a soft edge. The disc only fades.
+pub fn Art.light(a: Art, far: f64) -> f64 {
+    if far >= 1.0 { return 0.0 }
+    if a == .Disc { return 1.0 - far }
+    if far < 0.28 { 1.0 - 0.5 * far / 0.28 } else if far < 0.6 { 0.5 - 0.38 * (far - 0.28) / 0.32 } else { 0.12 * (1.0 - far) / 0.4 }
+}
+
+/// How many pixels the picture of a spark has on each side.
+pub fn Art.side(a: Art) -> u64 { if a == .Disc { 32 } else { 64 } }
+
+/// The picture of a spark, white.
+pub fn light_picture(a: Art) -> Pixels {
+    let side = a.side()
+    let rgba = std.Vec.with_capacity<u8>(side * side * 4)
+    let half = side.to_f64() / 2.0
+    for row in 0..side {
+        for column in 0..side {
+            let (x, y) = (column.to_f64() + 0.5 - half, row.to_f64() + 0.5 - half)
+            for _ in 0..3 { rgba.push(255u8) }
+            rgba.push(to_byte(a.light((x * x + y * y).sqrt() / half)))
+        }
+    }
+    Pixels { wide: side, high: side, rgba: move rgba }
+}
