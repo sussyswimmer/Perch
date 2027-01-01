@@ -1,0 +1,177 @@
+/// The controls of every window: labels, rules, panes, buttons, the switch and the segments. Each
+/// takes the ground it stands on, so its quiet greys come out as they were drawn.
+namespace film
+
+pub const MENU_ARROWS: str = "chevron.up.chevron.down"
+
+/// The small label over a group: mono, upper case, in the quieter white.
+pub fn label<Msg>(mut v: ui.View<Msg>, key: str, text: str, on: Ground) {
+    v.text(key, text.upper(), v.style(ui.Style { color: .Some(on.white(LABEL)), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
+    v.describe_label(text)
+}
+
+pub fn heading<Msg>(mut v: ui.View<Msg>, key: str, text: str, size: f32, weight: Weight = .Semibold) {
+    v.text(key, text, v.style(ui.Style { color: .Some(paint(INK)), font: type_of(size, weight) }))
+    v.describe_heading()
+}
+
+/// A line of text in the ink, or in white at `strength`.
+pub fn words<Msg>(mut v: ui.View<Msg>, key: str, text: str, size: f32, on: Ground, strength: f64 = 1.0, weight: Weight = .Regular) {
+    let color = if strength >= 1.0 { paint(INK) } else { on.white(strength) }
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: type_of(size, weight) }))
+}
+
+/// A rule across a pane, one pixel of a Retina screen.
+pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, on: Ground) {
+    v.rect(key, ui.Box { h: .Fixed { pt: 0.5 }, style: v.style(ui.Style { bg: .Some(on.white(HAIRLINE)) }) })
+    v.decorative()
+}
+
+/// The look of a pane: its fill in a rounded shape with a hairline edge, and its content cut to the
+/// same shape. Never a shadow.
+pub fn pane_style(fill: Ground, radius: f32 = RADIUS_L, pad: ui.Insets = ui.Insets.unset()) -> ui.Style {
+    ui.Style { bg: .Some(fill.fill()), radius, squircle: true, border_w: 1.0, border: .Some(fill.white(HAIRLINE)), clip_children: true, pad }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ButtonKind {
+    /// A block of the ink with dark type.
+    Primary
+    /// A quiet rounded box.
+    Secondary
+    /// Type only.
+    Quiet
+}
+
+pub struct ButtonSpec {
+    pub kind: ButtonKind = .Secondary
+    pub height: f32 = 28.0
+    pub enabled: bool = true
+    /// An SF Symbol before the title, or alone where the title is empty.
+    pub symbol: str = ""
+    pub fill: bool = false
+}
+
+pub fn ButtonSpec.style(b: ButtonSpec, on: Ground) -> ui.Style {
+    let ink = paint(INK)
+    let base = ui.Style {
+        radius: control_radius(b.height), squircle: true
+        pad: ui.Insets.xy(if b.kind == .Quiet { 6.0 } else { 14.0 }, 0.0)
+        font: type_centered(13.0, .Medium), transition: ease()
+        opacity: if b.enabled { 1.0 } else { DISABLED }
+    }
+    match b.kind {
+        .Primary => ui.Style {
+            bg: .Some(ink), hover_bg: .Some(on.ink(INK, 0.92)), pressed_bg: .Some(on.ink(INK, 0.8)), color: .Some(paint(ON_INK))
+            ..base
+        }
+        .Secondary => ui.Style {
+            bg: .Some(on.white(CONTROL)), hover_bg: .Some(on.white(HOVER)), pressed_bg: .Some(on.white(SELECTED)), color: .Some(ink)
+            border_w: 1.0, border: .Some(on.white(HAIRLINE)), hover_border: .Some(on.white(STRONG))
+            ..base
+        }
+        .Quiet => ui.Style {
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(on.white(HOVER)), pressed_bg: .Some(on.white(SELECTED))
+            color: .Some(on.white(SECONDARY)), hover_color: .Some(ink)
+            ..base
+        }
+    }
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, title: str, on: Ground, spec: ButtonSpec, move msg: Msg) {
+    let look = spec.style(on)
+    let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
+    let ink = v.style(ui.Style { color: look.color, hover_color: look.hover_color, font: look.font, inherit_hover: true, transition: look.transition })
+    let b = ui.Box { w, h: .Fixed { pt: spec.height }, gap: 6.0, align: .Center, justify: .Center, style: v.style(look) }
+    v.row(key, b) { mut v =>
+        if !spec.symbol.is_empty() {
+            v.icon_styled("symbol", spec.symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 1u8, pt_size: 12.0 }, ink)
+        }
+        if !title.is_empty() { v.text("title", title, ink) }
+    }
+    if spec.enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_label(title)
+}
+
+/// A button that is a symbol alone. `name` is what a screen reader says.
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, name: str, on: Ground, side: f32, move msg: Msg, enabled: bool = true) {
+    let look = ui.Style { pad: ui.Insets.all(0.0), ..ButtonSpec { kind: .Quiet, height: side, enabled }.style(on) }
+    let ink = v.style(ui.Style { color: look.color, hover_color: look.hover_color, inherit_hover: true, transition: look.transition })
+    let b = ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(look) }
+    v.row(key, b) { mut v =>
+        v.icon_styled("symbol", symbol, ui.Size { w: side * 0.6, h: side * 0.6 }, ui.IconSpec { weight: 1u8, pt_size: side * 0.46 }, ink)
+    }
+    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_label(name)
+}
+
+/// The drawing of a switch: a capsule track with a round knob. Off is a quiet grey track, on is the
+/// ink with a dark knob. It slides and never bounces.
+pub fn switch_face<Msg>(mut v: ui.View<Msg>, key: str, is_on: bool, on: Ground) {
+    let track = if is_on { paint(INK) } else { on.white(0.16) }
+    let knob = if is_on { paint(ON_INK) } else { on.under(WHITE, 0.16).white(0.82) }
+    let box_style = v.style(ui.Style { corners: .Capsule, bg: .Some(track), transition: ease(), pad: ui.Insets.all(2.0) })
+    v.row(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 20.0 }, justify: if is_on { .End } else { .Start }, style: box_style }) { mut v =>
+        v.rect("knob", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(knob), animate: true, transition: ease() }) })
+    }
+}
+
+pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, name: str, is_on: bool, on: Ground, move msg: Msg, enabled: bool = true) {
+    v.row(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { corners: .Capsule, opacity: if enabled { 1.0 } else { DISABLED } }) }) { mut v =>
+        switch_face(mut v, "face", is_on, on)
+    }
+    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_switch(is_on)
+    v.describe_label(name)
+}
+
+/// How tall and wide a control is, and whether it can be used.
+@derive(Copy)
+pub struct Fit {
+    pub height: f32 = 28.0
+    pub w: ui.Sizing = .Hug
+    pub enabled: bool = true
+}
+
+/// One rounded track, and the chosen segment is a block of the ink with dark text.
+pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, name: str, options: [str], chosen: u64, on: Ground, pick: |u64| -> Msg, fit: Fit = Fit {}) {
+    let (height, w, enabled) = (fit.height, fit.w, fit.enabled)
+    let outer = control_radius(height)
+    let small = height - 4.0 < 22.0
+    let inner = on.under(WHITE, CONTROL)
+    let track = v.style(ui.Style {
+        bg: .Some(on.white(CONTROL)), radius: outer, squircle: true, border_w: 1.0, border: .Some(on.white(HAIRLINE))
+        pad: ui.Insets.all(2.0), opacity: if enabled { 1.0 } else { DISABLED }
+    })
+    v.row(key, ui.Box { w, h: .Fixed { pt: height }, gap: 2.0, align: .Center, style: track }) { mut v =>
+        for i in 0..options.len() {
+            let is_on = i == chosen
+            let ink = if is_on { paint(ON_INK) } else { inner.white(SECONDARY) }
+            let item = v.style(ui.Style {
+                radius: outer - 2.0, squircle: true, transition: ease(), pad: ui.Insets.xy(if small { 7.0 } else { 11.0 }, 0.0)
+                bg: .Some(if is_on { paint(INK) } else { ui.Color.clear() })
+                hover_bg: .Some(if is_on { paint(INK) } else { inner.white(HOVER) })
+            })
+            let font = type_centered(if small { 11.0 } else { 13.0 }, .Medium)
+            let text = v.style(ui.Style { color: .Some(ink), hover_color: .Some(if is_on { ink } else { paint(INK) }), font, inherit_hover: true, transition: ease() })
+            v.row_at("segment", i, ui.Box { w, h: .Fixed { pt: height - 4.0 }, align: .Center, justify: .Center, style: item }) { mut v => v.text("text", options[i], text) }
+            if enabled { v.on_click(pick(i)) }
+            v.describe_radio(is_on)
+            v.describe_label(options[i])
+        }
+    }
+    v.describe_label(name)
+}
+
+/// The closed face of a pop-up menu: its text and arrows in the film's rounded box.
+pub fn menu_box<Msg>(mut v: ui.View<Msg>, key: str, name: str, text: str, on: Ground, move msg: Msg, fit: Fit = Fit {}) {
+    let (height, w) = (fit.height, fit.w)
+    let look = ButtonSpec { height, enabled: fit.enabled }.style(on)
+    let box_style = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 }, ..look })
+    v.row(key, ui.Box { w, h: .Fixed { pt: height }, gap: 6.0, align: .Center, justify: .SpaceBetween, style: box_style }) { mut v =>
+        v.text("text", text, v.style(ui.Style { color: .Some(paint(INK)), font: type_of(13.0, .Regular) }))
+        v.icon_styled("arrows", MENU_ARROWS, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { weight: 2u8, pt_size: 9.0 }, v.style(ui.Style { color: .Some(on.white(SECONDARY)) }))
+    }
+    if fit.enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_label(name)
+}

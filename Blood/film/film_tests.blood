@@ -1,0 +1,138 @@
+namespace film
+
+priv fn near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
+
+test "white at a given strength is the grey the Swift app drew" {
+    // 0.11 + (1 - 0.11) * 0.12, as bytes
+    assert GROUND.white(0.12) == paint(layout.Rgb.grey(0.2168))
+    assert GROUND.white(0.0) == ui.Color.clear()
+    assert GROUND.white(1.0) == paint(WHITE)
+}
+
+test "translucent ink is laid thinner, because the window mixes light" {
+    let dark = layout.Rgb.grey(27.0 / 255.0)
+    let table: [(f64, f64); 6] = [(0.05, 0.009), (0.08, 0.016), (0.12, 0.027), (0.2, 0.056), (0.4, 0.17), (0.6, 0.36)]
+    for (srgb, linear) in table {
+        assert near(strength(dark, WHITE, srgb), linear, 0.004)
+    }
+    // Black on a light ground goes the other way.
+    assert strength(WHITE, BLACK, 0.5) > 0.7
+    // Ink of the ground's own color has no gap to measure, and keeps its strength.
+    assert strength(dark, dark, 0.3) == 0.3
+    assert strength(dark, WHITE, 2.0) == 1.0
+}
+
+test "a box on a box is mixed from the color under it" {
+    let inner = GROUND.under(WHITE, 0.06)
+    assert near(inner.color.r, 0.1634, 0.0001)
+    assert inner.solid
+    let bar = Ground { color: layout.Rgb.grey(0.2), solid: false }
+    assert !bar.under(WHITE, 0.5).solid
+    assert bar.under(WHITE, 1.0).solid
+}
+
+test "a level grows brighter as it runs out" {
+    assert level(0.5) == 0.64
+    assert level(0.75) == 0.86
+    assert level(0.9) == 1.0
+}
+
+test "corners follow the size of what they round" {
+    assert corner(64.0) == 14.0
+    assert control_radius(25.0) == RADIUS_S
+    assert control_radius(26.0) == RADIUS_M
+}
+
+test "a tile on the dark bar has white ink, on the light bar black" {
+    let dark = Tile.new(layout.palette("Dark"))
+    let light = Tile.new(layout.palette("Light"))
+    assert !dark.is_light()
+    assert dark.fg() == paint(WHITE)
+    assert light.is_light()
+    assert light.fg() == paint(BLACK)
+}
+
+test "the bright looks have black ink and the deep ones white" {
+    for name in ["Sky", "Blossom", "Mint", "Butter", "Lilac", "Tangerine"] { assert Tile.new(layout.palette(name)).is_light() }
+    for name in ["Plum", "Ocean", "Forest", "Ember"] { assert !Tile.new(layout.palette(name)).is_light() }
+}
+
+test "every gauge is in one ink unless the look wears its colors" {
+    let red = layout.Rgb { r: 0.9, g: 0.2, b: 0.2 }
+    let dark = Tile.new(layout.palette("Dark"))
+    assert dark.tone(red) == WHITE
+    assert dark.signal(.Cpu) == paint(WHITE)
+    assert dark.signal(.Up) != dark.signal(.Down)
+    let sky = Tile.new(layout.palette("Sky"))
+    assert sky.tone(red) == red
+    assert sky.signal(.Cpu) == paint(layout.Rgb.hex("#0A5CC9"))
+}
+
+test "a tile's corner follows the bar's, scales with the tile and never vanishes" {
+    assert Tile.new(layout.palette("Dark")).radius() == 16.8
+    assert near(Tile.new(layout.palette("Dark"), 28.0).radius().to_f64(), 8.4, 0.001)
+    assert Tile.new(layout.Look { radius: 0.0, ..layout.palette("Dark") }).radius() == 4.0
+}
+
+test "a line graph ends at the right edge and stays inside its box" {
+    let points = spark_points([0.0, 0.5, 2.0], 1.0, 58.0, 20.0)
+    assert points.len() == 3
+    assert near(points[2].0, 58.0, 0.0001)
+    assert near(points[1].0, 56.0, 0.0001)
+    assert points[0].1 == 19.0
+    assert points[2].1 == 1.0
+    assert spark_points([0.4], 1.0, 58.0, 20.0).is_empty()
+}
+
+test "a meter lights at least one segment for any real level" {
+    assert lit_segments(0.0, 12) == 0
+    assert lit_segments(0.01, 12) == 0
+    assert lit_segments(0.02, 12) == 1
+    assert lit_segments(0.5, 12) == 6
+    assert lit_segments(3.0, 12) == 12
+}
+
+@derive(Eq, Show) enum Poke { Press, Pick { at: u64 }, Flip }
+
+struct Board { pub pressed: u64 = 0, pub picked: u64 = 0, pub sound: bool = false }
+
+fn board(s: Board, mut v: ui.View<Poke>) {
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        button(mut v, "save", "Save", GROUND, ButtonSpec { kind: .Primary }, .Press)
+        button(mut v, "dead", "Save", GROUND, ButtonSpec { enabled: false }, .Press)
+        switch(mut v, "sound", "Sound", s.sound, GROUND, .Flip)
+        segments(mut v, "size", "Size", ["Small", "Medium", "Large"], s.picked, GROUND, { at => .Pick { at } })
+    }
+}
+
+fn play(mut s: Board, move m: Poke, move cmds: ui.Cmds<Poke>) -> ui.Cmds<Poke> {
+    match move m {
+        .Press => s.pressed += 1
+        .Pick { at } => s.picked = at
+        .Flip => s.sound = !s.sound
+    }
+    move cmds
+}
+
+fn click(mut w: ui.Scene<Poke>, mut sh: ui.FakeShell, mut s: Board, id: ui.Id) {
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, board)
+    let r = w.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w > 0.0
+    w.input_with(mut s, .Down { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }, board, play)
+    w.input_with(mut s, .Up { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }, board, play)
+}
+
+test "buttons, the switch and the segments answer a click, and a button that is off does not" {
+    let w = ui.Scene.open<Poke>(64, 400.0, 300.0)
+    let sh = ui.FakeShell {}
+    let s = Board {}
+    let root = ui.key("root")
+    click(mut w, mut sh, mut s, root.child("save"))
+    assert s.pressed == 1
+    click(mut w, mut sh, mut s, root.child("dead"))
+    assert s.pressed == 1
+    click(mut w, mut sh, mut s, root.child("sound"))
+    assert s.sound
+    click(mut w, mut sh, mut s, root.child("size").child("segment").index(2))
+    assert s.picked == 2
+}

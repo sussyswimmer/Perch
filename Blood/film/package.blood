@@ -1,0 +1,12 @@
+/// How Perch looks: its colors, corners, type and motion, the controls every window is made of, and
+/// the style of a tile. Values come from `Film.swift` and `TileChrome.swift`.
+Package {
+    name: "film"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "layout" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

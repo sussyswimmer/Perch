@@ -1,0 +1,105 @@
+/// Colors and metrics of the tiles in one bar. The same tile views draw the real dock, the settings
+/// preview, the library and the notch panel.
+namespace film
+
+/// A measurement. The film draws them all in the ink; only the second line of a two-line graph is
+/// dimmer.
+@derive(Copy, Eq, Show)
+pub enum Signal { Cpu, Gpu, Ram, Temp, Down, Up, Battery, Disk }
+
+@derive(Eq, Show)
+pub struct Tile {
+    pub h: f64 = 56.0
+    pub look: layout.Look
+    /// True in the settings window and the library, where there is nothing behind the bar to blur.
+    pub preview: bool = false
+    /// True in the notch panel: one plain face for numbers and names.
+    pub refined: bool = false
+    /// The strength of the second ink.
+    pub dimness: f64 = 0.64
+    /// What the tile itself stands on: the bar, or the panel.
+    pub bar: Ground
+}
+
+/// The brightness of the bar with what usually lies behind it.
+priv fn behind(look: layout.Look) -> f64 { if look.blur { 0.18 } else { 0.5 } }
+
+priv fn bar_luminance(look: layout.Look) -> f64 {
+    layout.Rgb.hex(look.bar_hex).luminance() * look.bar_opacity + behind(look) * (1.0 - look.bar_opacity)
+}
+
+/// The likely color of the bar in a look.
+pub fn bar_ground(look: layout.Look) -> Ground {
+    let full = layout.Rgb.hex(look.bar_hex)
+    let color = if look.is_vivid() { full } else { full.greyed() }
+    Ground { color: mixed(layout.Rgb.grey(behind(look)), color, look.bar_opacity), solid: look.bar_opacity >= 1.0 && look.bar_hex2 is .None }
+}
+
+pub fn Tile.new(look: layout.Look, h: f64 = 56.0, preview: bool = false) -> Tile {
+    Tile { h, bar: bar_ground(look), look: layout.Look { mono: true, ..look.clone() }, preview }
+}
+
+/// Scale of everything inside a tile. Tiles are designed at a height of 56 points.
+pub fn Tile.u(t: Tile) -> f32 { (t.h / 56.0).to_f32() }
+
+pub fn Tile.is_light(t: Tile) -> bool {
+    layout.Rgb.hex(t.look.tile_hex).luminance() * t.look.tile_opacity + bar_luminance(t.look) * (1.0 - t.look.tile_opacity) > 0.55
+}
+
+/// The ink: white on the dark bar, black on the light one.
+pub fn Tile.ink(t: Tile) -> layout.Rgb { if t.is_light() { BLACK } else { WHITE } }
+
+priv fn Tile.pane(t: Tile) -> layout.Rgb {
+    let full = layout.Rgb.hex(t.look.tile_hex)
+    if t.look.is_vivid() { full } else { full.greyed() }
+}
+
+/// What the content of a tile stands on.
+pub fn Tile.ground(t: Tile) -> Ground { t.bar.under(t.pane(), t.look.tile_opacity) }
+
+pub fn Tile.fill(t: Tile) -> ui.Color { t.bar.ink(t.pane(), t.look.tile_opacity) }
+
+pub fn Tile.fg(t: Tile) -> ui.Color { paint(t.ink()) }
+
+/// The ink at `alpha` on the tile.
+pub fn Tile.shade(t: Tile, alpha: f64) -> ui.Color { t.ground().ink(t.ink(), alpha) }
+
+pub fn Tile.dim(t: Tile) -> ui.Color { t.shade(t.dimness) }
+
+pub fn Tile.faint(t: Tile) -> ui.Color { t.shade(0.13) }
+
+/// The 1 px edge of a tile.
+pub fn Tile.edge(t: Tile) -> ui.Color { t.shade(t.look.border.clamp(0.0, 0.4)) }
+
+/// A color as this look draws it: as it is, or as the ink in a look of greys.
+pub fn Tile.tone(t: Tile, c: layout.Rgb) -> layout.Rgb { if t.look.is_vivid() || c.is_grey() { c } else { t.ink() } }
+
+pub fn Tile.accent(t: Tile) -> layout.Rgb { t.tone(layout.Rgb.hex(t.look.accent_hex)) }
+
+pub fn Tile.signal(t: Tile, s: Signal) -> ui.Color {
+    let ink = if t.look.is_vivid() { t.accent() } else { t.ink() }
+    if s == .Up { t.ground().ink(ink, 0.5) } else { paint(ink) }
+}
+
+/// The corner of a tile: the bar's corner less the space between them, never more than a third of
+/// the tile.
+pub fn Tile.radius(t: Tile) -> f32 { t.look.tile_radius(t.h).to_f32() }
+
+/// Type inside a tile, at the tile's own scale.
+pub fn Tile.type_of(t: Tile, size: f32, weight: Weight = .Medium) -> ui.Font { type_of(size * t.u(), weight) }
+
+pub fn Tile.text<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color, weight: Weight = .Medium) {
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: t.type_of(size, weight) }))
+}
+
+/// The small label of a gauge, in the quieter color.
+pub fn Tile.label<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, text: str) { t.text(mut v, key, text, 9.5, t.dim(), .Semibold) }
+
+/// The rounded pane of a tile: its fill and a 1 px hairline edge. `bare` is for content with a clear
+/// background of its own, such as the Downloads icon: no box behind it.
+pub fn Tile.shell<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, units: f64, body: |mut ui.View<Msg>| -> (), bare: bool = false) {
+    let base = ui.Style { radius: t.radius(), squircle: true, clip_children: true }
+    let look = if bare { base } else { ui.Style { bg: .Some(t.fill()), border_w: 1.0, border: .Some(t.edge()), ..base } }
+    let b = ui.Box { w: .Fixed { pt: (t.h * units).round().to_f32() }, h: .Fixed { pt: t.h.to_f32() }, align: .Center, justify: .Center, style: v.style(look) }
+    v.col(key, b) { mut v => body(mut v) }
+}
