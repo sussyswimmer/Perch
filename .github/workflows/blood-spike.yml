@@ -3,6 +3,7 @@ name: Blood on a Mac
 on:
   push:
     branches: [claude/nifty-goodall-6ubort]
+    paths: ['Blood/**', '.github/workflows/blood-spike.yml', '.github/blood-test/**']
 permissions:
   contents: read
 jobs:
